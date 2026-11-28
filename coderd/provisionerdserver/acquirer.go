@@ -53,6 +53,7 @@ type Acquirer struct {
 	q  map[dKey]domain
 
 	clock quartz.Clock
+	forkExactUntagged bool
 }
 
 type AcquirerOption func(*Acquirer)
@@ -391,7 +392,7 @@ func (a *Acquirer) jobPosted(ctx context.Context, message []byte, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, d := range a.q {
-		if d.contains(posting) {
+		if d.forkWakes(posting) {
 			a.clearOrPendLocked(d)
 			// we only need to wake up a single domain since there is only one
 			// new job available

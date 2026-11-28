@@ -64,27 +64,46 @@ func TestForkSandboxProvisioners(t *testing.T) {
 
 	experiment := []string{string(codersdk.ExperimentForkSandboxProvisioner)}
 	for _, tc := range []struct {
-		name        string
-		experiments []string
-		runtime     string
-		httpAddress string
-		noHostID    bool
-		registered  bool
-		hostDaemons bool
+		name         string
+		experiments  []string
+		runtime      string
+		httpAddress  string
+		daemons      int64
+		infoFailures int64
+		infoHangs    bool
+		registered   bool
+		hostDaemons  int
+		tagged       bool
 	}{
 		{name: "ExperimentOff", runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000"},
 		{name: "NoRuntime", experiments: experiment},
 		{name: "UnreachableAccessURL", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "127.0.0.1:3000"},
-		{name: "NoHostID", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", noHostID: true, registered: true},
-		{name: "ExperimentOnWithRuntime", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", registered: true, hostDaemons: true},
+		{name: "NegativeDaemons", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", daemons: -1, registered: true},
+		// The host daemons read the host when they dial, and retry.
+		{name: "HostIDRecovers", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", infoFailures: 3, registered: true, hostDaemons: 2, tagged: true},
+		// A runtime that never answers does not hold up the server start.
+		{name: "HostIDHangs", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", infoHangs: true, registered: true, hostDaemons: 2},
+		{name: "ExperimentOnWithRuntime", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", registered: true, hostDaemons: 2, tagged: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			// A Docker daemon that only answers pings is enough to register the
 			// docker runtime. It counts the runtimes made against it.
-			var pings atomic.Int64
+			var pings, infos atomic.Int64
+			hung := make(chan struct{})
 			docker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if strings.HasSuffix(r.URL.Path, "/info") && !tc.noHostID {
+				if strings.HasSuffix(r.URL.Path, "/info") {
+					if tc.infoHangs {
+						select {
+						case <-r.Context().Done():
+						case <-hung:
+						}
+						return
+					}
+					if infos.Add(1) <= tc.infoFailures {
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+						return
+					}
 					w.Header().Set("Content-Type", "application/json")
 					_, _ = w.Write([]byte(`{"ID":"host-1"}`))
 					return
@@ -98,12 +117,13 @@ func TestForkSandboxProvisioners(t *testing.T) {
 				_, _ = w.Write([]byte("OK"))
 			}))
 			t.Cleanup(docker.Close)
+			t.Cleanup(func() { close(hung) })
 			dv := coderdtest.DeploymentValues(t)
 			dv.Experiments = tc.experiments
 			dv.Sandbox.Runtime = serpent.String(tc.runtime)
 			dv.Sandbox.DockerHost = serpent.String("tcp://" + docker.Listener.Addr().String())
 			dv.HTTPAddress = serpent.String(tc.httpAddress)
-			dv.Provisioner.Daemons = 2
+			dv.Provisioner.Daemons = serpent.Int64(cmp.Or(tc.daemons, 2))
 			_, closer, api := coderdtest.NewWithAPI(t, &coderdtest.Options{
 				DeploymentValues: dv,
 				AccessURL:        &url.URL{Scheme: "http", Host: "127.0.0.1:3000"},
@@ -134,8 +154,12 @@ func TestForkSandboxProvisioners(t *testing.T) {
 			// sandbox runtime there are none, and so no daemon gets a tag.
 			ctx, cancel := context.WithCancel(context.Background())
 			var wg sync.WaitGroup
-			servers := forkSandboxHostDaemons(ctx, api, provisionerd.NewMetrics(prometheus.NewRegistry()),
-				testutil.Logger(t), t.TempDir(), make(chan error, 1), &wg)
+			started := make(chan []*provisionerd.Server, 1)
+			go func() {
+				started <- forkSandboxHostDaemons(ctx, api, provisionerd.NewMetrics(prometheus.NewRegistry()),
+					testutil.Logger(t), t.TempDir(), make(chan error, 1), &wg)
+			}()
+			servers := testutil.TryReceive(testutil.Context(t, testutil.WaitShort), t, started)
 			t.Cleanup(func() {
 				for _, s := range servers {
 					_ = coderdtest.NewProvisionerDaemonCloser(s).Close()
@@ -143,10 +167,8 @@ func TestForkSandboxProvisioners(t *testing.T) {
 				cancel()
 				wg.Wait()
 			})
-			if !tc.hostDaemons {
-				require.Empty(t, servers)
-			} else {
-				require.Len(t, servers, 2)
+			require.Len(t, servers, tc.hostDaemons)
+			if tc.tagged {
 				require.Eventually(t, func() bool {
 					daemons, err := api.Database.GetProvisionerDaemons(dbauthz.AsSystemRestricted(ctx))
 					if err != nil {

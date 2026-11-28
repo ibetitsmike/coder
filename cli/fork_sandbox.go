@@ -168,11 +168,17 @@ func acquireSandboxRuntime(ctx context.Context, api *coderd.API) (sandbox.Runtim
 	}), nil
 }
 
+// sandboxHostIDTimeout bounds one read of the runtime host by a host daemon.
+const sandboxHostIDTimeout = 10 * time.Second
+
 // forkSandboxHostDaemons starts the daemons that run the sandbox builds whose
 // state records the runtime host of this server. A job without tags only
 // matches a daemon without tags, so the built-in daemons stay untagged and
 // run first builds, and these daemons only run jobs with the host tag. It
-// starts none when the sandbox provisioner is not registered.
+// starts none when the sandbox provisioner is not registered. A daemon reads
+// the host each time it dials coderd, so a runtime that does not answer
+// neither holds up the server start nor leaves the server without host
+// daemons: the daemon retries the dial until the runtime answers.
 func forkSandboxHostDaemons(
 	ctx context.Context,
 	api *coderd.API,
@@ -183,7 +189,7 @@ func forkSandboxHostDaemons(
 	wg *sync.WaitGroup,
 ) []*provisionerd.Server {
 	count := api.DeploymentValues.Provisioner.Daemons.Value()
-	if count == 0 || !api.Experiments.Enabled(codersdk.ExperimentForkSandboxProvisioner) ||
+	if count <= 0 || !api.Experiments.Enabled(codersdk.ExperimentForkSandboxProvisioner) ||
 		sandboxAccessURLError(api.AccessURL, api.DeploymentValues) != nil {
 		return nil
 	}
@@ -198,12 +204,6 @@ func forkSandboxHostDaemons(
 		<-ctx.Done()
 		release()
 	}()
-	host, err := runtime.HostID(ctx)
-	if err != nil {
-		logger.Warn(ctx, "no daemon runs the sandbox builds of workspaces on this server's host", slog.Error(err))
-		return nil
-	}
-	tags := map[string]string{sandbox.HostTag: host}
 	servers := make([]*provisionerd.Server, 0, count)
 	for i := range count {
 		suffix := fmt.Sprintf("sandbox-%d", i)
@@ -223,7 +223,13 @@ func forkSandboxHostDaemons(
 			break
 		}
 		servers = append(servers, provisionerd.New(func(dialCtx context.Context) (proto.DRPCProvisionerDaemonClient, error) {
-			return api.CreateInMemoryTaggedProvisionerDaemon(dialCtx, name, types, tags)
+			hostCtx, cancel := context.WithTimeout(dialCtx, sandboxHostIDTimeout)
+			host, err := runtime.HostID(hostCtx)
+			cancel()
+			if err != nil {
+				return nil, xerrors.Errorf("read the sandbox runtime host: %w", err)
+			}
+			return api.CreateInMemoryTaggedProvisionerDaemon(dialCtx, name, types, map[string]string{sandbox.HostTag: host})
 		}, &provisionerd.Options{
 			Logger:              daemonLogger,
 			UpdateInterval:      time.Second,
