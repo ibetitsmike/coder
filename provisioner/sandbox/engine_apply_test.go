@@ -262,6 +262,61 @@ func TestEngineApply(t *testing.T) {
 		require.Equal(t, []string{other + "-home"}, left)
 	})
 
+	t.Run("StateOfAnotherHostFailsBeforeTheRuntime", func(t *testing.T) {
+		t.Parallel()
+
+		// Replica A starts the container. Replica B reaches another host,
+		// where the container is missing.
+		h := newHarness(t)
+		h.rt.SetHostID("host-a")
+		start, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_START, nil)
+		require.Empty(t, start.GetError())
+		require.Contains(t, string(start.GetState()), `"host":"host-a"`)
+		replicaB := sandboxtest.NewFakeRuntime()
+		replicaB.SetHostID("host-b")
+		h.runtime = replicaB
+		for _, tr := range []proto.WorkspaceTransition{proto.WorkspaceTransition_STOP, proto.WorkspaceTransition_DESTROY, proto.WorkspaceTransition_START} {
+			b := h.ops.NewBuild(h.ws)
+			apply, _ := h.build(t, b, tr, start.GetState())
+			for _, want := range []string{`host "host-a"`, `host "host-b"`, "--sandbox-docker-host", "coder delete --orphan"} {
+				require.Contains(t, apply.GetError(), want, tr.String())
+			}
+			require.Empty(t, replicaB.Calls(), tr.String())
+			require.Empty(t, h.ops.Status(b), tr.String())
+		}
+		require.Equal(t, sandbox.ContainerStateRunning, h.rt.Containers()[sandbox.ContainerName(h.ws)].State)
+
+		// Replica A still stops it.
+		h.runtime = h.rt
+		stop, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_STOP, start.GetState())
+		require.Empty(t, stop.GetError())
+		require.Equal(t, sandbox.ContainerStateStopped, h.rt.Containers()[sandbox.ContainerName(h.ws)].State)
+	})
+
+	t.Run("StateWithoutHostRunsOnAnyHost", func(t *testing.T) {
+		t.Parallel()
+
+		// A state from before hosts were recorded keeps the old behavior: a
+		// stop on another host succeeds, and the next start records its host.
+		h := newHarness(t)
+		start, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_START, nil)
+		require.Empty(t, start.GetError())
+		var legacy map[string]any
+		require.NoError(t, json.Unmarshal(start.GetState(), &legacy))
+		delete(legacy, "host")
+		state, err := json.Marshal(legacy)
+		require.NoError(t, err)
+		replicaB := sandboxtest.NewFakeRuntime()
+		replicaB.SetHostID("host-b")
+		h.runtime = replicaB
+		stop, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_STOP, state)
+		require.Empty(t, stop.GetError())
+		require.Equal(t, []string{"Stop"}, replicaB.Calls())
+		again, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_START, stop.GetState())
+		require.Empty(t, again.GetError())
+		require.Contains(t, string(again.GetState()), `"host":"host-b"`)
+	})
+
 	t.Run("CancelEndsABlockedRuntimeCall", func(t *testing.T) {
 		t.Parallel()
 

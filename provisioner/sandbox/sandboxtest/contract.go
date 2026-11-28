@@ -149,4 +149,15 @@ func RuntimeContract(t *testing.T, image string, newRuntime func(t *testing.T) s
 		_, err := rt.Status(t.Context(), req.ID)
 		require.ErrorIs(t, err, sandbox.ErrNotFound)
 	})
+
+	t.Run("HostIDIsStable", func(t *testing.T) {
+		t.Parallel()
+		rt, _ := setup(t)
+		first, err := rt.HostID(t.Context())
+		require.NoError(t, err)
+		require.NotEmpty(t, first)
+		again, err := rt.HostID(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, first, again)
+	})
 }

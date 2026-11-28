@@ -290,6 +290,19 @@ func (r *Runtime) RemoveVolume(ctx context.Context, name string) error {
 	return nil
 }
 
+// HostID returns the ID of the Docker daemon. Replicas that share one
+// daemon see the same ID, and replicas on their own local sockets do not.
+func (r *Runtime) HostID(ctx context.Context) (string, error) {
+	res, err := r.client.Info(ctx, client.InfoOptions{})
+	if err != nil {
+		return "", xerrors.Errorf("docker info: %w", err)
+	}
+	if res.Info.ID == "" {
+		return "", xerrors.New("the docker daemon reports no ID")
+	}
+	return res.Info.ID, nil
+}
+
 // inspect reads the container and fails with ErrNotOwned when it lacks
 // LabelSandbox.
 func (r *Runtime) inspect(ctx context.Context, containerID string) (sandbox.Container, error) {

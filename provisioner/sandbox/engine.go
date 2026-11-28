@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -53,11 +54,13 @@ func agentEntrypoint(arch string) []string {
 
 // stateBlob is the provisioner state the engine persists between builds.
 // ContainerID names the container of the workspace and AgentToken is the
-// token the container was created with.
+// token the container was created with. Host is the runtime host ID that
+// holds the container. A state from before hosts were recorded has none.
 type stateBlob struct {
 	ContainerID string `json:"container_id"`
 	BuildID     string `json:"build_id"`
 	AgentToken  string `json:"agent_token"`
+	Host        string `json:"host,omitempty"`
 }
 
 // ContainerName is the container ID of a workspace. It is deterministic so
@@ -205,6 +208,17 @@ func (e *Engine) Apply(sess *provisionersdk.Session, req *proto.ApplyRequest, ca
 	if state.ContainerID != "" && state.ContainerID != ContainerName(workspaceID) {
 		return &proto.ApplyComplete{Error: "the state names the container of another workspace"}
 	}
+	// Another coderd replica can reach another host, where a missing
+	// container would pass for a stopped or removed one.
+	host, err := e.runtime.HostID(ctx)
+	if err != nil {
+		return &proto.ApplyComplete{Error: "read the sandbox runtime host: " + err.Error()}
+	}
+	if state.Host != "" && state.Host != host {
+		return &proto.ApplyComplete{Error: fmt.Sprintf("the container of this workspace is on sandbox runtime host %q, but this coderd replica reaches host %q: "+
+			"retry the build until a replica that reaches %q runs it, or give every replica the same --sandbox-docker-host. "+
+			"If host %q is gone, delete the workspace with \"coder delete --orphan\"", state.Host, host, state.Host, state.Host)}
+	}
 	op, err := e.ops.Begin(ctx, workspaceID, buildID)
 	if err != nil {
 		return &proto.ApplyComplete{Error: "begin sandbox operation: " + err.Error()}
@@ -214,7 +228,7 @@ func (e *Engine) Apply(sess *provisionersdk.Session, req *proto.ApplyRequest, ca
 	var applyErr error
 	switch metadata.GetWorkspaceTransition() {
 	case proto.WorkspaceTransition_START:
-		next, applyErr = e.applyStart(ctx, spec, metadata, workspaceID, state)
+		next, applyErr = e.applyStart(ctx, spec, metadata, workspaceID, state, host)
 	case proto.WorkspaceTransition_STOP:
 		next, applyErr = e.applyStop(ctx, workspaceID, state)
 	case proto.WorkspaceTransition_DESTROY:
@@ -302,11 +316,12 @@ func (*Engine) Graph(sess *provisionersdk.Session, req *proto.GraphRequest, _ <-
 // another configuration. It keeps the recorded agent token and mints one only
 // when the state has none, so a replay from an older state still matches the
 // container it creates.
-func (e *Engine) applyStart(ctx context.Context, spec *Spec, metadata *proto.Metadata, workspaceID uuid.UUID, state stateBlob) (stateBlob, error) {
+func (e *Engine) applyStart(ctx context.Context, spec *Spec, metadata *proto.Metadata, workspaceID uuid.UUID, state stateBlob, host string) (stateBlob, error) {
 	next := stateBlob{
 		ContainerID: ContainerName(workspaceID),
 		BuildID:     metadata.GetWorkspaceBuildId(),
 		AgentToken:  state.AgentToken,
+		Host:        host,
 	}
 	if next.AgentToken == "" {
 		next.AgentToken = uuid.NewString()
