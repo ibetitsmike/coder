@@ -23,10 +23,11 @@ WHERE workspace_id = @workspace_id
 RETURNING *;
 
 -- name: ClaimSandboxOperation :one
--- Claims an intent of the newest build of the bound workspace. A stale
--- generation, another workspace or a second claim returns no row.
+-- Claims an intent of the newest build of the bound workspace and starts its
+-- lease of lease_seconds. A stale generation, another workspace or a second
+-- claim returns no row.
 UPDATE sandbox_operations AS op
-SET status = 'claimed', updated_at = now()
+SET status = 'claimed', lease_expires_at = now() + make_interval(secs => sqlc.arg('lease_seconds')::int), updated_at = now()
 WHERE op.id = @id
 	AND op.workspace_id = @workspace_id
 	AND op.status = 'intent'
