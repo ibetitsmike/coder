@@ -67,6 +67,7 @@ import {
 	MockWorkingMessages,
 } from "../components/ChatConversation/storyFixtures";
 import { RIGHT_PANEL_OPEN_KEY } from "../components/RightPanel/RightPanel";
+import { draftInputStorageKeyPrefix } from "../utils/draftStorage";
 import AgentChatPage from "./AgentChatPage";
 
 // ---------------------------------------------------------------------------
@@ -922,6 +923,12 @@ const meta: Meta<typeof AgentChatPageLayout> = {
 		}),
 	},
 	beforeEach: () => {
+		// Every story uses CHAT_ID, and the composer keeps its draft in
+		// localStorage, so a story that leaves text in the composer (such as
+		// a failed /clear, which restores "/clear") would seed the next
+		// story's composer with it.
+		const draftKey = `${draftInputStorageKeyPrefix}${CHAT_ID}`;
+		localStorage.removeItem(draftKey);
 		localStorage.removeItem(RIGHT_PANEL_OPEN_KEY);
 		spyOn(API, "getApiKey").mockRejectedValue(new Error("missing API key"));
 		spyOn(API.experimental, "updateChat").mockResolvedValue();
@@ -942,7 +949,10 @@ const meta: Meta<typeof AgentChatPageLayout> = {
 				byok_enabled: true,
 			},
 		]);
-		return () => localStorage.removeItem(RIGHT_PANEL_OPEN_KEY);
+		return () => {
+			localStorage.removeItem(draftKey);
+			localStorage.removeItem(RIGHT_PANEL_OPEN_KEY);
+		};
 	},
 };
 
@@ -3112,6 +3122,9 @@ export const SlashCompactYieldsToPersonalSkill: Story = {
 		});
 
 		const editor = await canvas.findByTestId("chat-message-input");
+		// A draft left by an earlier story would change what "/compact"
+		// matches in the menu.
+		expect(editor.textContent).toBe("");
 		await userEvent.click(editor);
 		await userEvent.keyboard("/compact");
 		// The menu offers only the personal skill (the built-in command
@@ -3194,6 +3207,7 @@ export const SendToErroredChatWithQueue: Story = {
 		loadedChatStore(CHAT_ID)?.applyServerChatStatus("error");
 
 		const editor = await canvas.findByTestId("chat-message-input");
+		expect(editor.textContent).toBe("");
 		await userEvent.click(editor);
 		await userEvent.type(editor, "Follow-up prompt");
 		await userEvent.keyboard("{Enter}");
