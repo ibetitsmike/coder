@@ -216,7 +216,7 @@ func (e *Engine) Apply(sess *provisionersdk.Session, req *proto.ApplyRequest, ca
 	}
 	if state.Host != "" && state.Host != host {
 		return &proto.ApplyComplete{Error: fmt.Sprintf("the container of this workspace is on sandbox runtime host %q, but this coderd replica reaches host %q: "+
-			"retry the build until a replica that reaches %q runs it, or give every replica the same --sandbox-docker-host. "+
+			"retry the build until a replica that reaches %q runs it. "+
 			"If host %q is gone, delete the workspace with \"coder delete --orphan\"", state.Host, host, state.Host, state.Host)}
 	}
 	op, err := e.ops.Begin(ctx, workspaceID, buildID)
@@ -230,7 +230,7 @@ func (e *Engine) Apply(sess *provisionersdk.Session, req *proto.ApplyRequest, ca
 	case proto.WorkspaceTransition_START:
 		next, applyErr = e.applyStart(ctx, spec, metadata, workspaceID, state, host)
 	case proto.WorkspaceTransition_STOP:
-		next, applyErr = e.applyStop(ctx, workspaceID, state)
+		next, applyErr = e.applyStop(ctx, workspaceID, state, host)
 	case proto.WorkspaceTransition_DESTROY:
 		applyErr = e.applyDestroy(ctx, workspaceID)
 	default:
@@ -367,11 +367,15 @@ func (e *Engine) applyStart(ctx context.Context, spec *Spec, metadata *proto.Met
 
 // applyStop stops the container and keeps the state, so a later start keeps
 // the agent token. It stops the deterministic name, which also covers a
-// container that a crashed start left running without a state.
-func (e *Engine) applyStop(ctx context.Context, workspaceID uuid.UUID, state stateBlob) (stateBlob, error) {
+// container that a crashed start left running without a state. A state from
+// before hosts were recorded takes the host where the container was found.
+func (e *Engine) applyStop(ctx context.Context, workspaceID uuid.UUID, state stateBlob, host string) (stateBlob, error) {
 	err := e.runtime.Stop(ctx, ContainerName(workspaceID), stopTimeout)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return state, xerrors.Errorf("stop container: %w", err)
+	}
+	if err == nil {
+		state.Host = host
 	}
 	return state, nil
 }

@@ -1019,10 +1019,10 @@ Configure the sandbox provisioner of the fork-sandbox-provisioner experiment.
       --sandbox-runtime string, $CODER_SANDBOX_RUNTIME
           The container runtime of the sandbox provisioner when the
           fork-sandbox-provisioner experiment is enabled. "docker" uses a Docker
-          daemon. A build fails when its replica reaches another daemon than the
-          one that holds the workspace's container, so give every coderd replica
-          the same --sandbox-docker-host. Empty registers no sandbox
-          provisioner.
+          daemon. It supports one coderd replica only, because the replicas do
+          not serialize the builds of a workspace. A build that runs on a
+          replica that reaches another daemon than the one that holds the
+          workspace's container fails. Empty registers no sandbox provisioner.
 
 TELEMETRY OPTIONS: 
 Telemetry is critical to our ability to improve Coder. We strip all personal

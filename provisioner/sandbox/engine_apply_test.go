@@ -278,7 +278,7 @@ func TestEngineApply(t *testing.T) {
 		for _, tr := range []proto.WorkspaceTransition{proto.WorkspaceTransition_STOP, proto.WorkspaceTransition_DESTROY, proto.WorkspaceTransition_START} {
 			b := h.ops.NewBuild(h.ws)
 			apply, _ := h.build(t, b, tr, start.GetState())
-			for _, want := range []string{`host "host-a"`, `host "host-b"`, "--sandbox-docker-host", "coder delete --orphan"} {
+			for _, want := range []string{`host "host-a"`, `host "host-b"`, "retry the build", "coder delete --orphan"} {
 				require.Contains(t, apply.GetError(), want, tr.String())
 			}
 			require.Empty(t, replicaB.Calls(), tr.String())
@@ -298,7 +298,9 @@ func TestEngineApply(t *testing.T) {
 
 		// A state from before hosts were recorded keeps the old behavior: a
 		// stop on another host succeeds, and the next start records its host.
+		// A stop that finds the container records its host.
 		h := newHarness(t)
+		h.rt.SetHostID("host-a")
 		start, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_START, nil)
 		require.Empty(t, start.GetError())
 		var legacy map[string]any
@@ -312,6 +314,12 @@ func TestEngineApply(t *testing.T) {
 		stop, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_STOP, state)
 		require.Empty(t, stop.GetError())
 		require.Equal(t, []string{"Stop"}, replicaB.Calls())
+		require.NotContains(t, string(stop.GetState()), `"host"`)
+		h.runtime = h.rt
+		found, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_STOP, state)
+		require.Empty(t, found.GetError())
+		require.Contains(t, string(found.GetState()), `"host":"host-a"`)
+		h.runtime = replicaB
 		again, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_START, stop.GetState())
 		require.Empty(t, again.GetError())
 		require.Contains(t, string(again.GetState()), `"host":"host-b"`)

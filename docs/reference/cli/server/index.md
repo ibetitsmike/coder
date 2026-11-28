@@ -2362,7 +2362,7 @@ The bundle ID of the iOS app that receives the chat pushes. The app must belong 
 | Environment | <code>$CODER_SANDBOX_RUNTIME</code> |
 | YAML        | <code>sandbox.runtime</code>        |
 
-The container runtime of the sandbox provisioner when the fork-sandbox-provisioner experiment is enabled. "docker" uses a Docker daemon. A build fails when its replica reaches another daemon than the one that holds the workspace's container, so give every coderd replica the same --sandbox-docker-host. Empty registers no sandbox provisioner.
+The container runtime of the sandbox provisioner when the fork-sandbox-provisioner experiment is enabled. "docker" uses a Docker daemon. It supports one coderd replica only, because the replicas do not serialize the builds of a workspace. A build that runs on a replica that reaches another daemon than the one that holds the workspace's container fails. Empty registers no sandbox provisioner.
 
 ### --sandbox-docker-host
 
