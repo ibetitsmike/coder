@@ -31,7 +31,7 @@ import (
 // editing, or reclassifying an agent definition would otherwise dirty every
 // chat without changing anything it can see. Unknown
 // body kinds or statuses cannot occur today (the push validator rejects
-// them); they are skipped rather than mis-hashed.
+// them); they are skipped rather than hashed wrongly.
 func (p *Server) DriftHash(rows []database.UpsertWorkspaceAgentContextResourceParams, _ []byte) []byte {
 	pluginsOn := p.experiments.Enabled(codersdk.ExperimentForkPluginPacks)
 	definitionsOn := p.experiments.Enabled(codersdk.ExperimentForkAgentDefinitions)

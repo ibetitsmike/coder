@@ -669,11 +669,11 @@ func (p *Server) appendWorkflowReportTool(tools []fantasy.AgentTool, chat databa
 		return nil, xerrors.Errorf("build workflow_report for chat %s: %w", chat.ID, err)
 	}
 	// The label is chatd's own and a child chat cannot receive one any
-	// other way, so an unparseable label is a corrupt column, not a
+	// other way, so an unparsable label is a corrupt column, not a
 	// spoofing attempt. The tool still validates; it only cannot journal
 	// an orphaned report, which the warning names.
 	if id, err := uuid.Parse(chat.Labels[workflowRunLabel]); err != nil {
-		p.logger.Warn(context.Background(), "workflow step chat has an unparseable run label",
+		p.logger.Warn(context.Background(), "workflow step chat has an unparsable run label",
 			slog.F("chat_id", chat.ID), slog.F("label", chat.Labels[workflowRunLabel]), slog.Error(err))
 	} else {
 		tool.p, tool.runID, tool.chatID = p, id, chat.ID
