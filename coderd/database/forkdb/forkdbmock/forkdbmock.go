@@ -985,6 +985,21 @@ func (mr *MockStoreMockRecorder) GetLinkablePluginsByUserID(ctx, userID any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetLinkablePluginsByUserID", reflect.TypeOf((*MockStore)(nil).GetLinkablePluginsByUserID), ctx, userID)
 }
 
+// GetLiveOlderSandboxLease mocks base method.
+func (m *MockStore) GetLiveOlderSandboxLease(ctx context.Context, arg forkdb.GetLiveOlderSandboxLeaseParams) (forkdb.SandboxOperation, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetLiveOlderSandboxLease", ctx, arg)
+	ret0, _ := ret[0].(forkdb.SandboxOperation)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetLiveOlderSandboxLease indicates an expected call of GetLiveOlderSandboxLease.
+func (mr *MockStoreMockRecorder) GetLiveOlderSandboxLease(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetLiveOlderSandboxLease", reflect.TypeOf((*MockStore)(nil).GetLiveOlderSandboxLease), ctx, arg)
+}
+
 // GetOrganizationAgentDefinitionByName mocks base method.
 func (m *MockStore) GetOrganizationAgentDefinitionByName(ctx context.Context, arg forkdb.GetOrganizationAgentDefinitionByNameParams) (forkdb.AgentDefinition, error) {
 	m.ctrl.T.Helper()
@@ -2203,6 +2218,20 @@ func (mr *MockStoreMockRecorder) ReleasePluginLeases(ctx, runnerID any) *gomock.
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReleasePluginLeases", reflect.TypeOf((*MockStore)(nil).ReleasePluginLeases), ctx, runnerID)
 }
 
+// ReleaseSandboxOperationLease mocks base method.
+func (m *MockStore) ReleaseSandboxOperationLease(ctx context.Context, arg forkdb.ReleaseSandboxOperationLeaseParams) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReleaseSandboxOperationLease", ctx, arg)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ReleaseSandboxOperationLease indicates an expected call of ReleaseSandboxOperationLease.
+func (mr *MockStoreMockRecorder) ReleaseSandboxOperationLease(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReleaseSandboxOperationLease", reflect.TypeOf((*MockStore)(nil).ReleaseSandboxOperationLease), ctx, arg)
+}
+
 // ReleaseWorkflowRuns mocks base method.
 func (m *MockStore) ReleaseWorkflowRuns(ctx context.Context, arg forkdb.ReleaseWorkflowRunsParams) (int64, error) {
 	m.ctrl.T.Helper()
@@ -2231,6 +2260,21 @@ func (m *MockStore) RenewPluginLeases(ctx context.Context, arg forkdb.RenewPlugi
 func (mr *MockStoreMockRecorder) RenewPluginLeases(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RenewPluginLeases", reflect.TypeOf((*MockStore)(nil).RenewPluginLeases), ctx, arg)
+}
+
+// RenewSandboxOperationLease mocks base method.
+func (m *MockStore) RenewSandboxOperationLease(ctx context.Context, arg forkdb.RenewSandboxOperationLeaseParams) (forkdb.SandboxOperation, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RenewSandboxOperationLease", ctx, arg)
+	ret0, _ := ret[0].(forkdb.SandboxOperation)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RenewSandboxOperationLease indicates an expected call of RenewSandboxOperationLease.
+func (mr *MockStoreMockRecorder) RenewSandboxOperationLease(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RenewSandboxOperationLease", reflect.TypeOf((*MockStore)(nil).RenewSandboxOperationLease), ctx, arg)
 }
 
 // RetireChatDescendantQuestion mocks base method.

@@ -7,6 +7,7 @@ package forkdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -21,7 +22,7 @@ WHERE op.id = $1
 		SELECT MAX(wb.build_number) FROM workspace_builds AS wb
 		WHERE wb.workspace_id = $2
 	)
-RETURNING op.id, op.organization_id, op.workspace_id, op.workspace_build_id, op.transition, op.generation, op.status, op.created_at, op.updated_at
+RETURNING op.id, op.organization_id, op.workspace_id, op.workspace_build_id, op.transition, op.generation, op.status, op.created_at, op.updated_at, op.lease_expires_at
 `
 
 type ClaimSandboxOperationParams struct {
@@ -44,6 +45,7 @@ func (q *Queries) ClaimSandboxOperation(ctx context.Context, arg ClaimSandboxOpe
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LeaseExpiresAt,
 	)
 	return i, err
 }
@@ -74,7 +76,7 @@ WHERE op.id = $2
 		SELECT MAX(wb.build_number) FROM workspace_builds AS wb
 		WHERE wb.workspace_id = $3
 	)
-RETURNING op.id, op.organization_id, op.workspace_id, op.workspace_build_id, op.transition, op.generation, op.status, op.created_at, op.updated_at
+RETURNING op.id, op.organization_id, op.workspace_id, op.workspace_build_id, op.transition, op.generation, op.status, op.created_at, op.updated_at, op.lease_expires_at
 `
 
 type CompleteSandboxOperationParams struct {
@@ -98,12 +100,48 @@ func (q *Queries) CompleteSandboxOperation(ctx context.Context, arg CompleteSand
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LeaseExpiresAt,
+	)
+	return i, err
+}
+
+const getLiveOlderSandboxLease = `-- name: GetLiveOlderSandboxLease :one
+SELECT id, organization_id, workspace_id, workspace_build_id, transition, generation, status, created_at, updated_at, lease_expires_at FROM sandbox_operations
+WHERE workspace_id = $1
+	AND generation < $2
+	AND lease_expires_at > $3::timestamptz
+ORDER BY lease_expires_at DESC
+LIMIT 1
+`
+
+type GetLiveOlderSandboxLeaseParams struct {
+	WorkspaceID uuid.UUID `db:"workspace_id" json:"workspace_id"`
+	Generation  int64     `db:"generation" json:"generation"`
+	Now         time.Time `db:"now" json:"now"`
+}
+
+// Returns the older operation of the workspace whose lease lasts longest
+// past now, or no row when no older operation holds a live lease.
+func (q *Queries) GetLiveOlderSandboxLease(ctx context.Context, arg GetLiveOlderSandboxLeaseParams) (SandboxOperation, error) {
+	row := q.db.QueryRowContext(ctx, getLiveOlderSandboxLease, arg.WorkspaceID, arg.Generation, arg.Now)
+	var i SandboxOperation
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.WorkspaceID,
+		&i.WorkspaceBuildID,
+		&i.Transition,
+		&i.Generation,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.LeaseExpiresAt,
 	)
 	return i, err
 }
 
 const getSandboxOperation = `-- name: GetSandboxOperation :one
-SELECT id, organization_id, workspace_id, workspace_build_id, transition, generation, status, created_at, updated_at FROM sandbox_operations WHERE id = $1
+SELECT id, organization_id, workspace_id, workspace_build_id, transition, generation, status, created_at, updated_at, lease_expires_at FROM sandbox_operations WHERE id = $1
 `
 
 func (q *Queries) GetSandboxOperation(ctx context.Context, id uuid.UUID) (SandboxOperation, error) {
@@ -119,6 +157,7 @@ func (q *Queries) GetSandboxOperation(ctx context.Context, id uuid.UUID) (Sandbo
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LeaseExpiresAt,
 	)
 	return i, err
 }
@@ -130,7 +169,7 @@ FROM workspace_builds AS wb
 JOIN workspaces AS w ON w.id = wb.workspace_id
 WHERE wb.id = $2::uuid
 ON CONFLICT (workspace_build_id) DO UPDATE SET updated_at = sandbox_operations.updated_at
-RETURNING id, organization_id, workspace_id, workspace_build_id, transition, generation, status, created_at, updated_at
+RETURNING id, organization_id, workspace_id, workspace_build_id, transition, generation, status, created_at, updated_at, lease_expires_at
 `
 
 type InsertSandboxOperationParams struct {
@@ -153,6 +192,63 @@ func (q *Queries) InsertSandboxOperation(ctx context.Context, arg InsertSandboxO
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LeaseExpiresAt,
+	)
+	return i, err
+}
+
+const releaseSandboxOperationLease = `-- name: ReleaseSandboxOperationLease :exec
+UPDATE sandbox_operations
+SET lease_expires_at = NULL
+WHERE id = $1 AND workspace_id = $2
+`
+
+type ReleaseSandboxOperationLeaseParams struct {
+	ID          uuid.UUID `db:"id" json:"id"`
+	WorkspaceID uuid.UUID `db:"workspace_id" json:"workspace_id"`
+}
+
+// Ends the lease of an operation, whatever its status.
+func (q *Queries) ReleaseSandboxOperationLease(ctx context.Context, arg ReleaseSandboxOperationLeaseParams) error {
+	_, err := q.db.ExecContext(ctx, releaseSandboxOperationLease, arg.ID, arg.WorkspaceID)
+	return err
+}
+
+const renewSandboxOperationLease = `-- name: RenewSandboxOperationLease :one
+UPDATE sandbox_operations AS op
+SET lease_expires_at = $1::timestamptz
+WHERE op.id = $2
+	AND op.workspace_id = $3
+	AND op.status = 'claimed'
+	AND op.generation = (
+		SELECT MAX(wb.build_number) FROM workspace_builds AS wb
+		WHERE wb.workspace_id = $3
+	)
+RETURNING op.id, op.organization_id, op.workspace_id, op.workspace_build_id, op.transition, op.generation, op.status, op.created_at, op.updated_at, op.lease_expires_at
+`
+
+type RenewSandboxOperationLeaseParams struct {
+	LeaseExpiresAt time.Time `db:"lease_expires_at" json:"lease_expires_at"`
+	ID             uuid.UUID `db:"id" json:"id"`
+	WorkspaceID    uuid.UUID `db:"workspace_id" json:"workspace_id"`
+}
+
+// Extends the lease of a claimed operation of the newest build, else
+// returns no row.
+func (q *Queries) RenewSandboxOperationLease(ctx context.Context, arg RenewSandboxOperationLeaseParams) (SandboxOperation, error) {
+	row := q.db.QueryRowContext(ctx, renewSandboxOperationLease, arg.LeaseExpiresAt, arg.ID, arg.WorkspaceID)
+	var i SandboxOperation
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.WorkspaceID,
+		&i.WorkspaceBuildID,
+		&i.Transition,
+		&i.Generation,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.LeaseExpiresAt,
 	)
 	return i, err
 }
@@ -163,7 +259,7 @@ SET status = 'superseded', updated_at = now()
 WHERE workspace_id = $1
 	AND generation < $2
 	AND status IN ('intent', 'claimed', 'superseded')
-RETURNING id, organization_id, workspace_id, workspace_build_id, transition, generation, status, created_at, updated_at
+RETURNING id, organization_id, workspace_id, workspace_build_id, transition, generation, status, created_at, updated_at, lease_expires_at
 `
 
 type SupersedeSandboxOperationsParams struct {
@@ -192,6 +288,7 @@ func (q *Queries) SupersedeSandboxOperations(ctx context.Context, arg SupersedeS
 			&i.Status,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.LeaseExpiresAt,
 		); err != nil {
 			return nil, err
 		}

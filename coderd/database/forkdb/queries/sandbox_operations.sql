@@ -36,6 +36,36 @@ WHERE op.id = @id
 	)
 RETURNING op.*;
 
+-- name: GetLiveOlderSandboxLease :one
+-- Returns the older operation of the workspace whose lease lasts longest
+-- past now, or no row when no older operation holds a live lease.
+SELECT * FROM sandbox_operations
+WHERE workspace_id = @workspace_id
+	AND generation < @generation
+	AND lease_expires_at > @now::timestamptz
+ORDER BY lease_expires_at DESC
+LIMIT 1;
+
+-- name: RenewSandboxOperationLease :one
+-- Extends the lease of a claimed operation of the newest build, else
+-- returns no row.
+UPDATE sandbox_operations AS op
+SET lease_expires_at = @lease_expires_at::timestamptz
+WHERE op.id = @id
+	AND op.workspace_id = @workspace_id
+	AND op.status = 'claimed'
+	AND op.generation = (
+		SELECT MAX(wb.build_number) FROM workspace_builds AS wb
+		WHERE wb.workspace_id = @workspace_id
+	)
+RETURNING op.*;
+
+-- name: ReleaseSandboxOperationLease :exec
+-- Ends the lease of an operation, whatever its status.
+UPDATE sandbox_operations
+SET lease_expires_at = NULL
+WHERE id = @id AND workspace_id = @workspace_id;
+
 -- name: CompleteSandboxOperation :one
 -- Finishes a claimed operation of the newest build as done or failed, else
 -- returns no row. Done marks older superseded operations reconciled.

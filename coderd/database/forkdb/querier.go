@@ -188,6 +188,9 @@ type Querier interface {
 	// the organization name, for the list of plugins the user can link to. It
 	// leaves out the config, so no caller decrypts it.
 	GetLinkablePluginsByUserID(ctx context.Context, userID uuid.UUID) ([]GetLinkablePluginsByUserIDRow, error)
+	// Returns the older operation of the workspace whose lease lasts longest
+	// past now, or no row when no older operation holds a live lease.
+	GetLiveOlderSandboxLease(ctx context.Context, arg GetLiveOlderSandboxLeaseParams) (SandboxOperation, error)
 	GetOrganizationAgentDefinitionByName(ctx context.Context, arg GetOrganizationAgentDefinitionByNameParams) (AgentDefinition, error)
 	GetOrganizationAgentDefinitionByNameForUpdate(ctx context.Context, arg GetOrganizationAgentDefinitionByNameForUpdateParams) (AgentDefinition, error)
 	GetOrganizationSavedWorkflowByName(ctx context.Context, arg GetOrganizationSavedWorkflowByNameParams) (SavedWorkflow, error)
@@ -409,6 +412,8 @@ type Querier interface {
 	// replaces the text. No row changes when the watch is delivered.
 	RecordPullRequestWatchPoll(ctx context.Context, arg RecordPullRequestWatchPollParams) (int64, error)
 	ReleasePluginLeases(ctx context.Context, runnerID uuid.UUID) error
+	// Ends the lease of an operation, whatever its status.
+	ReleaseSandboxOperationLease(ctx context.Context, arg ReleaseSandboxOperationLeaseParams) error
 	// chatd runs this when it closes: the runs it still owns stay open as
 	// interrupted at once, so the next process can resume them without waiting
 	// for the stale window. err_text, not error: it becomes a mock parameter
@@ -418,6 +423,9 @@ type Querier interface {
 	// id and updated_at, so a renewal reads and decrypts no config: the replica
 	// reads a full row only when updated_at changed.
 	RenewPluginLeases(ctx context.Context, arg RenewPluginLeasesParams) ([]RenewPluginLeasesRow, error)
+	// Extends the lease of a claimed operation of the newest build, else
+	// returns no row.
+	RenewSandboxOperationLease(ctx context.Context, arg RenewSandboxOperationLeaseParams) (SandboxOperation, error)
 	// Marks the pending question of @chat_id answered by the user messages that
 	// the transaction inserts into the chat's history. @compressed is true when
 	// one of them is a context boundary, a clear or a compaction, which retires
