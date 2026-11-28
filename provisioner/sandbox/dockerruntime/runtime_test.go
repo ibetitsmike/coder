@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/volume"
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 
@@ -83,6 +85,121 @@ func TestForeignContainer(t *testing.T) {
 	in, err := c.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	require.NoError(t, err)
 	require.Equal(t, container.StateCreated, in.Container.State.Status)
+}
+
+// TestVolumeKeepsData checks that a file written to a volume is still there
+// in a new container, and that the runtime refuses a volume of the name that
+// it did not create.
+func TestVolumeKeepsData(t *testing.T) {
+	t.Parallel()
+	rt := newRuntime(t)
+	ctx := testutil.Context(t, testutil.WaitSuperLong)
+	c, err := client.New(client.FromEnv, client.WithAPIVersionNegotiation())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+
+	id := "sbx-volume-" + uuid.NewString()
+	vol := id + "-data"
+	t.Cleanup(func() {
+		_ = rt.Remove(context.Background(), id)
+		_ = rt.RemoveVolume(context.Background(), vol)
+	})
+	run := func(script string) int {
+		t.Helper()
+		_, err := rt.Create(ctx, sandbox.CreateRequest{
+			ID: id, Image: testImage, Entrypoint: []string{"sh", "-c", script},
+			Volumes: []sandbox.VolumeMount{{Name: vol, Path: "/data"}},
+		})
+		require.NoError(t, err)
+		require.NoError(t, rt.Start(ctx, id))
+		require.Eventually(t, func() bool {
+			got, err := rt.Status(ctx, id)
+			return err == nil && got.State == sandbox.ContainerStateStopped
+		}, testutil.WaitLong, testutil.IntervalFast)
+		in, err := c.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+		require.NoError(t, err)
+		require.NoError(t, rt.Remove(ctx, id))
+		return in.Container.State.ExitCode
+	}
+	require.Equal(t, 0, run("echo kept > /data/marker"))
+	require.Equal(t, 0, run("test \"$(cat /data/marker)\" = kept"))
+
+	foreign := "sbx-foreign-" + uuid.NewString()
+	_, err = c.VolumeCreate(ctx, client.VolumeCreateOptions{Name: foreign})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.VolumeRemove(context.Background(), foreign, client.VolumeRemoveOptions{}) })
+	_, err = rt.Create(ctx, sandbox.CreateRequest{
+		ID: "sbx-foreign-" + uuid.NewString(), Image: testImage,
+		Volumes: []sandbox.VolumeMount{{Name: foreign, Path: "/data"}},
+	})
+	require.ErrorIs(t, err, dockerruntime.ErrNotOwned)
+	require.ErrorIs(t, rt.RemoveVolume(ctx, foreign), dockerruntime.ErrNotOwned)
+	names, err := rt.Volumes(ctx, foreign)
+	require.NoError(t, err)
+	require.Empty(t, names)
+}
+
+// TestRemoveVolumeWaitsForCreate checks that a volume removal cannot reach
+// the daemon between the volume create and the container create of a
+// Create that mounts it.
+func TestRemoveVolumeWaitsForCreate(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var calls []string
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	labeled := volume.Volume{Name: "sbx-v-home", Labels: map[string]string{dockerruntime.LabelSandbox: "true"}}
+	config := &container.Config{Labels: labeled.Labels}
+	docker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		call := r.Method + " " + r.URL.Path[strings.Index(r.URL.Path[1:], "/")+1:]
+		mu.Lock()
+		calls = append(calls, call)
+		mu.Unlock()
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/_ping"):
+			w.Header().Set("Api-Version", "1.47")
+			_, _ = w.Write([]byte("OK"))
+		case call == "POST /volumes/create":
+			close(entered)
+			<-release
+			_ = json.NewEncoder(w).Encode(labeled)
+		case call == "GET /volumes/sbx-v-home":
+			_ = json.NewEncoder(w).Encode(labeled)
+		case call == "DELETE /volumes/sbx-v-home":
+			w.WriteHeader(http.StatusNoContent)
+		case call == "POST /containers/create":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(container.CreateResponse{ID: "id"})
+		default:
+			_ = json.NewEncoder(w).Encode(container.InspectResponse{Config: config, State: &container.State{Status: container.StateCreated}})
+		}
+	}))
+	t.Cleanup(docker.Close)
+	t.Cleanup(unblock)
+	ctx := testutil.Context(t, testutil.WaitShort)
+	rt, err := dockerruntime.New(ctx, "tcp://"+docker.Listener.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Close() })
+
+	created := make(chan error, 1)
+	go func() {
+		_, err := rt.Create(ctx, sandbox.CreateRequest{ID: "sbx-v", Image: testImage, Volumes: []sandbox.VolumeMount{{Name: "sbx-v-home", Path: "/home"}}})
+		created <- err
+	}()
+	testutil.TryReceive(ctx, t, entered)
+	removed := make(chan error, 1)
+	go func() { removed <- rt.RemoveVolume(ctx, "sbx-v-home") }()
+	select {
+	case err := <-removed:
+		t.Fatalf("the removal ran during the create: %v", err)
+	case <-time.After(testutil.IntervalMedium):
+	}
+	unblock()
+	require.NoError(t, testutil.TryReceive(ctx, t, created))
+	require.NoError(t, testutil.TryReceive(ctx, t, removed))
+	mu.Lock()
+	defer mu.Unlock()
+	require.Less(t, slices.Index(calls, "POST /containers/create"), slices.Index(calls, "GET /volumes/sbx-v-home"))
 }
 
 // TestCreateMapsLoopbackToTheHost checks what the runtime asks the daemon
