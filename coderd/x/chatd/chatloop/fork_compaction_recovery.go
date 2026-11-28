@@ -30,7 +30,8 @@ var errCompactionSummaryTruncated = xerrors.New("compaction summary was truncate
 
 // forkRecoveredSummary runs the fork-compaction-recovery hook of the summary
 // request loop in compaction.go. It passes every result that is not the output
-// cap truncation through unchanged, so upstream behavior is byte-identical.
+// cap truncation through unchanged; the experiment-off path returns the fork's
+// own copy of the truncation error, whose text matches upstream.
 // With the experiment off the truncation error comes back as is. With it on,
 // the summary call retries once with reasoning at low effort and the same
 // output cap: reasoning consumed the cap, so the summary text has room
@@ -38,8 +39,8 @@ var errCompactionSummaryTruncated = xerrors.New("compaction summary was truncate
 // accepts, and a retry is skipped when the call already ran at low or below,
 // because no smaller effort exists to try. A retry that fails, or that also
 // returns no text, re-raises the truncation error so the compaction fails
-// terminally exactly as it would upstream. A retry that the task context
-// canceled propagates its cancellation error, so the generation loop and the
+// terminally exactly as it would upstream. A retry whose error carries a
+// cancellation propagates that error instead, so the generation loop and the
 // compaction debug run see an interrupted request, not a truncated one. The
 // options pointer is the one the streamSummaryText closure reads, so setting
 // the stage effort before the retry labels the retry's model call span with
@@ -108,10 +109,11 @@ func forkSummaryRecoveryCall(call fantasy.Call, provider string) (fantasy.Call, 
 		provider = fantasyopenaicompat.Name
 	case fantasyopenai.Name, fantasyopenaicompat.Name, fantasyanthropic.Name:
 	default:
-		// Azure, Bedrock and the gateways resolve to openai or openai-compat
-		// clients; any other resolved provider owns no options block here.
-		// An empty normalized provider keeps the old any-block behavior,
-		// because some call paths carry no resolved provider.
+		// Azure, OpenRouter and Vercel resolve to openai-compat clients and
+		// Bedrock to anthropic or openai, so their options live in a block
+		// this fork keys by wire provider. A resolved provider the fork does
+		// not key falls back to lowering any lowerable block, because some
+		// call paths carry no resolved provider.
 		provider = ""
 	}
 	options := make(fantasy.ProviderOptions, len(call.ProviderOptions))

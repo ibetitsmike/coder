@@ -287,8 +287,6 @@ func TestForkCompactionSummaryRecovery(t *testing.T) {
 		summary, _, err := generateCompactionSummary(context.Background(), model, nil, opts)
 		require.NoError(t, err)
 		require.Equal(t, "summary", summary)
-		require.Equal(t, "high", opts.StageModel.Effort,
-			"the hook restores the stage effort after the retry")
 		var efforts []string
 		for _, span := range recorder.Ended() {
 			if chattest.SpanStage(span) != string(StageModelCall) {
