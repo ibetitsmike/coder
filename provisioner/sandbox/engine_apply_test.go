@@ -282,7 +282,8 @@ func TestEngineApply(t *testing.T) {
 				require.Contains(t, apply.GetError(), want, tr.String())
 			}
 			require.Empty(t, replicaB.Calls(), tr.String())
-			require.Empty(t, h.ops.Status(b), tr.String())
+			require.Equal(t, sandboxtest.OperationFailed, h.ops.Status(b), tr.String())
+			require.JSONEq(t, string(start.GetState()), string(apply.GetState()), tr.String())
 		}
 		require.Equal(t, sandbox.ContainerStateRunning, h.rt.Containers()[sandbox.ContainerName(h.ws)].State)
 
@@ -386,6 +387,7 @@ func TestEngineApply(t *testing.T) {
 				require.Equal(t, sandbox.ContainerStateRunning, h.rt.Containers()[name].State)
 			case proto.WorkspaceTransition_STOP:
 				require.Equal(t, sandbox.ContainerStateStopped, h.rt.Containers()[name].State)
+				require.Contains(t, string(apply.GetState()), `"host":"fake-`)
 			default:
 				require.Empty(t, apply.GetState())
 				require.Empty(t, h.rt.Containers())
@@ -419,6 +421,7 @@ func TestEngineApply(t *testing.T) {
 		h := newHarness(t)
 		old := h.ops.NewBuild(h.ws)
 		h.ops.NewBuild(h.ws)
+		h.rt.Fail("HostID", xerrors.New("docker is down"))
 		apply, _ := h.build(t, old, proto.WorkspaceTransition_START, nil)
 		require.Contains(t, apply.GetError(), "superseded")
 		require.Empty(t, apply.GetState())

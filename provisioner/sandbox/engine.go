@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -128,6 +127,22 @@ func writeState(sess *provisionersdk.Session, data []byte) error {
 	return os.WriteFile(filepath.Join(sess.Files.WorkDirectory(), StateFileName), data, 0o600)
 }
 
+// fence returns the host ID of the runtime. It fails when the state records
+// another host, where a missing container would pass for a stopped or
+// removed one. A state from before hosts were recorded passes.
+func (e *Engine) fence(ctx context.Context, state stateBlob) (string, error) {
+	host, err := e.runtime.HostID(ctx)
+	if err != nil {
+		return "", xerrors.Errorf("read the sandbox runtime host: %w", err)
+	}
+	if state.Host != "" && state.Host != host {
+		return "", xerrors.Errorf("the container of this workspace is on sandbox runtime host %q, but this coderd replica reaches host %q: "+
+			"retry the build until a replica that reaches %q runs it. "+
+			"If host %q is gone, delete the workspace with \"coder delete --orphan\"", state.Host, host, state.Host, state.Host)
+	}
+	return host, nil
+}
+
 // specDailyCost derives the daily cost from the spec's resources: one unit,
 // plus one per started 1024 CPU millis and per started 2048 MiB.
 func specDailyCost(spec *Spec) int32 {
@@ -208,33 +223,24 @@ func (e *Engine) Apply(sess *provisionersdk.Session, req *proto.ApplyRequest, ca
 	if state.ContainerID != "" && state.ContainerID != ContainerName(workspaceID) {
 		return &proto.ApplyComplete{Error: "the state names the container of another workspace"}
 	}
-	// Another coderd replica can reach another host, where a missing
-	// container would pass for a stopped or removed one.
-	host, err := e.runtime.HostID(ctx)
-	if err != nil {
-		return &proto.ApplyComplete{Error: "read the sandbox runtime host: " + err.Error()}
-	}
-	if state.Host != "" && state.Host != host {
-		return &proto.ApplyComplete{Error: fmt.Sprintf("the container of this workspace is on sandbox runtime host %q, but this coderd replica reaches host %q: "+
-			"retry the build until a replica that reaches %q runs it. "+
-			"If host %q is gone, delete the workspace with \"coder delete --orphan\"", state.Host, host, state.Host, state.Host)}
-	}
 	op, err := e.ops.Begin(ctx, workspaceID, buildID)
 	if err != nil {
 		return &proto.ApplyComplete{Error: "begin sandbox operation: " + err.Error()}
 	}
 
-	var next stateBlob
-	var applyErr error
-	switch metadata.GetWorkspaceTransition() {
-	case proto.WorkspaceTransition_START:
+	next := state
+	host, applyErr := e.fence(ctx, state)
+	switch {
+	case applyErr != nil:
+		// A fenced build keeps the state, so the next build is fenced too.
+	case metadata.GetWorkspaceTransition() == proto.WorkspaceTransition_START:
 		next, applyErr = e.applyStart(ctx, spec, metadata, workspaceID, state, host)
-	case proto.WorkspaceTransition_STOP:
+	case metadata.GetWorkspaceTransition() == proto.WorkspaceTransition_STOP:
 		next, applyErr = e.applyStop(ctx, workspaceID, state, host)
-	case proto.WorkspaceTransition_DESTROY:
-		applyErr = e.applyDestroy(ctx, workspaceID)
+	case metadata.GetWorkspaceTransition() == proto.WorkspaceTransition_DESTROY:
+		next, applyErr = stateBlob{}, e.applyDestroy(ctx, workspaceID)
 	default:
-		applyErr = xerrors.New("unknown transition")
+		next, applyErr = stateBlob{}, xerrors.New("unknown transition")
 	}
 
 	if err := e.ops.Complete(sess.Context(), op, applyErr); err != nil {
@@ -375,7 +381,7 @@ func (e *Engine) applyStop(ctx context.Context, workspaceID uuid.UUID, state sta
 		return state, xerrors.Errorf("stop container: %w", err)
 	}
 	if err == nil {
-		state.Host = host
+		state.ContainerID, state.Host = ContainerName(workspaceID), host
 	}
 	return state, nil
 }
