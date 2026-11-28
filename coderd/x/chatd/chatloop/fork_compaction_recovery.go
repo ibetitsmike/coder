@@ -7,15 +7,19 @@ package chatloop
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"charm.land/fantasy"
 	fantasyanthropic "charm.land/fantasy/providers/anthropic"
+	fantasygoogle "charm.land/fantasy/providers/google"
 	fantasyopenai "charm.land/fantasy/providers/openai"
 	fantasyopenaicompat "charm.land/fantasy/providers/openaicompat"
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
+	"github.com/coder/coder/v2/codersdk"
 )
 
 // errCompactionSummaryTruncated is the error a summary stream that produced no
@@ -34,11 +38,17 @@ var errCompactionSummaryTruncated = xerrors.New("compaction summary was truncate
 // accepts, and a retry is skipped when the call already ran at low or below,
 // because no smaller effort exists to try. A retry that fails, or that also
 // returns no text, re-raises the truncation error so the compaction fails
-// terminally exactly as it would upstream.
+// terminally exactly as it would upstream. A retry that the task context
+// canceled propagates its cancellation error, so the generation loop and the
+// compaction debug run see an interrupted request, not a truncated one. The
+// options pointer is the one the streamSummaryText closure reads, so setting
+// the stage effort before the retry labels the retry's model call span with
+// the effort it actually sent, and restoring it after the retry keeps the
+// configured effort for later calls in the loop.
 func forkRecoveredSummary(
 	ctx context.Context,
 	call fantasy.Call,
-	options GenerateCompactionOptions,
+	options *GenerateCompactionOptions,
 	streamSummaryText func(fantasy.Call) (string, error),
 	summary string,
 	err error,
@@ -52,7 +62,7 @@ func forkRecoveredSummary(
 	if !options.ForkSummaryRecovery {
 		return "", errCompactionSummaryTruncated
 	}
-	retryCall, ok := forkSummaryRecoveryCall(call)
+	retryCall, ok := forkSummaryRecoveryCall(call, options.ResolvedProvider)
 	if !ok {
 		return "", errCompactionSummaryTruncated
 	}
@@ -60,57 +70,88 @@ func forkRecoveredSummary(
 		slog.F("provider", options.ResolvedProvider),
 		slog.F("model", options.ResolvedModel),
 	)
+	stageEffort := options.StageModel.Effort
+	options.StageModel.Effort = codersdk.ChatModelReasoningEffortLow
 	text, retryErr := streamSummaryText(retryCall)
-	if retryErr != nil || strings.TrimSpace(text) == "" {
-		if retryErr != nil {
-			options.Logger.Warn(ctx, "compaction summary recovery retry failed", slog.Error(retryErr))
+	options.StageModel.Effort = stageEffort
+	if retryErr != nil {
+		if errors.Is(retryErr, context.Canceled) {
+			return "", retryErr
 		}
+		options.Logger.Warn(ctx, "compaction summary recovery retry failed", slog.Error(retryErr))
+	}
+	if retryErr != nil || strings.TrimSpace(text) == "" {
 		return "", errCompactionSummaryTruncated
 	}
 	return text, nil
 }
 
-// forkSummaryRecoveryCall copies call with every reasoning knob it carries
-// lowered to low. It reports false when the call carries no provider options
-// that can lower reasoning, in which case a retry cannot help. The output cap
-// stays as configured: the cap is the provider ceiling chatd knows, and
-// providers reject a larger one.
-func forkSummaryRecoveryCall(call fantasy.Call) (fantasy.Call, bool) {
+// forkSummaryRecoveryCall copies call with the reasoning knobs of the
+// resolved provider lowered to low. provider is the resolved provider of the
+// summary call (GenerateCompactionOptions.ResolvedProvider). It reports false
+// when the call carries no provider options of that provider that can lower
+// reasoning, in which case a retry cannot help; options of other providers
+// stay untouched, because the request does not read them. A provider the fork
+// does not know keeps the any-block fallback of the original behavior, so the
+// retry still lowers whichever lowerable block the call carries. Google models ride
+// the OpenAI-compatible client, so their options sit under the openai-compat
+// key even when the resolved provider is google. The output cap stays as
+// configured: the cap is the provider ceiling chatd knows, and providers
+// reject a larger one.
+func forkSummaryRecoveryCall(call fantasy.Call, provider string) (fantasy.Call, bool) {
 	if len(call.ProviderOptions) == 0 {
 		return call, false
+	}
+	switch chatprovider.NormalizeProvider(provider) {
+	case fantasygoogle.Name:
+		// Google travels through the OpenAI-compatible client.
+		provider = fantasyopenaicompat.Name
+	case fantasyopenai.Name, fantasyopenaicompat.Name, fantasyanthropic.Name:
+	default:
+		// Azure, Bedrock and the gateways resolve to openai or openai-compat
+		// clients; any other resolved provider owns no options block here.
+		// An empty normalized provider keeps the old any-block behavior,
+		// because some call paths carry no resolved provider.
+		provider = ""
 	}
 	options := make(fantasy.ProviderOptions, len(call.ProviderOptions))
 	for name, data := range call.ProviderOptions {
 		options[name] = data
 	}
 	changed := false
-	if opts, ok := options[fantasyanthropic.Name].(*fantasyanthropic.ProviderOptions); ok && opts != nil && forkAnthropicEffortLowerable(*opts) {
-		clone := *opts
-		low := fantasyanthropic.EffortLow
-		clone.Effort = &low
-		options[fantasyanthropic.Name] = &clone
-		changed = true
+	if provider == "" || provider == fantasyanthropic.Name {
+		if opts, ok := options[fantasyanthropic.Name].(*fantasyanthropic.ProviderOptions); ok && opts != nil && forkAnthropicEffortLowerable(*opts) {
+			clone := *opts
+			low := fantasyanthropic.EffortLow
+			clone.Effort = &low
+			options[fantasyanthropic.Name] = &clone
+			changed = true
+		}
 	}
-	if opts, ok := options[fantasyopenai.Name].(*fantasyopenai.ProviderOptions); ok && opts != nil && forkOpenAIEffortLowerable(opts.ReasoningEffort) {
-		clone := *opts
-		low := fantasyopenai.ReasoningEffortLow
-		clone.ReasoningEffort = &low
-		options[fantasyopenai.Name] = &clone
-		changed = true
+	if provider == "" || provider == fantasyopenai.Name {
+		if opts, ok := options[fantasyopenai.Name].(*fantasyopenai.ProviderOptions); ok && opts != nil && forkOpenAIEffortLowerable(opts.ReasoningEffort) {
+			clone := *opts
+			low := fantasyopenai.ReasoningEffortLow
+			clone.ReasoningEffort = &low
+			options[fantasyopenai.Name] = &clone
+			changed = true
+		}
+		if opts, ok := options[fantasyopenai.Name].(*fantasyopenai.ResponsesProviderOptions); ok && opts != nil && forkOpenAIEffortLowerable(opts.ReasoningEffort) {
+			clone := *opts
+			low := fantasyopenai.ReasoningEffortLow
+			clone.ReasoningEffort = &low
+			options[fantasyopenai.Name] = &clone
+			changed = true
+		}
 	}
-	if opts, ok := options[fantasyopenai.Name].(*fantasyopenai.ResponsesProviderOptions); ok && opts != nil && forkOpenAIEffortLowerable(opts.ReasoningEffort) {
-		clone := *opts
-		low := fantasyopenai.ReasoningEffortLow
-		clone.ReasoningEffort = &low
-		options[fantasyopenai.Name] = &clone
-		changed = true
-	}
-	if opts, ok := options[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions); ok && opts != nil && forkOpenAIEffortLowerable(opts.ReasoningEffort) {
-		clone := *opts
-		low := fantasyopenai.ReasoningEffortLow
-		clone.ReasoningEffort = &low
-		options[fantasyopenaicompat.Name] = &clone
-		changed = true
+	if provider == "" || provider == fantasyopenaicompat.Name {
+		if opts, ok := options[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions); ok && opts != nil && forkOpenAIEffortLowerable(opts.ReasoningEffort) {
+			clone := *opts
+			low := fantasyopenai.ReasoningEffortLow
+			clone.ReasoningEffort = &low
+			options[fantasyopenaicompat.Name] = &clone
+			changed = true
+		}
 	}
 	if !changed {
 		return call, false
