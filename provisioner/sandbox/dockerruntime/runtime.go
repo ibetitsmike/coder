@@ -33,6 +33,10 @@ var ErrNotOwned = xerrors.New("not created by the sandbox runtime")
 // runtime maps it to the host gateway, as the Docker template does.
 const hostGateway = "host.docker.internal"
 
+// volumeLock prefixes the lock key of a volume, so it never shares a lock
+// with a container ID.
+const volumeLock = "volume/"
+
 // ContainerURL rewrites a loopback host in raw to the host gateway name, and
 // keeps the port and path. Loopback in a container is the container itself,
 // so an agent could not reach a coderd whose access URL names localhost or
@@ -98,6 +102,21 @@ func (r *Runtime) Create(ctx context.Context, req sandbox.CreateRequest) (sandbo
 	}
 	defer unlock()
 
+	// The volume locks keep RemoveVolume from deleting a volume between its
+	// create and the container create, where the daemon would make an
+	// unlabeled empty one instead.
+	names := make([]string, 0, len(req.Volumes))
+	for _, v := range req.Volumes {
+		names = append(names, volumeLock+v.Name)
+	}
+	slices.Sort(names)
+	for _, name := range slices.Compact(names) {
+		unlockVolume, err := r.locks.acquire(ctx, name)
+		if err != nil {
+			return sandbox.Container{}, err
+		}
+		defer unlockVolume() //nolint:revive // Each lock is held until Create returns.
+	}
 	mounts := make([]mount.Mount, 0, len(req.Volumes))
 	for _, v := range req.Volumes {
 		// The daemon returns an existing volume of the name as it is.
@@ -246,6 +265,11 @@ func (r *Runtime) Volumes(ctx context.Context, prefix string) ([]string, error) 
 // RemoveVolume deletes a volume that carries LabelSandbox. The daemon
 // refuses to remove a volume that a container mounts.
 func (r *Runtime) RemoveVolume(ctx context.Context, name string) error {
+	unlock, err := r.locks.acquire(ctx, volumeLock+name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	res, err := r.client.VolumeInspect(ctx, name, client.VolumeInspectOptions{})
 	if cerrdefs.IsNotFound(err) {
 		return xerrors.Errorf("%w: volume %s", sandbox.ErrNotFound, name)
