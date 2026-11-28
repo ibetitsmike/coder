@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -62,23 +64,50 @@ func TestForkSandboxProvisioners(t *testing.T) {
 
 	experiment := []string{string(codersdk.ExperimentForkSandboxProvisioner)}
 	for _, tc := range []struct {
-		name        string
-		experiments []string
-		runtime     string
-		httpAddress string
-		registered  bool
+		name         string
+		experiments  []string
+		runtime      string
+		httpAddress  string
+		daemons      int64
+		infoFailures int64
+		infoHangs    bool
+		registered   bool
+		hostDaemons  int
+		tagged       bool
 	}{
-		{name: "ExperimentOff", runtime: codersdk.SandboxRuntimeDocker},
+		{name: "ExperimentOff", runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000"},
 		{name: "NoRuntime", experiments: experiment},
 		{name: "UnreachableAccessURL", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "127.0.0.1:3000"},
-		{name: "ExperimentOnWithRuntime", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", registered: true},
+		{name: "NegativeDaemons", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", daemons: -1, registered: true},
+		// The host daemons read the host when they dial, and retry.
+		{name: "HostIDRecovers", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", infoFailures: 3, registered: true, hostDaemons: 2, tagged: true},
+		// A runtime that never answers does not hold up the server start.
+		{name: "HostIDHangs", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", infoHangs: true, registered: true, hostDaemons: 2},
+		{name: "ExperimentOnWithRuntime", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", registered: true, hostDaemons: 2, tagged: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			// A Docker daemon that only answers pings is enough to register the
 			// docker runtime. It counts the runtimes made against it.
-			var pings atomic.Int64
+			var pings, infos atomic.Int64
+			hung := make(chan struct{})
 			docker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/info") {
+					if tc.infoHangs {
+						select {
+						case <-r.Context().Done():
+						case <-hung:
+						}
+						return
+					}
+					if infos.Add(1) <= tc.infoFailures {
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"ID":"host-1"}`))
+					return
+				}
 				if !strings.HasSuffix(r.URL.Path, "/_ping") {
 					http.NotFound(w, r)
 					return
@@ -88,11 +117,13 @@ func TestForkSandboxProvisioners(t *testing.T) {
 				_, _ = w.Write([]byte("OK"))
 			}))
 			t.Cleanup(docker.Close)
+			t.Cleanup(func() { close(hung) })
 			dv := coderdtest.DeploymentValues(t)
 			dv.Experiments = tc.experiments
 			dv.Sandbox.Runtime = serpent.String(tc.runtime)
 			dv.Sandbox.DockerHost = serpent.String("tcp://" + docker.Listener.Addr().String())
 			dv.HTTPAddress = serpent.String(tc.httpAddress)
+			dv.Provisioner.Daemons = serpent.Int64(cmp.Or(tc.daemons, 2))
 			_, closer, api := coderdtest.NewWithAPI(t, &coderdtest.Options{
 				DeploymentValues: dv,
 				AccessURL:        &url.URL{Scheme: "http", Host: "127.0.0.1:3000"},
@@ -118,6 +149,41 @@ func TestForkSandboxProvisioners(t *testing.T) {
 				require.Equal(t, append(echo, codersdk.ProvisionerTypeSandbox), types)
 				require.Contains(t, connector, string(codersdk.ProvisionerTypeSandbox))
 			}
+
+			// The host daemons run only jobs with the host tag. Without the
+			// sandbox runtime there are none, and so no daemon gets a tag.
+			ctx, cancel := context.WithCancel(context.Background())
+			var wg sync.WaitGroup
+			started := make(chan []*provisionerd.Server, 1)
+			go func() {
+				started <- forkSandboxHostDaemons(ctx, api, provisionerd.NewMetrics(prometheus.NewRegistry()),
+					testutil.Logger(t), t.TempDir(), make(chan error, 1), &wg)
+			}()
+			servers := testutil.TryReceive(testutil.Context(t, testutil.WaitShort), t, started)
+			t.Cleanup(func() {
+				for _, s := range servers {
+					_ = coderdtest.NewProvisionerDaemonCloser(s).Close()
+				}
+				cancel()
+				wg.Wait()
+			})
+			require.Len(t, servers, tc.hostDaemons)
+			if tc.tagged {
+				require.Eventually(t, func() bool {
+					daemons, err := api.Database.GetProvisionerDaemons(dbauthz.AsSystemRestricted(ctx))
+					if err != nil {
+						return false
+					}
+					tagged := 0
+					for _, d := range daemons {
+						if d.Tags[sandbox.HostTag] == "host-1" &&
+							slices.Equal(d.Provisioners, []database.ProvisionerType{database.ProvisionerType(codersdk.ProvisionerTypeSandbox)}) {
+							tagged++
+						}
+					}
+					return tagged == 2
+				}, testutil.WaitShort, testutil.IntervalFast)
+			}
 			if tc.registered {
 				// The daemons share one runtime, and so one set of
 				// per-container locks.
@@ -125,6 +191,41 @@ func TestForkSandboxProvisioners(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSandboxBuildsRunOnTheirHost checks that a build of a workspace whose
+// state records a host runs on a daemon of that host. An untagged daemon of
+// another host, which the fence would fail, never acquires it.
+func TestSandboxBuildsRunOnTheirHost(t *testing.T) {
+	t.Parallel()
+
+	hostA := sandboxtest.NewFakeRuntime()
+	hostA.SetHostID("host-a")
+	hostB := sandboxtest.NewFakeRuntime()
+	hostB.SetHostID("host-b")
+	client, api, user := newSandboxAPI(t, &coderdtest.Options{})
+	first := startSandboxDaemon(t, api, hostA, "first", nil)
+	template := createSandboxTemplate(t, client, user.OrganizationID, sandboxSpec)
+	ws := coderdtest.CreateWorkspace(t, client, template.ID)
+	start := coderdtest.AwaitWorkspaceBuildJobCompleted(t, client, ws.LatestBuild.ID)
+	require.Equal(t, codersdk.ProvisionerJobSucceeded, start.Job.Status, start.Job.Error)
+	require.NotContains(t, start.Job.Tags, sandbox.HostTag)
+	require.NoError(t, first.Close())
+
+	// Another replica runs untagged daemons on host B, and this one runs
+	// the host daemon of host A.
+	startSandboxDaemon(t, api, hostB, "untagged-b", nil)
+	startSandboxDaemon(t, api, hostA, "host-a", map[string]string{sandbox.HostTag: "host-a"})
+	for _, transition := range []database.WorkspaceTransition{
+		database.WorkspaceTransitionStop, database.WorkspaceTransitionStart, database.WorkspaceTransitionDelete,
+	} {
+		b := coderdtest.CreateWorkspaceBuild(t, client, ws, transition)
+		b = coderdtest.AwaitWorkspaceBuildJobCompleted(t, client, b.ID)
+		require.Equal(t, codersdk.ProvisionerJobSucceeded, b.Job.Status, b.Job.Error)
+		require.Equal(t, "host-a", b.Job.Tags[sandbox.HostTag])
+	}
+	require.Empty(t, hostA.Containers())
+	require.Empty(t, hostB.Calls())
 }
 
 // TestSandboxAccessURLError checks which loopback access URLs the agents in
@@ -323,9 +424,22 @@ agent:
 	coderdtest.NewWorkspaceAgentWaiter(t, client, ws.ID).WithContext(ctx).Wait()
 }
 
-// newSandboxServer starts coderd with the sandbox experiment and a
-// provisioner daemon that runs sandbox jobs on rt.
+// newSandboxServer starts coderd with the sandbox experiment and the daemons
+// of one server that runs sandbox jobs on rt: an untagged one and one with
+// the host tag of rt.
 func newSandboxServer(t *testing.T, rt sandbox.Runtime, opts *coderdtest.Options) (*codersdk.Client, *coderd.API, codersdk.CreateFirstUserResponse) {
+	t.Helper()
+
+	client, api, user := newSandboxAPI(t, opts)
+	startSandboxDaemon(t, api, rt, "sandbox", nil)
+	host, err := rt.HostID(t.Context())
+	require.NoError(t, err)
+	startSandboxDaemon(t, api, rt, "sandbox-host", map[string]string{sandbox.HostTag: host})
+	return client, api, user
+}
+
+// newSandboxAPI starts coderd with the sandbox experiment and no daemon.
+func newSandboxAPI(t *testing.T, opts *coderdtest.Options) (*codersdk.Client, *coderd.API, codersdk.CreateFirstUserResponse) {
 	t.Helper()
 
 	if opts.DeploymentValues == nil {
@@ -335,6 +449,13 @@ func newSandboxServer(t *testing.T, rt sandbox.Runtime, opts *coderdtest.Options
 	client, closer, api := coderdtest.NewWithAPI(t, opts)
 	t.Cleanup(func() { _ = closer.Close() })
 	user := coderdtest.CreateFirstUser(t, client)
+	return client, api, user
+}
+
+// startSandboxDaemon starts a provisioner daemon with tags that runs sandbox
+// jobs on rt, and waits until it connects.
+func startSandboxDaemon(t *testing.T, api *coderd.API, rt sandbox.Runtime, name string, tags map[string]string) io.Closer {
+	t.Helper()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
@@ -348,7 +469,7 @@ func newSandboxServer(t *testing.T, rt sandbox.Runtime, opts *coderdtest.Options
 	require.Equal(t, []codersdk.ProvisionerType{codersdk.ProvisionerTypeSandbox}, types)
 	connected := make(chan struct{})
 	daemon := provisionerd.New(func(dialCtx context.Context) (proto.DRPCProvisionerDaemonClient, error) {
-		return api.CreateInMemoryTaggedProvisionerDaemon(dialCtx, "sandbox", types, nil)
+		return api.CreateInMemoryTaggedProvisionerDaemon(dialCtx, name, types, tags)
 	}, &provisionerd.Options{
 		Logger:              testutil.Logger(t),
 		UpdateInterval:      250 * time.Millisecond,
@@ -356,9 +477,10 @@ func newSandboxServer(t *testing.T, rt sandbox.Runtime, opts *coderdtest.Options
 		Connector:           connector,
 		InitConnectionCh:    connected,
 	})
-	t.Cleanup(func() { _ = coderdtest.NewProvisionerDaemonCloser(daemon).Close() })
+	closer := coderdtest.NewProvisionerDaemonCloser(daemon)
+	t.Cleanup(func() { _ = closer.Close() })
 	testutil.TryReceive(testutil.Context(t, testutil.WaitShort), t, connected)
-	return client, api, user
+	return closer
 }
 
 // createSandboxTemplate makes a template from a sandbox spec.

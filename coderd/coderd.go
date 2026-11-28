@@ -707,6 +707,7 @@ func New(options *Options) *API {
 			options.Logger.Named("acquirer"),
 			options.Database,
 			options.Pubsub,
+			provisionerdserver.WithForkExactUntaggedWakeups(experiments.Enabled(codersdk.ExperimentForkSandboxProvisioner)),
 		)
 	}
 	mcpHTTPClient := mcpclient.NewHTTPClient(
