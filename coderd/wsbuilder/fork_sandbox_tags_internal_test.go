@@ -21,8 +21,10 @@ func TestSandboxHostTags(t *testing.T) {
 		state       []byte
 		want        map[string]string
 	}{
-		{name: "SandboxWithHost", provisioner: forkdb.ProvisionerTypeSandbox, state: hosted,
-			want: map[string]string{"scope": "organization", "owner": "", sandbox.HostTag: "host-a"}},
+		{
+			name: "SandboxWithHost", provisioner: forkdb.ProvisionerTypeSandbox, state: hosted,
+			want: map[string]string{"scope": "organization", "owner": "", sandbox.HostTag: "host-a"},
+		},
 		// Without the sandbox runtime no build is a sandbox build, so no
 		// job tag changes.
 		{name: "Terraform", provisioner: database.ProvisionerTypeTerraform, state: hosted, want: defaults},
