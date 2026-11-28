@@ -981,3 +981,18 @@ func (f forkQueryMetricsStore) CompleteSandboxOperation(ctx context.Context, arg
 	defer f.observe(ctx, "CompleteSandboxOperation", time.Now())
 	return f.s.CompleteSandboxOperation(ctx, arg)
 }
+
+func (f forkQueryMetricsStore) GetLiveOlderSandboxLease(ctx context.Context, arg forkdb.GetLiveOlderSandboxLeaseParams) (forkdb.GetLiveOlderSandboxLeaseRow, error) {
+	defer f.observe(ctx, "GetLiveOlderSandboxLease", time.Now())
+	return f.s.GetLiveOlderSandboxLease(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) RenewSandboxOperationLease(ctx context.Context, arg forkdb.RenewSandboxOperationLeaseParams) (forkdb.SandboxOperation, error) {
+	defer f.observe(ctx, "RenewSandboxOperationLease", time.Now())
+	return f.s.RenewSandboxOperationLease(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ReleaseSandboxOperationLease(ctx context.Context, arg forkdb.ReleaseSandboxOperationLeaseParams) error {
+	defer f.observe(ctx, "ReleaseSandboxOperationLease", time.Now())
+	return f.s.ReleaseSandboxOperationLease(ctx, arg)
+}

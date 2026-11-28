@@ -185,6 +185,52 @@ func TestSandboxOperations(t *testing.T) {
 		require.Equal(t, other.ID, got.WorkspaceID)
 		require.Equal(t, forkdb.SandboxOperationStatusIntent, got.Status)
 	})
+
+	// Leases run on the database clock: a renewal sets the expiry from now()
+	// and the read compares with now().
+	t.Run("Leases", func(t *testing.T) {
+		t.Parallel()
+		db, _ := dbtestutil.NewDB(t)
+		ctx := testutil.Context(t, testutil.WaitShort)
+		fdb := mustFrom(t, db)
+		ws, build1 := sandboxWorkspace(t, db)
+		op1 := dbgen.SandboxOperation(t, db, build1.ID)
+		live := forkdb.GetLiveOlderSandboxLeaseParams{WorkspaceID: ws.ID, Generation: 2}
+		renew := forkdb.RenewSandboxOperationLeaseParams{ID: op1.ID, WorkspaceID: ws.ID, LeaseSeconds: 60}
+
+		_, err := fdb.RenewSandboxOperationLease(ctx, renew)
+		require.ErrorIs(t, err, sql.ErrNoRows, "an intent holds no lease")
+		_, err = fdb.ClaimSandboxOperation(ctx, forkdb.ClaimSandboxOperationParams{ID: op1.ID, WorkspaceID: ws.ID})
+		require.NoError(t, err)
+		_, err = fdb.GetLiveOlderSandboxLease(ctx, live)
+		require.ErrorIs(t, err, sql.ErrNoRows, "a claim of an older binary holds no lease")
+
+		_, err = fdb.RenewSandboxOperationLease(ctx, renew)
+		require.NoError(t, err)
+		got, err := fdb.GetLiveOlderSandboxLease(ctx, live)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), got.Generation)
+		require.InDelta(t, 60000, got.RemainingMs, 5000)
+		_, err = fdb.GetLiveOlderSandboxLease(ctx, forkdb.GetLiveOlderSandboxLeaseParams{WorkspaceID: ws.ID, Generation: 1})
+		require.ErrorIs(t, err, sql.ErrNoRows, "only older operations count")
+
+		renew.LeaseSeconds = 0
+		_, err = fdb.RenewSandboxOperationLease(ctx, renew)
+		require.NoError(t, err)
+		_, err = fdb.GetLiveOlderSandboxLease(ctx, live)
+		require.ErrorIs(t, err, sql.ErrNoRows, "an expired lease is not live")
+
+		renew.LeaseSeconds = 60
+		_, err = fdb.RenewSandboxOperationLease(ctx, renew)
+		require.NoError(t, err)
+		require.NoError(t, fdb.ReleaseSandboxOperationLease(ctx, forkdb.ReleaseSandboxOperationLeaseParams{ID: op1.ID, WorkspaceID: ws.ID}))
+		_, err = fdb.GetLiveOlderSandboxLease(ctx, live)
+		require.ErrorIs(t, err, sql.ErrNoRows, "a released lease is not live")
+
+		_ = nextSandboxBuild(t, db, ws, 2, database.WorkspaceTransitionStop)
+		_, err = fdb.RenewSandboxOperationLease(ctx, renew)
+		require.ErrorIs(t, err, sql.ErrNoRows, "a newer build fences the renewal")
+	})
 }
 
 func operationIDs(ops []forkdb.SandboxOperation) []string {

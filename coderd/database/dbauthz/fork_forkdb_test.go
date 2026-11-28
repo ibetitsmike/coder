@@ -602,6 +602,29 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().CompleteSandboxOperation(gomock.Any(), arg).Return(op, nil).AnyTimes()
 			check.Args(arg).Asserts(ws, policy.ActionUpdate).Returns(op)
 		},
+		"GetLiveOlderSandboxLease": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			ws := testutil.Fake(t, faker, database.Workspace{})
+			op := forkdb.GetLiveOlderSandboxLeaseRow{Generation: 1, RemainingMs: 1000}
+			arg := forkdb.GetLiveOlderSandboxLeaseParams{WorkspaceID: ws.ID, Generation: 2}
+			db.EXPECT().GetWorkspaceByID(gomock.Any(), ws.ID).Return(ws, nil).AnyTimes()
+			fdb.EXPECT().GetLiveOlderSandboxLease(gomock.Any(), arg).Return(op, nil).AnyTimes()
+			check.Args(arg).Asserts(ws, policy.ActionRead).Returns(op)
+		},
+		"RenewSandboxOperationLease": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			ws := testutil.Fake(t, faker, database.Workspace{})
+			op := testutil.Fake(t, faker, forkdb.SandboxOperation{WorkspaceID: ws.ID})
+			arg := forkdb.RenewSandboxOperationLeaseParams{ID: op.ID, WorkspaceID: ws.ID, LeaseSeconds: 60}
+			db.EXPECT().GetWorkspaceByID(gomock.Any(), ws.ID).Return(ws, nil).AnyTimes()
+			fdb.EXPECT().RenewSandboxOperationLease(gomock.Any(), arg).Return(op, nil).AnyTimes()
+			check.Args(arg).Asserts(ws, policy.ActionUpdate).Returns(op)
+		},
+		"ReleaseSandboxOperationLease": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			ws := testutil.Fake(t, faker, database.Workspace{})
+			arg := forkdb.ReleaseSandboxOperationLeaseParams{ID: uuid.New(), WorkspaceID: ws.ID}
+			db.EXPECT().GetWorkspaceByID(gomock.Any(), ws.ID).Return(ws, nil).AnyTimes()
+			fdb.EXPECT().ReleaseSandboxOperationLease(gomock.Any(), arg).Return(nil).AnyTimes()
+			check.Args(arg).Asserts(ws, policy.ActionUpdate).Returns()
+		},
 		"InsertPluginPack": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			pack := testutil.Fake(t, faker, forkdb.PluginPack{})
 			arg := forkdb.InsertPluginPackParams{ID: pack.ID, OrganizationID: pack.OrganizationID, Name: pack.Name}
