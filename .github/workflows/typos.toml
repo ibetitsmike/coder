@@ -72,4 +72,6 @@ extend-exclude = [
 	"aibridge/fixtures/**",
 	# go-vcr cassettes contain real API responses with 3rd-party content
 	"coderd/externalauth/gitprovider/testdata/**",
+	# fork: chatdmig node names and requires lines are UUIDv7 ids
+	"coderd/database/migrations/chatdmig/nodes/**",
 ]
