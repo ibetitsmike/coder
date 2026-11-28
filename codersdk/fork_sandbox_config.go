@@ -30,7 +30,7 @@ func (c *DeploymentValues) forkOptions(chat *serpent.Group) serpent.OptionSet {
 	return append(c.forkChatOptions(chat), serpent.OptionSet{
 		{
 			Name:        "Sandbox Runtime",
-			Description: "The container runtime of the sandbox provisioner when the fork-sandbox-provisioner experiment is enabled. \"docker\" uses a Docker daemon. It supports one coderd replica only, because the replicas do not serialize the builds of a workspace. A build that runs on a replica that reaches another daemon than the one that holds the workspace's container fails. Empty registers no sandbox provisioner.",
+			Description: "The container runtime of the sandbox provisioner when the fork-sandbox-provisioner experiment is enabled. \"docker\" uses a Docker daemon. Replicas that share one Docker daemon are not supported yet, because they do not serialize the builds of a workspace. A later build of a workspace runs on a replica that reaches the daemon that holds the workspace's container, and stays pending until one does. Empty registers no sandbox provisioner.",
 			Flag:        "sandbox-runtime",
 			Env:         "CODER_SANDBOX_RUNTIME",
 			Value:       &c.Sandbox.Runtime,

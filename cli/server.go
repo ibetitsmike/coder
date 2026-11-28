@@ -1306,6 +1306,7 @@ func (r *RootCmd) Server(newAPI func(context.Context, *coderd.Options) (*coderd.
 				}
 				provisionerDaemons = append(provisionerDaemons, daemon)
 			}
+			provisionerDaemons = append(provisionerDaemons, forkSandboxHostDaemons(ctx, coderAPI, provisionerdMetrics, logger, cacheDir, errCh, &provisionerdWaitGroup)...)
 			provisionerdMetrics.Runner.NumDaemons.Set(float64(len(provisionerDaemons)))
 
 			shutdownConnsCtx, shutdownConns := context.WithCancel(ctx)

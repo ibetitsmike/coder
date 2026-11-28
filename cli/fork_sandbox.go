@@ -4,17 +4,21 @@ package cli
 
 // This file is fork code: it wires the built-in sandbox provisioner of the
 // fork-sandbox-provisioner experiment. newProvisionerDaemon calls
-// forkSandboxProvisioners once, so upstream's daemon wiring stays untouched
+// forkSandboxProvisioners once and the server starts the daemons of
+// forkSandboxHostDaemons, so upstream's daemon wiring stays untouched
 // and a server without the experiment behaves exactly like upstream.
 
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -23,13 +27,16 @@ import (
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/cli/cliutil"
 	"github.com/coder/coder/v2/coderd"
+	stringutil "github.com/coder/coder/v2/coderd/util/strings"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/drpcsdk"
 	"github.com/coder/coder/v2/provisioner/sandbox"
 	"github.com/coder/coder/v2/provisioner/sandbox/dockerruntime"
 	"github.com/coder/coder/v2/provisioner/sandbox/sandboxdb"
 	"github.com/coder/coder/v2/provisionerd"
+	"github.com/coder/coder/v2/provisionerd/proto"
 	"github.com/coder/coder/v2/provisionersdk"
 	sdkproto "github.com/coder/coder/v2/provisionersdk/proto"
 )
@@ -159,6 +166,74 @@ func acquireSandboxRuntime(ctx context.Context, api *coderd.API) (sandbox.Runtim
 			_ = c.Close()
 		}
 	}), nil
+}
+
+// forkSandboxHostDaemons starts the daemons that run the sandbox builds whose
+// state records the runtime host of this server. A job without tags only
+// matches a daemon without tags, so the built-in daemons stay untagged and
+// run first builds, and these daemons only run jobs with the host tag. It
+// starts none when the sandbox provisioner is not registered.
+func forkSandboxHostDaemons(
+	ctx context.Context,
+	api *coderd.API,
+	metrics provisionerd.Metrics,
+	logger slog.Logger,
+	cacheDir string,
+	errCh chan error,
+	wg *sync.WaitGroup,
+) []*provisionerd.Server {
+	count := api.DeploymentValues.Provisioner.Daemons.Value()
+	if count == 0 || !api.Experiments.Enabled(codersdk.ExperimentForkSandboxProvisioner) ||
+		sandboxAccessURLError(api.AccessURL, api.DeploymentValues) != nil {
+		return nil
+	}
+	// The built-in daemons hold the runtime already and log why it failed.
+	runtime, release, err := acquireSandboxRuntime(ctx, api)
+	if err != nil {
+		return nil
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		<-ctx.Done()
+		release()
+	}()
+	host, err := runtime.HostID(ctx)
+	if err != nil {
+		logger.Warn(ctx, "no daemon runs the sandbox builds of workspaces on this server's host", slog.Error(err))
+		return nil
+	}
+	tags := map[string]string{sandbox.HostTag: host}
+	servers := make([]*provisionerd.Server, 0, count)
+	for i := range count {
+		suffix := fmt.Sprintf("sandbox-%d", i)
+		name := fmt.Sprintf("%s-%s", stringutil.Truncate(cliutil.Hostname(), 63-len(suffix)), suffix)
+		workDir := filepath.Join(cacheDir, "provisioner-"+suffix, "work")
+		daemonLogger := logger.Named("provisionerd-" + name)
+		if err := os.MkdirAll(workDir, 0o700); err != nil {
+			daemonLogger.Warn(ctx, "the sandbox host daemon is not started", slog.Error(err))
+			break
+		}
+		daemonCtx, cancel := context.WithCancel(ctx)
+		types, connector, err := serveSandboxProvisioner(daemonCtx, api, runtime, daemonLogger, workDir,
+			nil, provisionerd.LocalProvisioners{}, errCh, wg, cancel)
+		if err != nil {
+			cancel()
+			daemonLogger.Warn(ctx, "the sandbox host daemon is not started", slog.Error(err))
+			break
+		}
+		servers = append(servers, provisionerd.New(func(dialCtx context.Context) (proto.DRPCProvisionerDaemonClient, error) {
+			return api.CreateInMemoryTaggedProvisionerDaemon(dialCtx, name, types, tags)
+		}, &provisionerd.Options{
+			Logger:              daemonLogger,
+			UpdateInterval:      time.Second,
+			ForceCancelInterval: api.DeploymentValues.Provisioner.ForceCancelInterval.Value(),
+			Connector:           connector,
+			TracerProvider:      api.TracerProvider,
+			Metrics:             &metrics,
+		}))
+	}
+	return servers
 }
 
 // serveSandboxProvisioner serves the sandbox engine over runtime in memory

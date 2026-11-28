@@ -444,7 +444,7 @@ func (b *Builder) buildTx(authFunc func(action policy.Action, object rbac.Object
 		return nil, nil, nil, BuildError{http.StatusInternalServerError, "marshal metadata", err}
 	}
 
-	tags, err := b.getProvisionerTags()
+	tags, err := b.forkSandboxHostTags(b.getProvisionerTags())
 	if err != nil {
 		return nil, nil, nil, err // already wrapped BuildError
 	}

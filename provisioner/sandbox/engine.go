@@ -62,6 +62,20 @@ type stateBlob struct {
 	Host        string `json:"host,omitempty"`
 }
 
+// HostTag is the provisioner tag that names the runtime host of a daemon,
+// and of a build whose state records the host that holds its container.
+const HostTag = "sandbox-host"
+
+// StateHost returns the runtime host that a build state records. An empty,
+// hostless or unreadable state records none.
+func StateHost(state []byte) string {
+	var s stateBlob
+	if json.Unmarshal(state, &s) != nil {
+		return ""
+	}
+	return s.Host
+}
+
 // ContainerName is the container ID of a workspace. It is deterministic so
 // a build can find a container that a crashed worker created but did not
 // record.
