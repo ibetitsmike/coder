@@ -53,6 +53,7 @@ type Acquirer struct {
 	q  map[dKey]domain
 
 	clock quartz.Clock
+
 	forkExactUntagged bool
 }
 
