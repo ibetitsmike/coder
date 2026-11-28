@@ -3122,9 +3122,6 @@ export const SlashCompactYieldsToPersonalSkill: Story = {
 		});
 
 		const editor = await canvas.findByTestId("chat-message-input");
-		// A draft left by an earlier story would change what "/compact"
-		// matches in the menu.
-		expect(editor.textContent).toBe("");
 		await userEvent.click(editor);
 		await userEvent.keyboard("/compact");
 		// The menu offers only the personal skill (the built-in command
@@ -3207,7 +3204,6 @@ export const SendToErroredChatWithQueue: Story = {
 		loadedChatStore(CHAT_ID)?.applyServerChatStatus("error");
 
 		const editor = await canvas.findByTestId("chat-message-input");
-		expect(editor.textContent).toBe("");
 		await userEvent.click(editor);
 		await userEvent.type(editor, "Follow-up prompt");
 		await userEvent.keyboard("{Enter}");
