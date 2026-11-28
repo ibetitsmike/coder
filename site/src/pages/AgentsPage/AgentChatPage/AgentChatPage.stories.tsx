@@ -923,10 +923,7 @@ const meta: Meta<typeof AgentChatPageLayout> = {
 		}),
 	},
 	beforeEach: () => {
-		// Every story uses CHAT_ID, and the composer keeps its draft in
-		// localStorage, so a story that leaves text in the composer (such as
-		// a failed /clear, which restores "/clear") would seed the next
-		// story's composer with it.
+		// All stories share CHAT_ID, so clear its saved draft between stories.
 		const draftKey = `${draftInputStorageKeyPrefix}${CHAT_ID}`;
 		localStorage.removeItem(draftKey);
 		localStorage.removeItem(RIGHT_PANEL_OPEN_KEY);
