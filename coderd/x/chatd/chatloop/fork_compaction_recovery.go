@@ -40,12 +40,16 @@ var errCompactionSummaryTruncated = xerrors.New("compaction summary was truncate
 // because no smaller effort exists to try. A retry that fails, or that also
 // returns no text, re-raises the truncation error so the compaction fails
 // terminally exactly as it would upstream. A retry whose error carries a
-// cancellation propagates that error instead, so the generation loop and the
-// compaction debug run see an interrupted request, not a truncated one. The
-// options pointer is the one the streamSummaryText closure reads, so setting
-// the stage effort before the retry labels the retry's model call span with
-// the effort it actually sent, and restoring it after the retry keeps the
-// configured effort for later calls in the loop.
+// cancellation propagates that error only when the task context is itself
+// canceled, so the generation loop and the compaction debug run see an
+// interrupted request, not a truncated one; a provider that resets the
+// stream as a bare context.Canceled keeps the truncation outcome, because
+// wrapProviderStreamError keeps such a reset retryable and the compaction
+// can still fail terminally. The options pointer is the one the
+// streamSummaryText closure reads, so setting the stage effort before the
+// retry labels the retry's model call span with the effort it actually
+// sent, and restoring it after the retry keeps the configured effort for
+// later calls in the loop.
 func forkRecoveredSummary(
 	ctx context.Context,
 	call fantasy.Call,
@@ -76,7 +80,7 @@ func forkRecoveredSummary(
 	text, retryErr := streamSummaryText(retryCall)
 	options.StageModel.Effort = stageEffort
 	if retryErr != nil {
-		if errors.Is(retryErr, context.Canceled) {
+		if errors.Is(retryErr, context.Canceled) && ctx.Err() != nil {
 			return "", retryErr
 		}
 		options.Logger.Warn(ctx, "compaction summary recovery retry failed", slog.Error(retryErr))

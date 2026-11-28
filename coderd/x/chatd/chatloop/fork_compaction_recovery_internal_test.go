@@ -258,6 +258,34 @@ func TestForkCompactionSummaryRecovery(t *testing.T) {
 		require.Equal(t, 2, calls)
 	})
 
+	t.Run("provider reset on retry keeps truncation", func(t *testing.T) {
+		t.Parallel()
+
+		calls := 0
+		model := &chattest.FakeModel{
+			ProviderName: "fake",
+			ModelName:    "fake-model",
+			StreamFn: func(_ context.Context, _ fantasy.Call) (fantasy.StreamResponse, error) {
+				calls++
+				if calls == 1 {
+					return truncatedReasoningStream(), nil
+				}
+				// A provider reset surfaces as a bare context.Canceled even
+				// with the task context alive, so the retry must keep the
+				// truncation outcome instead of reporting a cancellation.
+				return nil, context.Canceled
+			},
+		}
+		logSink := testutil.NewFakeSink(t)
+		opts := recoveryOptions()
+		opts.Logger = logSink.Logger()
+
+		summary, _, err := generateCompactionSummary(context.Background(), model, nil, opts)
+		require.Empty(t, summary)
+		require.EqualError(t, err, "compaction summary was truncated at the output token cap")
+		require.Equal(t, 2, calls)
+	})
+
 	t.Run("retry span records the low effort", func(t *testing.T) {
 		t.Parallel()
 
