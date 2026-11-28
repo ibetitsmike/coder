@@ -1,6 +1,10 @@
 [default]
 extend-ignore-identifiers-re = ["gho_.*"]
-extend-ignore-re = ["(#|//)\\s*spellchecker:ignore-next-line\\n.*"]
+extend-ignore-re = [
+	"(#|//)\\s*spellchecker:ignore-next-line\\n.*",
+	# fork: UUIDs such as chatdmig node ids contain hex runs like "ba"
+	"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+]
 
 [default.extend-identifiers]
 alog = "alog"
@@ -72,6 +76,4 @@ extend-exclude = [
 	"aibridge/fixtures/**",
 	# go-vcr cassettes contain real API responses with 3rd-party content
 	"coderd/externalauth/gitprovider/testdata/**",
-	# fork: chatdmig node names and requires lines are UUIDv7 ids
-	"coderd/database/migrations/chatdmig/nodes/**",
 ]
