@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -70,10 +71,12 @@ func TestForkSandboxProvisioners(t *testing.T) {
 		httpAddress  string
 		daemons      int64
 		infoFailures int64
-		infoHangs    bool
+		infoHangs    int64
 		registered   bool
 		hostDaemons  int
 		tagged       bool
+
+		hostIDTimeout time.Duration
 	}{
 		{name: "ExperimentOff", runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000"},
 		{name: "NoRuntime", experiments: experiment},
@@ -82,18 +85,20 @@ func TestForkSandboxProvisioners(t *testing.T) {
 		// The host daemons read the host when they dial, and retry.
 		{name: "HostIDRecovers", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", infoFailures: 3, registered: true, hostDaemons: 2, tagged: true},
 		// A runtime that never answers does not hold up the server start.
-		{name: "HostIDHangs", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", infoHangs: true, registered: true, hostDaemons: 2},
+		{name: "HostIDHangs", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", infoHangs: math.MaxInt64, registered: true, hostDaemons: 2},
+		// A read of the host that hangs times out, and the next dial reads it.
+		{name: "HostIDTimesOut", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", infoHangs: 2, registered: true, hostDaemons: 2, tagged: true, hostIDTimeout: testutil.IntervalMedium},
 		{name: "ExperimentOnWithRuntime", experiments: experiment, runtime: codersdk.SandboxRuntimeDocker, httpAddress: "0.0.0.0:3000", registered: true, hostDaemons: 2, tagged: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			// A Docker daemon that only answers pings is enough to register the
 			// docker runtime. It counts the runtimes made against it.
-			var pings, infos atomic.Int64
+			var pings, infos, hangs atomic.Int64
 			hung := make(chan struct{})
 			docker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasSuffix(r.URL.Path, "/info") {
-					if tc.infoHangs {
+					if hangs.Add(1) <= tc.infoHangs {
 						select {
 						case <-r.Context().Done():
 						case <-hung:
@@ -157,7 +162,7 @@ func TestForkSandboxProvisioners(t *testing.T) {
 			started := make(chan []*provisionerd.Server, 1)
 			go func() {
 				started <- forkSandboxHostDaemons(ctx, api, provisionerd.NewMetrics(prometheus.NewRegistry()),
-					testutil.Logger(t), t.TempDir(), make(chan error, 1), &wg)
+					testutil.Logger(t), t.TempDir(), make(chan error, 1), &wg, cmp.Or(tc.hostIDTimeout, sandboxHostIDTimeout))
 			}()
 			servers := testutil.TryReceive(testutil.Context(t, testutil.WaitShort), t, started)
 			t.Cleanup(func() {

@@ -38,8 +38,9 @@ type Querier interface {
 	// read or the lease runs out. The rows are sorted by pull request and chat
 	// owner, the key of one shared read.
 	ClaimDuePullRequestWatches(ctx context.Context, arg ClaimDuePullRequestWatchesParams) ([]ClaimDuePullRequestWatchesRow, error)
-	// Claims an intent of the newest build of the bound workspace. A stale
-	// generation, another workspace or a second claim returns no row.
+	// Claims an intent of the newest build of the bound workspace and starts its
+	// lease of lease_seconds. A stale generation, another workspace or a second
+	// claim returns no row.
 	ClaimSandboxOperation(ctx context.Context, arg ClaimSandboxOperationParams) (SandboxOperation, error)
 	// A resume takes over a run: an interrupted run, a running run whose owner
 	// stopped its heartbeat, or a run this process already owns. A running run

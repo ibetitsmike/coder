@@ -179,6 +179,7 @@ const sandboxHostIDTimeout = 10 * time.Second
 // the host each time it dials coderd, so a runtime that does not answer
 // neither holds up the server start nor leaves the server without host
 // daemons: the daemon retries the dial until the runtime answers.
+// hostIDTimeout bounds one read of the host.
 func forkSandboxHostDaemons(
 	ctx context.Context,
 	api *coderd.API,
@@ -187,6 +188,7 @@ func forkSandboxHostDaemons(
 	cacheDir string,
 	errCh chan error,
 	wg *sync.WaitGroup,
+	hostIDTimeout time.Duration,
 ) []*provisionerd.Server {
 	count := api.DeploymentValues.Provisioner.Daemons.Value()
 	if count <= 0 || !api.Experiments.Enabled(codersdk.ExperimentForkSandboxProvisioner) ||
@@ -223,7 +225,7 @@ func forkSandboxHostDaemons(
 			break
 		}
 		servers = append(servers, provisionerd.New(func(dialCtx context.Context) (proto.DRPCProvisionerDaemonClient, error) {
-			hostCtx, cancel := context.WithTimeout(dialCtx, sandboxHostIDTimeout)
+			hostCtx, cancel := context.WithTimeout(dialCtx, hostIDTimeout)
 			host, err := runtime.HostID(hostCtx)
 			cancel()
 			if err != nil {
@@ -260,7 +262,7 @@ func serveSandboxProvisioner(
 	if slices.Contains(types, codersdk.ProvisionerTypeSandbox) {
 		return types, connector, nil
 	}
-	ops, err := sandboxdb.New(api.Database)
+	ops, err := sandboxdb.New(api.Database, api.Clock)
 	if err != nil {
 		return types, connector, xerrors.Errorf("sandbox operation log: %w", err)
 	}
@@ -276,7 +278,7 @@ func serveSandboxProvisioner(
 	go func() {
 		defer wg.Done()
 		defer cancel()
-		err := sandbox.Serve(ctx, runtime, ops, &provisionersdk.ServeOptions{
+		err := sandbox.Serve(ctx, runtime, ops, api.Clock, &provisionersdk.ServeOptions{
 			Listener:      server,
 			WorkDirectory: workDir,
 			Logger:        logger.Named("sandbox"),
