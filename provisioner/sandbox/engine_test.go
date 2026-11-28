@@ -18,6 +18,7 @@ import (
 	"github.com/coder/coder/v2/provisionersdk"
 	"github.com/coder/coder/v2/provisionersdk/proto"
 	"github.com/coder/coder/v2/testutil"
+	"github.com/coder/quartz"
 )
 
 func TestMain(m *testing.M) {
@@ -55,6 +56,11 @@ func session(t *testing.T, archive []byte) proto.DRPCProvisioner_SessionClient {
 
 func serve(t *testing.T, rt sandbox.Runtime, ops sandbox.Operations, archive []byte) proto.DRPCProvisioner_SessionClient {
 	t.Helper()
+	return serveOnClock(t, rt, ops, quartz.NewReal(), archive)
+}
+
+func serveOnClock(t *testing.T, rt sandbox.Runtime, ops sandbox.Operations, clock quartz.Clock, archive []byte) proto.DRPCProvisioner_SessionClient {
+	t.Helper()
 
 	client, server := drpcsdk.MemTransportPipe()
 	t.Cleanup(func() {
@@ -66,7 +72,7 @@ func serve(t *testing.T, rt sandbox.Runtime, ops sandbox.Operations, archive []b
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = sandbox.Serve(ctx, rt, ops, &provisionersdk.ServeOptions{
+		_ = sandbox.Serve(ctx, rt, ops, clock, &provisionersdk.ServeOptions{
 			Listener:      server,
 			WorkDirectory: t.TempDir(),
 			Logger:        testutil.Logger(t),

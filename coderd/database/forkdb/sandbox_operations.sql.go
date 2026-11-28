@@ -13,26 +13,28 @@ import (
 
 const claimSandboxOperation = `-- name: ClaimSandboxOperation :one
 UPDATE sandbox_operations AS op
-SET status = 'claimed', updated_at = now()
-WHERE op.id = $1
-	AND op.workspace_id = $2
+SET status = 'claimed', lease_expires_at = now() + make_interval(secs => $1::int), updated_at = now()
+WHERE op.id = $2
+	AND op.workspace_id = $3
 	AND op.status = 'intent'
 	AND op.generation = (
 		SELECT MAX(wb.build_number) FROM workspace_builds AS wb
-		WHERE wb.workspace_id = $2
+		WHERE wb.workspace_id = $3
 	)
 RETURNING op.id, op.organization_id, op.workspace_id, op.workspace_build_id, op.transition, op.generation, op.status, op.created_at, op.updated_at, op.lease_expires_at
 `
 
 type ClaimSandboxOperationParams struct {
-	ID          uuid.UUID `db:"id" json:"id"`
-	WorkspaceID uuid.UUID `db:"workspace_id" json:"workspace_id"`
+	LeaseSeconds int32     `db:"lease_seconds" json:"lease_seconds"`
+	ID           uuid.UUID `db:"id" json:"id"`
+	WorkspaceID  uuid.UUID `db:"workspace_id" json:"workspace_id"`
 }
 
-// Claims an intent of the newest build of the bound workspace. A stale
-// generation, another workspace or a second claim returns no row.
+// Claims an intent of the newest build of the bound workspace and starts its
+// lease of lease_seconds. A stale generation, another workspace or a second
+// claim returns no row.
 func (q *Queries) ClaimSandboxOperation(ctx context.Context, arg ClaimSandboxOperationParams) (SandboxOperation, error) {
-	row := q.db.QueryRowContext(ctx, claimSandboxOperation, arg.ID, arg.WorkspaceID)
+	row := q.db.QueryRowContext(ctx, claimSandboxOperation, arg.LeaseSeconds, arg.ID, arg.WorkspaceID)
 	var i SandboxOperation
 	err := row.Scan(
 		&i.ID,
