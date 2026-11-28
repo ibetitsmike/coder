@@ -23,7 +23,7 @@ Its code cites are on [pstack adapter evidence](https://github.com/ibetitsmike/c
 
 6. Copy pstack's agents into `~/.coder/agents`.
 
-   Run `cp ~/pstack-src/pstack/agents/*.md ~/.coder/agents/`.
+   Run `mkdir -p ~/.coder/agents && cp ~/pstack-src/pstack/agents/*.md ~/.coder/agents/`.
 
    `ls ~/.coder/agents/*.md | wc -l` then prints at least 2.
 
@@ -32,36 +32,37 @@ Its code cites are on [pstack adapter evidence](https://github.com/ibetitsmike/c
    The command exits with 0 only when every page downloaded, and it keeps the old copies when one fails.
    It stops without a change when `~/.coder/pstack` exists but holds no `install.md`, so it never replaces a folder that an earlier setup didn't create.
    `head -1 ~/.coder/pstack-adapter.md` then prints `# pstack on Coder Agents`, and `ls ~/.coder/pstack/*.md | wc -l` prints 21.
-8. If the downloaded page pins another pstack commit than step 3, start over.
-9. If `~/.coder/AGENTS.md` already holds a block between `<!-- pstack-adapter -->` and `<!-- /pstack-adapter -->`, delete that block.
-10. Append the [AGENTS.md block](../pstack-adapter.md#agentsmd-block) to `~/.coder/AGENTS.md`:
+8. Compare the 12-character pstack commit that `~/.coder/pstack-adapter.md` names, such as `c742dd61706f`, with the start of the step 3 commit.
+9. If they differ, start over.
+10. If `~/.coder/AGENTS.md` already holds a block between `<!-- pstack-adapter -->` and `<!-- /pstack-adapter -->`, delete that block.
+11. Append the [AGENTS.md block](../pstack-adapter.md#agentsmd-block) to `~/.coder/AGENTS.md`:
     `sed -n '/^<!-- pstack-adapter -->$/,/^<!-- \/pstack-adapter -->$/p' ~/.coder/pstack-adapter.md >> ~/.coder/AGENTS.md`.
     `grep -c 'pstack-adapter -->' ~/.coder/AGENTS.md` then prints 2.
 
-11. Start a new chat.
+12. Start a new chat.
 
     A chat pins `AGENTS.md` and the skills when it starts.
 
     A chat that was already open keeps its old copy until you select **Refresh context** in it.
 
-12. Ask the chat to quote the `pstack-adapter` block without any tool call.
+13. Ask the chat to quote the `pstack-adapter` block without any tool call.
 
     The chat replies with the block's lines.
 
     This message is also the plain first message the chat needs, because a chat's first message can't run a skill.
-13. If the chat can't quote the block, switch to a model server that keeps every system message.
+14. If the chat can't quote the block, switch to a model server that keeps every system message.
 
     Coder Agents sends `AGENTS.md` as its own system message, after the base system prompt.
 
     A model server that keeps only the first system message drops the block without an error.
 
     Ollama's `qwen3-coder` renderer (Ollama 0.34.4) does this, but the oMLX GLM-5.3-Flash chat template keeps every system message.
-14. If you switched model servers, start again at step 11.
-15. Select the skill in the composer's `/` menu, which inserts `/workspace/<name>`.
+15. If you switched model servers, start again at step 12.
+16. Select the skill in the composer's `/` menu, which inserts `/workspace/<name>`.
     A bare `/<name>` loads nothing.
 
-The workspace keeps the copies from steps 5 to 10, so a change to the adapter page or a page it links on fork `main` doesn't reach it.
-When the adapter page or a page it links changes, repeat steps 1 to 10, then start a new chat or select **Refresh context** in an open chat.
+The workspace keeps the copies from steps 5 to 11, so a change to the adapter page or a page it links on fork `main` doesn't reach it.
+When the adapter page or a page it links changes, repeat steps 1 to 11, then start a new chat or select **Refresh context** in an open chat.
 Steps 5 and 6 only add and replace files, so before step 3 of a repeat, while `~/pstack-src` is still at the earlier commit, delete the earlier copies: `cd ~/pstack-src/pstack && for n in skills/* agents/*.md; do rm -rf ~/.coder/"$n"; done && rm -rf ~/.coder/skills/deslop ~/.coder/skills/control-ui ~/.coder/skills/control-cli`.
 Otherwise a skill or agent that the new pstack commit removes or renames stays in the workspace.
 
