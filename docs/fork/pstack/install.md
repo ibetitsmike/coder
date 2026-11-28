@@ -23,7 +23,7 @@ Its code cites are on [pstack adapter evidence](https://github.com/ibetitsmike/c
 
 6. Copy pstack's agents into `~/.coder/agents`.
 
-   Run `cp ~/pstack-src/pstack/agents/*.md ~/.coder/agents/`.
+   Run `mkdir -p ~/.coder/agents && cp ~/pstack-src/pstack/agents/*.md ~/.coder/agents/`.
 
    `ls ~/.coder/agents/*.md | wc -l` then prints at least 2.
 
@@ -33,6 +33,7 @@ Its code cites are on [pstack adapter evidence](https://github.com/ibetitsmike/c
    It stops without a change when `~/.coder/pstack` exists but holds no `install.md`, so it never replaces a folder that an earlier setup didn't create.
    `head -1 ~/.coder/pstack-adapter.md` then prints `# pstack on Coder Agents`, and `ls ~/.coder/pstack/*.md | wc -l` prints 21.
 8. If the downloaded page pins another pstack commit than step 3, start over.
+   The page names the commit by its first 12 characters, such as `c742dd61706f`, so compare them with the start of the step 3 commit.
 9. If `~/.coder/AGENTS.md` already holds a block between `<!-- pstack-adapter -->` and `<!-- /pstack-adapter -->`, delete that block.
 10. Append the [AGENTS.md block](../pstack-adapter.md#agentsmd-block) to `~/.coder/AGENTS.md`:
     `sed -n '/^<!-- pstack-adapter -->$/,/^<!-- \/pstack-adapter -->$/p' ~/.coder/pstack-adapter.md >> ~/.coder/AGENTS.md`.
