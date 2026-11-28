@@ -3,6 +3,12 @@ package sandbox_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -25,11 +31,12 @@ type harness struct {
 	runtime sandbox.Runtime
 	ops     *sandboxtest.FakeOperations
 	archive []byte
+	url     string
 }
 
 func newHarness(t *testing.T) *harness {
 	rt := sandboxtest.NewFakeRuntime()
-	return &harness{ws: uuid.New(), rt: rt, runtime: rt, ops: sandboxtest.NewFakeOperations(), archive: specArchive(t, "sandbox.yaml")}
+	return &harness{ws: uuid.New(), rt: rt, runtime: rt, ops: sandboxtest.NewFakeOperations(), archive: specArchive(t, "sandbox.yaml"), url: coderURL}
 }
 
 // build runs plan and apply of one transition for build, as the runner does,
@@ -49,7 +56,7 @@ func (h *harness) build(t *testing.T, build uuid.UUID, transition proto.Workspac
 func (h *harness) apply(build uuid.UUID, transition proto.WorkspaceTransition) *proto.Request {
 	return &proto.Request{Type: &proto.Request_Apply{Apply: &proto.ApplyRequest{
 		Metadata: &proto.Metadata{
-			CoderUrl:            coderURL,
+			CoderUrl:            h.url,
 			WorkspaceId:         h.ws.String(),
 			WorkspaceBuildId:    build.String(),
 			WorkspaceTransition: transition,
@@ -102,12 +109,55 @@ func TestEngineApply(t *testing.T) {
 		require.Len(t, creates, 1)
 		require.Equal(t, sandbox.ContainerName(h.ws), creates[0].ID)
 		require.Equal(t, "docker.io/library/alpine:3.20", creates[0].Image)
+		require.Equal(t, []string{"/bin/sh", "-c", "sleep infinity"}, creates[0].Entrypoint)
 		require.Equal(t, "vim", creates[0].Env["EDITOR"])
 		require.Equal(t, coderURL, creates[0].Env[sandbox.EnvAgentURL])
 		require.NotEmpty(t, creates[0].Env[sandbox.EnvAgentToken])
 		require.Equal(t, creates[0].Env[sandbox.EnvAgentToken], token(t, g))
 		require.Contains(t, string(apply.GetState()), sandbox.ContainerName(h.ws))
 		require.Equal(t, sandboxtest.OperationDone, h.ops.Status(b))
+	})
+
+	t.Run("StartWithoutEntrypointBootstrapsTheAgent", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("the bootstrap is a POSIX shell script")
+		}
+
+		// coderd serves the agent binary for the spec's arch. This one is a
+		// script that reports how the bootstrap ran it.
+		agent := "#!/bin/sh\n[ \"$1\" = --version ] && echo Coder && exit 0\n" +
+			"echo \"ran $1 auth=$CODER_AGENT_AUTH url=$CODER_AGENT_URL token=$CODER_AGENT_TOKEN\"\n"
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/bin/coder-linux-arm64" {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write([]byte(agent))
+		}))
+		t.Cleanup(srv.Close)
+		h := newHarness(t)
+		h.url = srv.URL
+		h.archive = specArchive(t, "sandbox.yaml", `  entrypoint: ["/bin/sh", "-c", "sleep infinity"]`+"\n", "", "arch: amd64", "arch: arm64")
+		apply, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_START, nil)
+		require.Empty(t, apply.GetError())
+		create := h.rt.Creates()[0]
+		require.NotEmpty(t, create.Entrypoint)
+
+		// A failed bootstrap retries or sleeps, so the context bounds it, and
+		// a sleep that returns at once leaves no process behind.
+		bin := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "sleep"), []byte("#!/bin/sh\n"), 0o700)) //nolint:gosec // The stub must be executable.
+		ctx := testutil.Context(t, testutil.WaitMedium)
+		cmd := exec.CommandContext(ctx, create.Entrypoint[0], create.Entrypoint[1:]...) //nolint:gosec // The engine built the command.
+		cmd.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "BINARY_DIR=" + t.TempDir()}
+		for k, v := range create.Env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		cmd.WaitDelay = time.Second
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+		require.Contains(t, string(out), "ran agent auth=token url="+srv.URL+"/ token="+create.Env[sandbox.EnvAgentToken]+"\n")
 	})
 
 	t.Run("EveryStartReplacesTheContainer", func(t *testing.T) {
@@ -172,6 +222,110 @@ func TestEngineApply(t *testing.T) {
 		require.Equal(t, first, creates[2].Env[sandbox.EnvAgentToken])
 	})
 
+	t.Run("VolumesOutliveTheContainerUntilDestroy", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t)
+		ctx := context.Background()
+		env, withVolume := "  env:\n", "  volumes:\n    - {name: home, path: /home/coder}\n  env:\n"
+		h.archive = specArchive(t, "sandbox.yaml", env, withVolume)
+		start, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_START, nil)
+		stop, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_STOP, start.GetState())
+		again, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_START, stop.GetState())
+		h.archive = specArchive(t, "sandbox.yaml", env, withVolume, "alpine:3.20", "alpine:3.21")
+		changed, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_START, again.GetState())
+		require.Empty(t, changed.GetError())
+		home := sandbox.ContainerName(h.ws) + "-home"
+		creates := h.rt.Creates()
+		require.Len(t, creates, 3)
+		require.Equal(t, "docker.io/library/alpine:3.21", creates[2].Image)
+		for _, c := range creates {
+			require.Equal(t, []sandbox.VolumeMount{{Name: home, Path: "/home/coder"}}, c.Volumes)
+		}
+		require.NotContains(t, h.rt.Calls(), "RemoveVolume")
+
+		// A volume that an older spec declared, and the volume of another
+		// workspace, outlive their containers.
+		other := sandbox.ContainerName(uuid.New())
+		for id, vol := range map[string]string{"older": sandbox.ContainerName(h.ws) + "-old", other: other + "-home"} {
+			_, err := h.rt.Create(ctx, sandbox.CreateRequest{ID: id, Volumes: []sandbox.VolumeMount{{Name: vol, Path: "/data"}}})
+			require.NoError(t, err)
+			require.NoError(t, h.rt.Remove(ctx, id))
+		}
+
+		// The destroy removes the running container first, then every volume
+		// of the workspace, and only those.
+		destroy, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_DESTROY, changed.GetState())
+		require.Empty(t, destroy.GetError())
+		left, err := h.rt.Volumes(ctx, "")
+		require.NoError(t, err)
+		require.Equal(t, []string{other + "-home"}, left)
+	})
+
+	t.Run("StateOfAnotherHostFailsBeforeTheRuntime", func(t *testing.T) {
+		t.Parallel()
+
+		// Replica A starts the container. Replica B reaches another host,
+		// where the container is missing.
+		h := newHarness(t)
+		h.rt.SetHostID("host-a")
+		start, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_START, nil)
+		require.Empty(t, start.GetError())
+		require.Contains(t, string(start.GetState()), `"host":"host-a"`)
+		replicaB := sandboxtest.NewFakeRuntime()
+		replicaB.SetHostID("host-b")
+		h.runtime = replicaB
+		for _, tr := range []proto.WorkspaceTransition{proto.WorkspaceTransition_STOP, proto.WorkspaceTransition_DESTROY, proto.WorkspaceTransition_START} {
+			b := h.ops.NewBuild(h.ws)
+			apply, _ := h.build(t, b, tr, start.GetState())
+			for _, want := range []string{`host "host-a"`, `host "host-b"`, "retry the build", "coder delete --orphan"} {
+				require.Contains(t, apply.GetError(), want, tr.String())
+			}
+			require.Empty(t, replicaB.Calls(), tr.String())
+			require.Equal(t, sandboxtest.OperationFailed, h.ops.Status(b), tr.String())
+			require.JSONEq(t, string(start.GetState()), string(apply.GetState()), tr.String())
+		}
+		require.Equal(t, sandbox.ContainerStateRunning, h.rt.Containers()[sandbox.ContainerName(h.ws)].State)
+
+		// Replica A still stops it.
+		h.runtime = h.rt
+		stop, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_STOP, start.GetState())
+		require.Empty(t, stop.GetError())
+		require.Equal(t, sandbox.ContainerStateStopped, h.rt.Containers()[sandbox.ContainerName(h.ws)].State)
+	})
+
+	t.Run("StateWithoutHostRunsOnAnyHost", func(t *testing.T) {
+		t.Parallel()
+
+		// A state from before hosts were recorded keeps the old behavior: a
+		// stop on another host succeeds, and the next start records its host.
+		// A stop that finds the container records its host.
+		h := newHarness(t)
+		h.rt.SetHostID("host-a")
+		start, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_START, nil)
+		require.Empty(t, start.GetError())
+		var legacy map[string]any
+		require.NoError(t, json.Unmarshal(start.GetState(), &legacy))
+		delete(legacy, "host")
+		state, err := json.Marshal(legacy)
+		require.NoError(t, err)
+		replicaB := sandboxtest.NewFakeRuntime()
+		replicaB.SetHostID("host-b")
+		h.runtime = replicaB
+		stop, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_STOP, state)
+		require.Empty(t, stop.GetError())
+		require.Equal(t, []string{"Stop"}, replicaB.Calls())
+		require.NotContains(t, string(stop.GetState()), `"host"`)
+		h.runtime = h.rt
+		found, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_STOP, state)
+		require.Empty(t, found.GetError())
+		require.Contains(t, string(found.GetState()), `"host":"host-a"`)
+		h.runtime = replicaB
+		again, _ := h.build(t, h.ops.NewBuild(h.ws), proto.WorkspaceTransition_START, stop.GetState())
+		require.Empty(t, again.GetError())
+		require.Contains(t, string(again.GetState()), `"host":"host-b"`)
+	})
+
 	t.Run("CancelEndsABlockedRuntimeCall", func(t *testing.T) {
 		t.Parallel()
 
@@ -233,6 +387,7 @@ func TestEngineApply(t *testing.T) {
 				require.Equal(t, sandbox.ContainerStateRunning, h.rt.Containers()[name].State)
 			case proto.WorkspaceTransition_STOP:
 				require.Equal(t, sandbox.ContainerStateStopped, h.rt.Containers()[name].State)
+				require.Contains(t, string(apply.GetState()), `"host":"fake-`)
 			default:
 				require.Empty(t, apply.GetState())
 				require.Empty(t, h.rt.Containers())
@@ -266,6 +421,7 @@ func TestEngineApply(t *testing.T) {
 		h := newHarness(t)
 		old := h.ops.NewBuild(h.ws)
 		h.ops.NewBuild(h.ws)
+		h.rt.Fail("HostID", xerrors.New("docker is down"))
 		apply, _ := h.build(t, old, proto.WorkspaceTransition_START, nil)
 		require.Contains(t, apply.GetError(), "superseded")
 		require.Empty(t, apply.GetState())

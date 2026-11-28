@@ -67,6 +67,7 @@ import {
 	MockWorkingMessages,
 } from "../components/ChatConversation/storyFixtures";
 import { RIGHT_PANEL_OPEN_KEY } from "../components/RightPanel/RightPanel";
+import { draftInputStorageKeyPrefix } from "../utils/draftStorage";
 import AgentChatPage from "./AgentChatPage";
 
 // ---------------------------------------------------------------------------
@@ -922,6 +923,9 @@ const meta: Meta<typeof AgentChatPageLayout> = {
 		}),
 	},
 	beforeEach: () => {
+		// All stories share CHAT_ID, so clear its saved draft between stories.
+		const draftKey = `${draftInputStorageKeyPrefix}${CHAT_ID}`;
+		localStorage.removeItem(draftKey);
 		localStorage.removeItem(RIGHT_PANEL_OPEN_KEY);
 		spyOn(API, "getApiKey").mockRejectedValue(new Error("missing API key"));
 		spyOn(API.experimental, "updateChat").mockResolvedValue();
@@ -942,7 +946,10 @@ const meta: Meta<typeof AgentChatPageLayout> = {
 				byok_enabled: true,
 			},
 		]);
-		return () => localStorage.removeItem(RIGHT_PANEL_OPEN_KEY);
+		return () => {
+			localStorage.removeItem(draftKey);
+			localStorage.removeItem(RIGHT_PANEL_OPEN_KEY);
+		};
 	},
 };
 

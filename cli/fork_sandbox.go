@@ -4,26 +4,39 @@ package cli
 
 // This file is fork code: it wires the built-in sandbox provisioner of the
 // fork-sandbox-provisioner experiment. newProvisionerDaemon calls
-// forkSandboxProvisioners once, so upstream's daemon wiring stays untouched
+// forkSandboxProvisioners once and the server starts the daemons of
+// forkSandboxHostDaemons, so upstream's daemon wiring stays untouched
 // and a server without the experiment behaves exactly like upstream.
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/cli/cliutil"
 	"github.com/coder/coder/v2/coderd"
+	stringutil "github.com/coder/coder/v2/coderd/util/strings"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/drpcsdk"
 	"github.com/coder/coder/v2/provisioner/sandbox"
 	"github.com/coder/coder/v2/provisioner/sandbox/dockerruntime"
 	"github.com/coder/coder/v2/provisioner/sandbox/sandboxdb"
 	"github.com/coder/coder/v2/provisionerd"
+	"github.com/coder/coder/v2/provisionerd/proto"
 	"github.com/coder/coder/v2/provisionersdk"
 	sdkproto "github.com/coder/coder/v2/provisionersdk/proto"
 )
@@ -67,6 +80,11 @@ func forkSandboxProvisioners(
 	if !api.Experiments.Enabled(codersdk.ExperimentForkSandboxProvisioner) {
 		return types, connector
 	}
+	err := sandboxAccessURLError(api.AccessURL, api.DeploymentValues)
+	if err != nil {
+		logger.Warn(ctx, "the sandbox provisioner is not registered", slog.Error(err))
+		return types, connector
+	}
 	runtime, release, err := acquireSandboxRuntime(ctx, api)
 	if err == nil {
 		var served []codersdk.ProvisionerType
@@ -84,6 +102,27 @@ func forkSandboxProvisioners(
 	}
 	logger.Warn(ctx, "the sandbox provisioner is not registered", slog.Error(err))
 	return types, connector
+}
+
+// sandboxAccessURLError reports why the agents in docker sandbox containers
+// could not reach coderd. The runtime points the agent of a loopback access
+// URL at the host gateway, which reaches coderd only when coderd serves plain
+// HTTP on every interface at the access URL port.
+func sandboxAccessURLError(accessURL *url.URL, dv *codersdk.DeploymentValues) error {
+	if dv.Sandbox.Runtime.Value() != codersdk.SandboxRuntimeDocker ||
+		dockerruntime.ContainerURL(accessURL.String()) == accessURL.String() {
+		return nil
+	}
+	if accessURL.Scheme != "http" {
+		return xerrors.Errorf("sandbox containers reach the loopback access URL %s on another host name, which its TLS certificate does not cover: set an access URL the containers can reach", accessURL)
+	}
+	port := cmp.Or(accessURL.Port(), "80")
+	host, listenPort, err := net.SplitHostPort(dv.HTTPAddress.Value())
+	ip, ipErr := netip.ParseAddr(host)
+	if err != nil || listenPort != port || (host != "" && (ipErr != nil || !ip.IsUnspecified())) {
+		return xerrors.Errorf("sandbox containers reach the loopback access URL %s through the host gateway, but coderd listens on %q: set --http-address 0.0.0.0:%s or an access URL the containers can reach", accessURL, dv.HTTPAddress.Value(), port)
+	}
+	return nil
 }
 
 // sandboxRuntimes holds the runtime that the built-in daemons of one API
@@ -127,6 +166,80 @@ func acquireSandboxRuntime(ctx context.Context, api *coderd.API) (sandbox.Runtim
 			_ = c.Close()
 		}
 	}), nil
+}
+
+// sandboxHostIDTimeout bounds one read of the runtime host by a host daemon.
+const sandboxHostIDTimeout = 10 * time.Second
+
+// forkSandboxHostDaemons starts the daemons that run the sandbox builds whose
+// state records the runtime host of this server. A job without tags only
+// matches a daemon without tags, so the built-in daemons stay untagged and
+// run first builds, and these daemons only run jobs with the host tag. It
+// starts none when the sandbox provisioner is not registered. A daemon reads
+// the host each time it dials coderd, so a runtime that does not answer
+// neither holds up the server start nor leaves the server without host
+// daemons: the daemon retries the dial until the runtime answers.
+func forkSandboxHostDaemons(
+	ctx context.Context,
+	api *coderd.API,
+	metrics provisionerd.Metrics,
+	logger slog.Logger,
+	cacheDir string,
+	errCh chan error,
+	wg *sync.WaitGroup,
+) []*provisionerd.Server {
+	count := api.DeploymentValues.Provisioner.Daemons.Value()
+	if count <= 0 || !api.Experiments.Enabled(codersdk.ExperimentForkSandboxProvisioner) ||
+		sandboxAccessURLError(api.AccessURL, api.DeploymentValues) != nil {
+		return nil
+	}
+	// The built-in daemons hold the runtime already and log why it failed.
+	runtime, release, err := acquireSandboxRuntime(ctx, api)
+	if err != nil {
+		return nil
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		<-ctx.Done()
+		release()
+	}()
+	servers := make([]*provisionerd.Server, 0, count)
+	for i := range count {
+		suffix := fmt.Sprintf("sandbox-%d", i)
+		name := fmt.Sprintf("%s-%s", stringutil.Truncate(cliutil.Hostname(), 63-len(suffix)), suffix)
+		workDir := filepath.Join(cacheDir, "provisioner-"+suffix, "work")
+		daemonLogger := logger.Named("provisionerd-" + name)
+		if err := os.MkdirAll(workDir, 0o700); err != nil {
+			daemonLogger.Warn(ctx, "the sandbox host daemon is not started", slog.Error(err))
+			break
+		}
+		daemonCtx, cancel := context.WithCancel(ctx)
+		types, connector, err := serveSandboxProvisioner(daemonCtx, api, runtime, daemonLogger, workDir,
+			nil, provisionerd.LocalProvisioners{}, errCh, wg, cancel)
+		if err != nil {
+			cancel()
+			daemonLogger.Warn(ctx, "the sandbox host daemon is not started", slog.Error(err))
+			break
+		}
+		servers = append(servers, provisionerd.New(func(dialCtx context.Context) (proto.DRPCProvisionerDaemonClient, error) {
+			hostCtx, cancel := context.WithTimeout(dialCtx, sandboxHostIDTimeout)
+			host, err := runtime.HostID(hostCtx)
+			cancel()
+			if err != nil {
+				return nil, xerrors.Errorf("read the sandbox runtime host: %w", err)
+			}
+			return api.CreateInMemoryTaggedProvisionerDaemon(dialCtx, name, types, map[string]string{sandbox.HostTag: host})
+		}, &provisionerd.Options{
+			Logger:              daemonLogger,
+			UpdateInterval:      time.Second,
+			ForceCancelInterval: api.DeploymentValues.Provisioner.ForceCancelInterval.Value(),
+			Connector:           connector,
+			TracerProvider:      api.TracerProvider,
+			Metrics:             &metrics,
+		}))
+	}
+	return servers
 }
 
 // serveSandboxProvisioner serves the sandbox engine over runtime in memory
@@ -177,4 +290,27 @@ func serveSandboxProvisioner(
 	}()
 	connector[string(codersdk.ProvisionerTypeSandbox)] = sdkproto.NewDRPCProvisionerClient(client)
 	return append(slices.Clone(types), codersdk.ProvisionerTypeSandbox), connector, nil
+}
+
+// forkSandboxAccessHost lets requests from Docker sandbox containers past the
+// access URL redirect. For a loopback access URL the Docker runtime points
+// the agent at the host gateway, and a redirect back to loopback would send
+// the agent to the container itself. Other requests go to redirecting.
+func forkSandboxAccessHost(api *coderd.API, direct, redirecting http.Handler) http.Handler {
+	if !api.Experiments.Enabled(codersdk.ExperimentForkSandboxProvisioner) ||
+		api.DeploymentValues.Sandbox.Runtime.Value() != codersdk.SandboxRuntimeDocker {
+		return redirecting
+	}
+	accessURL := api.AccessURL
+	u, err := url.Parse(dockerruntime.ContainerURL(accessURL.String()))
+	if err != nil || u.Host == accessURL.Host || accessURL.Scheme != "http" {
+		return redirecting
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.EqualFold(strings.TrimSuffix(r.Host, ":80"), strings.TrimSuffix(u.Host, ":80")) {
+			direct.ServeHTTP(w, r)
+			return
+		}
+		redirecting.ServeHTTP(w, r)
+	})
 }
