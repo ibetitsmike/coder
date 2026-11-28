@@ -85,6 +85,9 @@ type Runtime interface {
 	// mounts fails, and removing an unknown name returns an error that
 	// errors.Is matches with ErrNotFound.
 	RemoveVolume(ctx context.Context, name string) error
+	// HostID identifies the host that holds the containers. Two runtimes
+	// return the same ID only when they reach the same containers.
+	HostID(ctx context.Context) (string, error)
 }
 
 // ErrNotFound reports that the runtime does not know the container or

@@ -2413,7 +2413,9 @@ Empty uses DOCKER_HOST or the local socket.
 
 ### Runtime
 
-The container runtime of the sandbox provisioner when the fork-sandbox-provisioner experiment is enabled. "docker" uses a Docker daemon and supports one coderd replica only, because a build of a workspace can run on any replica.
+The container runtime of the sandbox provisioner when the fork-sandbox-provisioner experiment is enabled. "docker" uses a Docker daemon.
+It supports one coderd replica only, because the replicas do not serialize the builds of a workspace.
+A build that runs on a replica that reaches another daemon than the one that holds the workspace's container fails.
 Empty registers no sandbox provisioner.
 
 - Type: `string`
