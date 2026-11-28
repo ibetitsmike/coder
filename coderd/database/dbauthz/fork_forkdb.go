@@ -1680,3 +1680,24 @@ func (f *forkQuerier) CompleteSandboxOperation(ctx context.Context, arg forkdb.C
 	}
 	return f.db.CompleteSandboxOperation(ctx, arg)
 }
+
+func (f *forkQuerier) GetLiveOlderSandboxLease(ctx context.Context, arg forkdb.GetLiveOlderSandboxLeaseParams) (forkdb.GetLiveOlderSandboxLeaseRow, error) {
+	if err := f.authorizeWorkspaceID(ctx, policy.ActionRead, arg.WorkspaceID); err != nil {
+		return forkdb.GetLiveOlderSandboxLeaseRow{}, err
+	}
+	return f.db.GetLiveOlderSandboxLease(ctx, arg)
+}
+
+func (f *forkQuerier) RenewSandboxOperationLease(ctx context.Context, arg forkdb.RenewSandboxOperationLeaseParams) (forkdb.SandboxOperation, error) {
+	if err := f.authorizeWorkspaceID(ctx, policy.ActionUpdate, arg.WorkspaceID); err != nil {
+		return forkdb.SandboxOperation{}, err
+	}
+	return f.db.RenewSandboxOperationLease(ctx, arg)
+}
+
+func (f *forkQuerier) ReleaseSandboxOperationLease(ctx context.Context, arg forkdb.ReleaseSandboxOperationLeaseParams) error {
+	if err := f.authorizeWorkspaceID(ctx, policy.ActionUpdate, arg.WorkspaceID); err != nil {
+		return err
+	}
+	return f.db.ReleaseSandboxOperationLease(ctx, arg)
+}

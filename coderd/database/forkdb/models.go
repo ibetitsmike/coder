@@ -615,6 +615,7 @@ type SandboxOperation struct {
 	Status           string                       `db:"status" json:"status"`
 	CreatedAt        time.Time                    `db:"created_at" json:"created_at"`
 	UpdatedAt        time.Time                    `db:"updated_at" json:"updated_at"`
+	LeaseExpiresAt   sql.NullTime                 `db:"lease_expires_at" json:"lease_expires_at"`
 }
 
 // Saved Starlark workflows of the fork-workflows experiment. A row is in the organization tier when user_id is NULL and in the user tier when user_id is set. Only users save workflows; agents run them by name.
