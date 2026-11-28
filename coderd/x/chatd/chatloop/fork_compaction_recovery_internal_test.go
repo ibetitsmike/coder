@@ -112,8 +112,11 @@ func TestForkCompactionSummaryRecovery(t *testing.T) {
 				return truncatedReasoningStream(), nil
 			},
 		}
+		opts := recoveryOptions()
+		opts.Logger = testutil.NewFakeSink(t).Logger()
+		opts.ForkSummaryRecovery = false
 
-		summary, _, err := generateCompactionSummary(context.Background(), model, nil, GenerateCompactionOptions{})
+		summary, _, err := generateCompactionSummary(context.Background(), model, nil, opts)
 		require.Empty(t, summary)
 		require.EqualError(t, err, "compaction summary was truncated at the output token cap")
 		require.Equal(t, 1, calls, "without the experiment there is no retry")
