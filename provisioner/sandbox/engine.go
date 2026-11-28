@@ -20,6 +20,7 @@ import (
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/provisionersdk"
 	"github.com/coder/coder/v2/provisionersdk/proto"
+	"github.com/coder/quartz"
 )
 
 // SpecFileName is the archive path the engine reads the template spec from.
@@ -93,18 +94,61 @@ func volumePrefix(workspaceID uuid.UUID) string {
 type Engine struct {
 	runtime Runtime
 	ops     Operations
+	clock   quartz.Clock
 	logger  slog.Logger
 }
 
 // NewEngine returns an engine that drives containers through runtime and
-// records every build in ops before it touches the runtime.
-func NewEngine(runtime Runtime, ops Operations, logger slog.Logger) *Engine {
-	return &Engine{runtime: runtime, ops: ops, logger: logger}
+// records every build in ops before it touches the runtime. The leases of
+// the builds run on clock.
+func NewEngine(runtime Runtime, ops Operations, clock quartz.Clock, logger slog.Logger) *Engine {
+	return &Engine{runtime: runtime, ops: ops, clock: clock, logger: logger}
 }
 
 // Serve serves the sandbox provisioner over the listener in options.
-func Serve(ctx context.Context, runtime Runtime, ops Operations, options *provisionersdk.ServeOptions) error {
-	return provisionersdk.Serve(ctx, NewEngine(runtime, ops, options.Logger), options)
+func Serve(ctx context.Context, runtime Runtime, ops Operations, clock quartz.Clock, options *provisionersdk.ServeOptions) error {
+	return provisionersdk.Serve(ctx, NewEngine(runtime, ops, clock, options.Logger), options)
+}
+
+var errLeaseExpired = xerrors.New("the sandbox operation lease expired before a renewal succeeded")
+
+// holdLease renews the lease of op until stop is called, and returns a
+// context for the runtime calls. The context ends when a renewal fails, for
+// example because a newer build superseded op, or when the last good
+// renewal is older than LeaseTTL minus LeaseMargin. stop returns why the
+// lease ended the context, or nil.
+func (e *Engine) holdLease(ctx context.Context, op Operation) (leaseCtx context.Context, stop func() error) {
+	leaseCtx, cancel := context.WithCancelCause(ctx)
+	deadline := e.clock.AfterFunc(LeaseTTL-LeaseMargin, func() { cancel(errLeaseExpired) }, "sandbox", "lease", "deadline")
+	ticker := e.clock.NewTicker(LeaseRenewInterval, "sandbox", "lease", "renew")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-leaseCtx.Done():
+				return
+			case <-ticker.C:
+			}
+			start := e.clock.Now()
+			if err := e.ops.Renew(leaseCtx, op); err != nil {
+				cancel(xerrors.Errorf("renew the sandbox operation lease: %w", err))
+				return
+			}
+			deadline.Reset(LeaseTTL - LeaseMargin - e.clock.Since(start))
+		}
+	}()
+	return leaseCtx, func() error {
+		deadline.Stop()
+		var lost error
+		if leaseCtx.Err() != nil && ctx.Err() == nil {
+			lost = context.Cause(leaseCtx)
+		}
+		cancel(nil)
+		<-done
+		return lost
+	}
 }
 
 // readSpec parses the spec that Init unpacked into the work directory.
@@ -200,8 +244,9 @@ func (*Engine) Plan(sess *provisionersdk.Session, req *proto.PlanRequest, _ <-ch
 }
 
 // Apply records the build in the operation log, drives the runtime through
-// the transition and records the result. A build that a newer build
-// superseded fails before it touches the runtime, or fails without a state
+// the transition under the lease of the operation and records the result. A
+// build that a newer build superseded fails before it touches the runtime,
+// or stops its runtime calls at its next renewal and fails without a state
 // when the newer build arrived while it ran.
 func (e *Engine) Apply(sess *provisionersdk.Session, req *proto.ApplyRequest, canceledOrComplete <-chan struct{}) *proto.ApplyComplete {
 	// A cancel of the job stops a blocked runtime call. The result is still
@@ -241,23 +286,32 @@ func (e *Engine) Apply(sess *provisionersdk.Session, req *proto.ApplyRequest, ca
 	if err != nil {
 		return &proto.ApplyComplete{Error: "begin sandbox operation: " + err.Error()}
 	}
+	leaseCtx, stopLease := e.holdLease(ctx, op)
 
 	next := state
-	host, applyErr := e.fence(ctx, state)
+	host, applyErr := e.fence(leaseCtx, state)
 	switch {
 	case applyErr != nil:
 		// A fenced build keeps the state, so the next build is fenced too.
 	case metadata.GetWorkspaceTransition() == proto.WorkspaceTransition_START:
-		next, applyErr = e.applyStart(ctx, spec, metadata, workspaceID, state, host)
+		next, applyErr = e.applyStart(leaseCtx, spec, metadata, workspaceID, state, host)
 	case metadata.GetWorkspaceTransition() == proto.WorkspaceTransition_STOP:
-		next, applyErr = e.applyStop(ctx, workspaceID, state, host)
+		next, applyErr = e.applyStop(leaseCtx, workspaceID, state, host)
 	case metadata.GetWorkspaceTransition() == proto.WorkspaceTransition_DESTROY:
-		next, applyErr = stateBlob{}, e.applyDestroy(ctx, workspaceID)
+		next, applyErr = stateBlob{}, e.applyDestroy(leaseCtx, workspaceID)
 	default:
 		next, applyErr = stateBlob{}, xerrors.New("unknown transition")
 	}
+	if lost := stopLease(); lost != nil && applyErr != nil {
+		applyErr = xerrors.Errorf("%w (%v)", lost, applyErr)
+	}
 
-	if err := e.ops.Complete(sess.Context(), op, applyErr); err != nil {
+	completeErr := e.ops.Complete(sess.Context(), op, applyErr)
+	// A newer build waits for the lease, so it ends once the runtime calls do.
+	if err := e.ops.Release(sess.Context(), op); err != nil {
+		e.logger.Warn(sess.Context(), "release the sandbox operation lease", slog.Error(err))
+	}
+	if err := completeErr; err != nil {
 		if errors.Is(err, ErrSuperseded) {
 			return &proto.ApplyComplete{Error: "complete sandbox operation: " + err.Error()}
 		}

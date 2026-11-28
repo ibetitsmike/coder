@@ -1,10 +1,13 @@
 package sandboxdb_test
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/xerrors"
 
@@ -21,6 +24,7 @@ import (
 	"github.com/coder/coder/v2/provisioner/sandbox/sandboxdb"
 	"github.com/coder/coder/v2/provisioner/sandbox/sandboxtest"
 	"github.com/coder/coder/v2/testutil"
+	"github.com/coder/quartz"
 )
 
 var errFailed = xerrors.New("apply failed")
@@ -32,6 +36,12 @@ type harness struct {
 	newWorkspace func() uuid.UUID
 	newBuild     func(workspaceID uuid.UUID) uuid.UUID
 	status       func(op sandbox.Operation) string
+	// expire lets the leases of the claimed operations run out, as when
+	// their workers died. The fake does not wait for leases.
+	expire func()
+	clock  *quartz.Mock
+	// setLeases moves every lease to d from now on the database clock.
+	setLeases func(d time.Duration)
 }
 
 func fakeHarness(*testing.T) harness {
@@ -41,13 +51,15 @@ func fakeHarness(*testing.T) harness {
 		newWorkspace: uuid.New,
 		newBuild:     fake.NewBuild,
 		status:       func(op sandbox.Operation) string { return fake.Status(op.BuildID) },
+		expire:       func() {},
 	}
 }
 
 func databaseHarness(t *testing.T) harness {
-	store, _ := dbtestutil.NewDB(t)
+	store, _, sqlDB := dbtestutil.NewDBWithSQLDB(t)
 	db := dbauthz.New(store, rbac.NewAuthorizer(prometheus.NewRegistry()), slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
-	ops, err := sandboxdb.New(db)
+	clock := quartz.NewMock(t)
+	ops, err := sandboxdb.New(db, clock)
 	require.NoError(t, err)
 	fdb, err := forkdb.From(store)
 	require.NoError(t, err)
@@ -58,8 +70,17 @@ func databaseHarness(t *testing.T) harness {
 	// dbfake creates a workspace with its first build, which the first
 	// newBuild call of the workspace returns.
 	first := map[uuid.UUID]uuid.UUID{}
+	setLeases := func(d time.Duration) {
+		_, err := sqlDB.ExecContext(testutil.Context(t, testutil.WaitShort),
+			"UPDATE sandbox_operations SET lease_expires_at = now() + $1 * interval '1 millisecond' WHERE lease_expires_at IS NOT NULL",
+			d.Milliseconds())
+		require.NoError(t, err)
+	}
 	return harness{
-		ops: ops,
+		ops:       ops,
+		clock:     clock,
+		setLeases: setLeases,
+		expire:    func() { setLeases(-time.Second) },
 		newWorkspace: func() uuid.UUID {
 			resp := dbfake.WorkspaceBuild(t, store, database.WorkspaceTable{OrganizationID: org.ID, OwnerID: user.ID}).Do()
 			workspaces[resp.Workspace.ID] = resp.Workspace
@@ -147,6 +168,7 @@ func TestOperations(t *testing.T) {
 				require.NoError(t, err)
 				stale := h.newBuild(ws)
 				latest := h.newBuild(ws)
+				h.expire()
 
 				forged := op1
 				forged.Generation = 3
@@ -170,15 +192,18 @@ func TestOperations(t *testing.T) {
 				ws := h.newWorkspace()
 				op1, err := h.ops.Begin(ctx, ws, h.newBuild(ws))
 				require.NoError(t, err)
+				h.expire()
 				op2, err := h.ops.Begin(ctx, ws, h.newBuild(ws))
 				require.NoError(t, err)
 				require.True(t, op2.Abandoned)
 				require.NoError(t, h.ops.Complete(ctx, op2, errFailed))
+				require.NoError(t, h.ops.Release(ctx, op2))
 
 				op3, err := h.ops.Begin(ctx, ws, h.newBuild(ws))
 				require.NoError(t, err)
 				require.True(t, op3.Abandoned, "build 2 failed to recover build 1")
 				require.NoError(t, h.ops.Complete(ctx, op3, nil))
+				require.NoError(t, h.ops.Release(ctx, op3))
 				require.Equal(t, sandboxtest.OperationReconciled, h.status(op1))
 				require.Equal(t, sandboxtest.OperationFailed, h.status(op2))
 
@@ -186,6 +211,96 @@ func TestOperations(t *testing.T) {
 				require.NoError(t, err)
 				require.False(t, op4.Abandoned, "build 3 reconciled the older operations")
 			})
+
+			// Only the claimed operation of the newest build renews.
+			t.Run("RenewFences", func(t *testing.T) {
+				t.Parallel()
+				h := newHarness(t)
+				ctx := testutil.Context(t, testutil.WaitShort)
+				ws := h.newWorkspace()
+				op, err := h.ops.Begin(ctx, ws, h.newBuild(ws))
+				require.NoError(t, err)
+				require.NoError(t, h.ops.Renew(ctx, op))
+
+				lost := op
+				lost.ID = uuid.New()
+				require.ErrorIs(t, h.ops.Renew(ctx, lost), sandbox.ErrSuperseded)
+				h.newBuild(ws)
+				require.ErrorIs(t, h.ops.Renew(ctx, op), sandbox.ErrSuperseded, "a newer build fences the renewal")
+			})
 		})
 	}
+}
+
+// TestOperationLeases checks that a newer build waits for the live lease of
+// an older operation, until its worker releases it or it expires.
+func TestOperationLeases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("WaitsForRelease", func(t *testing.T) {
+		t.Parallel()
+		h := databaseHarness(t)
+		ctx := testutil.Context(t, testutil.WaitShort)
+		ws := h.newWorkspace()
+		op1, err := h.ops.Begin(ctx, ws, h.newBuild(ws))
+		require.NoError(t, err)
+		build2 := h.newBuild(ws)
+		trap := h.clock.Trap().NewTimer("sandboxdb", "lease")
+		defer trap.Close()
+
+		waitCtx, cancel := context.WithCancel(ctx)
+		errs := make(chan error, 1)
+		go func() {
+			_, err := h.ops.Begin(waitCtx, ws, build2)
+			errs <- err
+		}()
+		trap.MustWait(ctx).MustRelease(ctx)
+		cancel()
+		require.ErrorIs(t, testutil.RequireReceive(ctx, t, errs), context.Canceled, "Begin gives up when its context ends")
+
+		ops := make(chan sandbox.Operation, 1)
+		go func() {
+			op, err := h.ops.Begin(ctx, ws, build2)
+			assert.NoError(t, err)
+			ops <- op
+		}()
+		call := trap.MustWait(ctx)
+		require.Equal(t, time.Second, call.Duration)
+		call.MustRelease(ctx)
+		require.NoError(t, h.ops.Release(ctx, op1))
+		h.clock.Advance(time.Second).MustWait(ctx)
+		op2 := testutil.RequireReceive(ctx, t, ops)
+		require.True(t, op2.Abandoned)
+		require.Equal(t, sandboxtest.OperationClaimed, h.status(op2))
+	})
+
+	// The wait follows the remaining time of the lease on the database
+	// clock and ends once the lease ran out.
+	t.Run("WaitsForExpiry", func(t *testing.T) {
+		t.Parallel()
+		h := databaseHarness(t)
+		ctx := testutil.Context(t, testutil.WaitShort)
+		ws := h.newWorkspace()
+		_, err := h.ops.Begin(ctx, ws, h.newBuild(ws))
+		require.NoError(t, err)
+		build2 := h.newBuild(ws)
+		h.setLeases(300 * time.Millisecond)
+		trap := h.clock.Trap().NewTimer("sandboxdb", "lease")
+		defer trap.Close()
+
+		ops := make(chan sandbox.Operation, 1)
+		go func() {
+			op, err := h.ops.Begin(ctx, ws, build2)
+			assert.NoError(t, err)
+			ops <- op
+		}()
+		call := trap.MustWait(ctx)
+		require.Positive(t, call.Duration)
+		require.LessOrEqual(t, call.Duration, 300*time.Millisecond)
+		call.MustRelease(ctx)
+		h.expire()
+		h.clock.Advance(call.Duration).MustWait(ctx)
+		op2 := testutil.RequireReceive(ctx, t, ops)
+		require.True(t, op2.Abandoned)
+	})
 }

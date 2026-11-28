@@ -20,6 +20,7 @@ import (
 	"github.com/coder/coder/v2/provisioner/sandbox/sandboxtest"
 	"github.com/coder/coder/v2/provisionersdk/proto"
 	"github.com/coder/coder/v2/testutil"
+	"github.com/coder/quartz"
 )
 
 const coderURL = "https://coder.example.com"
@@ -92,6 +93,42 @@ func (blockedStart) Start(ctx context.Context, _ string) error {
 	case <-time.After(testutil.WaitShort):
 		return xerrors.New("the start was not canceled")
 	}
+}
+
+// leaseStart closes started on a Start, blocks it until its context ends
+// and sends what ended it on stopped.
+type leaseStart struct {
+	*sandboxtest.FakeRuntime
+	started chan struct{}
+	stopped chan error
+}
+
+func (r leaseStart) Start(ctx context.Context, _ string) error {
+	close(r.started)
+	err := xerrors.New("the start was not canceled")
+	select {
+	case <-ctx.Done():
+		err = ctx.Err()
+	case <-time.After(testutil.WaitShort):
+	}
+	r.stopped <- err
+	return err
+}
+
+// startUnderLease applies a start of build on clock and returns once the
+// renewals are set up and the start blocks.
+func (h *harness) startUnderLease(ctx context.Context, t *testing.T, clock *quartz.Mock, build uuid.UUID) (proto.DRPCProvisioner_SessionClient, leaseStart) {
+	t.Helper()
+	renewals := clock.Trap().NewTicker("sandbox", "lease")
+	defer renewals.Close()
+	rt := leaseStart{FakeRuntime: h.rt, started: make(chan struct{}), stopped: make(chan error, 1)}
+	s := serveOnClock(t, rt, h.ops, clock, h.archive)
+	require.Empty(t, plan(t, s, nil).GetError())
+	require.NoError(t, s.Send(h.apply(build, proto.WorkspaceTransition_START)))
+	renewals.MustWait(ctx).MustRelease(ctx)
+	testutil.TryReceive(ctx, t, rt.started)
+	require.True(t, h.ops.Leased(build))
+	return s, rt
 }
 
 func TestEngineApply(t *testing.T) {
@@ -454,6 +491,54 @@ func TestEngineApply(t *testing.T) {
 		require.Equal(t, creates[1].Env[sandbox.EnvAgentToken], token(t, g))
 		require.Equal(t, sandboxtest.OperationReconciled, h.ops.Status(old))
 		require.Equal(t, sandboxtest.OperationDone, h.ops.Status(newer))
+	})
+
+	// A renewal that finds a newer build ends the runtime calls of the older
+	// one, which then releases its lease for the newer build.
+	t.Run("SupersededRenewalStopsTheRuntimeAndReleases", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t)
+		ctx := testutil.Context(t, testutil.WaitShort)
+		clock := quartz.NewMock(t)
+		old := h.ops.NewBuild(h.ws)
+		s, rt := h.startUnderLease(ctx, t, clock, old)
+
+		h.ops.NewBuild(h.ws)
+		clock.Advance(sandbox.LeaseRenewInterval).MustWait(ctx)
+		require.ErrorIs(t, testutil.TryReceive(ctx, t, rt.stopped), context.Canceled)
+		resp, err := s.Recv()
+		require.NoError(t, err)
+		require.Contains(t, resp.GetApply().GetError(), "superseded")
+		require.Equal(t, []string{"Create"}, h.rt.Calls(), "no runtime call after the failed renewal")
+		require.False(t, h.ops.Leased(old))
+	})
+
+	// A renewal that never answers ends the runtime calls once the last good
+	// renewal is older than the lease minus its margin.
+	t.Run("HungRenewalExpiresTheLease", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t)
+		ctx := testutil.Context(t, testutil.WaitShort)
+		clock := quartz.NewMock(t)
+		h.ops.SetRenew(func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		b := h.ops.NewBuild(h.ws)
+		s, rt := h.startUnderLease(ctx, t, clock, b)
+
+		for range (sandbox.LeaseTTL - sandbox.LeaseMargin) / sandbox.LeaseRenewInterval {
+			clock.Advance(sandbox.LeaseRenewInterval).MustWait(ctx)
+		}
+		require.ErrorIs(t, testutil.TryReceive(ctx, t, rt.stopped), context.Canceled)
+		resp, err := s.Recv()
+		require.NoError(t, err)
+		require.Contains(t, resp.GetApply().GetError(), "lease expired")
+		require.Equal(t, []string{"Create"}, h.rt.Calls())
+		require.Equal(t, sandboxtest.OperationFailed, h.ops.Status(b))
+		require.False(t, h.ops.Leased(b))
 	})
 
 	t.Run("CorruptStateFailsBeforeTheOperationLog", func(t *testing.T) {

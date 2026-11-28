@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
@@ -14,29 +15,42 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/provisioner/sandbox"
+	"github.com/coder/quartz"
 )
 
 // Operations implements sandbox.Operations over the fork queries. It acts
 // as the provisioner daemon, because the engine runs a job that coderd
 // already authorized and the session context carries no actor.
 type Operations struct {
-	db forkdb.Store
+	db    forkdb.Store
+	clock quartz.Clock
 }
+
+const (
+	// leasePoll is how often Begin looks again for a live lease of an
+	// older operation.
+	leasePoll = time.Second
+	// leaseSeconds is sandbox.LeaseTTL for the queries, which set and
+	// compare leases on the database clock.
+	leaseSeconds = int32(sandbox.LeaseTTL / time.Second)
+)
 
 var _ sandbox.Operations = (*Operations)(nil)
 
 // New returns the operation log of db, which must be a store that dbauthz
-// wraps.
-func New(db database.Store) (*Operations, error) {
+// wraps. Begin waits on the timers of clock.
+func New(db database.Store, clock quartz.Clock) (*Operations, error) {
 	fdb, err := forkdb.From(db)
 	if err != nil {
 		return nil, xerrors.Errorf("fork queries: %w", err)
 	}
-	return &Operations{db: fdb}, nil
+	return &Operations{db: fdb, clock: clock}, nil
 }
 
 // Begin writes the intent of the build, supersedes the unfinished
-// operations of older builds and claims the intent.
+// operations of older builds, waits for their live leases and claims the
+// intent. A superseded operation can no longer renew its lease, so the wait
+// ends when its worker releases the lease or the lease expires.
 func (o *Operations) Begin(ctx context.Context, workspaceID, buildID uuid.UUID) (sandbox.Operation, error) {
 	//nolint:gocritic // The engine runs a job that coderd already authorized.
 	ctx = dbauthz.AsProvisionerd(ctx)
@@ -60,7 +74,14 @@ func (o *Operations) Begin(ctx context.Context, workspaceID, buildID uuid.UUID) 
 	if err != nil {
 		return sandbox.Operation{}, xerrors.Errorf("supersede older operations: %w", err)
 	}
-	_, err = o.db.ClaimSandboxOperation(ctx, forkdb.ClaimSandboxOperationParams{ID: row.ID, WorkspaceID: workspaceID})
+	if err := o.waitForOlderLeases(ctx, workspaceID, row.Generation); err != nil {
+		return sandbox.Operation{}, err
+	}
+	_, err = o.db.ClaimSandboxOperation(ctx, forkdb.ClaimSandboxOperationParams{
+		ID:           row.ID,
+		WorkspaceID:  workspaceID,
+		LeaseSeconds: leaseSeconds,
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return sandbox.Operation{}, xerrors.Errorf("claim: %w", sandbox.ErrSuperseded)
 	}
@@ -74,6 +95,58 @@ func (o *Operations) Begin(ctx context.Context, workspaceID, buildID uuid.UUID) 
 		Generation:  row.Generation,
 		Abandoned:   len(superseded) > 0,
 	}, nil
+}
+
+func (o *Operations) waitForOlderLeases(ctx context.Context, workspaceID uuid.UUID, generation int64) error {
+	for {
+		older, err := o.db.GetLiveOlderSandboxLease(ctx, forkdb.GetLiveOlderSandboxLeaseParams{
+			WorkspaceID: workspaceID,
+			Generation:  generation,
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return xerrors.Errorf("read older leases: %w", err)
+		}
+		timer := o.clock.NewTimer(min(leasePoll, time.Duration(older.RemainingMs)*time.Millisecond), "sandboxdb", "lease")
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return xerrors.Errorf("wait for the lease of build %d: %w", older.Generation, ctx.Err())
+		case <-timer.C:
+		}
+	}
+}
+
+// Renew extends the lease of a claimed operation of the newest build.
+func (o *Operations) Renew(ctx context.Context, op sandbox.Operation) error {
+	//nolint:gocritic // The engine runs a job that coderd already authorized.
+	_, err := o.db.RenewSandboxOperationLease(dbauthz.AsProvisionerd(ctx), forkdb.RenewSandboxOperationLeaseParams{
+		ID:           op.ID,
+		WorkspaceID:  op.WorkspaceID,
+		LeaseSeconds: leaseSeconds,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return xerrors.Errorf("renew lease: %w", sandbox.ErrSuperseded)
+	}
+	if err != nil {
+		return xerrors.Errorf("renew lease: %w", err)
+	}
+	return nil
+}
+
+// Release ends the lease of the operation.
+func (o *Operations) Release(ctx context.Context, op sandbox.Operation) error {
+	//nolint:gocritic // The engine runs a job that coderd already authorized.
+	err := o.db.ReleaseSandboxOperationLease(dbauthz.AsProvisionerd(ctx), forkdb.ReleaseSandboxOperationLeaseParams{
+		ID:          op.ID,
+		WorkspaceID: op.WorkspaceID,
+	})
+	if err != nil {
+		return xerrors.Errorf("release lease: %w", err)
+	}
+	return nil
 }
 
 // Complete records the result of a claimed operation.
