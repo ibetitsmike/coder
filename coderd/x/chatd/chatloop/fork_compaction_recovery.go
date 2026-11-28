@@ -13,7 +13,6 @@ import (
 	fantasyanthropic "charm.land/fantasy/providers/anthropic"
 	fantasyopenai "charm.land/fantasy/providers/openai"
 	fantasyopenaicompat "charm.land/fantasy/providers/openaicompat"
-
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
