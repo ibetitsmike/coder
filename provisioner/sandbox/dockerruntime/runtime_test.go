@@ -257,3 +257,34 @@ func TestCreateMapsLoopbackToTheHost(t *testing.T) {
 		require.Equal(t, []string{"host.docker.internal:host-gateway"}, got.HostConfig.ExtraHosts, tc.url)
 	}
 }
+
+// TestHostID checks that the host ID is the daemon ID, and that a daemon
+// without an ID fails rather than match every other such daemon.
+func TestHostID(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"daemon-a", ""} {
+		docker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/_ping"):
+				w.Header().Set("Api-Version", "1.47")
+				_, _ = w.Write([]byte("OK"))
+			case strings.HasSuffix(r.URL.Path, "/info"):
+				_ = json.NewEncoder(w).Encode(map[string]string{"ID": id, "Name": "docker-host"})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(docker.Close)
+		ctx := testutil.Context(t, testutil.WaitShort)
+		rt, err := dockerruntime.New(ctx, "tcp://"+docker.Listener.Addr().String())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = rt.Close() })
+		got, err := rt.HostID(ctx)
+		if id == "" {
+			require.ErrorContains(t, err, "reports no ID")
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, id, got)
+	}
+}

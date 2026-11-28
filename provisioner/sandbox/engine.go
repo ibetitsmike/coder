@@ -53,11 +53,13 @@ func agentEntrypoint(arch string) []string {
 
 // stateBlob is the provisioner state the engine persists between builds.
 // ContainerID names the container of the workspace and AgentToken is the
-// token the container was created with.
+// token the container was created with. Host is the runtime host ID that
+// holds the container. A state from before hosts were recorded has none.
 type stateBlob struct {
 	ContainerID string `json:"container_id"`
 	BuildID     string `json:"build_id"`
 	AgentToken  string `json:"agent_token"`
+	Host        string `json:"host,omitempty"`
 }
 
 // ContainerName is the container ID of a workspace. It is deterministic so
@@ -123,6 +125,22 @@ func readState(sess *provisionersdk.Session) (stateBlob, error) {
 
 func writeState(sess *provisionersdk.Session, data []byte) error {
 	return os.WriteFile(filepath.Join(sess.Files.WorkDirectory(), StateFileName), data, 0o600)
+}
+
+// fence returns the host ID of the runtime. It fails when the state records
+// another host, where a missing container would pass for a stopped or
+// removed one. A state from before hosts were recorded passes.
+func (e *Engine) fence(ctx context.Context, state stateBlob) (string, error) {
+	host, err := e.runtime.HostID(ctx)
+	if err != nil {
+		return "", xerrors.Errorf("read the sandbox runtime host: %w", err)
+	}
+	if state.Host != "" && state.Host != host {
+		return "", xerrors.Errorf("the container of this workspace is on sandbox runtime host %q, but this coderd replica reaches host %q: "+
+			"retry the build until a replica that reaches %q runs it. "+
+			"If host %q is gone, delete the workspace with \"coder delete --orphan\"", state.Host, host, state.Host, state.Host)
+	}
+	return host, nil
 }
 
 // specDailyCost derives the daily cost from the spec's resources: one unit,
@@ -210,17 +228,19 @@ func (e *Engine) Apply(sess *provisionersdk.Session, req *proto.ApplyRequest, ca
 		return &proto.ApplyComplete{Error: "begin sandbox operation: " + err.Error()}
 	}
 
-	var next stateBlob
-	var applyErr error
-	switch metadata.GetWorkspaceTransition() {
-	case proto.WorkspaceTransition_START:
-		next, applyErr = e.applyStart(ctx, spec, metadata, workspaceID, state)
-	case proto.WorkspaceTransition_STOP:
-		next, applyErr = e.applyStop(ctx, workspaceID, state)
-	case proto.WorkspaceTransition_DESTROY:
-		applyErr = e.applyDestroy(ctx, workspaceID)
+	next := state
+	host, applyErr := e.fence(ctx, state)
+	switch {
+	case applyErr != nil:
+		// A fenced build keeps the state, so the next build is fenced too.
+	case metadata.GetWorkspaceTransition() == proto.WorkspaceTransition_START:
+		next, applyErr = e.applyStart(ctx, spec, metadata, workspaceID, state, host)
+	case metadata.GetWorkspaceTransition() == proto.WorkspaceTransition_STOP:
+		next, applyErr = e.applyStop(ctx, workspaceID, state, host)
+	case metadata.GetWorkspaceTransition() == proto.WorkspaceTransition_DESTROY:
+		next, applyErr = stateBlob{}, e.applyDestroy(ctx, workspaceID)
 	default:
-		applyErr = xerrors.New("unknown transition")
+		next, applyErr = stateBlob{}, xerrors.New("unknown transition")
 	}
 
 	if err := e.ops.Complete(sess.Context(), op, applyErr); err != nil {
@@ -302,11 +322,12 @@ func (*Engine) Graph(sess *provisionersdk.Session, req *proto.GraphRequest, _ <-
 // another configuration. It keeps the recorded agent token and mints one only
 // when the state has none, so a replay from an older state still matches the
 // container it creates.
-func (e *Engine) applyStart(ctx context.Context, spec *Spec, metadata *proto.Metadata, workspaceID uuid.UUID, state stateBlob) (stateBlob, error) {
+func (e *Engine) applyStart(ctx context.Context, spec *Spec, metadata *proto.Metadata, workspaceID uuid.UUID, state stateBlob, host string) (stateBlob, error) {
 	next := stateBlob{
 		ContainerID: ContainerName(workspaceID),
 		BuildID:     metadata.GetWorkspaceBuildId(),
 		AgentToken:  state.AgentToken,
+		Host:        host,
 	}
 	if next.AgentToken == "" {
 		next.AgentToken = uuid.NewString()
@@ -352,11 +373,15 @@ func (e *Engine) applyStart(ctx context.Context, spec *Spec, metadata *proto.Met
 
 // applyStop stops the container and keeps the state, so a later start keeps
 // the agent token. It stops the deterministic name, which also covers a
-// container that a crashed start left running without a state.
-func (e *Engine) applyStop(ctx context.Context, workspaceID uuid.UUID, state stateBlob) (stateBlob, error) {
+// container that a crashed start left running without a state. A state from
+// before hosts were recorded takes the host where the container was found.
+func (e *Engine) applyStop(ctx context.Context, workspaceID uuid.UUID, state stateBlob, host string) (stateBlob, error) {
 	err := e.runtime.Stop(ctx, ContainerName(workspaceID), stopTimeout)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return state, xerrors.Errorf("stop container: %w", err)
+	}
+	if err == nil {
+		state.ContainerID, state.Host = ContainerName(workspaceID), host
 	}
 	return state, nil
 }

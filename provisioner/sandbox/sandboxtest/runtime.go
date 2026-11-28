@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/provisioner/sandbox"
@@ -26,6 +27,7 @@ type FakeRuntime struct {
 	creates    []sandbox.CreateRequest
 	order      []string
 	failures   map[string]error
+	host       string
 }
 
 var _ sandbox.Runtime = (*FakeRuntime)(nil)
@@ -37,11 +39,32 @@ func NewFakeRuntime() *FakeRuntime {
 		mounts:     make(map[string][]sandbox.VolumeMount),
 		volumes:    make(map[string]bool),
 		failures:   make(map[string]error),
+		host:       "fake-" + uuid.NewString(),
 	}
 }
 
+// SetHostID sets the ID that HostID returns, so a test can stand for a
+// coderd replica that reaches another host.
+func (f *FakeRuntime) SetHostID(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.host = id
+}
+
+// HostID returns the ID that SetHostID set, by default one that no other
+// fake has. It is not recorded in Calls, but Fail can fail it.
+func (f *FakeRuntime) HostID(context.Context) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err, ok := f.failures["HostID"]; ok {
+		delete(f.failures, "HostID")
+		return "", err
+	}
+	return f.host, nil
+}
+
 // Fail makes the next call of the named method return err. The method name is
-// one of Create, Start, Stop, Remove, Status, Volumes, RemoveVolume.
+// one of Create, Start, Stop, Remove, Status, Volumes, RemoveVolume, HostID.
 func (f *FakeRuntime) Fail(method string, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
