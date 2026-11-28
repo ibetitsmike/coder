@@ -604,8 +604,8 @@ func TestForkQuerier(t *testing.T) {
 		},
 		"GetLiveOlderSandboxLease": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			ws := testutil.Fake(t, faker, database.Workspace{})
-			op := testutil.Fake(t, faker, forkdb.SandboxOperation{WorkspaceID: ws.ID})
-			arg := forkdb.GetLiveOlderSandboxLeaseParams{WorkspaceID: ws.ID, Generation: 2, Now: dbtime.Now()}
+			op := forkdb.GetLiveOlderSandboxLeaseRow{Generation: 1, RemainingMs: 1000}
+			arg := forkdb.GetLiveOlderSandboxLeaseParams{WorkspaceID: ws.ID, Generation: 2}
 			db.EXPECT().GetWorkspaceByID(gomock.Any(), ws.ID).Return(ws, nil).AnyTimes()
 			fdb.EXPECT().GetLiveOlderSandboxLease(gomock.Any(), arg).Return(op, nil).AnyTimes()
 			check.Args(arg).Asserts(ws, policy.ActionRead).Returns(op)
@@ -613,7 +613,7 @@ func TestForkQuerier(t *testing.T) {
 		"RenewSandboxOperationLease": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			ws := testutil.Fake(t, faker, database.Workspace{})
 			op := testutil.Fake(t, faker, forkdb.SandboxOperation{WorkspaceID: ws.ID})
-			arg := forkdb.RenewSandboxOperationLeaseParams{ID: op.ID, WorkspaceID: ws.ID, LeaseExpiresAt: dbtime.Now()}
+			arg := forkdb.RenewSandboxOperationLeaseParams{ID: op.ID, WorkspaceID: ws.ID, LeaseSeconds: 60}
 			db.EXPECT().GetWorkspaceByID(gomock.Any(), ws.ID).Return(ws, nil).AnyTimes()
 			fdb.EXPECT().RenewSandboxOperationLease(gomock.Any(), arg).Return(op, nil).AnyTimes()
 			check.Args(arg).Asserts(ws, policy.ActionUpdate).Returns(op)

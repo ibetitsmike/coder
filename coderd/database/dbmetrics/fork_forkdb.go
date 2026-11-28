@@ -982,7 +982,7 @@ func (f forkQueryMetricsStore) CompleteSandboxOperation(ctx context.Context, arg
 	return f.s.CompleteSandboxOperation(ctx, arg)
 }
 
-func (f forkQueryMetricsStore) GetLiveOlderSandboxLease(ctx context.Context, arg forkdb.GetLiveOlderSandboxLeaseParams) (forkdb.SandboxOperation, error) {
+func (f forkQueryMetricsStore) GetLiveOlderSandboxLease(ctx context.Context, arg forkdb.GetLiveOlderSandboxLeaseParams) (forkdb.GetLiveOlderSandboxLeaseRow, error) {
 	defer f.observe(ctx, "GetLiveOlderSandboxLease", time.Now())
 	return f.s.GetLiveOlderSandboxLease(ctx, arg)
 }

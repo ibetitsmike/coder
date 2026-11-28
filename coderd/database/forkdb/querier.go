@@ -188,9 +188,11 @@ type Querier interface {
 	// the organization name, for the list of plugins the user can link to. It
 	// leaves out the config, so no caller decrypts it.
 	GetLinkablePluginsByUserID(ctx context.Context, userID uuid.UUID) ([]GetLinkablePluginsByUserIDRow, error)
-	// Returns the older operation of the workspace whose lease lasts longest
-	// past now, or no row when no older operation holds a live lease.
-	GetLiveOlderSandboxLease(ctx context.Context, arg GetLiveOlderSandboxLeaseParams) (SandboxOperation, error)
+	// Returns the older operation of the workspace whose lease lasts longest and
+	// how many milliseconds it still lasts, or no row when no older operation
+	// holds a live lease. Leases are set and compared on the database clock, so
+	// the clocks of the replicas do not matter.
+	GetLiveOlderSandboxLease(ctx context.Context, arg GetLiveOlderSandboxLeaseParams) (GetLiveOlderSandboxLeaseRow, error)
 	GetOrganizationAgentDefinitionByName(ctx context.Context, arg GetOrganizationAgentDefinitionByNameParams) (AgentDefinition, error)
 	GetOrganizationAgentDefinitionByNameForUpdate(ctx context.Context, arg GetOrganizationAgentDefinitionByNameForUpdateParams) (AgentDefinition, error)
 	GetOrganizationSavedWorkflowByName(ctx context.Context, arg GetOrganizationSavedWorkflowByNameParams) (SavedWorkflow, error)
@@ -423,8 +425,8 @@ type Querier interface {
 	// id and updated_at, so a renewal reads and decrypts no config: the replica
 	// reads a full row only when updated_at changed.
 	RenewPluginLeases(ctx context.Context, arg RenewPluginLeasesParams) ([]RenewPluginLeasesRow, error)
-	// Extends the lease of a claimed operation of the newest build, else
-	// returns no row.
+	// Extends the lease of a claimed operation of the newest build to
+	// lease_seconds from now, else returns no row.
 	RenewSandboxOperationLease(ctx context.Context, arg RenewSandboxOperationLeaseParams) (SandboxOperation, error)
 	// Marks the pending question of @chat_id answered by the user messages that
 	// the transaction inserts into the chat's history. @compressed is true when

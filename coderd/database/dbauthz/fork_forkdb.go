@@ -1681,9 +1681,9 @@ func (f *forkQuerier) CompleteSandboxOperation(ctx context.Context, arg forkdb.C
 	return f.db.CompleteSandboxOperation(ctx, arg)
 }
 
-func (f *forkQuerier) GetLiveOlderSandboxLease(ctx context.Context, arg forkdb.GetLiveOlderSandboxLeaseParams) (forkdb.SandboxOperation, error) {
+func (f *forkQuerier) GetLiveOlderSandboxLease(ctx context.Context, arg forkdb.GetLiveOlderSandboxLeaseParams) (forkdb.GetLiveOlderSandboxLeaseRow, error) {
 	if err := f.authorizeWorkspaceID(ctx, policy.ActionRead, arg.WorkspaceID); err != nil {
-		return forkdb.SandboxOperation{}, err
+		return forkdb.GetLiveOlderSandboxLeaseRow{}, err
 	}
 	return f.db.GetLiveOlderSandboxLease(ctx, arg)
 }

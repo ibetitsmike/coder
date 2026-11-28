@@ -986,10 +986,10 @@ func (mr *MockStoreMockRecorder) GetLinkablePluginsByUserID(ctx, userID any) *go
 }
 
 // GetLiveOlderSandboxLease mocks base method.
-func (m *MockStore) GetLiveOlderSandboxLease(ctx context.Context, arg forkdb.GetLiveOlderSandboxLeaseParams) (forkdb.SandboxOperation, error) {
+func (m *MockStore) GetLiveOlderSandboxLease(ctx context.Context, arg forkdb.GetLiveOlderSandboxLeaseParams) (forkdb.GetLiveOlderSandboxLeaseRow, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetLiveOlderSandboxLease", ctx, arg)
-	ret0, _ := ret[0].(forkdb.SandboxOperation)
+	ret0, _ := ret[0].(forkdb.GetLiveOlderSandboxLeaseRow)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }

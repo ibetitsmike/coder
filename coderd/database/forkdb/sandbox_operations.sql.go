@@ -7,7 +7,6 @@ package forkdb
 
 import (
 	"context"
-	"time"
 
 	"github.com/google/uuid"
 )
@@ -106,10 +105,13 @@ func (q *Queries) CompleteSandboxOperation(ctx context.Context, arg CompleteSand
 }
 
 const getLiveOlderSandboxLease = `-- name: GetLiveOlderSandboxLease :one
-SELECT id, organization_id, workspace_id, workspace_build_id, transition, generation, status, created_at, updated_at, lease_expires_at FROM sandbox_operations
+SELECT
+	generation,
+	ceil(EXTRACT(EPOCH FROM lease_expires_at - now()) * 1000)::bigint AS remaining_ms
+FROM sandbox_operations
 WHERE workspace_id = $1
 	AND generation < $2
-	AND lease_expires_at > $3::timestamptz
+	AND lease_expires_at > now()
 ORDER BY lease_expires_at DESC
 LIMIT 1
 `
@@ -117,26 +119,21 @@ LIMIT 1
 type GetLiveOlderSandboxLeaseParams struct {
 	WorkspaceID uuid.UUID `db:"workspace_id" json:"workspace_id"`
 	Generation  int64     `db:"generation" json:"generation"`
-	Now         time.Time `db:"now" json:"now"`
 }
 
-// Returns the older operation of the workspace whose lease lasts longest
-// past now, or no row when no older operation holds a live lease.
-func (q *Queries) GetLiveOlderSandboxLease(ctx context.Context, arg GetLiveOlderSandboxLeaseParams) (SandboxOperation, error) {
-	row := q.db.QueryRowContext(ctx, getLiveOlderSandboxLease, arg.WorkspaceID, arg.Generation, arg.Now)
-	var i SandboxOperation
-	err := row.Scan(
-		&i.ID,
-		&i.OrganizationID,
-		&i.WorkspaceID,
-		&i.WorkspaceBuildID,
-		&i.Transition,
-		&i.Generation,
-		&i.Status,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.LeaseExpiresAt,
-	)
+type GetLiveOlderSandboxLeaseRow struct {
+	Generation  int64 `db:"generation" json:"generation"`
+	RemainingMs int64 `db:"remaining_ms" json:"remaining_ms"`
+}
+
+// Returns the older operation of the workspace whose lease lasts longest and
+// how many milliseconds it still lasts, or no row when no older operation
+// holds a live lease. Leases are set and compared on the database clock, so
+// the clocks of the replicas do not matter.
+func (q *Queries) GetLiveOlderSandboxLease(ctx context.Context, arg GetLiveOlderSandboxLeaseParams) (GetLiveOlderSandboxLeaseRow, error) {
+	row := q.db.QueryRowContext(ctx, getLiveOlderSandboxLease, arg.WorkspaceID, arg.Generation)
+	var i GetLiveOlderSandboxLeaseRow
+	err := row.Scan(&i.Generation, &i.RemainingMs)
 	return i, err
 }
 
@@ -216,7 +213,7 @@ func (q *Queries) ReleaseSandboxOperationLease(ctx context.Context, arg ReleaseS
 
 const renewSandboxOperationLease = `-- name: RenewSandboxOperationLease :one
 UPDATE sandbox_operations AS op
-SET lease_expires_at = $1::timestamptz
+SET lease_expires_at = now() + make_interval(secs => $1::int)
 WHERE op.id = $2
 	AND op.workspace_id = $3
 	AND op.status = 'claimed'
@@ -228,15 +225,15 @@ RETURNING op.id, op.organization_id, op.workspace_id, op.workspace_build_id, op.
 `
 
 type RenewSandboxOperationLeaseParams struct {
-	LeaseExpiresAt time.Time `db:"lease_expires_at" json:"lease_expires_at"`
-	ID             uuid.UUID `db:"id" json:"id"`
-	WorkspaceID    uuid.UUID `db:"workspace_id" json:"workspace_id"`
+	LeaseSeconds int32     `db:"lease_seconds" json:"lease_seconds"`
+	ID           uuid.UUID `db:"id" json:"id"`
+	WorkspaceID  uuid.UUID `db:"workspace_id" json:"workspace_id"`
 }
 
-// Extends the lease of a claimed operation of the newest build, else
-// returns no row.
+// Extends the lease of a claimed operation of the newest build to
+// lease_seconds from now, else returns no row.
 func (q *Queries) RenewSandboxOperationLease(ctx context.Context, arg RenewSandboxOperationLeaseParams) (SandboxOperation, error) {
-	row := q.db.QueryRowContext(ctx, renewSandboxOperationLease, arg.LeaseExpiresAt, arg.ID, arg.WorkspaceID)
+	row := q.db.QueryRowContext(ctx, renewSandboxOperationLease, arg.LeaseSeconds, arg.ID, arg.WorkspaceID)
 	var i SandboxOperation
 	err := row.Scan(
 		&i.ID,
