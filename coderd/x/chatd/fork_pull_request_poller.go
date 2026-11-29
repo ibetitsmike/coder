@@ -201,6 +201,15 @@ func (p *Server) readPullRequest(ctx context.Context, fdb forkdb.Store, rows []f
 			}
 		} else if errors.Is(err, gitprovider.ErrGitHubAuthInvalid) && ctx.Err() == nil {
 			next = now.Add(pullRequestAuthRetry)
+			// The waker stops waiting for a read past the final retry window
+			// of the wake-up's expiry, so a retry of the last read cannot
+			// schedule past it. An earlier retry keeps the window's promise
+			// that a re-link during the hour still gets its activity.
+			if expiresAt := rows[0].WakeupExpiresAt; expiresAt.Valid {
+				if limit := expiresAt.Time.Add(pullRequestFinalRetryWindow); next.After(limit) {
+					next = limit
+				}
+			}
 			p.logger.Warn(ctx, "pull request poller cannot read a pull request until its owner re-links the provider",
 				slog.F("pull_request_url", url),
 				slog.F("owner_id", rows[0].OwnerID),

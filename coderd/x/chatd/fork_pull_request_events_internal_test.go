@@ -832,6 +832,49 @@ func TestWakeupPullRequestFinalPollRetry(t *testing.T) {
 	}
 }
 
+// A final poll whose read fails because the provider auth is invalid
+// retries inside the final retry window of the expiry, not past it: the
+// waker stops waiting for a read past that window.
+func TestWakeupPullRequestFinalPollAuthInvalid(t *testing.T) {
+	t.Parallel()
+	f := newWorkerTestFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	chat := f.createWakeupChat(t)
+	// insertWakeup schedules the run at wakeupTestSlot, so this is the
+	// final poll.
+	expiresAt := wakeupTestSlot
+	wakeup := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{
+		Kind:      forkdb.ChatWakeupKindEvents,
+		ExpiresAt: sql.NullTime{Time: expiresAt, Valid: true},
+	}, pullRequestEvents(pullRequestEventKinds, testHeadSHA, gitprovider.CheckStatePending)...)
+	worker := f.newArchiveWorker(t, nil, nil, nil)
+	authErr := xerrors.Errorf("read pull request: the chat owner's link to the GitHub external auth provider %q is invalid or was revoked: re-link it in Coder: %w", "github", gitprovider.ErrGitHubAuthInvalid)
+	fake := &fakePullRequestActivity{err: authErr}
+	worker.server.forkPullRequestActivity = fake.fetch
+
+	worker.pollAndWake(ctx, expiresAt.Add(time.Second))
+	require.Empty(t, f.wakeMessages(t, chat, wakeup.Prompt))
+	require.Equal(t, forkdb.ChatWakeupStatusActive, f.wakeup(t, wakeup.ID).Status)
+	// The auth retry alone sits past the final retry window, so the clamp
+	// keeps the last read inside it.
+	limit := expiresAt.Add(pullRequestFinalRetryWindow)
+	require.False(t, limit.Before(expiresAt.Add(pullRequestAuthRetry)), "the test exercises the clamp")
+	watch := f.pullRequestWatch(t, wakeup.ID)
+	require.False(t, watch.NextPollAt.After(limit), "the retry stays inside the final retry window")
+	require.WithinDuration(t, limit, watch.NextPollAt, time.Minute)
+	require.True(t, watch.PolledAt.IsZero(), "a failed read covers nothing")
+
+	// The retry reads through the expiry and delivers the activity.
+	merged := openPullRequest(gitprovider.CheckStatePending)
+	merged.State, merged.ClosedAt = gitprovider.PRStateMerged, expiresAt.Add(-time.Minute)
+	fake.set(merged, nil)
+	worker.pollAndWake(ctx, limit.Add(time.Second))
+	require.Len(t, f.wakeMessages(t, chat, wakeup.Prompt), 1)
+	got := f.wakeup(t, wakeup.ID)
+	require.Equal(t, forkdb.ChatWakeupStatusCompleted, got.Status)
+	require.Equal(t, "done", got.StatusReason.String)
+}
+
 // A done child counts at a final poll that runs on time, but not at one that
 // runs well after the expiry, when the child may have finished after it.
 func TestWakeupFinalPollChildren(t *testing.T) {

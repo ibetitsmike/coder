@@ -497,6 +497,9 @@ func (g *githubProvider) fetchDiff(
 		if rlErr := checkRateLimitError(resp, g.clock, "X-Ratelimit-Reset"); rlErr != nil {
 			return "", rlErr
 		}
+		if forkErr := forkGitHubStatusError(resp); forkErr != nil { // fork: a 401 names the bad token instead of the GitHub body
+			return "", forkErr
+		}
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8192))
 		if readErr != nil {
 			return "", xerrors.Errorf("github diff request failed with status %d", resp.StatusCode)
