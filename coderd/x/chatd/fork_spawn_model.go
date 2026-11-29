@@ -32,6 +32,11 @@ import (
 	"github.com/coder/coder/v2/codersdk"
 )
 
+// spawnModelEffortNone is the explicit none effort forkApplySpawnModelOverride
+// stores when inherit pins a child to a parent chat that sets no effort, so a
+// custom agent definition's own effort cannot replace it.
+const spawnModelEffortNone = codersdk.ChatModelReasoningEffortNone
+
 // forkSpawnModelArgs is the optional model argument forkSpawnModelTool adds
 // to spawn_agent.
 type forkSpawnModelArgs struct {
@@ -42,8 +47,12 @@ type forkSpawnModelArgs struct {
 // The tool carries it on the context, and resolveExplicitSpawnOverrides
 // applies it as the model_config_id and reasoning_effort arguments.
 type spawnModelOverride struct {
-	modelConfigID   uuid.UUID
-	reasoningEffort *string
+	modelConfigID uuid.UUID
+	// reasoningEffort nil and clearReasoningEffort true pins the child to no
+	// effort, so an agent definition's own effort cannot replace an inherited
+	// one that the parent chat does not set.
+	reasoningEffort      *string
+	clearReasoningEffort bool
 }
 
 type spawnModelOverrideKey struct{}
@@ -70,6 +79,9 @@ func forkApplySpawnModelOverride(ctx context.Context, args *spawnAgentArgs) {
 	}
 	if strings.TrimSpace(args.ReasoningEffort) == "" && override.reasoningEffort != nil {
 		args.ReasoningEffort = *override.reasoningEffort
+	}
+	if override.clearReasoningEffort && strings.TrimSpace(args.ReasoningEffort) == "" {
+		args.ReasoningEffort = spawnModelEffortNone
 	}
 	args.ModelConfigID = override.modelConfigID.String()
 }
@@ -135,6 +147,10 @@ func (t forkSpawnModelTool) Run(ctx context.Context, call fantasy.ToolCall) (fan
 		if parent.LastReasoningEffort.Valid {
 			effort := string(parent.LastReasoningEffort.ChatReasoningEffort)
 			override.reasoningEffort = &effort
+		} else {
+			// The parent sets no effort. A custom agent definition sets its
+			// own when the override leaves effort unset, so clear it.
+			override.clearReasoningEffort = true
 		}
 		return t.AgentTool.Run(withSpawnModelOverride(ctx, override), call)
 	}
@@ -145,7 +161,8 @@ func (t forkSpawnModelTool) Run(ctx context.Context, call fantasy.ToolCall) (fan
 		// actionable; everything else is masked the same way.
 		if strings.Contains(err.Error(), "unknown model") ||
 			strings.Contains(err.Error(), "reasoning") ||
-			strings.Contains(err.Error(), "alias of several models") {
+			strings.Contains(err.Error(), "alias of several models") ||
+			strings.Contains(err.Error(), "matches several models") {
 			return fantasy.NewTextErrorResponse(err.Error()), nil
 		}
 		t.server.logger.Warn(ctx, "failed to resolve spawn_agent model",
@@ -170,6 +187,7 @@ func (p *Server) resolveSpawnModel(
 		return spawnModelOverride{}, err
 	}
 	value, effort, _ := splitSpawnModelEffort(rawModel)
+	values := []string{value}
 	if rawEffort != "" {
 		// An explicit reasoning_effort argument wins over a value suffix,
 		// even when the suffix is invalid for the matched model.
@@ -179,16 +197,15 @@ func (p *Server) resolveSpawnModel(
 				strings.Join(codersdk.ChatModelReasoningEffortValues(), ", "),
 			)
 		}
-		if effort == "" && strings.Count(rawModel, ":") == 1 {
-			// The suffix was not peeled because it names no valid effort.
-			// With an explicit effort the trailing segment is discarded, so
-			// "claude-opus-5-5-xhigh:turbo" still resolves to the slug. A
-			// value with several colons, such as a Bedrock ARN, keeps its
-			// full value.
-			name, _, _ := cutLastColon(rawModel)
-			if strings.TrimSpace(name) != "" {
-				value = strings.TrimSpace(name)
-			}
+		if effort == "" {
+			// The suffix was not peeled because it names no valid effort:
+			// an explicit effort replaces that trailing segment, so with
+			// "claude-opus-5-5-xhigh:turbo" the slug resolves. An identifier
+			// that itself contains colons, such as the Bedrock form
+			// anthropic.claude-opus-4-6-v1:0, is matched whole first, and
+			// the truncation only applies when the whole value matches
+			// nothing.
+			values = append(values, truncateSpawnModelSuffix(rawModel))
 		}
 		effort = strings.ToLower(rawEffort)
 	}
@@ -202,33 +219,27 @@ func (p *Server) resolveSpawnModel(
 
 	// Match the value the way resolveCustomAgentModel matches an agent
 	// definition's model: by model config ID, then model, then display name,
-	// then alias, so the two resolvers share one precedence.
+	// then alias, so the two resolvers share one precedence. Aliases are only
+	// the fallback: a model or display name that another config lists as an
+	// alias resolves through the alias resolver instead. With an explicit
+	// effort, the whole value is tried before the value truncated at its
+	// final colon, so an identifier that itself contains colons keeps them.
 	var match *database.ChatModelConfig
-	for _, key := range []string{"model_config_id", "model", "display_name"} {
-		for _, model := range models {
-			entry, _ := model[key].(string)
-			if !strings.EqualFold(entry, value) {
-				continue
-			}
-			config, err := p.spawnModelConfig(chatdCtx, model)
-			if err != nil {
-				return spawnModelOverride{}, err
-			}
-			match = &config
-			break
-		}
-		if match != nil {
-			break
-		}
-	}
-	if match == nil {
-		aliasMatch, err := p.resolveSpawnModelAliases(chatdCtx, parent, models, value)
+	var ambiguous []string
+	for _, candidate := range values {
+		match, ambiguous, err = matchSpawnModelValue(chatdCtx, p, parent, models, candidate)
 		if err != nil {
 			return spawnModelOverride{}, err
 		}
-		if aliasMatch.ID != uuid.Nil {
-			match = &aliasMatch
+		if match != nil || len(ambiguous) > 0 {
+			break
 		}
+	}
+	if len(ambiguous) > 0 {
+		return spawnModelOverride{}, xerrors.Errorf(
+			"model %q matches several models: %s; pass model_config_id from %s instead",
+			value, strings.Join(ambiguous, ", "), listSubagentModelsToolName,
+		)
 	}
 	if match == nil {
 		return spawnModelOverride{}, xerrors.Errorf(
@@ -250,6 +261,59 @@ func (p *Server) resolveSpawnModel(
 		override.reasoningEffort = &effort
 	}
 	return override, nil
+}
+
+// matchSpawnModelValue matches one candidate value against the spawnable
+// models: by model config ID, then model, then display name, then alias. When
+// several usable configs share the primary key that matched, it returns them
+// as ambiguous, so the caller errors instead of letting row order pick the
+// child's model.
+func matchSpawnModelValue(
+	chatdCtx context.Context,
+	p *Server,
+	parent database.Chat,
+	models []map[string]any,
+	value string,
+) (*database.ChatModelConfig, []string, error) {
+	var matches []database.ChatModelConfig
+	for _, key := range []string{"model_config_id", "model", "display_name"} {
+		for _, model := range models {
+			entry, _ := model[key].(string)
+			if !strings.EqualFold(entry, value) {
+				continue
+			}
+			config, err := p.spawnModelConfig(chatdCtx, model)
+			if err != nil {
+				return nil, nil, err
+			}
+			matches = append(matches, config)
+		}
+		if len(matches) > 0 {
+			break
+		}
+	}
+	switch len(matches) {
+	case 1:
+		return &matches[0], nil, nil
+	case 0:
+		// Fall through to the alias resolver.
+	default:
+		// Several usable configs share this key. Row order must not pick
+		// the child's model; model_config_id names one.
+		ambiguous := make([]string, 0, len(matches))
+		for _, match := range matches {
+			ambiguous = append(ambiguous, fmt.Sprintf("%s (%s)", match.Model, match.ID))
+		}
+		return nil, ambiguous, nil
+	}
+	aliasMatch, err := p.resolveSpawnModelAliases(chatdCtx, parent, models, value)
+	if err != nil {
+		return nil, nil, err
+	}
+	if aliasMatch.ID != uuid.Nil {
+		return &aliasMatch, nil, nil
+	}
+	return nil, nil, nil
 }
 
 // splitSpawnModelEffort splits an optional :effort suffix from a spawn model
@@ -278,6 +342,18 @@ func cutLastColon(value string) (before, after string, found bool) {
 		return value, "", false
 	}
 	return value[:colon], value[colon+1:], true
+}
+
+// truncateSpawnModelSuffix returns the value with its trailing segment
+// after the final colon removed, which a caller uses when the whole value
+// matched nothing and the trailing segment names no effort: an explicit
+// reasoning effort replaces that segment, so "slug:turbo" resolves as slug.
+func truncateSpawnModelSuffix(value string) string {
+	name, _, found := cutLastColon(value)
+	if !found || strings.TrimSpace(name) == "" {
+		return value
+	}
+	return strings.TrimSpace(name)
 }
 
 // spawnModelConfig reads the model config behind a spawnable entry as chatd.

@@ -260,6 +260,33 @@ func TestForkAgentDefinitionModel(t *testing.T) {
 		require.Equal(t, f.root.LastModelConfigID, child.LastModelConfigID)
 	})
 
+	// A definition with an effort does not replace the parent's effort when
+	// inherit pins the child and the parent sets none.
+	t.Run("InheritKeepsNoParentEffort", func(t *testing.T) {
+		t.Parallel()
+		ctx := chatdTestContext(t)
+		tools, err := f.server.subagentTools(ctx, func() database.Chat { return f.root }, f.root.LastModelConfigID)
+		require.NoError(t, err)
+		tools, err = f.server.appendForkTools(ctx, tools, f.root, f.root.LastModelConfigID)
+		require.NoError(t, err)
+		tool := findToolByName(tools, spawnAgentToolName)
+		require.NotNil(t, tool)
+		resp, err := tool.Run(ctx, fantasy.ToolCall{
+			ID:    uuid.NewString(),
+			Name:  spawnAgentToolName,
+			Input: `{"type":"pinned-model","prompt":"do the work","model":"inherit"}`,
+		})
+		require.NoError(t, err)
+		childID := requireSpawnAgentChildChatID(t, resp)
+		child, err := f.db.GetChatByID(ctx, childID)
+		require.NoError(t, err)
+		// The parent sets no effort, so the child gets the explicit none, not
+		// the definition's high.
+		require.Equal(t, f.root.LastModelConfigID, child.LastModelConfigID)
+		require.True(t, child.LastReasoningEffort.Valid)
+		require.Equal(t, database.ChatReasoningEffortNone, child.LastReasoningEffort.ChatReasoningEffort)
+	})
+
 	t.Run("InvalidEffort", func(t *testing.T) {
 		t.Parallel()
 		_, err := f.spawn(t, spawnAgentArgs{Type: "bad-effort"})

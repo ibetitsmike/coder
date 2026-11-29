@@ -50,6 +50,8 @@ func TestForkChatModelAliases(t *testing.T) {
 
 	_, err = create(openAI.ID, "gpt-5", "inherit")
 	requireInvalid(t, err, `alias "inherit" is reserved`)
+	_, err = create(openAI.ID, "gpt-5", "auto")
+	requireInvalid(t, err, `alias "auto" is reserved`)
 	_, err = create(openAI.ID, "gpt-5", "Fast")
 	requireInvalid(t, err, `alias "Fast" must be 1 to 32 lowercase letters, digits or hyphens`)
 	_, err = create(openAI.ID, "gpt-5", "slow", "slow")

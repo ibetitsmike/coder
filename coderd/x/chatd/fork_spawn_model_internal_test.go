@@ -154,12 +154,24 @@ func TestForkSpawnModelSlug(t *testing.T) {
 	})
 
 	// An alias used by several providers resolves to the model on the parent
-	// chat's AI provider, as for custom agent definitions.
+	// chat's AI provider, as for custom agent definitions. The subtest gets
+	// its own fixture: insertInternalChatModelConfigWithOptions reuses the
+	// newest provider of each type, so a sibling's providers would race the
+	// candidates this subtest reads.
 	t.Run("AmbiguousAliasPrefersParentProvider", func(t *testing.T) {
 		t.Parallel()
-		// claude-opus-5-5 already carries the alias opus on the parent's
-		// provider (openai). Add models with the same alias on anthropic
-		// and google, so the alias is ambiguous.
+		f, _ := newSpawnModelFixture(t,
+			codersdk.Experiments{codersdk.ExperimentForkAgentDefinitions},
+			[]struct {
+				model   string
+				aliases []string
+			}{
+				{model: "claude-opus-5-5", aliases: aliasesOf("opus")},
+			},
+		)
+		// The parent's provider already runs claude-opus-5-5 with the alias
+		// opus. Add models with the same alias on anthropic and google, so
+		// the alias is ambiguous across providers.
 		raw, err := json.Marshal(codersdk.ChatModelCallConfig{Aliases: aliasesOf("opus")})
 		require.NoError(t, err)
 		options := json.RawMessage(raw)
@@ -175,9 +187,17 @@ func TestForkSpawnModelSlug(t *testing.T) {
 	})
 
 	// An alias used by several providers, none of them the parent chat's,
-	// is an error that lists the candidates, not a silent pick.
+	// is an error that lists the candidates, not a silent pick. The subtest
+	// gets its own fixture, for the same reason as above.
 	t.Run("AmbiguousAliasWithoutParentProviderFails", func(t *testing.T) {
 		t.Parallel()
+		f, _ := newSpawnModelFixture(t,
+			codersdk.Experiments{codersdk.ExperimentForkAgentDefinitions},
+			[]struct {
+				model   string
+				aliases []string
+			}{},
+		)
 		insertInternalAIProvider(t, f.db, database.AIProviderTypeAnthropic, "test-key", true)
 		insertInternalAIProvider(t, f.db, database.AIProviderTypeGoogle, "test-key", true)
 		raw, err := json.Marshal(codersdk.ChatModelCallConfig{Aliases: aliasesOf("swift")})
@@ -193,6 +213,31 @@ func TestForkSpawnModelSlug(t *testing.T) {
 		require.Contains(t, resp.Content, "an alias of several models, none on the parent chat's AI provider")
 		require.Contains(t, resp.Content, "claude-swift ("+anthropicModel.ID.String()+")")
 		require.Contains(t, resp.Content, "gemini-swift ("+googleModel.ID.String()+")")
+	})
+
+	// Two usable configs whose model slugs are the same cannot be told apart
+	// by name; the spawn fails instead of letting row order pick one.
+	t.Run("AmbiguousModelNameFails", func(t *testing.T) {
+		t.Parallel()
+		f, _ := newSpawnModelFixture(t,
+			codersdk.Experiments{codersdk.ExperimentForkAgentDefinitions},
+			[]struct {
+				model   string
+				aliases []string
+			}{},
+		)
+		insertInternalAIProvider(t, f.db, database.AIProviderTypeAnthropic, "test-key", true)
+		first := insertInternalChatModelConfigWithOptions(
+			t, f.db, f.root.OrganizationID, "openai", "shared-model", true, json.RawMessage(`{}`))
+		second := insertInternalChatModelConfigWithOptions(
+			t, f.db, f.root.OrganizationID, "anthropic", "shared-model", true, json.RawMessage(`{}`))
+		require.NotEqual(t, first.ID, second.ID)
+
+		resp := f.spawn(t, map[string]any{"model": "shared-model"})
+		require.True(t, resp.IsError, resp.Content)
+		require.Contains(t, resp.Content, "matches several models")
+		require.Contains(t, resp.Content, first.ID.String())
+		require.Contains(t, resp.Content, second.ID.String())
 	})
 }
 
@@ -271,6 +316,19 @@ func TestForkSpawnModelEffortSuffix(t *testing.T) {
 		resp := f.spawn(t, map[string]any{"model": "arn:aws:bedrock:no-such-model:0:high"})
 		require.True(t, resp.IsError, resp.Content)
 		require.Contains(t, resp.Content, "unknown model \"arn:aws:bedrock:no-such-model:0\"")
+	})
+
+	// A single-colon model identifier, such as the Bedrock foundation model
+	// form, resolves whole even with an explicit reasoning effort, instead of
+	// the effort truncating it.
+	t.Run("ColonModelIDWithExplicitEffortKeepsID", func(t *testing.T) {
+		t.Parallel()
+		resp := f.spawn(t, map[string]any{
+			"model":            "no-such-bedrock-model:0",
+			"reasoning_effort": "low",
+		})
+		require.True(t, resp.IsError, resp.Content)
+		require.Contains(t, resp.Content, `unknown model "no-such-bedrock-model:0"`)
 	})
 
 	t.Run("SlugRankOfUnknownSuffixFails", func(t *testing.T) {

@@ -51,6 +51,9 @@ func validateChatModelAliases(
 		if alias == "inherit" {
 			return invalid(`alias "inherit" is reserved: a custom agent definition with model "inherit" runs on the parent chat's model`)
 		}
+		if alias == "auto" {
+			return invalid(`alias "auto" is reserved: spawn_agent's model "auto" runs the child on the default model chain instead of an alias`)
+		}
 		if _, ok := aliases[alias]; ok {
 			return invalid("alias %q is listed twice", alias)
 		}
