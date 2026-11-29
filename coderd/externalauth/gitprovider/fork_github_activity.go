@@ -277,7 +277,9 @@ func FetchPullRequestActivity(
 			continue
 		}
 		switch strings.ToLower(run.Conclusion) {
-		case "failure", "timed_out", "canceled", "action_required", "startup_failure", "stale":
+		// GitHub spells the cancelled conclusion with two l in its API.
+		//nolint:misspell // GitHub's check run conclusion is spelled cancelled.
+		case "failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale":
 			checks.Failed++
 		}
 	}

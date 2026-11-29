@@ -242,8 +242,10 @@ func TestFetchPullRequestActivity(t *testing.T) {
 			status:    `{"state":"pending","total_count":1}`,
 			want:      gitprovider.CheckSummary{State: gitprovider.CheckStatePending, Total: 2},
 		}, {
-			name:      "RerunAfterCancel",
-			checkRuns: `[{"id":10,"name":"test","app":{"id":1},"status":"completed","conclusion":"canceled","completed_at":"2026-11-10T06:30:00Z"},{"id":11,"name":"test","app":{"id":1},"status":"completed","conclusion":"success","completed_at":"2026-11-10T06:20:00Z"},{"id":12,"name":"test","app":{"id":2},"status":"completed","conclusion":"success","completed_at":"2026-11-10T06:10:00Z"}]`,
+			name: "RerunAfterCancel",
+			// GitHub spells the cancelled conclusion with two l in its API.
+			//nolint:misspell // GitHub's check run conclusion is spelled cancelled.
+			checkRuns: `[{"id":10,"name":"test","app":{"id":1},"status":"completed","conclusion":"cancelled","completed_at":"2026-11-10T06:30:00Z"},{"id":11,"name":"test","app":{"id":1},"status":"completed","conclusion":"success","completed_at":"2026-11-10T06:20:00Z"},{"id":12,"name":"test","app":{"id":2},"status":"completed","conclusion":"success","completed_at":"2026-11-10T06:10:00Z"}]`,
 			status:    `{"state":"pending","total_count":0}`,
 			want:      gitprovider.CheckSummary{State: gitprovider.CheckStateSuccess, Total: 2, UpdatedAt: at("06:20:00")},
 		}, {
@@ -260,6 +262,13 @@ func TestFetchPullRequestActivity(t *testing.T) {
 		}, {
 			name:      "Stale",
 			checkRuns: `[{"id":30,"name":"c30","status":"completed","conclusion":"stale"}]`,
+			status:    `{"state":"pending","total_count":0}`,
+			want:      gitprovider.CheckSummary{State: gitprovider.CheckStateFailure, Total: 1, Failed: 1},
+		}, {
+			// A cancelled run is the newest of its name and counts as failed.
+			//nolint:misspell // GitHub's check run conclusion is spelled cancelled.
+			name:      "CancelledRunFailed",
+			checkRuns: `[{"id":31,"name":"c31","status":"completed","conclusion":"cancelled"}]`,
 			status:    `{"state":"pending","total_count":0}`,
 			want:      gitprovider.CheckSummary{State: gitprovider.CheckStateFailure, Total: 1, Failed: 1},
 		}, {

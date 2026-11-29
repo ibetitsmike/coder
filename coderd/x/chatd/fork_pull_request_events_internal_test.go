@@ -197,7 +197,7 @@ func TestWaitForEventsPullRequestTool(t *testing.T) {
 		"Closed":              {activity: closed, args: waitForEventsArgs{PullRequestURL: testPullRequestURL}, wantErr: "pull request " + testPullRequestURL + " is already closed"},
 		"Merged":              {activity: merged, args: waitForEventsArgs{PullRequestURL: testPullRequestURL}, wantErr: "is already merged"},
 		"FetchError":          {err: xerrors.New("the chat owner has no linked account for github.com"), args: waitForEventsArgs{PullRequestURL: testPullRequestURL}, wantErr: "no linked account for github.com"},
-		"AuthInvalid":         {err: xerrors.Errorf("the GitHub external auth provider \"github\" of the chat owner is invalid or was revoked: re-link it in Coder: %w", gitprovider.ErrGitHubAuthInvalid), args: waitForEventsArgs{PullRequestURL: testPullRequestURL}, wantErr: "re-link it in Coder"},
+		"AuthInvalid":         {err: xerrors.Errorf("the chat owner's link to the GitHub external auth provider \"github\" is invalid or was revoked: re-link it in Coder: %w", gitprovider.ErrGitHubAuthInvalid), args: waitForEventsArgs{PullRequestURL: testPullRequestURL}, wantErr: "re-link it in Coder"},
 		"NotAvailable":        {noFunc: true, args: waitForEventsArgs{PullRequestURL: testPullRequestURL}, wantErr: "pull request events are not available"},
 		"UnknownEvent":        {args: waitForEventsArgs{PullRequestURL: testPullRequestURL, PullRequestEvents: []string{"review", "merged"}}, wantErr: `unknown pull_request_events value "merged", valid values are review, comment, checks, closed`},
 		"EventsWithoutURL":    {args: waitForEventsArgs{PullRequestEvents: []string{"review"}}, wantErr: "pull_request_events requires pull_request_url"},
@@ -456,7 +456,7 @@ func TestWakeupPullRequestReadFailures(t *testing.T) {
 		{name: "RateLimit", err: &gitprovider.RateLimitError{RetryAfter: now.Add(10 * time.Minute)}, wantNext: now.Add(10 * time.Minute)},
 		{name: "RateLimitWithRunningChild", err: &gitprovider.RateLimitError{RetryAfter: now.Add(10 * time.Minute)}, withChild: true, wantNext: now.Add(10 * time.Minute)},
 		{name: "RateLimitResetsSooner", err: &gitprovider.RateLimitError{RetryAfter: now.Add(10 * time.Second)}, wantNext: now.Add(pullRequestPollInterval)},
-		{name: "AuthInvalid", err: xerrors.Errorf("read pull request: the GitHub external auth provider \"github\" of the chat owner is invalid or was revoked: re-link it in Coder: %w", gitprovider.ErrGitHubAuthInvalid), wantNext: now.Add(pullRequestAuthRetry)},
+		{name: "AuthInvalid", err: xerrors.Errorf("read pull request: the chat owner's link to the GitHub external auth provider \"github\" is invalid or was revoked: re-link it in Coder: %w", gitprovider.ErrGitHubAuthInvalid), wantNext: now.Add(pullRequestAuthRetry)},
 		{name: "OtherError", err: xerrors.New("github is down"), wantNext: now.Add(pullRequestErrorRetry)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
