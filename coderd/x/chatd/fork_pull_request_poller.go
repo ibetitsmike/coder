@@ -203,14 +203,17 @@ func (p *Server) readPullRequest(ctx context.Context, fdb forkdb.Store, rows []f
 			next = now.Add(pullRequestAuthRetry)
 			// The waker stops waiting for a read past the final retry
 			// window of the wake-up's expiry, so a retry of the last read
-			// cannot schedule past it. An earlier retry keeps the window's
-			// promise that a re-link during the hour still gets its
-			// activity. A shared read covers watches with different
-			// expiries, so each row clamps against its own wake-up.
+			// cannot schedule past it. It runs one pass every
+			// pullRequestPollerInterval, so the clamp stops one pass short
+			// of the window's end: at the end itself the waker completes
+			// the wake-up before such a read gets in, and the re-link that
+			// lands during the window loses its activity. A shared read
+			// covers watches with different expiries, so each row clamps
+			// against its own wake-up.
 			for _, row := range rows {
 				rowNext := next
 				if expiresAt := row.WakeupExpiresAt; expiresAt.Valid {
-					if limit := expiresAt.Time.Add(pullRequestFinalRetryWindow); rowNext.After(limit) {
+					if limit := expiresAt.Time.Add(pullRequestFinalRetryWindow - pullRequestPollerInterval); rowNext.After(limit) {
 						rowNext = limit
 					}
 				}

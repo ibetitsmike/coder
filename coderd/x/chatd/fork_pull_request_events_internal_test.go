@@ -861,6 +861,7 @@ func TestWakeupPullRequestFinalPollAuthInvalid(t *testing.T) {
 	require.False(t, limit.Before(expiresAt.Add(pullRequestAuthRetry)), "the test exercises the clamp")
 	watch := f.pullRequestWatch(t, wakeup.ID)
 	require.False(t, watch.NextPollAt.After(limit), "the retry stays inside the final retry window")
+	require.True(t, watch.NextPollAt.Before(limit), "the retry lands one poller pass short, so a pass before the cutoff can still read a re-linked token")
 	require.WithinDuration(t, limit, watch.NextPollAt, time.Minute)
 	require.True(t, watch.PolledAt.IsZero(), "a failed read covers nothing")
 
@@ -904,6 +905,7 @@ func TestWakeupPullRequestAuthInvalidSharedRead(t *testing.T) {
 	limit := expiresAt.Add(pullRequestFinalRetryWindow)
 	watch := f.pullRequestWatch(t, expiring.ID)
 	require.False(t, watch.NextPollAt.After(limit), "the retry stays inside the final retry window of its own wake-up")
+	require.True(t, watch.NextPollAt.Before(limit), "the retry lands one poller pass short, so a pass before the cutoff can still read a re-linked token")
 	require.WithinDuration(t, limit, watch.NextPollAt, time.Minute)
 	require.True(t, watch.PolledAt.IsZero(), "a failed read covers nothing")
 }
