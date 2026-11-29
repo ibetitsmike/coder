@@ -31,6 +31,7 @@ package agentcontext
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -45,9 +46,9 @@ const cursorConfigDirEnv = "CURSOR_CONFIG_DIR"
 // falls back to the environment when the hook returns an empty value.
 var cursorConfigDirOverride = func() string { return os.Getenv(cursorConfigDirEnv) }
 
-// cursorConfigDir returns the directory selected by the override or
-// cursorConfigDirEnv, or the home-level .cursor directory when both are unset
-// or empty.
+// cursorConfigDir returns the user-level Cursor directory: CURSOR_CONFIG_DIR
+// when set, then $XDG_CONFIG_HOME/cursor on the platforms where Cursor honors
+// it, then the home-level .cursor directory.
 func cursorConfigDir() string {
 	dir := ""
 	if cursorConfigDirOverride != nil {
@@ -58,7 +59,19 @@ func cursorConfigDir() string {
 	if dir = filepath.ToSlash(strings.TrimSpace(dir)); dir != "" {
 		return dir
 	}
+	if xdg := filepath.ToSlash(strings.TrimSpace(xdgConfigHome())); xdg != "" {
+		return xdg + "/cursor"
+	}
 	return "~/.cursor"
+}
+
+// xdgConfigHome returns XDG_CONFIG_HOME, or "" on Windows, where the XDG
+// basedir spec does not apply and Cursor reads the home-level directory.
+func xdgConfigHome() string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	return os.Getenv("XDG_CONFIG_HOME")
 }
 
 // forkSkillContainerRelPath is the Cursor skill container relative to a
