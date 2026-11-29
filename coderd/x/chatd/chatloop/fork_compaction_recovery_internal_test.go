@@ -1,0 +1,638 @@
+package chatloop
+
+// This file is fork code: tests of the fork-compaction-recovery hook.
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"charm.land/fantasy"
+	fantasyanthropic "charm.land/fantasy/providers/anthropic"
+	fantasyopenai "charm.land/fantasy/providers/openai"
+	fantasyopenaicompat "charm.land/fantasy/providers/openaicompat"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
+	"github.com/coder/coder/v2/coderd/util/ptr"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
+	"github.com/coder/coder/v2/testutil"
+)
+
+// truncatedReasoningStream is the failure the issue reports: a reasoning
+// model spends the whole output cap on reasoning, produces no text, and
+// finishes at the length cap.
+func truncatedReasoningStream() fantasy.StreamResponse {
+	return compactionStream(
+		fantasy.StreamPart{Type: fantasy.StreamPartTypeReasoningStart, ID: "reasoning"},
+		fantasy.StreamPart{Type: fantasy.StreamPartTypeReasoningDelta, ID: "reasoning", Delta: "thinking"},
+		fantasy.StreamPart{Type: fantasy.StreamPartTypeReasoningEnd, ID: "reasoning"},
+		fantasy.StreamPart{Type: fantasy.StreamPartTypeFinish, FinishReason: fantasy.FinishReasonLength},
+	)
+}
+
+// recoveryOptions returns the options of a summary call for a reasoning
+// model, the shape production gives compactionSummaryCall when a reasoning
+// effort is configured. The FakeModel ignores them, but the hook needs a
+// lowerable effort to build a retry.
+func recoveryOptions() GenerateCompactionOptions {
+	effort := fantasyopenai.ReasoningEffortHigh
+	return GenerateCompactionOptions{
+		SummaryPrompt:       "summarize",
+		ResolvedProvider:    "fake",
+		ForkSummaryRecovery: true,
+		SummaryCall: fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyopenai.Name: &fantasyopenai.ProviderOptions{ReasoningEffort: &effort},
+			},
+		},
+	}
+}
+
+// TestForkCompactionSummaryRecovery covers the hook compaction.go calls in its
+// summary request loop. With the experiment on, a summary stream that spent
+// the output cap on reasoning and returned no text retries once with the
+// provider options lowered to low effort and returns the retry's text. With
+// the experiment off the truncation fails the compaction terminally, exactly
+// as upstream.
+func TestForkCompactionSummaryRecovery(t *testing.T) {
+	t.Parallel()
+
+	t.Run("recovers on retry", func(t *testing.T) {
+		t.Parallel()
+
+		var calls []fantasy.Call
+		model := &chattest.FakeModel{
+			ProviderName: "fake",
+			ModelName:    "fake-model",
+			StreamFn: func(_ context.Context, call fantasy.Call) (fantasy.StreamResponse, error) {
+				calls = append(calls, call)
+				if len(calls) == 1 {
+					return truncatedReasoningStream(), nil
+				}
+				return summaryTextStream(), nil
+			},
+		}
+		logSink := testutil.NewFakeSink(t)
+		logger := logSink.Logger()
+		opts := recoveryOptions()
+		opts.Logger = logger
+
+		summary, _, err := generateCompactionSummary(context.Background(), model, nil, opts)
+		require.NoError(t, err)
+		require.Equal(t, "summary", summary)
+		require.Len(t, calls, 2)
+		// The retry lowers the effort and keeps everything else.
+		low := fantasyopenai.ReasoningEffortLow
+		retryOpts, ok := calls[1].ProviderOptions[fantasyopenai.Name].(*fantasyopenai.ProviderOptions)
+		require.True(t, ok)
+		require.NotNil(t, retryOpts.ReasoningEffort)
+		require.Equal(t, low, *retryOpts.ReasoningEffort)
+		require.Equal(t, calls[0].MaxOutputTokens, calls[1].MaxOutputTokens,
+			"the output cap stays as configured")
+		// The first call still carries the configured effort.
+		firstOpts, ok := calls[0].ProviderOptions[fantasyopenai.Name].(*fantasyopenai.ProviderOptions)
+		require.True(t, ok)
+		high := fantasyopenai.ReasoningEffortHigh
+		require.NotNil(t, firstOpts.ReasoningEffort)
+		require.Equal(t, high, *firstOpts.ReasoningEffort)
+	})
+
+	t.Run("experiment off fails terminally", func(t *testing.T) {
+		t.Parallel()
+
+		calls := 0
+		model := &chattest.FakeModel{
+			ProviderName: "fake",
+			ModelName:    "fake-model",
+			StreamFn: func(context.Context, fantasy.Call) (fantasy.StreamResponse, error) {
+				calls++
+				return truncatedReasoningStream(), nil
+			},
+		}
+		opts := recoveryOptions()
+		opts.Logger = testutil.NewFakeSink(t).Logger()
+		opts.ForkSummaryRecovery = false
+
+		summary, _, err := generateCompactionSummary(context.Background(), model, nil, opts)
+		require.Empty(t, summary)
+		require.EqualError(t, err, "compaction summary was truncated at the output token cap")
+		require.Equal(t, 1, calls, "without the experiment there is no retry")
+	})
+
+	t.Run("retry still truncated fails terminally", func(t *testing.T) {
+		t.Parallel()
+
+		calls := 0
+		model := &chattest.FakeModel{
+			ProviderName: "fake",
+			ModelName:    "fake-model",
+			StreamFn: func(context.Context, fantasy.Call) (fantasy.StreamResponse, error) {
+				calls++
+				return truncatedReasoningStream(), nil
+			},
+		}
+		logSink := testutil.NewFakeSink(t)
+		opts := recoveryOptions()
+		opts.Logger = logSink.Logger()
+
+		summary, _, err := generateCompactionSummary(context.Background(), model, nil, opts)
+		require.Empty(t, summary)
+		require.EqualError(t, err, "compaction summary was truncated at the output token cap")
+		require.Equal(t, 2, calls, "recovery retries exactly once")
+	})
+
+	t.Run("does not retry other errors", func(t *testing.T) {
+		t.Parallel()
+
+		streamErr := &fantasy.Error{Message: "provider is down"}
+		calls := 0
+		model := &chattest.FakeModel{
+			ProviderName: "fake",
+			ModelName:    "fake-model",
+			StreamFn: func(context.Context, fantasy.Call) (fantasy.StreamResponse, error) {
+				calls++
+				return nil, streamErr
+			},
+		}
+
+		summary, _, err := generateCompactionSummary(context.Background(), model, nil, GenerateCompactionOptions{
+			SummaryPrompt:       "summarize",
+			ForkSummaryRecovery: true,
+		})
+		require.Empty(t, summary)
+		require.ErrorIs(t, err, streamErr)
+		require.Equal(t, 1, calls, "only the truncation error retries")
+	})
+
+	t.Run("does not retry at low effort", func(t *testing.T) {
+		t.Parallel()
+
+		effort := fantasyopenai.ReasoningEffortLow
+		calls := 0
+		model := &chattest.FakeModel{
+			ProviderName: "fake",
+			ModelName:    "fake-model",
+			StreamFn: func(context.Context, fantasy.Call) (fantasy.StreamResponse, error) {
+				calls++
+				return truncatedReasoningStream(), nil
+			},
+		}
+
+		_, _, err := generateCompactionSummary(context.Background(), model, nil, GenerateCompactionOptions{
+			SummaryPrompt:       "summarize",
+			ForkSummaryRecovery: true,
+			SummaryCall: fantasy.Call{
+				ProviderOptions: fantasy.ProviderOptions{
+					fantasyopenai.Name: &fantasyopenai.ProviderOptions{ReasoningEffort: &effort},
+				},
+			},
+		})
+		require.EqualError(t, err, "compaction summary was truncated at the output token cap")
+		require.Equal(t, 1, calls, "a call already at low effort cannot spend less reasoning")
+	})
+
+	t.Run("empty retry text fails terminally", func(t *testing.T) {
+		t.Parallel()
+
+		calls := 0
+		model := &chattest.FakeModel{
+			ProviderName: "fake",
+			ModelName:    "fake-model",
+			StreamFn: func(context.Context, fantasy.Call) (fantasy.StreamResponse, error) {
+				calls++
+				if calls == 1 {
+					return truncatedReasoningStream(), nil
+				}
+				// A retry that also produces no text re-raises the
+				// truncation error rather than committing whitespace.
+				return compactionStream(
+					fantasy.StreamPart{Type: fantasy.StreamPartTypeTextStart, ID: "text"},
+					fantasy.StreamPart{Type: fantasy.StreamPartTypeTextDelta, ID: "text", Delta: "   "},
+					fantasy.StreamPart{Type: fantasy.StreamPartTypeTextEnd, ID: "text"},
+					fantasy.StreamPart{Type: fantasy.StreamPartTypeFinish, FinishReason: fantasy.FinishReasonStop},
+				), nil
+			},
+		}
+		logSink := testutil.NewFakeSink(t)
+		opts := recoveryOptions()
+		opts.Logger = logSink.Logger()
+
+		summary, _, err := generateCompactionSummary(context.Background(), model, nil, opts)
+		require.Empty(t, summary)
+		require.EqualError(t, err, "compaction summary was truncated at the output token cap")
+		require.Equal(t, 2, calls)
+	})
+
+	t.Run("canceled retry propagates cancellation", func(t *testing.T) {
+		t.Parallel()
+
+		calls := 0
+		model := &chattest.FakeModel{
+			ProviderName: "fake",
+			ModelName:    "fake-model",
+			StreamFn: func(_ context.Context, _ fantasy.Call) (fantasy.StreamResponse, error) {
+				calls++
+				if calls == 1 {
+					return truncatedReasoningStream(), nil
+				}
+				// The task context cancels while the retry streams, which
+				// the stream surfaces as a canceled stream without a finish
+				// part, the shape production gives.
+				return compactionStream(
+					fantasy.StreamPart{Type: fantasy.StreamPartTypeReasoningStart, ID: "reasoning"},
+				), nil
+			},
+		}
+		logSink := testutil.NewFakeSink(t)
+		opts := recoveryOptions()
+		opts.Logger = logSink.Logger()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		summary, _, err := generateCompactionSummary(ctx, model, nil, opts)
+		require.Empty(t, summary)
+		require.ErrorIs(t, err, context.Canceled,
+			"cancellation must reach the generation loop, not look like a truncation")
+		require.NotErrorIs(t, err, errCompactionSummaryTruncated)
+		require.Equal(t, 2, calls)
+	})
+
+	t.Run("provider reset on retry keeps truncation", func(t *testing.T) {
+		t.Parallel()
+
+		calls := 0
+		model := &chattest.FakeModel{
+			ProviderName: "fake",
+			ModelName:    "fake-model",
+			StreamFn: func(_ context.Context, _ fantasy.Call) (fantasy.StreamResponse, error) {
+				calls++
+				if calls == 1 {
+					return truncatedReasoningStream(), nil
+				}
+				// A provider reset surfaces as a bare context.Canceled even
+				// with the task context alive, so the retry must keep the
+				// truncation outcome instead of reporting a cancellation.
+				return nil, context.Canceled
+			},
+		}
+		logSink := testutil.NewFakeSink(t)
+		opts := recoveryOptions()
+		opts.Logger = logSink.Logger()
+
+		summary, _, err := generateCompactionSummary(context.Background(), model, nil, opts)
+		require.Empty(t, summary)
+		require.EqualError(t, err, "compaction summary was truncated at the output token cap")
+		require.Equal(t, 2, calls)
+	})
+
+	t.Run("retry span records the low effort", func(t *testing.T) {
+		t.Parallel()
+
+		calls := 0
+		model := &chattest.FakeModel{
+			ProviderName: "fake",
+			ModelName:    "fake-model",
+			StreamFn: func(context.Context, fantasy.Call) (fantasy.StreamResponse, error) {
+				calls++
+				if calls == 1 {
+					return truncatedReasoningStream(), nil
+				}
+				return summaryTextStream(), nil
+			},
+		}
+		recorder := tracetest.NewSpanRecorder()
+		provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+		t.Cleanup(func() {
+			require.NoError(t, provider.Shutdown(context.Background()))
+		})
+		logSink := testutil.NewFakeSink(t)
+		opts := recoveryOptions()
+		opts.Logger = logSink.Logger()
+		opts.Stages = NewStageTracer(provider, nil)
+		opts.StageModel = StageModel{Provider: "fake", Model: "fake-model", Effort: "high"}
+
+		summary, _, err := generateCompactionSummary(context.Background(), model, nil, opts)
+		require.NoError(t, err)
+		require.Equal(t, "summary", summary)
+		var efforts []string
+		for _, span := range recorder.Ended() {
+			if chattest.SpanStage(span) != string(StageModelCall) {
+				continue
+			}
+			for _, attr := range span.Attributes() {
+				if attr.Key == attribute.Key(AttrReasoningEffort) {
+					efforts = append(efforts, attr.Value.AsString())
+				}
+			}
+		}
+		require.Equal(t, []string{"high", "low"}, efforts,
+			"each model call span records the effort its attempt sent")
+	})
+}
+
+// TestForkCompactionRecoveryKeepsUpstreamErrors pins that the hook passes
+// every non-truncation result through, including a successful summary and a
+// context-too-large rejection that the thinner path owns.
+func TestForkCompactionRecoveryKeepsUpstreamErrors(t *testing.T) {
+	t.Parallel()
+
+	t.Run("passes successful summary", func(t *testing.T) {
+		t.Parallel()
+
+		calls := 0
+		model := &chattest.FakeModel{
+			ProviderName: "fake",
+			ModelName:    "fake-model",
+			StreamFn: func(context.Context, fantasy.Call) (fantasy.StreamResponse, error) {
+				calls++
+				return summaryTextStream(), nil
+			},
+		}
+		summary, _, err := generateCompactionSummary(context.Background(), model, nil, GenerateCompactionOptions{
+			SummaryPrompt:       "summarize",
+			ForkSummaryRecovery: true,
+		})
+		require.NoError(t, err)
+		require.Equal(t, "summary", summary)
+		require.Equal(t, 1, calls)
+	})
+
+	t.Run("lets context-too-large rejection reach the thinner", func(t *testing.T) {
+		t.Parallel()
+
+		calls := 0
+		model := &chattest.FakeModel{
+			ProviderName: "fake",
+			ModelName:    "fake-model",
+			StreamFn: func(_ context.Context, _ fantasy.Call) (fantasy.StreamResponse, error) {
+				calls++
+				if calls == 1 {
+					return nil, contextWindowError()
+				}
+				return summaryTextStream(), nil
+			},
+		}
+		logSink := testutil.NewFakeSink(t)
+
+		summary, _, err := generateCompactionSummary(context.Background(), model,
+			toolResultHistory(strings.Repeat("a", 100_000)),
+			GenerateCompactionOptions{
+				SummaryPrompt:       "summarize",
+				ForkSummaryRecovery: true,
+				ToolDefinitions:     []fantasy.Tool{fantasy.FunctionTool{Name: "read_file"}},
+				Logger:              logSink.Logger(),
+			},
+		)
+		require.NoError(t, err)
+		require.Equal(t, "summary", summary)
+		require.Equal(t, 2, calls, "the thinner retries the smaller request")
+	})
+}
+
+// TestForkSummaryRecoveryCall covers the retry call construction for each
+// provider shape chatd configures: the effort lowers to low, the rest of the
+// call stays, a call without a lowerable effort reports false, and only the
+// block of the resolved provider moves.
+func TestForkSummaryRecoveryCall(t *testing.T) {
+	t.Parallel()
+
+	low := fantasyopenai.ReasoningEffortLow
+	none := fantasyopenai.ReasoningEffortNone
+	high := fantasyopenai.ReasoningEffortHigh
+	anthropicLow := fantasyanthropic.EffortLow
+	anthropicNone := fantasyanthropic.EffortNone
+	anthropicHigh := fantasyanthropic.EffortHigh
+
+	t.Run("openai chat completions lowers high to low", func(t *testing.T) {
+		t.Parallel()
+
+		base := fantasy.Call{
+			MaxOutputTokens: ptr.Ref(int64(32000)),
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyopenai.Name: &fantasyopenai.ProviderOptions{ReasoningEffort: &high},
+			},
+		}
+		retry, ok := forkSummaryRecoveryCall(base, fantasyopenai.Name)
+		require.True(t, ok)
+		require.Equal(t, base.MaxOutputTokens, retry.MaxOutputTokens)
+		opts, ok := retry.ProviderOptions[fantasyopenai.Name].(*fantasyopenai.ProviderOptions)
+		require.True(t, ok)
+		require.NotNil(t, opts.ReasoningEffort)
+		require.Equal(t, low, *opts.ReasoningEffort)
+		// The original call must stay untouched.
+		original, ok := base.ProviderOptions[fantasyopenai.Name].(*fantasyopenai.ProviderOptions)
+		require.True(t, ok)
+		require.Equal(t, high, *original.ReasoningEffort)
+	})
+
+	t.Run("openai responses lowers high to low", func(t *testing.T) {
+		t.Parallel()
+
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyopenai.Name: &fantasyopenai.ResponsesProviderOptions{ReasoningEffort: &high},
+			},
+		}
+		retry, ok := forkSummaryRecoveryCall(base, fantasyopenai.Name)
+		require.True(t, ok)
+		opts, ok := retry.ProviderOptions[fantasyopenai.Name].(*fantasyopenai.ResponsesProviderOptions)
+		require.True(t, ok)
+		require.NotNil(t, opts.ReasoningEffort)
+		require.Equal(t, low, *opts.ReasoningEffort)
+	})
+
+	t.Run("openaicompat lowers high to low", func(t *testing.T) {
+		t.Parallel()
+
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyopenaicompat.Name: &fantasyopenaicompat.ProviderOptions{ReasoningEffort: &high},
+			},
+		}
+		retry, ok := forkSummaryRecoveryCall(base, fantasyopenaicompat.Name)
+		require.True(t, ok)
+		opts, ok := retry.ProviderOptions[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions)
+		require.True(t, ok)
+		require.NotNil(t, opts.ReasoningEffort)
+		require.Equal(t, low, *opts.ReasoningEffort)
+	})
+
+	t.Run("anthropic lowers high to low", func(t *testing.T) {
+		t.Parallel()
+
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyanthropic.Name: &fantasyanthropic.ProviderOptions{Effort: &anthropicHigh},
+			},
+		}
+		retry, ok := forkSummaryRecoveryCall(base, fantasyanthropic.Name)
+		require.True(t, ok)
+		opts, ok := retry.ProviderOptions[fantasyanthropic.Name].(*fantasyanthropic.ProviderOptions)
+		require.True(t, ok)
+		require.NotNil(t, opts.Effort)
+		require.Equal(t, anthropicLow, *opts.Effort)
+		// The original call must stay untouched.
+		original, ok := base.ProviderOptions[fantasyanthropic.Name].(*fantasyanthropic.ProviderOptions)
+		require.True(t, ok)
+		require.Equal(t, anthropicHigh, *original.Effort)
+	})
+
+	t.Run("anthropic thinking without effort lowers", func(t *testing.T) {
+		t.Parallel()
+
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyanthropic.Name: &fantasyanthropic.ProviderOptions{
+					Thinking: &fantasyanthropic.ThinkingProviderOption{BudgetTokens: 8192},
+				},
+			},
+		}
+		retry, ok := forkSummaryRecoveryCall(base, fantasyanthropic.Name)
+		require.True(t, ok)
+		// The effort replaces the thinking configuration on the wire, so the
+		// retry carries the low effort next to the untouched thinking field.
+		opts, ok := retry.ProviderOptions[fantasyanthropic.Name].(*fantasyanthropic.ProviderOptions)
+		require.True(t, ok)
+		require.NotNil(t, opts.Effort)
+		require.Equal(t, anthropicLow, *opts.Effort)
+	})
+
+	t.Run("no lowerable effort reports false", func(t *testing.T) {
+		t.Parallel()
+
+		for name, options := range map[string]fantasy.ProviderOptions{
+			"openai at none": {
+				fantasyopenai.Name: &fantasyopenai.ProviderOptions{ReasoningEffort: &none},
+			},
+			"anthropic at none": {
+				fantasyanthropic.Name: &fantasyanthropic.ProviderOptions{Effort: &anthropicNone},
+			},
+			"no provider options": {},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				_, ok := forkSummaryRecoveryCall(fantasy.Call{ProviderOptions: options}, "")
+				require.False(t, ok)
+			})
+		}
+	})
+
+	t.Run("lowers only the resolved provider's block", func(t *testing.T) {
+		t.Parallel()
+
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyopenai.Name:    &fantasyopenai.ProviderOptions{ReasoningEffort: &high},
+				fantasyanthropic.Name: &fantasyanthropic.ProviderOptions{Effort: &anthropicHigh},
+			},
+		}
+		// The resolved provider is openai, so the ignored anthropic block
+		// stays as configured.
+		retry, ok := forkSummaryRecoveryCall(base, fantasyopenai.Name)
+		require.True(t, ok)
+		anthropicOpts, ok := retry.ProviderOptions[fantasyanthropic.Name].(*fantasyanthropic.ProviderOptions)
+		require.True(t, ok)
+		require.NotNil(t, anthropicOpts.Effort)
+		require.Equal(t, anthropicHigh, *anthropicOpts.Effort)
+		openAIOpts, ok := retry.ProviderOptions[fantasyopenai.Name].(*fantasyopenai.ProviderOptions)
+		require.True(t, ok)
+		require.Equal(t, low, *openAIOpts.ReasoningEffort)
+	})
+
+	t.Run("google resolves to the compat block", func(t *testing.T) {
+		t.Parallel()
+
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				// A google-keyed block is never sent; google models travel
+				// through the OpenAI-compatible client.
+				fantasyopenaicompat.Name: &fantasyopenaicompat.ProviderOptions{ReasoningEffort: &high},
+			},
+		}
+		retry, ok := forkSummaryRecoveryCall(base, "google")
+		require.True(t, ok)
+		opts, ok := retry.ProviderOptions[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions)
+		require.True(t, ok)
+		require.NotNil(t, opts.ReasoningEffort)
+		require.Equal(t, low, *opts.ReasoningEffort)
+	})
+
+	t.Run("azure, openrouter and vercel resolve to the compat block", func(t *testing.T) {
+		t.Parallel()
+
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyopenaicompat.Name: &fantasyopenaicompat.ProviderOptions{ReasoningEffort: &high},
+				// An ignored anthropic block must not count as lowerable.
+				fantasyanthropic.Name: &fantasyanthropic.ProviderOptions{Effort: &anthropicHigh},
+			},
+		}
+		for _, provider := range []string{"azure", "openrouter", "vercel"} {
+			retry, ok := forkSummaryRecoveryCall(base, provider)
+			require.True(t, ok, provider)
+			compatOpts, ok := retry.ProviderOptions[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions)
+			require.True(t, ok, provider)
+			require.NotNil(t, compatOpts.ReasoningEffort, provider)
+			require.Equal(t, low, *compatOpts.ReasoningEffort, provider)
+			// The ignored anthropic block stays as configured.
+			anthropicOpts, ok := retry.ProviderOptions[fantasyanthropic.Name].(*fantasyanthropic.ProviderOptions)
+			require.True(t, ok, provider)
+			require.Equal(t, anthropicHigh, *anthropicOpts.Effort, provider)
+		}
+	})
+
+	t.Run("azure with no lowerable wire block reports false", func(t *testing.T) {
+		t.Parallel()
+
+		// An azure compat request already at low plus an inactive anthropic
+		// high-effort block: lowering the anthropic block would resend an
+		// unchanged request, so the active wire block decides.
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyopenaicompat.Name: &fantasyopenaicompat.ProviderOptions{ReasoningEffort: &low},
+				fantasyanthropic.Name:    &fantasyanthropic.ProviderOptions{Effort: &anthropicHigh},
+			},
+		}
+		_, ok := forkSummaryRecoveryCall(base, "azure")
+		require.False(t, ok)
+	})
+
+	t.Run("bedrock keeps the any-block fallback", func(t *testing.T) {
+		t.Parallel()
+
+		// Bedrock serves Claude models through the anthropic client and every
+		// other model through the openai client, and the resolved provider
+		// string does not carry the model, so the fork cannot pick the wire
+		// block with certainty and lowers any lowerable block.
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyanthropic.Name: &fantasyanthropic.ProviderOptions{Effort: &anthropicHigh},
+			},
+		}
+		retry, ok := forkSummaryRecoveryCall(base, "bedrock")
+		require.True(t, ok)
+		opts, ok := retry.ProviderOptions[fantasyanthropic.Name].(*fantasyanthropic.ProviderOptions)
+		require.True(t, ok)
+		require.Equal(t, anthropicLow, *opts.Effort)
+	})
+
+	t.Run("resolved provider without a lowerable block reports false", func(t *testing.T) {
+		t.Parallel()
+
+		// A config can carry options for more than one provider. Lowering an
+		// ignored anthropic block would resend an unchanged openai request, so
+		// the resolved provider decides.
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyanthropic.Name: &fantasyanthropic.ProviderOptions{Effort: &anthropicHigh},
+			},
+		}
+		_, ok := forkSummaryRecoveryCall(base, fantasyopenai.Name)
+		require.False(t, ok)
+	})
+}
