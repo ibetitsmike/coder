@@ -129,6 +129,19 @@ const serveQuestions = (
 	return { questionRequests, sentMessages };
 };
 
+const MockSecretPinQuestion: ChatDescendantQuestion = {
+	...mockOldestQuestion,
+	tool_call_id: "call-pin",
+	questions: [
+		{
+			header: "PIN",
+			question: "Enter the PIN.",
+			options: [],
+			secret: true,
+		},
+	],
+};
+
 describe("ForkDescendantQuestionDock", () => {
 	it.each<{ name: string; options: RenderOptions }>([
 		{ name: "fork-nested-subagents is off", options: { experiments: [] } },
@@ -283,19 +296,7 @@ describe("ForkDescendantQuestionDock", () => {
 	});
 
 	it("declines a secret question without sending the typed value", async () => {
-		const mockSecretQuestion: ChatDescendantQuestion = {
-			...mockOldestQuestion,
-			tool_call_id: "call-pin",
-			questions: [
-				{
-					header: "PIN",
-					question: "Enter the PIN.",
-					options: [],
-					secret: true,
-				},
-			],
-		};
-		const { sentMessages } = serveQuestions([mockSecretQuestion]);
+		const { sentMessages } = serveQuestions([MockSecretPinQuestion]);
 		const secretAnswers: unknown[] = [];
 		server.use(
 			http.post(
@@ -322,20 +323,59 @@ describe("ForkDescendantQuestionDock", () => {
 		expect(sentMessages).toEqual([]);
 	});
 
+	it.each<{
+		name: string;
+		post: () => Response | Promise<Response>;
+		role: string;
+		text: string;
+	}>([
+		{
+			name: "shows the sent status",
+			post: () => new HttpResponse(null, { status: 204 }),
+			role: "status",
+			text: "Secret answer sent.",
+		},
+		{
+			name: "shows the failure alert",
+			post: () =>
+				HttpResponse.json(
+					{ message: "The answer must be at least 8 bytes." },
+					{ status: 400 },
+				),
+			role: "alert",
+			text: "The answer must be at least 8 bytes.",
+		},
+	])(
+		"$name while the questions reload is pending",
+		async ({ post, role, text }) => {
+			serveQuestions([MockSecretPinQuestion]);
+			server.use(
+				http.post("/api/v2/chats/fork/:chatId/questions/secret-answer", () =>
+					post(),
+				),
+			);
+			const user = userEvent.setup();
+
+			renderDock();
+
+			await screen.findByLabelText(/Enter the PIN/);
+			// Every questions reload after this never resolves, so the reload the
+			// answer triggers stays pending for the whole test.
+			server.use(
+				http.get(
+					"/api/v2/chats/fork/:chatId/questions",
+					() => new Promise(() => {}),
+				),
+			);
+			await user.type(screen.getByLabelText(/Enter the PIN/), "1234");
+			await user.click(screen.getByRole("button", { name: "Submit" }));
+
+			expect(await screen.findByRole(role)).toHaveTextContent(text);
+		},
+	);
+
 	it("clears a secret answer error once the value changes", async () => {
-		const mockSecretQuestion: ChatDescendantQuestion = {
-			...mockOldestQuestion,
-			tool_call_id: "call-pin",
-			questions: [
-				{
-					header: "PIN",
-					question: "Enter the PIN.",
-					options: [],
-					secret: true,
-				},
-			],
-		};
-		serveQuestions([mockSecretQuestion]);
+		serveQuestions([MockSecretPinQuestion]);
 		server.use(
 			http.post("/api/v2/chats/fork/:chatId/questions/secret-answer", () =>
 				HttpResponse.json(

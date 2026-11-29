@@ -123,9 +123,10 @@ export const SecretAnswersDisabled: Story = {
 	},
 };
 
-// A settled answer reloads the questions and waits for the reload. The
-// reload returns the seeded question, so the story keeps it instead of
-// showing a load error.
+// A settled answer fires the questions reload, and this story seeds it with
+// the same question, so the dock keeps showing the sent status instead of
+// a load error. The Vitest pending-reload tests, not this story, cover the
+// status showing before the reload resolves.
 const reloadQuestions = () => {
 	spyOn(API.getAxiosInstance(), "get").mockResolvedValue({
 		data: [mockSecretQuestion],
