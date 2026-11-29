@@ -39,6 +39,7 @@ const (
 	// forkAPNsMaxPayload is the size limit of an alert push.
 	forkAPNsMaxPayload = 4096
 	// forkAPNsSound names the chime that the iOS app bundles.
+	// spellchecker:ignore-next-line
 	forkAPNsSound = "chime.caf"
 )
 
