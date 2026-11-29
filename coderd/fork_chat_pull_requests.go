@@ -68,6 +68,14 @@ func (api *API) forkChatPullRequestActivity(ctx context.Context, ownerID uuid.UU
 	}
 	activity, err := gitprovider.FetchPullRequestActivity(ctx, gp, token, ref, since, includeChecks, login)
 	if err != nil {
+		if errors.Is(err, gitprovider.ErrGitHubAuthInvalid) {
+			// The token is unusable until the owner re-links the provider, so
+			// the message names it and asks for that, without the GitHub body.
+			return nil, xerrors.Errorf(
+				"the GitHub external auth provider %q of the chat owner is invalid or was revoked: re-link it in Coder: %w",
+				config.ID, err,
+			)
+		}
 		return nil, err
 	}
 	activity.ViewerLogin = forkViewerKey(link, activity.ViewerLogin)

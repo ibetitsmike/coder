@@ -29,6 +29,12 @@ func TestForkChatPullRequestActivity(t *testing.T) {
 	db, _ := dbtestutil.NewDB(t)
 	// The provider only parses https pull request URLs.
 	github := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer revoked-token" {
+			rw.Header().Set("Content-Type", "application/json")
+			rw.WriteHeader(http.StatusUnauthorized)
+			_, _ = rw.Write([]byte(`{"message":"Bad credentials","documentation_url":"https://docs.github.com/rest"}`))
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer linked-token" {
 			rw.WriteHeader(http.StatusUnauthorized)
 			return
@@ -82,6 +88,16 @@ func TestForkChatPullRequestActivity(t *testing.T) {
 	require.Equal(t, "abc", activity.HeadSHA)
 	require.Len(t, activity.Reviews, 1)
 	require.Equal(t, "alice", activity.Reviews[0].Author)
+
+	// A token GitHub revoked returns a message that names the provider and
+	// says to re-link it, without the raw GitHub body.
+	revoked := dbgen.User(t, db, database.User{})
+	dbgen.ExternalAuthLink(t, db, database.ExternalAuthLink{ProviderID: "github", UserID: revoked.ID, OAuthAccessToken: "revoked-token"})
+	_, err = api.forkChatPullRequestActivity(ctx, revoked.ID, pullRequestURL, since, true, "")
+	require.ErrorIs(t, err, gitprovider.ErrGitHubAuthInvalid)
+	require.ErrorContains(t, err, `provider "github"`)
+	require.ErrorContains(t, err, "re-link")
+	require.NotContains(t, err.Error(), "Bad credentials")
 
 	for _, owner := range []database.User{unlinked, linkedElsewhere} {
 		_, err = api.forkChatPullRequestActivity(ctx, owner.ID, pullRequestURL, since, true, "")
