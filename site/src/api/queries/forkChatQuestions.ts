@@ -105,8 +105,12 @@ export const answerChatDescendantSecretQuestion = (
 			}),
 		onSuccess: (_, { question }) =>
 			invalidateDescendantChat(queryClient, question.chat_id),
-		onSettled: () =>
-			queryClient.invalidateQueries({
+		onSettled: () => {
+			// Return nothing: the mutation settles as soon as the request does,
+			// so the sent status shows before the questions reload replaces the
+			// question with the next one.
+			void queryClient.invalidateQueries({
 				queryKey: chatDescendantQuestionsKey(rootChatId),
-			}),
+			});
+		},
 	});
