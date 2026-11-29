@@ -2,9 +2,9 @@ package agentcontext
 
 // This file is fork code: test and embedder hooks for fork_cursor_skills.go.
 
-// ForkCursorConfigDir returns the user-level Cursor directory that the skill
-// and rule scan roots are derived from: the CURSOR_CONFIG_DIR directory, or
-// the home-level .cursor directory when the variable is unset.
+// ForkCursorConfigDir returns the user-level Cursor directory that the
+// Cursor skill scan root is derived from: the CURSOR_CONFIG_DIR directory,
+// or the home-level .cursor directory when the variable is unset.
 func ForkCursorConfigDir() string {
 	return cursorConfigDir()
 }

@@ -138,8 +138,9 @@ func TestRunPush_CursorSkillsFollowCapability(t *testing.T) {
 
 // The user-level ~/.cursor/skills root joins the built-in scan roots only
 // while the capability is advertised, so a personal Cursor skill is
-// discovered without copying it into ~/.coder/skills. A skill of the same
-// name in a user source or the working directory keeps winning.
+// discovered without copying it into ~/.coder/skills. Its precedence
+// matches ~/.coder/skills: it outranks the working directory, while a
+// user-added source outranks it.
 func TestManager_CursorSkillsBuiltinRootFollowsCapability(t *testing.T) {
 	for _, advertised := range []bool{true, false} {
 		advertised := advertised
@@ -193,6 +194,58 @@ func TestManager_CursorSkillsBuiltinRootFollowsCapability(t *testing.T) {
 			require.ErrorIs(t, <-pushDone, context.Canceled)
 		})
 	}
+}
+
+// The user-level Cursor root keeps the built-in precedence: a skill in a
+// user-added source outranks the Cursor twin, and the Cursor twin outranks
+// the working directory's twin, exactly like ~/.coder/skills.
+func TestManager_CursorSkillsBuiltinRootPrecedence(t *testing.T) {
+	// newTestManager appends the built-ins between the sources and the
+	// working directory, so resolving in that order shows what dedup keeps.
+	cursorDir := t.TempDir()
+	restore := agentcontext.SetForkCursorConfigDirOverride(cursorDir)
+	t.Cleanup(restore)
+	sourceDir := t.TempDir()
+	workDir := t.TempDir()
+	mustWriteSkill(t, filepath.Join(sourceDir, ".cursor", "skills"), "ts-fix", "user source")
+	mustWriteSkill(t, filepath.Join(cursorDir, "skills"), "ts-fix", "user level")
+	mustWriteSkill(t, filepath.Join(workDir, "skills"), "ts-fix", "working directory")
+
+	r := &agentcontext.Resolver{CursorSkillsAdvertised: func() bool { return true }}
+	snap := r.Resolve([]agentcontext.ScanRoot{
+		{Path: sourceDir, UserSource: sourceDir},
+		{Path: filepath.Join(cursorDir, "skills")},
+		{Path: workDir},
+	})
+	got := skillByName(snap.Resources, "ts-fix")
+	require.NotNil(t, got)
+	require.Equal(t, "user source", got.Description,
+		"a user-added source outranks the user-level Cursor root")
+
+	// Without the source, the Cursor root wins over the working directory.
+	snap = r.Resolve([]agentcontext.ScanRoot{
+		{Path: filepath.Join(cursorDir, "skills")},
+		{Path: workDir},
+	})
+	got = skillByName(snap.Resources, "ts-fix")
+	require.NotNil(t, got)
+	require.Equal(t, "user level", got.Description,
+		"the user-level Cursor root outranks the working directory, like ~/.coder/skills")
+}
+
+// A resolver with no capability callback, and one with it off, discovers
+// nothing under .cursor/skills.
+func TestResolver_CursorSkillsNeverWithoutCapability(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	mustWriteSkill(t, filepath.Join(dir, ".cursor", "skills"), "ts-fix", "ts skill")
+
+	require.Nil(t, cursorSkill((&agentcontext.Resolver{}).Resolve([]agentcontext.ScanRoot{{Path: dir}}).Resources),
+		"a resolver with no wired callback keeps discovery to the upstream containers")
+	off := (&agentcontext.Resolver{CursorSkillsAdvertised: func() bool { return false }}).
+		Resolve([]agentcontext.ScanRoot{{Path: dir}})
+	require.Nil(t, cursorSkill(off.Resources),
+		"a resolver with the capability off keeps discovery to the upstream containers")
 }
 
 // Creating .cursor/skills after the connection advertised the capability

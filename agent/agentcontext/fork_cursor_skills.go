@@ -19,6 +19,14 @@ package agentcontext
 // cursorSkillsBuiltinRoots adds ~/.cursor/skills as a built-in scan root
 // behind the same gate. A nil callback keeps it out, so an unwired resolver
 // behaves exactly like upstream.
+//
+// Precedence: the built-in roots sit between the user's sources and the
+// working directory (manager.go scanRootsLocked), and deduplicateSkills
+// keeps the first valid skill with a name. With the capability on, a
+// ~/.cursor/skills skill outranks a same-named skill in the working
+// directory, exactly as ~/.coder/skills always has, while a skill in a
+// user source outranks the Cursor one. Within one scan root the container
+// order still puts .cursor/skills last, after every upstream container.
 
 import (
 	"os"
@@ -33,15 +41,21 @@ const cursorConfigDirEnv = "CURSOR_CONFIG_DIR"
 
 // cursorConfigDirOverride is a process-wide hook that replaces the
 // cursorConfigDirEnv lookup, so tests and embedders can point the user-level
-// Cursor tree elsewhere without touching the environment. Nil falls back to
-// the environment.
+// Cursor tree elsewhere without touching the environment. cursorConfigDir
+// falls back to the environment when the hook returns an empty value.
 var cursorConfigDirOverride = func() string { return os.Getenv(cursorConfigDirEnv) }
 
 // cursorConfigDir returns the directory selected by the override or
 // cursorConfigDirEnv, or the home-level .cursor directory when both are unset
 // or empty.
 func cursorConfigDir() string {
-	if dir := filepath.ToSlash(strings.TrimSpace(cursorConfigDirOverride())); dir != "" {
+	dir := ""
+	if cursorConfigDirOverride != nil {
+		dir = cursorConfigDirOverride()
+	} else {
+		dir = os.Getenv(cursorConfigDirEnv)
+	}
+	if dir = filepath.ToSlash(strings.TrimSpace(dir)); dir != "" {
 		return dir
 	}
 	return "~/.cursor"
@@ -74,8 +88,8 @@ func isForkSkillContainer(rootPath, container string) bool {
 // Cursor skills, or nil while the server's fork-cursor-skills capability is
 // off. It follows the ~/.cursor/rules precedent: ~/.cursor/skills is the
 // user-level skill directory Cursor itself reads, and a built-in root keeps
-// it in the resolver's deduplication order, where a user source and the
-// working directory win over it.
+// it in the resolver's deduplication order, ahead of the working directory
+// like ~/.coder/skills.
 func cursorSkillsBuiltinRoots(advertised func() bool) []string {
 	if advertised == nil || !advertised() {
 		return nil
