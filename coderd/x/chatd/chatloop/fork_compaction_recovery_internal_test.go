@@ -562,6 +562,65 @@ func TestForkSummaryRecoveryCall(t *testing.T) {
 		require.Equal(t, low, *opts.ReasoningEffort)
 	})
 
+	t.Run("azure, openrouter and vercel resolve to the compat block", func(t *testing.T) {
+		t.Parallel()
+
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyopenaicompat.Name: &fantasyopenaicompat.ProviderOptions{ReasoningEffort: &high},
+				// An ignored anthropic block must not count as lowerable.
+				fantasyanthropic.Name: &fantasyanthropic.ProviderOptions{Effort: &anthropicHigh},
+			},
+		}
+		for _, provider := range []string{"azure", "openrouter", "vercel"} {
+			retry, ok := forkSummaryRecoveryCall(base, provider)
+			require.True(t, ok, provider)
+			compatOpts, ok := retry.ProviderOptions[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions)
+			require.True(t, ok, provider)
+			require.NotNil(t, compatOpts.ReasoningEffort, provider)
+			require.Equal(t, low, *compatOpts.ReasoningEffort, provider)
+			// The ignored anthropic block stays as configured.
+			anthropicOpts, ok := retry.ProviderOptions[fantasyanthropic.Name].(*fantasyanthropic.ProviderOptions)
+			require.True(t, ok, provider)
+			require.Equal(t, anthropicHigh, *anthropicOpts.Effort, provider)
+		}
+	})
+
+	t.Run("azure with no lowerable wire block reports false", func(t *testing.T) {
+		t.Parallel()
+
+		// An azure compat request already at low plus an inactive anthropic
+		// high-effort block: lowering the anthropic block would resend an
+		// unchanged request, so the active wire block decides.
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyopenaicompat.Name: &fantasyopenaicompat.ProviderOptions{ReasoningEffort: &low},
+				fantasyanthropic.Name:    &fantasyanthropic.ProviderOptions{Effort: &anthropicHigh},
+			},
+		}
+		_, ok := forkSummaryRecoveryCall(base, "azure")
+		require.False(t, ok)
+	})
+
+	t.Run("bedrock keeps the any-block fallback", func(t *testing.T) {
+		t.Parallel()
+
+		// Bedrock serves Claude models through the anthropic client and every
+		// other model through the openai client, and the resolved provider
+		// string does not carry the model, so the fork cannot pick the wire
+		// block with certainty and lowers any lowerable block.
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyanthropic.Name: &fantasyanthropic.ProviderOptions{Effort: &anthropicHigh},
+			},
+		}
+		retry, ok := forkSummaryRecoveryCall(base, "bedrock")
+		require.True(t, ok)
+		opts, ok := retry.ProviderOptions[fantasyanthropic.Name].(*fantasyanthropic.ProviderOptions)
+		require.True(t, ok)
+		require.Equal(t, anthropicLow, *opts.Effort)
+	})
+
 	t.Run("resolved provider without a lowerable block reports false", func(t *testing.T) {
 		t.Parallel()
 

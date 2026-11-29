@@ -12,9 +12,13 @@ import (
 
 	"charm.land/fantasy"
 	fantasyanthropic "charm.land/fantasy/providers/anthropic"
+	fantasyazure "charm.land/fantasy/providers/azure"
+	fantasybedrock "charm.land/fantasy/providers/bedrock"
 	fantasygoogle "charm.land/fantasy/providers/google"
 	fantasyopenai "charm.land/fantasy/providers/openai"
 	fantasyopenaicompat "charm.land/fantasy/providers/openaicompat"
+	fantasyopenrouter "charm.land/fantasy/providers/openrouter"
+	fantasyvercel "charm.land/fantasy/providers/vercel"
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
@@ -91,33 +95,37 @@ func forkRecoveredSummary(
 	return text, nil
 }
 
-// forkSummaryRecoveryCall copies call with the reasoning knobs of the
-// resolved provider lowered to low. provider is the resolved provider of the
-// summary call (GenerateCompactionOptions.ResolvedProvider). It reports false
-// when the call carries no provider options of that provider that can lower
-// reasoning, in which case a retry cannot help; options of other providers
-// stay untouched, because the request does not read them. A provider the fork
-// does not know keeps the any-block fallback of the original behavior, so the
-// retry still lowers whichever lowerable block the call carries. Google models ride
-// the OpenAI-compatible client, so their options sit under the openai-compat
-// key even when the resolved provider is google. The output cap stays as
-// configured: the cap is the provider ceiling chatd knows, and providers
-// reject a larger one.
+// forkSummaryRecoveryCall copies call with the reasoning knobs of the summary
+// request's active wire client lowered to low. provider is the resolved
+// provider of the summary call (GenerateCompactionOptions.ResolvedProvider).
+// It reports false when the call carries no provider options of that wire
+// client that can lower reasoning, in which case a retry cannot help; options
+// of other providers stay untouched, because the request does not read them.
+// wireProvider maps a resolved provider onto the fantasy client chatd builds
+// for it: azure, openrouter and vercel ride the OpenAI-compatible client,
+// bedrock rides the anthropic or openai client, and google rides the
+// OpenAI-compatible client, so their options sit under that client's key even
+// though the resolved provider differs. A bedrock Claude model is served in
+// the Anthropic Messages format, but the resolved model ID is not enough to
+// pick that shape with certainty, so bedrock falls back to lowering any
+// lowerable block the call carries, like a resolved provider the fork does
+// not map. The output cap stays as configured: the cap is the provider
+// ceiling chatd knows, and providers reject a larger one.
 func forkSummaryRecoveryCall(call fantasy.Call, provider string) (fantasy.Call, bool) {
 	if len(call.ProviderOptions) == 0 {
 		return call, false
 	}
 	switch chatprovider.NormalizeProvider(provider) {
-	case fantasygoogle.Name:
-		// Google travels through the OpenAI-compatible client.
+	case fantasygoogle.Name, fantasyazure.Name, fantasyopenrouter.Name, fantasyvercel.Name:
+		// These routes ride the OpenAI-compatible client.
 		provider = fantasyopenaicompat.Name
+	case fantasybedrock.Name:
+		// Bedrock serves Claude models through the Anthropic client and
+		// every other model through the OpenAI client, but the resolved
+		// model ID does not say which client this call used.
+		provider = ""
 	case fantasyopenai.Name, fantasyopenaicompat.Name, fantasyanthropic.Name:
 	default:
-		// Azure, OpenRouter and Vercel resolve to openai-compat clients and
-		// Bedrock to anthropic or openai, so their options live in a block
-		// this fork keys by wire provider. A resolved provider the fork does
-		// not key falls back to lowering any lowerable block, because some
-		// call paths carry no resolved provider.
 		provider = ""
 	}
 	options := make(fantasy.ProviderOptions, len(call.ProviderOptions))
