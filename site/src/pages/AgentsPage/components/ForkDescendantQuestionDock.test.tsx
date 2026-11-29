@@ -129,6 +129,19 @@ const serveQuestions = (
 	return { questionRequests, sentMessages };
 };
 
+const MockSecretPinQuestion: ChatDescendantQuestion = {
+	...mockOldestQuestion,
+	tool_call_id: "call-pin",
+	questions: [
+		{
+			header: "PIN",
+			question: "Enter the PIN.",
+			options: [],
+			secret: true,
+		},
+	],
+};
+
 describe("ForkDescendantQuestionDock", () => {
 	it.each<{ name: string; options: RenderOptions }>([
 		{ name: "fork-nested-subagents is off", options: { experiments: [] } },
@@ -283,19 +296,7 @@ describe("ForkDescendantQuestionDock", () => {
 	});
 
 	it("declines a secret question without sending the typed value", async () => {
-		const mockSecretQuestion: ChatDescendantQuestion = {
-			...mockOldestQuestion,
-			tool_call_id: "call-pin",
-			questions: [
-				{
-					header: "PIN",
-					question: "Enter the PIN.",
-					options: [],
-					secret: true,
-				},
-			],
-		};
-		const { sentMessages } = serveQuestions([mockSecretQuestion]);
+		const { sentMessages } = serveQuestions([MockSecretPinQuestion]);
 		const secretAnswers: unknown[] = [];
 		server.use(
 			http.post(
@@ -321,19 +322,6 @@ describe("ForkDescendantQuestionDock", () => {
 		]);
 		expect(sentMessages).toEqual([]);
 	});
-
-	const MockSecretPinQuestion: ChatDescendantQuestion = {
-		...mockOldestQuestion,
-		tool_call_id: "call-pin",
-		questions: [
-			{
-				header: "PIN",
-				question: "Enter the PIN.",
-				options: [],
-				secret: true,
-			},
-		],
-	};
 
 	it.each<{
 		name: string;
@@ -387,19 +375,7 @@ describe("ForkDescendantQuestionDock", () => {
 	);
 
 	it("clears a secret answer error once the value changes", async () => {
-		const mockSecretQuestion: ChatDescendantQuestion = {
-			...mockOldestQuestion,
-			tool_call_id: "call-pin",
-			questions: [
-				{
-					header: "PIN",
-					question: "Enter the PIN.",
-					options: [],
-					secret: true,
-				},
-			],
-		};
-		serveQuestions([mockSecretQuestion]);
+		serveQuestions([MockSecretPinQuestion]);
 		server.use(
 			http.post("/api/v2/chats/fork/:chatId/questions/secret-answer", () =>
 				HttpResponse.json(
