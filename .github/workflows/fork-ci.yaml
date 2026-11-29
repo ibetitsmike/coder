@@ -135,11 +135,15 @@ jobs:
       # The real Docker path of the sandbox runtime, with per-test output so
       # the log shows PASS instead of an unverifiable package ok (#495).
       # go-run already ran this test against Docker, so the build cache is
-      # warm and the extra step costs little more than a container.
+      # warm and the extra step costs about 15s. The grep turns a skip into
+      # a failed step, which go test alone would report as ok.
       - name: Sandbox agent connects over Docker
         env:
           FORK_SANDBOX_DOCKER_TEST: "1"
-        run: go test ./cli -run '^TestSandboxAgentConnects$' -count=1 -v
+        shell: bash
+        run: |
+          go test ./cli -run '^TestSandboxAgentConnects$' -count=1 -v | tee "$RUNNER_TEMP/sandbox.log"
+          grep -q -- '^--- PASS: TestSandboxAgentConnects ' "$RUNNER_TEMP/sandbox.log"
 
   site:
     runs-on: ubuntu-latest
