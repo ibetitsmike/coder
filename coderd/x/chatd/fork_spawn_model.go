@@ -23,6 +23,8 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
 
+	"cdr.dev/slog/v3"
+
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
@@ -32,7 +34,7 @@ import (
 // forkSpawnModelArgs is the optional model argument forkSpawnModelTool adds
 // to spawn_agent.
 type forkSpawnModelArgs struct {
-	Model string `json:"model,omitempty" description:"Optional model for the child, instead of model_config_id: a slug, a display name or an alias from list_subagent_models, with an optional :effort suffix such as claude-opus-5-5:high, or auto (the default model chain) or inherit (this chat's current model and effort). Conflicts with model_config_id. Ignored when model_config_id is set."`
+	Model string `json:"model,omitempty" description:"Optional model for the child, instead of model_config_id: a slug, a display name or an alias from list_subagent_models, with an optional :effort suffix such as claude-opus-5-5:high, or auto (the default model chain) or inherit (this chat's current model and effort). model and model_config_id are mutually exclusive; set only one."`
 }
 
 // spawnModelOverride is the resolved value of a spawn_agent model argument.
@@ -54,6 +56,21 @@ func spawnModelOverrideOf(ctx context.Context) (spawnModelOverride, bool) {
 // withSpawnModelOverride stores override on ctx for one spawn_agent call.
 func withSpawnModelOverride(ctx context.Context, override spawnModelOverride) context.Context {
 	return context.WithValue(ctx, spawnModelOverrideKey{}, override)
+}
+
+// forkApplySpawnModelOverride writes a resolved spawn model override into
+// spawn_agent's args, so resolveExplicitSpawnOverrides applies it as the
+// model_config_id and reasoning_effort arguments. An explicit reasoning_effort
+// argument wins over the override.
+func forkApplySpawnModelOverride(ctx context.Context, args *spawnAgentArgs) {
+	override, ok := spawnModelOverrideOf(ctx)
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(args.ReasoningEffort) == "" && override.reasoningEffort != nil {
+		args.ReasoningEffort = *override.reasoningEffort
+	}
+	args.ModelConfigID = override.modelConfigID.String()
 }
 
 // forkSpawnModelTool is spawn_agent with the model option.
@@ -81,7 +98,7 @@ func (t forkSpawnModelTool) Info() fantasy.ToolInfo {
 	info := t.AgentTool.Info()
 	info.Description += " Set model to run the child on a specific model without model_config_id: a slug, a display name or an alias from " +
 		listSubagentModelsToolName + ", with an optional :effort suffix such as claude-opus-5-5:high, or auto for the default " +
-		"model chain, or inherit for this chat's current model and effort. model and model_config_id conflict."
+		"model chain, or inherit for this chat's current model and effort. model and model_config_id are mutually exclusive; set only one."
 	info.Parameters = maps.Clone(info.Parameters)
 	maps.Copy(info.Parameters, schema.ToParameters(schema.Generate(reflect.TypeFor[forkSpawnModelArgs]())))
 	return info
@@ -95,13 +112,13 @@ func (t forkSpawnModelTool) Run(ctx context.Context, call fantasy.ToolCall) (fan
 	if err := json.Unmarshal([]byte(call.Input), &args); err != nil {
 		return fantasy.NewTextErrorResponse(fmt.Sprintf("invalid parameters: %s", err)), nil
 	}
+	if args.ModelConfigID != "" && strings.TrimSpace(args.Model) != "" {
+		return fantasy.NewTextErrorResponse("model and model_config_id conflict; set only one"), nil
+	}
 	model := strings.TrimSpace(args.Model)
 	if model == "" || strings.EqualFold(model, "auto") {
 		// auto and an absent model keep the default model chain.
 		return t.AgentTool.Run(ctx, call)
-	}
-	if args.ModelConfigID != "" {
-		return fantasy.NewTextErrorResponse("model and model_config_id conflict; set only one"), nil
 	}
 	if strings.EqualFold(model, "inherit") {
 		// inherit runs the child on this chat's current model and effort,
@@ -122,7 +139,15 @@ func (t forkSpawnModelTool) Run(ctx context.Context, call fantasy.ToolCall) (fan
 	}
 	override, err := t.server.resolveSpawnModel(ctx, t.chat, model, strings.TrimSpace(args.ReasoningEffort))
 	if err != nil {
-		return fantasy.NewTextErrorResponse(err.Error()), nil
+		// A resolver failure can carry wrapped database error text, which
+		// list_subagent_models masks. Unknown-model and effort errors stay
+		// actionable; everything else is masked the same way.
+		if strings.Contains(err.Error(), "unknown model") || strings.Contains(err.Error(), "reasoning") {
+			return fantasy.NewTextErrorResponse(err.Error()), nil
+		}
+		t.server.logger.Warn(ctx, "failed to resolve spawn_agent model",
+			slog.F("chat_id", t.chat.ID), slog.Error(err))
+		return fantasy.NewTextErrorResponse("internal error resolving model; pass model_config_id instead"), nil
 	}
 	return t.AgentTool.Run(withSpawnModelOverride(ctx, override), call)
 }
@@ -141,13 +166,26 @@ func (p *Server) resolveSpawnModel(
 	if err != nil {
 		return spawnModelOverride{}, err
 	}
-	value, effort, hasEffort := splitSpawnModelEffort(rawModel)
-	if !hasEffort && rawEffort != "" {
+	value, effort, _ := splitSpawnModelEffort(rawModel)
+	if rawEffort != "" {
+		// An explicit reasoning_effort argument wins over a value suffix,
+		// even when the suffix is invalid for the matched model.
 		if !chatprovider.IsValidReasoningEffort(strings.ToLower(rawEffort)) {
 			return spawnModelOverride{}, xerrors.Errorf(
 				"invalid reasoning_effort: must be one of %s",
 				strings.Join(codersdk.ChatModelReasoningEffortValues(), ", "),
 			)
+		}
+		if effort == "" && strings.Count(rawModel, ":") == 1 {
+			// The suffix was not peeled because it names no valid effort.
+			// With an explicit effort the trailing segment is discarded, so
+			// "claude-opus-5-5-xhigh:turbo" still resolves to the slug. A
+			// value with several colons, such as a Bedrock ARN, keeps its
+			// full value.
+			name, _, _ := strings.Cut(rawModel, ":")
+			if strings.TrimSpace(name) != "" {
+				value = strings.TrimSpace(name)
+			}
 		}
 		effort = strings.ToLower(rawEffort)
 	}
@@ -159,85 +197,69 @@ func (p *Server) resolveSpawnModel(
 		return spawnModelOverride{}, xerrors.Errorf("list spawnable model configs: %w", err)
 	}
 
-	var matches []database.ChatModelConfig
-	for _, model := range models {
-		if spawnModelValueMatches(model, value) {
+	// Match the value the way resolveCustomAgentModel matches an agent
+	// definition's model: by model config ID, then model, then display name,
+	// then alias, so the two resolvers share one precedence.
+	var match *database.ChatModelConfig
+	for _, key := range []string{"model_config_id", "model", "display_name"} {
+		for _, model := range models {
+			entry, _ := model[key].(string)
+			if !strings.EqualFold(entry, value) {
+				continue
+			}
 			config, err := p.spawnModelConfig(chatdCtx, model)
 			if err != nil {
 				return spawnModelOverride{}, err
 			}
-			matches = append(matches, config)
+			match = &config
+			break
+		}
+		if match != nil {
+			break
 		}
 	}
-	if len(matches) == 0 {
-		matches, err = p.resolveSpawnModelAliases(chatdCtx, parent, models, value)
+	if match == nil {
+		aliasMatches, err := p.resolveSpawnModelAliases(chatdCtx, parent, models, value)
 		if err != nil {
 			return spawnModelOverride{}, err
 		}
+		if len(aliasMatches) > 0 {
+			match = &aliasMatches[0]
+		}
 	}
-	switch len(matches) {
-	case 0:
+	if match == nil {
 		return spawnModelOverride{}, xerrors.Errorf(
 			"unknown model %q; pass a slug, a display name or an alias from %s",
 			value, listSubagentModelsToolName,
 		)
-	case 1:
-		if effort == "" {
-			effort = spawnModelEffortOf(matches[0].Model, value)
-		}
-		if effort != "" && !chatprovider.IsValidReasoningEffort(effort) {
-			return spawnModelOverride{}, xerrors.Errorf(
-				"invalid reasoning effort %q: must be one of %s",
-				effort, strings.Join(codersdk.ChatModelReasoningEffortValues(), ", "),
-			)
-		}
-		override := spawnModelOverride{modelConfigID: matches[0].ID}
-		if effort != "" {
-			override.reasoningEffort = &effort
-		}
-		return override, nil
 	}
-	labels := make([]string, 0, len(matches))
-	for _, match := range matches {
-		labels = append(labels, fmt.Sprintf("%s (%s)", match.DisplayName, match.ID))
+	if effort == "" {
+		effort = spawnModelEffortOf(match.Model, value)
 	}
-	return spawnModelOverride{}, xerrors.Errorf(
-		"model %q matches several models: %s; pass one of their model_config_id values instead",
-		value, strings.Join(labels, ", "),
-	)
+	if effort != "" && !chatprovider.IsValidReasoningEffort(effort) {
+		return spawnModelOverride{}, xerrors.Errorf(
+			"invalid reasoning effort %q: must be one of %s",
+			effort, strings.Join(codersdk.ChatModelReasoningEffortValues(), ", "),
+		)
+	}
+	override := spawnModelOverride{modelConfigID: match.ID}
+	if effort != "" {
+		override.reasoningEffort = &effort
+	}
+	return override, nil
 }
 
 // splitSpawnModelEffort splits an optional :effort suffix from a spawn model
-// value. A suffix carries no value validation here; resolveSpawnModel
-// validates it against the model config's reasoning efforts.
+// value. The suffix is peeled only when the trailing segment names a valid
+// effort, so an identifier that contains colons, such as a Bedrock model
+// ARN, keeps its full value. The peeled suffix is validated against the
+// matched config's reasoning efforts later.
 func splitSpawnModelEffort(value string) (model string, effort string, hasEffort bool) {
 	name, effort, ok := strings.Cut(value, ":")
-	if !ok || strings.TrimSpace(name) == "" {
+	if !ok || strings.TrimSpace(name) == "" || !chatprovider.IsValidReasoningEffort(strings.TrimSpace(strings.ToLower(effort))) {
 		return value, "", false
 	}
 	return strings.TrimSpace(name), strings.TrimSpace(strings.ToLower(effort)), true
-}
-
-// spawnModelValueMatches reports whether a spawnable model entry names
-// value: its model config ID, its model, its display name or an alias,
-// ignoring case. Aliases are checked last so a config whose model or display
-// name equals the alias wins.
-func spawnModelValueMatches(model map[string]any, value string) bool {
-	for _, key := range []string{"model_config_id", "model", "display_name", "aliases"} {
-		switch entry := model[key].(type) {
-		case string:
-			if strings.EqualFold(entry, value) {
-				return true
-			}
-		case []string:
-			if slices.ContainsFunc(entry, func(alias string) bool {
-				return strings.EqualFold(alias, value)
-			}) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // spawnModelConfig reads the model config behind a spawnable entry as chatd.
@@ -298,7 +320,7 @@ func (p *Server) resolveSpawnModelAliases(
 // the config's model, so a slug that names the effort directly, such as
 // claude-opus-5-5-xhigh, keeps it even when the config's model has none.
 func spawnModelEffortOf(configModel string, value string) string {
-	for _, candidate := range []string{value, configModel} {
+	for _, candidate := range []string{strings.ToLower(value), strings.ToLower(configModel)} {
 		rank := strings.LastIndex(candidate, "-")
 		if rank < 0 {
 			continue

@@ -92,7 +92,16 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 	if err != nil {
 		return nil, err
 	}
-	tools = p.withForkReplaySafeSpawn(append(tools, nested...), chat)
+	tools = append(tools, nested...)
+	if p.agentDefinitionsEnabled() {
+		// The model option must resolve inside the replay-safe wrapper, which
+		// wraps spawn_agent next: a replayed spawn_agent call returns the child
+		// an earlier run created without re-resolving the model, so a model
+		// that became unusable between the calls does not turn a replay into
+		// an error.
+		tools = p.withForkSpawnModel(tools, chat)
+	}
+	tools = p.withForkReplaySafeSpawn(tools, chat)
 	if p.nestedSubagentsEnabled() {
 		tools = p.withForkArchiveAgent(tools, chat)
 	}
@@ -138,9 +147,6 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 	}
 	if p.experiments.Enabled(codersdk.ExperimentForkViewImage) && opt.model != nil {
 		tools = append(tools, viewImageTool(*opt.model, opt.getWorkspaceConn))
-	}
-	if p.agentDefinitionsEnabled() {
-		tools = p.withForkSpawnModel(tools, chat)
 	}
 	if p.experiments.Enabled(codersdk.ExperimentForkSubagentIsolation) {
 		tools = p.withForkSpawnIsolation(tools, chat)

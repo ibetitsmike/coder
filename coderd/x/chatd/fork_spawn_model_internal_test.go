@@ -140,6 +140,39 @@ func TestForkSpawnModelSlug(t *testing.T) {
 		child := f.child(t, f.spawn(t, map[string]any{"model": "opus"}))
 		require.Equal(t, "claude-opus-5-5", f.configModel(t, child.LastModelConfigID))
 	})
+
+	t.Run("DisplayNameResolvesModel", func(t *testing.T) {
+		t.Parallel()
+		// Rename the config, so its display name differs from its model slug
+		// and only the display name matches.
+		_, err := f.sqlDB.ExecContext(chatdTestContext(t),
+			"UPDATE chat_model_configs SET display_name = 'Opus 5.5' WHERE model = 'claude-opus-5-5'")
+		require.NoError(t, err)
+		child := f.child(t, f.spawn(t, map[string]any{"model": "Opus 5.5"}))
+		require.Equal(t, "Opus 5.5", f.configDisplayName(t, child.LastModelConfigID))
+		require.Equal(t, "claude-opus-5-5", f.configModel(t, child.LastModelConfigID))
+	})
+
+	// An alias used by several providers resolves to the model on the parent
+	// chat's AI provider, as for custom agent definitions.
+	t.Run("AmbiguousAliasPrefersParentProvider", func(t *testing.T) {
+		t.Parallel()
+		// claude-opus-5-5 already carries the alias opus on the parent's
+		// provider (openai). Add models with the same alias on anthropic
+		// and google, so the alias is ambiguous.
+		raw, err := json.Marshal(codersdk.ChatModelCallConfig{Aliases: aliasesOf("opus")})
+		require.NoError(t, err)
+		options := json.RawMessage(raw)
+		anthropicModel := insertInternalChatModelConfigWithOptions(
+			t, f.db, f.root.OrganizationID, "anthropic", "claude-fast", true, options)
+		googleModel := insertInternalChatModelConfigWithOptions(
+			t, f.db, f.root.OrganizationID, "google", "gemini-fast", true, options)
+
+		child := f.child(t, f.spawn(t, map[string]any{"model": "opus"}))
+		require.Equal(t, "claude-opus-5-5", f.configModel(t, child.LastModelConfigID))
+		require.NotEqual(t, anthropicModel.ID, child.LastModelConfigID)
+		require.NotEqual(t, googleModel.ID, child.LastModelConfigID)
+	})
 }
 
 func TestForkSpawnModelEffortSuffix(t *testing.T) {
@@ -183,11 +216,31 @@ func TestForkSpawnModelEffortSuffix(t *testing.T) {
 		require.Equal(t, lowEffort(), child.LastReasoningEffort)
 	})
 
+	// An explicit valid effort also wins over an invalid suffix, instead of
+	// the suffix failing the spawn.
+	t.Run("ExplicitEffortBeatsInvalidSuffix", func(t *testing.T) {
+		t.Parallel()
+		child := f.child(t, f.spawn(t, map[string]any{
+			"model":            "claude-opus-5-5-xhigh:turbo",
+			"reasoning_effort": "low",
+		}))
+		require.Equal(t, lowEffort(), child.LastReasoningEffort)
+	})
+
 	t.Run("InvalidSuffixFails", func(t *testing.T) {
 		t.Parallel()
-		resp := f.spawn(t, map[string]any{"model": "claude-opus-5-5-xhigh:turbo"})
+		resp := f.spawn(t, map[string]any{"model": "claude-opus-5-5:turbo"})
 		require.True(t, resp.IsError, resp.Content)
-		require.Contains(t, resp.Content, "invalid reasoning effort")
+		require.Contains(t, resp.Content, "unknown model")
+	})
+
+	// A model identifier that contains colons, such as a Bedrock model ARN,
+	// is not split: only a trailing valid effort is peeled.
+	t.Run("ColonInModelKeepsValue", func(t *testing.T) {
+		t.Parallel()
+		resp := f.spawn(t, map[string]any{"model": "no-such-model:arn:aws"})
+		require.True(t, resp.IsError, resp.Content)
+		require.Contains(t, resp.Content, "unknown model \"no-such-model:arn:aws\"")
 	})
 
 	t.Run("SlugRankOfUnknownSuffixFails", func(t *testing.T) {
@@ -198,9 +251,8 @@ func TestForkSpawnModelEffortSuffix(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // Subtests share one fixture and mutate the parent.
 func TestForkSpawnModelAutoAndInherit(t *testing.T) {
-	t.Parallel()
-
 	f, _ := newSpawnModelFixture(t,
 		codersdk.Experiments{codersdk.ExperimentForkAgentDefinitions},
 		[]struct {
@@ -210,14 +262,15 @@ func TestForkSpawnModelAutoAndInherit(t *testing.T) {
 	)
 
 	t.Run("AutoKeepsModelChain", func(t *testing.T) {
-		t.Parallel()
 		child := f.child(t, f.spawn(t, map[string]any{"model": "auto"}))
 		require.Equal(t, f.root.LastModelConfigID, child.LastModelConfigID)
 		require.False(t, child.LastReasoningEffort.Valid)
 	})
 
+	// The subtests share one fixture and InheritUsesParentModelAndEffort
+	// rewrites the parent's effort, so they run serially.
+
 	t.Run("InheritUsesParentModelAndEffort", func(t *testing.T) {
-		t.Parallel()
 		// Give the parent an effort so inherit carries it too.
 		_, err := f.sqlDB.ExecContext(chatdTestContext(t),
 			"UPDATE chats SET last_reasoning_effort = 'medium' WHERE id = $1", f.root.ID)
@@ -230,7 +283,6 @@ func TestForkSpawnModelAutoAndInherit(t *testing.T) {
 	})
 
 	t.Run("ExplicitArgsBeatInherit", func(t *testing.T) {
-		t.Parallel()
 		child := f.child(t, f.spawn(t, map[string]any{
 			"model":            "inherit",
 			"reasoning_effort": "low",
@@ -264,6 +316,15 @@ func TestForkSpawnModelRejections(t *testing.T) {
 	t.Run("BothParametersConflict", func(t *testing.T) {
 		t.Parallel()
 		resp := f.spawn(t, map[string]any{"model": "opus", "model_config_id": seeded.ID.String()})
+		require.True(t, resp.IsError, resp.Content)
+		require.Contains(t, resp.Content, "model and model_config_id conflict")
+	})
+
+	// auto follows the same mutual exclusion: it does not silently drop the
+	// model_config_id.
+	t.Run("AutoWithModelConfigIDConflicts", func(t *testing.T) {
+		t.Parallel()
+		resp := f.spawn(t, map[string]any{"model": "auto", "model_config_id": seeded.ID.String()})
 		require.True(t, resp.IsError, resp.Content)
 		require.Contains(t, resp.Content, "model and model_config_id conflict")
 	})
@@ -331,4 +392,11 @@ func (f spawnModelFixture) configModel(t *testing.T, modelConfigID uuid.UUID) st
 	config, err := f.db.GetChatModelConfigByID(chatdTestContext(t), modelConfigID)
 	require.NoError(t, err)
 	return config.Model
+}
+
+func (f spawnModelFixture) configDisplayName(t *testing.T, modelConfigID uuid.UUID) string {
+	t.Helper()
+	config, err := f.db.GetChatModelConfigByID(chatdTestContext(t), modelConfigID)
+	require.NoError(t, err)
+	return config.DisplayName
 }

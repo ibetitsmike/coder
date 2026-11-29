@@ -279,12 +279,7 @@ func (p *Server) resolveExplicitSpawnOverrides(
 ) (*uuid.UUID, *string, error) {
 	// Fork: forkSpawnModelTool resolves spawn_agent's model argument into
 	// the same overrides, so an unusable model fails the spawn here.
-	if override, ok := spawnModelOverrideOf(ctx); ok {
-		if strings.TrimSpace(args.ReasoningEffort) == "" && override.reasoningEffort != nil {
-			args.ReasoningEffort = *override.reasoningEffort
-		}
-		args.ModelConfigID = override.modelConfigID.String()
-	}
+	forkApplySpawnModelOverride(ctx, &args)
 	var explicitModelConfigID *uuid.UUID
 	if raw := strings.TrimSpace(args.ModelConfigID); raw != "" {
 		modelConfigID, err := uuid.Parse(raw)
