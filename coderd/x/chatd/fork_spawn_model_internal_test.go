@@ -173,6 +173,27 @@ func TestForkSpawnModelSlug(t *testing.T) {
 		require.NotEqual(t, anthropicModel.ID, child.LastModelConfigID)
 		require.NotEqual(t, googleModel.ID, child.LastModelConfigID)
 	})
+
+	// An alias used by several providers, none of them the parent chat's,
+	// is an error that lists the candidates, not a silent pick.
+	t.Run("AmbiguousAliasWithoutParentProviderFails", func(t *testing.T) {
+		t.Parallel()
+		insertInternalAIProvider(t, f.db, database.AIProviderTypeAnthropic, "test-key", true)
+		insertInternalAIProvider(t, f.db, database.AIProviderTypeGoogle, "test-key", true)
+		raw, err := json.Marshal(codersdk.ChatModelCallConfig{Aliases: aliasesOf("swift")})
+		require.NoError(t, err)
+		options := json.RawMessage(raw)
+		anthropicModel := insertInternalChatModelConfigWithOptions(
+			t, f.db, f.root.OrganizationID, "anthropic", "claude-swift", true, options)
+		googleModel := insertInternalChatModelConfigWithOptions(
+			t, f.db, f.root.OrganizationID, "google", "gemini-swift", true, options)
+
+		resp := f.spawn(t, map[string]any{"model": "swift"})
+		require.True(t, resp.IsError, resp.Content)
+		require.Contains(t, resp.Content, "an alias of several models, none on the parent chat's AI provider")
+		require.Contains(t, resp.Content, "claude-swift ("+anthropicModel.ID.String()+")")
+		require.Contains(t, resp.Content, "gemini-swift ("+googleModel.ID.String()+")")
+	})
 }
 
 func TestForkSpawnModelEffortSuffix(t *testing.T) {
@@ -241,6 +262,15 @@ func TestForkSpawnModelEffortSuffix(t *testing.T) {
 		resp := f.spawn(t, map[string]any{"model": "no-such-model:arn:aws"})
 		require.True(t, resp.IsError, resp.Content)
 		require.Contains(t, resp.Content, "unknown model \"no-such-model:arn:aws\"")
+	})
+
+	// A multi-colon identifier keeps the identifier before its final colon
+	// when the trailing segment names a valid effort.
+	t.Run("ArnWithTrailingEffortPeelsLastSegment", func(t *testing.T) {
+		t.Parallel()
+		resp := f.spawn(t, map[string]any{"model": "arn:aws:bedrock:no-such-model:0:high"})
+		require.True(t, resp.IsError, resp.Content)
+		require.Contains(t, resp.Content, "unknown model \"arn:aws:bedrock:no-such-model:0\"")
 	})
 
 	t.Run("SlugRankOfUnknownSuffixFails", func(t *testing.T) {

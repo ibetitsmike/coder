@@ -11,7 +11,9 @@ package chatd
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -141,7 +143,9 @@ func (t forkSpawnModelTool) Run(ctx context.Context, call fantasy.ToolCall) (fan
 		// A resolver failure can carry wrapped database error text, which
 		// list_subagent_models masks. Unknown-model and effort errors stay
 		// actionable; everything else is masked the same way.
-		if strings.Contains(err.Error(), "unknown model") || strings.Contains(err.Error(), "reasoning") {
+		if strings.Contains(err.Error(), "unknown model") ||
+			strings.Contains(err.Error(), "reasoning") ||
+			strings.Contains(err.Error(), "alias of several models") {
 			return fantasy.NewTextErrorResponse(err.Error()), nil
 		}
 		t.server.logger.Warn(ctx, "failed to resolve spawn_agent model",
@@ -181,7 +185,7 @@ func (p *Server) resolveSpawnModel(
 			// "claude-opus-5-5-xhigh:turbo" still resolves to the slug. A
 			// value with several colons, such as a Bedrock ARN, keeps its
 			// full value.
-			name, _, _ := strings.Cut(rawModel, ":")
+			name, _, _ := cutLastColon(rawModel)
 			if strings.TrimSpace(name) != "" {
 				value = strings.TrimSpace(name)
 			}
@@ -218,12 +222,12 @@ func (p *Server) resolveSpawnModel(
 		}
 	}
 	if match == nil {
-		aliasMatches, err := p.resolveSpawnModelAliases(chatdCtx, parent, models, value)
+		aliasMatch, err := p.resolveSpawnModelAliases(chatdCtx, parent, models, value)
 		if err != nil {
 			return spawnModelOverride{}, err
 		}
-		if len(aliasMatches) > 0 {
-			match = &aliasMatches[0]
+		if aliasMatch.ID != uuid.Nil {
+			match = &aliasMatch
 		}
 	}
 	if match == nil {
@@ -249,16 +253,31 @@ func (p *Server) resolveSpawnModel(
 }
 
 // splitSpawnModelEffort splits an optional :effort suffix from a spawn model
-// value. The suffix is peeled only when the trailing segment names a valid
-// effort, so an identifier that contains colons, such as a Bedrock model
-// ARN, keeps its full value. The peeled suffix is validated against the
-// matched config's reasoning efforts later.
+// value. It splits at the final colon and peels the suffix only when the
+// trailing segment names a valid effort, so an identifier that contains
+// colons keeps its full value, and a Bedrock model ARN with a trailing
+// effort, such as arn:aws:bedrock:...:0:high, keeps the ARN and peels high.
+// The peeled suffix is validated against the matched config's reasoning
+// efforts later.
 func splitSpawnModelEffort(value string) (model string, effort string, hasEffort bool) {
-	name, effort, ok := strings.Cut(value, ":")
-	if !ok || strings.TrimSpace(name) == "" || !chatprovider.IsValidReasoningEffort(strings.TrimSpace(strings.ToLower(effort))) {
+	colon := strings.LastIndex(value, ":")
+	if colon < 0 || colon == 0 {
+		return value, "", false
+	}
+	name, effort := value[:colon], value[colon+1:]
+	if strings.TrimSpace(name) == "" || !chatprovider.IsValidReasoningEffort(strings.TrimSpace(strings.ToLower(effort))) {
 		return value, "", false
 	}
 	return strings.TrimSpace(name), strings.TrimSpace(strings.ToLower(effort)), true
+}
+
+// cutLastColon splits value at its final colon.
+func cutLastColon(value string) (before, after string, found bool) {
+	colon := strings.LastIndex(value, ":")
+	if colon < 0 {
+		return value, "", false
+	}
+	return value[:colon], value[colon+1:], true
 }
 
 // spawnModelConfig reads the model config behind a spawnable entry as chatd.
@@ -275,16 +294,18 @@ func (p *Server) spawnModelConfig(ctx context.Context, model map[string]any) (da
 	return config, nil
 }
 
-// resolveSpawnModelAliases returns the spawnable models that have value as an
+// resolveSpawnModelAliases returns the spawnable model that has value as an
 // alias, read as chatd. An alias is unique per AI provider, so when several
 // providers use it, the model on the parent chat's AI provider wins, as for
-// custom agent definitions.
+// custom agent definitions. When none of the candidates runs the parent
+// chat's model, the ambiguity is an error that lists the candidates, not a
+// silent pick of the first row.
 func (p *Server) resolveSpawnModelAliases(
 	chatdCtx context.Context,
 	parent database.Chat,
 	models []map[string]any,
 	value string,
-) ([]database.ChatModelConfig, error) {
+) (database.ChatModelConfig, error) {
 	alias := strings.ToLower(value)
 	var matches []database.ChatModelConfig
 	for _, model := range models {
@@ -294,23 +315,31 @@ func (p *Server) resolveSpawnModelAliases(
 		}
 		config, err := p.spawnModelConfig(chatdCtx, model)
 		if err != nil {
-			return nil, err
+			return database.ChatModelConfig{}, err
 		}
 		matches = append(matches, config)
 	}
-	if len(matches) <= 1 {
-		return matches, nil
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	if len(matches) == 0 {
+		return database.ChatModelConfig{}, nil
 	}
 	parentModel, err := p.db.GetChatModelConfigByID(chatdCtx, parent.LastModelConfigID)
-	if err != nil {
-		return nil, xerrors.Errorf("get parent chat model config: %w", err)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return database.ChatModelConfig{}, xerrors.Errorf("get parent chat model config: %w", err)
 	}
+	labels := make([]string, 0, len(matches))
 	for _, match := range matches {
-		if match.AIProviderID == parentModel.AIProviderID {
-			return []database.ChatModelConfig{match}, nil
+		if err == nil && match.AIProviderID == parentModel.AIProviderID {
+			return match, nil
 		}
+		labels = append(labels, fmt.Sprintf("%s (%s)", match.Model, match.ID))
 	}
-	return matches, nil
+	return database.ChatModelConfig{}, xerrors.Errorf(
+		"model %q, an alias of several models, none on the parent chat's AI provider: %s; pass model_config_id from %s instead",
+		value, strings.Join(labels, ", "), listSubagentModelsToolName,
+	)
 }
 
 // spawnModelEffortOf returns the effort a value without an :effort suffix
