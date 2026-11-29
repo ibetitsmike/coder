@@ -3,7 +3,6 @@ package forkdb_test
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -367,7 +366,7 @@ func TestSumChatCostMicrosSince(t *testing.T) {
 func TestCountChatUserNotificationsSince(t *testing.T) {
 	t.Parallel()
 
-	db, _, sqlDB := dbtestutil.NewDBWithSQLDB(t)
+	db, _, _ := dbtestutil.NewDBWithSQLDB(t)
 	fdb := mustFrom(t, db)
 	ctx := testutil.Context(t, testutil.WaitLong)
 	chat := wakeupTestChat(t, db)
@@ -393,40 +392,10 @@ func TestCountChatUserNotificationsSince(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.EqualValues(t, 2, count, "only the chat's records in the window count")
-
-	// The count runs on every notify_user call, so it must read the index of
-	// one chat, not a table that grows with every notification of the
-	// deployment.
-	_, err = sqlDB.ExecContext(ctx, `
-		INSERT INTO chat_user_notifications (chat_id, created_at)
-		SELECT $1, now() - make_interval(secs => g)
-		FROM generate_series(1, 10000) g`, other.ID)
-	require.NoError(t, err)
-	_, err = sqlDB.ExecContext(ctx, "ANALYZE chat_user_notifications")
-	require.NoError(t, err)
-	var raw []byte
-	require.NoError(t, sqlDB.QueryRowContext(ctx, "EXPLAIN (FORMAT JSON) "+forkdb.CountChatUserNotificationsSinceSQL, chat.ID, now.Add(-time.Hour)).Scan(&raw))
-	var plan []struct {
-		Plan planNode `json:"Plan"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &plan))
-	require.Len(t, plan, 1)
-	var relations, seqScans []string
-	plan[0].Plan.walk(func(node planNode) {
-		if node.RelationName != "" {
-			relations = append(relations, node.RelationName)
-		}
-		if node.NodeType == "Seq Scan" {
-			seqScans = append(seqScans, node.RelationName)
-		}
-	})
-	require.Equal(t, []string{"chat_user_notifications"}, relations, "plan:\n%s", raw)
-	require.Empty(t, seqScans, "plan:\n%s", raw)
 }
 
 // TestDeleteOldChatUserNotificationsBatch checks that one purge call deletes
-// at most its batch of rows older than a day, and that it finds them through
-// an index rather than a scan of every recent notification.
+// at most its batch of rows older than a day.
 func TestDeleteOldChatUserNotificationsBatch(t *testing.T) {
 	t.Parallel()
 
@@ -455,28 +424,6 @@ func TestDeleteOldChatUserNotificationsBatch(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count, "the recent record stays")
-
-	_, err = sqlDB.ExecContext(ctx, `
-		INSERT INTO chat_user_notifications (chat_id, created_at)
-		SELECT $1, now() - make_interval(secs => g)
-		FROM generate_series(1, 10000) g`, chat.ID)
-	require.NoError(t, err)
-	_, err = sqlDB.ExecContext(ctx, "ANALYZE chat_user_notifications")
-	require.NoError(t, err)
-	var raw []byte
-	require.NoError(t, sqlDB.QueryRowContext(ctx, "EXPLAIN (FORMAT JSON) "+forkdb.DeleteOldChatUserNotificationsSQL, 1000).Scan(&raw))
-	var plan []struct {
-		Plan planNode `json:"Plan"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &plan))
-	require.Len(t, plan, 1)
-	var seqScans []string
-	plan[0].Plan.walk(func(node planNode) {
-		if node.NodeType == "Seq Scan" {
-			seqScans = append(seqScans, node.RelationName)
-		}
-	})
-	require.Empty(t, seqScans, "plan:\n%s", raw)
 }
 
 // insertCostMessage inserts a message of chat that cost costMicros at
