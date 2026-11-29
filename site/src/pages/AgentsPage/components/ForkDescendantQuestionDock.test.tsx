@@ -383,8 +383,6 @@ describe("ForkDescendantQuestionDock", () => {
 			await user.type(screen.getByLabelText(/Enter the PIN/), "1234");
 			await user.click(screen.getByRole("button", { name: "Submit" }));
 
-			// This only passes when the mutation settles before the reload it
-			// triggers.
 			expect(await screen.findByRole(role)).toHaveTextContent(text);
 		},
 	);

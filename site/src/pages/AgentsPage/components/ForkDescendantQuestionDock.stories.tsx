@@ -123,8 +123,9 @@ export const SecretAnswersDisabled: Story = {
 	},
 };
 
-// A settled answer reloads the questions and waits for the reload. The
-// reload returns the seeded question, so the story keeps it instead of
+// A settled answer fires the questions reload without waiting for it, so
+// the story's play function asserts the status before the reload returns.
+// The reload returns the seeded question, so the story keeps it instead of
 // showing a load error.
 const reloadQuestions = () => {
 	spyOn(API.getAxiosInstance(), "get").mockResolvedValue({
