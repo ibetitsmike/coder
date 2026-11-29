@@ -58,6 +58,12 @@ type PushResponse struct {
 	// Manager reuses resolve results across reconnects only while it is
 	// set. Servers that predate the capability leave it false.
 	ForkContextCache bool
+	// ForkCursorSkills mirrors the fork-cursor-skills capability: the
+	// resolver discovers skills under the Cursor convention .cursor/skills
+	// only while it is set, so a deployment without the experiment serves
+	// exactly the skill containers upstream discovers. Servers that
+	// predate the capability leave it false.
+	ForkCursorSkills bool
 }
 
 // Pusher delivers snapshots to coderd. Concrete implementations
@@ -156,7 +162,8 @@ func (m *Manager) RunPush(ctx context.Context, p Pusher, opts PushOptions) error
 	// chats refresh against.
 	firstConnection := !m.pushConnected.Swap(true)
 	globRulesWere := m.globRulesAdvertised.Swap(false)
-	if m.packRowsAdvertised.Swap(false) || globRulesWere || m.negotiating.Load() || firstConnection {
+	cursorSkillsWere := m.cursorSkillsAdvertised.Swap(false) // fork: cursor skills
+	if m.packRowsAdvertised.Swap(false) || globRulesWere || cursorSkillsWere || m.negotiating.Load() || firstConnection {
 		snap, err := m.resyncNegotiating(ctx)
 		if err != nil {
 			// The reset could not rebuild the snapshot (for example the
@@ -214,6 +221,10 @@ func (m *Manager) RunPush(ctx context.Context, p Pusher, opts PushOptions) error
 			}
 			if resp.ForkGlobRules != m.globRulesAdvertised.Swap(resp.ForkGlobRules) {
 				logger.Debug(ctx, "server flipped the glob-rules advertisement; re-resolving")
+				flipped = true
+			}
+			if resp.ForkCursorSkills != m.cursorSkillsAdvertised.Swap(resp.ForkCursorSkills) { // fork: cursor skills
+				logger.Debug(ctx, "server flipped the cursor-skills advertisement; re-resolving")
 				flipped = true
 			}
 		}

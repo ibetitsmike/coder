@@ -807,6 +807,11 @@ message PushContextStateResponse {
 	// rows (ContextResource.fork_body_digest) from its stored bodies.
 	// While it is false the agent sends every body in full.
 	bool fork_context_hash_rows = 104;
+	// Fork: fork_cursor_skills advertises that the serving coderd has the
+	// fork-cursor-skills experiment enabled. While it is false the agent
+	// does not discover skills under .cursor/skills, so a workspace whose
+	// scan roots hold Cursor skills looks exactly like it does to upstream.
+	bool fork_cursor_skills = 105;
 }
 
 service Agent {

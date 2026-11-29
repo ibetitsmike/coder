@@ -134,6 +134,10 @@ type Manager struct {
 	// globRulesAdvertised mirrors the fork-glob-rules capability, read by
 	// the resolver through GlobRulesAdvertised.
 	globRulesAdvertised atomic.Bool
+	// cursorSkillsAdvertised mirrors the fork-cursor-skills capability,
+	// read by the resolver through CursorSkillsAdvertised (fork
+	// cursor_skills.go).
+	cursorSkillsAdvertised atomic.Bool
 	// negotiating marks the window between a connection's capability
 	// reset and its first processed push response. Every snapshot
 	// published inside the window carries a nonzero capability
@@ -218,6 +222,9 @@ func NewManager(opts ManagerOptions) *Manager {
 	}
 	resolver.GlobRulesAdvertised = func() bool {
 		return m.globRulesAdvertised.Load()
+	}
+	resolver.CursorSkillsAdvertised = func() bool { // fork: cursor skills
+		return m.cursorSkillsAdvertised.Load()
 	}
 
 	for _, s := range opts.InitialSources {

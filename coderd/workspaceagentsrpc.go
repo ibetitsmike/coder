@@ -198,6 +198,7 @@ func (api *API) workspaceAgentRPC(rw http.ResponseWriter, r *http.Request) {
 		ForkAgentDefinitions: api.Experiments.Enabled(codersdk.ExperimentForkAgentDefinitions),
 		ForkContextCache:     api.Experiments.Enabled(codersdk.ExperimentForkContextCache),
 		ForkContextHashRows:  api.Experiments.Enabled(codersdk.ExperimentForkContextHashRows),
+		ForkCursorSkills:     api.Experiments.Enabled(codersdk.ExperimentForkCursorSkills), // fork: cursor skills
 
 		ForkChatProcessEvents: api.forkChatProcessEvents(),
 	}, workspace, workspaceAgent)

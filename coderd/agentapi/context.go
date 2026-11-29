@@ -96,6 +96,10 @@ type ContextAPI struct {
 	// ForkContextCache mirrors the fork-context-cache experiment: agents
 	// read and store their resolve cache only while a response sets it.
 	ForkContextCache bool
+	// ForkCursorSkills mirrors the fork-cursor-skills experiment: agents
+	// discover skills under the Cursor convention .cursor/skills only
+	// while a response sets it.
+	ForkCursorSkills bool
 	// ForkContextHashRows mirrors the fork-context-hash-rows experiment:
 	// pushes may carry hash-only rows, filled from the stored bodies, only
 	// while it is set.
@@ -325,6 +329,7 @@ func (a *ContextAPI) PushContextState(ctx context.Context, req *agentproto.PushC
 			ForkGlobRules:        true,
 			ForkContextCache:     a.ForkContextCache,
 			ForkContextHashRows:  a.ForkContextHashRows,
+			ForkCursorSkills:     a.ForkCursorSkills,
 		}, nil
 	}
 
@@ -348,6 +353,7 @@ func (a *ContextAPI) PushContextState(ctx context.Context, req *agentproto.PushC
 		ForkGlobRules:        true,
 		ForkContextCache:     a.ForkContextCache,
 		ForkContextHashRows:  a.ForkContextHashRows,
+		ForkCursorSkills:     a.ForkCursorSkills,
 	}, nil
 }
 
