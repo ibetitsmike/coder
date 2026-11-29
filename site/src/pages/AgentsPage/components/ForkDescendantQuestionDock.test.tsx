@@ -335,71 +335,59 @@ describe("ForkDescendantQuestionDock", () => {
 		],
 	});
 
-	it("shows the sent status while the questions reload is pending", async () => {
-		const mockSecretQuestion = makeSecretQuestion("call-pin");
-		serveQuestions([mockSecretQuestion]);
-		server.use(
-			http.post(
-				"/api/v2/chats/fork/:chatId/questions/secret-answer",
-				() => new HttpResponse(null, { status: 204 }),
-			),
-		);
-		const user = userEvent.setup();
-
-		renderDock();
-
-		await screen.findByLabelText(/Enter the PIN/);
-		// Every questions reload after this never resolves, so the reload the
-		// answer triggers stays pending for the whole test.
-		server.use(
-			http.get(
-				"/api/v2/chats/fork/:chatId/questions",
-				() => new Promise(() => {}),
-			),
-		);
-		await user.type(screen.getByLabelText(/Enter the PIN/), "1234");
-		await user.click(screen.getByRole("button", { name: "Submit" }));
-
-		// This only passes when the mutation settles before the reload it
-		// triggers.
-		expect(await screen.findByRole("status")).toHaveTextContent(
-			"Secret answer sent.",
-		);
-	});
-
-	it("shows the failed status while the questions reload is pending", async () => {
-		const mockSecretQuestion = makeSecretQuestion("call-pin");
-		serveQuestions([mockSecretQuestion]);
-		server.use(
-			http.post("/api/v2/chats/fork/:chatId/questions/secret-answer", () =>
+	it.each<{
+		name: string;
+		post: () => Response | Promise<Response>;
+		role: string;
+		text: string;
+	}>([
+		{
+			name: "shows the sent status",
+			post: () => new HttpResponse(null, { status: 204 }),
+			role: "status",
+			text: "Secret answer sent.",
+		},
+		{
+			name: "shows the failure alert",
+			post: () =>
 				HttpResponse.json(
 					{ message: "The answer must be at least 8 bytes." },
 					{ status: 400 },
 				),
-			),
-		);
-		const user = userEvent.setup();
+			role: "alert",
+			text: "The answer must be at least 8 bytes.",
+		},
+	])(
+		"$name while the questions reload is pending",
+		async ({ post, role, text }) => {
+			const mockSecretQuestion = makeSecretQuestion("call-pin");
+			serveQuestions([mockSecretQuestion]);
+			server.use(
+				http.post("/api/v2/chats/fork/:chatId/questions/secret-answer", () =>
+					post(),
+				),
+			);
+			const user = userEvent.setup();
 
-		renderDock();
+			renderDock();
 
-		await screen.findByLabelText(/Enter the PIN/);
-		// Every questions reload after this never resolves, so the reload the
-		// answer triggers stays pending for the whole test.
-		server.use(
-			http.get(
-				"/api/v2/chats/fork/:chatId/questions",
-				() => new Promise(() => {}),
-			),
-		);
-		await user.type(screen.getByLabelText(/Enter the PIN/), "1234");
-		await user.click(screen.getByRole("button", { name: "Submit" }));
+			await screen.findByLabelText(/Enter the PIN/);
+			// Every questions reload after this never resolves, so the reload the
+			// answer triggers stays pending for the whole test.
+			server.use(
+				http.get(
+					"/api/v2/chats/fork/:chatId/questions",
+					() => new Promise(() => {}),
+				),
+			);
+			await user.type(screen.getByLabelText(/Enter the PIN/), "1234");
+			await user.click(screen.getByRole("button", { name: "Submit" }));
 
-		// This only passes when the mutation settles before the reload it
-		// triggers.
-		expect(await screen.findByRole("alert")).toHaveTextContent(
-			"The answer must be at least 8 bytes.",
-		);
-	});
+			// This only passes when the mutation settles before the reload it
+			// triggers.
+			expect(await screen.findByRole(role)).toHaveTextContent(text);
+		},
+	);
 
 	it("clears a secret answer error once the value changes", async () => {
 		const mockSecretQuestion: ChatDescendantQuestion = {
