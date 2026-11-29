@@ -332,6 +332,60 @@ func TestForkCompactionSummaryRecovery(t *testing.T) {
 		require.Equal(t, []string{"high", "low"}, efforts,
 			"each model call span records the effort its attempt sent")
 	})
+
+	t.Run("google budget-only retry span keeps the configured effort", func(t *testing.T) {
+		t.Parallel()
+
+		// A pinned budget keeps the effort off the wire, so the stage effort
+		// must keep its configured value while the retry lowers the budget.
+		calls := 0
+		model := &chattest.FakeModel{
+			ProviderName: "fake",
+			ModelName:    "fake-model",
+			StreamFn: func(_ context.Context, call fantasy.Call) (fantasy.StreamResponse, error) {
+				calls++
+				if calls == 1 {
+					return truncatedReasoningStream(), nil
+				}
+				return summaryTextStream(), nil
+			},
+		}
+		recorder := tracetest.NewSpanRecorder()
+		provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+		t.Cleanup(func() {
+			require.NoError(t, provider.Shutdown(context.Background()))
+		})
+		logSink := testutil.NewFakeSink(t)
+		opts := recoveryOptions()
+		opts.Logger = logSink.Logger()
+		opts.ResolvedProvider = "google"
+		opts.SummaryCall = fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyopenaicompat.Name: &fantasyopenaicompat.ProviderOptions{
+					ExtraBody: googleCompatExtraBody(24576),
+				},
+			},
+		}
+		opts.Stages = NewStageTracer(provider, nil)
+		opts.StageModel = StageModel{Provider: "google", Model: "gemini-2.5-pro", Effort: "high"}
+
+		summary, _, err := generateCompactionSummary(context.Background(), model, nil, opts)
+		require.NoError(t, err)
+		require.Equal(t, "summary", summary)
+		var efforts []string
+		for _, span := range recorder.Ended() {
+			if chattest.SpanStage(span) != string(StageModelCall) {
+				continue
+			}
+			for _, attr := range span.Attributes() {
+				if attr.Key == attribute.Key(AttrReasoningEffort) {
+					efforts = append(efforts, attr.Value.AsString())
+				}
+			}
+		}
+		require.Equal(t, []string{"high", "high"}, efforts,
+			"the budget-only retry keeps the configured effort on the span")
+	})
 }
 
 // TestForkCompactionRecoveryKeepsUpstreamErrors pins that the hook passes
@@ -393,6 +447,32 @@ func TestForkCompactionRecoveryKeepsUpstreamErrors(t *testing.T) {
 	})
 }
 
+// googleCompatExtraBody builds the compat options ExtraBody of a google call
+// with a pinned thinking budget, the shape chatprovider gives requests for a
+// Gemini model whose organization pinned ThinkingConfig.ThinkingBudget
+// (googleCompatExtraBodyFromThinkingConfig).
+func googleCompatExtraBody(budget int64) map[string]any {
+	return map[string]any{
+		"extra_body": map[string]any{
+			"google": map[string]any{
+				"thinking_config": map[string]any{
+					"include_thoughts": true,
+					"thinking_budget":  budget,
+				},
+			},
+		},
+	}
+}
+
+// googleCompatThinkingConfigOf reads the pinned Google thinking_config out of
+// compat options, the map the wire request carries verbatim.
+func googleCompatThinkingConfigOf(opts *fantasyopenaicompat.ProviderOptions) map[string]any {
+	extraBody, _ := opts.ExtraBody["extra_body"].(map[string]any)
+	google, _ := extraBody["google"].(map[string]any)
+	config, _ := google["thinking_config"].(map[string]any)
+	return config
+}
+
 // TestForkSummaryRecoveryCall covers the retry call construction for each
 // provider shape chatd configures: the effort lowers to low, the rest of the
 // call stays, a call without a lowerable effort reports false, and only the
@@ -416,7 +496,7 @@ func TestForkSummaryRecoveryCall(t *testing.T) {
 				fantasyopenai.Name: &fantasyopenai.ProviderOptions{ReasoningEffort: &high},
 			},
 		}
-		retry, ok := forkSummaryRecoveryCall(base, fantasyopenai.Name)
+		retry, _, ok := forkSummaryRecoveryCall(base, fantasyopenai.Name)
 		require.True(t, ok)
 		require.Equal(t, base.MaxOutputTokens, retry.MaxOutputTokens)
 		opts, ok := retry.ProviderOptions[fantasyopenai.Name].(*fantasyopenai.ProviderOptions)
@@ -437,7 +517,7 @@ func TestForkSummaryRecoveryCall(t *testing.T) {
 				fantasyopenai.Name: &fantasyopenai.ResponsesProviderOptions{ReasoningEffort: &high},
 			},
 		}
-		retry, ok := forkSummaryRecoveryCall(base, fantasyopenai.Name)
+		retry, _, ok := forkSummaryRecoveryCall(base, fantasyopenai.Name)
 		require.True(t, ok)
 		opts, ok := retry.ProviderOptions[fantasyopenai.Name].(*fantasyopenai.ResponsesProviderOptions)
 		require.True(t, ok)
@@ -453,7 +533,7 @@ func TestForkSummaryRecoveryCall(t *testing.T) {
 				fantasyopenaicompat.Name: &fantasyopenaicompat.ProviderOptions{ReasoningEffort: &high},
 			},
 		}
-		retry, ok := forkSummaryRecoveryCall(base, fantasyopenaicompat.Name)
+		retry, _, ok := forkSummaryRecoveryCall(base, fantasyopenaicompat.Name)
 		require.True(t, ok)
 		opts, ok := retry.ProviderOptions[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions)
 		require.True(t, ok)
@@ -469,7 +549,7 @@ func TestForkSummaryRecoveryCall(t *testing.T) {
 				fantasyanthropic.Name: &fantasyanthropic.ProviderOptions{Effort: &anthropicHigh},
 			},
 		}
-		retry, ok := forkSummaryRecoveryCall(base, fantasyanthropic.Name)
+		retry, _, ok := forkSummaryRecoveryCall(base, fantasyanthropic.Name)
 		require.True(t, ok)
 		opts, ok := retry.ProviderOptions[fantasyanthropic.Name].(*fantasyanthropic.ProviderOptions)
 		require.True(t, ok)
@@ -491,7 +571,7 @@ func TestForkSummaryRecoveryCall(t *testing.T) {
 				},
 			},
 		}
-		retry, ok := forkSummaryRecoveryCall(base, fantasyanthropic.Name)
+		retry, _, ok := forkSummaryRecoveryCall(base, fantasyanthropic.Name)
 		require.True(t, ok)
 		// The effort replaces the thinking configuration on the wire, so the
 		// retry carries the low effort next to the untouched thinking field.
@@ -516,7 +596,7 @@ func TestForkSummaryRecoveryCall(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 
-				_, ok := forkSummaryRecoveryCall(fantasy.Call{ProviderOptions: options}, "")
+				_, _, ok := forkSummaryRecoveryCall(fantasy.Call{ProviderOptions: options}, "")
 				require.False(t, ok)
 			})
 		}
@@ -533,7 +613,7 @@ func TestForkSummaryRecoveryCall(t *testing.T) {
 		}
 		// The resolved provider is openai, so the ignored anthropic block
 		// stays as configured.
-		retry, ok := forkSummaryRecoveryCall(base, fantasyopenai.Name)
+		retry, _, ok := forkSummaryRecoveryCall(base, fantasyopenai.Name)
 		require.True(t, ok)
 		anthropicOpts, ok := retry.ProviderOptions[fantasyanthropic.Name].(*fantasyanthropic.ProviderOptions)
 		require.True(t, ok)
@@ -554,12 +634,121 @@ func TestForkSummaryRecoveryCall(t *testing.T) {
 				fantasyopenaicompat.Name: &fantasyopenaicompat.ProviderOptions{ReasoningEffort: &high},
 			},
 		}
-		retry, ok := forkSummaryRecoveryCall(base, "google")
+		retry, _, ok := forkSummaryRecoveryCall(base, "google")
 		require.True(t, ok)
 		opts, ok := retry.ProviderOptions[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions)
 		require.True(t, ok)
 		require.NotNil(t, opts.ReasoningEffort)
 		require.Equal(t, low, *opts.ReasoningEffort)
+	})
+
+	t.Run("google pinned budget lowers to the low budget", func(t *testing.T) {
+		t.Parallel()
+
+		// A pinned thinking_budget travels in the compat block's ExtraBody and
+		// wins over the reasoning effort on the wire, so a retry must lower
+		// it even without an effort to lower.
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyopenaicompat.Name: &fantasyopenaicompat.ProviderOptions{
+					ExtraBody: googleCompatExtraBody(24576),
+				},
+			},
+		}
+		retry, _, ok := forkSummaryRecoveryCall(base, "google")
+		require.True(t, ok)
+		opts, ok := retry.ProviderOptions[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions)
+		require.True(t, ok)
+		require.Equal(t, int64(1024), googleCompatThinkingConfigOf(opts)["thinking_budget"],
+			"the low budget is what the low effort maps to")
+		require.Equal(t, true, googleCompatThinkingConfigOf(opts)["include_thoughts"])
+		// The original call must stay untouched.
+		original, ok := base.ProviderOptions[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions)
+		require.True(t, ok)
+		require.Equal(t, int64(24576), googleCompatThinkingConfigOf(original)["thinking_budget"])
+	})
+
+	t.Run("google pinned budget with effort lowers the budget and keeps the effort", func(t *testing.T) {
+		t.Parallel()
+
+		// A pinned thinking_budget wins over the effort on the wire, so
+		// lowering the effort alone would resend the original budget. The
+		// retry lowers the budget and leaves the effort as configured: with
+		// the budget pinned, rewriteGoogleCompatThinkingConfig deletes the
+		// effort from the wire request, so the effort cannot spend less.
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyopenaicompat.Name: &fantasyopenaicompat.ProviderOptions{
+					ReasoningEffort: &high,
+					ExtraBody:       googleCompatExtraBody(24576),
+				},
+			},
+		}
+		retry, loweredEffort, ok := forkSummaryRecoveryCall(base, "google")
+		require.True(t, ok)
+		require.False(t, loweredEffort, "the pinned budget keeps the effort off the wire")
+		opts, ok := retry.ProviderOptions[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions)
+		require.True(t, ok)
+		require.NotNil(t, opts.ReasoningEffort)
+		require.Equal(t, high, *opts.ReasoningEffort,
+			"the wire ignores the effort while the budget is pinned")
+		require.Equal(t, int64(1024), googleCompatThinkingConfigOf(opts)["thinking_budget"])
+	})
+
+	t.Run("google pinned budget already low reports false", func(t *testing.T) {
+		t.Parallel()
+
+		// Budget 1024 is what the low effort maps to and 0 already ran
+		// without thinking, so neither can spend less reasoning.
+		for _, budget := range []int64{1024, 0} {
+			base := fantasy.Call{
+				ProviderOptions: fantasy.ProviderOptions{
+					fantasyopenaicompat.Name: &fantasyopenaicompat.ProviderOptions{
+						ExtraBody: googleCompatExtraBody(budget),
+					},
+				},
+			}
+			_, _, ok := forkSummaryRecoveryCall(base, "google")
+			require.False(t, ok, "budget %d", budget)
+		}
+	})
+
+	t.Run("google pinned budget already low with high effort reports false", func(t *testing.T) {
+		t.Parallel()
+
+		// With the budget pinned, the effort is deleted from the wire
+		// request, so a high effort next to a budget that cannot spend less
+		// reasoning must not retry either.
+		for _, budget := range []int64{1024, 0} {
+			base := fantasy.Call{
+				ProviderOptions: fantasy.ProviderOptions{
+					fantasyopenaicompat.Name: &fantasyopenaicompat.ProviderOptions{
+						ReasoningEffort: &high,
+						ExtraBody:       googleCompatExtraBody(budget),
+					},
+				},
+			}
+			_, _, ok := forkSummaryRecoveryCall(base, "google")
+			require.False(t, ok, "budget %d", budget)
+		}
+	})
+
+	t.Run("bedrock and unknown providers keep the effort-only fallback", func(t *testing.T) {
+		t.Parallel()
+
+		// The pinned-budget lowering belongs to the google route; the
+		// any-block fallback stays as it is.
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyopenaicompat.Name: &fantasyopenaicompat.ProviderOptions{
+					ExtraBody: googleCompatExtraBody(24576),
+				},
+			},
+		}
+		for _, provider := range []string{"bedrock", "unknown-provider"} {
+			_, _, ok := forkSummaryRecoveryCall(base, provider)
+			require.False(t, ok, provider)
+		}
 	})
 
 	t.Run("azure, openrouter and vercel resolve to the compat block", func(t *testing.T) {
@@ -573,7 +762,7 @@ func TestForkSummaryRecoveryCall(t *testing.T) {
 			},
 		}
 		for _, provider := range []string{"azure", "openrouter", "vercel"} {
-			retry, ok := forkSummaryRecoveryCall(base, provider)
+			retry, _, ok := forkSummaryRecoveryCall(base, provider)
 			require.True(t, ok, provider)
 			compatOpts, ok := retry.ProviderOptions[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions)
 			require.True(t, ok, provider)
@@ -598,7 +787,7 @@ func TestForkSummaryRecoveryCall(t *testing.T) {
 				fantasyanthropic.Name:    &fantasyanthropic.ProviderOptions{Effort: &anthropicHigh},
 			},
 		}
-		_, ok := forkSummaryRecoveryCall(base, "azure")
+		_, _, ok := forkSummaryRecoveryCall(base, "azure")
 		require.False(t, ok)
 	})
 
@@ -614,7 +803,7 @@ func TestForkSummaryRecoveryCall(t *testing.T) {
 				fantasyanthropic.Name: &fantasyanthropic.ProviderOptions{Effort: &anthropicHigh},
 			},
 		}
-		retry, ok := forkSummaryRecoveryCall(base, "bedrock")
+		retry, _, ok := forkSummaryRecoveryCall(base, "bedrock")
 		require.True(t, ok)
 		opts, ok := retry.ProviderOptions[fantasyanthropic.Name].(*fantasyanthropic.ProviderOptions)
 		require.True(t, ok)
@@ -632,7 +821,7 @@ func TestForkSummaryRecoveryCall(t *testing.T) {
 				fantasyanthropic.Name: &fantasyanthropic.ProviderOptions{Effort: &anthropicHigh},
 			},
 		}
-		_, ok := forkSummaryRecoveryCall(base, fantasyopenai.Name)
+		_, _, ok := forkSummaryRecoveryCall(base, fantasyopenai.Name)
 		require.False(t, ok)
 	})
 }

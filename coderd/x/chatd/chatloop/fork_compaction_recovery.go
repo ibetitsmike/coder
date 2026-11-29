@@ -37,13 +37,16 @@ var errCompactionSummaryTruncated = xerrors.New("compaction summary was truncate
 // cap truncation through unchanged; the experiment-off path returns the fork's
 // own copy of the truncation error, whose text matches upstream.
 // With the experiment off the truncation error comes back as is. With it on,
-// the summary call retries once with reasoning at low effort and the same
-// output cap: reasoning consumed the cap, so the summary text has room
-// without it. Low is the one effort every provider shape chatd configures
-// accepts, and a retry is skipped when the call already ran at low or below,
-// because no smaller effort exists to try. A retry that fails, or that also
-// returns no text, re-raises the truncation error so the compaction fails
-// terminally exactly as it would upstream. A retry whose error carries a
+// the summary call retries once with reasoning lowered and the same output
+// cap: reasoning consumed the cap, so the summary text has room without it.
+// For an OpenAI-shaped call the effort lowers to low, the one effort every
+// provider shape chatd configures accepts, and for a google call a pinned
+// compat thinking budget lowers to the low budget instead, because the
+// budget wins over the effort on the wire. A retry is skipped when the call
+// already ran at the least reasoning available, because no smaller setting
+// exists to try. A retry that fails, or that also returns no text,
+// re-raises the truncation error so the compaction fails terminally exactly
+// as it would upstream. A retry whose error carries a
 // cancellation propagates that error only when the task context is itself
 // canceled, so the generation loop and the compaction debug run see an
 // interrupted request, not a truncated one; a provider that resets the
@@ -53,7 +56,10 @@ var errCompactionSummaryTruncated = xerrors.New("compaction summary was truncate
 // streamSummaryText closure reads, so setting the stage effort before the
 // retry labels the retry's model call span with the effort it actually
 // sent, and restoring it after the retry keeps the configured effort for
-// later calls in the loop.
+// later calls in the loop. When the retry lowers only a google thinking
+// budget, the effort on the wire stays as configured, so the stage effort
+// keeps its configured value and the span labels the effort the retry
+// actually sent.
 func forkRecoveredSummary(
 	ctx context.Context,
 	call fantasy.Call,
@@ -71,16 +77,18 @@ func forkRecoveredSummary(
 	if !options.ForkSummaryRecovery {
 		return "", errCompactionSummaryTruncated
 	}
-	retryCall, ok := forkSummaryRecoveryCall(call, options.ResolvedProvider)
+	retryCall, loweredEffort, ok := forkSummaryRecoveryCall(call, options.ResolvedProvider)
 	if !ok {
 		return "", errCompactionSummaryTruncated
 	}
-	options.Logger.Warn(ctx, "compaction summary spent the output cap on reasoning, retrying at low effort",
+	options.Logger.Warn(ctx, "compaction summary spent the output cap on reasoning, retrying with reasoning lowered",
 		slog.F("provider", options.ResolvedProvider),
 		slog.F("model", options.ResolvedModel),
 	)
 	stageEffort := options.StageModel.Effort
-	options.StageModel.Effort = codersdk.ChatModelReasoningEffortLow
+	if loweredEffort {
+		options.StageModel.Effort = codersdk.ChatModelReasoningEffortLow
+	}
 	text, retryErr := streamSummaryText(retryCall)
 	options.StageModel.Effort = stageEffort
 	if retryErr != nil {
@@ -96,11 +104,15 @@ func forkRecoveredSummary(
 }
 
 // forkSummaryRecoveryCall copies call with the reasoning knobs of the summary
-// request's active wire client lowered to low. provider is the resolved
-// provider of the summary call (GenerateCompactionOptions.ResolvedProvider).
-// It reports false when the call carries no provider options of that wire
-// client that can lower reasoning, in which case a retry cannot help; options
-// of other providers stay untouched, because the request does not read them.
+// request's active wire client lowered: the effort to low, and for a google
+// call a pinned compat thinking budget to the low budget
+// (chatprovider.ForkLowerGoogleCompatThinkingBudget) instead of the effort,
+// because the budget wins over the effort on the wire. It reports whether the
+// retry lowers the effort, so the stage model labels the span with the effort
+// the retry actually sends, and false when the call carries no provider
+// options of that wire client that can lower reasoning, in which case a retry
+// cannot help; options of other providers stay untouched, because the request
+// does not read them.
 // wireProvider maps a resolved provider onto the fantasy client chatd builds
 // for it: azure, openrouter and vercel ride the OpenAI-compatible client,
 // bedrock rides the anthropic or openai client, and google rides the
@@ -111,10 +123,11 @@ func forkRecoveredSummary(
 // lowerable block the call carries, like a resolved provider the fork does
 // not map. The output cap stays as configured: the cap is the provider
 // ceiling chatd knows, and providers reject a larger one.
-func forkSummaryRecoveryCall(call fantasy.Call, provider string) (fantasy.Call, bool) {
+func forkSummaryRecoveryCall(call fantasy.Call, provider string) (retry fantasy.Call, loweredEffort bool, ok bool) {
 	if len(call.ProviderOptions) == 0 {
-		return call, false
+		return call, false, false
 	}
+	google := chatprovider.NormalizeProvider(provider) == fantasygoogle.Name
 	switch chatprovider.NormalizeProvider(provider) {
 	case fantasygoogle.Name, fantasyazure.Name, fantasyopenrouter.Name, fantasyvercel.Name:
 		// These routes ride the OpenAI-compatible client.
@@ -133,6 +146,7 @@ func forkSummaryRecoveryCall(call fantasy.Call, provider string) (fantasy.Call, 
 		options[name] = data
 	}
 	changed := false
+	loweredEffort = false
 	if provider == "" || provider == fantasyanthropic.Name {
 		if opts, ok := options[fantasyanthropic.Name].(*fantasyanthropic.ProviderOptions); ok && opts != nil && forkAnthropicEffortLowerable(*opts) {
 			clone := *opts
@@ -140,6 +154,7 @@ func forkSummaryRecoveryCall(call fantasy.Call, provider string) (fantasy.Call, 
 			clone.Effort = &low
 			options[fantasyanthropic.Name] = &clone
 			changed = true
+			loweredEffort = true
 		}
 	}
 	if provider == "" || provider == fantasyopenai.Name {
@@ -149,6 +164,7 @@ func forkSummaryRecoveryCall(call fantasy.Call, provider string) (fantasy.Call, 
 			clone.ReasoningEffort = &low
 			options[fantasyopenai.Name] = &clone
 			changed = true
+			loweredEffort = true
 		}
 		if opts, ok := options[fantasyopenai.Name].(*fantasyopenai.ResponsesProviderOptions); ok && opts != nil && forkOpenAIEffortLowerable(opts.ReasoningEffort) {
 			clone := *opts
@@ -156,23 +172,44 @@ func forkSummaryRecoveryCall(call fantasy.Call, provider string) (fantasy.Call, 
 			clone.ReasoningEffort = &low
 			options[fantasyopenai.Name] = &clone
 			changed = true
+			loweredEffort = true
 		}
 	}
 	if provider == "" || provider == fantasyopenaicompat.Name {
-		if opts, ok := options[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions); ok && opts != nil && forkOpenAIEffortLowerable(opts.ReasoningEffort) {
-			clone := *opts
-			low := fantasyopenai.ReasoningEffortLow
-			clone.ReasoningEffort = &low
-			options[fantasyopenaicompat.Name] = &clone
-			changed = true
+		// A google call's pinned thinking_budget lives in the compat block's
+		// ExtraBody and wins over the reasoning effort on the wire
+		// (rewriteGoogleCompatThinkingConfig deletes reasoning_effort when a
+		// budget is pinned), so with a pinned budget the effort cannot lower
+		// the reasoning and the budget alone decides whether a retry helps;
+		// lowering the effort alone would resend a wire-identical request.
+		// Without a pinned budget the effort lowers as on other compat routes.
+		if opts, ok := options[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions); ok && opts != nil {
+			lowerBudget := google && chatprovider.ForkLowerGoogleCompatBudgetLowerable(opts)
+			lowerEffort := forkOpenAIEffortLowerable(opts.ReasoningEffort) &&
+				(!google || !chatprovider.ForkGoogleCompatPinnedBudget(opts))
+			if lowerEffort || lowerBudget {
+				clone := *opts
+				if lowerEffort {
+					low := fantasyopenai.ReasoningEffortLow
+					clone.ReasoningEffort = &low
+					loweredEffort = true
+				}
+				if lowerBudget {
+					if lowered, ok := chatprovider.ForkLowerGoogleCompatThinkingBudget(opts); ok {
+						clone.ExtraBody = lowered.ExtraBody
+					}
+				}
+				options[fantasyopenaicompat.Name] = &clone
+				changed = true
+			}
 		}
 	}
 	if !changed {
-		return call, false
+		return call, false, false
 	}
-	retry := call
+	retry = call
 	retry.ProviderOptions = options
-	return retry, true
+	return retry, loweredEffort, true
 }
 
 // forkOpenAIEffortLowerable reports whether an OpenAI or OpenAI-compatible
