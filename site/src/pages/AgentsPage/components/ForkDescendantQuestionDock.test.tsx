@@ -322,9 +322,9 @@ describe("ForkDescendantQuestionDock", () => {
 		expect(sentMessages).toEqual([]);
 	});
 
-	const makeSecretQuestion = (toolCallId: string): ChatDescendantQuestion => ({
+	const MockSecretPinQuestion: ChatDescendantQuestion = {
 		...mockOldestQuestion,
-		tool_call_id: toolCallId,
+		tool_call_id: "call-pin",
 		questions: [
 			{
 				header: "PIN",
@@ -333,7 +333,7 @@ describe("ForkDescendantQuestionDock", () => {
 				secret: true,
 			},
 		],
-	});
+	};
 
 	it.each<{
 		name: string;
@@ -360,8 +360,7 @@ describe("ForkDescendantQuestionDock", () => {
 	])(
 		"$name while the questions reload is pending",
 		async ({ post, role, text }) => {
-			const mockSecretQuestion = makeSecretQuestion("call-pin");
-			serveQuestions([mockSecretQuestion]);
+			serveQuestions([MockSecretPinQuestion]);
 			server.use(
 				http.post("/api/v2/chats/fork/:chatId/questions/secret-answer", () =>
 					post(),
