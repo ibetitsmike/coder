@@ -50,7 +50,14 @@ func (api *API) forkChatPullRequestActivity(ctx context.Context, ownerID uuid.UU
 		// RefreshToken also validates an unexpired token, which costs a
 		// request per poll. A revoked token fails the read instead.
 		//nolint:gocritic // System context carried through for token refresh.
-		if refreshed, refreshErr := config.RefreshToken(dbauthz.AsSystemRestricted(ctx), api.Database, link); refreshErr == nil {
+		refreshed, refreshErr := config.RefreshToken(dbauthz.AsSystemRestricted(ctx), api.Database, link)
+		if refreshErr != nil && !externalauth.IsInvalidTokenError(refreshErr) {
+			// A transient refresh failure is retryable without the owner,
+			// so keep it instead of reading with the stale token: a 401
+			// from that read would read as a revoked credential.
+			return nil, xerrors.Errorf("refresh external auth link: %w", refreshErr)
+		}
+		if refreshErr == nil {
 			link = refreshed
 		}
 	}

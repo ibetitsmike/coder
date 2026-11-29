@@ -5117,7 +5117,8 @@ func (api *API) resolveGitProvider(ctx context.Context, origin string) gitprovid
 // preferring the config matching origin and falling back to any config.
 // It skips provider validation for tokens passing OAuthToken().Valid(),
 // because provider validation would not change which token is returned.
-// When RefreshToken returns an error, the resolver returns the access token
+// A transient refresh failure returns as an error, so the caller does not
+// read with a stale token. An invalid token still falls back to the token
 // read before that call.
 func (api *API) resolveChatGitAccessToken(
 	ctx context.Context,
@@ -5148,6 +5149,13 @@ func (api *API) resolveChatGitAccessToken(
 			if !link.OAuthToken().Valid() {
 				//nolint:gocritic // System context carried through for token refresh.
 				refreshed, refreshErr := config.RefreshToken(dbauthz.AsSystemRestricted(ctx), api.Database, link)
+				if refreshErr != nil && !externalauth.IsInvalidTokenError(refreshErr) {
+					// A transient refresh failure is retryable without the
+					// owner, so keep it instead of reading with the stale
+					// token: a 401 from that read would read as a revoked
+					// credential.
+					return nil, xerrors.Errorf("refresh external auth link: %w", refreshErr)
+				}
 				if refreshErr == nil {
 					link = refreshed
 				}
@@ -5194,6 +5202,13 @@ func (api *API) resolveChatGitAccessToken(
 		if hasConfig && !link.OAuthToken().Valid() {
 			//nolint:gocritic // System context carried through for token refresh.
 			refreshed, refreshErr := cfg.RefreshToken(dbauthz.AsSystemRestricted(ctx), api.Database, link)
+			if refreshErr != nil && !externalauth.IsInvalidTokenError(refreshErr) {
+				// A transient refresh failure is retryable without the
+				// owner, so keep it instead of reading with the stale
+				// token: a 401 from that read would read as a revoked
+				// credential.
+				return nil, xerrors.Errorf("refresh external auth link: %w", refreshErr)
+			}
 			if refreshErr != nil {
 				api.Logger.Debug(ctx, "failed to refresh external auth token for chat diff",
 					slog.F("provider_id", providerID),

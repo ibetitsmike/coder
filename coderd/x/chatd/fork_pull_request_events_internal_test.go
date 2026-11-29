@@ -875,6 +875,39 @@ func TestWakeupPullRequestFinalPollAuthInvalid(t *testing.T) {
 	require.Equal(t, "done", got.StatusReason.String)
 }
 
+// A shared read of one pull request as one owner covers watches with
+// different wake-up expiries, and a failed auth read clamps each watch
+// against its own final retry window, not against the first row's.
+func TestWakeupPullRequestAuthInvalidSharedRead(t *testing.T) {
+	t.Parallel()
+	f := newWorkerTestFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	chat := f.createWakeupChat(t)
+	// The first inserted watch is the first row of the claim, and its
+	// wake-up has no expiry: without the per-row clamp the read would
+	// schedule the second watch past its final retry window.
+	_ = f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{
+		Kind: forkdb.ChatWakeupKindEvents,
+	}, pullRequestEvents(pullRequestEventKinds, testHeadSHA, gitprovider.CheckStatePending)...)
+	expiresAt := wakeupTestSlot
+	expiring := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{
+		Kind:      forkdb.ChatWakeupKindEvents,
+		ExpiresAt: sql.NullTime{Time: expiresAt, Valid: true},
+	}, pullRequestEvents(pullRequestEventKinds, testHeadSHA, gitprovider.CheckStatePending)...)
+	worker := f.newArchiveWorker(t, nil, nil, nil)
+	authErr := xerrors.Errorf("read pull request: the chat owner's link to the GitHub external auth provider %q is invalid or was revoked: re-link it in Coder: %w", "github", gitprovider.ErrGitHubAuthInvalid)
+	fake := &fakePullRequestActivity{err: authErr}
+	worker.server.forkPullRequestActivity = fake.fetch
+
+	worker.pollAndWake(ctx, expiresAt.Add(time.Second))
+	require.Empty(t, f.wakeMessages(t, chat, expiring.Prompt))
+	limit := expiresAt.Add(pullRequestFinalRetryWindow)
+	watch := f.pullRequestWatch(t, expiring.ID)
+	require.False(t, watch.NextPollAt.After(limit), "the retry stays inside the final retry window of its own wake-up")
+	require.WithinDuration(t, limit, watch.NextPollAt, time.Minute)
+	require.True(t, watch.PolledAt.IsZero(), "a failed read covers nothing")
+}
+
 // A done child counts at a final poll that runs on time, but not at one that
 // runs well after the expiry, when the child may have finished after it.
 func TestWakeupFinalPollChildren(t *testing.T) {
