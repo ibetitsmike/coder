@@ -139,6 +139,9 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 	if p.experiments.Enabled(codersdk.ExperimentForkViewImage) && opt.model != nil {
 		tools = append(tools, viewImageTool(*opt.model, opt.getWorkspaceConn))
 	}
+	if p.agentDefinitionsEnabled() {
+		tools = p.withForkSpawnModel(tools, chat)
+	}
 	if p.experiments.Enabled(codersdk.ExperimentForkSubagentIsolation) {
 		tools = p.withForkSpawnIsolation(tools, chat)
 		tools = p.withForkIsolationReport(tools, chat)
