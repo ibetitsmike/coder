@@ -132,6 +132,14 @@ jobs:
         env:
           FORK_SANDBOX_DOCKER_TEST: "1"
         run: ./.github/fork/fork-tests.sh go-run
+      # The real Docker path of the sandbox runtime, with per-test output so
+      # the log shows PASS instead of an unverifiable package ok (#495).
+      # go-run already ran this test against Docker, so the build cache is
+      # warm and the extra step costs little more than a container.
+      - name: Sandbox agent connects over Docker
+        env:
+          FORK_SANDBOX_DOCKER_TEST: "1"
+        run: go test ./cli -run '^TestSandboxAgentConnects$' -count=1 -v
 
   site:
     runs-on: ubuntu-latest
