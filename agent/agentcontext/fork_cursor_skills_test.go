@@ -136,6 +136,65 @@ func TestRunPush_CursorSkillsFollowCapability(t *testing.T) {
 	}
 }
 
+// The user-level ~/.cursor/skills root joins the built-in scan roots only
+// while the capability is advertised, so a personal Cursor skill is
+// discovered without copying it into ~/.coder/skills. A skill of the same
+// name in a user source or the working directory keeps winning.
+func TestManager_CursorSkillsBuiltinRootFollowsCapability(t *testing.T) {
+	for _, advertised := range []bool{true, false} {
+		advertised := advertised
+		t.Run(strconv.FormatBool(advertised), func(t *testing.T) {
+			// Point the user-level Cursor tree at a private directory:
+			// the package's TestMain shares HOME across parallel tests,
+			// so the test must not write into it. The subtests stay
+			// sequential because they swap a process-wide hook.
+			cursorDir := t.TempDir()
+			restore := agentcontext.SetForkCursorConfigDirOverride(cursorDir)
+			t.Cleanup(restore)
+			mustWriteSkill(t, filepath.Join(cursorDir, "skills"), "user-skill", "user level")
+			m := newTestManager(t, agentcontext.ManagerOptions{
+				WorkingDir: func() string { return t.TempDir() },
+			})
+
+			// The Manager wires its root list and resolver gate to the
+			// atomic that a push response sets, so drive the capability
+			// through RunPush instead of injecting a resolver callback.
+			p := newFakePusher()
+			p.mu.Lock()
+			p.resp = &agentcontext.PushResponse{Accepted: true, ForkCursorSkills: advertised}
+			p.mu.Unlock()
+			ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitShort))
+			defer cancel()
+			pushDone := make(chan error, 1)
+			go func() {
+				pushDone <- m.RunPush(ctx, p, agentcontext.PushOptions{
+					Logger: testutil.Logger(t).Named("push"),
+				})
+			}()
+			settled := waitSettled(t, p, 1)
+
+			resources := m.Snapshot().Resources
+			if len(settled) > 0 {
+				resources = settled[len(settled)-1].Resources
+			}
+			var found *agentcontext.Resource
+			for i := range resources {
+				if strings.HasSuffix(resources[i].Source, filepath.Join(cursorDir, "skills", "user-skill")) {
+					found = &resources[i]
+				}
+			}
+			if advertised {
+				require.NotNil(t, found, "an advertising server discovers the user-level Cursor skill")
+			} else {
+				require.Nil(t, found, "a server without the capability never discovers ~/.cursor/skills")
+			}
+
+			cancel()
+			require.ErrorIs(t, <-pushDone, context.Canceled)
+		})
+	}
+}
+
 // Creating .cursor/skills after the connection advertised the capability
 // fires a re-resolve that includes the new skill, through the parent watch.
 func TestRunPush_CursorSkillsContainerCreatedLater(t *testing.T) {

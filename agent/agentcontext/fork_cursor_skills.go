@@ -13,8 +13,39 @@ package agentcontext
 // .agents/skills, .claude/skills or .codex/skills of the same root keeps
 // winning over its .cursor/skills twin, exactly as it does over the
 // same-named skill of a later scan root.
+//
+// The user-level convention ~/.cursor/skills follows the rule precedent
+// (PRD 6.9): defaultBuiltinRoots already scans ~/.cursor/rules, so
+// cursorSkillsBuiltinRoots adds ~/.cursor/skills as a built-in scan root
+// behind the same gate. A nil callback keeps it out, so an unwired resolver
+// behaves exactly like upstream.
 
-import "path/filepath"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// cursorConfigDirEnv replaces the ~/.cursor directory, like CLAUDE_CONFIG_DIR
+// replaces ~/.claude (fork_plugins.go). Cursor itself reads the variable, so
+// its skill and rule trees move with it.
+const cursorConfigDirEnv = "CURSOR_CONFIG_DIR"
+
+// cursorConfigDirOverride is a process-wide hook that replaces the
+// cursorConfigDirEnv lookup, so tests and embedders can point the user-level
+// Cursor tree elsewhere without touching the environment. Nil falls back to
+// the environment.
+var cursorConfigDirOverride = func() string { return os.Getenv(cursorConfigDirEnv) }
+
+// cursorConfigDir returns the directory selected by the override or
+// cursorConfigDirEnv, or the home-level .cursor directory when both are unset
+// or empty.
+func cursorConfigDir() string {
+	if dir := filepath.ToSlash(strings.TrimSpace(cursorConfigDirOverride())); dir != "" {
+		return dir
+	}
+	return "~/.cursor"
+}
 
 // forkSkillContainerRelPath is the Cursor skill container relative to a
 // scan root. Keep the basename in sync with the adapter page:
@@ -37,6 +68,19 @@ func forkSkillContainerRelPaths(_ string) []string {
 // fork-cursor-skills push-response capability is off.
 func isForkSkillContainer(rootPath, container string) bool {
 	return container == filepath.Join(rootPath, forkSkillContainerRelPath)
+}
+
+// cursorSkillsBuiltinRoots returns the user-level scan roots that hold
+// Cursor skills, or nil while the server's fork-cursor-skills capability is
+// off. It follows the ~/.cursor/rules precedent: ~/.cursor/skills is the
+// user-level skill directory Cursor itself reads, and a built-in root keeps
+// it in the resolver's deduplication order, where a user source and the
+// working directory win over it.
+func cursorSkillsBuiltinRoots(advertised func() bool) []string {
+	if advertised == nil || !advertised() {
+		return nil
+	}
+	return []string{cursorConfigDir() + "/skills"}
 }
 
 // cursorSkillsAdvertised reports whether the server's fork-cursor-skills
