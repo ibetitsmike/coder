@@ -54,14 +54,16 @@ func ForkGoogleCompatPinnedBudget(opts *fantasyopenaicompat.ProviderOptions) boo
 
 // ForkLowerGoogleCompatBudgetLowerable reports whether the pinned Google
 // thinking budget of opts can retry with less reasoning. A budget above the
-// low budget can; the low budget is what the low effort maps to and budget 0
-// already ran without thinking, so neither can spend less. A budget pinned
-// with no reasoning effort is lowerable, because the budget is the only
-// reasoning knob on the wire.
+// low budget can; the low budget is what the low effort maps to. The dynamic
+// budget sentinel -1 can too: it tells Google to budget thinking itself, so
+// the retry pins the low budget instead. The low budget is what the low
+// effort maps to and budget 0 already ran without thinking, so neither can
+// spend less. A budget pinned with no reasoning effort is lowerable, because
+// the budget is the only reasoning knob on the wire.
 func ForkLowerGoogleCompatBudgetLowerable(opts *fantasyopenaicompat.ProviderOptions) bool {
 	config := googleCompatThinkingConfigOf(opts)
 	budget, ok := config["thinking_budget"].(int64)
-	return ok && budget > googleCompatLowThinkingBudget()
+	return ok && (budget == -1 || budget > googleCompatLowThinkingBudget())
 }
 
 // ForkLowerGoogleCompatThinkingBudget clones opts with its pinned Google

@@ -713,6 +713,26 @@ func TestForkSummaryRecoveryCall(t *testing.T) {
 		}
 	})
 
+	t.Run("google dynamic budget sentinel lowers to the low budget", func(t *testing.T) {
+		t.Parallel()
+
+		// A thinking_budget of -1 tells Google to budget thinking itself, so
+		// the retry pins the low budget instead of the dynamic sentinel.
+		base := fantasy.Call{
+			ProviderOptions: fantasy.ProviderOptions{
+				fantasyopenaicompat.Name: &fantasyopenaicompat.ProviderOptions{
+					ExtraBody: googleCompatExtraBody(-1),
+				},
+			},
+		}
+		retry, loweredEffort, ok := forkSummaryRecoveryCall(base, "google")
+		require.True(t, ok)
+		require.False(t, loweredEffort)
+		opts, ok := retry.ProviderOptions[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions)
+		require.True(t, ok)
+		require.Equal(t, int64(1024), googleCompatThinkingConfigOf(opts)["thinking_budget"])
+	})
+
 	t.Run("google pinned budget already low with high effort reports false", func(t *testing.T) {
 		t.Parallel()
 
