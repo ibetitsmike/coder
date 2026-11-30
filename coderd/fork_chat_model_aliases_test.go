@@ -36,6 +36,12 @@ func TestForkChatModelAliases(t *testing.T) {
 		require.Equal(t, "Invalid model aliases.", sdkErr.Message)
 		require.Contains(t, sdkErr.Detail, detail)
 	}
+	requireReservedName := func(t *testing.T, err error, detail string) {
+		t.Helper()
+		sdkErr := requireSDKError(t, err, http.StatusBadRequest)
+		require.Equal(t, "Invalid model config.", sdkErr.Message)
+		require.Contains(t, sdkErr.Detail, detail)
+	}
 
 	mini, err := create(openAI.ID, "gpt-5-mini", "fast", "cheap")
 	require.NoError(t, err)
@@ -56,6 +62,28 @@ func TestForkChatModelAliases(t *testing.T) {
 	requireInvalid(t, err, `alias "Fast" must be 1 to 32 lowercase letters, digits or hyphens`)
 	_, err = create(openAI.ID, "gpt-5", "slow", "slow")
 	requireInvalid(t, err, `alias "slow" is listed twice`)
+
+	_, err = create(openAI.ID, "auto")
+	requireReservedName(t, err, `model "auto" is reserved: spawn_agent's model "auto" names the special value instead`)
+	_, err = create(openAI.ID, "Inherit")
+	requireReservedName(t, err, `model "Inherit" is reserved: spawn_agent's model "Inherit" names the special value instead`)
+	contextLimit := int64(4096)
+	_, err = client.CreateChatModel(ctx, org, codersdk.CreateChatModelRequest{
+		AIProviderID: &openAI.ID,
+		Model:        "gpt-5",
+		DisplayName:  "auto",
+		ContextLimit: &contextLimit,
+	})
+	requireReservedName(t, err, `display name "auto" is reserved: spawn_agent's model "auto" names the special value instead`)
+
+	_, err = client.UpdateChatModel(ctx, org, mini.ID, codersdk.UpdateChatModelRequest{
+		Model: "inherit",
+	})
+	requireReservedName(t, err, `model "inherit" is reserved: spawn_agent's model "inherit" names the special value instead`)
+	_, err = client.UpdateChatModel(ctx, org, mini.ID, codersdk.UpdateChatModelRequest{
+		DisplayName: "inherit",
+	})
+	requireReservedName(t, err, `display name "inherit" is reserved: spawn_agent's model "inherit" names the special value instead`)
 
 	_, err = client.UpdateChatModel(ctx, org, mini.ID, codersdk.UpdateChatModelRequest{
 		ModelConfig: &codersdk.ChatModelCallConfig{Aliases: []string{"fast"}},

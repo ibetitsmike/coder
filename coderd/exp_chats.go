@@ -8908,6 +8908,11 @@ func (api *API) createChatModelConfig(rw http.ResponseWriter, r *http.Request) {
 	}
 	contextLimit := *req.ContextLimit
 
+	if nameErr := validateChatModelConfigNames(model, strings.TrimSpace(req.DisplayName)); nameErr != nil { // fork: spawn_agent reserves "auto" and "inherit"
+		httpapi.Write(ctx, rw, http.StatusBadRequest, nameErr.Response)
+		return
+	}
+
 	compressionThreshold, thresholdErr := normalizeChatCompressionThreshold(
 		req.CompressionThreshold,
 		defaultCompressionThresholdForContextLimit(contextLimit),
@@ -9140,6 +9145,9 @@ func (api *API) updateChatModelConfig(rw http.ResponseWriter, r *http.Request) {
 		displayName := lockedExisting.DisplayName
 		if trimmed := strings.TrimSpace(req.DisplayName); trimmed != "" {
 			displayName = trimmed
+		}
+		if err := validateChatModelConfigNames(model, displayName); err != nil { // fork: spawn_agent reserves "auto" and "inherit"
+			return err
 		}
 		enabled := lockedExisting.Enabled
 		if req.Enabled != nil {
