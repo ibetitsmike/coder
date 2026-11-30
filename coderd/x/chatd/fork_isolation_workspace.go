@@ -219,7 +219,7 @@ func (p *Server) discardSubagentUnless(ctx context.Context, chatID uuid.UUID, ke
 	if newly {
 		p.publishChatPubsubEvent(archived, codersdk.ChatWatchEventKindDeleted, nil)
 	}
-	if !archived.WorkspaceID.Valid || p.stopWorkspaceFn == nil {
+	if !archived.WorkspaceID.Valid || p.buildWorkspaceFn == nil {
 		return false, nil
 	}
 	// The stop can wait for the create build that the spawn gave up on.
@@ -243,7 +243,7 @@ func (p *Server) discardSubagentUnless(ctx context.Context, chatID uuid.UUID, ke
 func (p *Server) stopSubagentWorkspace(ctx context.Context, child database.Chat) error {
 	tool := chattool.StopWorkspace(p.db, child.ID, chattool.StopWorkspaceOptions{
 		OwnerID: child.OwnerID,
-		StopFn:  p.stopWorkspaceFn,
+		BuildFn: p.buildWorkspaceFn,
 		Logger:  p.logger,
 	})
 	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: child.ID.String(), Name: tool.Info().Name, Input: "{}"})
