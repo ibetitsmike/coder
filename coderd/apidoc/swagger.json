@@ -28648,6 +28648,7 @@
 				"fork-view-image",
 				"fork-context-cache",
 				"fork-context-hash-rows",
+				"fork-cursor-skills",
 				"fork-apns-push",
 				"fork-sandbox-provisioner",
 				"fork-compaction-recovery"
@@ -28709,6 +28710,7 @@
 				"",
 				"",
 				"",
+				"",
 				""
 			],
 			"x-enum-varnames": [
@@ -28745,6 +28747,7 @@
 				"ExperimentForkViewImage",
 				"ExperimentForkContextCache",
 				"ExperimentForkContextHashRows",
+				"ExperimentForkCursorSkills",
 				"ExperimentForkAPNsPush",
 				"ExperimentForkSandboxProvisioner",
 				"ExperimentForkCompactionRecovery"

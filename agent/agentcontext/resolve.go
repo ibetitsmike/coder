@@ -100,6 +100,12 @@ func skillContainersFor(rootPath string) []string {
 			out = append(out, container)
 		}
 	}
+	for _, rel := range forkSkillContainerRelPaths(rootPath) { // fork: cursor skills
+		container := filepath.Join(rootPath, rel)
+		if info, err := statNoted(container); err == nil && info.IsDir() {
+			out = append(out, container)
+		}
+	}
 	return out
 }
 
@@ -146,7 +152,12 @@ type Resolver struct {
 	// in Resources so they are capped and pushed (fork_rules.go). The
 	// Manager wires it to the fork-glob-rules push-response capability.
 	GlobRulesAdvertised func() bool
-	packPass            *packPass // fork: fork_pack_mcp.go
+	// CursorSkillsAdvertised, when non-nil and true, discovers skills under
+	// the Cursor convention .cursor/skills (fork_cursor_skills.go). The
+	// Manager wires it to the fork-cursor-skills push-response capability;
+	// nil keeps discovery to the upstream containers.
+	CursorSkillsAdvertised func() bool
+	packPass               *packPass // fork: fork_pack_mcp.go
 }
 
 // ScanRoot describes a single directory or file the resolver
@@ -387,6 +398,9 @@ func (r *Resolver) discoverIn(root ScanRoot, out *[]Resource, seenID map[string]
 	}
 	r.discoverTopLevelFiles(root, out, seenID)
 	for _, container := range skillContainersFor(root.Path) {
+		if isForkSkillContainer(root.Path, container) && !r.cursorSkillsAdvertised() { // fork: cursor skills
+			continue
+		}
 		r.emitSkillsFromContainer(container, root, out, seenID)
 	}
 	r.emitAgents(root, out, seenID)

@@ -134,6 +134,10 @@ type Manager struct {
 	// globRulesAdvertised mirrors the fork-glob-rules capability, read by
 	// the resolver through GlobRulesAdvertised.
 	globRulesAdvertised atomic.Bool
+	// cursorSkillsAdvertised mirrors the fork-cursor-skills capability,
+	// read by the resolver through CursorSkillsAdvertised (fork
+	// cursor_skills.go).
+	cursorSkillsAdvertised atomic.Bool
 	// negotiating marks the window between a connection's capability
 	// reset and its first processed push response. Every snapshot
 	// published inside the window carries a nonzero capability
@@ -218,6 +222,9 @@ func NewManager(opts ManagerOptions) *Manager {
 	}
 	resolver.GlobRulesAdvertised = func() bool {
 		return m.globRulesAdvertised.Load()
+	}
+	resolver.CursorSkillsAdvertised = func() bool { // fork: cursor skills
+		return m.cursorSkillsAdvertised.Load()
 	}
 
 	for _, s := range opts.InitialSources {
@@ -686,6 +693,13 @@ func (m *Manager) SetReady() {
 // working-directory discovery. The Manager's mutex must be held.
 func (m *Manager) scanRootsLocked() []ScanRoot {
 	builtinRoots := defaultBuiltinRoots()
+	// The user-level Cursor skills root joins the built-ins only while the
+	// server advertises fork-cursor-skills (fork_cursor_skills.go), so the
+	// resolver's first-valid-wins deduplication sees it before the working
+	// directory, like every other built-in root.
+	builtinRoots = append(builtinRoots, cursorSkillsBuiltinRoots(func() bool { // fork: cursor skills
+		return m.cursorSkillsAdvertised.Load()
+	})...)
 	out := make([]ScanRoot, 0, 1+len(builtinRoots)+len(m.sources))
 	for _, s := range m.sources {
 		out = append(out, ScanRoot{Path: s.Path, UserSource: s.Path})
