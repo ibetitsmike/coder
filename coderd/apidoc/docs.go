@@ -31362,6 +31362,7 @@ const docTemplate = `{
                 "fork-view-image",
                 "fork-context-cache",
                 "fork-context-hash-rows",
+                "fork-cursor-skills",
                 "fork-apns-push",
                 "fork-sandbox-provisioner",
                 "fork-compaction-recovery"
@@ -31423,6 +31424,7 @@ const docTemplate = `{
                 "",
                 "",
                 "",
+                "",
                 ""
             ],
             "x-enum-varnames": [
@@ -31459,6 +31461,7 @@ const docTemplate = `{
                 "ExperimentForkViewImage",
                 "ExperimentForkContextCache",
                 "ExperimentForkContextHashRows",
+                "ExperimentForkCursorSkills",
                 "ExperimentForkAPNsPush",
                 "ExperimentForkSandboxProvisioner",
                 "ExperimentForkCompactionRecovery"

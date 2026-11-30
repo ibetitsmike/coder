@@ -24,6 +24,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkViewImage,
 	ExperimentForkContextCache,
 	ExperimentForkContextHashRows,
+	ExperimentForkCursorSkills,
 	ExperimentForkAPNsPush,
 	ExperimentForkSandboxProvisioner,
 	ExperimentForkCompactionRecovery,
@@ -89,6 +90,11 @@ const ExperimentForkContextCache Experiment = "fork-context-cache"
 // whose body coderd already stores as a digest only, so a push after one file
 // changed carries one body instead of every body.
 const ExperimentForkContextHashRows Experiment = "fork-context-hash-rows"
+
+// ExperimentForkCursorSkills lets workspace agents discover skills under the
+// Cursor convention .cursor/skills of each scan root, alongside the other
+// skill container conventions.
+const ExperimentForkCursorSkills Experiment = "fork-cursor-skills"
 
 // ExperimentForkAPNsPush sends the chat pushes that web push sends to the
 // iOS app over APNs too, and serves the routes that register its devices.
