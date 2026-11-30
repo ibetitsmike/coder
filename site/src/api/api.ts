@@ -3147,13 +3147,6 @@ class ApiMethods {
 		return response.data;
 	};
 
-	getAIBridgeProviders = async () => {
-		const response = await this.axios.get<TypesGen.AIBridgeProvider[]>(
-			`${aiGatewayPath}/providers`,
-		);
-		return response.data;
-	};
-
 	getAIBridgeSessionList = async (options: SearchParamOptions) => {
 		const url = getURLWithSearchParams(`${aiGatewayPath}/sessions`, options);
 		const response =
@@ -3174,9 +3167,11 @@ class ApiMethods {
 		return response.data;
 	};
 
-	getAIProviders = async (): Promise<TypesGen.AIProvider[]> => {
+	getAIProviders = async (
+		filter?: TypesGen.AIProvidersFilter,
+	): Promise<TypesGen.AIProvider[]> => {
 		const response = await this.axios.get<TypesGen.AIProvider[]>(
-			"/api/v2/ai/providers",
+			getURLWithSearchParams("/api/v2/ai/providers", filter),
 		);
 		return response.data;
 	};

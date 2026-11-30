@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -78,7 +79,7 @@ func TestUpgradeMatchesFresh(t *testing.T) {
 	freshURL, freshDB := createDB(t, admin)
 	require.NoError(t, migrations.UpAll(freshDB))
 	require.NoError(t, migrations.EnsureCleanAll(freshDB))
-	fresh := dumpBlocks(t, freshURL, false)
+	fresh := normalizeEnums(dumpBlocks(t, freshURL, false))
 
 	for _, from := range []uint{deployedVersion, g.SplitVersion} {
 		t.Run(fmt.Sprint(from), func(t *testing.T) {
@@ -87,7 +88,7 @@ func TestUpgradeMatchesFresh(t *testing.T) {
 			require.NoError(t, migrations.Up(oldDB, migrations.WithFS(upstreamUpTo(t, from))))
 			require.NoError(t, migrations.UpAll(oldDB))
 			require.NoError(t, migrations.EnsureCleanAll(oldDB))
-			requireSameBlocks(t, fresh, dumpBlocks(t, oldURL, false))
+			requireSameBlocks(t, fresh, normalizeEnums(dumpBlocks(t, oldURL, false)))
 		})
 	}
 
@@ -103,7 +104,7 @@ func TestUpgradeMatchesFresh(t *testing.T) {
 			require.NoError(t, migrations.UpGraph(oldDB, withoutNode(g, n)))
 			require.NoError(t, migrations.UpAll(oldDB))
 			require.NoError(t, migrations.EnsureCleanAll(oldDB))
-			requireSameBlocks(t, fresh, dumpBlocks(t, oldURL, false))
+			requireSameBlocks(t, fresh, normalizeEnums(dumpBlocks(t, oldURL, false)))
 		})
 	}
 }
@@ -274,6 +275,33 @@ func requireSameBlocks(t *testing.T, want, got map[string]int) {
 	sort.Strings(extra)
 	require.Empty(t, missing, "blocks only in the expected schema")
 	require.Empty(t, extra, "blocks only in the migrated schema")
+}
+
+// enumValue matches one quoted enum member in a dump block.
+var enumValue = regexp.MustCompile(`'[^']*'`)
+
+// normalizeEnums orders the members inside each enum block by name. Postgres
+// ALTER TYPE ADD VALUE only appends, so the members of an enum that both a
+// fork node and a later core migration touch land in a different order
+// depending on when the node ran: a fresh database has the node's values
+// before the core ones, and a database that healed a skipped node re-appends
+// them after. The values still match, so compare the sets, not the order.
+func normalizeEnums(blocks map[string]int) map[string]int {
+	out := make(map[string]int, len(blocks))
+	for b, n := range blocks {
+		if enumBlock.MatchString(b) {
+			sorted := slices.Clone(enumValue.FindAllString(b, -1))
+			slices.Sort(sorted)
+			i := 0
+			b = enumValue.ReplaceAllStringFunc(b, func(string) string {
+				s := sorted[i]
+				i++
+				return s
+			})
+		}
+		out[b] = n
+	}
+	return out
 }
 
 // TestRoutingMatchesUpstream moves the split back to the deployed version,
