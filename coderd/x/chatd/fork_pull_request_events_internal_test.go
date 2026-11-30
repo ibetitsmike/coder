@@ -119,6 +119,13 @@ func (f *workerTestFixture) pullRequestWatch(t *testing.T, wakeupID uuid.UUID) w
 	return wakeupEvent{}
 }
 
+// pullRequestWatchOfWakeup returns the pull_request watch event of the
+// named wake-up, distinct from pullRequestWatch only in name at call sites
+// that hold two wake-ups.
+func (f *workerTestFixture) pullRequestWatchOfWakeup(t *testing.T, wakeupID uuid.UUID) wakeupEvent {
+	return f.pullRequestWatch(t, wakeupID)
+}
+
 func TestWaitForEventsPullRequestTool(t *testing.T) {
 	t.Parallel()
 	f := newWorkerTestFixture(t)
@@ -197,6 +204,7 @@ func TestWaitForEventsPullRequestTool(t *testing.T) {
 		"Closed":              {activity: closed, args: waitForEventsArgs{PullRequestURL: testPullRequestURL}, wantErr: "pull request " + testPullRequestURL + " is already closed"},
 		"Merged":              {activity: merged, args: waitForEventsArgs{PullRequestURL: testPullRequestURL}, wantErr: "is already merged"},
 		"FetchError":          {err: xerrors.New("the chat owner has no linked account for github.com"), args: waitForEventsArgs{PullRequestURL: testPullRequestURL}, wantErr: "no linked account for github.com"},
+		"AuthInvalid":         {err: xerrors.Errorf("the chat owner's link to the GitHub external auth provider \"github\" is invalid or was revoked: re-link it in Coder: %w", gitprovider.ErrGitHubAuthInvalid), args: waitForEventsArgs{PullRequestURL: testPullRequestURL}, wantErr: "re-link it in Coder"},
 		"NotAvailable":        {noFunc: true, args: waitForEventsArgs{PullRequestURL: testPullRequestURL}, wantErr: "pull request events are not available"},
 		"UnknownEvent":        {args: waitForEventsArgs{PullRequestURL: testPullRequestURL, PullRequestEvents: []string{"review", "merged"}}, wantErr: `unknown pull_request_events value "merged", valid values are review, comment, checks, closed`},
 		"EventsWithoutURL":    {args: waitForEventsArgs{PullRequestEvents: []string{"review"}}, wantErr: "pull_request_events requires pull_request_url"},
@@ -455,6 +463,7 @@ func TestWakeupPullRequestReadFailures(t *testing.T) {
 		{name: "RateLimit", err: &gitprovider.RateLimitError{RetryAfter: now.Add(10 * time.Minute)}, wantNext: now.Add(10 * time.Minute)},
 		{name: "RateLimitWithRunningChild", err: &gitprovider.RateLimitError{RetryAfter: now.Add(10 * time.Minute)}, withChild: true, wantNext: now.Add(10 * time.Minute)},
 		{name: "RateLimitResetsSooner", err: &gitprovider.RateLimitError{RetryAfter: now.Add(10 * time.Second)}, wantNext: now.Add(pullRequestPollInterval)},
+		{name: "AuthInvalid", err: xerrors.Errorf("read pull request: the chat owner's link to the GitHub external auth provider \"github\" is invalid or was revoked: re-link it in Coder: %w", gitprovider.ErrGitHubAuthInvalid), wantNext: now.Add(pullRequestAuthRetry)},
 		{name: "OtherError", err: xerrors.New("github is down"), wantNext: now.Add(pullRequestErrorRetry)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -828,6 +837,87 @@ func TestWakeupPullRequestFinalPollRetry(t *testing.T) {
 			require.Equal(t, "done", got.StatusReason.String)
 		})
 	}
+}
+
+// A final poll whose read fails because the provider auth is invalid
+// retries inside the final retry window of the expiry, not past it: the
+// waker stops waiting for a read past that window.
+func TestWakeupPullRequestFinalPollAuthInvalid(t *testing.T) {
+	t.Parallel()
+	f := newWorkerTestFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	chat := f.createWakeupChat(t)
+	// insertWakeup schedules the run at wakeupTestSlot, so this is the
+	// final poll.
+	expiresAt := wakeupTestSlot
+	wakeup := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{
+		Kind:      forkdb.ChatWakeupKindEvents,
+		ExpiresAt: sql.NullTime{Time: expiresAt, Valid: true},
+	}, pullRequestEvents(pullRequestEventKinds, testHeadSHA, gitprovider.CheckStatePending)...)
+	worker := f.newArchiveWorker(t, nil, nil, nil)
+	authErr := xerrors.Errorf("read pull request: the chat owner's link to the GitHub external auth provider %q is invalid or was revoked: re-link it in Coder: %w", "github", gitprovider.ErrGitHubAuthInvalid)
+	fake := &fakePullRequestActivity{err: authErr}
+	worker.server.forkPullRequestActivity = fake.fetch
+
+	worker.pollAndWake(ctx, expiresAt.Add(time.Second))
+	require.Empty(t, f.wakeMessages(t, chat, wakeup.Prompt))
+	require.Equal(t, forkdb.ChatWakeupStatusActive, f.wakeup(t, wakeup.ID).Status)
+	// The auth retry lands past the expiry, so the watch behaves like any
+	// other failed read: it retries after pullRequestErrorRetry, which the
+	// final retry window covers.
+	watch := f.pullRequestWatch(t, wakeup.ID)
+	require.WithinDuration(t, expiresAt.Add(time.Second).Add(pullRequestErrorRetry), watch.NextPollAt, time.Minute)
+	require.True(t, watch.NextPollAt.After(expiresAt.Add(time.Second)), "the retry never lands at or before the pass")
+	require.True(t, watch.PolledAt.IsZero(), "a failed read covers nothing")
+
+	// The retry reads through the expiry and delivers the activity.
+	merged := openPullRequest(gitprovider.CheckStatePending)
+	merged.State, merged.ClosedAt = gitprovider.PRStateMerged, expiresAt.Add(-time.Minute)
+	fake.set(merged, nil)
+	worker.pollAndWake(ctx, watch.NextPollAt.Add(time.Second))
+	require.Len(t, f.wakeMessages(t, chat, wakeup.Prompt), 1)
+	got := f.wakeup(t, wakeup.ID)
+	require.Equal(t, forkdb.ChatWakeupStatusCompleted, got.Status)
+	require.Equal(t, "done", got.StatusReason.String)
+}
+
+// A shared read of one pull request as one owner covers watches whose
+// wake-ups differ in expiry: a near-expiry watch retries like any other
+// failed read, and one without an expiry keeps the hour-long auth retry.
+func TestWakeupPullRequestAuthInvalidSharedRead(t *testing.T) {
+	t.Parallel()
+	f := newWorkerTestFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	chat := f.createWakeupChat(t)
+	// The first inserted watch is the first row of the claim, and its
+	// wake-up has no expiry: it takes the hour-long auth retry, while the
+	// watch of the near-expiry wake-up behaves like any other failed read.
+	first := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{
+		Kind: forkdb.ChatWakeupKindEvents,
+	}, pullRequestEvents(pullRequestEventKinds, testHeadSHA, gitprovider.CheckStatePending)...)
+	expiresAt := wakeupTestSlot
+	expiring := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{
+		Kind:      forkdb.ChatWakeupKindEvents,
+		ExpiresAt: sql.NullTime{Time: expiresAt, Valid: true},
+	}, pullRequestEvents(pullRequestEventKinds, testHeadSHA, gitprovider.CheckStatePending)...)
+	worker := f.newArchiveWorker(t, nil, nil, nil)
+	authErr := xerrors.Errorf("read pull request: the chat owner's link to the GitHub external auth provider %q is invalid or was revoked: re-link it in Coder: %w", "github", gitprovider.ErrGitHubAuthInvalid)
+	fake := &fakePullRequestActivity{err: authErr}
+	worker.server.forkPullRequestActivity = fake.fetch
+
+	worker.pollAndWake(ctx, expiresAt.Add(time.Second))
+	require.Empty(t, f.wakeMessages(t, chat, expiring.Prompt))
+	watch := f.pullRequestWatch(t, expiring.ID)
+	// The expiry is near, so the watch behaves like any other failed read:
+	// it retries after pullRequestErrorRetry, which the final retry window
+	// covers.
+	require.WithinDuration(t, expiresAt.Add(time.Second).Add(pullRequestErrorRetry), watch.NextPollAt, time.Minute)
+	require.True(t, watch.NextPollAt.After(expiresAt.Add(time.Second)), "the retry never lands at or before the pass")
+	require.True(t, watch.PolledAt.IsZero(), "a failed read covers nothing")
+	// The other wake-up has no expiry, so its watch takes the hour-long
+	// auth retry: a re-link that lands within the hour is picked up then.
+	early := f.pullRequestWatchOfWakeup(t, first.ID)
+	require.WithinDuration(t, expiresAt.Add(time.Second).Add(pullRequestAuthRetry), early.NextPollAt, time.Second)
 }
 
 // A done child counts at a final poll that runs on time, but not at one that

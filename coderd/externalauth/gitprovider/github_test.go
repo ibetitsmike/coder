@@ -612,6 +612,30 @@ func TestFetchPullRequestDiff_Ratelimit(t *testing.T) {
 	assert.WithinDuration(t, expected.Add(gitprovider.RateLimitPadding), rlErr.RetryAfter, 5*time.Second)
 }
 
+// A revoked token gets a typed 401 error without the GitHub body on the
+// diff fetch too, whose raw body would reach the chat diff endpoint.
+func TestFetchPullRequestDiff_AuthInvalid(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"message":"Bad credentials","documentation_url":"https://docs.github.com/rest"}`))
+	}))
+	defer srv.Close()
+
+	gp, err := gitprovider.New("github", srv.URL+"/api/v3", srv.Client())
+	require.NoError(t, err)
+	require.NotNil(t, gp)
+
+	_, err = gp.FetchPullRequestDiff(
+		context.Background(),
+		"test-token",
+		gitprovider.PRRef{Owner: "org", Repo: "repo", Number: 1},
+	)
+	require.ErrorIs(t, err, gitprovider.ErrGitHubAuthInvalid)
+	assert.NotContains(t, err.Error(), "Bad credentials")
+}
+
 func TestFetchBranchDiff_Ratelimit(t *testing.T) {
 	t.Parallel()
 
