@@ -126,7 +126,10 @@ type Options struct {
 	ForkContextHashRows bool
 	// ForkContextCache lets agents reuse their resolve cache across
 	// reconnects (the fork-context-cache experiment).
-	ForkContextCache                  bool
+	ForkContextCache bool
+	// ForkCursorSkills lets agents discover skills under the Cursor
+	// convention .cursor/skills (the fork-cursor-skills experiment).
+	ForkCursorSkills                  bool
 	ForkChatProcessEvents             *ForkChatProcessEvents // fork: see fork_process_events.go
 	ConnectionLogger                  *atomic.Pointer[connectionlog.ConnectionLogger]
 	DerpMapFn                         func() *tailcfg.DERPMap
@@ -312,6 +315,7 @@ func New(opts Options, workspace database.Workspace, agent database.WorkspaceAge
 		ForkAgentDefinitions: opts.ForkAgentDefinitions,
 		ForkContextCache:     opts.ForkContextCache,
 		ForkContextHashRows:  opts.ForkContextHashRows,
+		ForkCursorSkills:     opts.ForkCursorSkills,
 	}
 
 	// Start background cache refresh loop to handle workspace changes

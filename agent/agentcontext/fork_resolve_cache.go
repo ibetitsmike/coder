@@ -77,14 +77,18 @@ type resolveCaps struct {
 	packRows   bool
 	packAgents bool
 	globRules  bool
+	// cursorSkills is the fork-cursor-skills capability: the pass discovers
+	// .cursor/skills containers only while it is set.
+	cursorSkills bool
 }
 
 func (m *Manager) resolveCaps() resolveCaps {
 	rows := m.packRowsAdvertised.Load()
 	return resolveCaps{
-		packRows:   rows,
-		packAgents: rows && m.packAgentDefinitionsAdvertised.Load(),
-		globRules:  m.globRulesAdvertised.Load(),
+		packRows:     rows,
+		packAgents:   rows && m.packAgentDefinitionsAdvertised.Load(),
+		globRules:    m.globRulesAdvertised.Load(),
+		cursorSkills: m.cursorSkillsAdvertised.Load(), // fork: cursor skills
 	}
 }
 
@@ -93,6 +97,7 @@ func (c resolveCaps) pin(r *Resolver) {
 	r.PackRowsAdvertised = func() bool { return c.packRows }
 	r.PackAgentDefinitionsAdvertised = func() bool { return c.packAgents }
 	r.GlobRulesAdvertised = func() bool { return c.globRules }
+	r.CursorSkillsAdvertised = func() bool { return c.cursorSkills } // fork: cursor skills
 }
 
 type resolveCacheEntry struct {
@@ -641,9 +646,16 @@ func (w *Watcher) revalidateSync(roots []ScanRoot, adds uint64) {
 
 // addSkillParentWatchDirs watches the existing parent, such as .codex, of
 // each skill container under rootPath, so creating a missing container
-// fires an event. collectDirs watches only the containers that exist.
+// fires an event. collectDirs watches only the containers that exist. It
+// covers the fork containers too (fork_cursor_skills.go): a Sync that runs
+// with the capability off would otherwise leave .cursor unwatched, and
+// creating .cursor/skills later would fire no event until some other change
+// re-resolves.
 func addSkillParentWatchDirs(rootPath string, out map[string]struct{}) {
-	for _, rel := range skillContainerRelPaths {
+	rels := make([]string, 0, len(skillContainerRelPaths)+1)
+	rels = append(rels, skillContainerRelPaths...)
+	rels = append(rels, forkSkillContainerRelPath) // fork: cursor skills
+	for _, rel := range rels {
 		parent := filepath.Dir(filepath.Join(rootPath, rel))
 		if parent == rootPath {
 			continue

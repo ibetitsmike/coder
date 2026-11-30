@@ -1365,10 +1365,12 @@ func TestWatcher_SyncRevalidatesAfterAddingWatches(t *testing.T) {
 }
 
 // Creating a missing skill container under an existing parent, such as
-// .codex/skills under .codex, fires a change.
+// .codex/skills under .codex, fires a change. .cursor is the fork container
+// (fork_cursor_skills.go) and is watched while the capability is off too, so
+// creating it later fires.
 func TestWatcher_FiresOnSkillContainerCreatedUnderExistingParent(t *testing.T) {
 	t.Parallel()
-	for _, parent := range []string{".agents", ".claude", ".codex"} {
+	for _, parent := range []string{".agents", ".claude", ".codex", ".cursor"} {
 		t.Run(parent, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()

@@ -58,6 +58,7 @@ func (p *DRPCPusher) PushContextState(ctx context.Context, req *PushRequest) (*P
 		ForkAgentDefinitions: resp.GetForkAgentDefinitions(),
 		ForkGlobRules:        resp.GetForkGlobRules(),
 		ForkContextCache:     resp.GetForkContextCache(),
+		ForkCursorSkills:     resp.GetForkCursorSkills(), // fork: cursor skills
 	}, nil
 }
 

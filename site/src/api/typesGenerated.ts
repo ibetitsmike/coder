@@ -6349,6 +6349,7 @@ export type Experiment =
 	| "fork-compaction-recovery"
 	| "fork-context-cache"
 	| "fork-context-hash-rows"
+	| "fork-cursor-skills"
 	| "fork-family-messages"
 	| "fork-html-attachments"
 	| "fork-nested-subagents"
@@ -6448,6 +6449,7 @@ export const Experiments: Experiment[] = [
 	"fork-compaction-recovery",
 	"fork-context-cache",
 	"fork-context-hash-rows",
+	"fork-cursor-skills",
 	"fork-family-messages",
 	"fork-html-attachments",
 	"fork-nested-subagents",
