@@ -11,3 +11,4 @@ split mcp_server_oauth2_client_registration
 000644 chat_project_templates chatd
 000645 external_auth_links_oauth_extra_key_id core
 000646 template_browser_only core
+000647 ai_provider_read_secret_scope core
