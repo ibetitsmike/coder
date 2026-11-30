@@ -105,7 +105,7 @@ func (p *Server) removeArchivedSubagentWorktrees(ctx context.Context, logger slo
 			continue
 		}
 		if row.Isolation == subagentIsolationWorkspace && row.WorkspaceID.Valid {
-			if p.stopWorkspaceFn != nil {
+			if p.buildWorkspaceFn != nil {
 				workspaces = append(workspaces, archivedSubagentWorkspace{chat: chat, workspaceID: row.WorkspaceID.UUID})
 			}
 			continue

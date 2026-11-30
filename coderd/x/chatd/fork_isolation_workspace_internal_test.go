@@ -137,7 +137,7 @@ func (f *isolationFixture) workspaceRoot(t *testing.T, workspaces *fakeWorkspace
 	ctx := chatdTestContext(t)
 	workspaces.conns = &f.conns
 	f.server.createWorkspaceFn = workspaces.create
-	f.server.stopWorkspaceFn = workspaces.stop
+	f.server.buildWorkspaceFn = workspaces.stop
 	version := dbgen.TemplateVersion(t, f.db, database.TemplateVersion{OrganizationID: f.org.ID, CreatedBy: f.user.ID})
 	template := dbgen.Template(t, f.db, database.Template{
 		OrganizationID:  f.org.ID,
