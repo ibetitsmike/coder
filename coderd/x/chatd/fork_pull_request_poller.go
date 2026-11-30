@@ -206,23 +206,25 @@ func (p *Server) readPullRequest(ctx context.Context, fdb forkdb.Store, rows []f
 			// failed read, through the same final-window handling below, so
 			// a re-link during the last window can still deliver and no
 			// timestamp lands at or before now. A shared read covers rows
-			// with different expiries, so each row keeps its own schedule.
-			authRows := rows[:0:0]
+			// with different expiries in any order, so the two schedules
+			// are partitioned explicitly and every row is recorded once.
+			var authRows, errorRows []forkdb.ClaimDuePullRequestWatchesRow
 			for _, row := range rows {
 				if expiresAt := row.WakeupExpiresAt; expiresAt.Valid && now.Add(pullRequestAuthRetry).After(expiresAt.Time) {
-					continue
+					errorRows = append(errorRows, row)
+				} else {
+					authRows = append(authRows, row)
 				}
-				authRows = append(authRows, row)
 			}
 			if len(authRows) > 0 {
-				next := now.Add(pullRequestAuthRetry)
+				authNext := now.Add(pullRequestAuthRetry)
 				for _, row := range authRows {
 					p.logger.Warn(ctx, "pull request poller cannot read a pull request until its owner re-links the provider",
 						slog.F("pull_request_url", url),
 						slog.F("owner_id", row.OwnerID),
 						slogError(err),
 					)
-					p.recordPullRequestPoll(ctx, fdb, row, pullRequestPollPatch{NextPollAt: next}, "")
+					p.recordPullRequestPoll(ctx, fdb, row, pullRequestPollPatch{NextPollAt: authNext}, "")
 				}
 			}
 			p.logger.Warn(ctx, "pull request poller cannot read a pull request until its owner re-links the provider",
@@ -231,8 +233,8 @@ func (p *Server) readPullRequest(ctx context.Context, fdb forkdb.Store, rows []f
 				slogError(err),
 			)
 			// Only the rows whose expiry is near or past keep the ordinary
-			// error retry; the ones above were already recorded.
-			rows = rows[len(authRows):]
+			// error retry; the others were already recorded.
+			rows = errorRows
 		} else if ctx.Err() == nil {
 			p.logger.Warn(ctx, "pull request poller could not read a pull request",
 				slog.F("pull_request_url", url),
