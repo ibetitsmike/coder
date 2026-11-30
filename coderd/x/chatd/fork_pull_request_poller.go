@@ -199,6 +199,44 @@ func (p *Server) readPullRequest(ctx context.Context, fdb forkdb.Store, rows []f
 			if rateLimit.RetryAfter.After(next) {
 				next = rateLimit.RetryAfter
 			}
+		} else if errors.Is(err, gitprovider.ErrGitHubAuthInvalid) && ctx.Err() == nil {
+			// A revoked token stays unusable until its owner re-links the
+			// provider, so an early retry only spends requests. Near or
+			// past the wake-up's expiry the row behaves like any other
+			// failed read, through the same final-window handling below, so
+			// a re-link during the last window can still deliver and no
+			// timestamp lands at or before now. A shared read covers rows
+			// with different expiries in any order, so the two schedules
+			// are partitioned explicitly and every row is recorded once.
+			var authRows, errorRows []forkdb.ClaimDuePullRequestWatchesRow
+			for _, row := range rows {
+				if expiresAt := row.WakeupExpiresAt; expiresAt.Valid && now.Add(pullRequestAuthRetry).After(expiresAt.Time) {
+					errorRows = append(errorRows, row)
+				} else {
+					authRows = append(authRows, row)
+				}
+			}
+			if len(authRows) > 0 {
+				authNext := now.Add(pullRequestAuthRetry)
+				p.logger.Warn(ctx, "pull request poller cannot read a pull request until its owner re-links the provider",
+					slog.F("pull_request_url", url),
+					slog.F("owner_id", rows[0].OwnerID),
+					slogError(err),
+				)
+				for _, row := range authRows {
+					p.recordPullRequestPoll(ctx, fdb, row, pullRequestPollPatch{NextPollAt: authNext}, "")
+				}
+			}
+			if len(errorRows) > 0 {
+				p.logger.Warn(ctx, "pull request poller cannot read a pull request until its owner re-links the provider",
+					slog.F("pull_request_url", url),
+					slog.F("owner_id", rows[0].OwnerID),
+					slogError(err),
+				)
+			}
+			// Only the rows whose expiry is near or past keep the ordinary
+			// error retry; the others were already recorded.
+			rows = errorRows
 		} else if ctx.Err() == nil {
 			p.logger.Warn(ctx, "pull request poller could not read a pull request",
 				slog.F("pull_request_url", url),

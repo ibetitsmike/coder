@@ -50,7 +50,22 @@ func (api *API) forkChatPullRequestActivity(ctx context.Context, ownerID uuid.UU
 		// RefreshToken also validates an unexpired token, which costs a
 		// request per poll. A revoked token fails the read instead.
 		//nolint:gocritic // System context carried through for token refresh.
-		if refreshed, refreshErr := config.RefreshToken(dbauthz.AsSystemRestricted(ctx), api.Database, link); refreshErr == nil {
+		refreshed, refreshErr := config.RefreshToken(dbauthz.AsSystemRestricted(ctx), api.Database, link)
+		if refreshErr != nil && !externalauth.IsInvalidTokenError(refreshErr) {
+			// A transient refresh failure is retryable without the owner,
+			// so keep it instead of reading with the stale token: a 401
+			// from that read would read as a revoked credential. The
+			// refresh error may carry the provider's response body, so the
+			// tool error names only the retry, and the full error goes to
+			// the log.
+			api.Logger.Warn(ctx, "failed to refresh external auth token for a pull request read",
+				slog.F("provider_id", config.ID),
+				slog.F("user_id", ownerID),
+				slog.Error(refreshErr),
+			)
+			return nil, xerrors.New("refreshing the external auth link failed, try again shortly")
+		}
+		if refreshErr == nil {
 			link = refreshed
 		}
 	}
@@ -68,6 +83,14 @@ func (api *API) forkChatPullRequestActivity(ctx context.Context, ownerID uuid.UU
 	}
 	activity, err := gitprovider.FetchPullRequestActivity(ctx, gp, token, ref, since, includeChecks, login)
 	if err != nil {
+		if errors.Is(err, gitprovider.ErrGitHubAuthInvalid) {
+			// The token is unusable until the owner re-links the provider, so
+			// the message names it and asks for that, without the GitHub body.
+			return nil, xerrors.Errorf(
+				"the chat owner's link to the GitHub external auth provider %q is invalid or was revoked: re-link it in Coder: %w",
+				config.ID, err,
+			)
+		}
 		return nil, err
 	}
 	activity.ViewerLogin = forkViewerKey(link, activity.ViewerLogin)
