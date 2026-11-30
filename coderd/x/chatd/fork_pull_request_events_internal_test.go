@@ -119,6 +119,13 @@ func (f *workerTestFixture) pullRequestWatch(t *testing.T, wakeupID uuid.UUID) w
 	return wakeupEvent{}
 }
 
+// pullRequestWatchOfWakeup returns the pull_request watch event of the
+// named wake-up, distinct from pullRequestWatch only in name at call sites
+// that hold two wake-ups.
+func (f *workerTestFixture) pullRequestWatchOfWakeup(t *testing.T, wakeupID uuid.UUID) wakeupEvent {
+	return f.pullRequestWatch(t, wakeupID)
+}
+
 func TestWaitForEventsPullRequestTool(t *testing.T) {
 	t.Parallel()
 	f := newWorkerTestFixture(t)
@@ -855,39 +862,37 @@ func TestWakeupPullRequestFinalPollAuthInvalid(t *testing.T) {
 	worker.pollAndWake(ctx, expiresAt.Add(time.Second))
 	require.Empty(t, f.wakeMessages(t, chat, wakeup.Prompt))
 	require.Equal(t, forkdb.ChatWakeupStatusActive, f.wakeup(t, wakeup.ID).Status)
-	// The auth retry alone sits past the final retry window, so the clamp
-	// keeps the last read inside it.
-	limit := expiresAt.Add(pullRequestFinalRetryWindow)
-	require.False(t, limit.Before(expiresAt.Add(pullRequestAuthRetry)), "the test exercises the clamp")
+	// The auth retry lands past the expiry, so the watch behaves like any
+	// other failed read: it retries after pullRequestErrorRetry, which the
+	// final retry window covers.
 	watch := f.pullRequestWatch(t, wakeup.ID)
-	require.False(t, watch.NextPollAt.After(limit), "the retry stays inside the final retry window")
-	require.True(t, watch.NextPollAt.Before(limit), "the retry lands one poller pass short, so a pass before the cutoff can still read a re-linked token")
-	require.WithinDuration(t, limit, watch.NextPollAt, time.Minute)
+	require.WithinDuration(t, expiresAt.Add(time.Second).Add(pullRequestErrorRetry), watch.NextPollAt, time.Minute)
+	require.True(t, watch.NextPollAt.After(expiresAt.Add(time.Second)), "the retry never lands at or before the pass")
 	require.True(t, watch.PolledAt.IsZero(), "a failed read covers nothing")
 
 	// The retry reads through the expiry and delivers the activity.
 	merged := openPullRequest(gitprovider.CheckStatePending)
 	merged.State, merged.ClosedAt = gitprovider.PRStateMerged, expiresAt.Add(-time.Minute)
 	fake.set(merged, nil)
-	worker.pollAndWake(ctx, limit.Add(time.Second))
+	worker.pollAndWake(ctx, watch.NextPollAt.Add(time.Second))
 	require.Len(t, f.wakeMessages(t, chat, wakeup.Prompt), 1)
 	got := f.wakeup(t, wakeup.ID)
 	require.Equal(t, forkdb.ChatWakeupStatusCompleted, got.Status)
 	require.Equal(t, "done", got.StatusReason.String)
 }
 
-// A shared read of one pull request as one owner covers watches with
-// different wake-up expiries, and a failed auth read clamps each watch
-// against its own final retry window, not against the first row's.
+// A shared read of one pull request as one owner covers watches whose
+// wake-ups differ in expiry: a near-expiry watch retries like any other
+// failed read, and one without an expiry keeps the hour-long auth retry.
 func TestWakeupPullRequestAuthInvalidSharedRead(t *testing.T) {
 	t.Parallel()
 	f := newWorkerTestFixture(t)
 	ctx := testutil.Context(t, testutil.WaitLong)
 	chat := f.createWakeupChat(t)
 	// The first inserted watch is the first row of the claim, and its
-	// wake-up has no expiry: without the per-row clamp the read would
-	// schedule the second watch past its final retry window.
-	_ = f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{
+	// wake-up has no expiry: it takes the hour-long auth retry, while the
+	// watch of the near-expiry wake-up behaves like any other failed read.
+	first := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{
 		Kind: forkdb.ChatWakeupKindEvents,
 	}, pullRequestEvents(pullRequestEventKinds, testHeadSHA, gitprovider.CheckStatePending)...)
 	expiresAt := wakeupTestSlot
@@ -902,12 +907,15 @@ func TestWakeupPullRequestAuthInvalidSharedRead(t *testing.T) {
 
 	worker.pollAndWake(ctx, expiresAt.Add(time.Second))
 	require.Empty(t, f.wakeMessages(t, chat, expiring.Prompt))
-	limit := expiresAt.Add(pullRequestFinalRetryWindow)
 	watch := f.pullRequestWatch(t, expiring.ID)
-	require.False(t, watch.NextPollAt.After(limit), "the retry stays inside the final retry window of its own wake-up")
-	require.True(t, watch.NextPollAt.Before(limit), "the retry lands one poller pass short, so a pass before the cutoff can still read a re-linked token")
-	require.WithinDuration(t, limit, watch.NextPollAt, time.Minute)
+	// The expiry is near, so the watch behaves like any other failed read.
+	require.WithinDuration(t, expiresAt.Add(time.Second).Add(pullRequestErrorRetry), watch.NextPollAt, time.Minute)
+	require.True(t, watch.NextPollAt.After(expiresAt.Add(time.Second)), "the retry never lands at or before the pass")
 	require.True(t, watch.PolledAt.IsZero(), "a failed read covers nothing")
+	// The other wake-up has no expiry, so its watch takes the hour-long
+	// auth retry: a re-link that lands within the hour is picked up then.
+	early := f.pullRequestWatchOfWakeup(t, first.ID)
+	require.True(t, early.NextPollAt.After(expiresAt.Add(time.Minute)), "the no-expiry watch keeps its auth retry, got %s", early.NextPollAt)
 }
 
 // A done child counts at a final poll that runs on time, but not at one that

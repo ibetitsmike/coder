@@ -200,31 +200,36 @@ func (p *Server) readPullRequest(ctx context.Context, fdb forkdb.Store, rows []f
 				next = rateLimit.RetryAfter
 			}
 		} else if errors.Is(err, gitprovider.ErrGitHubAuthInvalid) && ctx.Err() == nil {
-			next = now.Add(pullRequestAuthRetry)
-			// The waker stops waiting for a read past the final retry
-			// window of the wake-up's expiry, so a retry of the last read
-			// cannot schedule past it. It runs one pass every
-			// pullRequestPollerInterval, so the clamp stops one pass short
-			// of the window's end: at the end itself the waker completes
-			// the wake-up before such a read gets in, and the re-link that
-			// lands during the window loses its activity. A shared read
-			// covers watches with different expiries, so each row clamps
-			// against its own wake-up.
+			// A revoked token stays unusable until its owner re-links the
+			// provider, so an early retry only spends requests. Near or past
+			// the wake-up's expiry the retry behaves like any other failed
+			// read, through the same final-window handling below, so a
+			// re-link during the last window can still deliver and no
+			// timestamp lands at or before now.
+			authInvalid := true
 			for _, row := range rows {
-				rowNext := next
-				if expiresAt := row.WakeupExpiresAt; expiresAt.Valid {
-					if limit := expiresAt.Time.Add(pullRequestFinalRetryWindow - pullRequestPollerInterval); rowNext.After(limit) {
-						rowNext = limit
-					}
+				if expiresAt := row.WakeupExpiresAt; expiresAt.Valid && now.Add(pullRequestAuthRetry).After(expiresAt.Time) {
+					authInvalid = false
+					break
 				}
-				p.logger.Warn(ctx, "pull request poller cannot read a pull request until its owner re-links the provider",
-					slog.F("pull_request_url", url),
-					slog.F("owner_id", row.OwnerID),
-					slogError(err),
-				)
-				p.recordPullRequestPoll(ctx, fdb, row, pullRequestPollPatch{NextPollAt: rowNext}, "")
 			}
-			return
+			if authInvalid {
+				next = now.Add(pullRequestAuthRetry)
+				for _, row := range rows {
+					p.logger.Warn(ctx, "pull request poller cannot read a pull request until its owner re-links the provider",
+						slog.F("pull_request_url", url),
+						slog.F("owner_id", row.OwnerID),
+						slogError(err),
+					)
+					p.recordPullRequestPoll(ctx, fdb, row, pullRequestPollPatch{NextPollAt: next}, "")
+				}
+				return
+			}
+			p.logger.Warn(ctx, "pull request poller cannot read a pull request until its owner re-links the provider",
+				slog.F("pull_request_url", url),
+				slog.F("owner_id", rows[0].OwnerID),
+				slogError(err),
+			)
 		} else if ctx.Err() == nil {
 			p.logger.Warn(ctx, "pull request poller could not read a pull request",
 				slog.F("pull_request_url", url),

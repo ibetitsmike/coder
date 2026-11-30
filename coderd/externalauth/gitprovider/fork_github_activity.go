@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -97,6 +98,11 @@ var ErrGitHubAuthInvalid = xerrors.New("the GitHub token is invalid or was revok
 // returns nil for every other status.
 func forkGitHubStatusError(resp *http.Response) error {
 	if resp.StatusCode == http.StatusUnauthorized {
+		// The GitHub body is suppressed, but it is still drained, so the
+		// transport can reuse the connection: a revoked token shared by
+		// concurrent rows would otherwise force one connection per failed
+		// request.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 8192))
 		return xerrors.Errorf("github request failed with status 401: %w", ErrGitHubAuthInvalid)
 	}
 	return nil

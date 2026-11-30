@@ -54,8 +54,16 @@ func (api *API) forkChatPullRequestActivity(ctx context.Context, ownerID uuid.UU
 		if refreshErr != nil && !externalauth.IsInvalidTokenError(refreshErr) {
 			// A transient refresh failure is retryable without the owner,
 			// so keep it instead of reading with the stale token: a 401
-			// from that read would read as a revoked credential.
-			return nil, xerrors.Errorf("refresh external auth link: %w", refreshErr)
+			// from that read would read as a revoked credential. The
+			// refresh error may carry the provider's response body, so the
+			// tool error names only the retry, and the full error goes to
+			// the log.
+			api.Logger.Warn(ctx, "failed to refresh external auth token for a pull request read",
+				slog.F("provider_id", config.ID),
+				slog.F("user_id", ownerID),
+				slog.Error(refreshErr),
+			)
+			return nil, xerrors.New("refresh the external auth link failed; the watch retries")
 		}
 		if refreshErr == nil {
 			link = refreshed

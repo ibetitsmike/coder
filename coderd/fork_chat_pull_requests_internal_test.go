@@ -115,9 +115,9 @@ func TestForkChatPullRequestActivity(t *testing.T) {
 }
 
 // A refresh that succeeds but whose validation fails transiently, not
-// because the credentials are invalid, stays retryable: the read returns the
-// refresh error instead of sending the stored token and reading its 401 as a
-// revoked credential.
+// because the credentials are invalid, stays retryable: the read returns a
+// sanitized error without the provider's response body instead of sending
+// the stored token and reading its 401 as a revoked credential.
 func TestForkChatPullRequestActivityTransientRefreshFailure(t *testing.T) {
 	t.Parallel()
 	db, _ := dbtestutil.NewDB(t)
@@ -133,9 +133,11 @@ func TestForkChatPullRequestActivityTransientRefreshFailure(t *testing.T) {
 		case "/validate":
 			// A transient validation failure after a successful refresh.
 			// The 503 status escapes the refresh as a plain error, not an
-			// InvalidTokenError, so the credentials stay retryable.
+			// InvalidTokenError, so the credentials stay retryable, and its
+			// body must not reach the tool error.
 			refreshAttempts.Add(1)
 			rw.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = rw.Write([]byte(`upstream diagnostic page`))
 		default:
 			t.Errorf("unexpected provider request: %s", r.URL.Path)
 			http.NotFound(rw, r)
@@ -181,8 +183,10 @@ func TestForkChatPullRequestActivityTransientRefreshFailure(t *testing.T) {
 	ctx := testutil.Context(t, testutil.WaitShort)
 
 	_, err := api.forkChatPullRequestActivity(ctx, owner.ID, github.URL+"/org/repo/pull/7", time.Now(), true, "")
-	require.ErrorContains(t, err, "refresh external auth link")
+	require.ErrorContains(t, err, "refresh the external auth link failed")
 	require.NotErrorIs(t, err, gitprovider.ErrGitHubAuthInvalid)
+	// The refresh error's provider body must not reach the tool error.
+	require.NotContains(t, err.Error(), "upstream diagnostic page")
 	// The read must stop at the failed refresh and never send the stored
 	// token to the pull request endpoint.
 	require.Zero(t, pullRequestReads.Load())
