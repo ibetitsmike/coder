@@ -147,6 +147,18 @@ func TestForkChatModelAliases(t *testing.T) {
 	})
 	require.NoError(t, err, "a legacy config with a stored auto alias stays updatable")
 	_, err = legacyClient.UpdateChatModel(ctx, legacyOrg, legacyAliased.ID, codersdk.UpdateChatModelRequest{
+		ModelConfig: &codersdk.ChatModelCallConfig{Aliases: []string{"auto", "slow"}},
+	})
+	require.NoError(t, err, "a new alias list that keeps the stored auto alias succeeds")
+	_, err = legacyClient.UpdateChatModel(ctx, legacyOrg, legacyAliased.ID, codersdk.UpdateChatModelRequest{
+		ModelConfig: &codersdk.ChatModelCallConfig{Aliases: []string{"slow", "fast"}},
+	})
+	require.NoError(t, err, "a new alias list that keeps only stored aliases succeeds")
+	_, err = legacyClient.UpdateChatModel(ctx, legacyOrg, legacyAliased.ID, codersdk.UpdateChatModelRequest{
+		ModelConfig: &codersdk.ChatModelCallConfig{Aliases: []string{"slow", "inherit"}},
+	})
+	requireInvalid(t, err, `alias "inherit" is reserved: a custom agent definition with model "inherit" runs on the parent chat's model`)
+	_, err = legacyClient.UpdateChatModel(ctx, legacyOrg, legacyAliased.ID, codersdk.UpdateChatModelRequest{
 		ModelConfig: &codersdk.ChatModelCallConfig{Aliases: []string{"slow"}},
 	})
 	require.NoError(t, err, "dropping the reserved alias clears it")

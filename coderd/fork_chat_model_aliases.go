@@ -92,17 +92,33 @@ func validateChatModelAliases(
 // already had stored, so validateChatModelAliases can grandfather them on
 // updates. A deployment upgraded from a version that allowed the spawn
 // model values "auto" and "inherit" as aliases keeps such configs usable:
-// unrelated updates such as disabling the config must not fail, and every
-// alias the stored list already contained stays accepted until the caller
-// changes the alias list itself.
-func chatModelConfigStoredAliases(options json.RawMessage, _ *codersdk.ChatModelCallConfig) map[string]struct{} {
+// unrelated updates such as disabling the config must not fail. A request
+// that carries no model config leaves the stored alias list untouched, so
+// every stored alias survives. A request that replaces the alias list
+// grandfathers only the aliases it keeps from the stored list, so newly
+// added reserved aliases stay rejected.
+func chatModelConfigStoredAliases(options json.RawMessage, requestedModelConfig *codersdk.ChatModelCallConfig) map[string]struct{} {
 	stored := make(map[string]struct{})
 	config := unmarshalChatModelCallConfig(options)
 	if config == nil {
 		return stored
 	}
-	for _, alias := range config.Aliases {
-		stored[alias] = struct{}{}
+	requested := requestedModelConfig
+	if requested == nil {
+		// The request carries no model config, so the stored alias list is
+		// untouched and every stored alias survives.
+		requested = config
+	} else if len(requested.Aliases) == 0 {
+		// A request that omits the aliases key keeps the stored aliases too.
+		requested = config
+	}
+	for _, alias := range requested.Aliases {
+		for _, old := range config.Aliases {
+			if old == alias {
+				stored[alias] = struct{}{}
+				break
+			}
+		}
 	}
 	return stored
 }
