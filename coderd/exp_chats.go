@@ -5117,8 +5117,7 @@ func (api *API) resolveGitProvider(ctx context.Context, origin string) gitprovid
 // preferring the config matching origin and falling back to any config.
 // It skips provider validation for tokens passing OAuthToken().Valid(),
 // because provider validation would not change which token is returned.
-// A transient refresh failure returns as an error, so the caller does not
-// read with a stale token. An invalid token still falls back to the token
+// When RefreshToken returns an error, the resolver returns the access token
 // read before that call.
 func (api *API) resolveChatGitAccessToken(
 	ctx context.Context,
@@ -5126,10 +5125,6 @@ func (api *API) resolveChatGitAccessToken(
 	origin string,
 ) (*string, error) {
 	origin = strings.TrimSpace(origin)
-
-	// A transient refresh failure is retryable without the owner, so it
-	// is kept until every candidate has failed to yield a token.
-	var transientErr error
 
 	// If we have an origin, find the specific matching config first.
 	// This ensures multi-provider setups (github.com + GHE) get the
@@ -5150,24 +5145,14 @@ func (api *API) resolveChatGitAccessToken(
 			if err != nil {
 				continue
 			}
-			var matchingTransient error
 			if !link.OAuthToken().Valid() {
 				//nolint:gocritic // System context carried through for token refresh.
 				refreshed, refreshErr := config.RefreshToken(dbauthz.AsSystemRestricted(ctx), api.Database, link)
-				if refreshErr != nil && !externalauth.IsInvalidTokenError(refreshErr) {
-					// A transient refresh failure is retryable without the
-					// owner, so keep it instead of reading with the stale
-					// token: a 401 from that read would read as a revoked
-					// credential. Another matching config may still hold a
-					// usable token, so the resolver continues and returns a
-					// transient error only if none does.
-					matchingTransient = xerrors.Errorf("refresh external auth link: %w", refreshErr)
-					transientErr = matchingTransient
-				}
 				if refreshErr == nil {
 					link = refreshed
 				}
 			}
+
 			token := strings.TrimSpace(link.OAuthAccessToken)
 			if token != "" {
 				return new(token), nil
@@ -5206,20 +5191,9 @@ func (api *API) resolveChatGitAccessToken(
 		}
 
 		cfg, hasConfig := configs[providerID]
-		var providerTransient error
 		if hasConfig && !link.OAuthToken().Valid() {
 			//nolint:gocritic // System context carried through for token refresh.
 			refreshed, refreshErr := cfg.RefreshToken(dbauthz.AsSystemRestricted(ctx), api.Database, link)
-			if refreshErr != nil && !externalauth.IsInvalidTokenError(refreshErr) {
-				// A transient refresh failure is retryable without the
-				// owner, so keep it instead of reading with the stale
-				// token: a 401 from that read would read as a revoked
-				// credential. Another config may still hold a usable
-				// token, so the resolver continues and returns a transient
-				// error only if none does.
-				providerTransient = xerrors.Errorf("refresh external auth link: %w", refreshErr)
-				transientErr = providerTransient
-			}
 			if refreshErr != nil {
 				api.Logger.Debug(ctx, "failed to refresh external auth token for chat diff",
 					slog.F("provider_id", providerID),
@@ -5230,15 +5204,13 @@ func (api *API) resolveChatGitAccessToken(
 				link = refreshed
 			}
 		}
+
 		token := strings.TrimSpace(link.OAuthAccessToken)
 		if token != "" {
 			return new(token), nil
 		}
 	}
 
-	if transientErr != nil {
-		return nil, transientErr
-	}
 	return nil, gitsync.ErrNoTokenAvailable
 }
 
