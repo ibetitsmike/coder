@@ -9012,7 +9012,7 @@ func (api *API) createChatModelConfig(rw http.ResponseWriter, r *http.Request) {
 		if err := validateChatModelConfigProviderModel(lockedAIProvider, insertParams.Model, req.ModelConfig); err != nil {
 			return err
 		}
-		if err := validateChatModelAliases(ctx, tx, insertParams.OrganizationID, inserted.ID, insertParams.AIProviderID, insertParams.Options); err != nil {
+		if err := validateChatModelAliases(ctx, tx, insertParams.OrganizationID, inserted.ID, insertParams.AIProviderID, insertParams.Options, nil); err != nil {
 			return err
 		}
 		providerType = lockedAIProvider.Type
@@ -9212,7 +9212,7 @@ func (api *API) updateChatModelConfig(rw http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		if err := validateChatModelAliases(ctx, tx, lockedExisting.OrganizationID, lockedExisting.ID, updateParams.AIProviderID, updateParams.Options); err != nil {
+		if err := validateChatModelAliases(ctx, tx, lockedExisting.OrganizationID, lockedExisting.ID, updateParams.AIProviderID, updateParams.Options, chatModelConfigStoredAliases(lockedExisting.Options, req.ModelConfig)); err != nil { // fork: grandfather the stored aliases
 			return err
 		}
 

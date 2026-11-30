@@ -1,6 +1,7 @@
 package coderd_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -132,4 +133,21 @@ func TestForkChatModelAliases(t *testing.T) {
 		Model: "inherit",
 	})
 	requireReservedName(t, err, `model "inherit" is reserved: spawn_agent's model "inherit" names the special value instead`)
+
+	// The same grandfathering covers the formerly valid auto alias: the
+	// stored alias list survives an unrelated update, and only a request
+	// that changes the alias list itself is rejected.
+	legacyAliased := dbgen.ChatModelConfig(t, rawDB, database.ChatModelConfig{
+		AIProviderID:   uuid.NullUUID{UUID: legacyProvider.ID, Valid: true},
+		OrganizationID: legacyOrg,
+		Options:        json.RawMessage(`{"max_output_tokens":1,"aliases":["auto","slow","fast"]}`),
+	})
+	_, err = legacyClient.UpdateChatModel(ctx, legacyOrg, legacyAliased.ID, codersdk.UpdateChatModelRequest{
+		Enabled: &[]bool{false}[0],
+	})
+	require.NoError(t, err, "a legacy config with a stored auto alias stays updatable")
+	_, err = legacyClient.UpdateChatModel(ctx, legacyOrg, legacyAliased.ID, codersdk.UpdateChatModelRequest{
+		ModelConfig: &codersdk.ChatModelCallConfig{Aliases: []string{"slow"}},
+	})
+	require.NoError(t, err, "dropping the reserved alias clears it")
 }
