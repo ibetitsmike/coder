@@ -32,7 +32,10 @@ const (
 	pullRequestErrorRetry = 5 * time.Minute
 	// pullRequestAuthRetry is the next poll after a read that GitHub
 	// answered 401: the token is unusable until its owner re-links the
-	// provider, so polling sooner would only spend requests.
+	// provider, so polling sooner would only spend requests. A watch whose
+	// wake-up expires within that hour retries after pullRequestErrorRetry
+	// instead, through the ordinary final-window handling, so a re-link in
+	// the last window can still deliver.
 	pullRequestAuthRetry = time.Hour
 	// pullRequestFinalRetryWindow is how long after the expiry a failed
 	// final poll is retried, so a rate limit at the expiry does not lose the

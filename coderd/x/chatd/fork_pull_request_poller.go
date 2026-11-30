@@ -218,20 +218,22 @@ func (p *Server) readPullRequest(ctx context.Context, fdb forkdb.Store, rows []f
 			}
 			if len(authRows) > 0 {
 				authNext := now.Add(pullRequestAuthRetry)
+				p.logger.Warn(ctx, "pull request poller cannot read a pull request until its owner re-links the provider",
+					slog.F("pull_request_url", url),
+					slog.F("owner_id", rows[0].OwnerID),
+					slogError(err),
+				)
 				for _, row := range authRows {
-					p.logger.Warn(ctx, "pull request poller cannot read a pull request until its owner re-links the provider",
-						slog.F("pull_request_url", url),
-						slog.F("owner_id", row.OwnerID),
-						slogError(err),
-					)
 					p.recordPullRequestPoll(ctx, fdb, row, pullRequestPollPatch{NextPollAt: authNext}, "")
 				}
 			}
-			p.logger.Warn(ctx, "pull request poller cannot read a pull request until its owner re-links the provider",
-				slog.F("pull_request_url", url),
-				slog.F("owner_id", rows[0].OwnerID),
-				slogError(err),
-			)
+			if len(errorRows) > 0 {
+				p.logger.Warn(ctx, "pull request poller cannot read a pull request until its owner re-links the provider",
+					slog.F("pull_request_url", url),
+					slog.F("owner_id", rows[0].OwnerID),
+					slogError(err),
+				)
+			}
 			// Only the rows whose expiry is near or past keep the ordinary
 			// error retry; the others were already recorded.
 			rows = errorRows
