@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/codersdk"
 )
 
@@ -39,6 +40,25 @@ func validateChatModelConfigNames(model string, displayName string) *chatModelCo
 	}
 	if reserved(displayName) {
 		return invalid("display name", displayName)
+	}
+	return nil
+}
+
+// validateChatModelConfigNameChange applies validateChatModelConfigNames to
+// an update. A config that already carries a reserved name can still be
+// updated, for example to disable it; the reservation fires only when the
+// request itself changes the model or display name to a reserved value.
+// An empty request field keeps the stored value and is never a change.
+func validateChatModelConfigNameChange(existing database.ChatModelConfig, model string, displayName string) *chatModelConfigProviderModelError {
+	if trimmed := strings.TrimSpace(model); trimmed != "" && !strings.EqualFold(existing.Model, trimmed) {
+		if err := validateChatModelConfigNames(trimmed, ""); err != nil {
+			return err
+		}
+	}
+	if trimmed := strings.TrimSpace(displayName); trimmed != "" && !strings.EqualFold(existing.DisplayName, trimmed) {
+		if err := validateChatModelConfigNames("", trimmed); err != nil {
+			return err
+		}
 	}
 	return nil
 }

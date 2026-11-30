@@ -8,6 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/coderd/coderdtest"
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -95,4 +98,38 @@ func TestForkChatModelAliases(t *testing.T) {
 		Model:        "gpt-5",
 	})
 	requireInvalid(t, err, `alias "fast" already belongs to model "gpt-5-mini"`)
+
+	// A config that already carries a reserved name, inserted directly into
+	// the database before the reservation existed, stays updatable as long
+	// as a request does not change one of the reserved names itself.
+	rawDB, pubsub := dbtestutil.NewDB(t)
+	legacyClient := newChatClient(t, func(opts *coderdtest.Options) {
+		opts.Database = rawDB
+		opts.Pubsub = pubsub
+	})
+	legacyOrg := coderdtest.CreateFirstUser(t, legacyClient.Client).OrganizationID
+	legacyProvider := createAIProviderForTest(t, legacyClient, "openai", "test-api-key")
+	legacy := dbgen.ChatModelConfig(t, rawDB, database.ChatModelConfig{
+		AIProviderID:   uuid.NullUUID{UUID: legacyProvider.ID, Valid: true},
+		Model:          "Auto",
+		DisplayName:    "inherit",
+		OrganizationID: legacyOrg,
+	})
+	updated, err := legacyClient.UpdateChatModel(ctx, legacyOrg, legacy.ID, codersdk.UpdateChatModelRequest{
+		Enabled: &[]bool{false}[0],
+	})
+	require.NoError(t, err, "a legacy config with a reserved name stays updatable")
+	require.False(t, updated.Enabled)
+	_, err = legacyClient.UpdateChatModel(ctx, legacyOrg, legacy.ID, codersdk.UpdateChatModelRequest{
+		Model: "Auto",
+	})
+	require.NoError(t, err, "restoring the stored name is not a change")
+	_, err = legacyClient.UpdateChatModel(ctx, legacyOrg, legacy.ID, codersdk.UpdateChatModelRequest{
+		DisplayName: "Inherit",
+	})
+	require.NoError(t, err, "restoring the stored display name in another case is not a change")
+	_, err = legacyClient.UpdateChatModel(ctx, legacyOrg, legacy.ID, codersdk.UpdateChatModelRequest{
+		Model: "inherit",
+	})
+	requireReservedName(t, err, `model "inherit" is reserved: spawn_agent's model "inherit" names the special value instead`)
 }

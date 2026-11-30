@@ -9146,8 +9146,8 @@ func (api *API) updateChatModelConfig(rw http.ResponseWriter, r *http.Request) {
 		if trimmed := strings.TrimSpace(req.DisplayName); trimmed != "" {
 			displayName = trimmed
 		}
-		if err := validateChatModelConfigNames(model, displayName); err != nil { // fork: spawn_agent reserves "auto" and "inherit"
-			return err
+		if nameErr := validateChatModelConfigNameChange(lockedExisting, req.Model, req.DisplayName); nameErr != nil { // fork: spawn_agent reserves "auto" and "inherit"
+			return nameErr
 		}
 		enabled := lockedExisting.Enabled
 		if req.Enabled != nil {
