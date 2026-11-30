@@ -48,7 +48,8 @@ var cursorConfigDirOverride = func() string { return os.Getenv(cursorConfigDirEn
 
 // cursorConfigDir returns the user-level Cursor directory: CURSOR_CONFIG_DIR
 // when set, then $XDG_CONFIG_HOME/cursor on the platforms where Cursor honors
-// it, then the home-level .cursor directory.
+// the override (Linux and the BSDs), then the home-level .cursor directory.
+// On macOS Cursor reads ~/.cursor directly and ignores XDG_CONFIG_HOME.
 func cursorConfigDir() string {
 	dir := ""
 	if cursorConfigDirOverride != nil {
@@ -65,10 +66,13 @@ func cursorConfigDir() string {
 	return "~/.cursor"
 }
 
-// xdgConfigHome returns XDG_CONFIG_HOME, or "" on Windows, where the XDG
-// basedir spec does not apply and Cursor reads the home-level directory.
+// xdgConfigHome returns XDG_CONFIG_HOME, or "" where the override does not
+// apply: on Windows the XDG basedir spec does not apply, and Cursor's docs
+// scope XDG_CONFIG_HOME to Linux and the BSDs, so on macOS Cursor reads the
+// home-level directory.
 func xdgConfigHome() string {
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows", "darwin":
 		return ""
 	}
 	return os.Getenv("XDG_CONFIG_HOME")

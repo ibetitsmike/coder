@@ -198,39 +198,68 @@ func TestManager_CursorSkillsBuiltinRootFollowsCapability(t *testing.T) {
 
 // The user-level Cursor root keeps the built-in precedence: a skill in a
 // user-added source outranks the Cursor twin, and the Cursor twin outranks
-// the working directory's twin, exactly like ~/.coder/skills.
+// the working directory's twin, exactly like ~/.coder/skills. The test
+// drives a Manager through its push negotiation so the assertion exercises
+// the root order scanRootsLocked actually produces, not a hand-built list.
 func TestManager_CursorSkillsBuiltinRootPrecedence(t *testing.T) {
-	// newTestManager appends the built-ins between the sources and the
-	// working directory, so resolving in that order shows what dedup keeps.
-	cursorDir := t.TempDir()
+	// Point the user-level Cursor tree at a private directory: the
+	// package's TestMain shares HOME across parallel tests, so the test
+	// must not write into it. The subtests stay sequential because they
+	// swap a process-wide hook. The temp dirs are resolved because the
+	// Manager canonicalizes its roots.
+	cursorDir := testutil.TempDirResolved(t)
 	restore := agentcontext.SetForkCursorConfigDirOverride(cursorDir)
 	t.Cleanup(restore)
-	sourceDir := t.TempDir()
-	workDir := t.TempDir()
+	sourceDir := testutil.TempDirResolved(t)
+	workDir := testutil.TempDirResolved(t)
 	mustWriteSkill(t, filepath.Join(sourceDir, ".cursor", "skills"), "ts-fix", "user source")
 	mustWriteSkill(t, filepath.Join(cursorDir, "skills"), "ts-fix", "user level")
 	mustWriteSkill(t, filepath.Join(workDir, "skills"), "ts-fix", "working directory")
 
-	r := &agentcontext.Resolver{CursorSkillsAdvertised: func() bool { return true }}
-	snap := r.Resolve([]agentcontext.ScanRoot{
-		{Path: sourceDir, UserSource: sourceDir},
-		{Path: filepath.Join(cursorDir, "skills")},
-		{Path: workDir},
-	})
-	got := skillByName(snap.Resources, "ts-fix")
-	require.NotNil(t, got)
-	require.Equal(t, "user source", got.Description,
-		"a user-added source outranks the user-level Cursor root")
+	for _, tc := range []struct {
+		name       string
+		withSource bool
+		want       string
+	}{
+		{name: "user source outranks the Cursor root", withSource: true, want: "user source"},
+		{name: "Cursor root outranks the working directory", withSource: false, want: "user level"},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			opts := agentcontext.ManagerOptions{
+				WorkingDir: func() string { return workDir },
+			}
+			if tc.withSource {
+				opts.InitialSources = []agentcontext.Source{{Path: sourceDir}}
+			}
+			m := newTestManager(t, opts)
 
-	// Without the source, the Cursor root wins over the working directory.
-	snap = r.Resolve([]agentcontext.ScanRoot{
-		{Path: filepath.Join(cursorDir, "skills")},
-		{Path: workDir},
-	})
-	got = skillByName(snap.Resources, "ts-fix")
-	require.NotNil(t, got)
-	require.Equal(t, "user level", got.Description,
-		"the user-level Cursor root outranks the working directory, like ~/.coder/skills")
+			// The Manager wires its root list and resolver gate to the
+			// atomic that a push response sets, so drive the capability
+			// through RunPush instead of injecting a resolver callback.
+			p := newFakePusher()
+			p.mu.Lock()
+			p.resp = &agentcontext.PushResponse{Accepted: true, ForkCursorSkills: true}
+			p.mu.Unlock()
+			ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitShort))
+			defer cancel()
+			pushDone := make(chan error, 1)
+			go func() {
+				pushDone <- m.RunPush(ctx, p, agentcontext.PushOptions{
+					Logger: testutil.Logger(t).Named("push"),
+				})
+			}()
+			settled := waitSettled(t, p, 1)
+
+			got := skillByName(settled[len(settled)-1].Resources, "ts-fix")
+			require.NotNil(t, got, "one valid ts-fix survives deduplication")
+			require.Equal(t, tc.want, got.Description,
+				"the winner follows the Manager's root order")
+
+			cancel()
+			require.ErrorIs(t, <-pushDone, context.Canceled)
+		})
+	}
 }
 
 // A resolver with no capability callback, and one with it off, discovers
