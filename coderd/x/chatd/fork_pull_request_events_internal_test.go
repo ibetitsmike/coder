@@ -908,14 +908,16 @@ func TestWakeupPullRequestAuthInvalidSharedRead(t *testing.T) {
 	worker.pollAndWake(ctx, expiresAt.Add(time.Second))
 	require.Empty(t, f.wakeMessages(t, chat, expiring.Prompt))
 	watch := f.pullRequestWatch(t, expiring.ID)
-	// The expiry is near, so the watch behaves like any other failed read.
+	// The expiry is near, so the watch behaves like any other failed read:
+	// it retries after pullRequestErrorRetry, which the final retry window
+	// covers.
 	require.WithinDuration(t, expiresAt.Add(time.Second).Add(pullRequestErrorRetry), watch.NextPollAt, time.Minute)
 	require.True(t, watch.NextPollAt.After(expiresAt.Add(time.Second)), "the retry never lands at or before the pass")
 	require.True(t, watch.PolledAt.IsZero(), "a failed read covers nothing")
 	// The other wake-up has no expiry, so its watch takes the hour-long
 	// auth retry: a re-link that lands within the hour is picked up then.
 	early := f.pullRequestWatchOfWakeup(t, first.ID)
-	require.True(t, early.NextPollAt.After(expiresAt.Add(time.Minute)), "the no-expiry watch keeps its auth retry, got %s", early.NextPollAt)
+	require.WithinDuration(t, expiresAt.Add(time.Second).Add(pullRequestAuthRetry), early.NextPollAt, time.Second)
 }
 
 // A done child counts at a final poll that runs on time, but not at one that

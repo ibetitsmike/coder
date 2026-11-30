@@ -183,7 +183,7 @@ func TestForkChatPullRequestActivityTransientRefreshFailure(t *testing.T) {
 	ctx := testutil.Context(t, testutil.WaitShort)
 
 	_, err := api.forkChatPullRequestActivity(ctx, owner.ID, github.URL+"/org/repo/pull/7", time.Now(), true, "")
-	require.ErrorContains(t, err, "refresh the external auth link failed")
+	require.ErrorContains(t, err, "refreshing the external auth link failed, try again shortly")
 	require.NotErrorIs(t, err, gitprovider.ErrGitHubAuthInvalid)
 	// The refresh error's provider body must not reach the tool error.
 	require.NotContains(t, err.Error(), "upstream diagnostic page")

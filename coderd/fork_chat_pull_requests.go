@@ -63,7 +63,7 @@ func (api *API) forkChatPullRequestActivity(ctx context.Context, ownerID uuid.UU
 				slog.F("user_id", ownerID),
 				slog.Error(refreshErr),
 			)
-			return nil, xerrors.New("refresh the external auth link failed; the watch retries")
+			return nil, xerrors.New("refreshing the external auth link failed, try again shortly")
 		}
 		if refreshErr == nil {
 			link = refreshed
