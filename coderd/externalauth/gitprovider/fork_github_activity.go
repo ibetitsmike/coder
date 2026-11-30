@@ -8,6 +8,8 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -85,6 +87,26 @@ type CheckSummary struct {
 // ErrPullRequestActivityUnsupported is returned by FetchPullRequestActivity
 // for providers other than GitHub.
 var ErrPullRequestActivityUnsupported = xerrors.New("pull request activity is only available for GitHub")
+
+// ErrGitHubAuthInvalid is returned when GitHub rejects the token with 401,
+// such as a token that GitHub revoked or that was deleted with its account.
+// Its text carries no GitHub response body.
+var ErrGitHubAuthInvalid = xerrors.New("the GitHub token is invalid or was revoked (401)")
+
+// forkGitHubStatusError maps a GitHub status that fork code handles to its
+// error before the generic one builds a message with the GitHub body. It
+// returns nil for every other status.
+func forkGitHubStatusError(resp *http.Response) error {
+	if resp.StatusCode == http.StatusUnauthorized {
+		// The GitHub body is suppressed, but it is still drained, so the
+		// transport can reuse the connection: a revoked token shared by
+		// concurrent rows would otherwise force one connection per failed
+		// request.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 8192))
+		return xerrors.Errorf("github request failed with status 401: %w", ErrGitHubAuthInvalid)
+	}
+	return nil
+}
 
 // FetchPullRequestActivity reads the activity of the pull request ref since
 // since. Reviews and comments by the token's own user are left out, so an
@@ -211,7 +233,7 @@ func FetchPullRequestActivity(
 	}
 	commitEndpoint := repoEndpoint + "/commits/" + url.PathEscape(pull.Head.SHA)
 
-	// GitHub keeps every run of a commit, so a check that was cancelled and
+	// GitHub keeps every run of a commit, so a check that was canceled and
 	// then run again appears twice. Only the newest run of each check name
 	// in each check suite counts, which matches GitHub's status rollup. A
 	// suite belongs to one app, and two workflows are two suites.
@@ -261,6 +283,8 @@ func FetchPullRequestActivity(
 			continue
 		}
 		switch strings.ToLower(run.Conclusion) {
+		// GitHub spells the cancelled conclusion with two l in its API.
+		//nolint:misspell // GitHub's check run conclusion is spelled cancelled.
 		case "failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale":
 			checks.Failed++
 		}

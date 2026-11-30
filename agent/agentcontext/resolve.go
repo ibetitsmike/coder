@@ -163,8 +163,9 @@ type Resolver struct {
 // ScanRoot describes a single directory or file the resolver
 // should examine.
 type ScanRoot struct {
-	// Path is the absolute path. Symlinks should already be
-	// resolved.
+	// Path is the absolute path. For a single-file root, callers
+	// must not resolve symlinks: the resolver needs the link path
+	// to enforce the symlink boundary.
 	Path string
 	// UserSource is the canonical source path the user
 	// declared, when this root came from a user-added Source.
@@ -355,57 +356,65 @@ const maxSourcePathBytes = 1024
 // push capability is advertised; without it nothing is discovered
 // from that root, top-level files included.
 func (r *Resolver) discoverIn(root ScanRoot, out *[]Resource, seenID map[string]int) {
-	info, err := statNoted(root.Path)
+	// Stat follows symlinks and Windows junctions, so a linked
+	// directory is scanned as a directory root.
+	if info, err := statNoted(root.Path); err == nil && info.IsDir() {
+		pack, rootIsPack := readPluginManifest(root.Path)
+		if rootIsPack {
+			// A pack root is wholly pack content. Without the advertised
+			// capability nothing may be discovered from it, top-level files
+			// included: an older replica pins unmarked rows as ordinary
+			// context, so the marker alone cannot protect them.
+			if !r.packRowsAdvertised() {
+				return
+			}
+			if len(pack.ManifestPath) > maxSourcePathBytes {
+				// Same transport limit as emitPacks: the stamped rows would
+				// carry a source_path coderd rejects, sinking the whole
+				// snapshot. Discover nothing from this pack root.
+				return
+			}
+			// The scan root is itself a pack. Its resources must carry the
+			// manifest path so the fork-plugin gate can drop them, so the
+			// pack walk owns skills and agents (ordinary container
+			// discovery would claim the same files unstamped), and the
+			// root's own instruction files are stamped with it too.
+			topLevelStart := len(*out)
+			r.discoverTopLevelFiles(root, out, seenID)
+			for i := topLevelStart; i < len(*out); i++ {
+				(*out)[i].SourcePath = pack.ManifestPath
+			}
+			r.emitPacks(root, out, seenID)
+			return
+		}
+		r.discoverTopLevelFiles(root, out, seenID)
+		for _, container := range skillContainersFor(root.Path) {
+			if isForkSkillContainer(root.Path, container) && !r.cursorSkillsAdvertised() { // fork: cursor skills
+				continue
+			}
+			r.emitSkillsFromContainer(container, root, out, seenID)
+		}
+		r.emitAgents(root, out, seenID)
+		r.emitRules(root, out, seenID)
+		r.emitPacks(root, out, seenID)
+		return
+	}
+	// Lstat (not Stat) so a symlinked single-file root keeps its
+	// symlink mode and resolveReadTarget enforces the boundary.
+	// Broken links reach here too and are reported as unreadable.
+	info, err := lstatNoted(root.Path)
 	if err != nil {
 		// Missing roots silently fall through. The user either
 		// added a path that does not exist yet or removed it
 		// later; the watcher surfaces re-creation as a change.
 		return
 	}
-	if !info.IsDir() {
-		if res, ok := r.classifyFile(root.Path, root.Path, info, root.UserSource); ok {
-			appendResource(out, seenID, res)
-		}
-		return
+	// A single-file root is bounded by its parent directory, so a
+	// symlinked AGENTS.md may point at a sibling but not at a file
+	// elsewhere on disk.
+	if res, ok := r.classifyFile(filepath.Dir(root.Path), root.Path, info, root.UserSource); ok {
+		appendResource(out, seenID, res)
 	}
-	pack, rootIsPack := readPluginManifest(root.Path)
-	if rootIsPack {
-		// A pack root is wholly pack content. Without the advertised
-		// capability nothing may be discovered from it, top-level files
-		// included: an older replica pins unmarked rows as ordinary
-		// context, so the marker alone cannot protect them.
-		if !r.packRowsAdvertised() {
-			return
-		}
-		if len(pack.ManifestPath) > maxSourcePathBytes {
-			// Same transport limit as emitPacks: the stamped rows would
-			// carry a source_path coderd rejects, sinking the whole
-			// snapshot. Discover nothing from this pack root.
-			return
-		}
-		// The scan root is itself a pack. Its resources must carry the
-		// manifest path so the fork-plugin gate can drop them, so the
-		// pack walk owns skills and agents (ordinary container
-		// discovery would claim the same files unstamped), and the
-		// root's own instruction files are stamped with it too.
-		topLevelStart := len(*out)
-		r.discoverTopLevelFiles(root, out, seenID)
-		for i := topLevelStart; i < len(*out); i++ {
-			(*out)[i].SourcePath = pack.ManifestPath
-		}
-		r.emitPacks(root, out, seenID)
-		return
-	}
-	r.discoverTopLevelFiles(root, out, seenID)
-	for _, container := range skillContainersFor(root.Path) {
-		if isForkSkillContainer(root.Path, container) && !r.cursorSkillsAdvertised() { // fork: cursor skills
-			continue
-		}
-		r.emitSkillsFromContainer(container, root, out, seenID)
-	}
-	r.emitAgents(root, out, seenID)
-	r.emitRules(root, out, seenID)
-	r.emitPacks(root, out, seenID)
 }
 
 // discoverTopLevelFiles classifies the instruction files and
@@ -513,7 +522,8 @@ func resolveReadTarget(path string, info fs.FileInfo, scanRoot string) (readPath
 // classifyFile inspects a single-file scan root and produces a
 // Resource when the basename matches a recognized convention.
 // Directory roots are handled by discoverIn; this is reached only
-// for sources that point directly at a file.
+// for sources that point directly at a file. scanRoot is the
+// boundary for symlink targets.
 func (r *Resolver) classifyFile(scanRoot, path string, info fs.FileInfo, userSource string) (Resource, bool) {
 	name := info.Name()
 	switch {
