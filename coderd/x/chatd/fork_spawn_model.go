@@ -186,8 +186,15 @@ func (p *Server) resolveSpawnModel(
 	if err != nil {
 		return spawnModelOverride{}, err
 	}
-	value, effort, _ := splitSpawnModelEffort(rawModel)
-	values := []string{value}
+	value, peeledEffort, hasEffort := splitSpawnModelEffort(rawModel)
+	effort := ""
+	// The whole value is tried first: a configured model ID that itself ends
+	// in a valid effort token, such as vendor:model:high, is matched exactly,
+	// and the suffix is peeled only when the whole value matches nothing.
+	values := []string{rawModel}
+	if hasEffort {
+		values = append(values, value)
+	}
 	if rawEffort != "" {
 		// An explicit reasoning_effort argument wins over a value suffix,
 		// even when the suffix is invalid for the matched model.
@@ -197,7 +204,7 @@ func (p *Server) resolveSpawnModel(
 				strings.Join(codersdk.ChatModelReasoningEffortValues(), ", "),
 			)
 		}
-		if effort == "" {
+		if !hasEffort {
 			// The suffix was not peeled because it names no valid effort:
 			// an explicit effort replaces that trailing segment, so with
 			// "claude-opus-5-5-xhigh:turbo" the slug resolves. An identifier
@@ -221,17 +228,20 @@ func (p *Server) resolveSpawnModel(
 	// definition's model: by model config ID, then model, then display name,
 	// then alias, so the two resolvers share one precedence. Aliases are only
 	// the fallback: a model or display name that another config lists as an
-	// alias resolves through the alias resolver instead. With an explicit
-	// effort, the whole value is tried before the value truncated at its
-	// final colon, so an identifier that itself contains colons keeps them.
+	// alias resolves through the alias resolver instead. The whole value is
+	// tried before any peeled or truncated form, so an identifier that
+	// itself contains colons, including one that ends in an effort token,
+	// keeps its full value when it names a model.
 	var match *database.ChatModelConfig
 	var ambiguous []string
+	var matchedValue string
 	for _, candidate := range values {
 		match, ambiguous, err = matchSpawnModelValue(chatdCtx, p, parent, models, candidate)
 		if err != nil {
 			return spawnModelOverride{}, err
 		}
 		if match != nil || len(ambiguous) > 0 {
+			matchedValue = candidate
 			break
 		}
 	}
@@ -248,7 +258,12 @@ func (p *Server) resolveSpawnModel(
 		)
 	}
 	if effort == "" {
-		effort = spawnModelEffortOf(match.Model, value)
+		if hasEffort && matchedValue == value {
+			// The peeled candidate matched, so its suffix is the effort.
+			effort = peeledEffort
+		} else {
+			effort = spawnModelEffortOf(match.Model, matchedValue)
+		}
 	}
 	if effort != "" && !chatprovider.IsValidReasoningEffort(effort) {
 		return spawnModelOverride{}, xerrors.Errorf(

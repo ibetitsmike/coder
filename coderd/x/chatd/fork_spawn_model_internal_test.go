@@ -339,6 +339,44 @@ func TestForkSpawnModelEffortSuffix(t *testing.T) {
 	})
 }
 
+// A configured model ID that itself ends in a valid effort token is matched
+// whole before any suffix peeling, so the exact ID list_subagent_models
+// advertises resolves.
+func TestForkSpawnModelColonEffortModelID(t *testing.T) {
+	t.Parallel()
+
+	f, _ := newSpawnModelFixture(t,
+		codersdk.Experiments{codersdk.ExperimentForkAgentDefinitions},
+		[]struct {
+			model   string
+			aliases []string
+		}{},
+	)
+	insertInternalChatModelConfigWithOptions(
+		t, f.db, f.root.OrganizationID, "openai", "vendor:model:high", true, json.RawMessage(`{}`))
+
+	t.Run("ExactIDResolvesWhole", func(t *testing.T) {
+		t.Parallel()
+		child := f.child(t, f.spawn(t, map[string]any{"model": "vendor:model:high"}))
+		require.Equal(t, "vendor:model:high", f.configModel(t, child.LastModelConfigID))
+		require.False(t, child.LastReasoningEffort.Valid)
+	})
+
+	t.Run("ExtraSuffixPeels", func(t *testing.T) {
+		t.Parallel()
+		child := f.child(t, f.spawn(t, map[string]any{"model": "vendor:model:high:low"}))
+		require.Equal(t, "vendor:model:high", f.configModel(t, child.LastModelConfigID))
+		require.Equal(t, lowEffort(), child.LastReasoningEffort)
+	})
+
+	t.Run("BaseNameWithoutSuffixIsUnknown", func(t *testing.T) {
+		t.Parallel()
+		resp := f.spawn(t, map[string]any{"model": "vendor:model"})
+		require.True(t, resp.IsError, resp.Content)
+		require.Contains(t, resp.Content, "unknown model \"vendor:model\"")
+	})
+}
+
 //nolint:paralleltest,tparallel // Subtests share one fixture and mutate the parent.
 func TestForkSpawnModelAutoAndInherit(t *testing.T) {
 	f, _ := newSpawnModelFixture(t,
