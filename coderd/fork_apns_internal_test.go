@@ -19,7 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v4"
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/codersdk"
@@ -204,13 +205,12 @@ func TestForkChatAPNsClientSendsAnAlert(t *testing.T) {
 
 	bearer, ok := strings.CutPrefix(req.Header.Get("Authorization"), "bearer ")
 	require.True(t, ok)
-	parsed, err := jwt.Parse(bearer, func(token *jwt.Token) (any, error) {
-		require.Equal(t, jwt.SigningMethodES256, token.Method)
-		return &key.PublicKey, nil
-	}, jwt.WithoutClaimsValidation())
+	parsed, err := jwt.ParseSigned(bearer, []jose.SignatureAlgorithm{jose.ES256})
 	require.NoError(t, err)
-	require.Equal(t, "TESTKEY123", parsed.Header["kid"])
-	claims := parsed.Claims.(jwt.MapClaims)
+	require.Len(t, parsed.Headers, 1)
+	require.Equal(t, "TESTKEY123", parsed.Headers[0].KeyID)
+	var claims map[string]any
+	require.NoError(t, parsed.Claims(&key.PublicKey, &claims))
 	require.Equal(t, "TEAM123456", claims["iss"])
 	require.EqualValues(t, clock.Now().Unix(), claims["iat"])
 }

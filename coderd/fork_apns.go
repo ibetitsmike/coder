@@ -23,7 +23,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golang-jwt/jwt/v4"
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/codersdk"
@@ -126,12 +127,17 @@ func (c *forkAPNsClient) refreshProviderToken(stale string) (string, error) {
 
 // signTokenLocked signs a provider token and caches it. c.mu must be held.
 func (c *forkAPNsClient) signTokenLocked(now time.Time) (string, error) {
-	token := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.MapClaims{
+	signer, err := jose.NewSigner(jose.SigningKey{
+		Algorithm: jose.ES256,
+		Key:       c.key,
+	}, (&jose.SignerOptions{}).WithHeader("kid", c.keyID))
+	if err != nil {
+		return "", xerrors.Errorf("new APNs provider token signer: %w", err)
+	}
+	signed, err := jwt.Signed(signer).Claims(map[string]any{
 		"iss": c.teamID,
 		"iat": now.Unix(),
-	})
-	token.Header["kid"] = c.keyID
-	signed, err := token.SignedString(c.key)
+	}).Serialize()
 	if err != nil {
 		return "", xerrors.Errorf("sign APNs provider token: %w", err)
 	}
