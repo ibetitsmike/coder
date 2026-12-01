@@ -8799,6 +8799,11 @@ func (api *API) createChatModelConfig(rw http.ResponseWriter, r *http.Request) {
 	}
 	contextLimit := *req.ContextLimit
 
+	if nameErr := validateChatModelConfigNames(model, strings.TrimSpace(req.DisplayName)); nameErr != nil { // fork: spawn_agent reserves "auto" and "inherit"
+		httpapi.Write(ctx, rw, http.StatusBadRequest, nameErr.Response)
+		return
+	}
+
 	compressionThreshold, thresholdErr := normalizeChatCompressionThreshold(
 		req.CompressionThreshold,
 		defaultCompressionThresholdForContextLimit(contextLimit),
@@ -8892,7 +8897,7 @@ func (api *API) createChatModelConfig(rw http.ResponseWriter, r *http.Request) {
 		if err := validateChatModelConfigProviderModel(lockedAIProvider, insertParams.Model, req.ModelConfig); err != nil {
 			return err
 		}
-		if err := validateChatModelAliases(ctx, tx, insertParams.OrganizationID, inserted.ID, insertParams.AIProviderID, insertParams.Options); err != nil {
+		if err := validateChatModelAliases(ctx, tx, insertParams.OrganizationID, inserted.ID, insertParams.AIProviderID, insertParams.Options, nil); err != nil {
 			return err
 		}
 		providerType = lockedAIProvider.Type
@@ -9032,6 +9037,9 @@ func (api *API) updateChatModelConfig(rw http.ResponseWriter, r *http.Request) {
 		if trimmed := strings.TrimSpace(req.DisplayName); trimmed != "" {
 			displayName = trimmed
 		}
+		if nameErr := validateChatModelConfigNameChange(lockedExisting, req.Model, req.DisplayName); nameErr != nil { // fork: spawn_agent reserves "auto" and "inherit"
+			return nameErr
+		}
 		enabled := lockedExisting.Enabled
 		if req.Enabled != nil {
 			enabled = *req.Enabled
@@ -9089,7 +9097,7 @@ func (api *API) updateChatModelConfig(rw http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		if err := validateChatModelAliases(ctx, tx, lockedExisting.OrganizationID, lockedExisting.ID, updateParams.AIProviderID, updateParams.Options); err != nil {
+		if err := validateChatModelAliases(ctx, tx, lockedExisting.OrganizationID, lockedExisting.ID, updateParams.AIProviderID, updateParams.Options, chatModelConfigStoredAliases(lockedExisting.Options, req.ModelConfig)); err != nil { // fork: grandfather the stored aliases
 			return err
 		}
 
