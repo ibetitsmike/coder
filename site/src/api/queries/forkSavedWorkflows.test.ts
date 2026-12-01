@@ -534,7 +534,10 @@ describe("savedWorkflow", () => {
 
 		await expect(
 			queryClient.fetchQuery(savedWorkflow(queryClient, scope, name)),
-		).rejects.toThrow();
+		).rejects.toMatchObject({
+			status: 404,
+			response: { data: { message: "Not found." } },
+		});
 		expect(queryClient.getQueryData(listKey)).toEqual([]);
 	});
 });
