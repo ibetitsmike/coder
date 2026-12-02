@@ -56,7 +56,6 @@ func newLanguageModel(
 	extraHeaders map[string]string,
 	httpClient *http.Client,
 	callConfig *codersdk.ChatModelCallConfig,
-	upstreamBaseURL string,
 ) (chatprovider.Model, error) {
 	model, err := chatprovider.ModelFromConfig(
 		providerHint,
@@ -66,7 +65,6 @@ func newLanguageModel(
 		extraHeaders,
 		httpClient,
 		callConfig,
-		upstreamBaseURL,
 	)
 	if err != nil {
 		return chatprovider.Model{}, err
@@ -272,6 +270,17 @@ func (p *Server) newModel(
 		force := true
 		openAIConfig.UseResponsesAPI = &force
 	}
+	switch route.Provider.Type {
+	case database.AIProviderTypeOpenai, database.AIProviderTypeBedrock, database.AIProviderTypeAzure:
+	default:
+		// The other provider types on the OpenAI-compatible client do not
+		// take the reasoning model override.
+		if openAIConfig != nil && openAIConfig.ReasoningModel != nil {
+			withoutOverride := *openAIConfig
+			withoutOverride.ReasoningModel = nil
+			openAIConfig = &withoutOverride
+		}
+	}
 	extraHeaders := mergeConfigBetaHeaders(req.ExtraHeaders, config.ProviderHint, req.CallConfig)
 	callConfig := req.CallConfig
 	callConfig.OpenAIConfig = openAIConfig
@@ -283,7 +292,6 @@ func (p *Server) newModel(
 		extraHeaders,
 		&http.Client{Transport: stageRT},
 		&callConfig,
-		route.Provider.BaseUrl,
 	)
 	if err != nil {
 		return chatprovider.Model{}, err
