@@ -48,6 +48,24 @@ import (
 
 const taskToolName = "Task"
 
+// unbilledToolNamesForChat returns the unbilled tool names of one turn. A
+// caller-supplied dynamic tool named Task owns the name while the fork
+// alias is absent, so its execution time bills like any other client tool;
+// only the server-owned alias is parent-side orchestration.
+func unbilledToolNamesForChat(chat database.Chat) map[string]bool {
+	names, err := parseDynamicToolNames(chat.DynamicTools)
+	if err != nil || !names[taskToolName] {
+		return unbilledSubagentToolNames
+	}
+	out := make(map[string]bool, len(unbilledSubagentToolNames))
+	for name := range unbilledSubagentToolNames {
+		if name != taskToolName {
+			out[name] = true
+		}
+	}
+	return out
+}
+
 // taskGeneralPurposeType is Cursor's name for the general subagent type.
 const taskGeneralPurposeType = "generalPurpose"
 
