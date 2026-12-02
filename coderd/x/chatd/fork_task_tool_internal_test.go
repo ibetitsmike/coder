@@ -415,9 +415,10 @@ func TestForkTaskToolCustomReadonly(t *testing.T) {
 		})
 		require.NoError(t, err)
 	}
-	// Each subtest gets its own root chat: they run in parallel, and one
-	// spawns a child while the other asserts the child count against its
-	// own root.
+	// Each subtest gets its own root chat, so one spawning a child cannot
+	// skew the other's child-count assertion. They run serially: parallel
+	// CreateChat calls against a loaded CI database can exceed the test
+	// context deadline.
 	newRoot := func(t *testing.T, title string) taskFixture {
 		t.Helper()
 		root, err := server.CreateChat(ctx, CreateOptions{
@@ -437,7 +438,6 @@ func TestForkTaskToolCustomReadonly(t *testing.T) {
 	}
 
 	t.Run("WritableDefinitionRefusesReadonly", func(t *testing.T) {
-		t.Parallel()
 		f := newRoot(t, "task-custom-readonly-writable")
 		resp := f.runTask(t, f.root, map[string]any{
 			"prompt":        "do the work",
@@ -451,7 +451,6 @@ func TestForkTaskToolCustomReadonly(t *testing.T) {
 	})
 
 	t.Run("ReadonlyDefinitionSpawns", func(t *testing.T) {
-		t.Parallel()
 		f := newRoot(t, "task-custom-readonly-readable")
 		resp := f.runTask(t, f.root, map[string]any{
 			"prompt":            "look it up",
