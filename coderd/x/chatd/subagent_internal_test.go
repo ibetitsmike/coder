@@ -4262,6 +4262,8 @@ func TestUnbilledSubagentToolNamesMatchCatalog(t *testing.T) {
 	}
 	// fork: archive_agent joins these tools only with fork-nested-subagents.
 	catalog[archiveAgentToolName] = true
+	// fork: Task joins these tools with fork-task-tool.
+	catalog[taskToolName] = true
 	require.Equal(t, catalog, unbilledSubagentToolNames)
 }
 

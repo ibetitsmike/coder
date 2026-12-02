@@ -256,13 +256,15 @@ func TestForkTaskToolTypeMapping(t *testing.T) {
 	t.Parallel()
 
 	f := newTaskFixture(t, codersdk.Experiments{codersdk.ExperimentForkTaskTool})
-	ctx := chatdTestContext(t)
 
 	spawnedChild := func(t *testing.T, resp fantasy.ToolResponse) database.Chat {
 		t.Helper()
 		t.Logf("spawn response content: %q (isError=%v)", resp.Content, resp.IsError)
 		childID := requireSpawnAgentChildChatID(t, resp)
-		child, err := f.db.GetChatByID(ctx, childID)
+		// Each subtest reads with its own context: a context made from the
+		// parent test times out while the parallel subtests are still
+		// spawning, which turns a healthy spawn into a deadline error.
+		child, err := f.db.GetChatByID(chatdTestContext(t), childID)
 		require.NoError(t, err)
 		return child
 	}
