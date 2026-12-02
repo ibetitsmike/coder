@@ -88,7 +88,10 @@ const observeRuns = () => {
 const serveRuns =
 	(total: number) =>
 	(_chatId: string, after: string, _signal?: AbortSignal, limit = 50) => {
-		const all = fullPage(total - 1, new Array(total).fill("completed"));
+		const all = fullPage(
+			total - 1,
+			Array.from({ length: total }, () => "completed"),
+		);
 		const start =
 			after === ""
 				? 0
@@ -112,8 +115,14 @@ describe("chatWorkflowRuns polling", () => {
 		try {
 			// The list is newest first: run 49 is the oldest run of the
 			// first page, and the cursor page holds the 50 runs behind it.
-			const first = fullPage(49, new Array(50).fill("completed"));
-			const second = fullPage(-1, new Array(50).fill("completed"));
+			const first = fullPage(
+				49,
+				Array.from({ length: 50 }, () => "completed"),
+			);
+			const second = fullPage(
+				-1,
+				Array.from({ length: 50 }, () => "completed"),
+			);
 			const cursor = cursorOf(first);
 			getRuns
 				.mockResolvedValueOnce(first)
@@ -143,7 +152,10 @@ describe("chatWorkflowRuns polling", () => {
 		try {
 			// The older page holds a running run, addressed by the first
 			// page's cursor.
-			const first = fullPage(49, new Array(50).fill("completed"));
+			const first = fullPage(
+				49,
+				Array.from({ length: 50 }, () => "completed"),
+			);
 			const runningPage = fullPage(-1, ["completed", "running", "completed"]);
 			const cursor = cursorOf(first);
 			getRuns
@@ -175,7 +187,10 @@ describe("chatWorkflowRuns polling", () => {
 			// The older page holds an interrupted run. A resume flips the
 			// row to running in place, so the cursor never moves and only a
 			// fetch can notice the change.
-			const first = fullPage(49, new Array(50).fill("completed"));
+			const first = fullPage(
+				49,
+				Array.from({ length: 50 }, () => "completed"),
+			);
 			const cursor = cursorOf(first);
 			getRuns
 				.mockResolvedValueOnce(first)
@@ -214,11 +229,19 @@ describe("chatWorkflowRuns polling", () => {
 		try {
 			// The first page ends at run 49 and the cursor page starts at
 			// run -1, so run 50 does not exist yet.
-			const first = fullPage(49, new Array(50).fill("completed"));
+			const first = fullPage(
+				49,
+				Array.from({ length: 50 }, () => "completed"),
+			);
 			const cursor = cursorOf(first);
 			getRuns
 				.mockResolvedValueOnce(first)
-				.mockResolvedValueOnce(fullPage(-1, new Array(50).fill("completed")))
+				.mockResolvedValueOnce(
+					fullPage(
+						-1,
+						Array.from({ length: 50 }, () => "completed"),
+					),
+				)
 				.mockResolvedValue(first);
 			start();
 			await waitForPages(pages, 1);
@@ -240,7 +263,10 @@ describe("chatWorkflowRuns polling", () => {
 					after === ""
 						? shiftedFirst
 						: after === newCursor
-							? fullPage(0, new Array(50).fill("completed"))
+							? fullPage(
+									0,
+									Array.from({ length: 50 }, () => "completed"),
+								)
 							: [],
 				),
 			);
@@ -252,7 +278,12 @@ describe("chatWorkflowRuns polling", () => {
 			expect(getRuns.mock.calls.map((call) => call[1])).toEqual([
 				"",
 				newCursor,
-				cursorOf(fullPage(0, new Array(50).fill("completed"))),
+				cursorOf(
+					fullPage(
+						0,
+						Array.from({ length: 50 }, () => "completed"),
+					),
+				),
 			]);
 		} finally {
 			unsubscribe();
@@ -268,8 +299,14 @@ describe("chatWorkflowRuns refetch top-up", () => {
 			// Two loaded pages: runs 49 down to -50. Run 50 then arrives,
 			// so a fresh first page ends at run 1 and the tick's walk of
 			// the shifted cursors never lands on run -50, the old tail.
-			const first = fullPage(49, new Array(50).fill("completed"));
-			const second = fullPage(-1, new Array(50).fill("completed"));
+			const first = fullPage(
+				49,
+				Array.from({ length: 50 }, () => "completed"),
+			);
+			const second = fullPage(
+				-1,
+				Array.from({ length: 50 }, () => "completed"),
+			);
 			getRuns.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
 			start();
 			await waitForPages(pages, 1);
@@ -278,7 +315,10 @@ describe("chatWorkflowRuns refetch top-up", () => {
 
 			const shiftedFirst = [makeRun(50, "completed"), ...first.slice(0, 49)];
 			const newCursor = cursorOf(shiftedFirst);
-			const shiftedSecond = fullPage(0, new Array(50).fill("completed"));
+			const shiftedSecond = fullPage(
+				0,
+				Array.from({ length: 50 }, () => "completed"),
+			);
 			getRuns.mockImplementation((_chatId, after, _signal, limit) =>
 				Promise.resolve(
 					limit === 1
@@ -334,7 +374,10 @@ describe("chatWorkflowRuns refetch top-up", () => {
 	it("does not top up when no run arrived", async () => {
 		const { getRuns, pages, refetch, start, unsubscribe } = observeRuns();
 		try {
-			const first = fullPage(49, new Array(50).fill("completed"));
+			const first = fullPage(
+				49,
+				Array.from({ length: 50 }, () => "completed"),
+			);
 			getRuns.mockResolvedValue(first);
 			start();
 			await waitForPages(pages, 1);
@@ -363,7 +406,10 @@ describe("chatWorkflowRuns refetch top-up", () => {
 			unsubscribe,
 		} = observeRuns();
 		try {
-			const first = fullPage(49, new Array(50).fill("completed"));
+			const first = fullPage(
+				49,
+				Array.from({ length: 50 }, () => "completed"),
+			);
 			getRuns.mockResolvedValueOnce(first);
 			start();
 			await waitForPages(pages, 1);
@@ -372,14 +418,20 @@ describe("chatWorkflowRuns refetch top-up", () => {
 			// cached rows are older than its tail. That is a page or more to
 			// make up, so no top-up runs and the drop is accepted; Load
 			// older brings the lost rows back.
-			const shiftedFirst = fullPage(109, new Array(50).fill("completed"));
+			const shiftedFirst = fullPage(
+				109,
+				Array.from({ length: 50 }, () => "completed"),
+			);
 			const newCursor = cursorOf(shiftedFirst);
 			getRuns.mockImplementation((_chatId, after) =>
 				Promise.resolve(
 					after === ""
 						? shiftedFirst
 						: after === newCursor
-							? fullPage(59, new Array(50).fill("completed"))
+							? fullPage(
+									59,
+									Array.from({ length: 50 }, () => "completed"),
+								)
 							: [],
 				),
 			);
@@ -409,20 +461,32 @@ describe("chatWorkflowRuns refetch top-up", () => {
 	it("tops up a single page and then polls it with one request", async () => {
 		const { getRuns, pages, refetch, start, unsubscribe } = observeRuns();
 		try {
-			const first = fullPage(49, new Array(50).fill("completed"));
+			const first = fullPage(
+				49,
+				Array.from({ length: 50 }, () => "completed"),
+			);
 			getRuns.mockResolvedValueOnce(first);
 			start();
 			await waitForPages(pages, 1);
 
 			// Three new runs push runs 2 to 0 off the fresh first page, so
 			// the page tops up with them and holds 53 rows.
-			const shiftedFirst = fullPage(52, new Array(50).fill("completed"));
+			const shiftedFirst = fullPage(
+				52,
+				Array.from({ length: 50 }, () => "completed"),
+			);
 			getRuns.mockImplementation((_chatId, after, _signal, limit) =>
 				Promise.resolve(
 					after === ""
-						? fullPage(52, new Array(limit ?? 50).fill("completed"))
+						? fullPage(
+								52,
+								Array.from({ length: limit ?? 50 }, () => "completed"),
+							)
 						: after === cursorOf(shiftedFirst)
-							? fullPage(2, new Array(limit ?? 50).fill("completed"))
+							? fullPage(
+									2,
+									Array.from({ length: limit ?? 50 }, () => "completed"),
+								)
 							: [],
 				),
 			);
@@ -433,7 +497,10 @@ describe("chatWorkflowRuns refetch top-up", () => {
 				[cursorOf(shiftedFirst), 3],
 			]);
 			expect(pages()[0]?.map((run: WorkflowRun) => run.id)).toEqual(
-				fullPage(52, new Array(53).fill("completed")).map((run) => run.id),
+				fullPage(
+					52,
+					Array.from({ length: 53 }, () => "completed"),
+				).map((run) => run.id),
 			);
 
 			// The next tick asks for the topped-up page's 53 rows. There is
@@ -452,9 +519,18 @@ describe("chatWorkflowRuns refetch top-up", () => {
 	it("does not top up on fetchNextPage alone", async () => {
 		const { getRuns, pages, fetchNextPage, start, unsubscribe } = observeRuns();
 		try {
-			const first = fullPage(49, new Array(50).fill("completed"));
-			const second = fullPage(-1, new Array(50).fill("completed"));
-			const third = fullPage(-101, new Array(50).fill("completed"));
+			const first = fullPage(
+				49,
+				Array.from({ length: 50 }, () => "completed"),
+			);
+			const second = fullPage(
+				-1,
+				Array.from({ length: 50 }, () => "completed"),
+			);
+			const third = fullPage(
+				-101,
+				Array.from({ length: 50 }, () => "completed"),
+			);
 			getRuns
 				.mockResolvedValueOnce(first)
 				.mockImplementation((_chatId, after) =>
@@ -497,8 +573,14 @@ describe("chatWorkflowRuns refetch top-up", () => {
 		try {
 			// Runs 49 down to -10: a full first page and a short last page,
 			// so there is nothing older to load.
-			const first = fullPage(49, new Array(50).fill("completed"));
-			const second = fullPage(-1, new Array(10).fill("completed"));
+			const first = fullPage(
+				49,
+				Array.from({ length: 50 }, () => "completed"),
+			);
+			const second = fullPage(
+				-1,
+				Array.from({ length: 10 }, () => "completed"),
+			);
 			getRuns.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
 			start();
 			await waitForPages(pages, 1);
@@ -515,7 +597,10 @@ describe("chatWorkflowRuns refetch top-up", () => {
 					after === cursorOf(first)
 						? fullPage(
 								0,
-								new Array(Math.min(limit ?? 50, 10)).fill("completed"),
+								Array.from(
+									{ length: Math.min(limit ?? 50, 10) },
+									() => "completed",
+								),
 							)
 						: after === ""
 							? first
@@ -533,8 +618,14 @@ describe("chatWorkflowRuns refetch top-up", () => {
 			// Five new runs: the fresh first page ends at run 5, and the page
 			// behind its new cursor holds the 15 older rows, short, so the
 			// walk covers every row and still nothing tops up.
-			const shiftedFirst = fullPage(54, new Array(50).fill("completed"));
-			const shiftedSecond = fullPage(4, new Array(15).fill("completed"));
+			const shiftedFirst = fullPage(
+				54,
+				Array.from({ length: 50 }, () => "completed"),
+			);
+			const shiftedSecond = fullPage(
+				4,
+				Array.from({ length: 15 }, () => "completed"),
+			);
 			getRuns.mockImplementation((_chatId, after) =>
 				Promise.resolve(
 					after === ""
@@ -568,7 +659,10 @@ describe("chatWorkflowRuns refetch top-up", () => {
 			// The server trims trailing zeros, so run 0 at a whole second
 			// sorts after run 1 half a second later as text. Run 0 is still
 			// the older run, and the top-up must count it.
-			const first = fullPage(49, new Array(50).fill("completed"));
+			const first = fullPage(
+				49,
+				Array.from({ length: 50 }, () => "completed"),
+			);
 			const run0 = first[49];
 			if (!run0) {
 				throw new Error("the page must hold run 0");
@@ -648,7 +742,12 @@ describe("chatWorkflowRuns refetch top-up", () => {
 			queryClient.setQueryData<
 				InfiniteData<WorkflowRun[], WorkflowRunPageParam>
 			>(chatWorkflowRunsKey("chat-1"), {
-				pages: [fullPage(109, new Array(110).fill("completed"))],
+				pages: [
+					fullPage(
+						109,
+						Array.from({ length: 110 }, () => "completed"),
+					),
+				],
 				pageParams: [{ after: "" }],
 			});
 			getRuns.mockImplementation(serveRuns(110));
@@ -667,8 +766,14 @@ describe("chatWorkflowRuns refetch top-up", () => {
 			observeRuns();
 		try {
 			// A full first page and an older all-terminal cursor page.
-			const first = fullPage(49, new Array(50).fill("completed"));
-			const older = fullPage(-1, new Array(50).fill("completed"));
+			const first = fullPage(
+				49,
+				Array.from({ length: 50 }, () => "completed"),
+			);
+			const older = fullPage(
+				-1,
+				Array.from({ length: 50 }, () => "completed"),
+			);
 			getRuns.mockResolvedValueOnce(first).mockResolvedValueOnce(older);
 			start();
 			await waitForPages(pages, 1);
