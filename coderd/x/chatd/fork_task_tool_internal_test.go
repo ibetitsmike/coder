@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/sqlc-dev/pqtype"
+
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
@@ -97,6 +99,10 @@ type taskRun struct {
 	resp fantasy.ToolResponse
 	err  error
 	done chan struct{}
+	// childBaseline is the child count of the target chat before the
+	// call started, so waitForChildSpawn detects the child this call
+	// spawns and not one an earlier call added while it ran.
+	childBaseline int
 }
 
 // Await returns the result of the Task call once it finished. The
@@ -117,8 +123,11 @@ func (f taskFixture) runTaskAsync(t *testing.T, chat database.Chat, args map[str
 	// one to call: the goroutine re-runs f.taskTool(t, chat), which would
 	// append a second Task onto a list that owns the name and skip it.
 	tool := f.taskTool(t, chat)
+	// The baseline is snapshotted before the call starts: a child the
+	// call spawns in its goroutine must count as new.
+	baseline := f.childCount(t, chat)
 	ctx, span := trace.NewNoopTracerProvider().Tracer("fork_task_tool_test").Start(dbauthz.AsChatd(context.Background()), "task-call")
-	call := taskRun{done: make(chan struct{})}
+	call := taskRun{done: make(chan struct{}), childBaseline: baseline}
 	go func() {
 		defer span.End()
 		input, err := json.Marshal(args)
@@ -147,16 +156,18 @@ func (f taskFixture) notifyChild(ctx context.Context, t *testing.T, childID uuid
 }
 
 // finishChild settles a live child while a foreground Task call waits on
-// it: it marks the child done, inserts its final reply and publishes the
-// state update the wait loop subscribes for. The wait also has a
+// it: it inserts the child's final reply first, then marks the child done
+// and publishes the state update the wait loop subscribes for. The reply
+// precedes the status change, so a wait that reads the settled child sees
+// both the reply and the terminal status at once. The wait also has a
 // 5-second fallback poll, so the call completes even if the notify races
 // with the subscription. Without a live worker in the passive test
 // server, no child settles on its own.
 func (f taskFixture) finishChild(ctx context.Context, t *testing.T, childID uuid.UUID, report string) {
 	t.Helper()
+	insertAssistantMessage(t, f.db, childID, f.root.LastModelConfigID, report)
 	_, err := f.sqlDB.ExecContext(ctx, `UPDATE chats SET status = 'waiting' WHERE id = $1`, childID)
 	require.NoError(t, err)
-	insertAssistantMessage(t, f.db, childID, f.root.LastModelConfigID, report)
 	f.notifyChild(ctx, t, childID)
 }
 
@@ -495,10 +506,9 @@ func TestForkTaskToolBackground(t *testing.T) {
 func (f taskFixture) waitForChildSpawn(t *testing.T, call *taskRun, report string) uuid.UUID {
 	t.Helper()
 	ctx := chatdTestContext(t)
-	baseline := f.childCount(t, f.root)
 	childID := uuid.UUID{}
 	require.Eventually(t, func() bool {
-		if f.childCount(t, f.root) != baseline+1 {
+		if f.childCount(t, f.root) != call.childBaseline+1 {
 			return false
 		}
 		// GetChildChatsByParentIDs sorts created_at DESC, id DESC, so the
@@ -681,4 +691,124 @@ func TestForkTaskToolResume(t *testing.T) {
 		require.Equal(t, childID.String(), result["chat_id"])
 		require.Equal(t, "RESUME-FINAL-REPLY", result["report"])
 	})
+}
+
+// TestForkTaskToolReplaySafeWithoutNestedSubagents checks that a Task spawn
+// replays with fork-nested-subagents off: the fork-task-tool experiment
+// alone keeps the replay-safe spawn and message wrappers active, because a
+// chatd stop in the middle of a tool batch reruns the Task call with the
+// same tool call ID and must return the child the first run created. The
+// same holds for a replayed resume send.
+func TestForkTaskToolReplaySafeWithoutNestedSubagents(t *testing.T) {
+	t.Parallel()
+
+	f := newTaskFixture(t, codersdk.Experiments{codersdk.ExperimentForkTaskTool})
+	ctx, span := trace.NewNoopTracerProvider().Tracer("fork_task_tool_test").Start(chatdTestContext(t), "task-call")
+	defer span.End()
+	callID := uuid.New()
+	run := func(callID uuid.UUID) string {
+		t.Helper()
+		input, err := json.Marshal(map[string]any{"prompt": "do the work", "run_in_background": true})
+		require.NoError(t, err)
+		resp, err := f.taskTool(t, f.root).Run(workspacesdk.WithToolCallID(ctx, callID), fantasy.ToolCall{
+			ID:    uuid.NewString(),
+			Name:  taskToolName,
+			Input: string(input),
+		})
+		require.NoError(t, err)
+		return requireSpawnAgentChildChatID(t, resp).String()
+	}
+	first := run(callID)
+	require.Equal(t, first, run(callID), "a replay returns the first child")
+	require.Equal(t, 1, f.childCount(t, f.root))
+
+	// A replayed resume send returns the recipient without delivering the
+	// message again: the record of the first send carries the child ID.
+	childID, err := uuid.Parse(first)
+	require.NoError(t, err)
+	f.finishChild(chatdTestContext(t), t, childID, "BASE-REPLY")
+	resumeInput, err := json.Marshal(map[string]any{"prompt": "one more", "resume": first, "run_in_background": true})
+	require.NoError(t, err)
+	resumeResp, err := f.taskTool(t, f.root).Run(workspacesdk.WithToolCallID(ctx, callID), fantasy.ToolCall{
+		ID:    uuid.NewString(),
+		Name:  taskToolName,
+		Input: string(resumeInput),
+	})
+	require.NoError(t, err)
+	result := requireToolResponseMap(t, resumeResp, false)
+	require.Equal(t, first, result["chat_id"])
+	messages, err := f.db.GetChatMessagesByChatID(chatdTestContext(t), database.GetChatMessagesByChatIDParams{
+		ChatID:  childID,
+		AfterID: 0,
+	})
+	require.NoError(t, err)
+	userMessages := 0
+	for _, message := range messages {
+		if message.Role == database.ChatMessageRoleUser {
+			userMessages++
+		}
+	}
+	require.Equal(t, 2, userMessages, "the replayed resume sent the follow-up once")
+}
+
+// TestForkTaskToolPolicyDropsTask checks that a custom agent tool policy
+// that removes any subagent tool also removes Task: Task holds the turn's
+// wrapped spawn_agent, wait_agent and message_agent, so a call to it would
+// run an operation the policy denies.
+func TestForkTaskToolPolicyDropsTask(t *testing.T) {
+	t.Parallel()
+
+	f := newTaskFixture(t, codersdk.Experiments{codersdk.ExperimentForkTaskTool})
+
+	t.Run("DisallowedWaitAgentDropsTask", func(t *testing.T) {
+		t.Parallel()
+		policy := &customAgentToolPolicy{DisallowedTools: []string{"wait_agent"}, MCPMode: "inherit"}
+		got, _, _, err := f.server.applyCustomAgentToolPolicy(chatdTestContext(t), f.root, policy, f.turnTools(t, f.root), nil, nil)
+		require.NoError(t, err)
+		require.Nil(t, findToolByName(got, taskToolName))
+		require.Contains(t, toolNames(got), spawnAgentToolName)
+	})
+
+	t.Run("PolicyWithoutSubagentDropsKeepsTask", func(t *testing.T) {
+		t.Parallel()
+		policy := &customAgentToolPolicy{DisallowedTools: []string{"write_file"}, MCPMode: "inherit"}
+		got, _, _, err := f.server.applyCustomAgentToolPolicy(chatdTestContext(t), f.root, policy, f.turnTools(t, f.root), nil, nil)
+		require.NoError(t, err)
+		require.NotNil(t, findToolByName(got, taskToolName))
+	})
+}
+
+// TestUnbilledToolNamesForChat checks that a chat whose dynamic tools claim
+// the name Task stops exempting that name from parent-side billing: a
+// caller-supplied dynamic tool named Task bills its own runtime, while the
+// server-owned alias stays unbilled.
+func TestUnbilledToolNamesForChat(t *testing.T) {
+	t.Parallel()
+
+	defaultNames := unbilledToolNamesForChat(database.Chat{})
+	require.True(t, defaultNames[taskToolName], "the server-owned Task alias is unbilled")
+
+	withTask := unbilledToolNamesForChat(database.Chat{
+		DynamicTools: pqtype.NullRawMessage{RawMessage: testDynamicToolJSON(t, taskToolName), Valid: true},
+	})
+	require.False(t, withTask[taskToolName], "a dynamic tool named Task bills its own runtime")
+	require.True(t, withTask[spawnAgentToolName], "spawn_agent stays unbilled")
+
+	withOther := unbilledToolNamesForChat(database.Chat{
+		DynamicTools: pqtype.NullRawMessage{RawMessage: testDynamicToolJSON(t, "my_tool"), Valid: true},
+	})
+	require.True(t, withOther[taskToolName])
+}
+
+// testDynamicToolJSON builds the dynamic tools column with one tool of the
+// given name, as a caller-supplied tool definition reaches a chat.
+func testDynamicToolJSON(t *testing.T, name string) []byte {
+	t.Helper()
+	raw, err := json.Marshal([]codersdk.DynamicTool{{
+		Name:        name,
+		Description: "A test dynamic tool.",
+		InputSchema: json.RawMessage(`{"type":"object"}`),
+	}})
+	require.NoError(t, err)
+	return raw
 }

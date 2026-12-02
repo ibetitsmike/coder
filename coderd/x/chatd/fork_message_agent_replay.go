@@ -52,9 +52,12 @@ type forkReplaySafeMessageAgentTool struct {
 }
 
 // withForkReplaySafeMessageAgent wraps every message_agent tool in tools with
-// forkReplaySafeMessageAgentTool.
+// forkReplaySafeMessageAgentTool. It applies when fork-nested-subagents is
+// on, and also when the turn can offer the Task tool, because a Task resume
+// sends through message_agent and a replay of that send must not deliver the
+// message twice.
 func (p *Server) withForkReplaySafeMessageAgent(tools []fantasy.AgentTool, chat database.Chat) []fantasy.AgentTool {
-	if !p.nestedSubagentsEnabled() {
+	if !p.nestedSubagentsEnabled() && !p.forkTaskToolActive(chat) {
 		return tools
 	}
 	for i, tool := range tools {

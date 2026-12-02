@@ -27,7 +27,9 @@ const (
 )
 
 // unbilledSubagentToolNames excludes parent-side orchestration because
-// child chats bill their own runtime.
+// child chats bill their own runtime. A caller-supplied dynamic tool named
+// like one of these is not exempt: the fork dynamic-task-tool gate below
+// computes the effective set per turn, and generation.go and tasks.go use it.
 var unbilledSubagentToolNames = map[string]bool{
 	spawnAgentToolName:         true,
 	taskToolName:               true, // fork: fork_task_tool.go, the Task alias of spawn_agent
@@ -37,6 +39,24 @@ var unbilledSubagentToolNames = map[string]bool{
 	"list_agents":              true,
 	listSubagentModelsToolName: true,
 	archiveAgentToolName:       true, // fork: fork_archive_agent.go
+}
+
+// unbilledToolNamesForChat returns the unbilled tool names of one turn. A
+// caller-supplied dynamic tool named Task owns the name while the fork
+// alias is absent, so its execution time bills like any other client tool;
+// only the server-owned alias is parent-side orchestration.
+func unbilledToolNamesForChat(chat database.Chat) map[string]bool {
+	names, err := parseDynamicToolNames(chat.DynamicTools)
+	if err != nil || !names[taskToolName] {
+		return unbilledSubagentToolNames
+	}
+	out := make(map[string]bool, len(unbilledSubagentToolNames))
+	for name := range unbilledSubagentToolNames {
+		if name != taskToolName {
+			out[name] = true
+		}
+	}
+	return out
 }
 
 type spawnAgentArgs struct {

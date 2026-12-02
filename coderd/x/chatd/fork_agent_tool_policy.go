@@ -299,7 +299,37 @@ func (p *Server) applyCustomAgentToolPolicy(
 		}
 	}
 	tools, candidates, providerTools = policy.filter(tools, candidates, providerTools, mcpServerSlugs)
+	// fork-task-tool: Task aliases the subagent tools, so a policy that
+	// removes any of them removes Task, or a call to it would run the
+	// operation the policy denies.
+	tools = dropTaskWithoutSubagentTools(tools)
 	return tools, candidates, providerTools, nil
+}
+
+// dropTaskWithoutSubagentTools removes a server-owned Task tool from tools
+// when any of spawn_agent, wait_agent or message_agent is gone. A fork-owned
+// Task holds the turn's wrapped tools, so a missing subagent tool means its
+// alias must not stay visible with references to the removed tool.
+func dropTaskWithoutSubagentTools(tools []fantasy.AgentTool) []fantasy.AgentTool {
+	var spawn, wait, message, task bool
+	for _, tool := range tools {
+		switch tool.Info().Name {
+		case spawnAgentToolName:
+			spawn = true
+		case waitAgentToolName:
+			wait = true
+		case messageAgentToolName:
+			message = true
+		case taskToolName:
+			task = true
+		}
+	}
+	if !task || (spawn && wait && message) {
+		return tools
+	}
+	return slices.DeleteFunc(tools, func(tool fantasy.AgentTool) bool {
+		return tool.Info().Name == taskToolName
+	})
 }
 
 // customAgentMCPServerSlugs maps the server ID of every MCP tool in tools and

@@ -869,7 +869,7 @@ func committedPendingLocalToolCancellationMessages(
 			ModelConfigID:  uuid.NullUUID{UUID: chat.LastModelConfigID, Valid: chat.LastModelConfigID != uuid.Nil},
 			ContentVersion: chatprompt.CurrentContentVersion,
 		})
-		if unbilledSubagentToolNames[call.ToolName] {
+		if unbilledToolNamesForChat(chat)[call.ToolName] {
 			continue
 		}
 		// Bill only started calls. Completed calls end at completion and

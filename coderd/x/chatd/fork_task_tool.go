@@ -22,23 +22,28 @@ package chatd
 //   - resume sends message_agent to the child and then waits, unless
 //     run_in_background is true.
 //
-// appendForkTools appends Task after the spawn wrappers exist, so fork code
-// never edits the spawn_agent, wait_agent or message_agent tools themselves.
-// With the experiment off, in a chat that cannot spawn subagents, or when a
-// tool named Task already exists (an MCP or client tool owns the name), the
-// tool list keeps exactly upstream's tools.
+// appendForkTools appends Task after every wrapper a turn applies, so fork
+// code never edits the spawn_agent, wait_agent or message_agent tools
+// themselves. With the experiment off, in a chat that cannot spawn subagents,
+// when a tool named Task already exists (an MCP, client or caller-supplied
+// tool owns the name), or when the chat's tool policy removes any of the
+// subagent tools Task would call, the tool list keeps upstream's tools.
 
 import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 
 	"charm.land/fantasy"
 	"charm.land/fantasy/schema"
 	"github.com/google/uuid"
 
+	"cdr.dev/slog/v3"
+
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/x/chatd/mcpclient"
 	"github.com/coder/coder/v2/codersdk"
 )
 
@@ -84,9 +89,22 @@ type forkTaskTool struct {
 	chat    database.Chat
 }
 
+// forkTaskToolActive reports whether the turn can offer the Task tool:
+// the experiment is on and the chat's mode can spawn subagents. The
+// replay-safe spawn and message wrappers use it to stay active whenever
+// Task can be offered, because Task calls those tools through the turn's
+// own wrapped stack.
+func (p *Server) forkTaskToolActive(chat database.Chat) bool {
+	return p.experiments.Enabled(codersdk.ExperimentForkTaskTool) && subagentModeCanSpawn(chat.Mode)
+}
+
 // taskToolOffered reports whether the turn tool list must get Task: the
-// experiment is on, the chat's mode can spawn subagents, and no tool named
-// Task already exists, so an MCP or client tool of that name keeps the name.
+// experiment is on, the chat's mode can spawn subagents, the turn holds
+// spawn_agent (Task returns unchanged when wait_agent or message_agent
+// is missing, since a spawn without a wait still returns the child and a
+// resume without message_agent errors cleanly), and no tool named Task
+// already exists, so an MCP, client or caller-supplied dynamic tool of
+// that name keeps the name.
 func (p *Server) taskToolOffered(chat database.Chat, tools []fantasy.AgentTool) bool {
 	if !p.experiments.Enabled(codersdk.ExperimentForkTaskTool) {
 		return false
@@ -94,18 +112,28 @@ func (p *Server) taskToolOffered(chat database.Chat, tools []fantasy.AgentTool) 
 	if !subagentModeCanSpawn(chat.Mode) {
 		return false
 	}
+	var spawn bool
+	hasTask := false
 	for _, tool := range tools {
-		if tool.Info().Name == taskToolName {
-			return false
+		switch tool.Info().Name {
+		case spawnAgentToolName:
+			spawn = true
+		case taskToolName:
+			hasTask = true
 		}
 	}
-	return true
+	if hasTask {
+		return false
+	}
+	return spawn
 }
 
 // appendTaskTool appends the Task tool when it is offered. It holds the
 // turn's spawn_agent, wait_agent and message_agent tools; spawn_agent comes
 // with every wrapper appendForkTools already applied, so Task's model field
-// resolves like spawn_agent's.
+// resolves like spawn_agent's. Caller-supplied dynamic tools with the same
+// name keep their name: the exemption in unbilledSubagentToolNames covers
+// only the server-owned alias.
 func (p *Server) appendTaskTool(tools []fantasy.AgentTool, chat database.Chat) []fantasy.AgentTool {
 	if !p.taskToolOffered(chat, tools) {
 		return tools
@@ -126,6 +154,48 @@ func (p *Server) appendTaskTool(tools []fantasy.AgentTool, chat database.Chat) [
 	}
 	tool := forkTaskTool{AgentTool: spawn, spawn: spawn, wait: wait, message: message, server: p, chat: chat}
 	return append(tools, tool)
+}
+
+// dropTaskToolOwnedByLaterSource removes the fork-owned Task tool from tools
+// when a tool from a later source owns the name: an MCP tool of any server, a
+// caller-supplied dynamic tool, or the workflow report placeholder. The fork
+// hook ran before those sources joined, so appendTaskTool could not see them
+// and the collision would otherwise keep the built-in alias.
+func (p *Server) dropTaskToolOwnedByLaterSource(
+	ctx context.Context,
+	logger slog.Logger,
+	tools []fantasy.AgentTool,
+	dynamicToolNames map[string]bool,
+) []fantasy.AgentTool {
+	if !p.experiments.Enabled(codersdk.ExperimentForkTaskTool) {
+		return tools
+	}
+	forkTaskIndex := -1
+	var forkTask forkTaskTool
+	for i, tool := range tools {
+		if task, ok := tool.(forkTaskTool); ok {
+			forkTaskIndex, forkTask = i, task
+			break
+		}
+	}
+	if forkTaskIndex < 0 {
+		return tools
+	}
+	for i, tool := range tools {
+		if i == forkTaskIndex || tool.Info().Name != taskToolName {
+			continue
+		}
+		// A tool after the fork hook that carries the MCP identifier or is a
+		// dynamic placeholder owns the name by the trust order. A caller
+		// tool that reached the list before the hook already gated
+		// appendTaskTool, so it never appears here.
+		if _, isMCP := tool.(mcpclient.MCPToolIdentifier); isMCP || dynamicToolNames[taskToolName] {
+			logger.Info(ctx, "fork Task tool dropped: a later tool source owns the name",
+				slog.F("chat_id", forkTask.chat.ID))
+			return slices.Delete(slices.Clone(tools), forkTaskIndex, forkTaskIndex+1)
+		}
+	}
+	return tools
 }
 
 func (forkTaskTool) Info() fantasy.ToolInfo {
@@ -154,7 +224,12 @@ func resolveTaskType(args forkTaskArgs) (spawnType string, refused bool) {
 		subagentType = subagentTypeGeneral
 	}
 	if args.Readonly != nil && *args.Readonly {
-		if subagentType != "" && subagentType != subagentTypeExplore {
+		// A custom agent type's definition sets its own policy: an
+		// explore-based type is already read-only in intent, and a
+		// general-based one is a writer by definition. The definition's
+		// readonly field applies at spawn, so the Cursor field only
+		// refuses the built-in writing types.
+		if subagentType != "" && subagentType != subagentTypeExplore && !isCustomTaskType(subagentType) {
 			return subagentType, true
 		}
 		if subagentType == "" {
@@ -167,13 +242,41 @@ func resolveTaskType(args forkTaskArgs) (spawnType string, refused bool) {
 	return subagentType, false
 }
 
+// isCustomTaskType reports whether name is neither a built-in subagent type
+// nor Cursor's generalPurpose alias, so resolveTaskType treats it as a custom
+// agent type whose own definition carries its read-only policy.
+func isCustomTaskType(name string) bool {
+	switch name {
+	case subagentTypeGeneral, subagentTypeExplore, subagentTypeComputerUse, taskGeneralPurposeType:
+		return false
+	}
+	return true
+}
+
 func (t forkTaskTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	var args forkTaskArgs
 	if err := json.Unmarshal([]byte(call.Input), &args); err != nil {
 		return fantasy.NewTextErrorResponse("invalid parameters: " + err.Error()), nil
 	}
-	prompt := strings.TrimSpace(args.Prompt)
-	if prompt == "" {
+	// Validate model before any side effect: a resume with model must not
+	// send the follow-up, and a spawn with model must not spawn, when the
+	// value cannot be used. A resumed child keeps its model, so model with
+	// resume is always refused.
+	if model := strings.TrimSpace(args.Model); model != "" {
+		if !t.server.agentDefinitionsEnabled() {
+			return fantasy.NewTextErrorResponse(
+				"model needs the fork-agent-definitions experiment, which is off on this deployment; " +
+					"omit model or pass model_config_id through spawn_agent",
+			), nil
+		}
+		if strings.TrimSpace(args.Resume) != "" {
+			return fantasy.NewTextErrorResponse(
+				"model does not apply to resume: a resumed child keeps the model it spawned with",
+			), nil
+		}
+	}
+	prompt := args.Prompt
+	if strings.TrimSpace(prompt) == "" {
 		return fantasy.NewTextErrorResponse("prompt is required"), nil
 	}
 	runInBackground := args.RunInBackground != nil && *args.RunInBackground
@@ -198,12 +301,6 @@ func (t forkTaskTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.T
 		spawnInput["title"] = title
 	}
 	if model := strings.TrimSpace(args.Model); model != "" {
-		if !t.server.agentDefinitionsEnabled() {
-			return fantasy.NewTextErrorResponse(
-				"model needs the fork-agent-definitions experiment, which is off on this deployment; " +
-					"omit model or pass model_config_id through spawn_agent",
-			), nil
-		}
 		spawnInput["model"] = model
 	}
 	input, err := json.Marshal(spawnInput)
