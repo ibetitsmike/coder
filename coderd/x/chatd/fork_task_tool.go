@@ -52,16 +52,6 @@ import (
 
 const taskToolName = "Task"
 
-// unbilledToolNamesForChat always returns unbilledSubagentToolNames. The Task
-// alias stays server-owned even when DynamicTools claims the name: the turn's
-// dynamic-tool collision resolves before dropTaskToolOwnedByLaterSource and
-// upstream's built-in precedence keeps forkTaskTool while the caller-supplied
-// definition is dropped, so the surviving tool is the parent-side alias and
-// its runtime bills to the child, not to the parent.
-func unbilledToolNamesForChat(_ database.Chat) map[string]bool {
-	return unbilledSubagentToolNames
-}
-
 // taskGeneralPurposeType is Cursor's name for the general subagent type.
 const taskGeneralPurposeType = "generalPurpose"
 

@@ -1184,7 +1184,7 @@ func (s *taskStarter) executeLocalTools(
 			ModelProvider:      provider,
 			ModelName:          modelName,
 			ContextLimit:       prepared.ContextLimitFallback,
-			UnbilledToolNames:  unbilledToolNamesForChat(prepared.Chat),
+			UnbilledToolNames:  unbilledSubagentToolNames,
 			BillingRecorder:    billingRecorder,
 			ToolCallContext: func(ctx context.Context, tc fantasy.ToolCallContent) context.Context {
 				if id, ok := toolCallIDs[tc.ToolCallID]; ok {

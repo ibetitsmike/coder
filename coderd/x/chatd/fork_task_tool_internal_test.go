@@ -378,6 +378,8 @@ func TestForkTaskToolReadonlyConflict(t *testing.T) {
 // agent type's own definition: a writable definition refuses the Cursor
 // field, because the child would not be read-only, and a read-only one
 // spawns the custom child.
+//
+//nolint:tparallel,paralleltest // The subtests create their own root chats serially, because parallel CreateChat calls against a loaded CI database can exceed the test context deadline.
 func TestForkTaskToolCustomReadonly(t *testing.T) {
 	t.Parallel()
 
@@ -965,33 +967,13 @@ func TestForkTaskToolPolicyDropsTask(t *testing.T) {
 	})
 }
 
-// TestUnbilledToolNamesForChat checks that the exemption of the name Task
-// follows the surviving tool: upstream's dynamic-tool collision keeps the
-// server-owned fork alias and drops a caller-supplied dynamic tool named
-// Task, so the name stays unbilled even when DynamicTools claims it.
-func TestUnbilledToolNamesForChat(t *testing.T) {
-	t.Parallel()
-
-	defaultNames := unbilledToolNamesForChat(database.Chat{})
-	require.True(t, defaultNames[taskToolName], "the server-owned Task alias is unbilled")
-
-	withTask := unbilledToolNamesForChat(database.Chat{
-		DynamicTools: pqtype.NullRawMessage{RawMessage: testDynamicToolJSON(t, taskToolName), Valid: true},
-	})
-	require.True(t, withTask[taskToolName], "the collision keeps the fork alias, so Task stays unbilled")
-	require.True(t, withTask[spawnAgentToolName], "spawn_agent stays unbilled")
-
-	withOther := unbilledToolNamesForChat(database.Chat{
-		DynamicTools: pqtype.NullRawMessage{RawMessage: testDynamicToolJSON(t, "my_tool"), Valid: true},
-	})
-	require.True(t, withOther[taskToolName])
-}
-
-// TestForkTaskToolSurvivingTaskToolBilled checks that the exemption of the
-// name Task follows the tool that survives the collision: with the
-// fork-task-tool experiment on and the chat's dynamic tools claiming the
-// name, upstream's built-in precedence keeps the server-owned fork alias and
-// drops the dynamic definition, so Task stays unbilled.
+// TestForkTaskToolSurvivingTaskToolBilled checks that the Task exemption in
+// unbilledSubagentToolNames matches the tool that survives the dynamic-tool
+// collision: with the fork-task-tool experiment on and the chat's dynamic
+// tools claiming the name, upstream's built-in precedence keeps the
+// server-owned fork alias and drops the dynamic definition, so Task stays
+// unbilled. Dynamic tool calls are split out of the billed local-call set
+// before billing, so the static exemption never bills a dynamic call.
 func TestForkTaskToolSurvivingTaskToolBilled(t *testing.T) {
 	t.Parallel()
 
@@ -1013,13 +995,13 @@ func TestForkTaskToolSurvivingTaskToolBilled(t *testing.T) {
 	require.Empty(t, dynamicToolNames, "the collision drops the dynamic definition")
 	tools = f.server.dropTaskToolOwnedByLaterSource(chatdTestContext(t), testutil.Logger(t), tools, dynamicToolNames)
 	require.True(t, isForkTaskTool(findToolByName(tools, taskToolName)), "the surviving Task tool is the server-owned alias")
-	require.True(t, unbilledToolNamesForChat(chatWithDynamicTask)[taskToolName],
+	require.True(t, unbilledSubagentToolNames[taskToolName],
 		"the surviving fork alias stays unbilled")
 
 	// The same chat without the dynamic definition keeps the server-owned
 	// alias, which stays unbilled.
 	require.True(t, isForkTaskTool(findToolByName(f.turnTools(t, f.root), taskToolName)), "without dynamic tools the alias survives")
-	require.True(t, unbilledToolNamesForChat(f.root)[taskToolName],
+	require.True(t, unbilledSubagentToolNames[taskToolName],
 		"the surviving fork alias stays unbilled")
 }
 
