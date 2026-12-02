@@ -49,9 +49,12 @@ type forkReplaySafeSpawnTool struct {
 }
 
 // withForkReplaySafeSpawn wraps every spawn_agent tool in tools with
-// forkReplaySafeSpawnTool.
+// forkReplaySafeSpawnTool. It applies when fork-nested-subagents is on, and
+// also when the turn can offer the Task tool, because Task aliases spawn_agent
+// and a replay of either call must return the child the first run created
+// instead of creating another one.
 func (p *Server) withForkReplaySafeSpawn(tools []fantasy.AgentTool, chat database.Chat) []fantasy.AgentTool {
-	if !p.nestedSubagentsEnabled() {
+	if !p.nestedSubagentsEnabled() && !p.forkTaskToolActive(chat) {
 		return tools
 	}
 	for i, tool := range tools {

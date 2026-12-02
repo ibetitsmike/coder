@@ -30,6 +30,7 @@ const (
 // child chats bill their own runtime.
 var unbilledSubagentToolNames = map[string]bool{
 	spawnAgentToolName:         true,
+	taskToolName:               true, // fork: fork_task_tool.go, the Task alias of spawn_agent
 	"wait_agent":               true,
 	"message_agent":            true,
 	"interrupt_agent":          true,

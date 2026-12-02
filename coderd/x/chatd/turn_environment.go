@@ -916,6 +916,13 @@ func (p *Server) buildTurnEnvironment(
 			return turnEnvironment{}, err
 		}
 	}
+	// fork-task-tool: the fork hook ran before the MCP and dynamic sources
+	// joined, so a later source claiming the name Task would lose the name
+	// collision to the built-in alias. The trust order gives the name to the
+	// later tool, so the fork alias leaves the list when one exists. Only a
+	// server-owned alias is removed: a client tool keeps whatever the list
+	// holds for its name.
+	tools = p.dropTaskToolOwnedByLaterSource(ctx, logger, tools, dynamicToolNames)
 
 	var providerTools []chatloop.ProviderTool
 	if !isPlanModeTurn && callConfig.ProviderOptions != nil {

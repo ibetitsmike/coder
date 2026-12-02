@@ -72,6 +72,9 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 			opt.customAgentPolicy = o.customAgentPolicy
 		}
 	}
+	// The replay-safe spawn and message wrappers decide their own gate:
+	// fork-nested-subagents, or the fork-task-tool experiment with a chat
+	// that can spawn, so a standalone Task call replays idempotently too.
 	// The bound applies with the experiment off too, so a chat that viewed
 	// images before the experiment was turned off stays bounded. A
 	// caller-supplied tool owns the name while the experiment is off, and
@@ -160,5 +163,9 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 	if p.experiments.Enabled(codersdk.ExperimentForkFamilyMessages) {
 		tools = p.withFamilyMessageWait(tools, chat)
 	}
+	// Task comes last: it captures the wrapped spawn, wait and message
+	// tools after every wrapper above, so its model field resolves through
+	// forkSpawnModelTool and its spawns and resumes replay safely.
+	tools = p.appendTaskTool(tools, chat)
 	return tools, nil
 }

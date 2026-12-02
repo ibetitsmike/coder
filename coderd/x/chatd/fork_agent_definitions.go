@@ -62,6 +62,26 @@ func forkLookupSubagentDefinition(ctx context.Context, p *Server, chat database.
 	return customSubagentDefinition(agentType, agentType.Description), true
 }
 
+// customAgentTypeReadOnly loads the definition of the custom agent type that
+// id names and reports whether it is read-only. Found is false when no
+// custom type of that name exists or its definition cannot be read, which
+// the spawn itself reports later with its own error.
+func (p *Server) customAgentTypeReadOnly(
+	ctx context.Context,
+	chat database.Chat,
+	id string,
+) (readOnly bool, found bool, err error) {
+	agentType, ok := lookupCustomAgentType(customAgentTypes(ctx, p, chat), id)
+	if !ok {
+		return false, false, nil
+	}
+	def, err := agentType.load(ctx)
+	if err != nil {
+		return false, true, err
+	}
+	return def.ReadOnly, true, nil
+}
+
 // lookupCustomAgentType returns the type in types that id names, by its bare
 // name when only one tier defines it or by its tier-qualified name.
 func lookupCustomAgentType(types []customAgentType, id string) (customAgentType, bool) {

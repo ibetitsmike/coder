@@ -24,6 +24,7 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/coderd/x/chatd/mcpclient"
+	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 )
 
@@ -299,7 +300,55 @@ func (p *Server) applyCustomAgentToolPolicy(
 		}
 	}
 	tools, candidates, providerTools = policy.filter(tools, candidates, providerTools, mcpServerSlugs)
+	// fork-task-tool: Task aliases the subagent tools, so a policy that
+	// removes any of them removes the alias, or a call to it would run the
+	// operation the policy denies. An MCP or caller-supplied tool that
+	// merely shares the name is not the alias and stays.
+	tools = p.dropTaskWithoutSubagentTools(tools)
 	return tools, candidates, providerTools, nil
+}
+
+// dropTaskWithoutSubagentTools removes the server-owned Task tool from tools
+// when any of spawn_agent, wait_agent or message_agent is gone. The alias
+// holds the turn's wrapped tools, so a missing subagent tool means it must
+// not stay visible with references to the removed tool. A tool that only
+// shares the name, such as an inherited MCP tool named Task, is not the
+// alias: only a forkTaskTool instance is removed, and only when the
+// fork-task-tool experiment is on.
+func (p *Server) dropTaskWithoutSubagentTools(tools []fantasy.AgentTool) []fantasy.AgentTool {
+	if !p.forkTaskToolActiveForPolicy() {
+		return tools
+	}
+	var spawn, wait, message bool
+	forkTaskIndex := -1
+	for i, tool := range tools {
+		switch tool.Info().Name {
+		case spawnAgentToolName:
+			spawn = true
+		case waitAgentToolName:
+			wait = true
+		case messageAgentToolName:
+			message = true
+		}
+		if forkTaskIndex < 0 {
+			if _, ok := tool.(forkTaskTool); ok {
+				forkTaskIndex = i
+			}
+		}
+	}
+	if forkTaskIndex < 0 || (spawn && wait && message) {
+		return tools
+	}
+	return slices.Delete(slices.Clone(tools), forkTaskIndex, forkTaskIndex+1)
+}
+
+// forkTaskToolActiveForPolicy reports whether a turn can carry the fork Task
+// alias: the experiment is on. Unlike forkTaskToolActive, the chat's mode
+// does not matter here, because a policy check runs on whatever tools the
+// turn built and must only ever remove a tool the experiment could have
+// added.
+func (p *Server) forkTaskToolActiveForPolicy() bool {
+	return p.experiments.Enabled(codersdk.ExperimentForkTaskTool)
 }
 
 // customAgentMCPServerSlugs maps the server ID of every MCP tool in tools and
