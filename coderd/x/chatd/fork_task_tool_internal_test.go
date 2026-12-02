@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"charm.land/fantasy"
@@ -136,9 +137,10 @@ func (c *taskRun) Await() (fantasy.ToolResponse, error) {
 }
 
 // runTaskAsync starts a Task call without waiting for it, so a test can
-// settle the child the call waits on. The context does not end with the
-// subtest, because the child's completion never needs the test's own
-// deadline.
+// settle the child the call waits on. The context comes from the test and
+// is canceled at its cleanup, so a regression that keeps the call on the
+// foreground wait path fails with the test's deadline instead of hanging
+// for the production five-minute wait_agent timeout.
 func (f taskFixture) runTaskAsync(t *testing.T, chat database.Chat, args map[string]any) *taskRun {
 	t.Helper()
 	// turnTools has already run appendForkTools, so its Task tool is the
@@ -148,7 +150,7 @@ func (f taskFixture) runTaskAsync(t *testing.T, chat database.Chat, args map[str
 	// The baseline is snapshotted before the call starts: a child the
 	// call spawns in its goroutine must count as new.
 	baseline := f.childCount(t, chat)
-	ctx, span := trace.NewNoopTracerProvider().Tracer("fork_task_tool_test").Start(dbauthz.AsChatd(context.Background()), "task-call")
+	ctx, span := trace.NewNoopTracerProvider().Tracer("fork_task_tool_test").Start(chatdTestContext(t), "task-call")
 	call := taskRun{done: make(chan struct{}), childBaseline: baseline}
 	go func() {
 		defer span.End()
@@ -238,16 +240,26 @@ func TestForkTaskToolOffered(t *testing.T) {
 		t.Parallel()
 		f := newTaskFixture(t, on)
 		// An MCP or client tool that owns the name keeps it: appendForkTools
-		// sees one Task already in the list and adds none.
+		// sees one Task already in the list and adds none. The input starts
+		// from the bare subagent tools, which carry no fork alias, so the
+		// test exercises the gate itself instead of a list that already
+		// holds a Task tool.
 		owner := fantasy.NewAgentTool(taskToolName, "a client tool", func(ctx context.Context, _ struct{}, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			return fantasy.NewTextResponse("client tool"), nil
 		})
-		tools := append([]fantasy.AgentTool{owner}, f.turnTools(t, f.root)...)
-		tools, err := f.server.appendForkTools(chatdTestContext(t), tools, f.root, f.root.LastModelConfigID)
+		base, err := f.server.subagentTools(chatdTestContext(t), func() database.Chat { return f.root }, f.root.LastModelConfigID)
 		require.NoError(t, err)
-		found := findToolByName(tools, taskToolName)
-		require.NotNil(t, found)
-		require.Equal(t, "a client tool", found.Info().Description)
+		require.Nil(t, findToolByName(base, taskToolName), "the bare subagent tools carry no Task tool")
+		tools, err := f.server.appendForkTools(chatdTestContext(t), append(base, owner), f.root, f.root.LastModelConfigID)
+		require.NoError(t, err)
+		var tasks []fantasy.AgentTool
+		for _, tool := range tools {
+			if tool.Info().Name == taskToolName {
+				tasks = append(tasks, tool)
+			}
+		}
+		require.Len(t, tasks, 1, "the client tool owns the name and no alias is added")
+		require.Equal(t, "a client tool", tasks[0].Info().Description)
 	})
 
 	t.Run("PromptIsRequiredInSchema", func(t *testing.T) {
@@ -424,26 +436,89 @@ func TestForkTaskToolResumeReadonlyUsesStoredPolicy(t *testing.T) {
 		return child.ID
 	}
 
+	// resumeFollowUp sends one read-only follow-up through Task.Run with
+	// resume, so the accepted case asserts what a user-visible resume
+	// delivers and not only the private predicate. run_in_background skips
+	// the wait, which the passive test server has no worker to finish.
+	resumeFollowUp := func(t *testing.T, childID uuid.UUID) {
+		t.Helper()
+		resp := f.runTask(t, f.root, map[string]any{
+			"prompt":            "read-only follow-up",
+			"resume":            childID.String(),
+			"readonly":          true,
+			"run_in_background": true,
+		})
+		require.False(t, resp.IsError, resp.Content)
+		result := requireToolResponseMap(t, resp, false)
+		require.Equal(t, childID.String(), result["chat_id"])
+	}
+
+	// deliveredFollowUp reports whether the child holds the follow-up,
+	// queued or delivered into history. Queued rows carry the plain parts
+	// JSON of the send, history rows the versioned message content.
+	deliveredFollowUp := func(t *testing.T, childID uuid.UUID) bool {
+		t.Helper()
+		ctx := chatdTestContext(t)
+		queued, err := f.db.GetChatQueuedMessages(ctx, childID)
+		require.NoError(t, err)
+		for _, row := range queued {
+			var parts []codersdk.ChatMessagePart
+			require.NoError(t, json.Unmarshal(row.Content, &parts))
+			for _, part := range parts {
+				if part.Type == codersdk.ChatMessagePartTypeText && part.Text == "read-only follow-up" {
+					return true
+				}
+			}
+		}
+		messages, err := f.db.GetChatMessagesByChatID(ctx, database.GetChatMessagesByChatIDParams{
+			ChatID:  childID,
+			AfterID: 0,
+		})
+		require.NoError(t, err)
+		for _, message := range messages {
+			if strings.Contains(string(message.Content.RawMessage), "read-only follow-up") {
+				return true
+			}
+		}
+		return false
+	}
+
 	t.Run("StoredWritableRefusedAfterDefinitionReadonly", func(t *testing.T) {
 		childID := spawnCustomChild(t, "writer")
 
 		// A spawned-writable child keeps its stored writable policy even
-		// once the definition resolves to read-only.
+		// once the definition resolves to read-only: a read-only follow-up
+		// is refused before message_agent runs, so the child never gets
+		// the prompt.
 		pinSubagentDefinition(t, f, f.root.ID, agentID, "writer",
 			agentDefinitionMarkdown("name: writer\nreadonly: true", "Now read-only."))
 		require.False(t, resumeReadonlyAnswer(t, f, childID),
 			"a child spawned writable stays non-read-only after the definition changed")
+		resp := f.runTaskRefused(t, f.root, map[string]any{
+			"prompt":   "read-only follow-up",
+			"resume":   childID.String(),
+			"readonly": true,
+		})
+		require.True(t, resp.IsError, resp.Content)
+		require.Contains(t, resp.Content, childID.String())
+		require.Contains(t, resp.Content, "not a read-only agent")
+		require.False(t, deliveredFollowUp(t, childID),
+			"the writable child kept its stored policy and the follow-up was not delivered")
 	})
 
 	t.Run("StoredReadonlyAcceptedAfterDefinitionWritable", func(t *testing.T) {
 		childID := spawnCustomChild(t, "inspector")
 
 		// A spawned read-only child keeps its stored policy even once the
-		// definition resolves to writable.
+		// definition resolves to writable: the resume is accepted and the
+		// child receives the read-only follow-up.
 		pinSubagentDefinition(t, f, f.root.ID, agentID, "inspector",
 			agentDefinitionMarkdown("name: inspector", "Now writable."))
 		require.True(t, resumeReadonlyAnswer(t, f, childID),
 			"a child spawned read-only stays read-only after the definition changed")
+		resumeFollowUp(t, childID)
+		require.True(t, deliveredFollowUp(t, childID),
+			"the read-only child kept its stored policy and received the follow-up")
 	})
 }
 
@@ -493,10 +568,11 @@ func TestForkTaskToolCustomReadonly(t *testing.T) {
 	// Each subtest gets its own root chat, so one spawning a child cannot
 	// skew the other's child-count assertion. They run serially: parallel
 	// CreateChat calls against a loaded CI database can exceed the test
-	// context deadline.
+	// context deadline. Each root is created with its own test context, so
+	// a subtest never inherits a previous subtest's remaining deadline.
 	newRoot := func(t *testing.T, title string) taskFixture {
 		t.Helper()
-		root, err := server.CreateChat(ctx, CreateOptions{
+		root, err := server.CreateChat(chatdTestContext(t), CreateOptions{
 			OrganizationID:     org.ID,
 			OwnerID:            user.ID,
 			WorkspaceID:        uuid.NullUUID{UUID: workspace.ID, Valid: true},
@@ -955,19 +1031,29 @@ func TestForkTaskToolReplaySafeWithoutNestedSubagents(t *testing.T) {
 
 	// A replayed resume send returns the recipient without delivering the
 	// message again: the record of the first send carries the child ID.
+	// The resume runs twice with the same tool call ID, because spawn and
+	// message deduplicate through separate mechanisms: reusing the spawn's
+	// call ID proves nothing about the send's own replay wrapper.
 	childID, err := uuid.Parse(first)
 	require.NoError(t, err)
 	f.finishChild(chatdTestContext(t), t, childID, "BASE-REPLY")
 	resumeInput, err := json.Marshal(map[string]any{"prompt": "one more", "resume": first, "run_in_background": true})
 	require.NoError(t, err)
-	resumeResp, err := f.taskTool(t, f.root).Run(workspacesdk.WithToolCallID(ctx, callID), fantasy.ToolCall{
-		ID:    uuid.NewString(),
-		Name:  taskToolName,
-		Input: string(resumeInput),
-	})
-	require.NoError(t, err)
-	result := requireToolResponseMap(t, resumeResp, false)
-	require.Equal(t, first, result["chat_id"])
+	runResume := func() {
+		t.Helper()
+		resp, err := f.taskTool(t, f.root).Run(workspacesdk.WithToolCallID(ctx, callID), fantasy.ToolCall{
+			ID:    uuid.NewString(),
+			Name:  taskToolName,
+			Input: string(resumeInput),
+		})
+		require.NoError(t, err)
+		result := requireToolResponseMap(t, resp, false)
+		require.Equal(t, first, result["chat_id"])
+	}
+	runResume()
+	// The identical resume replays: the send goes out once, so the child
+	// holds exactly the spawn's user message and one follow-up.
+	runResume()
 	messages, err := f.db.GetChatMessagesByChatID(chatdTestContext(t), database.GetChatMessagesByChatIDParams{
 		ChatID:  childID,
 		AfterID: 0,
