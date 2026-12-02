@@ -415,23 +415,30 @@ func TestForkTaskToolCustomReadonly(t *testing.T) {
 		})
 		require.NoError(t, err)
 	}
-	root, err := server.CreateChat(ctx, CreateOptions{
-		OrganizationID:     org.ID,
-		OwnerID:            user.ID,
-		WorkspaceID:        uuid.NullUUID{UUID: workspace.ID, Valid: true},
-		BuildID:            uuid.NullUUID{UUID: build.ID, Valid: true},
-		AgentID:            uuid.NullUUID{UUID: agent.ID, Valid: true},
-		Title:              "task-custom-readonly",
-		ModelConfigID:      model.ID,
-		InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("hello")},
-	})
-	require.NoError(t, err)
-	got, err := db.GetChatByID(chatdTestContext(t), root.ID)
-	require.NoError(t, err)
-	f := taskFixture{db: db, server: server, root: got}
+	// Each subtest gets its own root chat: they run in parallel, and one
+	// spawns a child while the other asserts the child count against its
+	// own root.
+	newRoot := func(t *testing.T, title string) taskFixture {
+		t.Helper()
+		root, err := server.CreateChat(ctx, CreateOptions{
+			OrganizationID:     org.ID,
+			OwnerID:            user.ID,
+			WorkspaceID:        uuid.NullUUID{UUID: workspace.ID, Valid: true},
+			BuildID:            uuid.NullUUID{UUID: build.ID, Valid: true},
+			AgentID:            uuid.NullUUID{UUID: agent.ID, Valid: true},
+			Title:              title,
+			ModelConfigID:      model.ID,
+			InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("hello")},
+		})
+		require.NoError(t, err)
+		got, err := db.GetChatByID(chatdTestContext(t), root.ID)
+		require.NoError(t, err)
+		return taskFixture{db: db, server: server, root: got}
+	}
 
 	t.Run("WritableDefinitionRefusesReadonly", func(t *testing.T) {
 		t.Parallel()
+		f := newRoot(t, "task-custom-readonly-writable")
 		resp := f.runTask(t, f.root, map[string]any{
 			"prompt":        "do the work",
 			"subagent_type": "writer",
@@ -445,6 +452,7 @@ func TestForkTaskToolCustomReadonly(t *testing.T) {
 
 	t.Run("ReadonlyDefinitionSpawns", func(t *testing.T) {
 		t.Parallel()
+		f := newRoot(t, "task-custom-readonly-readable")
 		resp := f.runTask(t, f.root, map[string]any{
 			"prompt":            "look it up",
 			"subagent_type":     "inspector",
@@ -782,6 +790,68 @@ func TestForkTaskToolResume(t *testing.T) {
 		require.Equal(t, childID.String(), result["chat_id"])
 		require.Equal(t, "RESUME-FINAL-REPLY", result["report"])
 	})
+
+	// ResumeReadonlyRefusedWithoutDelivery covers the readonly gate on the
+	// resume path: readonly true against a general child is a tool error
+	// before message_agent runs, so no message reaches the child.
+	t.Run("ResumeReadonlyRefusedWithoutDelivery", func(t *testing.T) {
+		t.Parallel()
+		childID := f.spawnRunningChild(t)
+
+		resp := f.runTask(t, f.root, map[string]any{
+			"prompt":   "read-only follow-up",
+			"resume":   childID.String(),
+			"readonly": true,
+		})
+		t.Logf("readonly resume response content: %q (isError=%v)", resp.Content, resp.IsError)
+		require.True(t, resp.IsError, resp.Content)
+		require.Contains(t, resp.Content, childID.String())
+		require.Contains(t, resp.Content, "not a read-only agent")
+
+		// The send must not have reached the child: no queued message, no
+		// follow-up message in its history (the spawn's initial user message
+		// stays) and no started turn.
+		queued, err := f.db.GetChatQueuedMessages(chatdTestContext(t), childID)
+		require.NoError(t, err)
+		require.Empty(t, queued, "the refused resume must not queue a message")
+		messages, err := f.db.GetChatMessagesByChatID(chatdTestContext(t), database.GetChatMessagesByChatIDParams{
+			ChatID:  childID,
+			AfterID: 0,
+		})
+		require.NoError(t, err)
+		for _, message := range messages {
+			// The spawn's initial user message stays in history, so the
+			// refused resume must only leave no follow-up message.
+			require.NotContains(t, string(message.Content.RawMessage), "read-only follow-up",
+				"the refused resume must not deliver its prompt to the child")
+		}
+		child := f.dbGetChild(t, childID)
+		require.Equal(t, database.ChatStatusRunning, child.Status, "the refused resume must not start a turn")
+	})
+
+	// ResumeReadonlyAcceptedForExploreChild checks the other side of the
+	// gate: an explore child honors a read-only follow-up, so the send
+	// goes through and the response names the child.
+	t.Run("ResumeReadonlyAcceptedForExploreChild", func(t *testing.T) {
+		t.Parallel()
+		resp := f.runTask(t, f.root, map[string]any{
+			"prompt":            "look it up",
+			"readonly":          true,
+			"run_in_background": true,
+		})
+		childID := requireSpawnAgentChildChatID(t, resp)
+		setChatStatus(chatdTestContext(t), t, f.db, childID, database.ChatStatusRunning, "")
+
+		resp = f.runTask(t, f.root, map[string]any{
+			"prompt":            "read-only follow-up",
+			"resume":            childID.String(),
+			"readonly":          true,
+			"run_in_background": true,
+		})
+		require.False(t, resp.IsError, resp.Content)
+		result := requireToolResponseMap(t, resp, false)
+		require.Equal(t, childID.String(), result["chat_id"])
+	})
 }
 
 // TestForkTaskToolReplaySafeWithoutNestedSubagents checks that a Task spawn
@@ -896,10 +966,10 @@ func TestForkTaskToolPolicyDropsTask(t *testing.T) {
 	})
 }
 
-// TestUnbilledToolNamesForChat checks that a chat whose dynamic tools claim
-// the name Task stops exempting that name from parent-side billing: a
-// caller-supplied dynamic tool named Task bills its own runtime, while the
-// server-owned alias stays unbilled.
+// TestUnbilledToolNamesForChat checks that the exemption of the name Task
+// follows the surviving tool: upstream's dynamic-tool collision keeps the
+// server-owned fork alias and drops a caller-supplied dynamic tool named
+// Task, so the name stays unbilled even when DynamicTools claims it.
 func TestUnbilledToolNamesForChat(t *testing.T) {
 	t.Parallel()
 
@@ -909,13 +979,58 @@ func TestUnbilledToolNamesForChat(t *testing.T) {
 	withTask := unbilledToolNamesForChat(database.Chat{
 		DynamicTools: pqtype.NullRawMessage{RawMessage: testDynamicToolJSON(t, taskToolName), Valid: true},
 	})
-	require.False(t, withTask[taskToolName], "a dynamic tool named Task bills its own runtime")
+	require.True(t, withTask[taskToolName], "the collision keeps the fork alias, so Task stays unbilled")
 	require.True(t, withTask[spawnAgentToolName], "spawn_agent stays unbilled")
 
 	withOther := unbilledToolNamesForChat(database.Chat{
 		DynamicTools: pqtype.NullRawMessage{RawMessage: testDynamicToolJSON(t, "my_tool"), Valid: true},
 	})
 	require.True(t, withOther[taskToolName])
+}
+
+// TestForkTaskToolSurvivingTaskToolBilled checks that the exemption of the
+// name Task follows the tool that survives the collision: with the
+// fork-task-tool experiment on and the chat's dynamic tools claiming the
+// name, upstream's built-in precedence keeps the server-owned fork alias and
+// drops the dynamic definition, so Task stays unbilled.
+func TestForkTaskToolSurvivingTaskToolBilled(t *testing.T) {
+	t.Parallel()
+
+	f := newTaskFixture(t, codersdk.Experiments{codersdk.ExperimentForkTaskTool})
+
+	chatWithDynamicTask := f.root
+	chatWithDynamicTask.DynamicTools = pqtype.NullRawMessage{
+		RawMessage: testDynamicToolJSON(t, taskToolName),
+		Valid:      true,
+	}
+
+	// The dynamic tool joins after the fork hook, but upstream's collision
+	// order deletes the name from dynamicToolNames and keeps the built-in
+	// alias, so the surviving Task tool is forkTaskTool.
+	tools := f.turnTools(t, f.root)
+	tools, dynamicToolNames, err := appendDynamicTools(chatdTestContext(t), testutil.Logger(t), tools,
+		chatWithDynamicTask.DynamicTools, database.NullChatPlanMode{}, f.root.Mode)
+	require.NoError(t, err)
+	require.Empty(t, dynamicToolNames, "the collision drops the dynamic definition")
+	tools = f.server.dropTaskToolOwnedByLaterSource(chatdTestContext(t), testutil.Logger(t), tools, dynamicToolNames)
+	require.True(t, isForkTaskTool(findToolByName(tools, taskToolName)), "the surviving Task tool is the server-owned alias")
+	require.True(t, unbilledToolNamesForChat(chatWithDynamicTask)[taskToolName],
+		"the surviving fork alias stays unbilled")
+
+	// The same chat without the dynamic definition keeps the server-owned
+	// alias, which stays unbilled.
+	require.True(t, isForkTaskTool(findToolByName(f.turnTools(t, f.root), taskToolName)), "without dynamic tools the alias survives")
+	require.True(t, unbilledToolNamesForChat(f.root)[taskToolName],
+		"the surviving fork alias stays unbilled")
+}
+
+// isForkTaskTool reports whether tool is the server-owned Task alias.
+func isForkTaskTool(tool fantasy.AgentTool) bool {
+	if tool == nil {
+		return false
+	}
+	_, ok := tool.(forkTaskTool)
+	return ok
 }
 
 // testDynamicToolJSON builds the dynamic tools column with one tool of the

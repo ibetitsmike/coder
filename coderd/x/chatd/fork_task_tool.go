@@ -11,8 +11,9 @@ package chatd
 //     from fork-agent-definitions resolves unchanged and an unknown name gets
 //     spawn_agent's error that lists the valid types.
 //   - readonly true with no subagent_type maps to explore; readonly true with
-//     a writing subagent_type is a tool error; false or absent leaves the
-//     type alone.
+//     a writing subagent_type is a tool error; a resume with readonly true is
+//     a tool error unless the child is a read-only agent; false or absent
+//     leaves the type alone.
 //   - model goes through the forkSpawnModelTool resolution of
 //     fork_spawn_model.go, so the resolver stays in one place. It needs
 //     fork-agent-definitions; with that off Task refuses the field instead of
@@ -31,6 +32,7 @@ package chatd
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -39,31 +41,25 @@ import (
 	"charm.land/fantasy"
 	"charm.land/fantasy/schema"
 	"github.com/google/uuid"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/mcpclient"
 	"github.com/coder/coder/v2/codersdk"
 )
 
 const taskToolName = "Task"
 
-// unbilledToolNamesForChat returns the unbilled tool names of one turn. A
-// caller-supplied dynamic tool named Task owns the name while the fork
-// alias is absent, so its execution time bills like any other client tool;
-// only the server-owned alias is parent-side orchestration.
-func unbilledToolNamesForChat(chat database.Chat) map[string]bool {
-	names, err := parseDynamicToolNames(chat.DynamicTools)
-	if err != nil || !names[taskToolName] {
-		return unbilledSubagentToolNames
-	}
-	out := make(map[string]bool, len(unbilledSubagentToolNames))
-	for name := range unbilledSubagentToolNames {
-		if name != taskToolName {
-			out[name] = true
-		}
-	}
-	return out
+// unbilledToolNamesForChat always returns unbilledSubagentToolNames. The Task
+// alias stays server-owned even when DynamicTools claims the name: the turn's
+// dynamic-tool collision resolves before dropTaskToolOwnedByLaterSource and
+// upstream's built-in precedence keeps forkTaskTool while the caller-supplied
+// definition is dropped, so the surviving tool is the parent-side alias and
+// its runtime bills to the child, not to the parent.
+func unbilledToolNamesForChat(_ database.Chat) map[string]bool {
+	return unbilledSubagentToolNames
 }
 
 // taskGeneralPurposeType is Cursor's name for the general subagent type.
@@ -257,6 +253,54 @@ func resolveTaskType(args forkTaskArgs) (spawnType string, refused bool) {
 	return subagentType, false
 }
 
+// taskChildReadOnly reports whether the child chat id can accept a read-only
+// delegation: an explore child by its stored type or mode, or a custom type
+// whose own definition is read-only. A general or computer-use child can
+// write, and a custom type whose definition cannot be resolved is refused,
+// so the request fails closed.
+func (t forkTaskTool) taskChildReadOnly(ctx context.Context, chat database.Chat, childID uuid.UUID) (bool, error) {
+	child, err := t.server.db.GetChatByID(ctx, childID)
+	if err != nil {
+		return false, err
+	}
+	if child.ParentChatID.UUID != chat.ID {
+		return false, nil
+	}
+	if child.Mode.Valid && child.Mode.ChatMode == database.ChatModeExplore {
+		return true, nil
+	}
+	fdb, err := forkdb.From(t.server.db)
+	if err != nil {
+		return false, err
+	}
+	sub, err := fdb.GetChatSubagentByChatID(ctx, childID)
+	if xerrors.Is(err, sql.ErrNoRows) {
+		// A child without a stored row has no custom definition behind it,
+		// so only the stored mode can vouch for it, and explore is the
+		// only read-only built-in.
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	switch sub.AgentType {
+	case subagentTypeExplore:
+		return true, nil
+	case subagentTypeGeneral, subagentTypeComputerUse:
+		return false, nil
+	}
+	readOnly, found, err := t.server.customAgentTypeReadOnly(ctx, chat, sub.AgentType)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		// The child's type no longer resolves to a definition, so nothing
+		// restricts it to reads.
+		return false, nil
+	}
+	return readOnly, nil
+}
+
 // isCustomTaskType reports whether name is neither a built-in subagent type
 // nor Cursor's generalPurpose alias, so resolveTaskType treats it as a custom
 // agent type whose own definition carries its read-only policy.
@@ -297,6 +341,29 @@ func (t forkTaskTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.T
 	runInBackground := args.RunInBackground != nil && *args.RunInBackground
 
 	if resume := strings.TrimSpace(args.Resume); resume != "" {
+		childID, parseErr := parseSubagentToolChatID(resume)
+		if parseErr != nil {
+			return fantasy.NewTextErrorResponse(
+				"resume must be a chat ID from an earlier Task or " + spawnAgentToolName + " result",
+			), nil
+		}
+		// Validate readonly before any side effect: a resume with readonly
+		// true sends the prompt through message_agent, so the target child
+		// must be able to honor the read-only request before it gets it.
+		if args.Readonly != nil && *args.Readonly {
+			readable, checkErr := t.taskChildReadOnly(ctx, t.chat, childID)
+			if checkErr != nil {
+				return fantasy.NewTextErrorResponse(
+					"readonly cannot be checked for resume \"" + resume + "\": " + checkErr.Error(),
+				), nil
+			}
+			if !readable {
+				return fantasy.NewTextErrorResponse(
+					"readonly true conflicts with resume \"" + childID.String() +
+						"\": the child is not a read-only agent",
+				), nil
+			}
+		}
 		return t.resume(ctx, resume, prompt, runInBackground)
 	}
 
@@ -381,7 +448,9 @@ func (t forkTaskTool) waitForChild(ctx context.Context, resp fantasy.ToolRespons
 }
 
 // resume sends prompt to an existing child through the turn's message_agent
-// tool and waits, unless run_in_background is true.
+// tool and waits, unless run_in_background is true. Run has already checked
+// that resume parses and that a readonly true request targets a child that
+// can honor it.
 func (t forkTaskTool) resume(ctx context.Context, resume, prompt string, runInBackground bool) (fantasy.ToolResponse, error) { //nolint:revive // runInBackground mirrors Task's run_in_background field.
 	childID, err := parseSubagentToolChatID(resume)
 	if err != nil {
