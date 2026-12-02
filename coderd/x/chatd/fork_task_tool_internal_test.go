@@ -97,6 +97,25 @@ func (f taskFixture) runTask(t *testing.T, chat database.Chat, args map[string]a
 	return resp
 }
 
+// runTaskRefused runs one refused-path Task call with a short-lived context:
+// a regression that takes the wait path fails in seconds with the timeout
+// instead of hanging until the wait timeout.
+func (f taskFixture) runTaskRefused(t *testing.T, chat database.Chat, args map[string]any) fantasy.ToolResponse {
+	t.Helper()
+	tool := f.taskTool(t, chat)
+	input, err := json.Marshal(args)
+	require.NoError(t, err)
+	ctx, cancel := refusedResumeContext(t)
+	defer cancel()
+	resp, err := tool.Run(dbauthz.AsChatd(ctx), fantasy.ToolCall{
+		ID:    uuid.NewString(),
+		Name:  taskToolName,
+		Input: string(input),
+	})
+	require.NoError(t, err)
+	return resp
+}
+
 // taskRun is one running Task call. Await blocks until the call returns.
 type taskRun struct {
 	resp fantasy.ToolResponse
@@ -372,6 +391,60 @@ func TestForkTaskToolReadonlyConflict(t *testing.T) {
 	require.Contains(t, resp.Content, subagentTypeGeneral)
 	require.Contains(t, resp.Content, subagentTypeExplore)
 	require.Equal(t, 0, f.childCount(t, f.root))
+}
+
+// TestForkTaskToolResumeReadonlyUsesStoredPolicy checks that the readonly
+// gate on the resume path decides from the tool policy the child was spawned
+// with, not from the agent definition's current text: a definition edited
+// after the spawn can neither grant readonly on a child spawned writable nor
+// take it away from a child spawned read-only.
+func TestForkTaskToolResumeReadonlyUsesStoredPolicy(t *testing.T) {
+	t.Parallel()
+
+	// The stubbed definitions stand in for the workspace agent's pushed
+	// snapshot, so the test controls what the definition resolves to.
+	f := newTaskFixture(t, codersdk.Experiments{
+		codersdk.ExperimentForkTaskTool,
+		codersdk.ExperimentForkAgentDefinitions,
+	})
+	agentID := f.agentID(t)
+	pinSubagentDefinition(t, f, f.root.ID, agentID, "writer",
+		agentDefinitionMarkdown("name: writer", "Write things."))
+	pinSubagentDefinition(t, f, f.root.ID, agentID, "inspector",
+		agentDefinitionMarkdown("name: inspector\nreadonly: true", "Look at things."))
+
+	spawnCustomChild := func(t *testing.T, name string) uuid.UUID {
+		t.Helper()
+		ctx := chatdTestContext(t)
+		child, err := f.server.spawnAgent(ctx, func() database.Chat { return f.root }, f.root, f.root.LastModelConfigID,
+			spawnAgentArgs{Type: name, Prompt: "do the work"})
+		require.NoError(t, err)
+		return child.ID
+	}
+
+	t.Run("StoredWritableRefusedAfterDefinitionReadonly", func(t *testing.T) {
+		t.Parallel()
+		childID := spawnCustomChild(t, "writer")
+
+		// A spawned-writable child keeps its stored writable policy even
+		// once the definition resolves to read-only.
+		pinSubagentDefinition(t, f, f.root.ID, agentID, "writer",
+			agentDefinitionMarkdown("name: writer\nreadonly: true", "Now read-only."))
+		require.False(t, resumeReadonlyAnswer(t, f, childID),
+			"a child spawned writable stays non-read-only after the definition changed")
+	})
+
+	t.Run("StoredReadonlyAcceptedAfterDefinitionWritable", func(t *testing.T) {
+		t.Parallel()
+		childID := spawnCustomChild(t, "inspector")
+
+		// A spawned read-only child keeps its stored policy even once the
+		// definition resolves to writable.
+		pinSubagentDefinition(t, f, f.root.ID, agentID, "inspector",
+			agentDefinitionMarkdown("name: inspector", "Now writable."))
+		require.True(t, resumeReadonlyAnswer(t, f, childID),
+			"a child spawned read-only stays read-only after the definition changed")
+	})
 }
 
 // TestForkTaskToolCustomReadonly checks that readonly true follows a custom
@@ -799,7 +872,7 @@ func TestForkTaskToolResume(t *testing.T) {
 		t.Parallel()
 		childID := f.spawnRunningChild(t)
 
-		resp := f.runTask(t, f.root, map[string]any{
+		resp := f.runTaskRefused(t, f.root, map[string]any{
 			"prompt":   "read-only follow-up",
 			"resume":   childID.String(),
 			"readonly": true,

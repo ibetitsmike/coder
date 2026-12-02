@@ -244,10 +244,11 @@ func resolveTaskType(args forkTaskArgs) (spawnType string, refused bool) {
 }
 
 // taskChildReadOnly reports whether the child chat id can accept a read-only
-// delegation: an explore child by its stored type or mode, or a custom type
-// whose own definition is read-only. A general or computer-use child can
-// write, and a custom type whose definition cannot be resolved is refused,
-// so the request fails closed.
+// delegation: an explore child by its stored type or mode, or a custom child
+// whose stored tool policy is read-only. The stored policy decides, so a
+// definition edited after the spawn cannot widen or narrow the answer. A
+// general or computer-use child can write, and a child with no stored policy
+// is refused, so the request fails closed.
 func (t forkTaskTool) taskChildReadOnly(ctx context.Context, chat database.Chat, childID uuid.UUID) (bool, error) {
 	child, err := t.server.db.GetChatByID(ctx, childID)
 	if err != nil {
@@ -279,16 +280,17 @@ func (t forkTaskTool) taskChildReadOnly(ctx context.Context, chat database.Chat,
 	case subagentTypeGeneral, subagentTypeComputerUse:
 		return false, nil
 	}
-	readOnly, found, err := t.server.customAgentTypeReadOnly(ctx, chat, sub.AgentType)
+	// A custom child keeps the policy it was spawned with, so decide from
+	// that and not from the definition's current text.
+	policy, err := t.server.customAgentToolPolicyOfChat(ctx, child)
 	if err != nil {
 		return false, err
 	}
-	if !found {
-		// The child's type no longer resolves to a definition, so nothing
-		// restricts it to reads.
+	if policy == nil {
+		// No stored policy restricts the child to reads.
 		return false, nil
 	}
-	return readOnly, nil
+	return policy.ReadOnly, nil
 }
 
 // isCustomTaskType reports whether name is neither a built-in subagent type
