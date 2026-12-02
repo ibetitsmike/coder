@@ -223,11 +223,9 @@ func resolveTaskType(args forkTaskArgs) (spawnType string, refused bool) {
 		subagentType = subagentTypeGeneral
 	}
 	if args.Readonly != nil && *args.Readonly {
-		// A custom agent type's definition sets its own policy: an
-		// explore-based type is already read-only in intent, and a
-		// general-based one is a writer by definition. The definition's
-		// readonly field applies at spawn, so the Cursor field only
-		// refuses the built-in writing types.
+		// A custom agent type passes this gate: its own definition carries
+		// the read-only policy, and Run checks the definition before
+		// spawning, so a writable definition refuses readonly true.
 		if subagentType != "" && subagentType != subagentTypeExplore && !isCustomTaskType(subagentType) {
 			return subagentType, true
 		}
@@ -290,6 +288,24 @@ func (t forkTaskTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.T
 			"readonly true conflicts with subagent_type \"" + spawnType +
 				"\": readonly maps to type \"" + subagentTypeExplore + "\"",
 		), nil
+	}
+	// A custom agent type may carry readonly true only when its own
+	// definition is read-only: the definition's policy is what restricts
+	// the child, so honoring the Cursor field on a writable definition
+	// would promise a read-only child the turn does not build.
+	if args.Readonly != nil && *args.Readonly && isCustomTaskType(spawnType) {
+		readOnly, found, err := t.server.customAgentTypeReadOnly(ctx, t.chat, spawnType)
+		if err != nil {
+			return fantasy.NewTextErrorResponse(
+				"readonly cannot be checked for subagent_type \"" + spawnType + "\": " + err.Error(),
+			), nil
+		}
+		if found && !readOnly {
+			return fantasy.NewTextErrorResponse(
+				"readonly true conflicts with subagent_type \"" + spawnType +
+					"\": its agent definition is not read-only",
+			), nil
+		}
 	}
 
 	spawnInput := map[string]any{

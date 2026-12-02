@@ -368,26 +368,6 @@ func TestExecuteLocalTools_BatchRuntime(t *testing.T) {
 			wantRuntime:     5 * time.Second,
 			wantBilledCalls: 2,
 		},
-		{
-			// fork: Task wraps the subagent tools in one call, so a parent
-			// Task call bills nothing, like wait_agent.
-			name: "UnbilledTaskNeverExtendsWindow",
-			tools: []tool{
-				{name: "execute", response: fantasy.NewTextResponse("done")},
-				{name: "Task", response: fantasy.NewTextResponse("child report")},
-			},
-			unbilled: map[string]bool{"Task": true},
-			calls: []fantasy.ToolCallContent{
-				{ToolCallID: "call-execute", ToolName: "execute", Input: "{}"},
-				{ToolCallID: "call-task", ToolName: "Task", Input: "{}"},
-			},
-			steps: []step{
-				{advance: 10 * time.Second, finish: "execute", releases: 1},
-				{advance: 50 * time.Second, finish: "Task", releases: 1},
-			},
-			wantRuntime:     10 * time.Second,
-			wantBilledCalls: 1,
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -14,10 +14,14 @@ import (
 	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace"
+	"google.golang.org/protobuf/encoding/protojson"
 
+	agentproto "github.com/coder/coder/v2/agent/proto"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/dbtime"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	coderdpubsub "github.com/coder/coder/v2/coderd/pubsub"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
@@ -368,6 +372,94 @@ func TestForkTaskToolReadonlyConflict(t *testing.T) {
 	require.Contains(t, resp.Content, subagentTypeGeneral)
 	require.Contains(t, resp.Content, subagentTypeExplore)
 	require.Equal(t, 0, f.childCount(t, f.root))
+}
+
+// TestForkTaskToolCustomReadonly checks that readonly true follows a custom
+// agent type's own definition: a writable definition refuses the Cursor
+// field, because the child would not be read-only, and a read-only one
+// spawns the custom child.
+func TestForkTaskToolCustomReadonly(t *testing.T) {
+	t.Parallel()
+
+	db, ps, _ := dbtestutil.NewDBWithSQLDB(t)
+	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+		withInternalTestServerExperiments(codersdk.Experiments{
+			codersdk.ExperimentForkTaskTool,
+			codersdk.ExperimentForkAgentDefinitions,
+		}))
+	ctx := chatdTestContext(t)
+	user, org, model := seedInternalChatDeps(t, db)
+	workspace, build, agent := seedWorkspaceBinding(t, db, user.ID)
+	writable := agentDefinitionMarkdown("name: writer", "Write things.")
+	readable := agentDefinitionMarkdown("name: inspector\nreadonly: true", "Look at things.")
+	now := dbtime.Now()
+	_, err := db.UpsertWorkspaceAgentContextSnapshot(ctx, database.UpsertWorkspaceAgentContextSnapshotParams{
+		WorkspaceAgentID: agent.ID,
+		Version:          1,
+		AggregateHash:    []byte("task-custom-readonly"),
+		ReceivedAt:       now,
+	})
+	require.NoError(t, err)
+	for name, definition := range map[string]string{"writer": writable, "inspector": readable} {
+		body, err := protojson.Marshal(&agentproto.SubagentBody{Definition: []byte(definition), Name: name})
+		require.NoError(t, err)
+		_, err = db.UpsertWorkspaceAgentContextResource(ctx, database.UpsertWorkspaceAgentContextResourceParams{
+			WorkspaceAgentID: agent.ID,
+			Source:           "/home/coder/.claude/agents/" + name + ".md",
+			BodyKind:         database.WorkspaceAgentContextBodyKindSubagent,
+			Body:             body,
+			ContentHash:      []byte(name),
+			SizeBytes:        int64(len(definition)),
+			Status:           database.WorkspaceAgentContextResourceStatusOk,
+			Now:              now,
+		})
+		require.NoError(t, err)
+	}
+	root, err := server.CreateChat(ctx, CreateOptions{
+		OrganizationID:     org.ID,
+		OwnerID:            user.ID,
+		WorkspaceID:        uuid.NullUUID{UUID: workspace.ID, Valid: true},
+		BuildID:            uuid.NullUUID{UUID: build.ID, Valid: true},
+		AgentID:            uuid.NullUUID{UUID: agent.ID, Valid: true},
+		Title:              "task-custom-readonly",
+		ModelConfigID:      model.ID,
+		InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("hello")},
+	})
+	require.NoError(t, err)
+	got, err := db.GetChatByID(chatdTestContext(t), root.ID)
+	require.NoError(t, err)
+	f := taskFixture{db: db, server: server, root: got}
+
+	t.Run("WritableDefinitionRefusesReadonly", func(t *testing.T) {
+		t.Parallel()
+		resp := f.runTask(t, f.root, map[string]any{
+			"prompt":        "do the work",
+			"subagent_type": "writer",
+			"readonly":      true,
+		})
+		require.True(t, resp.IsError, resp.Content)
+		require.Contains(t, resp.Content, "writer")
+		require.Contains(t, resp.Content, "not read-only")
+		require.Equal(t, 0, f.childCount(t, f.root))
+	})
+
+	t.Run("ReadonlyDefinitionSpawns", func(t *testing.T) {
+		t.Parallel()
+		resp := f.runTask(t, f.root, map[string]any{
+			"prompt":            "look it up",
+			"subagent_type":     "inspector",
+			"readonly":          true,
+			"run_in_background": true,
+		})
+		childID := requireSpawnAgentChildChatID(t, resp)
+		fdb, err := forkdb.From(f.db)
+		require.NoError(t, err)
+		sub, err := fdb.GetChatSubagentByChatID(chatdTestContext(t), childID)
+		require.NoError(t, err)
+		var policy customAgentToolPolicy
+		require.NoError(t, json.Unmarshal(sub.ToolPolicy.RawMessage, &policy))
+		require.True(t, policy.ReadOnly)
+	})
 }
 
 // TestForkTaskToolModel checks that Task's model argument resolves the way
@@ -774,6 +866,33 @@ func TestForkTaskToolPolicyDropsTask(t *testing.T) {
 		got, _, _, err := f.server.applyCustomAgentToolPolicy(chatdTestContext(t), f.root, policy, f.turnTools(t, f.root), nil, nil)
 		require.NoError(t, err)
 		require.NotNil(t, findToolByName(got, taskToolName))
+	})
+
+	// An MCP tool that inherits the name Task is not the alias: a policy
+	// that removes a subagent tool must not delete it, and with the
+	// experiment off nothing named Task is the alias at all.
+	t.Run("MCPTaskToolKeptWhenPolicyDropsSubagentTool", func(t *testing.T) {
+		t.Parallel()
+		mcpTask := newTestMCPAgentTool("docs__Task", uuid.New())
+		tools := append(f.turnTools(t, f.root), mcpTask)
+		policy := &customAgentToolPolicy{DisallowedTools: []string{"wait_agent"}, MCPMode: "inherit"}
+		got, _, _, err := f.server.applyCustomAgentToolPolicy(chatdTestContext(t), f.root, policy, tools, nil, nil)
+		require.NoError(t, err)
+		require.NotNil(t, findToolByName(got, "docs__Task"))
+		require.Nil(t, findToolByName(got, taskToolName), "the fork alias goes when a subagent tool is gone")
+	})
+
+	t.Run("NamedTaskToolKeptWithoutExperiment", func(t *testing.T) {
+		t.Parallel()
+		plain := &Server{experiments: upstreamExperimentsKnown(), db: f.db}
+		tools := []fantasy.AgentTool{
+			newTestAgentTool(spawnAgentToolName),
+			newTestAgentTool(taskToolName),
+		}
+		policy := &customAgentToolPolicy{DisallowedTools: []string{spawnAgentToolName}, MCPMode: "inherit"}
+		got, _, _, err := plain.applyCustomAgentToolPolicy(chatdTestContext(t), f.root, policy, tools, nil, nil)
+		require.NoError(t, err)
+		require.NotNil(t, findToolByName(got, taskToolName), "without fork-task-tool no tool named Task is the alias")
 	})
 }
 
