@@ -28,6 +28,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkAPNsPush,
 	ExperimentForkSandboxProvisioner,
 	ExperimentForkCompactionRecovery,
+	ExperimentForkTaskTool,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -110,6 +111,11 @@ const ExperimentForkSandboxProvisioner Experiment = "fork-sandbox-provisioner"
 // stream spends its whole output cap on reasoning and returns no summary
 // text: the summary call retries once with reasoning at low effort.
 const ExperimentForkCompactionRecovery Experiment = "fork-compaction-recovery"
+
+// ExperimentForkTaskTool adds the Task tool, a Cursor Task alias that maps
+// onto spawn_agent, wait_agent and message_agent, when the chat has
+// spawn_agent.
+const ExperimentForkTaskTool Experiment = "fork-task-tool"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".

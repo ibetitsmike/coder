@@ -102,6 +102,10 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 		tools = p.withForkSpawnModel(tools, chat)
 	}
 	tools = p.withForkReplaySafeSpawn(tools, chat)
+	// Task wraps the wrapped spawn, wait and message tools, so its model
+	// field resolves through forkSpawnModelTool and its spawns replay
+	// safely. It comes after the wrappers, so it holds what a turn holds.
+	tools = p.appendTaskTool(tools, chat)
 	if p.nestedSubagentsEnabled() {
 		tools = p.withForkArchiveAgent(tools, chat)
 	}

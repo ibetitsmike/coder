@@ -6352,6 +6352,7 @@ export type Experiment =
 	| "fork-plugin-packs"
 	| "fork-sandbox-provisioner"
 	| "fork-subagent-isolation"
+	| "fork-task-tool"
 	| "fork-token-budget"
 	| "fork-view-image"
 	| "fork-workflows"
@@ -6452,6 +6453,7 @@ export const Experiments: Experiment[] = [
 	"fork-plugin-packs",
 	"fork-sandbox-provisioner",
 	"fork-subagent-isolation",
+	"fork-task-tool",
 	"fork-token-budget",
 	"fork-view-image",
 	"fork-workflows",
