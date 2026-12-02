@@ -279,8 +279,10 @@ jobs:
           install-args: "node pnpm"
       - name: Install pnpm dependencies
         uses: ./.github/actions/pnpm-install
+      # biome's --linter-enabled=false keeps this formatting-only; passing the
+      # flag through `pnpm run check` would reach oxlint and error out (#32830).
       - name: Site formatting
-        run: pnpm run check --linter-enabled=false
+        run: pnpm exec biome check --error-on-warnings --linter-enabled=false .
         working-directory: site
       - name: Markdown formatting
         run: pnpm run check-docs
