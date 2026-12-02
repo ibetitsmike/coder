@@ -398,6 +398,8 @@ func TestForkTaskToolReadonlyConflict(t *testing.T) {
 // with, not from the agent definition's current text: a definition edited
 // after the spawn can neither grant readonly on a child spawned writable nor
 // take it away from a child spawned read-only.
+//
+//nolint:tparallel,paralleltest // The subtests repin the shared root's definitions; pinSubagentDefinition clears and copies the pinned rows, so concurrent pins collide on the (chat_id, source) key.
 func TestForkTaskToolResumeReadonlyUsesStoredPolicy(t *testing.T) {
 	t.Parallel()
 
@@ -423,7 +425,6 @@ func TestForkTaskToolResumeReadonlyUsesStoredPolicy(t *testing.T) {
 	}
 
 	t.Run("StoredWritableRefusedAfterDefinitionReadonly", func(t *testing.T) {
-		t.Parallel()
 		childID := spawnCustomChild(t, "writer")
 
 		// A spawned-writable child keeps its stored writable policy even
@@ -435,7 +436,6 @@ func TestForkTaskToolResumeReadonlyUsesStoredPolicy(t *testing.T) {
 	})
 
 	t.Run("StoredReadonlyAcceptedAfterDefinitionWritable", func(t *testing.T) {
-		t.Parallel()
 		childID := spawnCustomChild(t, "inspector")
 
 		// A spawned read-only child keeps its stored policy even once the
@@ -792,13 +792,14 @@ func TestForkTaskToolReplaySafeSpawn(t *testing.T) {
 // and that a resume without it waits for the child's final reply. Each
 // subtest owns the child it mutates: resume sends flip a child between
 // waiting and running, so a shared child would make the subtests race.
+//
+//nolint:tparallel,paralleltest // The subtests spawn children onto the shared root; concurrent spawns race each other's waitForChildSpawn child count, so they run in sequence.
 func TestForkTaskToolResume(t *testing.T) {
 	t.Parallel()
 
 	f := newTaskFixture(t, codersdk.Experiments{codersdk.ExperimentForkTaskTool})
 
 	t.Run("InvalidResumeErrors", func(t *testing.T) {
-		t.Parallel()
 		resp := f.runTask(t, f.root, map[string]any{
 			"prompt": "follow up",
 			"resume": "not-a-chat-id",
@@ -808,7 +809,6 @@ func TestForkTaskToolResume(t *testing.T) {
 	})
 
 	t.Run("ResumeMessagesAndWaits", func(t *testing.T) {
-		t.Parallel()
 		childID := f.spawnRunningChild(t)
 
 		// The child is running, so the send queues. The response names
@@ -828,7 +828,6 @@ func TestForkTaskToolResume(t *testing.T) {
 	})
 
 	t.Run("ResumeInBackgroundSkipsWait", func(t *testing.T) {
-		t.Parallel()
 		childID := f.spawnWaitingChild(t)
 
 		resp := f.runTask(t, f.root, map[string]any{
@@ -848,7 +847,6 @@ func TestForkTaskToolResume(t *testing.T) {
 	// commit is visible: the child runs again and the sent message is in
 	// its history, and nothing rewrites the status after that.
 	t.Run("ResumeWaitsForFinalReply", func(t *testing.T) {
-		t.Parallel()
 		childID := f.spawnWaitingChild(t)
 
 		call := f.runTaskAsync(t, f.root, map[string]any{
@@ -869,7 +867,6 @@ func TestForkTaskToolResume(t *testing.T) {
 	// resume path: readonly true against a general child is a tool error
 	// before message_agent runs, so no message reaches the child.
 	t.Run("ResumeReadonlyRefusedWithoutDelivery", func(t *testing.T) {
-		t.Parallel()
 		childID := f.spawnRunningChild(t)
 
 		resp := f.runTaskRefused(t, f.root, map[string]any{
@@ -907,7 +904,6 @@ func TestForkTaskToolResume(t *testing.T) {
 	// gate: an explore child honors a read-only follow-up, so the send
 	// goes through and the response names the child.
 	t.Run("ResumeReadonlyAcceptedForExploreChild", func(t *testing.T) {
-		t.Parallel()
 		resp := f.runTask(t, f.root, map[string]any{
 			"prompt":            "look it up",
 			"readonly":          true,
