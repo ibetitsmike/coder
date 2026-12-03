@@ -6428,7 +6428,7 @@ export type Experiment =
 	| "mcp-server-http"
 	| "no_nats_pubsub"
 	| "notifications"
-| "open-preview"
+	| "open-preview"
 	| "plugins"
 	| "workspace-build-updates"
 	| "workspace-capable-licensing"
@@ -6530,7 +6530,7 @@ export const Experiments: Experiment[] = [
 	"mcp-server-http",
 	"no_nats_pubsub",
 	"notifications",
-"open-preview",
+	"open-preview",
 	"plugins",
 	"workspace-build-updates",
 	"workspace-capable-licensing",
