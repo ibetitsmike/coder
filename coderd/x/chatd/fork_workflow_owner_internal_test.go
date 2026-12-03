@@ -615,6 +615,19 @@ def main(args):
 		require.Error(t, f.server.ForkStopWorkflowRun(ctx, parent.ID, run.id))
 		require.Equal(t, workflowStatusRunning, journalRunStatus(ctx, t, fdb, run.id))
 
+		// The stop interrupted the step child, so the orphaned script
+		// goroutine unwinds and finish() would make its one-shot terminal
+		// write. The registry drop detached the run, so the write is the
+		// only thing that can end it, but it must not land inside the
+		// second stop: fail still set makes the write error here, but the
+		// heartbeat of a later retry could clear it, and any write after
+		// the second stop's claim reset the row to running would fence
+		// the stop's own write and report a claim the run never lost.
+		// markLost ends the orphan without journal traffic, the same
+		// path an owner handover takes, so the test is deterministic.
+		run.markLost()
+		waitWorkflowDone(ctx, t, run)
+
 		failing.fail.Store(false)
 		require.NoError(t, f.server.ForkStopWorkflowRun(ctx, parent.ID, run.id))
 		assert.Equal(t, workflowStatusStopped, journalRunStatus(ctx, t, fdb, run.id))
