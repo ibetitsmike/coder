@@ -57,6 +57,7 @@ func TestExperimentDisplayNames(t *testing.T) {
 		codersdk.ExperimentChatAutomations:           "Chat Automations",
 		codersdk.ExperimentPlugins:                   "Plugins",
 		codersdk.ExperimentAgentPlugins:              "Agent Plugins",
+		codersdk.ExperimentOpenPreview:               "Open Preview",
 	}
 
 	// Fork experiments come last in ExperimentsKnown; TestForkExperiments covers them.

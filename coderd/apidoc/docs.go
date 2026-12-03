@@ -31514,6 +31514,7 @@ const docTemplate = `{
                 "chat-acp-subagents",
                 "chat-automations",
                 "agent-plugins",
+"open-preview",
                 "fork-chat-todos",
                 "fork-nested-subagents",
                 "fork-agent-definitions",
@@ -31534,7 +31535,7 @@ const docTemplate = `{
                 "fork-compaction-recovery",
                 "fork-task-tool"
             ],
-            "x-enum-comments": {
+          "x-enum-comments": {
                 "ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
                 "ExperimentAIGatewaySeatExclusion": "Excludes AI Gateway (AI Bridge) usage from AI Governance seat consumption.",
                 "ExperimentAgentLifecycleHooks": "Enables chat lifecycle hook webhooks for agent chats.",
@@ -31550,6 +31551,7 @@ const docTemplate = `{
                 "ExperimentMCPServerHTTP": "Enables the MCP HTTP server functionality.",
                 "ExperimentNoNATSPubsub": "Disables the embedded NATS pubsub, falling back to PostgreSQL pubsub.",
                 "ExperimentNotifications": "Sends notifications via SMTP and webhooks following certain events.",
+                "ExperimentOpenPreview": "Enables workspace previews in Coder Agents.",
                 "ExperimentPlugins": "Enables sandboxed Wasm plugins for Coder Agents chats.",
                 "ExperimentWorkspaceBuildUpdates": "Enables publishing workspace build updates to the all builds pubsub channel.",
                 "ExperimentWorkspaceCapableLicensing": "Counts only users holding the workspace-create permission toward the license seat limit.",
@@ -31575,6 +31577,7 @@ const docTemplate = `{
                 "Enables workspace-local ACP subagent tools in root chats.",
                 "Enables webhook and scheduled automations that deliver prompts to agent chats.",
                 "Enables skills and MCP servers from Agent Plugins (agent-plugins.org) in workspaces.",
+                "Enables workspace previews in Coder Agents.",
                 "",
                 "",
                 "",
@@ -31595,7 +31598,7 @@ const docTemplate = `{
                 "",
                 ""
             ],
-            "x-enum-varnames": [
+          "x-enum-varnames": [
                 "ExperimentExample",
                 "ExperimentNotifications",
                 "ExperimentWorkspaceUsage",
@@ -31615,6 +31618,7 @@ const docTemplate = `{
                 "ExperimentChatACPSubagents",
                 "ExperimentChatAutomations",
                 "ExperimentAgentPlugins",
+                "ExperimentOpenPreview",
                 "ExperimentForkChatTodos",
                 "ExperimentForkNestedSubagents",
                 "ExperimentForkAgentDefinitions",
@@ -35129,11 +35133,11 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "current_spend_micros": {
-                    "description": "CurrentSpendMicros is the user's spend on their effective group over\nthe current budget period.",
+                    "description": "CurrentSpendMicros is the user's spend on EffectiveGroupID over the\ncurrent budget period, the same value the budget check compares.",
                     "type": "integer"
                 },
                 "effective_budget": {
-                    "description": "EffectiveBudget is the spend limit that applies to the user in this\norganization. Null when no budget applies, leaving the user's spend\nunlimited.",
+                    "description": "EffectiveBudget is the spend limit that applies to the user in the\norganization. Null when no budget applies in the organization, leaving\nthe user's spend there unlimited.",
                     "allOf": [
                         {
                             "$ref": "#/definitions/codersdk.AIBudgetLimit"
@@ -35141,7 +35145,7 @@ const docTemplate = `{
                     ]
                 },
                 "effective_group_id": {
-                    "description": "EffectiveGroupID is the group inside this organization that the spend\nis attributed to, falling back to the organization's Everyone group\nwhen no budget applies.",
+                    "description": "EffectiveGroupID is the group inside the organization that the user's\nspend is attributed to, falling back to the organization's Everyone\ngroup when no budget applies.",
                     "type": "string",
                     "format": "uuid"
                 },
@@ -40585,11 +40589,11 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "current_spend_micros": {
-                    "description": "CurrentSpendMicros is the spend on EffectiveGroupID over the current\nbudget period, the same value the budget check compares.",
+                    "description": "CurrentSpendMicros is the user's spend on EffectiveGroupID over the\ncurrent budget period, the same value the budget check compares.",
                     "type": "integer"
                 },
                 "effective_budget": {
-                    "description": "EffectiveBudget is null when no budget applies in Organization.",
+                    "description": "EffectiveBudget is the spend limit that applies to the user in the\norganization. Null when no budget applies in the organization, leaving\nthe user's spend there unlimited.",
                     "allOf": [
                         {
                             "$ref": "#/definitions/codersdk.AIBudgetLimit"
@@ -40597,7 +40601,7 @@ const docTemplate = `{
                     ]
                 },
                 "effective_group_id": {
-                    "description": "EffectiveGroupID is the user's effective group inside Organization,\nfalling back to its Everyone group.",
+                    "description": "EffectiveGroupID is the group inside the organization that the user's\nspend is attributed to, falling back to the organization's Everyone\ngroup when no budget applies.",
                     "type": "string",
                     "format": "uuid"
                 },

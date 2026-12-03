@@ -11280,9 +11280,10 @@ func TestChatOpenAIResponsesWebSearch(t *testing.T) {
 			ctx := testutil.Context(t, testutil.WaitLong)
 			webSearchID := "ws_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 
-			// The model turn waits until the test subscribes to the chat
-			// stream so the streamed parts cannot be missed.
-			streamReady := make(chan struct{})
+			// Keep the first response open until the web_search result
+			// is read. If the step commits before the chat stream sees
+			// the generation attempt, the stream never relays its parts.
+			streamedResultSeen := make(chan struct{})
 			var requestIncludes atomic.Pointer[[]string]
 			followUpBody := make(chan []byte, 1)
 			baseURL := chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
@@ -11302,11 +11303,22 @@ func TestChatOpenAIResponsesWebSearch(t *testing.T) {
 				if err := json.Unmarshal(req.RawBody, &body); err == nil {
 					requestIncludes.Store(&body.Include)
 				}
-				select {
-				case <-streamReady:
-				case <-req.Context().Done():
-				}
-				resp := chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks(answer)...)
+				chunks := make(chan chattest.OpenAIChunk)
+				go func() {
+					defer close(chunks)
+					for _, chunk := range chattest.OpenAITextChunks(answer) {
+						select {
+						case chunks <- chunk:
+						case <-req.Context().Done():
+							return
+						}
+					}
+					select {
+					case <-streamedResultSeen:
+					case <-req.Context().Done():
+					}
+				}()
+				resp := chattest.OpenAIResponse{StreamingChunks: chunks}
 				webSearch := tt.webSearch
 				webSearch.ID = webSearchID
 				webSearch.Sources = tt.wantFound
@@ -11355,7 +11367,6 @@ func TestChatOpenAIResponsesWebSearch(t *testing.T) {
 			events, closer, err := client.StreamChat(ctx, chat.ID, nil)
 			require.NoError(t, err)
 			defer closer.Close()
-			close(streamReady)
 
 			// requireWebSearchParts checks what the UI renders for the
 			// search: the call with its action, the result that finishes
@@ -11410,6 +11421,7 @@ func TestChatOpenAIResponsesWebSearch(t *testing.T) {
 			}
 			// The search's found pages arrive before its result.
 			requireWebSearchParts(t, streamedCall, streamedResult, streamedFound)
+			close(streamedResultSeen)
 
 			settled := coderdtest.WaitForChatSettled(ctx, t, api, chat.ID)
 			require.Equal(t, database.ChatStatusWaiting, settled.Status)
