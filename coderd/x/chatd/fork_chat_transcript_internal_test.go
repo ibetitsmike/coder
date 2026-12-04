@@ -17,7 +17,6 @@ import (
 	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/coderd/rbac/policy"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 )
 
@@ -28,7 +27,7 @@ func TestReadChatTranscript(t *testing.T) {
 	// The authorizing store is what a turn uses, so a read that skips the
 	// owner check would succeed as chatd.
 	authzDB := dbauthz.New(db, rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry()), slogtest.Make(t, nil), nil)
-	server := newInternalTestServer(t, authzDB, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, authzDB, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkChatTodos}))
 	user, org, model := seedInternalChatDeps(t, db)
 	other := dbgen.User(t, db, database.User{})
@@ -166,7 +165,7 @@ func TestReadChatTranscript(t *testing.T) {
 		// or MCP tool, so its rows stay in the transcript.
 		require.Contains(t, read(t, chat, readChatTranscriptArgs{}, false), "history-sibling-text")
 
-		budget := newInternalTestServer(t, authzDB, ps, chatprovider.ProviderAPIKeys{},
+		budget := newInternalTestServer(t, authzDB, ps,
 			withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkChatTodos, codersdk.ExperimentForkTokenBudget}))
 		tools, err := budget.appendForkTools(chatdTestContext(t), nil, chat, chat.LastModelConfigID)
 		require.NoError(t, err)

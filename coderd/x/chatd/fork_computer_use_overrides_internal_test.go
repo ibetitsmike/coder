@@ -9,7 +9,6 @@ import (
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 )
 
@@ -17,7 +16,7 @@ func TestForkComputerUseSpawnOverrides(t *testing.T) {
 	t.Parallel()
 
 	db, ps := dbtestutil.NewDB(t)
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(append(upstreamExperimentsKnown(), codersdk.ExperimentForkAgentDefinitions)))
 
 	ctx := chatdTestContext(t)
@@ -112,7 +111,7 @@ func TestForkComputerUseSpawnOverridesToolText(t *testing.T) {
 	spawnInfo := func(t *testing.T, experiments codersdk.Experiments) (string, string, string) {
 		t.Helper()
 		db, ps := dbtestutil.NewDB(t)
-		server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{}, withInternalTestServerExperiments(experiments))
+		server := newInternalTestServer(t, db, ps, withInternalTestServerExperiments(experiments))
 		ctx := chatdTestContext(t)
 		user, org, model := seedInternalChatDeps(t, db)
 		parentChat := createInternalParentChat(ctx, t, server, db, org.ID, user.ID, model.ID, "parent-tool-text")

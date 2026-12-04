@@ -16,7 +16,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 )
 
@@ -24,12 +23,12 @@ func TestTodoSnapshotMessage(t *testing.T) {
 	t.Parallel()
 
 	db, ps := dbtestutil.NewDB(t)
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkChatTodos}))
 	upstream := slices.DeleteFunc(slices.Clone(codersdk.ExperimentsKnown), func(e codersdk.Experiment) bool {
 		return slices.Contains(codersdk.ForkExperiments, e)
 	})
-	offServer := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	offServer := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(upstream))
 	user, org, model := seedInternalChatDeps(t, db)
 

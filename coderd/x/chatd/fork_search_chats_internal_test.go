@@ -16,7 +16,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/coderd/rbac/policy"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 )
 
@@ -27,7 +26,7 @@ func TestSearchChats(t *testing.T) {
 	// The authorizing store is what a turn uses, so a search that skips the
 	// owner check would find every chat as chatd.
 	authzDB := dbauthz.New(db, rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry()), slogtest.Make(t, nil), nil)
-	server := newInternalTestServer(t, authzDB, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, authzDB, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkChatTodos}))
 	user, org, model := seedInternalChatDeps(t, db)
 	other := dbgen.User(t, db, database.User{})

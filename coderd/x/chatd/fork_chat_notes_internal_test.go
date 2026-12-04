@@ -18,7 +18,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/rbac"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 )
@@ -29,7 +28,7 @@ func TestChatNotesTool(t *testing.T) {
 	db, ps := dbtestutil.NewDB(t)
 	// The authorizing store proves the notes queries pass dbauthz as chatd.
 	authzDB := dbauthz.New(db, rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry()), slogtest.Make(t, nil), nil)
-	server := newInternalTestServer(t, authzDB, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, authzDB, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkTokenBudget}))
 	ctx := chatdTestContext(t)
 	user, org, model := seedInternalChatDeps(t, db)
@@ -135,7 +134,7 @@ func TestChatNotesTool(t *testing.T) {
 	upstream := slices.DeleteFunc(slices.Clone(codersdk.ExperimentsKnown), func(e codersdk.Experiment) bool {
 		return slices.Contains(codersdk.ForkExperiments, e)
 	})
-	offServer := newInternalTestServer(t, authzDB, ps, chatprovider.ProviderAPIKeys{}, withInternalTestServerExperiments(upstream))
+	offServer := newInternalTestServer(t, authzDB, ps, withInternalTestServerExperiments(upstream))
 	offTools, err := offServer.appendForkTools(ctx, nil, chat, chat.LastModelConfigID)
 	require.NoError(t, err)
 	require.Empty(t, toolNames(offTools))
@@ -149,7 +148,7 @@ func TestChatNotesToolReplay(t *testing.T) {
 
 	db, ps, rawDB := dbtestutil.NewDBWithSQLDB(t)
 	authzDB := dbauthz.New(db, rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry()), slogtest.Make(t, nil), nil)
-	server := newInternalTestServer(t, authzDB, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, authzDB, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkTokenBudget}))
 	ctx := chatdTestContext(t)
 	user, org, model := seedInternalChatDeps(t, db)

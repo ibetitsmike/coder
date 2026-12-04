@@ -17,7 +17,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	coderdpubsub "github.com/coder/coder/v2/coderd/pubsub"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
 	"github.com/coder/quartz"
@@ -71,7 +70,7 @@ func TestForkWorkflowStepSignal(t *testing.T) {
 		db, ps := dbtestutil.NewDB(t)
 		store := &historyCountingStore{Store: db}
 		mock := quartz.NewMock(t)
-		server := newInternalTestServer(t, store, ps, chatprovider.ProviderAPIKeys{},
+		server := newInternalTestServer(t, store, ps,
 			withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkWorkflows}),
 			withInternalTestServerClock(mock))
 		user, org, model := seedInternalChatDeps(t, db)
@@ -300,7 +299,7 @@ def main(args):
 		setChatStatus(ctx, t, f.db, childID, database.ChatStatusWaiting, "")
 		store := &failingHistoryStore{Store: f.db, chatID: childID}
 		store.fails.Store(1)
-		next := newInternalTestServer(t, store, f.ps, chatprovider.ProviderAPIKeys{},
+		next := newInternalTestServer(t, store, f.ps,
 			withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkWorkflows}),
 			withInternalTestServerClock(mock))
 		fdb := forkWorkflowDB(t, f.db)
@@ -363,7 +362,7 @@ def main(args):
 	t.Run("ReusedChildWithoutARowTakesItsHistoryReport", func(t *testing.T) {
 		t.Parallel()
 		db, ps, sqlDB := dbtestutil.NewDBWithSQLDB(t)
-		server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+		server := newInternalTestServer(t, db, ps,
 			withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkWorkflows}))
 		user, org, model := seedInternalChatDeps(t, db)
 		f := &forkWorkflowFixture{db: db, ps: ps, server: server, user: user, org: org, model: model}

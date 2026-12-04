@@ -22,7 +22,6 @@ import (
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/testutil"
@@ -42,7 +41,7 @@ func forkWorkflowDB(t *testing.T, db database.Store) forkdb.Store {
 func (f *forkWorkflowFixture) restartWorkflowServer(t *testing.T) *forkWorkflowFixture {
 	t.Helper()
 	crashWorkflowServer(t, f.server)
-	server := newInternalTestServer(t, f.db, f.ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, f.db, f.ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkWorkflows}))
 	return &forkWorkflowFixture{db: f.db, ps: f.ps, server: server, user: f.user, org: f.org, model: f.model}
 }
