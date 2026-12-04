@@ -179,7 +179,7 @@ function touchAt(
 		targetTouches: active,
 		changedTouches: [touch],
 	});
-	if (point.time != null) {
+	if (point.time !== undefined) {
 		vi.spyOn(event, "timeStamp", "get").mockReturnValue(point.time);
 	}
 	return event;

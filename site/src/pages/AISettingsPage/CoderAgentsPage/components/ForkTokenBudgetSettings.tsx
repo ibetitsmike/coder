@@ -81,7 +81,7 @@ export const ForkTokenBudgetSettings: React.FC<
 	}
 	return (
 		<div className="flex flex-col gap-4">
-			{loadError != null && <ErrorAlert error={loadError} />}
+			{loadError !== null && <ErrorAlert error={loadError} />}
 			<TokenBudgetForm setting={setting} {...formProps} />
 		</div>
 	);
