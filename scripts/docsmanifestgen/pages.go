@@ -55,7 +55,7 @@ func unlistedPagesIn(docsDir string) []error {
 			return err
 		}
 		page := filepath.ToSlash(rel)
-		if slices.Contains(exemptPages, page) || underAny(page, s.GeneratedDirs) {
+		if slices.Contains(exemptPages, page) || underAny(page, s.GeneratedDirs) || forkSkipPage(page) {
 			return nil
 		}
 		dir := path.Dir(page)
