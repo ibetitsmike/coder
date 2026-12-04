@@ -73,6 +73,7 @@ import {
 	buildChatTree,
 	collectDescendantChats,
 } from "./components/ChatsSidebar/tree/chatTree";
+import { useActiveChatChildren } from "./hooks/useActiveChatChildren";
 import { useAgentsPageKeybindings } from "./hooks/useAgentsPageKeybindings";
 import { useAgentsPWA } from "./hooks/useAgentsPWA";
 import { useOrganizationChatModels } from "./hooks/useOrganizationChatModels";
@@ -86,6 +87,30 @@ import { maybePlayChime } from "./utils/chime";
 import { readDeepLinkState } from "./utils/deepLinkState";
 import { useOpenNotificationChat } from "./utils/notificationWindow";
 
+// fork: union descendants from the fork's recursive chat tree with upstream's
+// sidebar/project-folder-derived children so a chat reachable either way
+// appears once; dedupe by chat id.
+const forkMergeChatDescendants = (
+	...lists: readonly (readonly TypesGen.Chat[] | undefined)[]
+): readonly TypesGen.Chat[] | undefined => {
+	const present = lists.filter(
+		(list): list is readonly TypesGen.Chat[] => list !== undefined,
+	);
+	if (present.length === 0) {
+		return undefined;
+	}
+	const seen = new Set<string>();
+	const merged: TypesGen.Chat[] = [];
+	for (const list of present) {
+		for (const chat of list) {
+			if (!seen.has(chat.id)) {
+				seen.add(chat.id);
+				merged.push(chat);
+			}
+		}
+	}
+	return merged;
+};
 export type AgentsPageOutletContext = {
 	chatErrorReasons: Record<string, ChatDetailError>;
 	setChatErrorReason: (chatId: string, reason: ChatDetailError) => void;
@@ -596,14 +621,18 @@ const AgentsPageLayout: React.FC = () => {
 	const [chatPendingRename, setChatPendingRename] =
 		useState<TypesGen.Chat | null>(null);
 
+	const activeChatChildren = forkMergeChatDescendants(
+		agentId
+			? collectDescendantChats(buildChatTree(chatList), agentId)
+			: undefined,
+		useActiveChatChildren(agentId, chatList, sidebarChatListInput),
+	);
 	const outletContextValue: AgentsPageOutletContext = {
 		chatErrorReasons,
 		setChatErrorReason,
 		clearChatErrorReason,
 		navigateAfterArchive,
-		activeChatChildren: agentId
-			? collectDescendantChats(buildChatTree(chatList), agentId)
-			: undefined,
+		activeChatChildren,
 		onOpenRenameDialog: setChatPendingRename,
 		isSidebarCollapsed,
 		onToggleSidebarCollapsed: handleToggleSidebarCollapsed,
