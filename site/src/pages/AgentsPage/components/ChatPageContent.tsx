@@ -303,7 +303,7 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 						// message after the edited one, so an answer sent meanwhile
 						// would be lost.
 						onSubmitAnswer={
-							editingMessageId == null
+							typeof editingMessageId === "number"
 								? onSendAskUserQuestionResponse
 								: undefined
 						}

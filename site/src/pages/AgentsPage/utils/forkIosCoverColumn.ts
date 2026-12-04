@@ -136,7 +136,7 @@ function findScroller(
 ): Element | null {
 	for (
 		let element = from instanceof Element ? from : null;
-		element != null && element !== document.documentElement;
+		element !== null && element !== document.documentElement;
 		element = element.parentElement
 	) {
 		if (hasScrollRoom(element, horizontal, delta)) {
@@ -148,7 +148,7 @@ function findScroller(
 
 function canScrollSideways(from: EventTarget | null): boolean {
 	return (
-		findScroller(from, true, -1) != null || findScroller(from, true, 1) != null
+		findScroller(from, true, -1) !== null || findScroller(from, true, 1) !== null
 	);
 }
 
@@ -189,7 +189,7 @@ function getReleaseVelocity(scroll: ColumnScroll, now: number): number {
 	);
 	const first = recent[0];
 	const last = recent[recent.length - 1];
-	if (first == null || last == null || last.time === first.time) {
+	if (first === undefined || last === undefined || last.time === first.time) {
 		return 0;
 	}
 	return (last.finger - first.finger) / (last.time - first.time);
@@ -285,7 +285,7 @@ function findDragScroller(
 ): { element: Element; horizontal: boolean } | null {
 	const horizontal = Math.abs(dx) > Math.abs(dy);
 	const element = findScroller(from, horizontal, horizontal ? dx : dy);
-	return element == null ? null : { element, horizontal };
+	return element === null ? null : { element, horizontal };
 }
 
 /** Moves a column scroll with the finger, which iOS does not. */
@@ -421,7 +421,7 @@ class ColumnTouchBridge {
 			return;
 		}
 		const target = hitTestColumn(event.clientX, event.clientY, column);
-		if (target == null) {
+		if (target === null) {
 			return;
 		}
 		this.gesture = {
@@ -445,7 +445,7 @@ class ColumnTouchBridge {
 			return;
 		}
 		event.stopImmediatePropagation();
-		if (gesture.scroll != null) {
+		if (gesture.scroll !== null) {
 			return;
 		}
 		if (event.type === "pointercancel") {
@@ -465,7 +465,7 @@ class ColumnTouchBridge {
 			touch.clientX - gesture.x,
 			touch.clientY - gesture.y,
 		);
-		if (scroller == null) {
+		if (scroller === null) {
 			return null;
 		}
 		// A native scroll cancels the touch's pointer, so the press does not
@@ -497,10 +497,10 @@ class ColumnTouchBridge {
 		) {
 			gesture.tapCancelled = true;
 		}
-		if (gesture.tapCancelled && gesture.scroll == null) {
+		if (gesture.tapCancelled && gesture.scroll === null) {
 			gesture.scroll = this.startColumnScroll(gesture, touch);
 		}
-		if (gesture.scroll != null) {
+		if (gesture.scroll !== null) {
 			dragColumnScroll(gesture.scroll, touch, event.timeStamp);
 		}
 	}
@@ -514,10 +514,10 @@ class ColumnTouchBridge {
 			? { x: touch.clientX, y: touch.clientY, block: null }
 			: null;
 		const gesture = this.gesture;
-		if (gesture == null) {
+		if (gesture === null) {
 			return;
 		}
-		if (touch == null) {
+		if (!touch) {
 			this.cancelColumnGesture(event, gesture);
 		} else {
 			this.replayTouch(event, gesture);
@@ -544,7 +544,7 @@ class ColumnTouchBridge {
 			changedTouches: retargetTouches(pressed, gesture.target),
 		});
 		this.dispatchCopy(cancel, gesture.target);
-		if (gesture.scroll == null) {
+		if (gesture.scroll === null) {
 			this.replayPointer("pointercancel", gesture.pointer, gesture.target);
 		}
 		this.gesture = null;
@@ -552,7 +552,7 @@ class ColumnTouchBridge {
 
 	private blockPagePan(touch: Touch, event: TouchEvent): void {
 		const pan = this.pan;
-		if (pan == null) {
+		if (pan === null) {
 			return;
 		}
 		if (pan.block === null) {
@@ -578,10 +578,10 @@ class ColumnTouchBridge {
 
 	private onTouchMove(event: TouchEvent): void {
 		const touch = event.touches[0];
-		if (this.replayed.has(event) || touch == null || this.getColumn() === 0) {
+		if (this.replayed.has(event) || !touch || this.getColumn() === 0) {
 			return;
 		}
-		if (this.gesture == null) {
+		if (this.gesture === null) {
 			this.blockPagePan(touch, event);
 			return;
 		}
@@ -590,7 +590,7 @@ class ColumnTouchBridge {
 	}
 
 	private finishColumnGesture(gesture: ColumnGesture, event: TouchEvent): void {
-		if (gesture.scroll != null) {
+		if (gesture.scroll !== null) {
 			this.stopGlide = glide(
 				gesture.scroll,
 				getReleaseVelocity(gesture.scroll, event.timeStamp),
@@ -617,7 +617,7 @@ class ColumnTouchBridge {
 		const gesture = this.gesture;
 		this.gesture = null;
 		this.pan = null;
-		if (gesture == null) {
+		if (gesture === null) {
 			return;
 		}
 		// WebKit's own click for a column tap lands on an element left of the
@@ -717,7 +717,7 @@ class CoverColumnViewport {
 	// which holds it against scrollTo, so a page still panned two frames later
 	// is healed.
 	onScroll(): void {
-		if (this.size == null || this.healing || !isPagePannedSideways()) {
+		if (this.size === null || this.healing || !isPagePannedSideways()) {
 			return;
 		}
 		window.scrollTo(0, window.scrollY);
@@ -737,7 +737,7 @@ class CoverColumnViewport {
 	// applies that only from the next frame it draws, so the size returns two
 	// frames later: in the same task the layout never reaches iOS.
 	private healPan(): void {
-		if (this.size == null || this.healing) {
+		if (this.size === null || this.healing) {
 			return;
 		}
 		this.healing = true;
@@ -764,7 +764,7 @@ class CoverColumnViewport {
  */
 export function installIosCoverColumn(): () => void {
 	const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
-	if (!isStandaloneDisplayMode() || meta == null) {
+	if (!isStandaloneDisplayMode() || meta === null) {
 		return () => undefined;
 	}
 	const viewport = new CoverColumnViewport(meta);
