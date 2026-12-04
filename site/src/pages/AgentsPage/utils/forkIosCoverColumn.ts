@@ -148,7 +148,8 @@ function findScroller(
 
 function canScrollSideways(from: EventTarget | null): boolean {
 	return (
-		findScroller(from, true, -1) !== null || findScroller(from, true, 1) !== null
+		findScroller(from, true, -1) !== null ||
+		findScroller(from, true, 1) !== null
 	);
 }
 
