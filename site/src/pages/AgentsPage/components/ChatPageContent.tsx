@@ -304,8 +304,8 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 						// would be lost.
 						onSubmitAnswer={
 							typeof editingMessageId === "number"
-								? onSendAskUserQuestionResponse
-								: undefined
+								? undefined
+								: onSendAskUserQuestionResponse
 						}
 					/>
 				)}
