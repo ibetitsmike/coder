@@ -15,7 +15,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	coderdpubsub "github.com/coder/coder/v2/coderd/pubsub"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
@@ -28,7 +27,7 @@ import (
 func TestForkChangeEvents(t *testing.T) {
 	t.Parallel()
 	db, ps := dbtestutil.NewDB(t)
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{
 			codersdk.ExperimentForkWorkflows, codersdk.ExperimentForkChatWakeups,
 		}))

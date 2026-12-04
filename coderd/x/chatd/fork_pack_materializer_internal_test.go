@@ -28,7 +28,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/rbac"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk/agentconnmock"
@@ -117,7 +116,7 @@ func TestMaterializePluginPacks(t *testing.T) {
 	// The server reads through dbauthz, so the test covers the subjects
 	// that read enablement and pack content.
 	authzDB := dbauthz.New(db, rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry()), slogtest.Make(t, nil), nil)
-	server := newInternalTestServer(t, authzDB, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, authzDB, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkPluginPacks}))
 	fdb, err := forkdb.From(db)
 	require.NoError(t, err)
@@ -434,7 +433,7 @@ func TestPackPathsCacheOnePerPack(t *testing.T) {
 	t.Parallel()
 
 	db, ps := dbtestutil.NewDB(t)
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkPluginPacks}))
 	fdb, err := forkdb.From(db)
 	require.NoError(t, err)

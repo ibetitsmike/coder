@@ -23,7 +23,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 )
@@ -91,7 +90,7 @@ func newStepFactsFixture(t *testing.T) stepFactsFixture {
 	raw, ps := dbtestutil.NewDB(t)
 	reg := prometheus.NewRegistry()
 	reads := &failChatReadStore{Store: dbmetrics.NewQueryMetrics(raw, slogtest.Make(t, nil), reg)}
-	server := newInternalTestServer(t, reads, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, reads, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{
 			codersdk.ExperimentForkNestedSubagents,
 			codersdk.ExperimentForkSubagentIsolation,

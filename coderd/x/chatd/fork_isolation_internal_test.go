@@ -23,7 +23,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
@@ -96,7 +95,7 @@ type isolationFixture struct {
 func newIsolationFixture(t *testing.T, experiments codersdk.Experiments) *isolationFixture {
 	t.Helper()
 	db, ps := dbtestutil.NewDB(t)
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{}, withInternalTestServerExperiments(experiments))
+	server := newInternalTestServer(t, db, ps, withInternalTestServerExperiments(experiments))
 	fdb, err := forkdb.From(db)
 	require.NoError(t, err)
 	user, org, model := seedInternalChatDeps(t, db)

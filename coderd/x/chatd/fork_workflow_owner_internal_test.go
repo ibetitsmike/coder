@@ -21,7 +21,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/rbac"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
 	"github.com/coder/quartz"
@@ -82,7 +81,7 @@ func crashWorkflowServer(t *testing.T, s *Server) {
 // pubsub, on clock.
 func (f *forkWorkflowFixture) peerServer(t *testing.T, clock quartz.Clock) *Server {
 	t.Helper()
-	return newInternalTestServer(t, f.db, f.ps, chatprovider.ProviderAPIKeys{},
+	return newInternalTestServer(t, f.db, f.ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkWorkflows}),
 		withInternalTestServerClock(clock))
 }

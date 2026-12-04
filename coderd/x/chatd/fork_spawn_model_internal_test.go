@@ -14,7 +14,6 @@ import (
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 )
 
@@ -40,7 +39,7 @@ func newSpawnModelFixture(
 	t.Helper()
 
 	db, ps, sqlDB := dbtestutil.NewDBWithSQLDB(t)
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(experiments))
 
 	ctx := chatdTestContext(t)

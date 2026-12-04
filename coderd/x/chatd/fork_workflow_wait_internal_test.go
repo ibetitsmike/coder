@@ -18,7 +18,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/database/pubsub"
 	coderdpubsub "github.com/coder/coder/v2/coderd/pubsub"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
 	"github.com/coder/quartz"
@@ -35,7 +34,7 @@ func TestWorkflowWaitStepSeesFirstNotification(t *testing.T) {
 	db, _ := dbtestutil.NewDB(t)
 	ps := pubsub.NewInMemory()
 	store := &endTurnOnFirstCheckStore{Store: db, ps: ps}
-	server := newInternalTestServer(t, store, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, store, ps,
 		withInternalTestServerClock(quartz.NewMock(t)),
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkWorkflows}))
 	user, org, model := seedInternalChatDeps(t, db)
@@ -100,7 +99,7 @@ func TestWorkflowAwaitStepChildKeepsDeadline(t *testing.T) {
 	ps := pubsub.NewInMemory()
 	store := &publishOnEveryCheckStore{Store: db, ps: ps}
 	mClock := quartz.NewMock(t)
-	server := newInternalTestServer(t, store, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, store, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkWorkflows}),
 		withInternalTestServerClock(mClock))
 	user, org, model := seedInternalChatDeps(t, db)

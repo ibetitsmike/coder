@@ -24,7 +24,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/codersdk"
@@ -95,7 +94,7 @@ func promptLoadTurn(
 	const skillBody = "Run make deploy before you push."
 	promptLoadInsertUserSkill(ctx, t, db, user.ID, "deploy", skillBody)
 
-	server := newInternalTestServer(t, counting, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, counting, ps,
 		withInternalTestServerWorker(),
 		withInternalTestServerTransportFactory(chattest.NewMockAIBridgeTransport(t, anthropicURL, chattest.WithPreservePath())),
 		withInternalTestServerExperiments(experiments),
@@ -436,7 +435,7 @@ func TestGenerationStepNoPinsNoTodosLoadsOnce(t *testing.T) {
 	})
 	user, org, model := promptLoadSeedDeps(t, db, anthropicURL)
 
-	server := newInternalTestServer(t, counting, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, counting, ps,
 		withInternalTestServerWorker(),
 		withInternalTestServerTransportFactory(chattest.NewMockAIBridgeTransport(t, anthropicURL, chattest.WithPreservePath())),
 		withInternalTestServerExperiments(promptLoadExperiments),
