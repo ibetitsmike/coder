@@ -1120,8 +1120,10 @@ describe("AgentsPageLayout nested subagents", () => {
 		const sidebarChats = () =>
 			queryClient
 				.getQueryData<InfiniteData<Chat[]>>(
-					infiniteChats({ sources: DEFAULT_AGENT_SIDEBAR_FILTERS.sources })
-						.queryKey,
+					infiniteChats({
+						sources: DEFAULT_AGENT_SIDEBAR_FILTERS.sources,
+						excludeOwnProjectChats: true,
+					}).queryKey,
 				)
 				?.pages.flat();
 		await waitFor(() => expect(sidebarChats()).toEqual([root]));
@@ -1151,8 +1153,10 @@ describe("AgentsPageLayout fork panel events", () => {
 	const sidebarChats = (queryClient: QueryClient) =>
 		queryClient
 			.getQueryData<InfiniteData<Chat[]>>(
-				infiniteChats({ sources: DEFAULT_AGENT_SIDEBAR_FILTERS.sources })
-					.queryKey,
+				infiniteChats({
+					sources: DEFAULT_AGENT_SIDEBAR_FILTERS.sources,
+					excludeOwnProjectChats: true,
+				}).queryKey,
 			)
 			?.pages.flat();
 
