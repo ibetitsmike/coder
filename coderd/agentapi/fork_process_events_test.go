@@ -298,3 +298,106 @@ func TestReportChatProcessEventsOutputResent(t *testing.T) {
 	require.Equal(t, []int32{0}, resp.GetClosedOutputEvents())
 	require.Empty(t, poked)
 }
+
+// Postgres takes no NUL in text or jsonb. A report with NUL in its output
+// or its process ID is written with U+FFFD in its place: a report that
+// failed would be sent again forever and hold back every later event of
+// the agent.
+func TestReportChatProcessEventsNUL(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	db, _ := dbtestutil.NewDB(t)
+	fdb, err := forkdb.From(db)
+	require.NoError(t, err)
+	logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
+	authzDB := dbauthz.New(db, rbac.NewAuthorizer(prometheus.NewRegistry()), logger, coderdtest.AccessControlStorePointer())
+	mClock := quartz.NewMock(t)
+
+	chat := dbgen.Chat(t, db, database.Chat{
+		OrganizationID:    dbgen.Organization(t, db, database.Organization{}).ID,
+		OwnerID:           dbgen.User(t, db, database.User{}).ID,
+		LastModelConfigID: dbgen.ChatModelConfig(t, db, database.ChatModelConfig{}).ID,
+	})
+	now := dbtime.Now()
+	wakeup, err := fdb.InsertChatWakeup(ctx, forkdb.InsertChatWakeupParams{
+		ID:        uuid.New(),
+		ChatID:    chat.ID,
+		CreatedBy: chat.OwnerID,
+		Source:    "wait_for_events",
+		Kind:      forkdb.ChatWakeupKindEvents,
+		Prompt:    "continue",
+		Timezone:  "UTC",
+		Status:    forkdb.ChatWakeupStatusActive,
+		NextRunAt: sql.NullTime{Time: now.Add(time.Hour), Valid: true},
+		ExpiresAt: sql.NullTime{Time: now.Add(time.Hour), Valid: true},
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	require.NoError(t, err)
+	agentID := uuid.New()
+	_, err = fdb.InsertChatWakeupWatch(ctx, forkdb.InsertChatWakeupWatchParams{
+		ID:        uuid.New(),
+		WakeupID:  wakeup.ID,
+		Kind:      forkdb.ChatWakeupWatchKindProcess,
+		AgentID:   uuid.NullUUID{UUID: agentID, Valid: true},
+		ProcessID: sql.NullString{String: "watched", Valid: true},
+		Spec:      json.RawMessage(`{"output_pattern": "ERR", "output_max_events": 5}`),
+		CreatedAt: now,
+	})
+	require.NoError(t, err)
+	payload := func() forkdb.ChatProcessFired {
+		t.Helper()
+		watches, err := fdb.ListChatWakeupWatchesByWakeupID(ctx, wakeup.ID)
+		require.NoError(t, err)
+		require.Len(t, watches, 1)
+		require.True(t, watches[0].FiredAt.Valid)
+		var fired forkdb.ChatProcessFired
+		require.NoError(t, json.Unmarshal(watches[0].FiredPayload.RawMessage, &fired))
+		return fired
+	}
+	poked := make(chan uuid.UUID, 10)
+	api := agentapi.New(agentapi.Options{
+		AgentID:               agentID,
+		AuthenticatedCtx:      ctx,
+		Log:                   logger,
+		Clock:                 mClock,
+		Database:              authzDB,
+		ForkChatProcessEvents: &agentapi.ForkChatProcessEvents{Poke: func(chatID uuid.UUID) { poked <- chatID }},
+	}, database.Workspace{}, database.WorkspaceAgent{ID: agentID})
+
+	_, err = api.ReportChatProcessEvents(ctx, &agentproto.ReportChatProcessEventsRequest{Events: []*agentproto.ReportChatProcessEventsRequest_Event{{
+		ChatId:    chat.ID.String(),
+		ProcessId: "watched",
+		Kind: &agentproto.ReportChatProcessEventsRequest_Event_OutputMatch_{OutputMatch: &agentproto.ReportChatProcessEventsRequest_Event_OutputMatch{
+			Lines:    []string{"ERR a\x00b", "ERR \x00"},
+			Matched:  2,
+			WakeupId: wakeup.ID.String(),
+		}},
+		At: timestamppb.New(now),
+	}}})
+	require.NoError(t, err)
+	require.Equal(t, "ERR a\uFFFDb\nERR \uFFFD", payload().Lines)
+	require.Equal(t, chat.ID, testutil.TryReceive(ctx, t, poked))
+
+	_, err = api.ReportChatProcessEvents(ctx, &agentproto.ReportChatProcessEventsRequest{Events: []*agentproto.ReportChatProcessEventsRequest_Event{{
+		ChatId:    chat.ID.String(),
+		ProcessId: "odd\x00id",
+		Kind:      &agentproto.ReportChatProcessEventsRequest_Event_Exit_{Exit: &agentproto.ReportChatProcessEventsRequest_Event_Exit{OutputTail: "x\x00"}},
+		At:        timestamppb.New(now),
+	}, {
+		ChatId:    chat.ID.String(),
+		ProcessId: "watched",
+		Kind: &agentproto.ReportChatProcessEventsRequest_Event_Exit_{Exit: &agentproto.ReportChatProcessEventsRequest_Event_Exit{
+			ExitCode:   1,
+			OutputTail: "a\x00b\x00\n",
+		}},
+		At: timestamppb.New(now.Add(time.Second)),
+	}}})
+	require.NoError(t, err)
+	fired := payload()
+	require.NotNil(t, fired.Exit)
+	require.Equal(t, 1, fired.Exit.Code)
+	require.Equal(t, "a\uFFFDb\uFFFD\n", fired.Exit.Tail)
+	require.Equal(t, chat.ID, testutil.TryReceive(ctx, t, poked))
+}
