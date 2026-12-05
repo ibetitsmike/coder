@@ -317,7 +317,8 @@ func (p *Server) registerProcessWatch(ctx context.Context, fdb forkdb.Store, con
 	case !resp.Known:
 		ended, err = forkdb.ChatProcessLostEnded(forkdb.ChatProcessLost{Reason: processLostUnknown, At: now})
 	case !resp.Running:
-		exit := forkdb.ChatProcessExit{Code: -1, Tail: resp.OutputTail, At: now}
+		// Postgres takes no NUL in jsonb.
+		exit := forkdb.ChatProcessExit{Code: -1, Tail: strings.ReplaceAll(resp.OutputTail, "\x00", "\uFFFD"), At: now}
 		if resp.ExitCode != nil {
 			exit.Code = *resp.ExitCode
 		}

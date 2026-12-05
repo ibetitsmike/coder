@@ -777,6 +777,12 @@ func TestForkProcessRecheck(t *testing.T) {
 			wantText: "Background process proc-1 (`sleep 600`) exited with code 3.",
 		},
 		{
+			// Postgres takes no NUL in jsonb, so it is written as U+FFFD.
+			name:     "ExitedNUL",
+			process:  &workspacesdk.ForkWatchProcessResponse{Known: true, Command: "sleep 600", ExitCode: new(3), ExitedAt: &exitedAt, OutputTail: "a\x00b\n"},
+			wantText: "Background process proc-1 (`sleep 600`) exited with code 3.\n\nLast 1 lines of output:\n```\na\uFFFDb\n```",
+		},
+		{
 			name:     "Unknown",
 			process:  &workspacesdk.ForkWatchProcessResponse{},
 			wantText: processLostText(wakeupEvent{ProcessID: "proc-1", Command: "sleep 600"}, processLostUnknown),
