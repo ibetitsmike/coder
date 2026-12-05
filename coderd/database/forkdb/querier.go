@@ -28,6 +28,14 @@ type Querier interface {
 	// @wakeup_id narrows the watches when set. The agent stops its output watch
 	// when none does.
 	ChatProcessWatchTakesLines(ctx context.Context, arg ChatProcessWatchTakesLinesParams) (bool, error)
+	// Claims the open process watches of active wake-ups that no exit or loss
+	// ended and that nobody asked the agent about since @recheck_before: those
+	// whose spec rechecked_at, or creation without one, is older. The claim
+	// moves rechecked_at to @now, so the waker of another replica skips them
+	// and the next claim takes the watches that waited longest. The waker reads
+	// their process from the agent again, which fires the watch of an exit that
+	// no report brought.
+	ClaimChatProcessWatchRechecks(ctx context.Context, arg ClaimChatProcessWatchRechecksParams) ([]ChatWakeupWatch, error)
 	// Claims the open pull_request watches that the pull request poller of a
 	// replica reads next: those of active wake-ups of unarchived chats whose
 	// spec next_poll_at has come by @now, or that have none, and that no read

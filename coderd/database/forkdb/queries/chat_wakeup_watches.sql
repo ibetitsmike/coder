@@ -257,6 +257,35 @@ WHERE x.id = lost.id
     AND x.delivered_at IS NULL
 RETURNING x.chat_id;
 
+-- Claims the open process watches of active wake-ups that no exit or loss
+-- ended and that nobody asked the agent about since @recheck_before: those
+-- whose spec rechecked_at, or creation without one, is older. The claim
+-- moves rechecked_at to @now, so the waker of another replica skips them
+-- and the next claim takes the watches that waited longest. The waker reads
+-- their process from the agent again, which fires the watch of an exit that
+-- no report brought.
+-- name: ClaimChatProcessWatchRechecks :many
+WITH due AS (
+    SELECT x.id
+    FROM chat_wakeup_watches x
+    JOIN chat_wakeups w ON w.id = x.wakeup_id
+    WHERE w.status = 'active'
+        AND x.kind = 'process'
+        AND x.delivered_at IS NULL
+        AND x.agent_id IS NOT NULL
+        AND x.fired_payload->'exit' IS NULL
+        AND x.fired_payload->'lost' IS NULL
+        AND COALESCE((x.spec->>'rechecked_at')::timestamptz, x.created_at) < @recheck_before::timestamptz
+    ORDER BY COALESCE((x.spec->>'rechecked_at')::timestamptz, x.created_at), x.id
+    LIMIT @limit_count::int
+    FOR UPDATE OF x SKIP LOCKED
+)
+UPDATE chat_wakeup_watches x
+SET spec = x.spec || jsonb_build_object('rechecked_at', @now::timestamptz)
+FROM due
+WHERE x.id = due.id
+RETURNING x.*;
+
 -- Claims the open pull_request watches that the pull request poller of a
 -- replica reads next: those of active wake-ups of unarchived chats whose
 -- spec next_poll_at has come by @now, or that have none, and that no read

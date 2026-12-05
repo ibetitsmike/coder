@@ -125,6 +125,8 @@ type forkWaker struct {
 	inflight map[uuid.UUID]bool
 	timer    *quartz.Timer
 	timerAt  time.Time
+	// rechecking is set while a recheck of the process watches runs.
+	rechecking bool
 }
 
 func newForkWaker() *forkWaker {
@@ -219,8 +221,30 @@ func (k *forkWaker) run(ctx context.Context, server *Server, store database.Stor
 			k.mu.Unlock()
 		case <-processSweep.C:
 			k.sweepProcessWatches(ctx, fdb)
+			k.startProcessRecheck(ctx, fdb)
 		}
 	}
+}
+
+// startProcessRecheck runs recheckProcessWatches beside the loop, unless
+// the last one still runs, so the agents it dials never hold up a delivery.
+func (k *forkWaker) startProcessRecheck(ctx context.Context, fdb forkdb.Store) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.rechecking {
+		return
+	}
+	k.rechecking = true
+	k.wg.Add(1)
+	go func() {
+		defer k.wg.Done()
+		defer func() {
+			k.mu.Lock()
+			k.rechecking = false
+			k.mu.Unlock()
+		}()
+		k.recheckProcessWatches(ctx, fdb)
+	}()
 }
 
 // drain runs the passes that the signals since the last drain asked for. A

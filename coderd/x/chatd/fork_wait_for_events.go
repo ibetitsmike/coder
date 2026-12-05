@@ -497,6 +497,9 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 	// Whether one of them is a process whose agent may still hold an exit
 	// from before the expiry.
 	processUnreported := false
+	// The process watches, other than one that next ends, whose process no
+	// exit or loss reported.
+	var unended []wakeupEvent
 	// The cool-downs of the process watches that may still deliver output
 	// lines. A fired watch in its cool-down is not due, so a run at its end
 	// delivers it.
@@ -597,6 +600,9 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 				}
 			}
 			pending++
+			if !processWatchEnded(watch) {
+				unended = append(unended, event)
+			}
 			// The final poll waits for the agent to say after the expiry
 			// that it holds no unacked event, so an exit from before the
 			// expiry that a failed report or a lost connection held back
@@ -645,15 +651,35 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 		if processUnreported && now.Before(wakeup.ExpiresAt.Time.Add(processFinalReportWindow)) {
 			return p.finishWakeup(ctx, chat, wakeup, now, wakeupFinish{status: forkdb.ChatWakeupStatusActive, nextRunAt: sql.NullTime{Time: now.Add(eventsPollInterval), Valid: true}})
 		}
-		return p.finishWakeup(ctx, chat, wakeup, now, eventsWakeupFinish(wakeup, now, 0, pending, nextPoll(now, lastRun)))
+		finish := eventsWakeupFinish(wakeup, now, 0, pending, nextPoll(now, lastRun))
+		notice := processEndedNotice(finish, unended)
+		if notice == "" {
+			return p.finishWakeup(ctx, chat, wakeup, now, finish)
+		}
+		// A wake-up never ends in silence on a process it watches.
+		next = &wakeupDelivery{
+			text:   wakeup.Prompt + "\n\n" + notice,
+			runKey: "ended:" + wakeupRunKey(wakeup),
+			finish: func(admittedAt time.Time) wakeupFinish {
+				finish := eventsWakeupFinish(wakeup, admittedAt, 0, pending, nextPoll(admittedAt, lastRun))
+				finish.runDelta = 1
+				return finish
+			},
+		}
 	}
 	if paused, err := p.pauseCappedWakeup(ctx, fdb, chat, wakeup, now); paused || err != nil {
 		return err
 	}
 	delivery := *next
-	delivery.runKey = watchRunKey(*delivery.watch)
-	delivery.finish = func(admittedAt time.Time) wakeupFinish {
-		return eventsWakeupFinish(wakeup, admittedAt, 1, pending, nextPoll(admittedAt, admittedAt))
+	if delivery.watch != nil {
+		delivery.runKey = watchRunKey(*delivery.watch)
+		delivery.finish = func(admittedAt time.Time) wakeupFinish {
+			return eventsWakeupFinish(wakeup, admittedAt, 1, pending, nextPoll(admittedAt, admittedAt))
+		}
+		// A message that ends the wake-up names the processes it leaves.
+		if notice := processEndedNotice(delivery.finish(now), unended); notice != "" {
+			delivery.text += "\n\n" + notice
+		}
 	}
 	err = p.sendWakeupPrompt(ctx, chat, wakeup, now, delivery)
 	return p.finishWakeupSend(ctx, chat, wakeup, now, delivery, err)
