@@ -1944,9 +1944,15 @@ describe("ChatsSidebar project drops", () => {
 			});
 			const chatsHeading = screen.getByRole("heading", { name: "Chats" });
 			const rowLink = screen.getByRole("link", { name: /Free chat/ });
-			// The Billing folder renders only once the section opens.
+			// The Billing folder renders only once the section opens, and dnd-kit
+			// measures the drag many times per step, so the folder row is queried
+			// once per test and cached; running queryByRole on every measurement
+			// starves the rAF timer that dnd-kit's renderer waits on.
+			let billing: HTMLElement | null = null;
 			mockLayout((element) => {
-				const billing = screen.queryByRole("link", { name: "Billing" });
+				if (!billing?.isConnected) {
+					billing = screen.queryByRole("link", { name: "Billing" });
+				}
 				const held = [pinnedToggle, billing, chatsHeading].filter(
 					(node) => node && element.contains(node),
 				);
