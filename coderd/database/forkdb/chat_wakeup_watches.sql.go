@@ -59,6 +59,83 @@ func (q *Queries) ChatProcessWatchTakesLines(ctx context.Context, arg ChatProces
 	return column_1, err
 }
 
+const claimChatProcessWatchRechecks = `-- name: ClaimChatProcessWatchRechecks :many
+WITH due AS (
+    SELECT x.id
+    FROM chat_wakeup_watches x
+    JOIN chat_wakeups w ON w.id = x.wakeup_id
+    WHERE w.status = 'active'
+        AND x.kind = 'process'
+        AND x.delivered_at IS NULL
+        AND x.agent_id IS NOT NULL
+        AND x.fired_payload->'exit' IS NULL
+        AND x.fired_payload->'lost' IS NULL
+        AND COALESCE((x.spec->>'rechecked_at')::timestamptz, x.created_at) < $2::timestamptz
+    ORDER BY COALESCE((x.spec->>'rechecked_at')::timestamptz, x.created_at), x.id
+    LIMIT $3::int
+    FOR UPDATE OF x SKIP LOCKED
+)
+UPDATE chat_wakeup_watches x
+SET spec = x.spec || jsonb_build_object('rechecked_at', $1::timestamptz)
+FROM due
+WHERE x.id = due.id
+RETURNING x.id, x.wakeup_id, x.chat_id, x.organization_id, x.kind, x.ordinal, x.child_chat_id, x.agent_id, x.process_id, x.pull_request_url, x.spec, x.fired_at, x.fired_payload, x.delivered_at, x.deliveries, x.failed_at, x.created_at
+`
+
+type ClaimChatProcessWatchRechecksParams struct {
+	Now           time.Time `db:"now" json:"now"`
+	RecheckBefore time.Time `db:"recheck_before" json:"recheck_before"`
+	LimitCount    int32     `db:"limit_count" json:"limit_count"`
+}
+
+// Claims the open process watches of active wake-ups that no exit or loss
+// ended and that nobody asked the agent about since @recheck_before: those
+// whose spec rechecked_at, or creation without one, is older. The claim
+// moves rechecked_at to @now, so the waker of another replica skips them
+// and the next claim takes the watches that waited longest. The waker reads
+// their process from the agent again, which fires the watch of an exit that
+// no report brought.
+func (q *Queries) ClaimChatProcessWatchRechecks(ctx context.Context, arg ClaimChatProcessWatchRechecksParams) ([]ChatWakeupWatch, error) {
+	rows, err := q.db.QueryContext(ctx, claimChatProcessWatchRechecks, arg.Now, arg.RecheckBefore, arg.LimitCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChatWakeupWatch
+	for rows.Next() {
+		var i ChatWakeupWatch
+		if err := rows.Scan(
+			&i.ID,
+			&i.WakeupID,
+			&i.ChatID,
+			&i.OrganizationID,
+			&i.Kind,
+			&i.Ordinal,
+			&i.ChildChatID,
+			&i.AgentID,
+			&i.ProcessID,
+			&i.PullRequestUrl,
+			&i.Spec,
+			&i.FiredAt,
+			&i.FiredPayload,
+			&i.DeliveredAt,
+			&i.Deliveries,
+			&i.FailedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimDuePullRequestWatches = `-- name: ClaimDuePullRequestWatches :many
 WITH due AS (
     SELECT x.id, c.owner_id, w.expires_at

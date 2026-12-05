@@ -466,6 +466,12 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().ClaimDuePullRequestWatches(gomock.Any(), arg).Return(rows, nil).AnyTimes()
 			check.Args(arg).Asserts(rbac.ResourceChat, policy.ActionUpdate).Returns(rows)
 		},
+		"ClaimChatProcessWatchRechecks": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			arg := testutil.Fake(t, faker, forkdb.ClaimChatProcessWatchRechecksParams{})
+			watches := []forkdb.ChatWakeupWatch{testutil.Fake(t, faker, forkdb.ChatWakeupWatch{})}
+			fdb.EXPECT().ClaimChatProcessWatchRechecks(gomock.Any(), arg).Return(watches, nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceChat, policy.ActionUpdate).Returns(watches)
+		},
 		"FireChatProcessWatches": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			arg := testutil.Fake(t, faker, forkdb.FireChatProcessWatchesParams{})
 			chats := []uuid.UUID{uuid.New()}

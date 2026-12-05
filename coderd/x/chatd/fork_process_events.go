@@ -42,6 +42,11 @@ const (
 	// processSweepInterval is how often the waker fires the process watches
 	// whose workspace stopped or was rebuilt as lost.
 	processSweepInterval = 5 * time.Minute
+	// processRecheckAfter is how long a process watch waits before the
+	// sweep reads its process from the agent again, and between two such
+	// reads. maxProcessRechecks caps the watches of one sweep.
+	processRecheckAfter = 2 * time.Minute
+	maxProcessRechecks  = 100
 	// processReportMargin is how long after the expiry of a wake-up its
 	// agent must last have said that it holds no unacked event, for the
 	// final poll to know every exit from before the expiry. It covers the
@@ -270,7 +275,7 @@ func (p *Server) registerProcessWatches(ctx context.Context, chat database.Chat,
 			c.conn, c.release, c.err = p.processAgentConn(ctx, chat.ID, event.AgentID)
 			conns[event.AgentID] = c
 		}
-		ok, err = p.registerProcessWatch(ctx, fdb, c.conn, c.err, wakeup, event)
+		ok, err = p.registerProcessWatch(ctx, fdb, c.conn, c.err, wakeup.ChatID, wakeup.ID, event)
 		if err != nil {
 			p.logger.Warn(ctx, "chat wake-up could not register its process watch",
 				slog.F("wakeup_id", wakeup.ID),
@@ -294,12 +299,12 @@ func (p *Server) registerProcessWatches(ctx context.Context, chat database.Chat,
 // registerProcessWatch registers the watch of event with conn, or fails
 // with dialErr, and fires the watch when the process already exited or the
 // agent does not know it. It reports whether it fired the watch.
-func (p *Server) registerProcessWatch(ctx context.Context, fdb forkdb.Store, conn workspacesdk.ForkProcessEventsConn, dialErr error, wakeup forkdb.ChatWakeup, event wakeupEvent) (bool, error) {
+func (p *Server) registerProcessWatch(ctx context.Context, fdb forkdb.Store, conn workspacesdk.ForkProcessEventsConn, dialErr error, chatID, wakeupID uuid.UUID, event wakeupEvent) (bool, error) {
 	if dialErr != nil {
 		return false, dialErr
 	}
 	resp, err := conn.ForkWatchProcess(ctx, event.ProcessID, workspacesdk.ForkWatchProcessRequest{
-		WakeupID:              wakeup.ID,
+		WakeupID:              wakeupID,
 		OutputPattern:         event.OutputPattern,
 		OutputCooldownSeconds: event.OutputCooldownSeconds,
 	})
@@ -312,7 +317,8 @@ func (p *Server) registerProcessWatch(ctx context.Context, fdb forkdb.Store, con
 	case !resp.Known:
 		ended, err = forkdb.ChatProcessLostEnded(forkdb.ChatProcessLost{Reason: processLostUnknown, At: now})
 	case !resp.Running:
-		exit := forkdb.ChatProcessExit{Code: -1, Tail: resp.OutputTail, At: now}
+		// Postgres takes no NUL in jsonb.
+		exit := forkdb.ChatProcessExit{Code: -1, Tail: strings.ReplaceAll(resp.OutputTail, "\x00", "\uFFFD"), At: now}
 		if resp.ExitCode != nil {
 			exit.Code = *resp.ExitCode
 		}
@@ -329,10 +335,10 @@ func (p *Server) registerProcessWatch(ctx context.Context, fdb forkdb.Store, con
 	chats, err := fdb.FireChatProcessWatches(ctx, forkdb.FireChatProcessWatchesParams{
 		FiredAt:   now,
 		Ended:     ended,
-		ChatID:    wakeup.ChatID,
+		ChatID:    chatID,
 		AgentID:   event.AgentID,
 		ProcessID: event.ProcessID,
-		WakeupID:  uuid.NullUUID{UUID: wakeup.ID, Valid: true},
+		WakeupID:  uuid.NullUUID{UUID: wakeupID, Valid: true},
 	})
 	if err != nil {
 		return false, xerrors.Errorf("fire process watch: %w", err)
@@ -367,6 +373,82 @@ func (k *forkWaker) sweepProcessWatches(ctx context.Context, fdb forkdb.Store) {
 	for _, chatID := range chats {
 		k.poke(chatID)
 	}
+}
+
+// recheckProcessWatches reads the processes of the open process watches
+// that nobody asked their agent about for processRecheckAfter from the agent
+// again, and fires the watch of each process that exited or that the agent
+// no longer knows. So an exit that no report brought wakes its chat within
+// minutes, not at the expiry. A process that still runs keeps its watch, and
+// the watches of an agent that does not answer wait for the expiry.
+func (k *forkWaker) recheckProcessWatches(ctx context.Context, fdb forkdb.Store) {
+	now := dbtime.Time(k.clock.Now("chatd", "waker"))
+	watches, err := fdb.ClaimChatProcessWatchRechecks(ctx, forkdb.ClaimChatProcessWatchRechecksParams{
+		Now:           now,
+		RecheckBefore: now.Add(-processRecheckAfter),
+		LimitCount:    maxProcessRechecks,
+	})
+	if err != nil {
+		if ctx.Err() == nil {
+			k.logger.Warn(ctx, "chat waker could not claim process watches to recheck", slogError(err))
+		}
+		return
+	}
+	// The agent keys processes by chat, so one connection serves the
+	// watches of one chat on one agent.
+	type chatAgent struct{ chatID, agentID uuid.UUID }
+	groups := make(map[chatAgent][]forkdb.ChatWakeupWatch)
+	var order []chatAgent
+	for _, watch := range watches {
+		key := chatAgent{watch.ChatID, watch.AgentID.UUID}
+		if _, ok := groups[key]; !ok {
+			order = append(order, key)
+		}
+		groups[key] = append(groups[key], watch)
+	}
+	for _, key := range order {
+		if ctx.Err() != nil {
+			return
+		}
+		if k.recheckChatProcesses(ctx, fdb, key.chatID, key.agentID, groups[key]) {
+			k.poke(key.chatID)
+		}
+	}
+}
+
+// recheckChatProcesses rechecks the process watches of chat chatID on agent
+// agentID and reports whether it fired one.
+func (k *forkWaker) recheckChatProcesses(ctx context.Context, fdb forkdb.Store, chatID, agentID uuid.UUID, watches []forkdb.ChatWakeupWatch) bool {
+	ctx, cancel := context.WithTimeout(ctx, processWatchTimeout)
+	defer cancel()
+	conn, release, dialErr := k.server.processAgentConn(ctx, chatID, agentID)
+	if dialErr == nil {
+		defer release()
+	}
+	fired := false
+	for _, watch := range watches {
+		event, err := watchEvent(watch)
+		if err != nil {
+			continue
+		}
+		// A request without a pattern only reads the process, so the
+		// recheck leaves the output watch as the wake-up registered it.
+		event.OutputPattern, event.OutputCooldownSeconds = "", 0
+		ok, err := k.server.registerProcessWatch(ctx, fdb, conn, dialErr, chatID, watch.WakeupID, event)
+		if err != nil {
+			k.logger.Debug(ctx, "chat waker could not recheck a process watch",
+				slog.F("wakeup_id", watch.WakeupID),
+				slog.F("chat_id", chatID),
+				slog.F("process_id", event.ProcessID),
+				slog.Error(err),
+			)
+			if dialErr != nil {
+				return fired
+			}
+		}
+		fired = fired || ok
+	}
+	return fired
 }
 
 // processWatchEnded reports whether an exit or a loss fired watch.
@@ -502,6 +584,24 @@ func processLinesText(event wakeupEvent, matched int, lines string) string {
 // processLinesLastText ends the last message for matching lines of a
 // process.
 const processLinesLastText = "\n\nThis is the last message for matching lines of this process. Its exit still wakes this chat."
+
+// processEndedNotice tells, when finish ends the wake-up, that it ended
+// before an exit or a loss arrived for the processes of unended, and ""
+// otherwise.
+func processEndedNotice(finish wakeupFinish, unended []wakeupEvent) string {
+	if finish.status != forkdb.ChatWakeupStatusCompleted || len(unended) == 0 {
+		return ""
+	}
+	ended := "expired"
+	if finish.reason == "max_runs" {
+		ended = "used up its max_runs"
+	}
+	names := make([]string, 0, len(unended))
+	for _, event := range unended {
+		names = append(names, fmt.Sprintf("%s (`%s`)", event.ProcessID, event.Command))
+	}
+	return fmt.Sprintf("This wake-up %s and no exit event arrived for background process %s. It may still run, or its exit was lost: check it with process_output.", ended, strings.Join(names, ", "))
+}
 
 // processLostText tells that the watch of event ended for reason, without the
 // process's exit.
