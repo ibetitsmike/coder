@@ -84,7 +84,7 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 		arg := forkdb.FireChatProcessWatchesParams{
 			ChatID:    chatID,
 			AgentID:   a.opts.AgentID,
-			ProcessID: event.GetProcessId(),
+			ProcessID: withoutNUL(event.GetProcessId()),
 			FiredAt:   now,
 		}
 		at := arg.FiredAt
@@ -95,7 +95,7 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 		case *agentproto.ReportChatProcessEventsRequest_Event_Exit_:
 			arg.Ended, err = forkdb.ChatProcessExitEnded(forkdb.ChatProcessExit{
 				Code: int(kind.Exit.GetExitCode()),
-				Tail: kind.Exit.GetOutputTail(),
+				Tail: withoutNUL(kind.Exit.GetOutputTail()),
 				At:   at,
 			})
 			if err != nil {
@@ -114,7 +114,7 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 				arg.WakeupID = uuid.NullUUID{UUID: wakeupID, Valid: true}
 			}
 			arg.Matched = match.GetMatched()
-			arg.Lines = strings.Join(match.GetLines(), "\n")
+			arg.Lines = withoutNUL(strings.Join(match.GetLines(), "\n"))
 			arg.OutputAt = at
 		default:
 			continue
@@ -147,4 +147,11 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 		}
 	}
 	return resp, nil
+}
+
+// withoutNUL replaces the NUL characters of s with U+FFFD. Postgres takes
+// no NUL in text or jsonb, and a report that fails is sent again forever,
+// which holds back every later event of the agent.
+func withoutNUL(s string) string {
+	return strings.ReplaceAll(s, "\x00", "\uFFFD")
 }
