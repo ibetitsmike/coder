@@ -378,7 +378,7 @@ func TestCappedWakeupResume(t *testing.T) {
 		return got
 	}
 
-	t.Run("ResumesUnderTheStaleLimit", func(t *testing.T) {
+	t.Run("ResumesOnceTheCapWindowPasses", func(t *testing.T) {
 		t.Parallel()
 		f := newWorkerTestFixture(t)
 		ctx := chatdTestContext(t)
@@ -393,27 +393,24 @@ func TestCappedWakeupResume(t *testing.T) {
 		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, now.Add(time.Hour)))
 		require.Equal(t, forkdb.ChatWakeupStatusPaused, f.wakeup(t, wakeup.ID).Status)
 
-		// The cap makes room while the pause is under one cap window, so
-		// the wake-up resumes and delivers.
-		_, err = f.sqlDB.ExecContext(ctx, "DELETE FROM chat_wakeup_run_counts WHERE chat_id = $1", chat.ID)
-		require.NoError(t, err)
-		resumeAt := now.Add(time.Hour)
-		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, resumeAt))
+		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, later))
 		got := f.wakeup(t, wakeup.ID)
 		require.Equal(t, forkdb.ChatWakeupStatusActive, got.Status)
 		require.False(t, got.StatusReason.Valid)
-		require.True(t, resumeAt.Equal(got.NextRunAt.Time), "a delay runs at once: %s", got.NextRunAt.Time)
+		require.True(t, later.Equal(got.NextRunAt.Time), "a delay runs at once: %s", got.NextRunAt.Time)
 
-		worker.wakeupOnce(ctx, resumeAt)
+		worker.wakeupOnce(ctx, later)
 		require.Equal(t, 1, f.countPromptMessages(t, chat, wakeup.Prompt))
 		got = f.wakeup(t, wakeup.ID)
 		require.Equal(t, forkdb.ChatWakeupStatusCompleted, got.Status)
 		require.Equal(t, "done", got.StatusReason.String)
 	})
 
-	// A pause older than one cap window is stale: the pause predates every
+	// A pause older than the stale limit is stale: the pause predates every
 	// run the caps can still count, so the resumer completes the wake-up
-	// instead of delivering its prompt weeks late.
+	// instead of delivering its prompt weeks late. The stale limit is two
+	// cap windows, so a pause under it still resumes once the cap makes
+	// room, however late the hour buckets free it.
 	t.Run("StaleDelayCompletes", func(t *testing.T) {
 		t.Parallel()
 		f := newWorkerTestFixture(t)
@@ -425,10 +422,27 @@ func TestCappedWakeupResume(t *testing.T) {
 		useFakeEnqueuer(worker)
 		wakeup := pauseAtCap(t, f, worker, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindDelay})
 
-		// The cap has room at later, but the pause is older than one cap
-		// window.
-		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, later))
+		// Just under the stale limit the cap has room at later, so the
+		// wake-up still resumes.
+		nearStale := now.Add(staleCappedWakeupAge - time.Minute)
+		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, nearStale))
 		got := f.wakeup(t, wakeup.ID)
+		require.Equal(t, forkdb.ChatWakeupStatusActive, got.Status)
+		require.False(t, got.StatusReason.Valid)
+		require.True(t, nearStale.Equal(got.NextRunAt.Time), "a delay runs at once: %s", got.NextRunAt.Time)
+
+		// Past the stale limit it completes as stale, even though the cap
+		// still has room.
+		_, err = fdb.UpdateChatWakeupStatus(ctx, forkdb.UpdateChatWakeupStatusParams{
+			ID:           wakeup.ID,
+			Status:       forkdb.ChatWakeupStatusPaused,
+			StatusReason: sql.NullString{String: wakeupReasonDailyRunCap, Valid: true},
+			NextRunAt:    sql.NullTime{},
+			UpdatedAt:    wakeup.UpdatedAt,
+		})
+		require.NoError(t, err)
+		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, now.Add(staleCappedWakeupAge+time.Hour)))
+		got = f.wakeup(t, wakeup.ID)
 		require.Equal(t, forkdb.ChatWakeupStatusCompleted, got.Status)
 		require.Equal(t, "stale", got.StatusReason.String)
 		require.False(t, got.NextRunAt.Valid)
@@ -454,7 +468,7 @@ func TestCappedWakeupResume(t *testing.T) {
 		})
 		require.Zero(t, wakeup.RunCount)
 
-		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, later))
+		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, now.Add(staleCappedWakeupAge+time.Hour)))
 		got := f.wakeup(t, wakeup.ID)
 		require.Equal(t, forkdb.ChatWakeupStatusCompleted, got.Status)
 		require.Equal(t, "stale", got.StatusReason.String)

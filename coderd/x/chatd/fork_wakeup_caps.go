@@ -53,6 +53,12 @@ const (
 	// and how many it reads at a time.
 	cappedWakeupResumeInterval = 5 * time.Minute
 	cappedWakeupResumeBatch    = 100
+
+	// A paused wake-up goes stale only after this age, measured from
+	// updated_at. Two cap windows leave the full window plus the hour
+	// bucket that run caps can count up to an hour more of, and the
+	// resume passes, for a cap to make room before a pause turns stale.
+	staleCappedWakeupAge = 2 * wakeupCapWindow
 )
 
 // wakeupCapReasons are the reasons pauseCappedWakeup pauses a wake-up for.
@@ -259,7 +265,7 @@ func (p *Server) runCappedWakeupResumer(ctx context.Context, store database.Stor
 
 // resumeCappedWakeups ends the pause of each wake-up that a daily cap paused
 // once it may run again. A wake-up past its expiry completes as expired, a
-// wake-up whose pause is older than one cap window completes as stale, a
+// wake-up whose pause is older than the stale limit completes as stale, a
 // wake-up of an archived chat is canceled, and a wake-up whose chat and
 // organization are under every cap at now resumes as a resume by its owner
 // would. The others stay paused for a later pass. A wake-up paused by its
@@ -303,11 +309,13 @@ func (p *Server) resumeCappedWakeup(ctx context.Context, fdb forkdb.Store, wakeu
 	switch {
 	case wakeup.ExpiresAt.Valid && !wakeup.ExpiresAt.Time.After(now):
 		finish = wakeupFinish{status: forkdb.ChatWakeupStatusCompleted, reason: "expired"}
-	case now.Sub(wakeup.UpdatedAt) > wakeupCapWindow:
-		// A pause older than one cap window predates every run the caps can
+	case now.Sub(wakeup.UpdatedAt) > staleCappedWakeupAge:
+		// A pause older than the stale limit predates every run the caps can
 		// still count, so the wake-up would only deliver its stale prompt
-		// once the caps made room. It completes instead. Nothing writes a
-		// paused row while it waits, so updated_at is the time of the pause.
+		// once the caps made room. It completes instead. Two cap windows
+		// leave the full window plus the hour bucket for a cap to make room.
+		// Nothing writes a paused row while it waits, so updated_at is the
+		// time of the pause.
 		finish = wakeupFinish{status: forkdb.ChatWakeupStatusCompleted, reason: "stale"}
 	default:
 		chat, err := p.db.GetChatByID(ctx, wakeup.ChatID)
