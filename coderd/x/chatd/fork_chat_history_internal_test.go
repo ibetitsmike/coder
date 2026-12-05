@@ -18,7 +18,6 @@ import (
 	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/codersdk"
 )
@@ -29,7 +28,7 @@ func TestChatHistoryTool(t *testing.T) {
 	db, ps := dbtestutil.NewDB(t)
 	// The authorizing store proves the history queries pass dbauthz as chatd.
 	authzDB := dbauthz.New(db, rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry()), slogtest.Make(t, nil), nil)
-	server := newInternalTestServer(t, authzDB, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, authzDB, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkTokenBudget}))
 	user, org, model := seedInternalChatDeps(t, db)
 

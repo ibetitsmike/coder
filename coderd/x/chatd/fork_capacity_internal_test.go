@@ -25,7 +25,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/util/ptr"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
@@ -458,7 +457,7 @@ func TestForkListAgentsWaitingForCapacity(t *testing.T) {
 		"ChatTodosOnly":   {experiments: codersdk.Experiments{codersdk.ExperimentForkChatTodos}},
 		"Upstream":        {experiments: upstreamExperimentsKnown()},
 	} {
-		server := newInternalTestServer(t, f.db, f.ps, chatprovider.ProviderAPIKeys{}, withInternalTestServerExperiments(tc.experiments))
+		server := newInternalTestServer(t, f.db, f.ps, withInternalTestServerExperiments(tc.experiments))
 		tools, err := server.subagentTools(ctx, func() database.Chat { return f.root }, f.root.LastModelConfigID)
 		require.NoError(t, err)
 		listTool := findToolByName(tools, "list_agents")
@@ -675,7 +674,7 @@ func TestForkListAgentsCapacityStatements(t *testing.T) {
 		want[child.ID.String()] = true
 	}
 
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkNestedSubagents}))
 	tools, err := server.subagentTools(ctx, func() database.Chat { return root }, root.LastModelConfigID)
 	require.NoError(t, err)

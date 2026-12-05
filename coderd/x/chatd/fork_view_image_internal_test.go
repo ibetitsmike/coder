@@ -615,7 +615,7 @@ func TestViewImageToolGate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			db, ps := dbtestutil.NewDB(t)
-			server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{}, withInternalTestServerExperiments(tt.experiments))
+			server := newInternalTestServer(t, db, ps, withInternalTestServerExperiments(tt.experiments))
 			ctx := chatdTestContext(t)
 			user, org, modelConfig := seedInternalChatDeps(t, db)
 			chat, err := server.CreateChat(ctx, CreateOptions{OrganizationID: org.ID, OwnerID: user.ID, Title: "view", ModelConfigID: modelConfig.ID, InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("hello")}})

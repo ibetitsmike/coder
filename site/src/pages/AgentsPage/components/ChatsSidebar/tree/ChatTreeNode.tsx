@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { useIsMutating, useMutation, useQueryClient } from "react-query";
 import { NavLink, useLocation } from "react-router";
 import { getErrorMessage } from "#/api/errors";
+import { chatProjectSummariesKey } from "#/api/queries/chatProjects";
 import {
 	archiveChat,
 	chatArchiveMutationKey,
@@ -43,6 +44,10 @@ import {
 	useForkFamilyCapacity,
 } from "./ForkFamilyCapacity";
 import { getModelDisplayName } from "./modelDisplayName";
+import {
+	PinnedChatProjectIcon,
+	usePinnedChatProjectNote,
+} from "./PinnedChatProjectIcon";
 import { getChatDisplayConfig } from "./statusConfig";
 
 type ChatTreeNodeProps = {
@@ -85,6 +90,7 @@ export const ChatTreeNode: React.FC<ChatTreeNodeProps> = ({
 		onArchiveSuccess,
 		navigateAfterArchive,
 		onOpenRenameDialog,
+		projectLabelById,
 	} = useChatTree();
 	const chatID = chat.id;
 	const isActiveChat = activeChatId === chatID;
@@ -151,6 +157,16 @@ export const ChatTreeNode: React.FC<ChatTreeNodeProps> = ({
 		chatTree,
 		currentUserId,
 	);
+	const pinnedChatProjectLabel =
+		chat.pin_order > 0 && chat.project_id && canManageChat(chat, currentUserId)
+			? projectLabelById.get(chat.project_id)
+			: undefined;
+	const projectNote =
+		pinnedChatProjectLabel && `In project ${pinnedChatProjectLabel}`;
+	const projectNoteLink = usePinnedChatProjectNote(
+		projectNote,
+		dragHandleProps?.["aria-describedby"],
+	);
 	const subtitle =
 		errorReason ||
 		familyCapacity.status?.label ||
@@ -184,10 +200,14 @@ export const ChatTreeNode: React.FC<ChatTreeNodeProps> = ({
 		},
 	});
 	const readStateMutationKey = chatReadStateMutationKey(chat.id);
+	// The project's unread count changes with the chat's read state.
+	const invalidateProjectSummaries = () =>
+		queryClient.invalidateQueries({ queryKey: chatProjectSummariesKey });
 	const markReadOptions = markChatRead(queryClient);
 	const markReadMutation = useMutation({
 		...markReadOptions,
 		mutationKey: readStateMutationKey,
+		onSuccess: invalidateProjectSummaries,
 		onError: (error, chatId, context) => {
 			markReadOptions.onError(error, chatId, context);
 			toast.error(getErrorMessage(error, "Failed to mark agent as read."));
@@ -197,6 +217,7 @@ export const ChatTreeNode: React.FC<ChatTreeNodeProps> = ({
 	const markUnreadMutation = useMutation({
 		...markUnreadOptions,
 		mutationKey: readStateMutationKey,
+		onSuccess: invalidateProjectSummaries,
 		onError: (error, chatId, context) => {
 			markUnreadOptions.onError(error, chatId, context);
 			toast.error(getErrorMessage(error, "Failed to mark agent as unread."));
@@ -333,6 +354,7 @@ export const ChatTreeNode: React.FC<ChatTreeNodeProps> = ({
 					</div>
 					<NavLink
 						{...dragHandleProps}
+						{...projectNoteLink.linkProps}
 						to={{
 							pathname: `/agents/${chat.id}`,
 							search: locationSearch,
@@ -376,6 +398,13 @@ export const ChatTreeNode: React.FC<ChatTreeNodeProps> = ({
 							</div>
 						)}
 					</NavLink>
+					{projectNote && (
+						<PinnedChatProjectIcon
+							noteId={projectNoteLink.noteId}
+							note={projectNote}
+							isOpenFromLinkFocus={projectNoteLink.isNoteOpenFromFocus}
+						/>
+					)}
 					<div className="relative my-1 flex w-7 shrink-0 flex-col items-end self-stretch">
 						<div className="flex h-6 w-7 shrink-0 items-center justify-end">
 							{isArchivingThisChat ? (

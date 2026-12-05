@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useEffect, useState } from "react";
-import { useInfiniteQuery, useQueryClient } from "react-query";
+import { useInfiniteQuery } from "react-query";
 import { useLocation } from "react-router";
 import {
 	expect,
@@ -14,7 +14,10 @@ import {
 } from "storybook/test";
 import { reactRouterParameters } from "storybook-addon-remix-react-router";
 import { API } from "#/api/api";
-import { chatProjectsKey } from "#/api/queries/chatProjects";
+import {
+	chatProjectSummariesKey,
+	chatProjectsKey,
+} from "#/api/queries/chatProjects";
 import {
 	chatListKey,
 	infiniteChats,
@@ -29,6 +32,7 @@ import type { Chat } from "#/api/typesGenerated";
 import { MockChat, MockChatDiffStatus } from "#/testHelpers/chatEntities";
 import {
 	MockChatProject,
+	MockChatProjectSummary,
 	MockDefaultOrganization,
 	MockOrganization2,
 	MockUserOwner,
@@ -40,10 +44,10 @@ import {
 } from "#/testHelpers/storybook";
 import { useAgentsPageKeybindings } from "../../hooks/useAgentsPageKeybindings";
 import {
+	type AgentSidebarFilters,
 	DEFAULT_AGENT_SIDEBAR_FILTERS as defaultSidebarFilters,
 	getSidebarChatListInput,
 } from "../../utils/agentSidebarFilters";
-import { projectsSectionCollapsedStorageKey } from "../../utils/projectsSectionStorage";
 import { ChatsSidebar } from "./ChatsSidebar";
 
 // Probe element used by the archived-filter preservation story to surface the
@@ -113,6 +117,7 @@ const meta: Meta<typeof ChatsSidebar> = {
 	decorators: [withAuthProvider, withDashboardProvider],
 	beforeEach: () => {
 		spyOn(API.experimental, "getChatProjects").mockResolvedValue([]);
+		spyOn(API.experimental, "getChatProjectSummaries").mockResolvedValue([]);
 	},
 	args: {
 		chatErrorReasons: {},
@@ -3164,9 +3169,92 @@ export const ProjectFolderCollapsed: Story = {
 	args: { chats: mockProjectChats },
 	parameters: {
 		queries: [
+			{ key: chatProjectsKey, data: [MockChatProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
+		],
+	},
+};
+
+export const PinnedChatsAndProjects: Story = {
+	args: {
+		chats: [
+			buildChat({
+				id: "pinned-project-chat",
+				title: "Pinned chat in a project",
+				project_id: MockChatProject.id,
+				pin_order: 1,
+			}),
+			buildChat({ id: "pinned-chat", title: "Pinned chat", pin_order: 2 }),
+			mockLooseChat,
+		],
+	},
+	parameters: {
+		queries: [
+			{ key: chatProjectsKey, data: [MockChatProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
+		],
+	},
+};
+
+export const PinnedChatProjectTooltip: Story = {
+	args: PinnedChatsAndProjects.args,
+	parameters: {
+		queries: [
+			{ key: chatProjectsKey, data: [MockChatProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
+		],
+	},
+	play: async ({ canvasElement }) => {
+		const link = await within(canvasElement).findByRole("link", {
+			name: /Pinned chat in a project/,
+		});
+		link.focus();
+		await screen.findByRole("tooltip");
+	},
+};
+
+export const ProjectFolderWithUnreadChats: Story = {
+	args: { chats: mockProjectChats },
+	parameters: {
+		queries: [
+			{ key: chatProjectsKey, data: [MockChatProject] },
 			{
-				key: chatProjectsKey,
-				data: [MockChatProject],
+				key: chatProjectSummariesKey,
+				data: [{ ...MockChatProjectSummary, own_unread_count: 3 }],
+			},
+		],
+	},
+};
+
+// The summary counts only active chats, so the archived view hides the badge.
+export const ArchivedProjectFolderWithUnreadChats: Story = {
+	args: {
+		chats: [],
+		sidebarFilters: { ...defaultSidebarFilters, archiveStatus: "archived" },
+	},
+	parameters: {
+		queries: [
+			{ key: chatProjectsKey, data: [MockChatProject] },
+			{
+				key: chatProjectSummariesKey,
+				data: [{ ...MockChatProjectSummary, own_unread_count: 3 }],
+			},
+		],
+	},
+};
+
+// The folder lists only matching chats, so the summary count is hidden.
+export const FilteredProjectFolderWithUnreadChats: Story = {
+	args: {
+		chats: [],
+		sidebarFilters: { ...defaultSidebarFilters, chatStatuses: ["running"] },
+	},
+	parameters: {
+		queries: [
+			{ key: chatProjectsKey, data: [MockChatProject] },
+			{
+				key: chatProjectSummariesKey,
+				data: [{ ...MockChatProjectSummary, own_unread_count: 3 }],
 			},
 		],
 	},
@@ -3184,7 +3272,10 @@ const startKeyboardDrag = async (canvasElement: HTMLElement, title: RegExp) => {
 export const ChatDraggedOverProjectFolder: Story = {
 	args: { chats: [mockLooseChat] },
 	parameters: {
-		queries: [{ key: chatProjectsKey, data: [MockChatProject] }],
+		queries: [
+			{ key: chatProjectsKey, data: [MockChatProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
+		],
 	},
 	play: async ({ canvasElement }) => {
 		await startKeyboardDrag(canvasElement, /Loose chat/);
@@ -3197,6 +3288,7 @@ export const ChatDroppedOnProjectFolder: Story = {
 	parameters: {
 		queries: [
 			{ key: chatProjectsKey, data: [MockChatProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
 			{ key: launchFolderChatsKey, data: { pages: [[]], pageParams: [0] } },
 			{
 				key: chatListKey(
@@ -3243,6 +3335,66 @@ const mockOtherOrganizationProject: TypesGen.ChatProject = {
 	organization_id: MockOrganization2.id,
 };
 
+const mockBillingProjectSummary: TypesGen.ChatProjectSummary = {
+	...MockChatProjectSummary,
+	project_id: mockBillingProject.id,
+	pin_order: 2,
+};
+
+const mockOtherOrganizationProjectSummary: TypesGen.ChatProjectSummary = {
+	...MockChatProjectSummary,
+	project_id: mockOtherOrganizationProject.id,
+	pin_order: 3,
+};
+
+export const PinnedProjectDragged: Story = {
+	args: { chats: [mockLooseChat] },
+	parameters: {
+		queries: [
+			{ key: chatProjectsKey, data: [MockChatProject, mockBillingProject] },
+			{
+				key: chatProjectSummariesKey,
+				data: [MockChatProjectSummary, mockBillingProjectSummary],
+			},
+		],
+	},
+	play: async ({ canvasElement }) => {
+		await startKeyboardDrag(canvasElement, /^Launch$/);
+		await userEvent.keyboard("[ArrowDown]");
+	},
+};
+
+export const PinnedProjectMoveMenu: Story = {
+	args: { chats: [mockLooseChat] },
+	parameters: {
+		queries: [
+			{
+				key: chatProjectsKey,
+				data: [
+					MockChatProject,
+					mockBillingProject,
+					mockOtherOrganizationProject,
+				],
+			},
+			{
+				key: chatProjectSummariesKey,
+				data: [
+					MockChatProjectSummary,
+					mockBillingProjectSummary,
+					mockOtherOrganizationProjectSummary,
+				],
+			},
+		],
+	},
+	play: async ({ canvasElement }) => {
+		await userEvent.click(
+			await within(canvasElement).findByRole("button", {
+				name: "Open project actions for Billing",
+			}),
+		);
+	},
+};
+
 export const LooseChatDragMutesUnavailableTargets: Story = {
 	args: { chats: [mockLooseChat] },
 	parameters: {
@@ -3254,6 +3406,14 @@ export const LooseChatDragMutesUnavailableTargets: Story = {
 					MockChatProject,
 					mockBillingProject,
 					mockOtherOrganizationProject,
+				],
+			},
+			{
+				key: chatProjectSummariesKey,
+				data: [
+					MockChatProjectSummary,
+					mockBillingProjectSummary,
+					mockOtherOrganizationProjectSummary,
 				],
 			},
 		],
@@ -3276,9 +3436,10 @@ export const ProjectChatDragMutesItsFolder: Story = {
 	},
 	parameters: {
 		queries: [
+			{ key: chatProjectsKey, data: [MockChatProject, mockBillingProject] },
 			{
-				key: chatProjectsKey,
-				data: [MockChatProject, mockBillingProject],
+				key: chatProjectSummariesKey,
+				data: [MockChatProjectSummary, mockBillingProjectSummary],
 			},
 			{ key: launchFolderChatsKey, data: { pages: [[]], pageParams: [0] } },
 		],
@@ -3299,10 +3460,8 @@ export const ProjectFolderExpanded: Story = {
 	args: { chats: mockProjectChats },
 	parameters: {
 		queries: [
-			{
-				key: chatProjectsKey,
-				data: [MockChatProject],
-			},
+			{ key: chatProjectsKey, data: [MockChatProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
 			{ key: launchFolderChatsKey, data: { pages: [[]], pageParams: [0] } },
 		],
 		reactRouter: reactRouterParameters({
@@ -3337,7 +3496,83 @@ export const ProjectFolderWithPinnedChat: Story = {
 	parameters: {
 		queries: [
 			{ key: chatProjectsKey, data: [MockChatProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
 			{ key: launchFolderChatsKey, data: { pages: [[]], pageParams: [0] } },
+		],
+		reactRouter: reactRouterParameters({
+			location: {
+				path: `/agents/projects/${MockChatProject.id}`,
+				pathParams: { projectId: MockChatProject.id },
+			},
+			routing: agentsRouting,
+		}),
+	},
+};
+
+const ownAndSharedSidebarFilters = {
+	...defaultSidebarFilters,
+	sources: ["created_by_me", "shared_with_me"],
+} satisfies AgentSidebarFilters;
+const mockUnpinnedProject = {
+	...MockChatProject,
+	id: "unpinned-project",
+	name: "Unpinned project",
+};
+
+const mockSharedPinnedProjectChat = buildChat({
+	id: "shared-pinned-project-chat",
+	title: "Shared chat in a pinned project",
+	owner_id: "sharing-user",
+	owner_name: "Sharing User",
+	owner_username: "sharing-user",
+	shared: true,
+	organization_id: MockChatProject.organization_id,
+	project_id: MockChatProject.id,
+	pin_order: 1,
+});
+
+/**
+ * A shared chat in a pinned project lists in its folder, even when its owner
+ * pinned it; a shared chat in an unpinned project lists under Shared with you.
+ */
+export const SharedChatsInProjects: Story = {
+	args: {
+		sidebarFilters: ownAndSharedSidebarFilters,
+		chats: [
+			mockLooseChat,
+			mockSharedPinnedProjectChat,
+			buildChat({
+				...mockSharedPinnedProjectChat,
+				id: "shared-unpinned-project-chat",
+				title: "Shared chat in an unpinned project",
+				organization_id: mockUnpinnedProject.organization_id,
+				project_id: mockUnpinnedProject.id,
+				pin_order: 0,
+			}),
+		],
+	},
+	parameters: {
+		queries: [
+			{ key: chatProjectsKey, data: [MockChatProject, mockUnpinnedProject] },
+			{
+				key: chatProjectSummariesKey,
+				data: [
+					MockChatProjectSummary,
+					{
+						...MockChatProjectSummary,
+						project_id: mockUnpinnedProject.id,
+						pinned: false,
+						pin_order: 0,
+					},
+				],
+			},
+			{
+				key: projectFolderChatsKey(
+					MockChatProject.id,
+					toChatListParams(getSidebarChatListInput(ownAndSharedSidebarFilters)),
+				),
+				data: { pages: [[]], pageParams: [0] },
+			},
 		],
 		reactRouter: reactRouterParameters({
 			location: {
@@ -3357,6 +3592,7 @@ export const ProjectFolderWithOnlyPinnedChats: Story = {
 	parameters: {
 		queries: [
 			{ key: chatProjectsKey, data: [MockChatProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
 			{ key: launchFolderChatsKey, data: { pages: [[]], pageParams: [0] } },
 		],
 		reactRouter: reactRouterParameters({
@@ -3381,6 +3617,7 @@ export const ProjectFolderWithUnloadedChat: Story = {
 	parameters: {
 		queries: [
 			{ key: chatProjectsKey, data: [MockChatProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
 			{
 				key: launchFolderChatsKey,
 				data: { pages: [[mockOlderProjectChat]], pageParams: [0] },
@@ -3410,6 +3647,7 @@ export const ProjectFolderWithUnloadedPinnedChat: Story = {
 	parameters: {
 		queries: [
 			{ key: chatProjectsKey, data: [MockChatProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
 			{
 				key: launchFolderChatsKey,
 				data: {
@@ -3452,6 +3690,7 @@ export const ProjectFolderChatsLoadingNextPage: Story = {
 	parameters: {
 		queries: [
 			{ key: chatProjectsKey, data: [MockChatProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
 			{
 				key: launchFolderChatsKey,
 				data: { pages: [mockFullPageOfProjectChats], pageParams: [0] },
@@ -3493,7 +3732,10 @@ export const ProjectFolderChatsLoadingNextPage: Story = {
 export const ProjectFolderChatsLoading: Story = {
 	args: { chats: [mockLooseChat] },
 	parameters: {
-		queries: [{ key: chatProjectsKey, data: [MockChatProject] }],
+		queries: [
+			{ key: chatProjectsKey, data: [MockChatProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
+		],
 		reactRouter: reactRouterParameters({
 			location: {
 				path: `/agents/projects/${MockChatProject.id}`,
@@ -3510,7 +3752,10 @@ export const ProjectFolderChatsLoading: Story = {
 export const ProjectFolderChatsLoadError: Story = {
 	args: { chats: mockProjectChats },
 	parameters: {
-		queries: [{ key: chatProjectsKey, data: [MockChatProject] }],
+		queries: [
+			{ key: chatProjectsKey, data: [MockChatProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
+		],
 		reactRouter: reactRouterParameters({
 			location: {
 				path: `/agents/projects/${MockChatProject.id}`,
@@ -3540,6 +3785,12 @@ const mockOtherOrganizationLaunchProject: TypesGen.ChatProject = {
 	organization_id: MockOrganization2.id,
 };
 
+const mockOtherOrganizationLaunchProjectSummary: TypesGen.ChatProjectSummary = {
+	...MockChatProjectSummary,
+	project_id: mockOtherOrganizationLaunchProject.id,
+	pin_order: 2,
+};
+
 export const SameNamedProjects: Story = {
 	args: { chats: mockProjectChats },
 	parameters: {
@@ -3549,48 +3800,14 @@ export const SameNamedProjects: Story = {
 				key: chatProjectsKey,
 				data: [MockChatProject, mockOtherOrganizationLaunchProject],
 			},
-		],
-	},
-};
-
-export const ProjectsSectionCollapsed: Story = {
-	args: { chats: mockProjectChats },
-	parameters: {
-		queries: [
 			{
-				key: chatProjectsKey,
-				data: [MockChatProject],
+				key: chatProjectSummariesKey,
+				data: [
+					MockChatProjectSummary,
+					mockOtherOrganizationLaunchProjectSummary,
+				],
 			},
 		],
-	},
-	beforeEach: () => {
-		const key = projectsSectionCollapsedStorageKey(MockUserOwner.id);
-		localStorage.setItem(key, "true");
-		return () => localStorage.removeItem(key);
-	},
-};
-
-export const ChatDraggedOverCollapsedProjects: Story = {
-	args: { chats: [mockLooseChat] },
-	parameters: {
-		queries: [{ key: chatProjectsKey, data: [MockChatProject] }],
-	},
-	beforeEach: () => {
-		const key = projectsSectionCollapsedStorageKey(MockUserOwner.id);
-		localStorage.setItem(key, "true");
-		return () => localStorage.removeItem(key);
-	},
-	play: async ({ canvasElement }) => {
-		await startKeyboardDrag(canvasElement, /Loose chat/);
-		await userEvent.keyboard("[ArrowUp]");
-		await screen.findByText("Chat Loose chat is over Projects.");
-	},
-};
-
-export const ProjectsEmpty: Story = {
-	args: { chats: [buildChat({ id: "loose-chat", title: "Loose chat" })] },
-	parameters: {
-		queries: [{ key: chatProjectsKey, data: [] }],
 	},
 };
 
@@ -3607,6 +3824,7 @@ export const ProjectActionsWithoutUpdateOrDeletePermission: Story = {
 					},
 				],
 			},
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
 		],
 	},
 	play: async ({ canvasElement }) => {
@@ -3631,6 +3849,7 @@ export const ProjectActionsWithoutDeletePermission: Story = {
 					},
 				],
 			},
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
 		],
 	},
 	play: async ({ canvasElement }) => {
@@ -3654,10 +3873,8 @@ export const ProjectChatWithoutLoadedProject: Story = {
 	},
 	parameters: {
 		queries: [
-			{
-				key: chatProjectsKey,
-				data: [MockChatProject],
-			},
+			{ key: chatProjectsKey, data: [MockChatProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
 		],
 	},
 };
@@ -3665,7 +3882,10 @@ export const ProjectChatWithoutLoadedProject: Story = {
 export const UnloadedProjectChatDragMutesChats: Story = {
 	args: ProjectChatWithoutLoadedProject.args,
 	parameters: {
-		queries: [{ key: chatProjectsKey, data: [MockChatProject] }],
+		queries: [
+			{ key: chatProjectsKey, data: [MockChatProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
+		],
 	},
 	play: async ({ canvasElement }) => {
 		await startKeyboardDrag(canvasElement, /Chat in an unloaded project/);
@@ -3675,7 +3895,30 @@ export const UnloadedProjectChatDragMutesChats: Story = {
 export const ProjectsLoading: Story = {
 	args: { chats: mockProjectChats },
 	beforeEach: () => {
-		spyOn(API.experimental, "getChatProjects").mockReturnValue(
+		spyOn(API.experimental, "getChatProjectSummaries").mockReturnValue(
+			new Promise(() => {}),
+		);
+	},
+};
+
+/** Shared chats with a project wait for the summaries, like the user's own. */
+export const ProjectsLoadingWithSharedChats: Story = {
+	args: {
+		sidebarFilters: ownAndSharedSidebarFilters,
+		chats: [
+			mockLooseChat,
+			mockSharedPinnedProjectChat,
+			buildChat({
+				...mockSharedPinnedProjectChat,
+				id: "shared-loose-chat",
+				title: "Shared chat",
+				project_id: undefined,
+				pin_order: 0,
+			}),
+		],
+	},
+	beforeEach: () => {
+		spyOn(API.experimental, "getChatProjectSummaries").mockReturnValue(
 			new Promise(() => {}),
 		);
 	},
@@ -3684,37 +3927,13 @@ export const ProjectsLoading: Story = {
 export const ProjectsLoadError: Story = {
 	args: { chats: mockProjectChats },
 	beforeEach: () => {
-		spyOn(API.experimental, "getChatProjects").mockRejectedValue(
+		spyOn(API.experimental, "getChatProjectSummaries").mockRejectedValue(
 			mockApiError({ message: "Failed to load projects." }),
 		);
 	},
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);
 		await canvas.findByRole("button", { name: "Retry" });
-	},
-};
-
-export const ProjectsEmptyRefetchError: Story = {
-	args: { chats: [buildChat({ id: "loose-chat", title: "Loose chat" })] },
-	parameters: {
-		queries: [{ key: chatProjectsKey, data: [] }],
-	},
-	beforeEach: () => {
-		spyOn(API.experimental, "getChatProjects").mockRejectedValue(
-			mockApiError({ message: "Failed to refresh projects." }),
-		);
-	},
-	render: function ProjectsEmptyRefetchErrorRender(args) {
-		const queryClient = useQueryClient();
-		// Seeded data never goes stale in Storybook, so refetch explicitly
-		// to fail on top of the cached empty list.
-		useEffect(() => {
-			void queryClient.refetchQueries({ queryKey: chatProjectsKey });
-		}, [queryClient]);
-		return <ChatsSidebar {...args} />;
-	},
-	play: async ({ canvasElement }) => {
-		await within(canvasElement).findByRole("button", { name: "Retry" });
 	},
 };
 
@@ -3728,6 +3947,7 @@ export const ProjectFolderEmptyWithEmojiIcon: Story = {
 	parameters: {
 		queries: [
 			{ key: chatProjectsKey, data: [mockEmojiProject] },
+			{ key: chatProjectSummariesKey, data: [MockChatProjectSummary] },
 			{ key: launchFolderChatsKey, data: { pages: [[]], pageParams: [0] } },
 		],
 		reactRouter: reactRouterParameters({

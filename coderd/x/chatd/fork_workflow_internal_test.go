@@ -27,7 +27,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	coderdpubsub "github.com/coder/coder/v2/coderd/pubsub"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk/agentconnmock"
@@ -729,7 +728,7 @@ func TestForkWorkflowToolsGate(t *testing.T) {
 	t.Run("ExperimentOffReturnsNothing", func(t *testing.T) {
 		t.Parallel()
 		db, ps := dbtestutil.NewDB(t)
-		server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{})
+		server := newInternalTestServer(t, db, ps)
 		tools := server.forkWorkflowTools(chatdTestContext(t), database.Chat{ID: uuid.New()}, uuid.New(), nil)
 		assert.Empty(t, tools)
 	})

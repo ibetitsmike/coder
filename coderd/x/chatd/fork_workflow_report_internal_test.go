@@ -19,7 +19,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/pubsub"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/quartz"
 )
@@ -786,7 +785,7 @@ type forkWorkflowFixture struct {
 func newForkWorkflowFixture(t *testing.T) *forkWorkflowFixture {
 	t.Helper()
 	db, ps := dbtestutil.NewDB(t)
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkWorkflows}))
 	user, org, model := seedInternalChatDeps(t, db)
 	return &forkWorkflowFixture{db: db, ps: ps, server: server, user: user, org: org, model: model}
@@ -799,7 +798,7 @@ func newForkWorkflowFixtureWithClock(t *testing.T) (*forkWorkflowFixture, *quart
 	t.Helper()
 	mock := quartz.NewMock(t)
 	db, ps := dbtestutil.NewDB(t)
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkWorkflows}),
 		withInternalTestServerClock(mock))
 	user, org, model := seedInternalChatDeps(t, db)

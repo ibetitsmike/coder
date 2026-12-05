@@ -18,7 +18,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	coderdpubsub "github.com/coder/coder/v2/coderd/pubsub"
 	"github.com/coder/coder/v2/coderd/rbac"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -27,7 +26,7 @@ func TestChatTodoTools(t *testing.T) {
 	t.Parallel()
 
 	db, ps := dbtestutil.NewDB(t)
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkChatTodos}))
 	ctx := chatdTestContext(t)
 	user, org, model := seedInternalChatDeps(t, db)
@@ -105,7 +104,7 @@ func TestForkListAgents(t *testing.T) {
 	// The authorizing store proves the child todo lists are readable as the
 	// owner of the parent chat.
 	authzDB := dbauthz.New(db, rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry()), slogtest.Make(t, nil), nil)
-	server := newInternalTestServer(t, authzDB, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, authzDB, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkChatTodos}))
 	ctx := chatdTestContext(t)
 	user, org, model := seedInternalChatDeps(t, db)
@@ -134,7 +133,7 @@ func TestForkListAgents(t *testing.T) {
 	upstream := slices.DeleteFunc(slices.Clone(codersdk.ExperimentsKnown), func(e codersdk.Experiment) bool {
 		return slices.Contains(codersdk.ForkExperiments, e)
 	})
-	offServer := newInternalTestServer(t, authzDB, ps, chatprovider.ProviderAPIKeys{}, withInternalTestServerExperiments(upstream))
+	offServer := newInternalTestServer(t, authzDB, ps, withInternalTestServerExperiments(upstream))
 	resp = runSubagentTool(ctx, t, offServer, parent, parent.LastModelConfigID, "list_agents", listAgentsArgs{})
 	require.False(t, resp.IsError, resp.Content)
 	var off struct {

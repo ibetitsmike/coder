@@ -20,7 +20,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/database/pubsub"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
 	"github.com/coder/serpent"
@@ -46,7 +45,7 @@ func newNestedSubagentsFixture(t *testing.T, experiments codersdk.Experiments, l
 func newNestedSubagentsFixtureOn(t *testing.T, db database.Store, ps pubsub.Pubsub, sqlDB *sql.DB, experiments codersdk.Experiments, limits Limits, opts ...internalTestServerOpt) nestedSubagentsFixture {
 	t.Helper()
 
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		append([]internalTestServerOpt{
 			withInternalTestServerExperiments(experiments),
 			withInternalTestServerLimits(limits),

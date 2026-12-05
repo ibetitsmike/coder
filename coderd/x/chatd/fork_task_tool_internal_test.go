@@ -24,7 +24,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	coderdpubsub "github.com/coder/coder/v2/coderd/pubsub"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/testutil"
@@ -43,7 +42,7 @@ func newTaskFixture(t *testing.T, experiments codersdk.Experiments) taskFixture 
 	t.Helper()
 
 	db, ps, sqlDB := dbtestutil.NewDBWithSQLDB(t)
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(experiments))
 
 	ctx := chatdTestContext(t)
@@ -532,7 +531,7 @@ func TestForkTaskToolCustomReadonly(t *testing.T) {
 	t.Parallel()
 
 	db, ps, _ := dbtestutil.NewDBWithSQLDB(t)
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{
 			codersdk.ExperimentForkTaskTool,
 			codersdk.ExperimentForkAgentDefinitions,
@@ -628,7 +627,7 @@ func TestForkTaskToolModel(t *testing.T) {
 	taskWithModel := func(t *testing.T) taskFixture {
 		t.Helper()
 		db, ps, _ := dbtestutil.NewDBWithSQLDB(t)
-		server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+		server := newInternalTestServer(t, db, ps,
 			withInternalTestServerExperiments(codersdk.Experiments{
 				codersdk.ExperimentForkTaskTool,
 				codersdk.ExperimentForkAgentDefinitions,

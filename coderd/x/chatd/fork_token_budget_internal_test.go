@@ -17,7 +17,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 )
 
@@ -156,9 +155,9 @@ func TestTokenBudgetTriggers(t *testing.T) {
 	t.Parallel()
 
 	db, ps := dbtestutil.NewDB(t)
-	on := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	on := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkTokenBudget}))
-	off := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{})
+	off := newInternalTestServer(t, db, ps)
 	chat := database.Chat{ID: uuid.New()}
 	tools := []fantasy.AgentTool{on.chatNotesTool(chat), on.chatHistoryTool(chat), on.newContextTool(chat, codersdk.ForkTokenBudgetFallbackNewWindow)}
 	summaryTools := []fantasy.AgentTool{on.chatNotesTool(chat), on.chatHistoryTool(chat), on.newContextTool(chat, codersdk.ForkTokenBudgetFallbackSummary)}
@@ -252,7 +251,7 @@ func TestTokenBudgetEligibility(t *testing.T) {
 	t.Parallel()
 
 	db, ps := dbtestutil.NewDB(t)
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkTokenBudget}))
 	ctx := chatdTestContext(t)
 
@@ -309,7 +308,7 @@ func TestNewContextTool(t *testing.T) {
 	t.Parallel()
 
 	db, ps := dbtestutil.NewDB(t)
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkTokenBudget}))
 	ctx := chatdTestContext(t)
 	user, org, model := seedInternalChatDeps(t, db)
@@ -400,7 +399,7 @@ func TestContextWindowRolloverHookContext(t *testing.T) {
 	t.Parallel()
 
 	db, ps := dbtestutil.NewDB(t)
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkTokenBudget}))
 	ctx := chatdTestContext(t)
 	user, org, model := seedInternalChatDeps(t, db)
@@ -418,7 +417,7 @@ func TestContextWindowRolloverStreamsWindow(t *testing.T) {
 	t.Parallel()
 
 	db, ps := dbtestutil.NewDB(t)
-	server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{},
+	server := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkTokenBudget}))
 	ctx := chatdTestContext(t)
 	user, org, model := seedInternalChatDeps(t, db)
