@@ -259,6 +259,7 @@ func (p *Server) runCappedWakeupResumer(ctx context.Context, store database.Stor
 
 // resumeCappedWakeups ends the pause of each wake-up that a daily cap paused
 // once it may run again. A wake-up past its expiry completes as expired, a
+// wake-up whose pause is older than one cap window completes as stale, a
 // wake-up of an archived chat is canceled, and a wake-up whose chat and
 // organization are under every cap at now resumes as a resume by its owner
 // would. The others stay paused for a later pass. A wake-up paused by its
@@ -299,9 +300,16 @@ func (p *Server) resumeCappedWakeups(ctx context.Context, fdb forkdb.Store, now 
 // nothing when the wake-up changed since it was listed.
 func (p *Server) resumeCappedWakeup(ctx context.Context, fdb forkdb.Store, wakeup forkdb.ChatWakeup, now time.Time, capped map[uuid.UUID]bool) error {
 	var finish wakeupFinish
-	if wakeup.ExpiresAt.Valid && !wakeup.ExpiresAt.Time.After(now) {
+	switch {
+	case wakeup.ExpiresAt.Valid && !wakeup.ExpiresAt.Time.After(now):
 		finish = wakeupFinish{status: forkdb.ChatWakeupStatusCompleted, reason: "expired"}
-	} else {
+	case now.Sub(wakeup.UpdatedAt) > wakeupCapWindow:
+		// A pause older than one cap window predates every run the caps can
+		// still count, so the wake-up would only deliver its stale prompt
+		// once the caps made room. It completes instead. Nothing writes a
+		// paused row while it waits, so updated_at is the time of the pause.
+		finish = wakeupFinish{status: forkdb.ChatWakeupStatusCompleted, reason: "stale"}
+	default:
 		chat, err := p.db.GetChatByID(ctx, wakeup.ChatID)
 		if err != nil {
 			return xerrors.Errorf("load chat: %w", err)
