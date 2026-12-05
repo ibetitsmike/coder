@@ -742,9 +742,10 @@ func TestForkWakeupExpiryNotice(t *testing.T) {
 	// No report arrives, so the final poll waits out the report window.
 	now := wakeupTestSlot.Add(processFinalReportWindow)
 	worker.wakeupOnce(ctx, now)
-	require.Equal(t, []string{wakeup.Prompt + "\n\n" +
-		"This wake-up expired and no exit event arrived for background process proc-1 (`sleep 600`), proc-2 (`sleep 600`). " +
-		"It may still run, or its exit was lost: check it with process_output.",
+	require.Equal(t, []string{
+		wakeup.Prompt + "\n\n" +
+			"This wake-up expired and no exit event arrived for background process proc-1 (`sleep 600`), proc-2 (`sleep 600`). " +
+			"It may still run, or its exit was lost: check it with process_output.",
 	}, f.wakeMessages(t, chat, wakeup.Prompt))
 	got := f.wakeup(t, wakeup.ID)
 	require.Equal(t, forkdb.ChatWakeupStatusCompleted, got.Status)
