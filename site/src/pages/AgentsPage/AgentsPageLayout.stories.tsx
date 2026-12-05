@@ -448,13 +448,13 @@ export const OrganizationScopedMCPServers: Story = {
 			const row = await body.findByRole("button", { name: /MCP servers/ });
 			await userEvent.click(row);
 			await waitFor(() => {
-				if (row.getAttribute("aria-expanded") !== "true") {
+				if (!body.queryByRole("group", { name: "MCP servers" })) {
 					throw new Error(
-						`Clicking the MCP servers row did not open its server list (connected: ${row.isConnected}).`,
+						`Clicking the MCP servers row did not open its server list (row connected: ${row.isConnected}).`,
 					);
 				}
 			});
-			return within(await body.findByRole("group", { name: "MCP servers" }));
+			return within(body.getByRole("group", { name: "MCP servers" }));
 		};
 		await waitFor(() => {
 			expect(API.experimental.getMCPServerConfigs).toHaveBeenCalledWith(
