@@ -170,6 +170,16 @@ FROM (
 JOIN chat_wakeups w ON w.id = l.id
 ORDER BY w.next_run_at, w.id;
 
+-- Lists the paused wake-ups whose status_reason is in reasons, by id after
+-- after_id, for the resumer of capped wake-ups.
+-- name: ListPausedChatWakeupsByReasons :many
+SELECT * FROM chat_wakeups
+WHERE status = 'paused'
+    AND status_reason = ANY(@reasons::text[])
+    AND id > @after_id::uuid
+ORDER BY id
+LIMIT @limit_count::int;
+
 -- Locks an active wake-up for its delivery. SKIP LOCKED returns no row while
 -- another transaction holds the wake-up, which then decides it.
 -- name: LockActiveChatWakeup :one

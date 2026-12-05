@@ -14,7 +14,8 @@ Set exactly one of `delay_seconds`, `interval_seconds`, and `cron`, or the call 
 A delay can be up to 30&nbsp;days, and an interval from 1&nbsp;minute to 30&nbsp;days.
 `max_runs` stops the wake-up after that many runs, and `expires_in_seconds` stops it that many seconds from now.
 The prompt can hold up to 4000 bytes and can't start with `/loop`.
-A chat can have at most 10 active or paused wake-ups.
+A chat can have at most 10 active or paused wake-ups, and a paused wake-up past its expiry doesn't count.
+The error at the limit lists the wake-ups that count, with the ID, kind, status, next run, and expiry of each, so you can cancel one.
 The result holds the wake-up's `id`, `kind`, and `next_run_at` in its time zone, and `expires_at` and `max_runs` when you set them.
 
 A message that holds only text and starts with `/loop` runs its prompt at once and then again on an interval.
@@ -137,7 +138,11 @@ Each replica keeps the organization's spend for a minute while it is under the l
 The runs are counted per UTC hour, so both run limits and the chats that count toward the organization's spend reach back to the start of the hour 24&nbsp;hours before the run, up to an hour more than 24&nbsp;hours.
 When the chat or its organization has reached a limit, the wake-up pauses without sending its prompt.
 A wake-up also pauses when a prompt hook denies its prompt, or when its cron schedule or its events are invalid.
-A paused wake-up runs again only after a user resumes it through the API or the composer pill, and it still counts toward the chat's limit of 10 active or paused wake-ups.
+A wake-up that a limit paused resumes on its own once the chat and its organization are under every limit again: Coder Agents checks every 5&nbsp;minutes.
+It completes as `expired` instead once its expiry passes, and a wake-up of an archived chat is canceled.
+Pausing it yourself marks it `paused_by_user`, and then it waits for you to resume it.
+Any other paused wake-up runs again only after a user resumes it through the API or the composer pill.
+A paused wake-up counts toward the chat's limit of 10 active or paused wake-ups until its expiry passes.
 A resumed wake-up that still hits a limit pauses again at its next run, and a canceled one no longer counts toward the limit.
 When a wake-up pauses, Coder Agents sends the chat owner a Coder notification titled `Chat wake-up paused` that names the chat and the reason.
 It sends at most one per chat and reason each UTC day, unless the chat gets a new title in between, because the notification text includes the title.

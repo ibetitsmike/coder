@@ -1997,6 +1997,21 @@ func (mr *MockStoreMockRecorder) ListOrganizationSavedWorkflowMetadata(ctx, orga
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListOrganizationSavedWorkflowMetadata", reflect.TypeOf((*MockStore)(nil).ListOrganizationSavedWorkflowMetadata), ctx, organizationID)
 }
 
+// ListPausedChatWakeupsByReasons mocks base method.
+func (m *MockStore) ListPausedChatWakeupsByReasons(ctx context.Context, arg forkdb.ListPausedChatWakeupsByReasonsParams) ([]forkdb.ChatWakeup, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListPausedChatWakeupsByReasons", ctx, arg)
+	ret0, _ := ret[0].([]forkdb.ChatWakeup)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListPausedChatWakeupsByReasons indicates an expected call of ListPausedChatWakeupsByReasons.
+func (mr *MockStoreMockRecorder) ListPausedChatWakeupsByReasons(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListPausedChatWakeupsByReasons", reflect.TypeOf((*MockStore)(nil).ListPausedChatWakeupsByReasons), ctx, arg)
+}
+
 // ListPendingChatDescendantQuestionsByRoot mocks base method.
 func (m *MockStore) ListPendingChatDescendantQuestionsByRoot(ctx context.Context, rootChatID uuid.UUID) ([]forkdb.ListPendingChatDescendantQuestionsByRootRow, error) {
 	m.ctrl.T.Helper()

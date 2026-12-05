@@ -360,6 +360,9 @@ type Querier interface {
 	ListOpenChatWakeupWatchesByChatID(ctx context.Context, chatID uuid.UUID) ([]ListOpenChatWakeupWatchesByChatIDRow, error)
 	ListOrganizationAgentDefinitionMetadata(ctx context.Context, organizationID uuid.UUID) ([]ListOrganizationAgentDefinitionMetadataRow, error)
 	ListOrganizationSavedWorkflowMetadata(ctx context.Context, organizationID uuid.UUID) ([]ListOrganizationSavedWorkflowMetadataRow, error)
+	// Lists the paused wake-ups whose status_reason is in reasons, by id after
+	// after_id, for the resumer of capped wake-ups.
+	ListPausedChatWakeupsByReasons(ctx context.Context, arg ListPausedChatWakeupsByReasonsParams) ([]ChatWakeup, error)
 	// Lists the unanswered questions of the unarchived descendants of
 	// @root_chat_id, oldest first.
 	ListPendingChatDescendantQuestionsByRoot(ctx context.Context, rootChatID uuid.UUID) ([]ListPendingChatDescendantQuestionsByRootRow, error)

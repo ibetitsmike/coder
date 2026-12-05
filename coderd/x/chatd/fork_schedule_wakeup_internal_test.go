@@ -1,8 +1,11 @@
 package chatd
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,4 +117,65 @@ func TestScheduleWakeupTool(t *testing.T) {
 	}
 	schedule(scheduleWakeupArgs{Prompt: "one too many", IntervalSeconds: new(60)}, true)
 	require.Len(t, wakeups(), maxChatWakeups)
+}
+
+func TestCreateChatWakeupLimit(t *testing.T) {
+	t.Parallel()
+	spec := wakeupSpec{source: wakeupSourceTool, kind: forkdb.ChatWakeupKindDelay, prompt: "check", delaySeconds: 60}
+
+	// pause pauses wakeup for reason with expiresAt, as a cap pauses it.
+	pause := func(t *testing.T, f *workerTestFixture, wakeup forkdb.ChatWakeup, reason string, expiresAt sql.NullTime) forkdb.ChatWakeup {
+		t.Helper()
+		_, err := f.sqlDB.ExecContext(testutil.Context(t, testutil.WaitShort),
+			"UPDATE chat_wakeups SET status = 'paused', status_reason = $2, next_run_at = NULL, expires_at = $3 WHERE id = $1",
+			wakeup.ID, reason, expiresAt)
+		require.NoError(t, err)
+		return f.wakeup(t, wakeup.ID)
+	}
+
+	t.Run("ExpiredPausedWakeupsHoldNoSlot", func(t *testing.T) {
+		t.Parallel()
+		f := newWorkerTestFixture(t)
+		ctx := chatdTestContext(t)
+		chat := f.createWakeupChat(t)
+		server := newUnstartedServer(t, f.pubsub, f.db)
+		expired := sql.NullTime{Time: wakeupTestSlot.Add(-time.Minute), Valid: true}
+		for range maxChatWakeups {
+			wakeup := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindEvents})
+			pause(t, f, wakeup, wakeupReasonDailyRunCap, expired)
+		}
+
+		created, err := server.createChatWakeup(ctx, f.db, chat, uuid.New(), chat.OwnerID, spec, wakeupTestSlot)
+		require.NoError(t, err)
+		require.Equal(t, forkdb.ChatWakeupStatusActive, created.Status)
+	})
+
+	t.Run("ErrorNamesTheSlotHolders", func(t *testing.T) {
+		t.Parallel()
+		f := newWorkerTestFixture(t)
+		ctx := chatdTestContext(t)
+		chat := f.createWakeupChat(t)
+		server := newUnstartedServer(t, f.pubsub, f.db)
+		expiresAt := sql.NullTime{Time: wakeupTestSlot.Add(time.Hour), Valid: true}
+		var holders []string
+		for range maxChatWakeups - 1 {
+			wakeup := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{
+				Kind:            forkdb.ChatWakeupKindInterval,
+				IntervalSeconds: sql.NullInt32{Int32: 60, Valid: true},
+			})
+			holders = append(holders, wakeup.ID.String()+" (interval, active, next run 2026-05-29T12:00:00Z)")
+		}
+		paused := pause(t, f, f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindEvents}), wakeupReasonDailyRunCap, expiresAt)
+		holders = append(holders, paused.ID.String()+" (events, paused: daily_run_cap, expires 2026-05-29T13:00:00Z)")
+		// Past its expiry, a paused wake-up holds no slot and is not named.
+		expired := pause(t, f, f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindEvents}), wakeupReasonDailyRunCap,
+			sql.NullTime{Time: wakeupTestSlot, Valid: true})
+
+		_, err := server.createChatWakeup(ctx, f.db, chat, uuid.New(), chat.OwnerID, spec, wakeupTestSlot)
+		require.Error(t, err)
+		// The wake-ups share created_at, so they list by id.
+		slices.Sort(holders)
+		require.Equal(t, "a chat can have at most 10 active or paused wake-ups; cancel one of these to schedule another: "+strings.Join(holders, "; "), err.Error())
+		require.NotContains(t, err.Error(), expired.ID.String())
+	})
 }

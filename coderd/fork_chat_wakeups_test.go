@@ -251,12 +251,23 @@ func TestForkChatWakeupStatus(t *testing.T) {
 		},
 		{
 			name:   "PausePausedChangesNothing",
-			seed:   paused("daily_run_cap", sql.NullTime{}),
+			seed:   paused("paused_by_user", sql.NullTime{}),
 			status: codersdk.ChatWakeupStatusPaused,
 			check: func(t *testing.T, seeded forkdb.ChatWakeup, got codersdk.ChatWakeup, _ time.Time) {
 				require.Equal(t, codersdk.ChatWakeupStatusPaused, got.Status)
-				require.Equal(t, "daily_run_cap", got.StatusReason)
+				require.Equal(t, "paused_by_user", got.StatusReason)
 				require.True(t, seeded.UpdatedAt.Equal(got.UpdatedAt))
+			},
+		},
+		{
+			// An owner pause of a wake-up a cap paused keeps it paused
+			// after the cap has room.
+			name:   "PauseCappedMarksPausedByUser",
+			seed:   paused("daily_run_cap", sql.NullTime{}),
+			status: codersdk.ChatWakeupStatusPaused,
+			check: func(t *testing.T, _ forkdb.ChatWakeup, got codersdk.ChatWakeup, _ time.Time) {
+				require.Equal(t, codersdk.ChatWakeupStatusPaused, got.Status)
+				require.Equal(t, "paused_by_user", got.StatusReason)
 			},
 		},
 		{

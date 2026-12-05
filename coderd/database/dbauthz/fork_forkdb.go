@@ -850,6 +850,15 @@ func (f *forkQuerier) ListDueChatWakeups(ctx context.Context, arg forkdb.ListDue
 	return f.db.ListDueChatWakeups(ctx, arg)
 }
 
+// ListPausedChatWakeupsByReasons spans chats, so it needs site-wide chat
+// access, like chatd's.
+func (f *forkQuerier) ListPausedChatWakeupsByReasons(ctx context.Context, arg forkdb.ListPausedChatWakeupsByReasonsParams) ([]forkdb.ChatWakeup, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChat); err != nil {
+		return nil, err
+	}
+	return f.db.ListPausedChatWakeupsByReasons(ctx, arg)
+}
+
 func (f *forkQuerier) ListOpenChatWakeupWatchesByChatID(ctx context.Context, chatID uuid.UUID) ([]forkdb.ListOpenChatWakeupWatchesByChatIDRow, error) {
 	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {
 		return nil, err

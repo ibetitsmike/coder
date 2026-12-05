@@ -1,6 +1,7 @@
 package chatd
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 	"time"
@@ -354,4 +355,169 @@ func (f *workerTestFixture) insertCostMessage(t *testing.T, chat database.Chat, 
 	_, err := f.sqlDB.ExecContext(testutil.Context(t, testutil.WaitShort),
 		"UPDATE chat_messages SET total_cost_micros = $1, created_at = $2 WHERE id = $3", costMicros, createdAt, msg.ID)
 	require.NoError(t, err)
+}
+
+func TestCappedWakeupResume(t *testing.T) {
+	t.Parallel()
+	now := wakeupTestSlot.Add(time.Second)
+	recent := wakeupTestSlot.Add(-time.Hour)
+	// The run window at later starts after the hour bucket of recent.
+	later := now.Add(wakeupCapWindow + time.Hour)
+
+	// pauseAtCap fills the daily run cap of chat and lets the waker pause a
+	// due wake-up of chat with arg.
+	pauseAtCap := func(t *testing.T, f *workerTestFixture, worker *chatWorker, chat database.Chat, arg forkdb.InsertChatWakeupParams) forkdb.ChatWakeup {
+		t.Helper()
+		wakeup := f.insertWakeup(t, chat, arg)
+		f.seedDeliveredRuns(t, wakeup, maxChatWakeupRunsPerDay, recent)
+		worker.wakeupOnce(testutil.Context(t, testutil.WaitLong), now)
+		got := f.wakeup(t, wakeup.ID)
+		require.Equal(t, forkdb.ChatWakeupStatusPaused, got.Status)
+		require.Equal(t, wakeupReasonDailyRunCap, got.StatusReason.String)
+		require.False(t, got.NextRunAt.Valid)
+		return got
+	}
+
+	t.Run("ResumesOnceTheCapWindowPasses", func(t *testing.T) {
+		t.Parallel()
+		f := newWorkerTestFixture(t)
+		ctx := chatdTestContext(t)
+		fdb, err := forkdb.From(f.db)
+		require.NoError(t, err)
+		chat := f.createWakeupChat(t)
+		worker := f.newArchiveWorker(t, nil, nil, nil)
+		useFakeEnqueuer(worker)
+		wakeup := pauseAtCap(t, f, worker, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindDelay})
+
+		// An hour later the runs still fill the window.
+		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, now.Add(time.Hour)))
+		require.Equal(t, forkdb.ChatWakeupStatusPaused, f.wakeup(t, wakeup.ID).Status)
+
+		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, later))
+		got := f.wakeup(t, wakeup.ID)
+		require.Equal(t, forkdb.ChatWakeupStatusActive, got.Status)
+		require.False(t, got.StatusReason.Valid)
+		require.True(t, later.Equal(got.NextRunAt.Time), "a delay runs at once: %s", got.NextRunAt.Time)
+
+		worker.wakeupOnce(ctx, later)
+		require.Equal(t, 1, f.countPromptMessages(t, chat, wakeup.Prompt))
+		got = f.wakeup(t, wakeup.ID)
+		require.Equal(t, forkdb.ChatWakeupStatusCompleted, got.Status)
+		require.Equal(t, "done", got.StatusReason.String)
+	})
+
+	t.Run("ExpiredCompletesWhileCapped", func(t *testing.T) {
+		t.Parallel()
+		f := newWorkerTestFixture(t)
+		ctx := chatdTestContext(t)
+		fdb, err := forkdb.From(f.db)
+		require.NoError(t, err)
+		chat := f.createWakeupChat(t)
+		worker := f.newArchiveWorker(t, nil, nil, nil)
+		useFakeEnqueuer(worker)
+		expiresAt := now.Add(time.Hour)
+		wakeup := pauseAtCap(t, f, worker, chat, forkdb.InsertChatWakeupParams{
+			Kind:      forkdb.ChatWakeupKindDelay,
+			ExpiresAt: sql.NullTime{Time: expiresAt, Valid: true},
+		})
+
+		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, expiresAt.Add(-time.Minute)))
+		require.Equal(t, forkdb.ChatWakeupStatusPaused, f.wakeup(t, wakeup.ID).Status)
+
+		// The runs still fill the window at the expiry.
+		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, expiresAt))
+		got := f.wakeup(t, wakeup.ID)
+		require.Equal(t, forkdb.ChatWakeupStatusCompleted, got.Status)
+		require.Equal(t, "expired", got.StatusReason.String)
+		require.False(t, got.NextRunAt.Valid)
+		require.Zero(t, f.countPromptMessages(t, chat, wakeup.Prompt))
+	})
+
+	t.Run("ArchivedChatCanceled", func(t *testing.T) {
+		t.Parallel()
+		f := newWorkerTestFixture(t)
+		ctx := chatdTestContext(t)
+		fdb, err := forkdb.From(f.db)
+		require.NoError(t, err)
+		chat := f.createWakeupChat(t)
+		worker := f.newArchiveWorker(t, nil, nil, nil)
+		useFakeEnqueuer(worker)
+		wakeup := pauseAtCap(t, f, worker, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindDelay})
+		_, err = f.sqlDB.ExecContext(ctx, "UPDATE chats SET archived = true WHERE id = $1", chat.ID)
+		require.NoError(t, err)
+
+		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, now.Add(time.Hour)))
+		got := f.wakeup(t, wakeup.ID)
+		require.Equal(t, forkdb.ChatWakeupStatusCanceled, got.Status)
+		require.Equal(t, wakeupReasonArchived, got.StatusReason.String)
+	})
+
+	// A wake-up its owner paused stays paused, also when the owner paused it
+	// after a cap did.
+	t.Run("OwnerPauseStays", func(t *testing.T) {
+		t.Parallel()
+		f := newWorkerTestFixture(t)
+		ctx := chatdTestContext(t)
+		fdb, err := forkdb.From(f.db)
+		require.NoError(t, err)
+		chat := f.createWakeupChat(t)
+		worker := f.newArchiveWorker(t, nil, nil, nil)
+		useFakeEnqueuer(worker)
+		capped := pauseAtCap(t, f, worker, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindDelay})
+		before, after, err := worker.server.SetChatWakeupStatus(ctx, chat, capped.ID, forkdb.ChatWakeupStatusPaused)
+		require.NoError(t, err)
+		require.Equal(t, wakeupReasonDailyRunCap, before.StatusReason.String)
+		require.Equal(t, forkdb.ChatWakeupStatusPaused, after.Status)
+		require.Equal(t, wakeupReasonPausedByUser, after.StatusReason.String)
+
+		owned := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindDelay})
+		_, _, err = worker.server.SetChatWakeupStatus(ctx, chat, owned.ID, forkdb.ChatWakeupStatusPaused)
+		require.NoError(t, err)
+
+		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, later))
+		for _, id := range []uuid.UUID{capped.ID, owned.ID} {
+			got := f.wakeup(t, id)
+			require.Equal(t, forkdb.ChatWakeupStatusPaused, got.Status)
+			require.Equal(t, wakeupReasonPausedByUser, got.StatusReason.String)
+		}
+	})
+
+	// The loop passes at start and then on every tick.
+	t.Run("LoopResumesOnTick", func(t *testing.T) {
+		t.Parallel()
+		f := newWorkerTestFixture(t)
+		ctx := testutil.Context(t, testutil.WaitLong)
+		chat := f.createWakeupChat(t)
+		worker := f.newArchiveWorker(t, nil, nil, nil)
+		useFakeEnqueuer(worker)
+		wakeup := pauseAtCap(t, f, worker, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindDelay})
+
+		mClock := quartz.NewMock(t)
+		mClock.Set(now)
+		nowTrap := mClock.Trap().Now("chatd", "wakeups", "resume")
+		defer nowTrap.Close()
+		loopCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			worker.server.runCappedWakeupResumer(loopCtx, f.db, mClock)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+
+		nowTrap.MustWait(ctx).MustRelease(ctx)
+		mClock.Advance(cappedWakeupResumeInterval).MustWait(ctx)
+		// The second pass reads the clock only after the first one ended.
+		second := nowTrap.MustWait(ctx)
+		require.Equal(t, forkdb.ChatWakeupStatusPaused, f.wakeup(t, wakeup.ID).Status, "the first pass finds the chat capped")
+		_, err := f.sqlDB.ExecContext(ctx, "DELETE FROM chat_wakeup_run_counts WHERE chat_id = $1", chat.ID)
+		require.NoError(t, err)
+		second.MustRelease(ctx)
+
+		testutil.Eventually(ctx, t, func(context.Context) bool {
+			return f.wakeup(t, wakeup.ID).Status == forkdb.ChatWakeupStatusActive
+		}, testutil.IntervalFast)
+	})
 }

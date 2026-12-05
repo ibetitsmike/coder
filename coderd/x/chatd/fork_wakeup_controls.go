@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,7 +31,9 @@ const (
 // SetChatWakeupStatus pauses (paused), resumes (active) or cancels (canceled)
 // the wake-up wakeupID of chat as the actor in ctx, and returns the wake-up
 // before and after the change. Setting the status a wake-up already has
-// changes nothing, and resuming a wake-up with no run left completes it.
+// changes nothing, except that pausing a wake-up a daily cap paused marks it
+// paused by its owner, so it no longer resumes once the cap has room.
+// Resuming a wake-up with no run left completes it.
 // It returns sql.ErrNoRows when chat has no wake-up wakeupID, and
 // ErrChatWakeupFinished with the finished wake-up as before when the wake-up
 // already completed or was canceled.
@@ -51,7 +54,7 @@ func (p *Server) SetChatWakeupStatus(ctx context.Context, chat database.Chat, wa
 			return sql.ErrNoRows
 		}
 		before, after = wakeup, wakeup
-		if wakeup.Status == status {
+		if wakeup.Status == status && (status != forkdb.ChatWakeupStatusPaused || !slices.Contains(wakeupCapReasons, wakeup.StatusReason.String)) {
 			return nil
 		}
 		if wakeup.Status == forkdb.ChatWakeupStatusCompleted || wakeup.Status == forkdb.ChatWakeupStatusCanceled {
@@ -77,7 +80,7 @@ func (p *Server) SetChatWakeupStatus(ctx context.Context, chat database.Chat, wa
 	if err != nil {
 		return forkdb.ChatWakeup{}, forkdb.ChatWakeup{}, err
 	}
-	if after.Status != before.Status {
+	if after.Status != before.Status || after.StatusReason != before.StatusReason {
 		// A resumed wake-up may be due now, or earlier than the timer.
 		p.forkWaker().poke(chat.ID)
 		p.publishForkChange(chat, codersdk.ChatWatchForkFacetWakeups, nil)

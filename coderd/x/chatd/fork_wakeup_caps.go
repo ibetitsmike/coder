@@ -19,9 +19,11 @@ import (
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
+	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/notifications"
 	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/quartz"
 )
 
 // Default daily caps of wake-ups, over the rolling 24 hours before a send. An
@@ -46,7 +48,21 @@ const (
 	wakeupReasonDailySpendCap     = "daily_spend_cap"
 	wakeupReasonOrgDailySpendCap  = "org_daily_spend_cap"
 	wakeupPausedNotificationTitle = "Chat wake-up paused"
+
+	// How often the resumer looks for capped wake-ups that may run again,
+	// and how many it reads at a time.
+	cappedWakeupResumeInterval = 5 * time.Minute
+	cappedWakeupResumeBatch    = 100
 )
+
+// wakeupCapReasons are the reasons pauseCappedWakeup pauses a wake-up for.
+// The resumer resumes only wake-ups paused for one of them.
+var wakeupCapReasons = []string{
+	wakeupReasonDailyRunCap,
+	wakeupReasonOrgDailyRunCap,
+	wakeupReasonDailySpendCap,
+	wakeupReasonOrgDailySpendCap,
+}
 
 // wakeupPauseReasonText explains each reason the worker pauses a wake-up for
 // that is not a cap.
@@ -214,6 +230,134 @@ func (p *Server) pauseCappedWakeup(ctx context.Context, fdb forkdb.Store, chat d
 		return false, err
 	}
 	return true, p.finishWakeup(ctx, chat, wakeup, now, wakeupFinish{status: forkdb.ChatWakeupStatusPaused, reason: reason, pauseText: caps.pauseText(reason)})
+}
+
+// runCappedWakeupResumer runs resumeCappedWakeups at start and then every
+// cappedWakeupResumeInterval until ctx ends.
+func (p *Server) runCappedWakeupResumer(ctx context.Context, store database.Store, clock quartz.Clock) {
+	//nolint:gocritic // The resumer reads the wake-ups of every chat.
+	ctx = dbauthz.AsChatd(ctx)
+	fdb, err := forkdb.From(store)
+	if err != nil {
+		p.logger.Warn(ctx, "capped wake-up resumer fork queries unavailable", slogError(err))
+		return
+	}
+	ticker := clock.NewTicker(cappedWakeupResumeInterval, "chatd", "wakeups", "resume")
+	defer ticker.Stop("chatd", "wakeups", "resume")
+	for {
+		err := p.resumeCappedWakeups(ctx, fdb, dbtime.Time(clock.Now("chatd", "wakeups", "resume")).UTC())
+		if err != nil && ctx.Err() == nil {
+			p.logger.Warn(ctx, "failed to resume capped chat wake-ups", slogError(err))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// resumeCappedWakeups ends the pause of each wake-up that a daily cap paused
+// once it may run again. A wake-up past its expiry completes as expired, a
+// wake-up of an archived chat is canceled, and a wake-up whose chat and
+// organization are under every cap at now resumes as a resume by its owner
+// would. The others stay paused for a later pass. A wake-up paused by its
+// owner or for any other reason is not touched.
+func (p *Server) resumeCappedWakeups(ctx context.Context, fdb forkdb.Store, now time.Time) error {
+	// A pass records no run, so the cap check of a chat holds for the
+	// whole pass.
+	capped := make(map[uuid.UUID]bool)
+	after := uuid.Nil
+	for ctx.Err() == nil {
+		wakeups, err := fdb.ListPausedChatWakeupsByReasons(ctx, forkdb.ListPausedChatWakeupsByReasonsParams{
+			Reasons:    wakeupCapReasons,
+			AfterID:    after,
+			LimitCount: cappedWakeupResumeBatch,
+		})
+		if err != nil {
+			return xerrors.Errorf("list capped wake-ups: %w", err)
+		}
+		for _, wakeup := range wakeups {
+			if err := p.resumeCappedWakeup(ctx, fdb, wakeup, now, capped); err != nil {
+				p.logger.Warn(ctx, "failed to resume a capped chat wake-up",
+					slog.F("wakeup_id", wakeup.ID),
+					slog.F("chat_id", wakeup.ChatID),
+					slog.Error(err),
+				)
+			}
+		}
+		if len(wakeups) < cappedWakeupResumeBatch {
+			return nil
+		}
+		after = wakeups[len(wakeups)-1].ID
+	}
+	return ctx.Err()
+}
+
+// resumeCappedWakeup decides the capped wakeup for resumeCappedWakeups.
+// capped caches whether the chat of each wake-up is still capped. It writes
+// nothing when the wake-up changed since it was listed.
+func (p *Server) resumeCappedWakeup(ctx context.Context, fdb forkdb.Store, wakeup forkdb.ChatWakeup, now time.Time, capped map[uuid.UUID]bool) error {
+	var finish wakeupFinish
+	if wakeup.ExpiresAt.Valid && !wakeup.ExpiresAt.Time.After(now) {
+		finish = wakeupFinish{status: forkdb.ChatWakeupStatusCompleted, reason: "expired"}
+	} else {
+		chat, err := p.db.GetChatByID(ctx, wakeup.ChatID)
+		if err != nil {
+			return xerrors.Errorf("load chat: %w", err)
+		}
+		if chat.Archived {
+			finish = wakeupFinish{status: forkdb.ChatWakeupStatusCanceled, reason: wakeupReasonArchived}
+		} else {
+			isCapped, ok := capped[chat.ID]
+			if !ok {
+				reason, _, err := p.wakeupCapReached(ctx, fdb, chat, now)
+				if err != nil {
+					return err
+				}
+				isCapped = reason != ""
+				capped[chat.ID] = isCapped
+			}
+			if isCapped {
+				return nil
+			}
+			finish = resumedWakeupRun(wakeup, now)
+		}
+	}
+
+	var chat database.Chat
+	changed := false
+	err := forkdb.InTx(p.db, func(tx database.Store, ftx forkdb.Store) error {
+		var err error
+		chat, err = tx.GetChatByIDForUpdate(ctx, wakeup.ChatID)
+		if err != nil {
+			return xerrors.Errorf("lock chat: %w", err)
+		}
+		locked, err := ftx.GetChatWakeupByIDForUpdate(ctx, wakeup.ID)
+		if err != nil {
+			return xerrors.Errorf("lock wake-up: %w", err)
+		}
+		if locked.Status != forkdb.ChatWakeupStatusPaused || !locked.UpdatedAt.Equal(wakeup.UpdatedAt) {
+			return nil
+		}
+		_, err = ftx.UpdateChatWakeupStatus(ctx, forkdb.UpdateChatWakeupStatusParams{
+			ID:           wakeup.ID,
+			Status:       finish.status,
+			StatusReason: sql.NullString{String: finish.reason, Valid: finish.reason != ""},
+			NextRunAt:    finish.nextRunAt,
+			UpdatedAt:    now,
+		})
+		changed = err == nil
+		return err
+	}, nil)
+	if err != nil || !changed {
+		return err
+	}
+	if finish.status == forkdb.ChatWakeupStatusActive {
+		p.forkWaker().poke(chat.ID)
+	}
+	p.publishForkChange(chat, codersdk.ChatWatchForkFacetWakeups, nil)
+	return nil
 }
 
 // notifyWakeupPaused tells the chat owner that a wake-up of chat paused for
