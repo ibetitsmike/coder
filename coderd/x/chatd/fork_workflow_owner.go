@@ -432,8 +432,12 @@ func (r *workflowRun) finishLost() {
 	r.notified = true
 	r.mu.Unlock()
 	r.cancelLogFlush()
-	close(r.done)
+	// The run leaves the registry before done closes: a caller that wakes
+	// on done and reads the registry at once, as await_workflow does, must
+	// not find the lost copy and serve a snapshot that trails the journal
+	// the new owner writes.
 	r.p.workflows.removeRun(r)
+	close(r.done)
 }
 
 // workflowOwnerLive reports whether another process owns the running row
