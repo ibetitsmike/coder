@@ -406,6 +406,78 @@ func TestCappedWakeupResume(t *testing.T) {
 		require.Equal(t, "done", got.StatusReason.String)
 	})
 
+	// A pause older than the stale limit is stale: the pause predates every
+	// run the caps can still count, so the resumer completes the wake-up
+	// instead of delivering its prompt weeks late. The stale limit is two
+	// cap windows, so a pause under it still resumes once the cap makes
+	// room, however late the hour buckets free it.
+	t.Run("StaleDelayCompletes", func(t *testing.T) {
+		t.Parallel()
+		f := newWorkerTestFixture(t)
+		ctx := chatdTestContext(t)
+		fdb, err := forkdb.From(f.db)
+		require.NoError(t, err)
+		chat := f.createWakeupChat(t)
+		worker := f.newArchiveWorker(t, nil, nil, nil)
+		useFakeEnqueuer(worker)
+		wakeup := pauseAtCap(t, f, worker, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindDelay})
+
+		// Just under the stale limit the cap has room at later, so the
+		// wake-up still resumes.
+		nearStale := now.Add(staleCappedWakeupAge - time.Minute)
+		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, nearStale))
+		got := f.wakeup(t, wakeup.ID)
+		require.Equal(t, forkdb.ChatWakeupStatusActive, got.Status)
+		require.False(t, got.StatusReason.Valid)
+		require.True(t, nearStale.Equal(got.NextRunAt.Time), "a delay runs at once: %s", got.NextRunAt.Time)
+
+		// Past the stale limit it completes as stale, even though the cap
+		// still has room.
+		_, err = fdb.UpdateChatWakeupStatus(ctx, forkdb.UpdateChatWakeupStatusParams{
+			ID:           wakeup.ID,
+			Status:       forkdb.ChatWakeupStatusPaused,
+			StatusReason: sql.NullString{String: wakeupReasonDailyRunCap, Valid: true},
+			NextRunAt:    sql.NullTime{},
+			UpdatedAt:    wakeup.UpdatedAt,
+		})
+		require.NoError(t, err)
+		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, now.Add(staleCappedWakeupAge+time.Hour)))
+		got = f.wakeup(t, wakeup.ID)
+		require.Equal(t, forkdb.ChatWakeupStatusCompleted, got.Status)
+		require.Equal(t, "stale", got.StatusReason.String)
+		require.False(t, got.NextRunAt.Valid)
+		require.Zero(t, f.countPromptMessages(t, chat, wakeup.Prompt))
+		require.Empty(t, f.wakeupRunStatuses(t, wakeup.ID))
+	})
+
+	// An interval wake-up whose pause went stale completes without a run,
+	// so it never starts a fresh series.
+	t.Run("StaleIntervalCompletes", func(t *testing.T) {
+		t.Parallel()
+		f := newWorkerTestFixture(t)
+		ctx := chatdTestContext(t)
+		fdb, err := forkdb.From(f.db)
+		require.NoError(t, err)
+		chat := f.createWakeupChat(t)
+		worker := f.newArchiveWorker(t, nil, nil, nil)
+		useFakeEnqueuer(worker)
+		wakeup := pauseAtCap(t, f, worker, chat, forkdb.InsertChatWakeupParams{
+			Kind:            forkdb.ChatWakeupKindInterval,
+			IntervalSeconds: sql.NullInt32{Int32: 900, Valid: true},
+			MaxRuns:         sql.NullInt32{Int32: 8, Valid: true},
+		})
+		require.Zero(t, wakeup.RunCount)
+
+		require.NoError(t, worker.server.resumeCappedWakeups(ctx, fdb, now.Add(staleCappedWakeupAge+time.Hour)))
+		got := f.wakeup(t, wakeup.ID)
+		require.Equal(t, forkdb.ChatWakeupStatusCompleted, got.Status)
+		require.Equal(t, "stale", got.StatusReason.String)
+		require.False(t, got.NextRunAt.Valid)
+		require.Zero(t, got.RunCount)
+		require.Zero(t, f.countPromptMessages(t, chat, wakeup.Prompt))
+		require.Empty(t, f.wakeupRunStatuses(t, wakeup.ID))
+	})
+
 	t.Run("ExpiredCompletesWhileCapped", func(t *testing.T) {
 		t.Parallel()
 		f := newWorkerTestFixture(t)
