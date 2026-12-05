@@ -101,6 +101,21 @@ func (mr *MockStoreMockRecorder) ChatProcessWatchTakesLines(ctx, arg any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ChatProcessWatchTakesLines", reflect.TypeOf((*MockStore)(nil).ChatProcessWatchTakesLines), ctx, arg)
 }
 
+// ClaimChatProcessWatchRechecks mocks base method.
+func (m *MockStore) ClaimChatProcessWatchRechecks(ctx context.Context, arg forkdb.ClaimChatProcessWatchRechecksParams) ([]forkdb.ChatWakeupWatch, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClaimChatProcessWatchRechecks", ctx, arg)
+	ret0, _ := ret[0].([]forkdb.ChatWakeupWatch)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ClaimChatProcessWatchRechecks indicates an expected call of ClaimChatProcessWatchRechecks.
+func (mr *MockStoreMockRecorder) ClaimChatProcessWatchRechecks(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimChatProcessWatchRechecks", reflect.TypeOf((*MockStore)(nil).ClaimChatProcessWatchRechecks), ctx, arg)
+}
+
 // ClaimDuePullRequestWatches mocks base method.
 func (m *MockStore) ClaimDuePullRequestWatches(ctx context.Context, arg forkdb.ClaimDuePullRequestWatchesParams) ([]forkdb.ClaimDuePullRequestWatchesRow, error) {
 	m.ctrl.T.Helper()

@@ -637,6 +637,11 @@ func (f forkQueryMetricsStore) ClaimDuePullRequestWatches(ctx context.Context, a
 	return f.s.ClaimDuePullRequestWatches(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) ClaimChatProcessWatchRechecks(ctx context.Context, arg forkdb.ClaimChatProcessWatchRechecksParams) ([]forkdb.ChatWakeupWatch, error) {
+	defer f.observe(ctx, "ClaimChatProcessWatchRechecks", time.Now())
+	return f.s.ClaimChatProcessWatchRechecks(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) FireChatProcessWatches(ctx context.Context, arg forkdb.FireChatProcessWatchesParams) ([]uuid.UUID, error) {
 	defer f.observe(ctx, "FireChatProcessWatches", time.Now())
 	return f.s.FireChatProcessWatches(ctx, arg)

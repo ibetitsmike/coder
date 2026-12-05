@@ -934,6 +934,15 @@ func (f *forkQuerier) ClaimDuePullRequestWatches(ctx context.Context, arg forkdb
 	return f.db.ClaimDuePullRequestWatches(ctx, arg)
 }
 
+// ClaimChatProcessWatchRechecks spans chats, so it needs site-wide chat
+// access, like chatd's.
+func (f *forkQuerier) ClaimChatProcessWatchRechecks(ctx context.Context, arg forkdb.ClaimChatProcessWatchRechecksParams) ([]forkdb.ChatWakeupWatch, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceChat); err != nil {
+		return nil, err
+	}
+	return f.db.ClaimChatProcessWatchRechecks(ctx, arg)
+}
+
 // FireChatProcessWatches spans the wake-ups of chats on one agent, so it
 // needs site-wide chat access, like chatd's.
 func (f *forkQuerier) FireChatProcessWatches(ctx context.Context, arg forkdb.FireChatProcessWatchesParams) ([]uuid.UUID, error) {

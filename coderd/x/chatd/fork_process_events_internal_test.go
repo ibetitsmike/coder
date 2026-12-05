@@ -591,21 +591,24 @@ func TestWakeupFinalPollProcesses(t *testing.T) {
 		// eventsPollInterval later delivers.
 		reportExit  *time.Duration
 		wantMessage bool
+		// wantNotice is set when the message is the notice that the
+		// wake-up ended before the process exited.
+		wantNotice bool
 		// wantReason is the reason the wake-up completed with, or "" when it
 		// stays active for another poll.
 		wantReason string
 	}{
 		{name: "OnTime", late: time.Second, exitedAt: new(time.Second), wantMessage: true, wantReason: "done"},
 		{name: "OnTimeLines", late: time.Second, lines: true},
-		{name: "LateLines", late: time.Minute, lines: true, reportedAt: new(processReportMargin), wantReason: "expired"},
+		{name: "LateLines", late: time.Minute, lines: true, reportedAt: new(processReportMargin), wantMessage: true, wantNotice: true, wantReason: "expired"},
 		{name: "LateExitedAfterExpiry", late: time.Minute, exitedAt: new(30 * time.Second), wantReason: "expired"},
 		{name: "LateExitedBeforeExpiry", late: time.Minute, exitedAt: new(-30 * time.Second), wantMessage: true, wantReason: "done"},
 		{name: "LateExitedInExpirySecond", late: time.Minute, exitedAt: new(time.Duration(0)), wantReason: "expired"},
-		{name: "LateNotFired", late: time.Minute, reportedAt: new(processReportMargin), wantReason: "expired"},
+		{name: "LateNotFired", late: time.Minute, reportedAt: new(processReportMargin), wantMessage: true, wantNotice: true, wantReason: "expired"},
 		{name: "LateNotFiredNeverReported", late: time.Minute},
 		{name: "LateNotFiredReportedBeforeExpiry", late: time.Minute, reportedAt: new(-time.Second)},
 		{name: "LateNotFiredReportedInMargin", late: time.Minute, reportedAt: new(processReportMargin - time.Second)},
-		{name: "PastReportWindow", late: processFinalReportWindow, reportedAt: new(-time.Minute), wantReason: "expired"},
+		{name: "PastReportWindow", late: processFinalReportWindow, reportedAt: new(-time.Minute), wantMessage: true, wantNotice: true, wantReason: "expired"},
 		{name: "ReportAfterRetry", late: time.Minute, reportedAt: new(-time.Second), reportExit: new(-30 * time.Second), wantMessage: true, wantReason: "done"},
 		{name: "LateStoppedAfterExpiry", late: time.Minute, stoppedAt: new(30 * time.Second), wantReason: "expired"},
 		{name: "LateStoppedBeforeExpiry", late: time.Minute, stoppedAt: new(-30 * time.Second), wantMessage: true, wantReason: "done"},
@@ -655,7 +658,9 @@ func TestWakeupFinalPollProcesses(t *testing.T) {
 				worker.wakeupOnce(ctx, now)
 			}
 			if tc.wantMessage {
-				require.Len(t, f.wakeMessages(t, chat, wakeup.Prompt), 1)
+				messages := f.wakeMessages(t, chat, wakeup.Prompt)
+				require.Len(t, messages, 1)
+				require.Equal(t, tc.wantNotice, strings.Contains(messages[0], "no exit event arrived for background process proc-1 (`sleep 600`)"), messages[0])
 			} else {
 				require.Empty(t, f.wakeMessages(t, chat, wakeup.Prompt))
 			}
@@ -718,6 +723,179 @@ func TestWakeupProcessAgentUnreachable(t *testing.T) {
 		return len(f.wakeMessages(t, watching, processWakeup.Prompt)) == 1
 	}, testutil.IntervalFast, "the poke must deliver the exit")
 	require.Zero(t, dials.Load(), "the waker never dials an agent")
+}
+
+// A wake-up that ends with a process that never exited sends one message
+// that names the process, instead of ending in silence.
+func TestForkWakeupExpiryNotice(t *testing.T) {
+	t.Parallel()
+	f := newWorkerTestFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	chat := f.createWakeupChat(t)
+	_, _, agent := f.bindProcessWorkspace(t, chat)
+	wakeup := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{
+		Kind:      forkdb.ChatWakeupKindEvents,
+		ExpiresAt: sql.NullTime{Time: wakeupTestSlot, Valid: true},
+	}, processExitEvents(t, agent.ID, "proc-1", "proc-2")...)
+	worker := f.newArchiveWorker(t, nil, nil, nil)
+
+	// No report arrives, so the final poll waits out the report window.
+	now := wakeupTestSlot.Add(processFinalReportWindow)
+	worker.wakeupOnce(ctx, now)
+	require.Equal(t, []string{
+		wakeup.Prompt + "\n\n" +
+			"This wake-up expired and no exit event arrived for background process proc-1 (`sleep 600`), proc-2 (`sleep 600`). " +
+			"It may still run, or its exit was lost: check it with process_output.",
+	}, f.wakeMessages(t, chat, wakeup.Prompt))
+	got := f.wakeup(t, wakeup.ID)
+	require.Equal(t, forkdb.ChatWakeupStatusCompleted, got.Status)
+	require.Equal(t, "expired", got.StatusReason.String)
+	require.Equal(t, []string{"delivered"}, f.wakeupRunStatuses(t, wakeup.ID))
+
+	// The wake-up is done, so a later pass sends nothing more.
+	worker.wakeupOnce(ctx, now.Add(time.Hour))
+	require.Len(t, f.wakeMessages(t, chat, wakeup.Prompt), 1)
+}
+
+// The process sweep reads the process of a watch that no exit fired from
+// the agent again, so an exit that no report brought fires the watch long
+// before the expiry. A process that still runs keeps its watch, and an agent
+// that cannot be dialed leaves it as it was.
+func TestForkProcessRecheck(t *testing.T) {
+	t.Parallel()
+	exitedAt := wakeupTestSlot.Add(-time.Minute).Unix()
+	for _, tc := range []struct {
+		name    string
+		process *workspacesdk.ForkWatchProcessResponse
+		// wantText is the message the fired watch sends, or "" when the
+		// watch stays open.
+		wantText string
+	}{
+		{
+			name:     "Exited",
+			process:  &workspacesdk.ForkWatchProcessResponse{Known: true, Command: "sleep 600", ExitCode: new(3), ExitedAt: &exitedAt},
+			wantText: "Background process proc-1 (`sleep 600`) exited with code 3.",
+		},
+		{
+			// Postgres takes no NUL in jsonb, so it is written as U+FFFD.
+			name:     "ExitedNUL",
+			process:  &workspacesdk.ForkWatchProcessResponse{Known: true, Command: "sleep 600", ExitCode: new(3), ExitedAt: &exitedAt, OutputTail: "a\x00b\n"},
+			wantText: "Background process proc-1 (`sleep 600`) exited with code 3.\n\nLast 1 lines of output:\n```\na\uFFFDb\n```",
+		},
+		{
+			name:     "Unknown",
+			process:  &workspacesdk.ForkWatchProcessResponse{},
+			wantText: processLostText(wakeupEvent{ProcessID: "proc-1", Command: "sleep 600"}, processLostUnknown),
+		},
+		{
+			name:    "Running",
+			process: &workspacesdk.ForkWatchProcessResponse{Known: true, Running: true, Command: "sleep 600"},
+		},
+		{name: "Unreachable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newWorkerTestFixture(t)
+			ctx := testutil.Context(t, testutil.WaitLong)
+			chat := f.createWakeupChat(t)
+			_, _, agent := f.bindProcessWorkspace(t, chat)
+			// The watch began an hour before wakeupTestSlot and expires a day
+			// after it.
+			wakeup := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{
+				Kind:      forkdb.ChatWakeupKindEvents,
+				ExpiresAt: sql.NullTime{Time: wakeupTestSlot.Add(24 * time.Hour), Valid: true},
+			}, wakeupEvent{
+				Type: wakeupEventProcessExit, ProcessID: "proc-1", Command: "sleep 600", AgentID: agent.ID,
+				OutputPattern: "ERROR", OutputCooldownSeconds: 60, OutputMaxEvents: 10,
+			})
+			worker := f.newArchiveWorker(t, nil, nil, nil)
+			var conn *processFakeConn
+			var dials *atomic.Int32
+			if tc.process != nil {
+				conn = processTestConn(t, worker.server, chat, agent)
+				conn.set("proc-1", *tc.process)
+			} else {
+				dials = failingAgentConn(worker.server)
+			}
+
+			// A watch younger than processRecheckAfter is left alone.
+			f.recheckProcessWatches(t, worker.server, wakeup.CreatedAt.Add(processRecheckAfter-time.Second))
+			if conn != nil {
+				require.Empty(t, conn.takeCalls())
+			} else {
+				require.Zero(t, dials.Load())
+			}
+
+			f.recheckProcessWatches(t, worker.server, wakeupTestSlot)
+			if conn != nil {
+				// The recheck only reads the process, so the agent keeps the
+				// output watch as the wake-up registered it.
+				require.Equal(t, []processWatchCall{{ID: "proc-1", Req: workspacesdk.ForkWatchProcessRequest{WakeupID: wakeup.ID}}}, conn.takeCalls())
+			} else {
+				require.EqualValues(t, 1, dials.Load())
+			}
+			// A recheck asks again only processRecheckAfter after the last.
+			f.recheckProcessWatches(t, worker.server, wakeupTestSlot.Add(processRecheckAfter-time.Second))
+			if conn != nil {
+				require.Empty(t, conn.takeCalls())
+			} else {
+				require.EqualValues(t, 1, dials.Load())
+			}
+
+			worker.wakeupOnce(ctx, wakeupTestSlot)
+			got := f.wakeup(t, wakeup.ID)
+			if tc.wantText == "" {
+				require.Empty(t, f.wakeMessages(t, chat, wakeup.Prompt))
+				require.Equal(t, forkdb.ChatWakeupStatusActive, got.Status)
+				require.Equal(t, wakeupTestSlot.Add(24*time.Hour), got.NextRunAt.Time.UTC())
+				return
+			}
+			require.Equal(t, []string{wakeup.Prompt + "\n\n" + tc.wantText}, f.wakeMessages(t, chat, wakeup.Prompt))
+			require.Equal(t, forkdb.ChatWakeupStatusCompleted, got.Status)
+			require.Equal(t, "done", got.StatusReason.String)
+		})
+	}
+}
+
+// A running waker rechecks the process watches on its process sweep, beside
+// its deliveries, and delivers the exit the recheck finds.
+func TestForkProcessRecheckOnSweep(t *testing.T) {
+	t.Parallel()
+	f := newWorkerTestFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	mClock := quartz.NewMock(t)
+	mClock.Set(wakeupTestSlot.Add(time.Second))
+	chat := f.createWakeupChat(t)
+	_, _, agent := f.bindProcessWorkspace(t, chat)
+	wakeup := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{
+		Kind:      forkdb.ChatWakeupKindEvents,
+		ExpiresAt: sql.NullTime{Time: wakeupTestSlot.Add(24 * time.Hour), Valid: true},
+	}, processExitEvents(t, agent.ID, "proc-1")...)
+
+	server := newUnstartedServer(t, f.pubsub, f.db)
+	server.experiments = codersdk.Experiments{codersdk.ExperimentForkChatWakeups}
+	conn := processTestConn(t, server, chat, agent)
+	conn.set("proc-1", workspacesdk.ForkWatchProcessResponse{Known: true, Command: "sleep 600", ExitCode: new(0)})
+	opts := testOptions(t, f, nil)
+	opts.Clock = mClock
+	opts.Pubsub = server.pubsub
+	worker, err := newChatWorker(server, opts)
+	require.NoError(t, err)
+	sweepTrap := mClock.Trap().NewTicker("chatd", "waker", "process-sweep")
+	defer sweepTrap.Close()
+	require.NoError(t, worker.Start(context.Background()))
+	t.Cleanup(func() { require.NoError(t, worker.Close()) })
+	sweepTrap.MustWait(ctx).MustRelease(ctx)
+	require.Empty(t, f.wakeMessages(t, chat, wakeup.Prompt))
+
+	for target := mClock.Now().Add(processSweepInterval); mClock.Now().Before(target); {
+		_, w := mClock.AdvanceNext()
+		w.MustWait(ctx)
+	}
+	testutil.Eventually(ctx, t, func(context.Context) bool {
+		return len(f.wakeMessages(t, chat, wakeup.Prompt)) == 1
+	}, testutil.IntervalFast, "the sweep must recheck the process and deliver its exit")
+	require.Equal(t, []string{wakeup.Prompt + "\n\nBackground process proc-1 (`sleep 600`) exited with code 0."}, f.wakeMessages(t, chat, wakeup.Prompt))
 }
 
 // Whatever the order of the commit of the watch row, the exit of the
@@ -1000,6 +1178,20 @@ func (f *workerTestFixture) sweepProcessWatches(t *testing.T, server *Server, no
 	k.bind(server, f.db, mClock, slog.Make())
 	//nolint:gocritic // The sweep covers the watches of every chat.
 	k.sweepProcessWatches(dbauthz.AsChatd(testutil.Context(t, testutil.WaitShort)), fdb)
+}
+
+// recheckProcessWatches runs the process recheck of a waker of server at
+// now.
+func (f *workerTestFixture) recheckProcessWatches(t *testing.T, server *Server, now time.Time) {
+	t.Helper()
+	fdb, err := forkdb.From(f.db)
+	require.NoError(t, err)
+	mClock := quartz.NewMock(t)
+	mClock.Set(now)
+	k := newForkWaker()
+	k.bind(server, f.db, mClock, slog.Make())
+	//nolint:gocritic // The recheck covers the watches of every chat.
+	k.recheckProcessWatches(dbauthz.AsChatd(testutil.Context(t, testutil.WaitShort)), fdb)
 }
 
 type processWatchCall struct {
