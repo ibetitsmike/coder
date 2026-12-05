@@ -479,12 +479,12 @@ export const OrganizationScopedMCPServers: Story = {
 		// Start the second round only after every popover of the first round
 		// has unmounted, so its clicks cannot land on closing content.
 		await waitFor(() => {
-			expect(
-				body.queryByRole("option", { name: MockOrganization2.display_name }),
-			).not.toBeInTheDocument();
-			expect(
-				body.queryByRole("button", { name: /MCP servers/ }),
-			).not.toBeInTheDocument();
+			if (
+				body.queryByRole("option", { name: MockOrganization2.display_name }) ||
+				body.queryByRole("button", { name: /MCP servers/ })
+			) {
+				throw new Error("The first round's popovers did not close.");
+			}
 		});
 		await waitFor(() => {
 			expect(API.experimental.getMCPServerConfigs).toHaveBeenCalledWith(
