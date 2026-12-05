@@ -53,7 +53,10 @@ import AgentSettingsCompactionPage from "./AgentSettingsPage/AgentSettingsCompac
 import AgentSettingsGeneralPage from "./AgentSettingsPage/AgentSettingsGeneralPage/AgentSettingsGeneralPage";
 import AgentSettingsLayout from "./AgentSettingsPage/AgentSettingsLayout";
 import AgentsPageLayout from "./AgentsPageLayout";
-import { emptyInputStorageKey } from "./components/AgentCreateForm";
+import {
+	emptyInputStorageKey,
+	selectedOrganizationIdStorageKey,
+} from "./components/AgentCreateForm";
 import { buildLoadedChatStore } from "./components/ChatConversation/storyFixtures";
 import {
 	AGENTS_MAIN_PANEL_MIN_WIDTH,
@@ -267,6 +270,7 @@ const meta: Meta<typeof AgentsPageLayout> = {
 	beforeEach: () => {
 		localStorage.removeItem(LEFT_SIDEBAR_STORAGE_KEY);
 		localStorage.removeItem(emptyInputStorageKey);
+		localStorage.removeItem(selectedOrganizationIdStorageKey);
 		// Mocks for the queries AgentsPageLayout runs for the sidebar.
 		spyOn(API.experimental, "getChats").mockResolvedValue([]);
 		spyOn(API.experimental, "getChatProjects").mockResolvedValue([]);
@@ -430,22 +434,35 @@ export const OrganizationScopedMCPServers: Story = {
 					? [mockDefaultOrganizationMCPServer]
 					: [mockSecondOrganizationMCPServer],
 		);
+		// Story iframes share one origin, so do not leak the selected
+		// organization to stories that mount after this one.
+		return () => localStorage.removeItem(selectedOrganizationIdStorageKey);
 	},
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);
 		const body = within(canvasElement.ownerDocument.body);
+		const openMCPServerList = async () => {
+			await userEvent.click(
+				canvas.getByRole("button", { name: "More options" }),
+			);
+			const row = await body.findByRole("button", { name: /MCP servers/ });
+			await userEvent.click(row);
+			await waitFor(() => {
+				if (!body.queryByRole("group", { name: "MCP servers" })) {
+					throw new Error(
+						`Clicking the MCP servers row did not open its server list (row connected: ${row.isConnected}).`,
+					);
+				}
+			});
+			return within(body.getByRole("group", { name: "MCP servers" }));
+		};
 		await waitFor(() => {
 			expect(API.experimental.getMCPServerConfigs).toHaveBeenCalledWith(
 				MockDefaultOrganization.id,
 			);
 		});
-		await userEvent.click(canvas.getByRole("button", { name: "More options" }));
-		await userEvent.click(
-			await body.findByRole("button", { name: /MCP servers/ }),
-		);
-		expect(
-			(await body.findAllByText("Default organization MCP")).length,
-		).toBeGreaterThan(0);
+		const defaultList = await openMCPServerList();
+		await defaultList.findByText("Default organization MCP");
 		await userEvent.keyboard("{Escape}");
 
 		await userEvent.click(
@@ -456,18 +473,26 @@ export const OrganizationScopedMCPServers: Story = {
 		await userEvent.click(
 			body.getByRole("option", { name: MockOrganization2.display_name }),
 		);
+		await canvas.findByRole("button", {
+			name: `Organization: ${MockOrganization2.display_name}`,
+		});
+		// Start the second round only after every popover of the first round
+		// has unmounted, so its clicks cannot land on closing content.
+		await waitFor(() => {
+			if (
+				body.queryByRole("option", { name: MockOrganization2.display_name }) ||
+				body.queryByRole("button", { name: /MCP servers/ })
+			) {
+				throw new Error("The first round's popovers did not close.");
+			}
+		});
 		await waitFor(() => {
 			expect(API.experimental.getMCPServerConfigs).toHaveBeenCalledWith(
 				MockOrganization2.id,
 			);
 		});
-		await userEvent.click(canvas.getByRole("button", { name: "More options" }));
-		await userEvent.click(
-			await body.findByRole("button", { name: /MCP servers/ }),
-		);
-		expect(
-			(await body.findAllByText("Second organization MCP")).length,
-		).toBeGreaterThan(0);
+		const secondList = await openMCPServerList();
+		await secondList.findByText("Second organization MCP");
 		expect(
 			body.queryByText("Default organization MCP"),
 		).not.toBeInTheDocument();
