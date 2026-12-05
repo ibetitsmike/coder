@@ -1829,6 +1829,9 @@ describe("ChatsSidebar project drops", () => {
 		},
 	])("drops a chat on $to", async ({ rowTop, key, projectId, body, to }) => {
 		const user = userEvent.setup();
+		// dnd-kit resolves each keyboard step through async layout, so a zero
+		// key delay keeps the drag off the 5 s timeout on CI.
+		const quickUser = userEvent.setup({ delay: 0 });
 		const update = vi
 			.spyOn(API.experimental, "updateChat")
 			.mockResolvedValue(undefined);
@@ -1854,14 +1857,14 @@ describe("ChatsSidebar project drops", () => {
 				description: DRAG_INSTRUCTIONS,
 			})
 			.focus();
-		await user.keyboard("[Space]");
-		await user.keyboard(key);
+		await quickUser.keyboard("[Space]");
+		await quickUser.keyboard(key);
 		await waitFor(() =>
 			expect(screen.getByRole("status")).toHaveTextContent(
 				`Chat Fix invoice dates is over ${to}.`,
 			),
 		);
-		await user.keyboard("[Space]");
+		await quickUser.keyboard("[Space]");
 
 		await waitFor(() =>
 			expect(screen.getByRole("status")).toHaveTextContent(
@@ -1876,6 +1879,9 @@ describe("ChatsSidebar project drops", () => {
 
 	it("drops a chat on a folder that the key scrolls into view", async () => {
 		const user = userEvent.setup();
+		// dnd-kit resolves each keyboard step through async layout, so a zero
+		// key delay keeps the drag off the 5 s timeout on CI.
+		const quickUser = userEvent.setup({ delay: 0 });
 		const update = vi
 			.spyOn(API.experimental, "updateChat")
 			.mockResolvedValue(undefined);
@@ -1904,14 +1910,14 @@ describe("ChatsSidebar project drops", () => {
 				description: DRAG_INSTRUCTIONS,
 			})
 			.focus();
-		await user.keyboard("[Space]");
-		await user.keyboard("[ArrowUp]");
+		await quickUser.keyboard("[Space]");
+		await quickUser.keyboard("[ArrowUp]");
 		await waitFor(() =>
 			expect(screen.getByRole("status")).toHaveTextContent(
 				"Chat Fix invoice dates is over project Billing.",
 			),
 		);
-		await user.keyboard("[Space]");
+		await quickUser.keyboard("[Space]");
 
 		await waitFor(() =>
 			expect(update).toHaveBeenCalledWith("c1", {
@@ -1923,6 +1929,9 @@ describe("ChatsSidebar project drops", () => {
 	describe("with Pinned collapsed", () => {
 		const renderCollapsedPinned = async () => {
 			const user = userEvent.setup();
+			// dnd-kit resolves each keyboard step through async layout, so a zero
+			// key delay keeps the drag off the 5 s timeout on CI.
+			const quickUser = userEvent.setup({ delay: 0 });
 			const update = vi
 				.spyOn(API.experimental, "updateChat")
 				.mockResolvedValue(undefined);
@@ -1961,7 +1970,7 @@ describe("ChatsSidebar project drops", () => {
 				}
 				return element.contains(rowLink) ? box(240, 40) : box(0, 0);
 			});
-			return { user, update };
+			return { user, quickUser, update };
 		};
 
 		it("opens on a mouse drag over its header, so the drag reaches a folder", async () => {
@@ -1985,23 +1994,23 @@ describe("ChatsSidebar project drops", () => {
 		});
 
 		it("lets a keyboard drag reach a folder through its header", async () => {
-			const { user, update } = await renderCollapsedPinned();
+			const { quickUser, update } = await renderCollapsedPinned();
 
 			screen.getByRole("link", { description: DRAG_INSTRUCTIONS }).focus();
-			await user.keyboard("[Space]");
-			await user.keyboard("[ArrowUp]");
+			await quickUser.keyboard("[Space]");
+			await quickUser.keyboard("[ArrowUp]");
 			await waitFor(() =>
 				expect(screen.getByRole("status")).toHaveTextContent(
 					"Chat Free chat is over Pinned.",
 				),
 			);
-			await user.keyboard("[ArrowDown]");
+			await quickUser.keyboard("[ArrowDown]");
 			await waitFor(() =>
 				expect(screen.getByRole("status")).toHaveTextContent(
 					"Chat Free chat is over project Billing.",
 				),
 			);
-			await user.keyboard("[Space]");
+			await quickUser.keyboard("[Space]");
 
 			await waitFor(() =>
 				expect(update).toHaveBeenCalledWith("c1", {
