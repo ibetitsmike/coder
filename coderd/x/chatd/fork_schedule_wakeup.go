@@ -7,6 +7,7 @@ package chatd
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -218,24 +219,24 @@ func (*Server) createChatWakeup(ctx context.Context, store database.Store, chat 
 	if err != nil {
 		return forkdb.ChatWakeup{}, xerrors.Errorf("list chat wake-ups: %w", err)
 	}
-	pending := 0
+	now = dbtime.Time(now).UTC()
+	var holders []forkdb.ChatWakeup
 	for _, wakeup := range existing {
 		if wakeup.ID == id {
 			return wakeup, nil
 		}
-		if wakeup.Status == forkdb.ChatWakeupStatusActive || wakeup.Status == forkdb.ChatWakeupStatusPaused {
-			pending++
+		if holdsWakeupSlot(wakeup, now) {
+			holders = append(holders, wakeup)
 		}
 	}
-	if pending >= maxChatWakeups {
-		return forkdb.ChatWakeup{}, xerrors.Errorf("a chat can have at most %d active or paused wake-ups", maxChatWakeups)
+	if len(holders) >= maxChatWakeups {
+		return forkdb.ChatWakeup{}, wakeupLimitError(holders)
 	}
 
 	spec, err = spec.validate()
 	if err != nil {
 		return forkdb.ChatWakeup{}, err
 	}
-	now = dbtime.Time(now).UTC()
 	draft := forkdb.ChatWakeup{Kind: spec.kind, Timezone: spec.timezone}
 	if spec.kind == forkdb.ChatWakeupKindInterval {
 		draft.IntervalSeconds.Int32, draft.IntervalSeconds.Valid = int32(spec.intervalSeconds), true //nolint:gosec // validate bounds it.
@@ -288,6 +289,40 @@ func (*Server) createChatWakeup(ctx context.Context, store database.Store, chat 
 		return forkdb.ChatWakeup{}, err
 	}
 	return wakeup, nil
+}
+
+// holdsWakeupSlot reports whether wakeup counts toward maxChatWakeups at now:
+// an active wake-up, or a paused one whose expiry has not passed. A paused
+// wake-up past its expiry can never run again.
+func holdsWakeupSlot(wakeup forkdb.ChatWakeup, now time.Time) bool {
+	switch wakeup.Status {
+	case forkdb.ChatWakeupStatusActive:
+		return true
+	case forkdb.ChatWakeupStatusPaused:
+		return !wakeup.ExpiresAt.Valid || wakeup.ExpiresAt.Time.After(now)
+	default:
+		return false
+	}
+}
+
+// wakeupLimitError reports that holders fill the wake-up limit of a chat and
+// names each of them, so the caller knows which one to cancel.
+func wakeupLimitError(holders []forkdb.ChatWakeup) error {
+	slots := make([]string, 0, len(holders))
+	for _, wakeup := range holders {
+		detail := []string{string(wakeup.Kind), string(wakeup.Status)}
+		if wakeup.StatusReason.Valid {
+			detail[1] += ": " + wakeup.StatusReason.String
+		}
+		if wakeup.NextRunAt.Valid {
+			detail = append(detail, "next run "+wakeup.NextRunAt.Time.UTC().Format(time.RFC3339))
+		}
+		if wakeup.ExpiresAt.Valid {
+			detail = append(detail, "expires "+wakeup.ExpiresAt.Time.UTC().Format(time.RFC3339))
+		}
+		slots = append(slots, fmt.Sprintf("%s (%s)", wakeup.ID, strings.Join(detail, ", ")))
+	}
+	return xerrors.Errorf("a chat can have at most %d active or paused wake-ups; cancel one of these to schedule another: %s", maxChatWakeups, strings.Join(slots, "; "))
 }
 
 // firstWakeupRun returns the first run time of a new wake-up. A repeating

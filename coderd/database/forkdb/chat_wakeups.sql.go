@@ -565,6 +565,66 @@ func (q *Queries) ListDueChatWakeups(ctx context.Context, arg ListDueChatWakeups
 	return items, nil
 }
 
+const listPausedChatWakeupsByReasons = `-- name: ListPausedChatWakeupsByReasons :many
+SELECT id, chat_id, organization_id, created_by, source, kind, prompt, interval_seconds, cron, timezone, status, status_reason, next_run_at, expires_at, max_runs, run_count, last_run_at, created_at, updated_at FROM chat_wakeups
+WHERE status = 'paused'
+    AND status_reason = ANY($1::text[])
+    AND id > $2::uuid
+ORDER BY id
+LIMIT $3::int
+`
+
+type ListPausedChatWakeupsByReasonsParams struct {
+	Reasons    []string  `db:"reasons" json:"reasons"`
+	AfterID    uuid.UUID `db:"after_id" json:"after_id"`
+	LimitCount int32     `db:"limit_count" json:"limit_count"`
+}
+
+// Lists the paused wake-ups whose status_reason is in reasons, by id after
+// after_id, for the resumer of capped wake-ups.
+func (q *Queries) ListPausedChatWakeupsByReasons(ctx context.Context, arg ListPausedChatWakeupsByReasonsParams) ([]ChatWakeup, error) {
+	rows, err := q.db.QueryContext(ctx, listPausedChatWakeupsByReasons, pq.Array(arg.Reasons), arg.AfterID, arg.LimitCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChatWakeup
+	for rows.Next() {
+		var i ChatWakeup
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChatID,
+			&i.OrganizationID,
+			&i.CreatedBy,
+			&i.Source,
+			&i.Kind,
+			&i.Prompt,
+			&i.IntervalSeconds,
+			&i.Cron,
+			&i.Timezone,
+			&i.Status,
+			&i.StatusReason,
+			&i.NextRunAt,
+			&i.ExpiresAt,
+			&i.MaxRuns,
+			&i.RunCount,
+			&i.LastRunAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockActiveChatWakeup = `-- name: LockActiveChatWakeup :one
 SELECT id, chat_id, organization_id, created_by, source, kind, prompt, interval_seconds, cron, timezone, status, status_reason, next_run_at, expires_at, max_runs, run_count, last_run_at, created_at, updated_at FROM chat_wakeups WHERE id = $1 AND status = 'active' FOR UPDATE SKIP LOCKED
 `

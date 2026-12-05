@@ -607,6 +607,11 @@ func (f forkQueryMetricsStore) ListDueChatWakeups(ctx context.Context, arg forkd
 	return f.s.ListDueChatWakeups(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) ListPausedChatWakeupsByReasons(ctx context.Context, arg forkdb.ListPausedChatWakeupsByReasonsParams) ([]forkdb.ChatWakeup, error) {
+	defer f.observe(ctx, "ListPausedChatWakeupsByReasons", time.Now())
+	return f.s.ListPausedChatWakeupsByReasons(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) ListOpenChatWakeupWatchesByChatID(ctx context.Context, chatID uuid.UUID) ([]forkdb.ListOpenChatWakeupWatchesByChatIDRow, error) {
 	defer f.observe(ctx, "ListOpenChatWakeupWatchesByChatID", time.Now())
 	return f.s.ListOpenChatWakeupWatchesByChatID(ctx, chatID)

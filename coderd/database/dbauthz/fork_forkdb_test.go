@@ -367,6 +367,12 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().ListDueChatWakeups(gomock.Any(), arg).Return(rows, nil).AnyTimes()
 			check.Args(arg).Asserts(rbac.ResourceChat, policy.ActionRead).Returns(rows)
 		},
+		"ListPausedChatWakeupsByReasons": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			arg := forkdb.ListPausedChatWakeupsByReasonsParams{Reasons: []string{"daily_run_cap"}, LimitCount: 10}
+			rows := []forkdb.ChatWakeup{testutil.Fake(t, faker, forkdb.ChatWakeup{})}
+			fdb.EXPECT().ListPausedChatWakeupsByReasons(gomock.Any(), arg).Return(rows, nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceChat, policy.ActionRead).Returns(rows)
+		},
 		"LockActiveChatWakeup": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			wakeup := testutil.Fake(t, faker, forkdb.ChatWakeup{ChatID: chat.ID})
