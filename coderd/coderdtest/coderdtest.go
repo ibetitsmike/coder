@@ -277,7 +277,7 @@ func NewOptions(t testing.TB, options *Options) (func(http.Handler), context.Can
 	}
 	if options.GoogleTokenValidator == nil {
 		ctx, cancelFunc := context.WithCancel(context.Background())
-		t.Cleanup(cancelFunc)
+		testutil.Cleanup(t, cancelFunc)
 		var err error
 		options.GoogleTokenValidator, err = idtoken.NewValidator(ctx, option.WithoutAuthentication())
 		require.NoError(t, err)
@@ -285,10 +285,10 @@ func NewOptions(t testing.TB, options *Options) (func(http.Handler), context.Can
 	if options.AutobuildTicker == nil {
 		ticker := make(chan time.Time)
 		options.AutobuildTicker = ticker
-		t.Cleanup(func() { close(ticker) })
+		testutil.Cleanup(t, func() { close(ticker) })
 	}
 	if options.AutobuildStats != nil {
-		t.Cleanup(func() {
+		testutil.Cleanup(t, func() {
 			close(options.AutobuildStats)
 		})
 	}
@@ -326,10 +326,10 @@ func NewOptions(t testing.TB, options *Options) (func(http.Handler), context.Can
 	}
 	if options.Pubsub == nil {
 		natsCtx, natsCancel := context.WithCancel(context.Background())
-		t.Cleanup(natsCancel)
+		testutil.Cleanup(t, natsCancel)
 		natPS, err := natspubsub.New(natsCtx, *options.Logger, natspubsub.Options{ClusterPort: server.RANDOM_PORT})
 		require.NoError(t, err)
-		t.Cleanup(func() { _ = natPS.Close() })
+		testutil.Cleanup(t, func() { _ = natPS.Close() })
 		options.Pubsub = natPS
 	}
 
@@ -405,7 +405,7 @@ func NewOptions(t testing.TB, options *Options) (func(http.Handler), context.Can
 	}
 	if options.StatsBatcher == nil {
 		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
+		testutil.Cleanup(t, cancel)
 		batcher, closeBatcher, err := workspacestats.NewBatcher(ctx,
 			workspacestats.BatcherWithStore(options.Database),
 			// Avoid cluttering up test output.
@@ -413,7 +413,7 @@ func NewOptions(t testing.TB, options *Options) (func(http.Handler), context.Can
 		)
 		require.NoError(t, err, "create stats batcher")
 		options.StatsBatcher = batcher
-		t.Cleanup(closeBatcher)
+		testutil.Cleanup(t, closeBatcher)
 	}
 	if options.NotificationsEnqueuer == nil {
 		options.NotificationsEnqueuer = &notificationstest.FakeEnqueuer{}
@@ -470,7 +470,7 @@ func NewOptions(t testing.TB, options *Options) (func(http.Handler), context.Can
 	defer jobReaperTicker.Stop()
 	jobReaper := jobreaper.New(ctx, options.Database, options.Pubsub, options.Logger.Named("reaper.detector"), jobReaperTicker.C)
 	jobReaper.Start()
-	t.Cleanup(jobReaper.Close)
+	testutil.Cleanup(t, jobReaper.Close)
 
 	if options.TelemetryReporter == nil {
 		options.TelemetryReporter = telemetry.NewNoop()
@@ -536,7 +536,7 @@ func NewOptions(t testing.TB, options *Options) (func(http.Handler), context.Can
 		srv.Start()
 	}
 	t.Logf("coderdtest server started on %s", srv.URL)
-	t.Cleanup(func() {
+	testutil.Cleanup(t, func() {
 		t.Logf("closing coderdtest server on %s", srv.Listener.Addr().String())
 		srv.Close()
 		t.Logf("closed coderdtest server on %s", srv.Listener.Addr().String())
@@ -566,7 +566,7 @@ func NewOptions(t testing.TB, options *Options) (func(http.Handler), context.Can
 	if len(dvStunAddresses) == 0 || dvStunAddresses[0] == "stun.l.google.com:19302" {
 		stunAddr, stunCleanup := stuntest.ServeWithPacketListener(t, nettype.Std{})
 		stunAddr.IP = net.ParseIP("127.0.0.1")
-		t.Cleanup(stunCleanup)
+		testutil.Cleanup(t, stunCleanup)
 		stunAddresses = []string{stunAddr.String()}
 		options.DeploymentValues.DERP.Server.STUNAddresses = stunAddresses
 	} else if dvStunAddresses[0] != tailnet.DisableSTUN {
@@ -745,7 +745,7 @@ func NewWithAPI(t testing.TB, options *Options) (*codersdk.Client, io.Closer, *c
 		provisionerCloser = NewTaggedProvisionerDaemon(t, coderAPI, defaultTestDaemonName, options.ProvisionerDaemonTags, coderd.MemoryProvisionerWithVersionOverride(options.ProvisionerDaemonVersion))
 	}
 	client := codersdk.New(serverURL, codersdk.WithHTTPClient(NewIsolatedHTTPClient(serverURL)))
-	t.Cleanup(func() {
+	testutil.Cleanup(t, func() {
 		cancelFunc()
 		_ = provisionerCloser.Close()
 		_ = coderAPI.Close()
@@ -840,7 +840,7 @@ func NewTaggedProvisionerDaemon(t testing.TB, coderAPI *coderd.API, name string,
 
 	echoClient, echoServer := drpcsdk.MemTransportPipe()
 	ctx, cancelFunc := context.WithCancel(context.Background())
-	t.Cleanup(func() {
+	testutil.Cleanup(t, func() {
 		_ = echoClient.Close()
 		_ = echoServer.Close()
 		cancelFunc()
@@ -872,7 +872,7 @@ func NewTaggedProvisionerDaemon(t testing.TB, coderAPI *coderd.API, name string,
 	// and ready to use when that may not strictly be the case.
 	<-connectedCh
 	closer := NewProvisionerDaemonCloser(daemon)
-	t.Cleanup(func() {
+	testutil.Cleanup(t, func() {
 		_ = closer.Close()
 	})
 	return closer
@@ -1625,7 +1625,7 @@ func RequestExternalAuthCallback(t testing.TB, providerID string, client *coders
 	}
 	res, err := client.HTTPClient.Do(req)
 	require.NoError(t, err)
-	t.Cleanup(func() {
+	testutil.Cleanup(t, func() {
 		_ = res.Body.Close()
 	})
 	return res
