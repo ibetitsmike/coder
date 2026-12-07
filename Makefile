@@ -626,8 +626,11 @@ node_modules/.installed: package.json pnpm-lock.yaml pnpm-workspace.yaml
 	touch "$@"
 
 offlinedocs/node_modules/.installed: offlinedocs/package.json offlinedocs/pnpm-lock.yaml offlinedocs/pnpm-workspace.yaml
-	(cd offlinedocs/ && ../scripts/pnpm_install.sh)
-	touch "$@"
+	cd offlinedocs/
+	node scripts/check-toolchain.mjs
+	# Always frozen: the lockfile holds the engine tarballs' integrity hashes.
+	pnpm install --frozen-lockfile
+	touch node_modules/.installed
 
 site/node_modules/.installed: site/package.json site/pnpm-lock.yaml site/pnpm-workspace.yaml
 	(cd site/ && ../scripts/pnpm_install.sh)
@@ -658,8 +661,10 @@ site/out/index.html: \
 
 offlinedocs/out/index.html: offlinedocs/node_modules/.installed $(shell find ./offlinedocs $(FIND_EXCLUSIONS) -type f) $(shell find ./docs $(FIND_EXCLUSIONS) -type f | sed 's: :\\ :g')
 	cd offlinedocs/
-	../scripts/pnpm_install.sh
-	pnpm export
+	node scripts/check-toolchain.mjs
+	pnpm install --frozen-lockfile
+	docs_version="$$(node scripts/docs-version.mjs "$(VERSION)")"
+	DOCS_ROOT="$(CURDIR)/docs" DOCS_VERSION="$$docs_version" pnpm export
 
 build/coder_docs_$(VERSION).tgz: offlinedocs/out/index.html
 	tar -czf "$@" -C offlinedocs/out .
@@ -877,11 +882,12 @@ lint/docs-html:
 .PHONY: lint/docs-html
 
 # Fails when the YAML sidebar.yml files under docs are unformatted or invalid:
-# unknown or misordered keys, missing pages, overlays that match no generated
-# route, sidebar files that no folder entry references, a page that its own
-# folder's sidebar does not list, a page description (in the sources, a
-# generated sidebar, or page front matter) that doesn't end with a period, or a
-# route state that repeats a state set on an ancestor.
+# unknown or misordered keys, missing pages, description, icon_path, or state
+# set in a hand-edited sidebar (they belong in the page's front matter),
+# sidebar files that no folder entry references, a page that its own folder's
+# sidebar does not list, a page description (in a generated sidebar or page
+# front matter) that doesn't end with a period, or a route state that repeats a
+# state set on an ancestor.
 lint/docs-manifest: _gen/bin/docsmanifestgen
 	echo "--- check docs sidebar sources"
 	_gen/bin/docsmanifestgen check
@@ -1106,6 +1112,7 @@ pre-push:
 offlinedocs/check: offlinedocs/node_modules/.installed
 	cd offlinedocs/
 	pnpm format:check
+	pnpm test
 	pnpm lint
 	pnpm export
 .PHONY: offlinedocs/check
@@ -1510,7 +1517,7 @@ docs/admin/integrations/prometheus.md: node_modules/.installed scripts/metricsdo
 		pnpm exec markdown-table-formatter "$$tmpfile" && \
 		mv "$$tmpfile" "$@" && rm -rf "$$tmpdir"
 
-docs/reference/cli/index.md: node_modules/.installed examples/examples.gen.json $(DOCS_MANIFEST_SOURCES) _gen/bin/clidocgen _gen/bin/docsmanifestgen | _gen
+docs/reference/cli/index.md: node_modules/.installed examples/examples.gen.json scripts/clidocgen/overlays.yml $(DOCS_MANIFEST_SOURCES) _gen/bin/clidocgen _gen/bin/docsmanifestgen | _gen
 	tmpdir=$$(mktemp -d -p _gen) && \
 		tmpdir=$$(realpath "$$tmpdir") && \
 		mkdir -p "$$tmpdir/docs/reference/cli" && \
@@ -1537,14 +1544,14 @@ docs/admin/setup/configuration-reference.md: node_modules/.installed $(wildcard 
 		pnpm exec markdown-table-formatter "$$tmpfile" && \
 		mv "$$tmpfile" "$@" && rm -rf "$$tmpdir"
 
-docs/reference/api-key-scopes.md: node_modules/.installed $(wildcard scripts/scopesdocgen/*.go) $(RBAC_GO_FILES) $(DOCS_MANIFEST_SOURCES) _gen/bin/scopesdocgen | _gen
+docs/reference/api-key-scopes.md: node_modules/.installed $(wildcard scripts/scopesdocgen/*.go) scripts/scopesdocgen/overlays.yml $(RBAC_GO_FILES) $(DOCS_MANIFEST_SOURCES) _gen/bin/scopesdocgen | _gen
 	tmpdir=$$(mktemp -d -p _gen) && tmpfile=$$(realpath "$$tmpdir")/$(notdir $@) && \
 		_gen/bin/scopesdocgen --out="$$tmpfile" && \
 		pnpm exec markdownlint-cli2 --fix "$$tmpfile" && \
 		pnpm exec markdown-table-formatter "$$tmpfile" && \
 		mv "$$tmpfile" "$@" && rm -rf "$$tmpdir"
 
-docs/reference/workspace-related-data.md: node_modules/.installed $(DOCS_MANIFEST_SOURCES) _gen/bin/wsrelateddocgen | _gen
+docs/reference/workspace-related-data.md: node_modules/.installed scripts/wsrelateddocgen/overlays.yml $(DOCS_MANIFEST_SOURCES) _gen/bin/wsrelateddocgen | _gen
 	tmpdir=$$(mktemp -d -p _gen) && tmpfile=$$(realpath "$$tmpdir")/$(notdir $@) && \
 		_gen/bin/wsrelateddocgen --out="$$tmpfile" && \
 		pnpm exec markdownlint-cli2 --fix "$$tmpfile" && \
@@ -1604,7 +1611,7 @@ define build-docs-manifest
 		mv "$$tmpfile" docs/manifest.json && rm -rf "$$tmpdir"
 endef
 
-docs/manifest.json: $(DOCS_MANIFEST_SOURCES) docs/reference/api/sidebar.yml site/node_modules/.installed _gen/bin/docsmanifestgen docs/reference/cli/index.md | _gen
+docs/manifest.json: $(DOCS_MANIFEST_SOURCES) $(shell find docs -type f -name '*.md' -not -path '*/node_modules/*') docs/reference/api/sidebar.yml site/node_modules/.installed _gen/bin/docsmanifestgen docs/reference/cli/index.md | _gen
 	$(build-docs-manifest)
 
 coderd/apidoc/swagger.json: site/node_modules/.installed coderd/apidoc/.gen
