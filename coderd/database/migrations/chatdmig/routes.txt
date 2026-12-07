@@ -14,3 +14,4 @@ split mcp_server_oauth2_client_registration
 000647 ai_provider_read_secret_scope core
 000648 chat_diff_statuses_root_chats chatd
 000649 chat_project_pins chatd
+000650 mcp_server_oauth2_client_metadata_document chatd
