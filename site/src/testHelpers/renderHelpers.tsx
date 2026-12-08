@@ -9,7 +9,7 @@ import {
 	type RouteObject,
 	RouterProvider,
 } from "react-router";
-import { AppProviders } from "#/App";
+import { AppProviders } from "#/AppProviders";
 import { preferenceSettingsKey } from "#/api/queries/users";
 import type * as TypesGen from "#/api/typesGenerated";
 import {
