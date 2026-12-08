@@ -25,6 +25,7 @@ import { createForkToolRenderers } from "./forkToolRenderers";
 import { ListAgentsTool } from "./ListAgentsTool";
 import { ListSubagentModelsTool } from "./ListSubagentModelsTool";
 import { ListTemplatesTool } from "./ListTemplatesTool";
+import { OpenPreviewTool } from "./OpenPreviewTool";
 import { ProcessOutputTool } from "./ProcessOutputTool";
 import { ProposePlanTool } from "./ProposePlanTool";
 import { getReadFileToolData, ReadFileTool } from "./ReadFileTool";
@@ -1198,6 +1199,7 @@ export const toolRenderers: Record<string, React.FC<ToolRendererProps>> = {
 	computer: ComputerRenderer,
 	web_search: WebSearchRenderer,
 	...createForkToolRenderers(GenericToolRenderer),
+	open_preview: OpenPreviewTool,
 };
 
 // Exported so tests can assert cross-cutting affordances across every

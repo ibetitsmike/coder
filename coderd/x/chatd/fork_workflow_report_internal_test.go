@@ -62,7 +62,7 @@ func TestForkWorkflowReportCollision(t *testing.T) {
 		sink := &warningSink{}
 		_, _, err := appendDynamicTools(context.Background(), slog.Make(sink), tools,
 			pqtype.NullRawMessage{RawMessage: raw, Valid: true},
-			database.NullChatPlanMode{}, database.NullChatMode{})
+			database.NullChatPlanMode{}, database.NullChatMode{}, nil)
 		require.NoError(t, err)
 		return sink
 	}
