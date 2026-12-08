@@ -524,7 +524,7 @@ func (a *agent) init() {
 		}
 	}()
 
-	go a.runLoop()
+	a.closeWaitGroup.Go(a.runLoop)
 }
 
 // initSocketServer initializes server that allows direct communication with a workspace agent using IPC.
