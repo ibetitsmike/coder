@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/coder/coder/v2/coderd"
 	"github.com/coder/coder/v2/coderd/apidoc"
 	"github.com/coder/coder/v2/coderd/coderdtest"
 )
@@ -25,12 +26,15 @@ var swaggerDoc = sync.OnceValue(apidoc.SwaggerInfo.ReadDoc)
 func TestEndpointsDocumented(t *testing.T) {
 	t.Parallel()
 
-	swaggerComments, err := coderdtest.ParseSwaggerComments("..", "../workspaceconnwatcher")
+	swaggerComments, err := coderdtest.ParseSwaggerComments("..", "../workspaceconnwatcher", "../workspaceapps")
 	require.NoError(t, err, "can't parse swagger comments")
 	require.NotEmpty(t, swaggerComments, "swagger comments must be present")
 
 	_, _, api := coderdtest.NewWithAPI(t, nil)
-	coderdtest.VerifySwaggerDefinitions(t, api.APIHandler, swaggerComments, coderdtest.WithSwaggerRoutePrefix("/api/v2"))
+	// fork: fork routes predate upstream's @Description requirement; keep the
+	// exemption list in coderd.ForkRoutesWithoutDescription (fork_swagger_routes.go).
+	coderdtest.VerifySwaggerDefinitions(t, api.APIHandler, swaggerComments, coderdtest.WithSwaggerRoutePrefix("/api/v2"),
+		coderdtest.WithSwaggerDescriptionExemptions(coderd.ForkRoutesWithoutDescription))
 }
 
 func TestChatModelPathParametersFormatted(t *testing.T) {
