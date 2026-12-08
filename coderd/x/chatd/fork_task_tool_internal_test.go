@@ -1144,7 +1144,7 @@ func TestForkTaskToolSurvivingTaskToolBilled(t *testing.T) {
 	// alias, so the surviving Task tool is forkTaskTool.
 	tools := f.turnTools(t, f.root)
 	tools, dynamicToolNames, err := appendDynamicTools(chatdTestContext(t), testutil.Logger(t), tools,
-		chatWithDynamicTask.DynamicTools, database.NullChatPlanMode{}, f.root.Mode)
+		chatWithDynamicTask.DynamicTools, database.NullChatPlanMode{}, f.root.Mode, nil)
 	require.NoError(t, err)
 	require.Empty(t, dynamicToolNames, "the collision drops the dynamic definition")
 	tools = f.server.dropTaskToolOwnedByLaterSource(chatdTestContext(t), testutil.Logger(t), tools, dynamicToolNames)
