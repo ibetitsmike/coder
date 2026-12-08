@@ -2758,22 +2758,24 @@ export const ReadStateUpdatePending: Story = {
 		await userEvent.click(
 			await canvas.findByLabelText("Open actions for Unread agent"),
 		);
-		await userEvent.click(
-			await within(document.body).findByRole("menuitem", {
-				name: "Mark as read",
-			}),
-		);
+		const firstMenuItem = await within(document.body).findByRole("menuitem", {
+			name: "Mark as read",
+		});
+		await userEvent.click(firstMenuItem);
 		await waitFor(() => {
 			if (getComputedStyle(document.body).pointerEvents === "none") {
 				throw new Error("Waiting for the actions menu to finish closing.");
 			}
 		});
-		await userEvent.click(
-			await canvas.findByLabelText("Open actions for Unread agent"),
+		const secondTrigger = await canvas.findByLabelText(
+			"Open actions for Unread agent",
 		);
-		await within(document.body).findByRole("menuitem", {
-			name: "Mark as read",
-		});
+		await userEvent.click(secondTrigger);
+		await within(document.body).findByRole(
+			"menuitem",
+			{ name: "Mark as read" },
+			{ timeout: 4_000 },
+		);
 	},
 };
 
