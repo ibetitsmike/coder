@@ -9,6 +9,7 @@ package chatprovider
 import (
 	"testing"
 
+	"charm.land/fantasy"
 	fantasyopenaicompat "charm.land/fantasy/providers/openaicompat"
 	"github.com/stretchr/testify/require"
 
@@ -27,13 +28,15 @@ func forkGoogleCompatOptionsOf(t *testing.T, budget int64) *fantasyopenaicompat.
 		ProviderName: fantasyopenaicompat.Name,
 		ModelName:    "gemini-2.5-pro",
 	}, nil)
-	options := providerOptionsFromChatModelConfig(model, &codersdk.ChatModelProviderOptions{
-		Google: &codersdk.ChatModelGoogleProviderOptions{
-			ThinkingConfig: &codersdk.ChatModelGoogleThinkingConfig{
-				ThinkingBudget: &b,
+	options := applyGoogleCompatThinkingConfig(model, fantasy.ProviderOptions{}, codersdk.ChatModelCallConfig{
+		ProviderOptions: &codersdk.ChatModelProviderOptions{
+			Google: &codersdk.ChatModelGoogleProviderOptions{
+				ThinkingConfig: &codersdk.ChatModelGoogleThinkingConfig{
+					ThinkingBudget: &b,
+				},
 			},
 		},
-	})
+	}, nil)
 	compat, ok := options[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions)
 	require.NotNil(t, compat, "the production path must carry the compat block")
 	require.True(t, ok)
