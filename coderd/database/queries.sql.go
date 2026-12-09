@@ -6212,6 +6212,243 @@ func (q *sqlQuerier) UpsertBoundaryUsageStats(ctx context.Context, arg UpsertBou
 	return new_period, err
 }
 
+const countChatAutomationsByOwnerID = `-- name: CountChatAutomationsByOwnerID :one
+SELECT COUNT(*)::bigint
+FROM chat_automations
+WHERE owner_id = $1::uuid
+`
+
+// Counts the automations of one owner across all organizations.
+func (q *sqlQuerier) CountChatAutomationsByOwnerID(ctx context.Context, ownerID uuid.UUID) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countChatAutomationsByOwnerID, ownerID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const deleteChatAutomationByID = `-- name: DeleteChatAutomationByID :exec
+DELETE FROM chat_automations
+WHERE id = $1::uuid
+`
+
+func (q *sqlQuerier) DeleteChatAutomationByID(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.ExecContext(ctx, deleteChatAutomationByID, id)
+	return err
+}
+
+const getChatAutomationByID = `-- name: GetChatAutomationByID :one
+SELECT id, organization_id, owner_id, name, created_by_chat_id, kind, enabled, prompt, target_mode, target_chat_id, new_chat_model_config_id, project_id, schedule_cron, schedule_time_zone, schedule_next_run_at, last_run_at, last_run_outcome, last_run_reason, last_run_chat_id, created_at, updated_at
+FROM chat_automations
+WHERE id = $1::uuid
+`
+
+func (q *sqlQuerier) GetChatAutomationByID(ctx context.Context, id uuid.UUID) (ChatAutomation, error) {
+	row := q.db.QueryRowContext(ctx, getChatAutomationByID, id)
+	var i ChatAutomation
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.OwnerID,
+		&i.Name,
+		&i.CreatedByChatID,
+		&i.Kind,
+		&i.Enabled,
+		&i.Prompt,
+		&i.TargetMode,
+		&i.TargetChatID,
+		&i.NewChatModelConfigID,
+		&i.ProjectID,
+		&i.ScheduleCron,
+		&i.ScheduleTimeZone,
+		&i.ScheduleNextRunAt,
+		&i.LastRunAt,
+		&i.LastRunOutcome,
+		&i.LastRunReason,
+		&i.LastRunChatID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getChatAutomationsByOrganizationID = `-- name: GetChatAutomationsByOrganizationID :many
+SELECT id, organization_id, owner_id, name, created_by_chat_id, kind, enabled, prompt, target_mode, target_chat_id, new_chat_model_config_id, project_id, schedule_cron, schedule_time_zone, schedule_next_run_at, last_run_at, last_run_outcome, last_run_reason, last_run_chat_id, created_at, updated_at
+FROM
+    chat_automations
+WHERE
+    organization_id = $1::uuid
+    AND CASE
+        WHEN $2::uuid != '00000000-0000-0000-0000-000000000000'::uuid THEN owner_id = $2::uuid
+        ELSE true
+    END
+    -- Authorize Filter clause will be injected below in GetAuthorizedChatAutomationsByOrganizationID
+    -- @authorize_filter
+ORDER BY
+    created_at DESC,
+    id DESC
+`
+
+type GetChatAutomationsByOrganizationIDParams struct {
+	OrganizationID uuid.UUID `db:"organization_id" json:"organization_id"`
+	OwnerID        uuid.UUID `db:"owner_id" json:"owner_id"`
+}
+
+// The all-zero owner_id means every owner.
+func (q *sqlQuerier) GetChatAutomationsByOrganizationID(ctx context.Context, arg GetChatAutomationsByOrganizationIDParams) ([]ChatAutomation, error) {
+	rows, err := q.db.QueryContext(ctx, getChatAutomationsByOrganizationID, arg.OrganizationID, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChatAutomation
+	for rows.Next() {
+		var i ChatAutomation
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrganizationID,
+			&i.OwnerID,
+			&i.Name,
+			&i.CreatedByChatID,
+			&i.Kind,
+			&i.Enabled,
+			&i.Prompt,
+			&i.TargetMode,
+			&i.TargetChatID,
+			&i.NewChatModelConfigID,
+			&i.ProjectID,
+			&i.ScheduleCron,
+			&i.ScheduleTimeZone,
+			&i.ScheduleNextRunAt,
+			&i.LastRunAt,
+			&i.LastRunOutcome,
+			&i.LastRunReason,
+			&i.LastRunChatID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const insertChatAutomation = `-- name: InsertChatAutomation :one
+WITH owner AS (
+    SELECT id
+    FROM users
+    WHERE id = $15::uuid
+    FOR SHARE
+)
+INSERT INTO chat_automations (
+    id,
+    organization_id,
+    owner_id,
+    name,
+    created_by_chat_id,
+    kind,
+    enabled,
+    prompt,
+    target_mode,
+    target_chat_id,
+    new_chat_model_config_id,
+    project_id,
+    schedule_cron,
+    schedule_time_zone,
+    schedule_next_run_at
+)
+SELECT
+    COALESCE($1::uuid, gen_random_uuid()),
+    $2::uuid,
+    owner.id,
+    $3::text,
+    $4::uuid,
+    $5::chat_automation_kind,
+    $6::boolean,
+    $7::text,
+    $8::chat_automation_target_mode,
+    $9::uuid,
+    $10::uuid,
+    $11::uuid,
+    $12::text,
+    $13::text,
+    $14::timestamptz
+FROM owner
+RETURNING id, organization_id, owner_id, name, created_by_chat_id, kind, enabled, prompt, target_mode, target_chat_id, new_chat_model_config_id, project_id, schedule_cron, schedule_time_zone, schedule_next_run_at, last_run_at, last_run_outcome, last_run_reason, last_run_chat_id, created_at, updated_at
+`
+
+type InsertChatAutomationParams struct {
+	ID                   uuid.NullUUID            `db:"id" json:"id"`
+	OrganizationID       uuid.UUID                `db:"organization_id" json:"organization_id"`
+	Name                 string                   `db:"name" json:"name"`
+	CreatedByChatID      uuid.NullUUID            `db:"created_by_chat_id" json:"created_by_chat_id"`
+	Kind                 ChatAutomationKind       `db:"kind" json:"kind"`
+	Enabled              bool                     `db:"enabled" json:"enabled"`
+	Prompt               string                   `db:"prompt" json:"prompt"`
+	TargetMode           ChatAutomationTargetMode `db:"target_mode" json:"target_mode"`
+	TargetChatID         uuid.NullUUID            `db:"target_chat_id" json:"target_chat_id"`
+	NewChatModelConfigID uuid.NullUUID            `db:"new_chat_model_config_id" json:"new_chat_model_config_id"`
+	ProjectID            uuid.NullUUID            `db:"project_id" json:"project_id"`
+	ScheduleCron         sql.NullString           `db:"schedule_cron" json:"schedule_cron"`
+	ScheduleTimeZone     sql.NullString           `db:"schedule_time_zone" json:"schedule_time_zone"`
+	ScheduleNextRunAt    sql.NullTime             `db:"schedule_next_run_at" json:"schedule_next_run_at"`
+	OwnerID              uuid.UUID                `db:"owner_id" json:"owner_id"`
+}
+
+// The shared lock on the owner row makes a concurrent soft delete of the owner
+// wait for this transaction, so its cleanup trigger then deletes the new row.
+// The insert trigger refuses an owner that is already deleted.
+func (q *sqlQuerier) InsertChatAutomation(ctx context.Context, arg InsertChatAutomationParams) (ChatAutomation, error) {
+	row := q.db.QueryRowContext(ctx, insertChatAutomation,
+		arg.ID,
+		arg.OrganizationID,
+		arg.Name,
+		arg.CreatedByChatID,
+		arg.Kind,
+		arg.Enabled,
+		arg.Prompt,
+		arg.TargetMode,
+		arg.TargetChatID,
+		arg.NewChatModelConfigID,
+		arg.ProjectID,
+		arg.ScheduleCron,
+		arg.ScheduleTimeZone,
+		arg.ScheduleNextRunAt,
+		arg.OwnerID,
+	)
+	var i ChatAutomation
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.OwnerID,
+		&i.Name,
+		&i.CreatedByChatID,
+		&i.Kind,
+		&i.Enabled,
+		&i.Prompt,
+		&i.TargetMode,
+		&i.TargetChatID,
+		&i.NewChatModelConfigID,
+		&i.ProjectID,
+		&i.ScheduleCron,
+		&i.ScheduleTimeZone,
+		&i.ScheduleNextRunAt,
+		&i.LastRunAt,
+		&i.LastRunOutcome,
+		&i.LastRunReason,
+		&i.LastRunChatID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const deleteChatDebugDataAfterMessageID = `-- name: DeleteChatDebugDataAfterMessageID :execrows
 WITH affected_runs AS (
     SELECT DISTINCT run.id
@@ -13074,6 +13311,88 @@ func (q *sqlQuerier) GetLastChatMessageByRole(ctx context.Context, arg GetLastCh
 		&i.QueuedMessageID,
 	)
 	return i, err
+}
+
+const getReadableChatsByIDs = `-- name: GetReadableChatsByIDs :many
+SELECT id, owner_id, workspace_id, title, status, worker_id, started_at, heartbeat_at, created_at, updated_at, parent_chat_id, root_chat_id, last_model_config_id, last_reasoning_effort, archived, last_error, mode, mcp_server_ids, labels, build_id, agent_id, pin_order, last_read_message_id, dynamic_tools, organization_id, project_id, plan_mode, client_type, last_turn_summary, summary, summary_generated_at, snapshot_version, history_version, queue_version, generation_attempt, retry_state, retry_state_version, runner_id, requires_action_deadline_at, user_acl, group_acl, owner_username, owner_name, context_aggregate_hash, context_dirty_since, context_dirty_resources, context_error, compaction_requested_at, title_source, title_updated_at
+FROM chats_expanded
+WHERE id = ANY($1::uuid[])
+`
+
+// Returns the chats among ids that exist. dbauthz leaves out the chats that the
+// caller cannot read, where GetChatsByIDs fails when one of them is unreadable.
+func (q *sqlQuerier) GetReadableChatsByIDs(ctx context.Context, ids []uuid.UUID) ([]Chat, error) {
+	rows, err := q.db.QueryContext(ctx, getReadableChatsByIDs, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Chat
+	for rows.Next() {
+		var i Chat
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.WorkspaceID,
+			&i.Title,
+			&i.Status,
+			&i.WorkerID,
+			&i.StartedAt,
+			&i.HeartbeatAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ParentChatID,
+			&i.RootChatID,
+			&i.LastModelConfigID,
+			&i.LastReasoningEffort,
+			&i.Archived,
+			&i.LastError,
+			&i.Mode,
+			pq.Array(&i.MCPServerIDs),
+			&i.Labels,
+			&i.BuildID,
+			&i.AgentID,
+			&i.PinOrder,
+			&i.LastReadMessageID,
+			&i.DynamicTools,
+			&i.OrganizationID,
+			&i.ProjectID,
+			&i.PlanMode,
+			&i.ClientType,
+			&i.LastTurnSummary,
+			&i.Summary,
+			&i.SummaryGeneratedAt,
+			&i.SnapshotVersion,
+			&i.HistoryVersion,
+			&i.QueueVersion,
+			&i.GenerationAttempt,
+			&i.RetryState,
+			&i.RetryStateVersion,
+			&i.RunnerID,
+			&i.RequiresActionDeadlineAt,
+			&i.UserACL,
+			&i.GroupACL,
+			&i.OwnerUsername,
+			&i.OwnerName,
+			&i.ContextAggregateHash,
+			&i.ContextDirtySince,
+			&i.ContextDirtyResources,
+			&i.ContextError,
+			&i.CompactionRequestedAt,
+			&i.TitleSource,
+			&i.TitleUpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getStaleChats = `-- name: GetStaleChats :many
