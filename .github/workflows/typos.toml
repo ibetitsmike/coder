@@ -4,6 +4,9 @@ extend-ignore-re = [
 	"(#|//)\\s*spellchecker:ignore-next-line\\n.*",
 	# fork: UUIDs such as chatdmig node ids contain hex runs like "ba"
 	"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+	# A version of a build between two releases ends in a commit hash,
+	# such as v0.17.0-266-g2abd884, and a hash is not a word.
+	"v\\d+\\.\\d+\\.\\d+-\\d+-g[0-9a-f]+",
 ]
 
 [default.extend-identifiers]
