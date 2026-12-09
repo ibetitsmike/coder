@@ -5460,6 +5460,9 @@ Requests that use a scoped API token need the `chat_model_config:read` scope. Pr
         "aliases": [
           "string"
         ],
+        "capabilities": {
+          "reasoning": true
+        },
         "frequency_penalty": 0,
         "max_output_tokens": 0,
         "openai_config": {
@@ -5685,6 +5688,9 @@ Requires permission to create chat model configurations in the organization. The
     "aliases": [
       "string"
     ],
+    "capabilities": {
+      "reasoning": true
+    },
     "frequency_penalty": 0,
     "max_output_tokens": 0,
     "openai_config": {
@@ -5869,6 +5875,9 @@ Requires permission to create chat model configurations in the organization. The
     "aliases": [
       "string"
     ],
+    "capabilities": {
+      "reasoning": true
+    },
     "frequency_penalty": 0,
     "max_output_tokens": 0,
     "openai_config": {

@@ -16,7 +16,7 @@ import (
 func compatReasoningEffort(t *testing.T, providerName, modelID, effort string) fantasyopenai.ReasoningEffort {
 	t.Helper()
 	model := NewModel(&chattest.FakeModel{ProviderName: providerName, ModelName: modelID}, nil)
-	got := applyReasoningEffort(model, fantasy.ProviderOptions{}, &effort)
+	got := applyReasoningEffort(model, fantasy.ProviderOptions{}, nil, &effort)
 	providerOptions, ok := got[fantasyopenaicompat.Name].(*fantasyopenaicompat.ProviderOptions)
 	require.True(t, ok, "%T", got[fantasyopenaicompat.Name])
 	require.NotNil(t, providerOptions.ReasoningEffort)
