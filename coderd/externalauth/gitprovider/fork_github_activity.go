@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"golang.org/x/xerrors"
+
+	"github.com/coder/coder/v2/coderd/promoauth"
 )
 
 // PullRequestActivity is what happened on a pull request since a time,
@@ -136,7 +138,7 @@ func FetchPullRequestActivity(
 		Login string `json:"login"`
 	}{Login: viewerLogin}
 	if viewer.Login == "" {
-		if err := g.decodeJSON(ctx, g.apiBaseURL+"/user", token, &viewer); err != nil {
+		if err := g.decodeJSON(ctx, g.apiBaseURL+"/user", token, &viewer, promoauth.SourceGitAPIAuthUser); err != nil {
 			return nil, xerrors.Errorf("fetch github viewer: %w", err)
 		}
 	}
@@ -157,7 +159,7 @@ func FetchPullRequestActivity(
 			SHA string `json:"sha"`
 		} `json:"head"`
 	}
-	if err := g.decodeJSON(ctx, pullEndpoint, token, &pull); err != nil {
+	if err := g.decodeJSON(ctx, pullEndpoint, token, &pull, promoauth.SourceGitProviderPullRequest); err != nil {
 		return nil, xerrors.Errorf("fetch pull request: %w", err)
 	}
 	state := PRState(strings.ToLower(strings.TrimSpace(pull.State)))
@@ -169,7 +171,7 @@ func FetchPullRequestActivity(
 		return viewer.Login != "" && strings.EqualFold(login, viewer.Login)
 	}
 
-	reviews, err := fetchAllPages(ctx, g, pullEndpoint+"/reviews?", token, listItems[githubActivityReview])
+	reviews, err := fetchAllPages(ctx, g, pullEndpoint+"/reviews?", token, promoauth.SourceGitProviderReviews, listItems[githubActivityReview])
 	if err != nil {
 		return nil, xerrors.Errorf("fetch pull request reviews: %w", err)
 	}
@@ -208,7 +210,7 @@ func FetchPullRequestActivity(
 		{name: "issue comments", url: fmt.Sprintf("%s/issues/%d/comments", repoEndpoint, ref.Number)},
 		{name: "review comments", url: pullEndpoint + "/comments"},
 	} {
-		comments, err := fetchAllPages(ctx, g, endpoint.url+commentsQuery, token, listItems[githubActivityComment])
+		comments, err := fetchAllPages(ctx, g, endpoint.url+commentsQuery, token, promoauth.SourceGitProviderPullRequest, listItems[githubActivityComment])
 		if err != nil {
 			return nil, xerrors.Errorf("fetch pull request %s: %w", endpoint.name, err)
 		}
@@ -238,7 +240,7 @@ func FetchPullRequestActivity(
 	// in each check suite counts, which matches GitHub's status rollup. A
 	// suite belongs to one app, and two workflows are two suites.
 	totalRuns := 0
-	checkRuns, err := fetchAllPages(ctx, g, commitEndpoint+"/check-runs?", token, func(page githubCheckRunsPage) []githubCheckRun {
+	checkRuns, err := fetchAllPages(ctx, g, commitEndpoint+"/check-runs?", token, promoauth.SourceGitProviderPullRequest, func(page githubCheckRunsPage) []githubCheckRun {
 		totalRuns = page.TotalCount
 		return page.CheckRuns
 	})
@@ -265,7 +267,7 @@ func FetchPullRequestActivity(
 			UpdatedAt time.Time `json:"updated_at"`
 		} `json:"statuses"`
 	}
-	if err := g.decodeJSON(ctx, commitEndpoint+"/status?per_page=100", token, &combined); err != nil {
+	if err := g.decodeJSON(ctx, commitEndpoint+"/status?per_page=100", token, &combined, promoauth.SourceGitProviderPullRequest); err != nil {
 		return nil, xerrors.Errorf("fetch commit status: %w", err)
 	}
 
@@ -371,11 +373,11 @@ const maxActivityPages = 10
 // fetchAllPages reads up to maxActivityPages pages of a GitHub list, taking
 // the entries of each decoded page P with items. endpoint must end in "?" or
 // "&".
-func fetchAllPages[P, T any](ctx context.Context, g *githubProvider, endpoint, token string, items func(P) []T) ([]T, error) {
+func fetchAllPages[P, T any](ctx context.Context, g *githubProvider, endpoint, token string, source promoauth.Oauth2Source, items func(P) []T) ([]T, error) {
 	var all []T
 	for page := 1; page <= maxActivityPages; page++ {
 		var decoded P
-		if err := g.decodeJSON(ctx, fmt.Sprintf("%sper_page=100&page=%d", endpoint, page), token, &decoded); err != nil {
+		if err := g.decodeJSON(ctx, fmt.Sprintf("%sper_page=100&page=%d", endpoint, page), token, &decoded, source); err != nil {
 			return nil, err
 		}
 		entries := items(decoded)

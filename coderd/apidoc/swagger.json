@@ -633,6 +633,169 @@
 				}
 			}
 		},
+		"/api/experimental/organizations/{organization}/chats/automations": {
+			"get": {
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "List chat automations",
+				"operationId": "list-chat-automations",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Organization ID",
+						"name": "organization",
+						"in": "path",
+						"required": true
+					},
+					{
+						"type": "string",
+						"description": "Owner: me, a user ID or a username",
+						"name": "owner",
+						"in": "query"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"type": "array",
+							"items": {
+								"$ref": "#/definitions/codersdk.ChatAutomation"
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				],
+				"x-apidocgen": {
+					"skip": true
+				}
+			},
+			"post": {
+				"consumes": ["application/json"],
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Create chat automation",
+				"operationId": "create-chat-automation",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Organization ID",
+						"name": "organization",
+						"in": "path",
+						"required": true
+					},
+					{
+						"description": "Create chat automation request",
+						"name": "request",
+						"in": "body",
+						"required": true,
+						"schema": {
+							"$ref": "#/definitions/codersdk.CreateChatAutomationRequest"
+						}
+					}
+				],
+				"responses": {
+					"201": {
+						"description": "Created",
+						"schema": {
+							"$ref": "#/definitions/codersdk.ChatAutomation"
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				],
+				"x-apidocgen": {
+					"skip": true
+				}
+			}
+		},
+		"/api/experimental/organizations/{organization}/chats/automations/{automation}": {
+			"get": {
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Get chat automation",
+				"operationId": "get-chat-automation",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Organization ID",
+						"name": "organization",
+						"in": "path",
+						"required": true
+					},
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Chat automation ID",
+						"name": "automation",
+						"in": "path",
+						"required": true
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"$ref": "#/definitions/codersdk.ChatAutomation"
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				],
+				"x-apidocgen": {
+					"skip": true
+				}
+			},
+			"delete": {
+				"tags": ["Chats"],
+				"summary": "Delete chat automation",
+				"operationId": "delete-chat-automation",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Organization ID",
+						"name": "organization",
+						"in": "path",
+						"required": true
+					},
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Chat automation ID",
+						"name": "automation",
+						"in": "path",
+						"required": true
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "No Content"
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				],
+				"x-apidocgen": {
+					"skip": true
+				}
+			}
+		},
 		"/api/experimental/organizations/{organization}/chats/projects": {
 			"post": {
 				"consumes": ["application/json"],
@@ -22993,6 +23156,11 @@
 				"chat:read",
 				"chat:share",
 				"chat:update",
+				"chat_automation:*",
+				"chat_automation:create",
+				"chat_automation:delete",
+				"chat_automation:read",
+				"chat_automation:update",
 				"chat_model_config:*",
 				"chat_model_config:create",
 				"chat_model_config:delete",
@@ -23268,6 +23436,11 @@
 				"APIKeyScopeChatRead",
 				"APIKeyScopeChatShare",
 				"APIKeyScopeChatUpdate",
+				"APIKeyScopeChatAutomationAll",
+				"APIKeyScopeChatAutomationCreate",
+				"APIKeyScopeChatAutomationDelete",
+				"APIKeyScopeChatAutomationRead",
+				"APIKeyScopeChatAutomationUpdate",
 				"APIKeyScopeChatModelConfigAll",
 				"APIKeyScopeChatModelConfigCreate",
 				"APIKeyScopeChatModelConfigDelete",
@@ -24475,6 +24648,171 @@
 					"type": "integer"
 				}
 			}
+		},
+		"codersdk.ChatAutomation": {
+			"type": "object",
+			"properties": {
+				"created_at": {
+					"type": "string",
+					"format": "date-time"
+				},
+				"created_by_chat": {
+					"$ref": "#/definitions/codersdk.ChatAutomationChat"
+				},
+				"created_by_chat_id": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"enabled": {
+					"type": "boolean"
+				},
+				"id": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"kind": {
+					"enum": ["schedule"],
+					"allOf": [
+						{
+							"$ref": "#/definitions/codersdk.ChatAutomationKind"
+						}
+					]
+				},
+				"last_run": {
+					"description": "LastRun is null until the first run.",
+					"allOf": [
+						{
+							"$ref": "#/definitions/codersdk.ChatAutomationLastRun"
+						}
+					]
+				},
+				"name": {
+					"type": "string"
+				},
+				"new_chat_model_config_id": {
+					"description": "NewChatModelConfigID and ProjectID apply to new_chat automations.",
+					"type": "string",
+					"format": "uuid"
+				},
+				"next_run_times": {
+					"description": "NextRunTimes lists up to five upcoming runs of an enabled schedule.",
+					"type": "array",
+					"items": {
+						"type": "string",
+						"format": "date-time"
+					}
+				},
+				"organization_id": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"owner": {
+					"$ref": "#/definitions/codersdk.MinimalUser"
+				},
+				"owner_id": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"project_id": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"prompt": {
+					"type": "string"
+				},
+				"schedule_cron": {
+					"type": "string"
+				},
+				"schedule_next_run_at": {
+					"description": "ScheduleNextRunAt is the occurrence that the scheduler runs next.",
+					"type": "string",
+					"format": "date-time"
+				},
+				"schedule_time_zone": {
+					"type": "string"
+				},
+				"target_chat": {
+					"$ref": "#/definitions/codersdk.ChatAutomationChat"
+				},
+				"target_chat_id": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"target_mode": {
+					"enum": ["existing_chat", "new_chat"],
+					"allOf": [
+						{
+							"$ref": "#/definitions/codersdk.ChatAutomationTargetMode"
+						}
+					]
+				},
+				"updated_at": {
+					"type": "string",
+					"format": "date-time"
+				}
+			}
+		},
+		"codersdk.ChatAutomationChat": {
+			"type": "object",
+			"properties": {
+				"archived": {
+					"type": "boolean"
+				},
+				"id": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"title": {
+					"type": "string"
+				}
+			}
+		},
+		"codersdk.ChatAutomationKind": {
+			"type": "string",
+			"enum": ["schedule"],
+			"x-enum-varnames": ["ChatAutomationKindSchedule"]
+		},
+		"codersdk.ChatAutomationLastRun": {
+			"type": "object",
+			"properties": {
+				"at": {
+					"type": "string",
+					"format": "date-time"
+				},
+				"chat_id": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"outcome": {
+					"enum": ["accepted", "skipped", "refused"],
+					"allOf": [
+						{
+							"$ref": "#/definitions/codersdk.ChatAutomationRunOutcome"
+						}
+					]
+				},
+				"reason": {
+					"description": "Reason says why a run was skipped or refused. It is empty otherwise.",
+					"type": "string"
+				}
+			}
+		},
+		"codersdk.ChatAutomationRunOutcome": {
+			"type": "string",
+			"enum": ["accepted", "skipped", "refused"],
+			"x-enum-varnames": [
+				"ChatAutomationRunOutcomeAccepted",
+				"ChatAutomationRunOutcomeSkipped",
+				"ChatAutomationRunOutcomeRefused"
+			]
+		},
+		"codersdk.ChatAutomationTargetMode": {
+			"type": "string",
+			"enum": ["existing_chat", "new_chat"],
+			"x-enum-varnames": [
+				"ChatAutomationTargetModeExistingChat",
+				"ChatAutomationTargetModeNewChat"
+			]
 		},
 		"codersdk.ChatBusyBehavior": {
 			"type": "string",
@@ -27335,6 +27673,57 @@
 				},
 				"type": {
 					"$ref": "#/definitions/codersdk.AIProviderType"
+				}
+			}
+		},
+		"codersdk.CreateChatAutomationRequest": {
+			"type": "object",
+			"required": [
+				"name",
+				"prompt",
+				"schedule_cron",
+				"schedule_time_zone",
+				"target_mode"
+			],
+			"properties": {
+				"enabled": {
+					"description": "Enabled defaults to true.",
+					"type": "boolean"
+				},
+				"name": {
+					"type": "string"
+				},
+				"new_chat_model_config_id": {
+					"description": "NewChatModelConfigID and ProjectID apply to new_chat automations.",
+					"type": "string",
+					"format": "uuid"
+				},
+				"project_id": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"prompt": {
+					"type": "string"
+				},
+				"schedule_cron": {
+					"description": "ScheduleCron is a five-field cron expression that runs at most every\nfive minutes, and ScheduleTimeZone is an IANA time zone name.",
+					"type": "string"
+				},
+				"schedule_time_zone": {
+					"type": "string"
+				},
+				"target_chat_id": {
+					"description": "TargetChatID is the root chat, owned by the caller, of an\nexisting_chat automation.",
+					"type": "string",
+					"format": "uuid"
+				},
+				"target_mode": {
+					"enum": ["existing_chat", "new_chat"],
+					"allOf": [
+						{
+							"$ref": "#/definitions/codersdk.ChatAutomationTargetMode"
+						}
+					]
 				}
 			}
 		},
@@ -34451,6 +34840,7 @@
 				"boundary_log",
 				"boundary_usage",
 				"chat",
+				"chat_automation",
 				"chat_model_config",
 				"chat_project",
 				"chat_project_memory",
@@ -34510,6 +34900,7 @@
 				"ResourceBoundaryLog",
 				"ResourceBoundaryUsage",
 				"ResourceChat",
+				"ResourceChatAutomation",
 				"ResourceChatModelConfig",
 				"ResourceChatProject",
 				"ResourceChatProjectMemory",

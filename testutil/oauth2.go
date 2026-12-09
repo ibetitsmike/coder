@@ -23,7 +23,13 @@ type OAuth2Config struct {
 // Do issues req using a dedicated http.Client per OAuth2Config so a
 // parallel httptest.Server.Close() (which calls CloseIdleConnections
 // on http.DefaultTransport) cannot break our in-flight requests.
-func (c *OAuth2Config) Do(_ context.Context, _ promoauth.Oauth2Source, req *http.Request) (*http.Response, error) {
+// Mirror promoauth.Config.Do: when the context carries a client under
+// oauth2.HTTPClient, use it, so a caller's TLS-trusting client (e.g.
+// httptest.NewTLSServer's Client()) reaches the request.
+func (c *OAuth2Config) Do(ctx context.Context, _ promoauth.Oauth2Source, req *http.Request) (*http.Response, error) {
+	if hc, ok := ctx.Value(oauth2.HTTPClient).(*http.Client); ok && hc != nil {
+		return hc.Do(req)
+	}
 	c.httpClientOnce.Do(func() {
 		c.httpClient = &http.Client{Transport: &http.Transport{}}
 	})
