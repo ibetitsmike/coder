@@ -39,7 +39,10 @@ func validateChatModelAliases(
 	options json.RawMessage,
 	grandfathered map[string]struct{},
 ) error {
-	config := unmarshalChatModelCallConfig(options)
+	// The fork hook reads only the alias list, so it skips the deprecated
+	// reasoning-model migration the provider type and model feed by passing
+	// empty values; alias validity is independent of it.
+	config := unmarshalChatModelCallConfig(options, database.AIProviderType(""), "")
 	if config == nil || len(config.Aliases) == 0 {
 		return nil
 	}
@@ -75,7 +78,7 @@ func validateChatModelAliases(
 		if other.ID == configID || other.AIProviderID != aiProviderID {
 			continue
 		}
-		otherConfig := unmarshalChatModelCallConfig(other.Options)
+		otherConfig := unmarshalChatModelCallConfig(other.Options, database.AIProviderType(""), "")
 		if otherConfig == nil {
 			continue
 		}
@@ -99,7 +102,9 @@ func validateChatModelAliases(
 // added reserved aliases stay rejected.
 func chatModelConfigStoredAliases(options json.RawMessage, requestedModelConfig *codersdk.ChatModelCallConfig) map[string]struct{} {
 	stored := make(map[string]struct{})
-	config := unmarshalChatModelCallConfig(options)
+	// Empty provider type and model skip the deprecated reasoning-model
+	// migration; this hook reads only the stored alias list.
+	config := unmarshalChatModelCallConfig(options, database.AIProviderType(""), "")
 	if config == nil {
 		return stored
 	}

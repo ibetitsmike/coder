@@ -34,11 +34,7 @@ func googleCompatThinkingConfigOf(opts *fantasyopenaicompat.ProviderOptions) map
 // mapping googleCompatThinkingBudget uses instead of repeating the literal,
 // so the two stay in step when the scale changes.
 func googleCompatLowThinkingBudget() int64 {
-	budget, ok := googleCompatThinkingBudget("", codersdk.ChatModelReasoningEffortLow)
-	if !ok {
-		return 0
-	}
-	return int64(budget)
+	return int64(googleCompatThinkingBudget("", codersdk.ChatModelReasoningEffortLow))
 }
 
 // ForkGoogleCompatPinnedBudget reports whether opts pins a Google thinking
