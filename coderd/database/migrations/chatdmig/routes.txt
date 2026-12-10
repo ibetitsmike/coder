@@ -16,3 +16,6 @@ split mcp_server_oauth2_client_registration
 000649 chat_project_pins chatd
 000650 mcp_server_oauth2_client_metadata_document chatd
 000651 chat_automations mixed
+000652 chat_automation_runs chatd
+000653 chat_automation_mcp_events chatd
+000654 chat_automation_webhooks chatd

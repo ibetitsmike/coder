@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -204,6 +205,10 @@ type Server struct {
 
 	aibridgeTransportFactory *atomic.Pointer[aibridge.TransportFactory]
 	experiments              codersdk.Experiments
+	// automationsEnabled reports whether chat automations run for an
+	// owner. Nil means that no automation runs.
+	automationsEnabled func(ctx context.Context, ownerID uuid.UUID) bool
+	accessURL          *url.URL
 
 	// thinkingDropBlock holds the thinkingDropBlockKey of each provider and
 	// model that accepted Anthropic's thinking drop_block control.
@@ -456,6 +461,12 @@ type CreateOptions struct {
 	// RootAgent, from ResolveRootAgent, is the agent type the chat starts
 	// as. Fork: fork-agent-definitions.
 	RootAgent *RootAgent
+	// AutomationID is the chat automation whose run creates the chat. Its
+	// initial user message carries it too.
+	AutomationID uuid.NullUUID
+	// BeforeInsert, when set, runs first in the transaction that inserts
+	// the chat, after the prompt-submit hooks. Its error is returned as is.
+	BeforeInsert func(store database.Store) error
 }
 
 // SendMessageBusyBehavior controls what happens when a chat is already active.
@@ -484,6 +495,12 @@ type SendMessageOptions struct {
 	// forkAdmit runs in the send's transaction after chatstate admitted
 	// the message; an error rolls the whole send back.
 	forkAdmit func(ctx context.Context, store database.Store, sent chatstate.SendMessageResult) error
+	// AutomationID is the chat automation whose run sends the message.
+	AutomationID uuid.NullUUID
+	// BeforeSend, when set, runs first in the transaction that sends the
+	// message, under the chat row lock and after the prompt-submit hooks,
+	// with the locked chat. Its error is returned as is and sends nothing.
+	BeforeSend func(store database.Store, snapshot *chatstate.ChatSnapshot) error
 }
 
 // SendMessageResult contains the outcome of user message processing.
@@ -787,7 +804,9 @@ func (p *Server) CreateChat(ctx context.Context, opts CreateOptions) (database.C
 		if marshalErr != nil {
 			return database.Chat{}, xerrors.Errorf("marshal initial user content: %w", marshalErr)
 		}
-		initialMessages = append(initialMessages, userMessage(userContent, opts.ModelConfigID, cmp.Or(opts.CreatedBy, opts.OwnerID), opts.ReasoningEffort))
+		message := userMessage(userContent, opts.ModelConfigID, cmp.Or(opts.CreatedBy, opts.OwnerID), opts.ReasoningEffort)
+		message.AutomationID = opts.AutomationID
+		initialMessages = append(initialMessages, message)
 	} else {
 		initialMessages[len(initialMessages)-1].ReasoningEffort = opts.RootAgent.idleReasoningEffort(opts.ReasoningEffort)
 	}
@@ -822,6 +841,8 @@ func (p *Server) CreateChat(ctx context.Context, opts CreateOptions) (database.C
 		InitialStatus:   initialStatus,
 		MaxFileLinks:    p.chatLimits.MaxAttachmentsPerChat,
 		ForkAfterInsert: chainAfterInsert(loop.afterChatInsert(cmp.Or(opts.CreatedBy, opts.OwnerID), p.clock.Now()), rootAgentAfterInsert(opts.RootAgent)),
+		AutomationID:    opts.AutomationID,
+		BeforeInsert:    opts.BeforeInsert,
 	})
 	if err != nil {
 		return database.Chat{}, err
@@ -1287,8 +1308,15 @@ type Config struct {
 	Clock                          quartz.Clock
 	AIBridgeTransportFactory       *atomic.Pointer[aibridge.TransportFactory]
 	Experiments                    codersdk.Experiments
-	PrometheusRegistry             prometheus.Registerer
-	TracerProvider                 trace.TracerProvider
+	// AutomationsEnabled reports whether chat automations run for an
+	// owner, the user-scoped chat-automations experiment. Nil starts no
+	// automation loop.
+	AutomationsEnabled func(ctx context.Context, ownerID uuid.UUID) bool
+	// AccessURL is where MCP servers send the webhook deliveries of event
+	// subscriptions. Without a public https one, subscriptions poll.
+	AccessURL          *url.URL
+	PrometheusRegistry prometheus.Registerer
+	TracerProvider     trace.TracerProvider
 
 	AgentCapacityUnlock AgentCapacityUnlock
 
@@ -1419,6 +1447,8 @@ func New(ps pubsub.Pubsub, cfg Config) (*Server, error) {
 		},
 		aibridgeTransportFactory: cfg.AIBridgeTransportFactory,
 		experiments:              cfg.Experiments,
+		automationsEnabled:       cfg.AutomationsEnabled,
+		accessURL:                cfg.AccessURL,
 		inFlightChatStaleAfter:   inFlightChatStaleAfter,
 		streamSilenceTimeout:     streamSilenceTimeout,
 		usageTracker:             cfg.UsageTracker,

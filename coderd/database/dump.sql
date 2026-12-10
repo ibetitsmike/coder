@@ -318,7 +318,8 @@ CREATE TYPE api_key_scope AS ENUM (
     'chat_automation:create',
     'chat_automation:read',
     'chat_automation:update',
-    'chat_automation:delete'
+    'chat_automation:delete',
+    'chat_automation:run'
 );
 
 CREATE TYPE app_sharing_level AS ENUM (
@@ -365,14 +366,32 @@ CREATE TYPE build_reason AS ENUM (
     'jetbrains_connection'
 );
 
+CREATE TYPE chat_automation_event_delivery AS ENUM (
+    'poll',
+    'webhook'
+);
+
+CREATE TYPE chat_automation_inbox_kind AS ENUM (
+    'event',
+    'gap',
+    'terminated'
+);
+
 CREATE TYPE chat_automation_kind AS ENUM (
-    'schedule'
+    'schedule',
+    'mcp_event'
 );
 
 CREATE TYPE chat_automation_run_outcome AS ENUM (
     'accepted',
     'skipped',
     'refused'
+);
+
+CREATE TYPE chat_automation_subscription_state AS ENUM (
+    'active',
+    'terminated',
+    'pending'
 );
 
 CREATE TYPE chat_automation_target_mode AS ENUM (
@@ -2173,6 +2192,85 @@ COMMENT ON COLUMN boundary_usage_stats.window_start IS 'Start of the time window
 
 COMMENT ON COLUMN boundary_usage_stats.updated_at IS 'Timestamp of the last update to this row.';
 
+CREATE TABLE chat_automation_event_inbox (
+    id bigint NOT NULL,
+    automation_id uuid NOT NULL,
+    kind chat_automation_inbox_kind NOT NULL,
+    event_id text,
+    event_name text,
+    occurred_at timestamp with time zone,
+    data jsonb,
+    detail text,
+    received_at timestamp with time zone DEFAULT now() NOT NULL,
+    delivered_at timestamp with time zone,
+    generation integer DEFAULT 0 NOT NULL,
+    CONSTRAINT chat_automation_event_inbox_shape CHECK (((kind = 'event'::chat_automation_inbox_kind) = ((event_id IS NOT NULL) AND (occurred_at IS NOT NULL) AND (data IS NOT NULL))))
+);
+
+COMMENT ON TABLE chat_automation_event_inbox IS 'Events and notices that every delivery mode appends, in arrival order, until a run sends them to the chat.';
+
+COMMENT ON COLUMN chat_automation_event_inbox.detail IS 'The note of a gap row or the reason of a terminated row.';
+
+COMMENT ON COLUMN chat_automation_event_inbox.generation IS 'The subscription generation that received the row.';
+
+CREATE SEQUENCE chat_automation_event_inbox_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE chat_automation_event_inbox_id_seq OWNED BY chat_automation_event_inbox.id;
+
+CREATE TABLE chat_automation_mcp_subscriptions (
+    automation_id uuid NOT NULL,
+    mcp_server_config_id uuid,
+    event_name text NOT NULL,
+    arguments jsonb DEFAULT '{}'::jsonb NOT NULL,
+    delivery chat_automation_event_delivery NOT NULL,
+    state chat_automation_subscription_state DEFAULT 'active'::chat_automation_subscription_state NOT NULL,
+    cursor text,
+    next_poll_at timestamp with time zone,
+    drain_after timestamp with time zone DEFAULT now() NOT NULL,
+    last_error text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    webhook_subscription_id text,
+    refresh_before timestamp with time zone,
+    renew_at timestamp with time zone,
+    generation integer DEFAULT 0 NOT NULL,
+    CONSTRAINT chat_automation_mcp_subscriptions_poll_shape CHECK (((delivery = 'poll'::chat_automation_event_delivery) = (next_poll_at IS NOT NULL))),
+    CONSTRAINT chat_automation_mcp_subscriptions_webhook_shape CHECK (((delivery = 'poll'::chat_automation_event_delivery) OR (state <> 'active'::chat_automation_subscription_state) OR (renew_at IS NOT NULL)))
+);
+
+COMMENT ON TABLE chat_automation_mcp_subscriptions IS 'The MCP event that an mcp_event chat automation subscribes to.';
+
+COMMENT ON COLUMN chat_automation_mcp_subscriptions.mcp_server_config_id IS 'NULL after the MCP server config is deleted; the poll loop then terminates the subscription.';
+
+COMMENT ON COLUMN chat_automation_mcp_subscriptions.cursor IS 'Opaque server cursor. NULL polls from now, or the event type does not replay.';
+
+COMMENT ON COLUMN chat_automation_mcp_subscriptions.next_poll_at IS 'When the next poll is due. A claim moves it ahead as a lease.';
+
+COMMENT ON COLUMN chat_automation_mcp_subscriptions.drain_after IS 'When pending inbox rows may next be sent to the chat. A claim moves it ahead as a lease.';
+
+COMMENT ON COLUMN chat_automation_mcp_subscriptions.webhook_subscription_id IS 'The id that the MCP server derived for a webhook subscription and sends in X-MCP-Subscription-Id.';
+
+COMMENT ON COLUMN chat_automation_mcp_subscriptions.refresh_before IS 'When the MCP server''s grant of a webhook subscription expires.';
+
+COMMENT ON COLUMN chat_automation_mcp_subscriptions.renew_at IS 'When a webhook subscription is next subscribed again. A claim moves it ahead as a lease.';
+
+COMMENT ON COLUMN chat_automation_mcp_subscriptions.generation IS 'Counts the resets of the subscription, as when its MCP server config points at another server. Event IDs deduplicate within one generation.';
+
+CREATE TABLE chat_automation_webhook_secrets (
+    automation_id uuid NOT NULL,
+    secret text NOT NULL,
+    secret_key_id text
+);
+
+COMMENT ON TABLE chat_automation_webhook_secrets IS 'The Standard Webhooks secret that signs the deliveries of a webhook subscription.';
+
+COMMENT ON COLUMN chat_automation_webhook_secrets.secret_key_id IS 'The ID of the key used to encrypt the secret. If this is NULL, the secret is not encrypted.';
+
 CREATE TABLE chat_automations (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     organization_id uuid NOT NULL,
@@ -2195,6 +2293,7 @@ CREATE TABLE chat_automations (
     last_run_chat_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_run_unaccepted_count integer DEFAULT 0 NOT NULL,
     CONSTRAINT chat_automations_last_run_shape CHECK (((last_run_at IS NULL) = (last_run_outcome IS NULL))),
     CONSTRAINT chat_automations_name_check CHECK (((char_length(name) >= 1) AND (char_length(name) <= 128))),
     CONSTRAINT chat_automations_project_target_mode CHECK (((project_id IS NULL) OR (target_mode = 'new_chat'::chat_automation_target_mode))),
@@ -2213,6 +2312,8 @@ COMMENT ON COLUMN chat_automations.project_id IS 'Project for the chats a new_ch
 COMMENT ON COLUMN chat_automations.schedule_next_run_at IS 'The next occurrence to run. NULL when none is pending.';
 
 COMMENT ON COLUMN chat_automations.last_run_chat_id IS 'Chat of the latest run. No foreign key: the chat can be deleted.';
+
+COMMENT ON COLUMN chat_automations.last_run_unaccepted_count IS 'Skipped and refused runs since the last accepted run.';
 
 CREATE TABLE chat_context_resources (
     chat_id uuid NOT NULL,
@@ -2383,7 +2484,8 @@ CREATE TABLE chat_messages (
     reasoning_effort chat_reasoning_effort,
     search_tsv tsvector,
     search_tsv_config chat_message_search_tsv_config,
-    queued_message_id bigint
+    queued_message_id bigint,
+    automation_id uuid
 );
 
 COMMENT ON COLUMN chat_messages.reasoning_effort IS 'Stores the selected effort for the turn triggered by this message.';
@@ -2393,6 +2495,8 @@ COMMENT ON COLUMN chat_messages.search_tsv IS 'Used for full text search. NULL i
 COMMENT ON COLUMN chat_messages.search_tsv_config IS 'Text search config that produced search_tsv. NULL means an unknown config (a pre-migration vector or one written by an old binary); the dbpurge sweep re-vectorizes such rows.';
 
 COMMENT ON COLUMN chat_messages.queued_message_id IS 'ID of the chat_queued_messages row this message was promoted from. NULL when the message was not promoted from the queue, or when a version that did not record the link wrote it. Not a foreign key: promotion deletes the queued row in the same transaction.';
+
+COMMENT ON COLUMN chat_messages.automation_id IS 'Chat automation whose run sent this message. Not a foreign key: it stays after the automation is deleted.';
 
 CREATE SEQUENCE chat_messages_id_seq
     START WITH 1
@@ -2653,6 +2757,7 @@ CREATE TABLE chats (
     project_id uuid,
     title_source chat_title_source DEFAULT 'fallback'::chat_title_source NOT NULL,
     title_updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    automation_id uuid,
     CONSTRAINT chat_acl_only_on_root_chats CHECK ((((parent_chat_id IS NULL) AND (root_chat_id IS NULL)) OR ((user_acl = '{}'::jsonb) AND (group_acl = '{}'::jsonb)))),
     CONSTRAINT chat_group_acl_not_null_jsonb CHECK (((group_acl IS NOT NULL) AND (jsonb_typeof(group_acl) = 'object'::text))),
     CONSTRAINT chat_user_acl_not_null_jsonb CHECK (((user_acl IS NOT NULL) AND (jsonb_typeof(user_acl) = 'object'::text))),
@@ -2683,6 +2788,8 @@ COMMENT ON COLUMN chats.project_id IS 'Optional project that groups a root chat 
 COMMENT ON COLUMN chats.title_source IS 'Rows from before this column existed are fallback regardless of who set their title.';
 
 COMMENT ON COLUMN chats.title_updated_at IS 'Orders title events, because title writes do not change updated_at. Rows from before this column existed have the migration time.';
+
+COMMENT ON COLUMN chats.automation_id IS 'Chat automation whose run created this chat. Not a foreign key: it stays after the automation is deleted.';
 
 CREATE TABLE users (
     id uuid NOT NULL,
@@ -2785,7 +2892,8 @@ CREATE VIEW chats_expanded AS
     c.context_error,
     c.compaction_requested_at,
     c.title_source,
-    c.title_updated_at
+    c.title_updated_at,
+    c.automation_id
    FROM ((chats c
      LEFT JOIN chats root ON ((root.id = COALESCE(c.root_chat_id, c.parent_chat_id))))
      JOIN visible_users owner ON ((owner.id = c.owner_id)));
@@ -4752,6 +4860,8 @@ CREATE VIEW workspaces_expanded AS
 
 COMMENT ON VIEW workspaces_expanded IS 'Joins in the display name information such as username, avatar, and organization name.';
 
+ALTER TABLE ONLY chat_automation_event_inbox ALTER COLUMN id SET DEFAULT nextval('chat_automation_event_inbox_id_seq'::regclass);
+
 ALTER TABLE ONLY chat_messages ALTER COLUMN id SET DEFAULT nextval('chat_messages_id_seq'::regclass);
 
 ALTER TABLE ONLY chat_queued_messages ALTER COLUMN id SET DEFAULT nextval('chat_queued_messages_id_seq'::regclass);
@@ -4820,6 +4930,15 @@ ALTER TABLE ONLY boundary_sessions
 
 ALTER TABLE ONLY boundary_usage_stats
     ADD CONSTRAINT boundary_usage_stats_pkey PRIMARY KEY (replica_id);
+
+ALTER TABLE ONLY chat_automation_event_inbox
+    ADD CONSTRAINT chat_automation_event_inbox_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY chat_automation_mcp_subscriptions
+    ADD CONSTRAINT chat_automation_mcp_subscriptions_pkey PRIMARY KEY (automation_id);
+
+ALTER TABLE ONLY chat_automation_webhook_secrets
+    ADD CONSTRAINT chat_automation_webhook_secrets_pkey PRIMARY KEY (automation_id);
 
 ALTER TABLE ONLY chat_automations
     ADD CONSTRAINT chat_automations_pkey PRIMARY KEY (id);
@@ -5255,6 +5374,20 @@ CREATE INDEX api_keys_last_used_idx ON api_keys USING btree (last_used DESC);
 
 COMMENT ON INDEX api_keys_last_used_idx IS 'Index for optimizing api_keys queries filtering by last_used';
 
+CREATE INDEX chat_automation_event_inbox_delivered_at_idx ON chat_automation_event_inbox USING btree (delivered_at) WHERE (delivered_at IS NOT NULL);
+
+CREATE UNIQUE INDEX chat_automation_event_inbox_event_id_idx ON chat_automation_event_inbox USING btree (automation_id, generation, event_id) WHERE (event_id IS NOT NULL);
+
+CREATE INDEX chat_automation_event_inbox_pending_idx ON chat_automation_event_inbox USING btree (automation_id, id) WHERE (delivered_at IS NULL);
+
+CREATE INDEX chat_automation_mcp_subscriptions_config_idx ON chat_automation_mcp_subscriptions USING btree (mcp_server_config_id) WHERE (mcp_server_config_id IS NOT NULL);
+
+CREATE INDEX chat_automation_mcp_subscriptions_drain_after_idx ON chat_automation_mcp_subscriptions USING btree (drain_after);
+
+CREATE INDEX chat_automation_mcp_subscriptions_next_poll_at_idx ON chat_automation_mcp_subscriptions USING btree (next_poll_at) WHERE (state = 'active'::chat_automation_subscription_state);
+
+CREATE INDEX chat_automation_mcp_subscriptions_renew_at_idx ON chat_automation_mcp_subscriptions USING btree (renew_at) WHERE (renew_at IS NOT NULL);
+
 CREATE INDEX chat_automations_created_by_chat_id_idx ON chat_automations USING btree (created_by_chat_id) WHERE (created_by_chat_id IS NOT NULL);
 
 CREATE INDEX chat_automations_due_idx ON chat_automations USING btree (schedule_next_run_at) WHERE ((kind = 'schedule'::chat_automation_kind) AND enabled);
@@ -5270,6 +5403,8 @@ CREATE INDEX chat_automations_target_chat_id_idx ON chat_automations USING btree
 CREATE INDEX chat_heartbeats_heartbeat_at_idx ON chat_heartbeats USING btree (heartbeat_at);
 
 CREATE UNIQUE INDEX chat_queued_messages_one_editing_per_chat ON chat_queued_messages USING btree (chat_id) WHERE (editing_since IS NOT NULL);
+
+CREATE INDEX chats_automation_id_idx ON chats USING btree (automation_id) WHERE (automation_id IS NOT NULL);
 
 CREATE INDEX idx_agent_stats_created_at ON workspace_agent_stats USING btree (created_at);
 
@@ -5776,6 +5911,21 @@ ALTER TABLE ONLY boundary_sessions
 
 ALTER TABLE ONLY boundary_sessions
     ADD CONSTRAINT boundary_sessions_workspace_agent_id_fkey FOREIGN KEY (workspace_agent_id) REFERENCES workspace_agents(id);
+
+ALTER TABLE ONLY chat_automation_event_inbox
+    ADD CONSTRAINT chat_automation_event_inbox_automation_id_fkey FOREIGN KEY (automation_id) REFERENCES chat_automation_mcp_subscriptions(automation_id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY chat_automation_mcp_subscriptions
+    ADD CONSTRAINT chat_automation_mcp_subscriptions_automation_id_fkey FOREIGN KEY (automation_id) REFERENCES chat_automations(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY chat_automation_mcp_subscriptions
+    ADD CONSTRAINT chat_automation_mcp_subscriptions_mcp_server_config_id_fkey FOREIGN KEY (mcp_server_config_id) REFERENCES mcp_server_configs(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY chat_automation_webhook_secrets
+    ADD CONSTRAINT chat_automation_webhook_secrets_automation_id_fkey FOREIGN KEY (automation_id) REFERENCES chat_automation_mcp_subscriptions(automation_id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY chat_automation_webhook_secrets
+    ADD CONSTRAINT chat_automation_webhook_secrets_secret_key_id_fkey FOREIGN KEY (secret_key_id) REFERENCES dbcrypt_keys(active_key_digest);
 
 ALTER TABLE ONLY chat_automations
     ADD CONSTRAINT chat_automations_created_by_chat_id_fkey FOREIGN KEY (created_by_chat_id) REFERENCES chats(id) ON DELETE SET NULL;
