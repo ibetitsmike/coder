@@ -130,6 +130,7 @@ func (c ChatsExpanded) Chat() database.Chat {
 		CompactionRequestedAt:    c.CompactionRequestedAt,
 		TitleSource:              c.TitleSource,
 		TitleUpdatedAt:           c.TitleUpdatedAt,
+		AutomationID:             c.AutomationID,
 	}
 }
 

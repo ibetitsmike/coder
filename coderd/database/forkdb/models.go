@@ -520,6 +520,7 @@ type ChatsExpanded struct {
 	CompactionRequestedAt    sql.NullTime                     `db:"compaction_requested_at" json:"compaction_requested_at"`
 	TitleSource              database.ChatTitleSource         `db:"title_source" json:"title_source"`
 	TitleUpdatedAt           time.Time                        `db:"title_updated_at" json:"title_updated_at"`
+	AutomationID             uuid.NullUUID                    `db:"automation_id" json:"automation_id"`
 }
 
 type Plugin struct {
