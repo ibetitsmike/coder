@@ -618,6 +618,7 @@ const (
 	ApiKeyScopeChatAutomationRead                  APIKeyScope = "chat_automation:read"
 	ApiKeyScopeChatAutomationUpdate                APIKeyScope = "chat_automation:update"
 	ApiKeyScopeChatAutomationDelete                APIKeyScope = "chat_automation:delete"
+	ApiKeyScopeChatAutomationRun                   APIKeyScope = "chat_automation:run"
 )
 
 func (e *APIKeyScope) Scan(src interface{}) error {
@@ -926,7 +927,8 @@ func (e APIKeyScope) Valid() bool {
 		ApiKeyScopeChatAutomationCreate,
 		ApiKeyScopeChatAutomationRead,
 		ApiKeyScopeChatAutomationUpdate,
-		ApiKeyScopeChatAutomationDelete:
+		ApiKeyScopeChatAutomationDelete,
+		ApiKeyScopeChatAutomationRun:
 		return true
 	}
 	return false
@@ -1204,6 +1206,7 @@ func AllAPIKeyScopeValues() []APIKeyScope {
 		ApiKeyScopeChatAutomationRead,
 		ApiKeyScopeChatAutomationUpdate,
 		ApiKeyScopeChatAutomationDelete,
+		ApiKeyScopeChatAutomationRun,
 	}
 }
 
@@ -1564,10 +1567,130 @@ func AllBuildReasonValues() []BuildReason {
 	}
 }
 
+type ChatAutomationEventDelivery string
+
+const (
+	ChatAutomationEventDeliveryPoll    ChatAutomationEventDelivery = "poll"
+	ChatAutomationEventDeliveryWebhook ChatAutomationEventDelivery = "webhook"
+)
+
+func (e *ChatAutomationEventDelivery) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = ChatAutomationEventDelivery(s)
+	case string:
+		*e = ChatAutomationEventDelivery(s)
+	default:
+		return fmt.Errorf("unsupported scan type for ChatAutomationEventDelivery: %T", src)
+	}
+	return nil
+}
+
+type NullChatAutomationEventDelivery struct {
+	ChatAutomationEventDelivery ChatAutomationEventDelivery `json:"chat_automation_event_delivery"`
+	Valid                       bool                        `json:"valid"` // Valid is true if ChatAutomationEventDelivery is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullChatAutomationEventDelivery) Scan(value interface{}) error {
+	if value == nil {
+		ns.ChatAutomationEventDelivery, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.ChatAutomationEventDelivery.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullChatAutomationEventDelivery) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.ChatAutomationEventDelivery), nil
+}
+
+func (e ChatAutomationEventDelivery) Valid() bool {
+	switch e {
+	case ChatAutomationEventDeliveryPoll,
+		ChatAutomationEventDeliveryWebhook:
+		return true
+	}
+	return false
+}
+
+func AllChatAutomationEventDeliveryValues() []ChatAutomationEventDelivery {
+	return []ChatAutomationEventDelivery{
+		ChatAutomationEventDeliveryPoll,
+		ChatAutomationEventDeliveryWebhook,
+	}
+}
+
+type ChatAutomationInboxKind string
+
+const (
+	ChatAutomationInboxKindEvent      ChatAutomationInboxKind = "event"
+	ChatAutomationInboxKindGap        ChatAutomationInboxKind = "gap"
+	ChatAutomationInboxKindTerminated ChatAutomationInboxKind = "terminated"
+)
+
+func (e *ChatAutomationInboxKind) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = ChatAutomationInboxKind(s)
+	case string:
+		*e = ChatAutomationInboxKind(s)
+	default:
+		return fmt.Errorf("unsupported scan type for ChatAutomationInboxKind: %T", src)
+	}
+	return nil
+}
+
+type NullChatAutomationInboxKind struct {
+	ChatAutomationInboxKind ChatAutomationInboxKind `json:"chat_automation_inbox_kind"`
+	Valid                   bool                    `json:"valid"` // Valid is true if ChatAutomationInboxKind is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullChatAutomationInboxKind) Scan(value interface{}) error {
+	if value == nil {
+		ns.ChatAutomationInboxKind, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.ChatAutomationInboxKind.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullChatAutomationInboxKind) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.ChatAutomationInboxKind), nil
+}
+
+func (e ChatAutomationInboxKind) Valid() bool {
+	switch e {
+	case ChatAutomationInboxKindEvent,
+		ChatAutomationInboxKindGap,
+		ChatAutomationInboxKindTerminated:
+		return true
+	}
+	return false
+}
+
+func AllChatAutomationInboxKindValues() []ChatAutomationInboxKind {
+	return []ChatAutomationInboxKind{
+		ChatAutomationInboxKindEvent,
+		ChatAutomationInboxKindGap,
+		ChatAutomationInboxKindTerminated,
+	}
+}
+
 type ChatAutomationKind string
 
 const (
 	ChatAutomationKindSchedule ChatAutomationKind = "schedule"
+	ChatAutomationKindMcpEvent ChatAutomationKind = "mcp_event"
 )
 
 func (e *ChatAutomationKind) Scan(src interface{}) error {
@@ -1607,7 +1730,8 @@ func (ns NullChatAutomationKind) Value() (driver.Value, error) {
 
 func (e ChatAutomationKind) Valid() bool {
 	switch e {
-	case ChatAutomationKindSchedule:
+	case ChatAutomationKindSchedule,
+		ChatAutomationKindMcpEvent:
 		return true
 	}
 	return false
@@ -1616,6 +1740,7 @@ func (e ChatAutomationKind) Valid() bool {
 func AllChatAutomationKindValues() []ChatAutomationKind {
 	return []ChatAutomationKind{
 		ChatAutomationKindSchedule,
+		ChatAutomationKindMcpEvent,
 	}
 }
 
@@ -1677,6 +1802,67 @@ func AllChatAutomationRunOutcomeValues() []ChatAutomationRunOutcome {
 		ChatAutomationRunOutcomeAccepted,
 		ChatAutomationRunOutcomeSkipped,
 		ChatAutomationRunOutcomeRefused,
+	}
+}
+
+type ChatAutomationSubscriptionState string
+
+const (
+	ChatAutomationSubscriptionStateActive     ChatAutomationSubscriptionState = "active"
+	ChatAutomationSubscriptionStateTerminated ChatAutomationSubscriptionState = "terminated"
+	ChatAutomationSubscriptionStatePending    ChatAutomationSubscriptionState = "pending"
+)
+
+func (e *ChatAutomationSubscriptionState) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = ChatAutomationSubscriptionState(s)
+	case string:
+		*e = ChatAutomationSubscriptionState(s)
+	default:
+		return fmt.Errorf("unsupported scan type for ChatAutomationSubscriptionState: %T", src)
+	}
+	return nil
+}
+
+type NullChatAutomationSubscriptionState struct {
+	ChatAutomationSubscriptionState ChatAutomationSubscriptionState `json:"chat_automation_subscription_state"`
+	Valid                           bool                            `json:"valid"` // Valid is true if ChatAutomationSubscriptionState is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullChatAutomationSubscriptionState) Scan(value interface{}) error {
+	if value == nil {
+		ns.ChatAutomationSubscriptionState, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.ChatAutomationSubscriptionState.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullChatAutomationSubscriptionState) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.ChatAutomationSubscriptionState), nil
+}
+
+func (e ChatAutomationSubscriptionState) Valid() bool {
+	switch e {
+	case ChatAutomationSubscriptionStateActive,
+		ChatAutomationSubscriptionStateTerminated,
+		ChatAutomationSubscriptionStatePending:
+		return true
+	}
+	return false
+}
+
+func AllChatAutomationSubscriptionStateValues() []ChatAutomationSubscriptionState {
+	return []ChatAutomationSubscriptionState{
+		ChatAutomationSubscriptionStateActive,
+		ChatAutomationSubscriptionStateTerminated,
+		ChatAutomationSubscriptionStatePending,
 	}
 }
 
@@ -5623,6 +5809,7 @@ type Chat struct {
 	CompactionRequestedAt    sql.NullTime            `db:"compaction_requested_at" json:"compaction_requested_at"`
 	TitleSource              ChatTitleSource         `db:"title_source" json:"title_source"`
 	TitleUpdatedAt           time.Time               `db:"title_updated_at" json:"title_updated_at"`
+	AutomationID             uuid.NullUUID           `db:"automation_id" json:"automation_id"`
 }
 
 // Saved prompts that Coder sends to a chat as their owner when the automation runs.
@@ -5653,6 +5840,61 @@ type ChatAutomation struct {
 	LastRunChatID uuid.NullUUID `db:"last_run_chat_id" json:"last_run_chat_id"`
 	CreatedAt     time.Time     `db:"created_at" json:"created_at"`
 	UpdatedAt     time.Time     `db:"updated_at" json:"updated_at"`
+	// Skipped and refused runs since the last accepted run.
+	LastRunUnacceptedCount int32 `db:"last_run_unaccepted_count" json:"last_run_unaccepted_count"`
+}
+
+// Events and notices that every delivery mode appends, in arrival order, until a run sends them to the chat.
+type ChatAutomationEventInbox struct {
+	ID           int64                   `db:"id" json:"id"`
+	AutomationID uuid.UUID               `db:"automation_id" json:"automation_id"`
+	Kind         ChatAutomationInboxKind `db:"kind" json:"kind"`
+	EventID      sql.NullString          `db:"event_id" json:"event_id"`
+	EventName    sql.NullString          `db:"event_name" json:"event_name"`
+	OccurredAt   sql.NullTime            `db:"occurred_at" json:"occurred_at"`
+	Data         pqtype.NullRawMessage   `db:"data" json:"data"`
+	// The note of a gap row or the reason of a terminated row.
+	Detail      sql.NullString `db:"detail" json:"detail"`
+	ReceivedAt  time.Time      `db:"received_at" json:"received_at"`
+	DeliveredAt sql.NullTime   `db:"delivered_at" json:"delivered_at"`
+	// The subscription generation that received the row.
+	Generation int32 `db:"generation" json:"generation"`
+}
+
+// The MCP event that an mcp_event chat automation subscribes to.
+type ChatAutomationMCPSubscription struct {
+	AutomationID uuid.UUID `db:"automation_id" json:"automation_id"`
+	// NULL after the MCP server config is deleted; the poll loop then terminates the subscription.
+	MCPServerConfigID uuid.NullUUID                   `db:"mcp_server_config_id" json:"mcp_server_config_id"`
+	EventName         string                          `db:"event_name" json:"event_name"`
+	Arguments         json.RawMessage                 `db:"arguments" json:"arguments"`
+	Delivery          ChatAutomationEventDelivery     `db:"delivery" json:"delivery"`
+	State             ChatAutomationSubscriptionState `db:"state" json:"state"`
+	// Opaque server cursor. NULL polls from now, or the event type does not replay.
+	Cursor sql.NullString `db:"cursor" json:"cursor"`
+	// When the next poll is due. A claim moves it ahead as a lease.
+	NextPollAt sql.NullTime `db:"next_poll_at" json:"next_poll_at"`
+	// When pending inbox rows may next be sent to the chat. A claim moves it ahead as a lease.
+	DrainAfter time.Time      `db:"drain_after" json:"drain_after"`
+	LastError  sql.NullString `db:"last_error" json:"last_error"`
+	CreatedAt  time.Time      `db:"created_at" json:"created_at"`
+	UpdatedAt  time.Time      `db:"updated_at" json:"updated_at"`
+	// The id that the MCP server derived for a webhook subscription and sends in X-MCP-Subscription-Id.
+	WebhookSubscriptionID sql.NullString `db:"webhook_subscription_id" json:"webhook_subscription_id"`
+	// When the MCP server's grant of a webhook subscription expires.
+	RefreshBefore sql.NullTime `db:"refresh_before" json:"refresh_before"`
+	// When a webhook subscription is next subscribed again. A claim moves it ahead as a lease.
+	RenewAt sql.NullTime `db:"renew_at" json:"renew_at"`
+	// Counts the resets of the subscription, as when its MCP server config points at another server. Event IDs deduplicate within one generation.
+	Generation int32 `db:"generation" json:"generation"`
+}
+
+// The Standard Webhooks secret that signs the deliveries of a webhook subscription.
+type ChatAutomationWebhookSecret struct {
+	AutomationID uuid.UUID `db:"automation_id" json:"automation_id"`
+	Secret       string    `db:"secret" json:"secret"`
+	// The ID of the key used to encrypt the secret. If this is NULL, the secret is not encrypted.
+	SecretKeyID sql.NullString `db:"secret_key_id" json:"secret_key_id"`
 }
 
 // Per-chat pinned copy of the agent context resources a chat is hydrated against. Copied from workspace_agent_context_resources at chat hydration and context refresh; survives agent replacement and workspace rebuilds.
@@ -5815,6 +6057,8 @@ type ChatMessage struct {
 	SearchTsvConfig NullChatMessageSearchTsvConfig `db:"search_tsv_config" json:"search_tsv_config"`
 	// ID of the chat_queued_messages row this message was promoted from. NULL when the message was not promoted from the queue, or when a version that did not record the link wrote it. Not a foreign key: promotion deletes the queued row in the same transaction.
 	QueuedMessageID sql.NullInt64 `db:"queued_message_id" json:"queued_message_id"`
+	// Chat automation whose run sent this message. Not a foreign key: it stays after the automation is deleted.
+	AutomationID uuid.NullUUID `db:"automation_id" json:"automation_id"`
 }
 
 type ChatModelConfig struct {
@@ -5994,6 +6238,8 @@ type ChatTable struct {
 	TitleSource ChatTitleSource `db:"title_source" json:"title_source"`
 	// Orders title events, because title writes do not change updated_at. Rows from before this column existed have the migration time.
 	TitleUpdatedAt time.Time `db:"title_updated_at" json:"title_updated_at"`
+	// Chat automation whose run created this chat. Not a foreign key: it stays after the automation is deleted.
+	AutomationID uuid.NullUUID `db:"automation_id" json:"automation_id"`
 }
 
 type ChatUsageLimitConfig struct {

@@ -184,6 +184,39 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/experimental/chats/automations/{automation}/mcp-events": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Receive chat automation MCP event webhook",
+                "operationId": "receive-chat-automation-mcp-event-webhook",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat automation ID",
+                        "name": "automation",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    }
+                },
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
         "/api/experimental/chats/projects": {
             "get": {
                 "produces": [
@@ -877,6 +910,108 @@ const docTemplate = `{
                 "responses": {
                     "204": {
                         "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            },
+            "patch": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Update chat automation",
+                "operationId": "update-chat-automation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat automation ID",
+                        "name": "automation",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Update chat automation request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.UpdateChatAutomationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatAutomation"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/experimental/organizations/{organization}/chats/automations/{automation}/runs": {
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Run chat automation now",
+                "operationId": "run-chat-automation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat automation ID",
+                        "name": "automation",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatAutomationRunResult"
+                        }
                     }
                 },
                 "security": [
@@ -20673,6 +20808,41 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v2/users/{user}/workspace-schedule": {
+            "get": {
+                "description": "Returns the schedule that the user's new workspaces get when created without one, or an empty schedule if none is saved.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Get user default workspace schedule",
+                "operationId": "get-user-default-workspace-schedule",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "User ID, name, or me",
+                        "name": "user",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.UserDefaultWorkspaceSchedule"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            }
+        },
         "/api/v2/users/{user}/workspace/{workspacename}": {
             "get": {
                 "description": "Returns one workspace, found by its owner and name, including its latest build and template.\nUse it when you know the workspace name but not its ID.",
@@ -25704,6 +25874,7 @@ const docTemplate = `{
                 "chat_automation:create",
                 "chat_automation:delete",
                 "chat_automation:read",
+                "chat_automation:run",
                 "chat_automation:update",
                 "chat_model_config:*",
                 "chat_model_config:create",
@@ -25984,6 +26155,7 @@ const docTemplate = `{
                 "APIKeyScopeChatAutomationCreate",
                 "APIKeyScopeChatAutomationDelete",
                 "APIKeyScopeChatAutomationRead",
+                "APIKeyScopeChatAutomationRun",
                 "APIKeyScopeChatAutomationUpdate",
                 "APIKeyScopeChatModelConfigAll",
                 "APIKeyScopeChatModelConfigCreate",
@@ -26948,6 +27120,11 @@ const docTemplate = `{
                 "archived": {
                     "type": "boolean"
                 },
+                "automation_id": {
+                    "description": "AutomationID is the chat automation whose run created this chat.",
+                    "type": "string",
+                    "format": "uuid"
+                },
                 "build_id": {
                     "type": "string",
                     "format": "uuid"
@@ -27249,13 +27426,22 @@ const docTemplate = `{
                 "enabled": {
                     "type": "boolean"
                 },
+                "event": {
+                    "description": "Event is set for mcp_event automations.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatAutomationEvent"
+                        }
+                    ]
+                },
                 "id": {
                     "type": "string",
                     "format": "uuid"
                 },
                 "kind": {
                     "enum": [
-                        "schedule"
+                        "schedule",
+                        "mcp_event"
                     ],
                     "allOf": [
                         {
@@ -27355,13 +27541,48 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ChatAutomationEvent": {
+            "type": "object",
+            "properties": {
+                "arguments": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "delivery": {
+                    "type": "string",
+                    "enum": [
+                        "poll",
+                        "webhook"
+                    ]
+                },
+                "event_name": {
+                    "type": "string"
+                },
+                "mcp_server_config_id": {
+                    "description": "MCPServerConfigID is null after the MCP server config is deleted.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "state": {
+                    "description": "State is pending while a webhook subscribe runs, and terminated after\nthe server ends the subscription. A terminated subscription receives\nno more events.",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "active",
+                        "terminated"
+                    ]
+                }
+            }
+        },
         "codersdk.ChatAutomationKind": {
             "type": "string",
             "enum": [
-                "schedule"
+                "schedule",
+                "mcp_event"
             ],
             "x-enum-varnames": [
-                "ChatAutomationKindSchedule"
+                "ChatAutomationKindSchedule",
+                "ChatAutomationKindMCPEvent"
             ]
         },
         "codersdk.ChatAutomationLastRun": {
@@ -27390,6 +27611,10 @@ const docTemplate = `{
                 "reason": {
                     "description": "Reason says why a run was skipped or refused. It is empty otherwise.",
                     "type": "string"
+                },
+                "unaccepted_count": {
+                    "description": "UnacceptedCount is how many runs were skipped or refused since the\nlast accepted run.",
+                    "type": "integer"
                 }
             }
         },
@@ -27405,6 +27630,32 @@ const docTemplate = `{
                 "ChatAutomationRunOutcomeSkipped",
                 "ChatAutomationRunOutcomeRefused"
             ]
+        },
+        "codersdk.ChatAutomationRunResult": {
+            "type": "object",
+            "properties": {
+                "chat_id": {
+                    "description": "ChatID is the target chat, or the chat a new_chat run created.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "outcome": {
+                    "enum": [
+                        "accepted",
+                        "skipped",
+                        "refused"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatAutomationRunOutcome"
+                        }
+                    ]
+                },
+                "reason": {
+                    "description": "Reason says why the run was skipped or refused. It is empty otherwise.",
+                    "type": "string"
+                }
+            }
         },
         "codersdk.ChatAutomationTargetMode": {
             "type": "string",
@@ -28055,6 +28306,11 @@ const docTemplate = `{
         "codersdk.ChatMessage": {
             "type": "object",
             "properties": {
+                "automation_id": {
+                    "description": "AutomationID is the chat automation whose run sent this message.",
+                    "type": "string",
+                    "format": "uuid"
+                },
                 "chat_id": {
                     "type": "string",
                     "format": "uuid"
@@ -37722,6 +37978,7 @@ const docTemplate = `{
                 "read",
                 "read_personal",
                 "read_secret",
+                "run",
                 "ssh",
                 "share",
                 "unassign",
@@ -37743,6 +38000,7 @@ const docTemplate = `{
                 "ActionRead",
                 "ActionReadPersonal",
                 "ActionReadSecret",
+                "ActionRun",
                 "ActionSSH",
                 "ActionShare",
                 "ActionUnassign",
@@ -40076,6 +40334,14 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.UpdateChatAutomationRequest": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                }
+            }
+        },
         "codersdk.UpdateChatDebugLoggingAllowUsersRequest": {
             "type": "object",
             "properties": {
@@ -41474,6 +41740,19 @@ const docTemplate = `{
                 },
                 "root": {
                     "$ref": "#/definitions/codersdk.ChatPersonalModelOverride"
+                }
+            }
+        },
+        "codersdk.UserDefaultWorkspaceSchedule": {
+            "type": "object",
+            "properties": {
+                "autostart_schedule": {
+                    "description": "AutostartSchedule is a weekly cron expression with a CRON_TZ prefix.\nEmpty means autostart is off.",
+                    "type": "string"
+                },
+                "ttl_ms": {
+                    "description": "TTLMillis is how long a workspace runs after it starts. Nil means the\nworkspace uses the template's default TTL.",
+                    "type": "integer"
                 }
             }
         },

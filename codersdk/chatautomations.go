@@ -12,7 +12,12 @@ import (
 // ChatAutomationKind is what starts a chat automation.
 type ChatAutomationKind string
 
-const ChatAutomationKindSchedule ChatAutomationKind = "schedule"
+const (
+	ChatAutomationKindSchedule ChatAutomationKind = "schedule"
+	// ChatAutomationKindMCPEvent runs when an MCP server reports an event
+	// that the automation subscribes to.
+	ChatAutomationKindMCPEvent ChatAutomationKind = "mcp_event"
+)
 
 // ChatAutomationTargetMode is where a chat automation sends its prompt.
 type ChatAutomationTargetMode string
@@ -41,6 +46,9 @@ type ChatAutomationLastRun struct {
 	// Reason says why a run was skipped or refused. It is empty otherwise.
 	Reason string     `json:"reason"`
 	ChatID *uuid.UUID `json:"chat_id" format:"uuid"`
+	// UnacceptedCount is how many runs were skipped or refused since the
+	// last accepted run.
+	UnacceptedCount int32 `json:"unaccepted_count"`
 }
 
 // ChatAutomationChat identifies a chat that an automation refers to. The API
@@ -51,15 +59,29 @@ type ChatAutomationChat struct {
 	Archived bool      `json:"archived"`
 }
 
-// ChatAutomation is a schedule that sends a saved prompt to a chat as its
-// owner.
+// ChatAutomationEvent is the MCP event that an mcp_event automation
+// subscribes to.
+type ChatAutomationEvent struct {
+	// MCPServerConfigID is null after the MCP server config is deleted.
+	MCPServerConfigID *uuid.UUID     `json:"mcp_server_config_id" format:"uuid"`
+	EventName         string         `json:"event_name"`
+	Arguments         map[string]any `json:"arguments"`
+	Delivery          string         `json:"delivery" enums:"poll,webhook"`
+	// State is pending while a webhook subscribe runs, and terminated after
+	// the server ends the subscription. A terminated subscription receives
+	// no more events.
+	State string `json:"state" enums:"pending,active,terminated"`
+}
+
+// ChatAutomation sends a saved prompt to a chat as its owner, on a schedule
+// or when an MCP event arrives.
 type ChatAutomation struct {
 	ID              uuid.UUID                `json:"id" format:"uuid"`
 	OrganizationID  uuid.UUID                `json:"organization_id" format:"uuid"`
 	OwnerID         uuid.UUID                `json:"owner_id" format:"uuid"`
 	Owner           MinimalUser              `json:"owner"`
 	Name            string                   `json:"name"`
-	Kind            ChatAutomationKind       `json:"kind" enums:"schedule"`
+	Kind            ChatAutomationKind       `json:"kind" enums:"schedule,mcp_event"`
 	Enabled         bool                     `json:"enabled"`
 	TargetMode      ChatAutomationTargetMode `json:"target_mode" enums:"existing_chat,new_chat"`
 	TargetChatID    *uuid.UUID               `json:"target_chat_id" format:"uuid"`
@@ -72,6 +94,8 @@ type ChatAutomation struct {
 	Prompt               string     `json:"prompt"`
 	ScheduleCron         *string    `json:"schedule_cron"`
 	ScheduleTimeZone     *string    `json:"schedule_time_zone"`
+	// Event is set for mcp_event automations.
+	Event *ChatAutomationEvent `json:"event"`
 	// ScheduleNextRunAt is the occurrence that the scheduler runs next.
 	ScheduleNextRunAt *time.Time `json:"schedule_next_run_at" format:"date-time"`
 	// NextRunTimes lists up to five upcoming runs of an enabled schedule.
@@ -103,6 +127,21 @@ type CreateChatAutomationRequest struct {
 	Prompt           string `json:"prompt" validate:"required"`
 }
 
+// UpdateChatAutomationRequest turns an automation on or off. Turning it on
+// resumes with the next occurrence; missed occurrences do not run.
+type UpdateChatAutomationRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
+// ChatAutomationRunResult is the outcome of a Run now request.
+type ChatAutomationRunResult struct {
+	Outcome ChatAutomationRunOutcome `json:"outcome" enums:"accepted,skipped,refused"`
+	// Reason says why the run was skipped or refused. It is empty otherwise.
+	Reason string `json:"reason"`
+	// ChatID is the target chat, or the chat a new_chat run created.
+	ChatID *uuid.UUID `json:"chat_id" format:"uuid"`
+}
+
 func chatAutomationsPath(organizationID uuid.UUID) string {
 	return fmt.Sprintf("/api/experimental/organizations/%s/chats/automations", organizationID)
 }
@@ -127,4 +166,15 @@ func (c *ExperimentalClient) ChatAutomation(ctx context.Context, organizationID,
 // DeleteChatAutomation deletes a chat automation.
 func (c *ExperimentalClient) DeleteChatAutomation(ctx context.Context, organizationID, automationID uuid.UUID) error {
 	return requestNoContent(ctx, c.Client, http.MethodDelete, fmt.Sprintf("%s/%s", chatAutomationsPath(organizationID), automationID), nil)
+}
+
+// UpdateChatAutomation turns a chat automation on or off.
+func (c *ExperimentalClient) UpdateChatAutomation(ctx context.Context, organizationID, automationID uuid.UUID, req UpdateChatAutomationRequest) (ChatAutomation, error) {
+	return requestJSON[ChatAutomation](ctx, c.Client, http.MethodPatch, fmt.Sprintf("%s/%s", chatAutomationsPath(organizationID), automationID), http.StatusOK, req)
+}
+
+// RunChatAutomation sends the saved prompt of an enabled schedule now and
+// returns the outcome.
+func (c *ExperimentalClient) RunChatAutomation(ctx context.Context, organizationID, automationID uuid.UUID) (ChatAutomationRunResult, error) {
+	return requestJSON[ChatAutomationRunResult](ctx, c.Client, http.MethodPost, fmt.Sprintf("%s/%s/runs", chatAutomationsPath(organizationID), automationID), http.StatusOK, nil)
 }

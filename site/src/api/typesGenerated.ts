@@ -874,6 +874,7 @@ export type APIKeyScope =
 	| "chat_automation:create"
 	| "chat_automation:delete"
 	| "chat_automation:read"
+	| "chat_automation:run"
 	| "chat_automation:update"
 	| "chat:create"
 	| "chat:delete"
@@ -1154,6 +1155,7 @@ export const APIKeyScopes: APIKeyScope[] = [
 	"chat_automation:create",
 	"chat_automation:delete",
 	"chat_automation:read",
+	"chat_automation:run",
 	"chat_automation:update",
 	"chat:create",
 	"chat:delete",
@@ -2364,6 +2366,10 @@ export interface Chat {
 	readonly agent_id?: string;
 	readonly parent_chat_id?: string;
 	readonly root_chat_id?: string;
+	/**
+	 * AutomationID is the chat automation whose run created this chat.
+	 */
+	readonly automation_id?: string;
 	readonly last_model_config_id: string;
 	readonly last_reasoning_effort?: string;
 	readonly title: string;
@@ -2568,8 +2574,8 @@ export interface ChatAutoArchiveDaysResponse {
 
 // From codersdk/chatautomations.go
 /**
- * ChatAutomation is a schedule that sends a saved prompt to a chat as its
- * owner.
+ * ChatAutomation sends a saved prompt to a chat as its owner, on a schedule
+ * or when an MCP event arrives.
  */
 export interface ChatAutomation {
 	readonly id: string;
@@ -2592,6 +2598,10 @@ export interface ChatAutomation {
 	readonly prompt: string;
 	readonly schedule_cron: string | null;
 	readonly schedule_time_zone: string | null;
+	/**
+	 * Event is set for mcp_event automations.
+	 */
+	readonly event: ChatAutomationEvent | null;
 	/**
 	 * ScheduleNextRunAt is the occurrence that the scheduler runs next.
 	 */
@@ -2620,9 +2630,34 @@ export interface ChatAutomationChat {
 }
 
 // From codersdk/chatautomations.go
-export type ChatAutomationKind = "schedule";
+/**
+ * ChatAutomationEvent is the MCP event that an mcp_event automation
+ * subscribes to.
+ */
+export interface ChatAutomationEvent {
+	/**
+	 * MCPServerConfigID is null after the MCP server config is deleted.
+	 */
+	readonly mcp_server_config_id: string | null;
+	readonly event_name: string;
+	// empty interface{} type, falling back to unknown
+	readonly arguments: Record<string, unknown>;
+	readonly delivery: string;
+	/**
+	 * State is pending while a webhook subscribe runs, and terminated after
+	 * the server ends the subscription. A terminated subscription receives
+	 * no more events.
+	 */
+	readonly state: string;
+}
 
-export const ChatAutomationKinds: ChatAutomationKind[] = ["schedule"];
+// From codersdk/chatautomations.go
+export type ChatAutomationKind = "mcp_event" | "schedule";
+
+export const ChatAutomationKinds: ChatAutomationKind[] = [
+	"mcp_event",
+	"schedule",
+];
 
 // From codersdk/chatautomations.go
 /**
@@ -2637,6 +2672,11 @@ export interface ChatAutomationLastRun {
 	 */
 	readonly reason: string;
 	readonly chat_id: string | null;
+	/**
+	 * UnacceptedCount is how many runs were skipped or refused since the
+	 * last accepted run.
+	 */
+	readonly unaccepted_count: number;
 }
 
 // From codersdk/chatautomations.go
@@ -2647,6 +2687,22 @@ export const ChatAutomationRunOutcomes: ChatAutomationRunOutcome[] = [
 	"refused",
 	"skipped",
 ];
+
+// From codersdk/chatautomations.go
+/**
+ * ChatAutomationRunResult is the outcome of a Run now request.
+ */
+export interface ChatAutomationRunResult {
+	readonly outcome: ChatAutomationRunOutcome;
+	/**
+	 * Reason says why the run was skipped or refused. It is empty otherwise.
+	 */
+	readonly reason: string;
+	/**
+	 * ChatID is the target chat, or the chat a new_chat run created.
+	 */
+	readonly chat_id: string | null;
+}
 
 // From codersdk/chatautomations.go
 export type ChatAutomationTargetMode = "existing_chat" | "new_chat";
@@ -3363,6 +3419,10 @@ export interface ChatMessage {
 	 * it.
 	 */
 	readonly queued_message_id?: number;
+	/**
+	 * AutomationID is the chat automation whose run sent this message.
+	 */
+	readonly automation_id?: string;
 }
 
 // From codersdk/chats.go
@@ -10876,6 +10936,7 @@ export type RBACAction =
 	| "read"
 	| "read_personal"
 	| "read_secret"
+	| "run"
 	| "ssh"
 	| "share"
 	| "unassign"
@@ -10897,6 +10958,7 @@ export const RBACActions: RBACAction[] = [
 	"read",
 	"read_personal",
 	"read_secret",
+	"run",
 	"ssh",
 	"share",
 	"unassign",
@@ -12851,6 +12913,15 @@ export interface UpdateChatAutoArchiveDaysRequest {
 	readonly auto_archive_days: number;
 }
 
+// From codersdk/chatautomations.go
+/**
+ * UpdateChatAutomationRequest turns an automation on or off. Turning it on
+ * resumes with the next occurrence; missed occurrences do not run.
+ */
+export interface UpdateChatAutomationRequest {
+	readonly enabled: boolean;
+}
+
 // From codersdk/chats.go
 /**
  * UpdateChatDebugLoggingAllowUsersRequest is the admin request to
@@ -13979,6 +14050,25 @@ export interface UserChatProviderConfig {
 	readonly has_user_api_key: boolean;
 	readonly has_central_api_key_fallback: boolean;
 	readonly byok_enabled: boolean;
+}
+
+// From codersdk/userworkspaceschedule.go
+/**
+ * UserDefaultWorkspaceSchedule is the autostart and autostop schedule that
+ * new workspaces of a user get when their create request sets neither.
+ * A user who has not saved a default gets both fields empty.
+ */
+export interface UserDefaultWorkspaceSchedule {
+	/**
+	 * AutostartSchedule is a weekly cron expression with a CRON_TZ prefix.
+	 * Empty means autostart is off.
+	 */
+	readonly autostart_schedule: string;
+	/**
+	 * TTLMillis is how long a workspace runs after it starts. Nil means the
+	 * workspace uses the template's default TTL.
+	 */
+	readonly ttl_ms?: number;
 }
 
 // From codersdk/insights.go

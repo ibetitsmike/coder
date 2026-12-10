@@ -1449,6 +1449,147 @@ func (s *MethodTestSuite) TestChats() {
 		dbm.EXPECT().DeleteChatAutomationByID(gomock.Any(), automation.ID).Return(nil).AnyTimes()
 		check.Args(automation.ID).Asserts(automation, policy.ActionDelete)
 	}))
+	s.Run("ClaimDueChatAutomationSchedules", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.ClaimDueChatAutomationSchedulesParams{Now: dbtime.Now(), LimitCount: 10}
+		dbm.EXPECT().ClaimDueChatAutomationSchedules(gomock.Any(), arg).Return([]database.ChatAutomation{}, nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate).Returns([]database.ChatAutomation{})
+	}))
+	s.Run("AdvanceChatAutomationNextRunAt", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.AdvanceChatAutomationNextRunAtParams{ID: uuid.New()}
+		dbm.EXPECT().AdvanceChatAutomationNextRunAt(gomock.Any(), arg).Return(nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate)
+	}))
+	s.Run("UpdateChatAutomationLastRun", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.UpdateChatAutomationLastRunParams{ID: uuid.New(), LastRunOutcome: database.ChatAutomationRunOutcomeAccepted}
+		dbm.EXPECT().UpdateChatAutomationLastRun(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate).Returns(int64(1))
+	}))
+	s.Run("UpdateChatAutomationEnabled", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		automation := testutil.Fake(s.T(), faker, database.ChatAutomation{})
+		arg := database.UpdateChatAutomationEnabledParams{ID: automation.ID, Enabled: true}
+		dbm.EXPECT().GetChatAutomationByID(gomock.Any(), automation.ID).Return(automation, nil).AnyTimes()
+		dbm.EXPECT().UpdateChatAutomationEnabled(gomock.Any(), arg).Return(automation, nil).AnyTimes()
+		check.Args(arg).Asserts(automation, policy.ActionUpdate).Returns(automation)
+	}))
+	s.Run("ClaimDueChatAutomationMCPPolls", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.ClaimDueChatAutomationMCPPollsParams{Now: dbtime.Now()}
+		dbm.EXPECT().ClaimDueChatAutomationMCPPolls(gomock.Any(), arg).Return([]database.ClaimDueChatAutomationMCPPollsRow{}, nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate).Returns([]database.ClaimDueChatAutomationMCPPollsRow{})
+	}))
+	s.Run("ClaimChatAutomationInboxDrains", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.ClaimChatAutomationInboxDrainsParams{Now: dbtime.Now()}
+		dbm.EXPECT().ClaimChatAutomationInboxDrains(gomock.Any(), arg).Return([]database.ChatAutomationMCPSubscription{}, nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate).Returns([]database.ChatAutomationMCPSubscription{})
+	}))
+	s.Run("SetChatAutomationMCPDrainAfter", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.SetChatAutomationMCPDrainAfterParams{AutomationID: uuid.New()}
+		dbm.EXPECT().SetChatAutomationMCPDrainAfter(gomock.Any(), arg).Return(nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate)
+	}))
+	s.Run("UpdateChatAutomationMCPCursor", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.UpdateChatAutomationMCPCursorParams{AutomationID: uuid.New()}
+		dbm.EXPECT().UpdateChatAutomationMCPCursor(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate).Returns(int64(1))
+	}))
+	s.Run("TerminateChatAutomationMCPSubscription", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.TerminateChatAutomationMCPSubscriptionParams{AutomationID: uuid.New()}
+		dbm.EXPECT().TerminateChatAutomationMCPSubscription(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate).Returns(int64(1))
+	}))
+	s.Run("InsertChatAutomationInboxEvents", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.InsertChatAutomationInboxEventsParams{AutomationID: uuid.New()}
+		dbm.EXPECT().InsertChatAutomationInboxEvents(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate).Returns(int64(1))
+	}))
+	s.Run("InsertChatAutomationInboxNotice", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.InsertChatAutomationInboxNoticeParams{AutomationID: uuid.New()}
+		dbm.EXPECT().InsertChatAutomationInboxNotice(gomock.Any(), arg).Return(nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate)
+	}))
+	s.Run("MarkChatAutomationInboxDelivered", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.MarkChatAutomationInboxDeliveredParams{AutomationID: uuid.New()}
+		dbm.EXPECT().MarkChatAutomationInboxDelivered(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate).Returns(int64(1))
+	}))
+	s.Run("GetPendingChatAutomationInboxRows", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.GetPendingChatAutomationInboxRowsParams{AutomationID: uuid.New()}
+		dbm.EXPECT().GetPendingChatAutomationInboxRows(gomock.Any(), arg).Return([]database.ChatAutomationEventInbox{}, nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceChatAutomation, policy.ActionRead).Returns([]database.ChatAutomationEventInbox{})
+	}))
+	s.Run("GetChatAutomationMCPSubscriptionsByAutomationIDs", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		ids := []uuid.UUID{uuid.New()}
+		dbm.EXPECT().GetChatAutomationMCPSubscriptionsByAutomationIDs(gomock.Any(), ids).Return([]database.ChatAutomationMCPSubscription{}, nil).AnyTimes()
+		check.Args(ids).Asserts(rbac.ResourceChatAutomation, policy.ActionRead).Returns([]database.ChatAutomationMCPSubscription{})
+	}))
+	s.Run("InsertChatAutomationMCPSubscription", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		automation := testutil.Fake(s.T(), faker, database.ChatAutomation{})
+		arg := database.InsertChatAutomationMCPSubscriptionParams{AutomationID: automation.ID}
+		sub := database.ChatAutomationMCPSubscription{AutomationID: automation.ID}
+		dbm.EXPECT().GetChatAutomationByID(gomock.Any(), automation.ID).Return(automation, nil).AnyTimes()
+		dbm.EXPECT().InsertChatAutomationMCPSubscription(gomock.Any(), arg).Return(sub, nil).AnyTimes()
+		check.Args(arg).Asserts(automation, policy.ActionUpdate).Returns(sub)
+	}))
+	s.Run("ClaimDueChatAutomationWebhookRenewals", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.ClaimDueChatAutomationWebhookRenewalsParams{Now: dbtime.Now()}
+		dbm.EXPECT().ClaimDueChatAutomationWebhookRenewals(gomock.Any(), arg).Return([]database.ChatAutomationMCPSubscription{}, nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate).Returns([]database.ChatAutomationMCPSubscription{})
+	}))
+	s.Run("CountPendingChatAutomationInboxRows", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.CountPendingChatAutomationInboxRowsParams{AutomationID: uuid.New()}
+		dbm.EXPECT().CountPendingChatAutomationInboxRows(gomock.Any(), arg).Return(int32(1), nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate).Returns(int32(1))
+	}))
+	s.Run("ResetChatAutomationMCPSubscriptions", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		config := testutil.Fake(s.T(), faker, database.MCPServerConfig{})
+		dbm.EXPECT().GetMCPServerConfigByID(gomock.Any(), config.ID).Return(config, nil).AnyTimes()
+		dbm.EXPECT().ResetChatAutomationMCPSubscriptions(gomock.Any(), config.ID).Return(nil).AnyTimes()
+		check.Args(config.ID).Asserts(config, policy.ActionUpdate)
+	}))
+	s.Run("GetChatAutomationWebhookSecret", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		secret := database.ChatAutomationWebhookSecret{AutomationID: uuid.New()}
+		dbm.EXPECT().GetChatAutomationWebhookSecret(gomock.Any(), secret.AutomationID).Return(secret, nil).AnyTimes()
+		check.Args(secret.AutomationID).Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate).Returns(secret)
+	}))
+	s.Run("GetChatAutomationWebhookSecrets", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		dbm.EXPECT().GetChatAutomationWebhookSecrets(gomock.Any()).Return([]database.ChatAutomationWebhookSecret{}, nil).AnyTimes()
+		check.Args().Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate).Returns([]database.ChatAutomationWebhookSecret{})
+	}))
+	s.Run("UpdateEncryptedChatAutomationWebhookSecret", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.UpdateEncryptedChatAutomationWebhookSecretParams{AutomationID: uuid.New()}
+		dbm.EXPECT().UpdateEncryptedChatAutomationWebhookSecret(gomock.Any(), arg).Return(nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceChatAutomation, policy.ActionUpdate)
+	}))
+	s.Run("InsertChatAutomationWebhookSecret", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		automation := testutil.Fake(s.T(), faker, database.ChatAutomation{})
+		arg := database.InsertChatAutomationWebhookSecretParams{AutomationID: automation.ID}
+		dbm.EXPECT().GetChatAutomationByID(gomock.Any(), automation.ID).Return(automation, nil).AnyTimes()
+		dbm.EXPECT().InsertChatAutomationWebhookSecret(gomock.Any(), arg).Return(nil).AnyTimes()
+		check.Args(arg).Asserts(automation, policy.ActionUpdate)
+	}))
+	s.Run("SetChatAutomationWebhookRenewAt", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		automation := testutil.Fake(s.T(), faker, database.ChatAutomation{})
+		arg := database.SetChatAutomationWebhookRenewAtParams{AutomationID: automation.ID}
+		dbm.EXPECT().GetChatAutomationByID(gomock.Any(), automation.ID).Return(automation, nil).AnyTimes()
+		dbm.EXPECT().SetChatAutomationWebhookRenewAt(gomock.Any(), arg).Return(nil).AnyTimes()
+		check.Args(arg).Asserts(automation, policy.ActionUpdate)
+	}))
+	s.Run("UpdateChatAutomationWebhookGrant", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		automation := testutil.Fake(s.T(), faker, database.ChatAutomation{})
+		arg := database.UpdateChatAutomationWebhookGrantParams{AutomationID: automation.ID}
+		dbm.EXPECT().GetChatAutomationByID(gomock.Any(), automation.ID).Return(automation, nil).AnyTimes()
+		dbm.EXPECT().UpdateChatAutomationWebhookGrant(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+		check.Args(arg).Asserts(automation, policy.ActionUpdate).Returns(int64(1))
+	}))
+	s.Run("DeleteOldChatAutomationInboxRows", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		arg := database.DeleteOldChatAutomationInboxRowsParams{BeforeTime: dbtime.Now(), LimitCount: 10}
+		dbm.EXPECT().DeleteOldChatAutomationInboxRows(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceSystem, policy.ActionDelete).Returns(int64(1))
+	}))
+	s.Run("CountActiveChatsByAutomationID", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+		id := uuid.New()
+		dbm.EXPECT().CountActiveChatsByAutomationID(gomock.Any(), id).Return(int64(1), nil).AnyTimes()
+		check.Args(id).Asserts(rbac.ResourceChat, policy.ActionRead).Returns(int64(1))
+	}))
 	s.Run("GetReadableChatsByIDs", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 		chatA := testutil.Fake(s.T(), faker, database.Chat{})
 		chatB := testutil.Fake(s.T(), faker, database.Chat{})
@@ -3778,6 +3919,21 @@ func (s *MethodTestSuite) TestUser() {
 		arg := database.UpdateUserChatCustomPromptParams{UserID: u.ID, ChatCustomPrompt: uc.Value}
 		dbm.EXPECT().GetUserByID(gomock.Any(), u.ID).Return(u, nil).AnyTimes()
 		dbm.EXPECT().UpdateUserChatCustomPrompt(gomock.Any(), arg).Return(uc, nil).AnyTimes()
+		check.Args(arg).Asserts(u, policy.ActionUpdatePersonal).Returns(uc)
+	}))
+	s.Run("GetUserDefaultWorkspaceSchedule", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		u := testutil.Fake(s.T(), faker, database.User{})
+		value := `{"autostart_schedule":"CRON_TZ=UTC 0 9 * * 1-5","ttl_ms":28800000}`
+		dbm.EXPECT().GetUserByID(gomock.Any(), u.ID).Return(u, nil).AnyTimes()
+		dbm.EXPECT().GetUserDefaultWorkspaceSchedule(gomock.Any(), u.ID).Return(value, nil).AnyTimes()
+		check.Args(u.ID).Asserts(u, policy.ActionReadPersonal).Returns(value)
+	}))
+	s.Run("UpdateUserDefaultWorkspaceSchedule", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		u := testutil.Fake(s.T(), faker, database.User{})
+		uc := database.UserConfig{UserID: u.ID, Key: "default_workspace_schedule", Value: `{"autostart_schedule":"","ttl_ms":null}`}
+		arg := database.UpdateUserDefaultWorkspaceScheduleParams{UserID: u.ID, DefaultWorkspaceSchedule: uc.Value}
+		dbm.EXPECT().GetUserByID(gomock.Any(), u.ID).Return(u, nil).AnyTimes()
+		dbm.EXPECT().UpdateUserDefaultWorkspaceSchedule(gomock.Any(), arg).Return(uc, nil).AnyTimes()
 		check.Args(arg).Asserts(u, policy.ActionUpdatePersonal).Returns(uc)
 	}))
 	s.Run("GetUserThinkingDisplayMode", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {

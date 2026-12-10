@@ -91,6 +91,11 @@ func (w *chatWorker) Start(ctx context.Context) error {
 		w.archiveLoop(workerCtx)
 	})
 	w.startForkLoops(workerCtx)
+	if w.server.automationsEnabled != nil {
+		w.wg.Go(func() {
+			w.automationLoop(workerCtx)
+		})
+	}
 	if w.opts.CapacityMetrics != nil {
 		w.wg.Go(func() {
 			w.capacityMetricsLoop(workerCtx)

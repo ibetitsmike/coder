@@ -114,6 +114,9 @@ func (api *API) registerChatAPIRoutes(r chi.Router, apiKeyMiddleware func(http.H
 // registerExperimentalChatRoutes mounts the chat routes that were not
 // promoted to /api/v2 on r, the /api/experimental root router.
 func (api *API) registerExperimentalChatRoutes(r chi.Router, apiKeyMiddleware func(http.Handler) http.Handler) {
+	// MCP servers sign each delivery with the subscription's secret, so the
+	// route stays outside the API key middleware.
+	r.Post("/chats/automations/{automation}/mcp-events", api.postChatAutomationMCPEvents)
 	r.Route("/chats", func(r chi.Router) {
 		r.Use(apiKeyMiddleware)
 		r.Get("/projects", api.listChatProjects)
@@ -148,7 +151,9 @@ func (api *API) registerExperimentalOrganizationChatRoutes(r chi.Router) {
 		r.Post("/", api.postChatAutomation)
 		r.Route("/{automation}", func(r chi.Router) {
 			r.Get("/", api.getChatAutomation)
+			r.Patch("/", api.patchChatAutomation)
 			r.Delete("/", api.deleteChatAutomation)
+			r.Post("/runs", api.postChatAutomationRun)
 		})
 	})
 	r.Route("/chats/projects", func(r chi.Router) {
