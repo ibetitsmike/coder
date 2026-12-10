@@ -19,3 +19,4 @@ split mcp_server_oauth2_client_registration
 000652 chat_automation_runs chatd
 000653 chat_automation_mcp_events chatd
 000654 chat_automation_webhooks chatd
+000655 ai_provider_summaries core
