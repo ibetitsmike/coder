@@ -911,6 +911,7 @@ func New(options *Options) *API {
 		options.DeploymentValues.DERP.Config.ForceWebSockets.Value(),
 		options.DeploymentValues.DERP.Config.BlockDirect.Value(),
 		api.TracerProvider,
+		api.Experiments,
 	)
 	if err != nil {
 		panic("failed to setup server tailnet: " + err.Error())
