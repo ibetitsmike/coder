@@ -35,25 +35,23 @@ const parseHosts = (text: string) => [
 ];
 
 const validationSchema = Yup.object({
-	hosts: Yup.string()
-		.test("hosts", (text, context) => {
-			const hosts = parseHosts(text ?? "");
-			const invalid = hosts.find(
-				(host) =>
-					host.length > maxHostLength || invalidHostCharacters.test(host),
-			);
-			if (invalid) {
-				return context.createError({
-					message: `"${invalid}" must be a host name without a scheme, port or path.`,
-				});
-			}
-			if (hosts.length > maxHosts) {
-				return context.createError({
-					message: `At most ${maxHosts} hosts are allowed.`,
-				});
-			}
-			return true;
-		}),
+	hosts: Yup.string().test("hosts", (text, context) => {
+		const hosts = parseHosts(text ?? "");
+		const invalid = hosts.find(
+			(host) => host.length > maxHostLength || invalidHostCharacters.test(host),
+		);
+		if (invalid) {
+			return context.createError({
+				message: `"${invalid}" must be a host name without a scheme, port or path.`,
+			});
+		}
+		if (hosts.length > maxHosts) {
+			return context.createError({
+				message: `At most ${maxHosts} hosts are allowed.`,
+			});
+		}
+		return true;
+	}),
 });
 
 type SourcesFormProps = {
