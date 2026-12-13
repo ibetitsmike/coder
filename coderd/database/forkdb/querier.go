@@ -55,6 +55,7 @@ type Querier interface {
 	// of a live owner returns no row, so two resumes of one run cannot both
 	// execute it.
 	ClaimWorkflowRun(ctx context.Context, arg ClaimWorkflowRunParams) (WorkflowRun, error)
+	CompareAndSwapComputeCatalog(ctx context.Context, arg CompareAndSwapComputeCatalogParams) (int64, error)
 	// Finishes a claimed operation of the newest build as done or failed, else
 	// returns no row. Done marks older superseded operations reconciled.
 	CompleteSandboxOperation(ctx context.Context, arg CompleteSandboxOperationParams) (SandboxOperation, error)
@@ -187,6 +188,7 @@ type Querier interface {
 	// Locks the wake-up until the transaction ends, so a delivery that starts in
 	// between skips it.
 	GetChatWakeupByIDForUpdate(ctx context.Context, id uuid.UUID) (ChatWakeup, error)
+	GetComputeCatalog(ctx context.Context, organizationID uuid.UUID) (ComputeCatalog, error)
 	// Returns the descendants of the given chats up to max_depth levels below
 	// them (at most 64) in one statement, with the row
 	// shape of upstream's GetChildChatsByParentIDs, optionally filtered by

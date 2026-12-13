@@ -392,6 +392,16 @@ func (f forkQueryMetricsStore) EnsurePluginChatBindings(ctx context.Context, plu
 	return f.s.EnsurePluginChatBindings(ctx, pluginID)
 }
 
+func (f forkQueryMetricsStore) GetComputeCatalog(ctx context.Context, organizationID uuid.UUID) (forkdb.ComputeCatalog, error) {
+	defer f.observe(ctx, "GetComputeCatalog", time.Now())
+	return f.s.GetComputeCatalog(ctx, organizationID)
+}
+
+func (f forkQueryMetricsStore) CompareAndSwapComputeCatalog(ctx context.Context, arg forkdb.CompareAndSwapComputeCatalogParams) (int64, error) {
+	defer f.observe(ctx, "CompareAndSwapComputeCatalog", time.Now())
+	return f.s.CompareAndSwapComputeCatalog(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) GetChatOrganizationTokenBudget(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatOrganizationTokenBudget, error) {
 	defer f.observe(ctx, "GetChatOrganizationTokenBudget", time.Now())
 	return f.s.GetChatOrganizationTokenBudget(ctx, organizationID)

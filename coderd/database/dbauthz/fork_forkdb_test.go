@@ -74,6 +74,16 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().GetSubagentCapacityCounts(gomock.Any(), arg).Return(rows, nil).AnyTimes()
 			check.Args(arg).Asserts(rbac.ResourceChat, policy.ActionRead).Returns(rows)
 		},
+		"GetComputeCatalog": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			row := testutil.Fake(t, faker, forkdb.ComputeCatalog{})
+			fdb.EXPECT().GetComputeCatalog(gomock.Any(), row.OrganizationID).Return(row, nil).AnyTimes()
+			check.Args(row.OrganizationID).Asserts(rbac.ResourceOrganization.WithID(row.OrganizationID).InOrg(row.OrganizationID), policy.ActionRead).Returns(row)
+		},
+		"CompareAndSwapComputeCatalog": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			arg := testutil.Fake(t, faker, forkdb.CompareAndSwapComputeCatalogParams{})
+			fdb.EXPECT().CompareAndSwapComputeCatalog(gomock.Any(), arg).Return(int64(2), nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceOrganization.WithID(arg.OrganizationID).InOrg(arg.OrganizationID), policy.ActionUpdate).Returns(int64(2))
+		},
 		"GetChatOrganizationSubagentLimits": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			limits := testutil.Fake(t, faker, forkdb.ChatOrganizationSubagentLimit{})
 			fdb.EXPECT().GetChatOrganizationSubagentLimits(gomock.Any(), limits.OrganizationID).Return(limits, nil).AnyTimes()

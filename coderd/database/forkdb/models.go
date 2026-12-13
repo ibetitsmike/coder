@@ -531,6 +531,12 @@ type ChatsExpanded struct {
 	AutomationID             uuid.NullUUID                    `db:"automation_id" json:"automation_id"`
 }
 
+type ComputeCatalog struct {
+	OrganizationID uuid.UUID       `db:"organization_id" json:"organization_id"`
+	Revision       int64           `db:"revision" json:"revision"`
+	Catalog        json.RawMessage `db:"catalog" json:"catalog"`
+}
+
 type Plugin struct {
 	ID             uuid.UUID `db:"id" json:"id"`
 	OrganizationID uuid.UUID `db:"organization_id" json:"organization_id"`
