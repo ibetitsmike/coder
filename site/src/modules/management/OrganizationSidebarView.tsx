@@ -20,6 +20,7 @@ import {
 	PopoverTrigger,
 } from "#/components/Popover/Popover";
 import { SettingsSidebarNavItem } from "#/components/Sidebar/Sidebar";
+import { useDashboard } from "#/modules/dashboard/useDashboard";
 import type { Permissions } from "#/modules/permissions";
 import type { OrganizationPermissions } from "#/modules/permissions/organizations";
 
@@ -167,6 +168,7 @@ type OrganizationSettingsNavigationProps = {
 const OrganizationSettingsNavigation: React.FC<
 	OrganizationSettingsNavigationProps
 > = ({ organization, orgPermissions }) => {
+	const { experiments } = useDashboard();
 	return (
 		<div className="flex flex-col gap-1 my-2">
 			<SettingsSidebarNavItem end href={urlForSubpage(organization.name)}>
@@ -206,6 +208,13 @@ const OrganizationSettingsNavigation: React.FC<
 						</SettingsSidebarNavItem>
 					</>
 				)}
+			{experiments.includes("fork-compute") && (
+				<SettingsSidebarNavItem
+					href={urlForSubpage(organization.name, "compute")}
+				>
+					Compute
+				</SettingsSidebarNavItem>
+			)}
 			{orgPermissions.viewIdpSyncSettings && (
 				<SettingsSidebarNavItem
 					href={urlForSubpage(organization.name, "idp-sync")}

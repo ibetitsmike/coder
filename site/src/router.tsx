@@ -271,6 +271,9 @@ const OrganizationRedirect = lazy(
 const CreateOrganizationPage = lazy(
 	() => import("./pages/OrganizationSettingsPage/CreateOrganizationPage"),
 );
+const ForkComputePage = lazy(
+	() => import("./pages/OrganizationSettingsPage/ForkComputePage"),
+);
 const OrganizationSettingsPage = lazy(
 	() => import("./pages/OrganizationSettingsPage/OrganizationSettingsPage"),
 );
@@ -664,6 +667,7 @@ export const router = createBrowserRouter(
 								path="provisioner-keys"
 								element={<ProvisionerKeysPage />}
 							/>
+							<Route path="compute" element={<ForkComputePage />} />
 							<Route path="idp-sync" element={<OrganizationIdPSyncPage />} />
 							<Route path="settings" element={<OrganizationSettingsPage />} />
 						</Route>
