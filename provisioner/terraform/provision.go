@@ -80,6 +80,14 @@ func (s *server) Init(
 	defer cancel()
 	defer kill()
 
+	moduleArchive := request.ModuleArchive
+	if s.modulePool != nil {
+		if !s.modulePool.templates[sess.Config.GetTemplateId()] {
+			return provisionersdk.InitErrorf("template not admitted to the Terraform module pool")
+		}
+		moduleArchive = nil
+	}
+
 	e := s.executor(sess.Files, database.ProvisionerJobTimingStageInit)
 	if err := e.checkMinVersion(ctx); err != nil {
 		return provisionersdk.InitErrorf("%s", err.Error())
@@ -87,14 +95,14 @@ func (s *server) Init(
 	logTerraformEnvVars(sess)
 
 	// TODO: These logs should probably be streamed back to the provisioner runner.
-	err := sess.Files.ExtractArchive(ctx, s.logger, afero.NewOsFs(), request.GetTemplateSourceArchive(), request.ModuleArchive)
+	err := sess.Files.ExtractArchive(ctx, s.logger, afero.NewOsFs(), request.GetTemplateSourceArchive(), moduleArchive)
 	if err != nil {
 		return provisionersdk.InitErrorf("extract template archive: %s", err)
 	}
 
 	// The captured lock file only speeds up init, so failing to restore it
 	// isn't fatal.
-	restored, err := restoreImportedLockFile(sess.Files, request.ModuleArchive)
+	restored, err := restoreImportedLockFile(sess.Files, moduleArchive)
 	if err != nil {
 		s.logger.Warn(ctx, "failed to restore lock file captured during template import", slog.Error(err))
 	} else if restored {
@@ -151,7 +159,7 @@ func (s *server) Init(
 	// Skipping modules archiving is useful if the caller does not need it, eg during
 	// a workspace build. This removes some added costs of sending the modules
 	// payload back to coderd if coderd is just going to ignore it.
-	if !request.OmitModuleFiles {
+	if !request.OmitModuleFiles && s.modulePool == nil {
 		var skipped []string
 		moduleFiles, skipped, err = GetModulesArchive(os.DirFS(e.files.WorkDirectory()))
 		if err != nil {

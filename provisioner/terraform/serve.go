@@ -24,6 +24,8 @@ import (
 type ServeOptions struct {
 	*provisionersdk.ServeOptions
 
+	// ModulePool restricts a dedicated external daemon to approved templates.
+	ModulePool *ModulePool
 	// BinaryPath specifies the "terraform" binary to use.
 	// If omitted, the $PATH will attempt to find it.
 	BinaryPath string
@@ -138,6 +140,7 @@ func Serve(ctx context.Context, options *ServeOptions) error {
 		options.ExitTimeout = jobreaper.HungJobExitTimeout
 	}
 	return provisionersdk.Serve(ctx, &server{
+		modulePool:    options.ModulePool,
 		execMut:       &sync.Mutex{},
 		binaryPath:    options.BinaryPath,
 		cachePath:     options.CachePath,
@@ -149,6 +152,7 @@ func Serve(ctx context.Context, options *ServeOptions) error {
 }
 
 type server struct {
+	modulePool             *ModulePool
 	execMut                *sync.Mutex
 	planConfigsBySessionMu sync.Mutex
 	// An entry is created only when a plan returns configuration. It remains

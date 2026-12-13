@@ -289,6 +289,12 @@ func (e *executor) init(ctx, killCtx context.Context, logr logSink) error {
 		args = append(args, "-json")
 	}
 
+	if pool := e.server.modulePool; pool != nil {
+		if err := pool.fetch(ctx, killCtx, e); err != nil {
+			return err
+		}
+		args = append(args, "-get=false")
+	}
 	err = e.execWriteOutput(ctx, killCtx, args, e.basicEnv(), outBuf, errBuf)
 	var exitErr *exec.ExitError
 	if xerrors.As(err, &exitErr) {
