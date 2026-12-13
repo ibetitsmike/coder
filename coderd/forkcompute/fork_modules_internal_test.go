@@ -86,6 +86,9 @@ func TestModulePrivatePublication(t *testing.T) {
 	manage := func(action string, body []byte) *httptest.ResponseRecorder {
 		return moduleRequest(m, admin, http.MethodPost, "/"+action+"/"+testModuleScope, body)
 	}
+	rendered := manage("render", nil)
+	require.Contains(t, rendered.Body.String(), `source  = "modules.example.org/ops/network/aws"`)
+	require.Contains(t, rendered.Body.String(), `version = "1.2.0"`)
 	data := moduleZip(t, `variable "cidr" {}`)
 	require.Equal(t, 403, moduleRequest(m, g, http.MethodPost, "/upload/"+testModuleScope, data).Code)
 	for _, source := range []string{"git::https://evil.example.org/modules.git", "../../other", "${var.source}"} {

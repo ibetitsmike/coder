@@ -3,6 +3,7 @@
 package terraform_test
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,13 +36,14 @@ func TestModulePool(t *testing.T) {
 	require.ErrorContains(t, err, "organization")
 	_, err = terraform.ModulePoolFromEnv(org, append(env, "TF_DATA_DIR="+dir))
 	require.ErrorContains(t, err, "TF_DATA_DIR")
-	pool, err := terraform.ModulePoolFromEnv(org, env)
-	require.NoError(t, err)
 
 	const source = `module "network" {
   source = "modules.example.test/ops/network/aws"
   version = "1.2.0"
 }`
+	archive := testutil.CreateTar(t, map[string]string{"main.tf": source})
+	pool, err := terraform.ModulePoolFromEnv(org, append(env, fmt.Sprintf("CODER_COMPUTE_MODULE_IMPORT_SHA256=%x", sha256.Sum256(archive))))
+	require.NoError(t, err)
 	binary := filepath.Join(dir, "terraform")
 	script := fmt.Sprintf(`#!/bin/sh
 set -eu
@@ -65,8 +67,14 @@ esac
 	//nolint:gosec // The isolated Terraform stub must be executable.
 	require.NoError(t, os.WriteFile(binary, []byte(script), 0o700))
 	ctx, api := setupProvisioner(t, &provisionerServeOptions{binaryPath: binary, modulePool: pool})
+	version := uuid.NewString()
+	first := &proto.Config{TemplateVersionId: &version}
+	approved := sendInitAndGetResp(t, configure(ctx, t, api, first), archive)
+	require.Empty(t, approved.Error)
+	modified := testutil.CreateTar(t, map[string]string{"main.tf": source + "\n"})
+	denied := sendInitAndGetResp(t, configure(ctx, t, api, first), modified)
+	require.Contains(t, denied.Error, "not admitted")
 	config := &proto.Config{TemplateId: &template}
-	archive := testutil.CreateTar(t, map[string]string{"main.tf": source})
 	resp := sendInitAndGetResp(t, configure(ctx, t, api, config), archive, func(log string) {
 		require.NotContains(t, log, "secret-token")
 	})

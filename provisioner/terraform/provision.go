@@ -82,7 +82,7 @@ func (s *server) Init(
 
 	moduleArchive := request.ModuleArchive
 	if s.modulePool != nil {
-		if !s.modulePool.templates[sess.Config.GetTemplateId()] {
+		if !s.modulePool.admitted(sess.Config.GetTemplateId(), sess.Config.GetTemplateVersionId(), request.GetTemplateSourceArchive()) {
 			return provisionersdk.InitErrorf("template not admitted to the Terraform module pool")
 		}
 		moduleArchive = nil

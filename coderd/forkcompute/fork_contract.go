@@ -56,7 +56,7 @@ type Binding struct {
 // Observation records the last attempted probe, not the last successful one.
 type Observation struct {
 	Health     string    `json:"health"`
-	ObservedAt time.Time `json:"observed_at"`
+	ObservedAt time.Time `json:"observed_at,omitzero"`
 	Usage      *int64    `json:"usage,omitempty"`
 	Cost       *int64    `json:"cost,omitempty"`
 }

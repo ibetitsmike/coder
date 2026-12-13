@@ -251,6 +251,11 @@ func (m *moduleRegistry) Execute(w http.ResponseWriter, r *http.Request, g Grant
 		var ref string
 		operation, ref, _ = strings.Cut(g.Path, "/")
 		address, version, _ = strings.Cut(ref, "@")
+		if operation == "render" && cfg.validateRead(Binding{Operation: moduleRead, Scope: ref}) == nil {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			_, _ = fmt.Fprintf(w, "module \"example\" {\n  source  = %q\n  version = %q\n}\n", cfg.Host+"/"+address, version)
+			return
+		}
 		if cfg.Policy != "private" || !cfg.validRef(address, version) {
 			http.Error(w, "invalid private module", http.StatusBadRequest)
 			return

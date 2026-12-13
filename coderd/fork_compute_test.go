@@ -1,0 +1,155 @@
+package coderd_test
+
+import (
+	"database/sql"
+	"encoding/json"
+	"io"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/coder/coder/v2/coderd/coderdtest"
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/forkcompute"
+	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/testutil"
+)
+
+func TestForkComputeAuthorization(t *testing.T) {
+	// The registry deployment settings are process-wide.
+	t.Setenv("CODER_COMPUTE_MODULE_HOSTS", "modules.example.org")
+	t.Setenv("CODER_COMPUTE_MODULE_DIR", t.TempDir())
+	ctx := testutil.Context(t, testutil.WaitLong)
+	db, ps := dbtestutil.NewDB(t)
+	admin := coderdtest.New(t, &coderdtest.Options{
+		Database: db, Pubsub: ps, IncludeProvisionerDaemon: true,
+		DeploymentValues: coderdtest.DeploymentValues(t, func(d *codersdk.DeploymentValues) {
+			d.Experiments = []string{string(codersdk.ExperimentForkCompute)}
+		}),
+	})
+	owner := coderdtest.CreateFirstUser(t, admin)
+	org := owner.OrganizationID
+	member, user := coderdtest.CreateAnotherUser(t, admin, org)
+	path := "/api/v2/organizations/" + org.String() + "/compute"
+	call := func(client *codersdk.Client, method, suffix string, body any, status int, out any) {
+		t.Helper()
+		res, err := client.Request(ctx, method, path+suffix, body)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		data, err := io.ReadAll(res.Body)
+		require.NoError(t, err)
+		require.Equal(t, status, res.StatusCode, "%s %s: %s", method, suffix, data)
+		if out != nil {
+			require.NoError(t, json.Unmarshal(data, out))
+		}
+	}
+	p := forkcompute.Profile{Name: "private", Operator: "registry", Version: 1, Type: "terraform-modules/v1", Settings: json.RawMessage(`{"host":"modules.example.org","policy":"private","quota_bytes":1048576}`)}
+	call(member, http.MethodPost, "/profiles", p, 403, nil)
+	call(admin, http.MethodPost, "/profiles", p, 204, nil)
+	call(admin, http.MethodPost, "/profiles", p, 400, nil)
+	var instance struct {
+		ID uuid.UUID `json:"id"`
+	}
+	call(admin, http.MethodPost, "/instances", forkcompute.Instance{Name: "modules", Profile: p.Name, Version: p.Version, Settings: json.RawMessage(`{}`)}, 201, &instance)
+	inventory := func(client *codersdk.Client) []forkcompute.Item {
+		t.Helper()
+		var result struct {
+			Instances []forkcompute.Item `json:"instances"`
+		}
+		call(client, http.MethodGet, "", nil, 200, &result)
+		return result.Instances
+	}
+	require.Empty(t, inventory(member))
+	bind := map[string]any{"consumer": user.ID, "instance_id": instance.ID, "operation": "module.read", "scope": "ops/network/aws@1.2.0", "expires_at": time.Now().Add(10 * time.Minute)}
+	var access forkcompute.Binding
+	call(admin, http.MethodPost, "/bindings", bind, 201, &access)
+	require.Len(t, inventory(member), 1)
+	call(member, http.MethodDelete, "/bindings/"+access.ID.String(), nil, 403, nil)
+	version := coderdtest.CreateTemplateVersion(t, admin, org, nil)
+	coderdtest.AwaitTemplateVersionJobCompleted(t, admin, version.ID)
+	template := coderdtest.CreateTemplate(t, admin, org, version.ID)
+	ws := coderdtest.CreateWorkspace(t, member, template.ID)
+	coderdtest.AwaitWorkspaceBuildJobCompleted(t, member, ws.LatestBuild.ID)
+	items := inventory(admin)
+	require.Len(t, items, 2)
+	require.Equal(t, ws.ID, items[1].ID)
+	require.Equal(t, "workspace/v1", items[1].Type)
+	deletion := coderdtest.CreateWorkspaceBuild(t, member, ws, database.WorkspaceTransitionDelete)
+	coderdtest.AwaitWorkspaceBuildJobCompleted(t, member, deletion.ID)
+	remaining := inventory(member)
+	require.Len(t, remaining, 1)
+	require.Equal(t, instance.ID, remaining[0].ID)
+	require.Equal(t, access.ID, remaining[0].Bindings[0].ID)
+	_, err := db.UpdateMemberRoles(ctx, database.UpdateMemberRolesParams{UserID: user.ID, OrgID: org, GrantedRoles: []string{"organization-template-admin"}})
+	require.NoError(t, err)
+	require.Empty(t, inventory(member))
+	call(admin, http.MethodDelete, "/bindings/"+access.ID.String(), nil, 204, nil)
+
+	config := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{OrganizationID: org})
+	chat := dbgen.Chat(t, db, database.Chat{OrganizationID: org, OwnerID: user.ID, LastModelConfigID: config.ID})
+	running := database.UpdateChatStatusParams{ID: chat.ID, Status: database.ChatStatusRunning, WorkerID: uuid.NullUUID{UUID: uuid.New(), Valid: true}, StartedAt: sql.NullTime{Time: time.Now(), Valid: true}, HeartbeatAt: sql.NullTime{Time: time.Now(), Valid: true}}
+	_, err = db.UpdateChatStatus(ctx, running)
+	require.NoError(t, err)
+	service := dbgen.User(t, db, database.User{IsServiceAccount: true})
+	dbgen.OrganizationMember(t, db, database.OrganizationMember{OrganizationID: org, UserID: service.ID})
+	runner := func() (string, *codersdk.Client) {
+		key, token := dbgen.APIKey(t, db, database.APIKey{UserID: service.ID, LoginType: database.LoginTypeToken, TokenName: testutil.GetRandomName(t)})
+		client := codersdk.New(admin.URL)
+		client.SetSessionToken(token)
+		return key.ID, client
+	}
+	key, isolated := runner()
+	_, forged := runner()
+	bind["consumer"] = service.ID
+	bind["task_id"] = chat.ID
+	bind["runner_key_id"] = key
+	call(admin, http.MethodPost, "/bindings", bind, 201, &access)
+	require.Len(t, inventory(isolated), 1)
+	requestVersions := func(client *codersdk.Client, expected int) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, admin.URL.String()+"/v1/modules/ops/network/aws/versions?chat_id="+chat.ID.String(), nil)
+		require.NoError(t, err)
+		req.Host = "modules.example.org"
+		req.Header.Set("Authorization", "Bearer "+org.String()+":"+access.ID.String()+":"+client.SessionToken())
+		res, err := admin.HTTPClient.Do(req)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		data, err := io.ReadAll(res.Body)
+		require.NoError(t, err)
+		require.Equal(t, expected, res.StatusCode, "%s", data)
+		if expected == http.StatusNotFound {
+			require.Contains(t, string(data), "missing module ops/network/aws@1.2.0")
+		}
+	}
+	requestVersions(isolated, http.StatusNotFound)
+	requestVersions(forged, http.StatusForbidden)
+	_, err = db.UpdateChatStatus(ctx, database.UpdateChatStatusParams{ID: chat.ID, Status: database.ChatStatusWaiting})
+	require.NoError(t, err)
+	require.Empty(t, inventory(isolated))
+	running.StartedAt.Time = running.StartedAt.Time.Add(time.Second)
+	_, err = db.UpdateChatStatus(ctx, running)
+	require.NoError(t, err)
+	require.Empty(t, inventory(isolated))
+	call(admin, http.MethodPost, "/bindings", bind, 201, &access)
+	require.Len(t, inventory(isolated), 1)
+	require.NoError(t, db.DeleteOrganizationMember(ctx, database.DeleteOrganizationMemberParams{OrganizationID: org, UserID: user.ID}))
+	require.Empty(t, inventory(isolated))
+
+	call(admin, http.MethodDelete, "/instances/"+instance.ID.String(), nil, 204, nil)
+	frozen := inventory(admin)
+	require.Len(t, frozen, 1)
+	require.Equal(t, "disconnected", frozen[0].Health)
+	require.Empty(t, frozen[0].Bindings)
+	p.Version++
+	call(admin, http.MethodPost, "/profiles", p, 204, nil)
+	call(admin, http.MethodPost, "/instances", forkcompute.Instance{ID: instance.ID, Name: "modules", Profile: p.Name, Version: p.Version, Settings: json.RawMessage(`{}`)}, 201, nil)
+	resumed := inventory(admin)
+	require.Len(t, resumed, 1)
+	require.Equal(t, instance.ID, resumed[0].ID)
+	require.Empty(t, resumed[0].Bindings)
+}

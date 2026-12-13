@@ -225,12 +225,24 @@ func (c Catalog) Inventory(r Registry, org, user uuid.UUID, admin bool, check fu
 			continue
 		}
 		a, g, err := c.Target(r, org, i.ID)
-		item := Item{ID: i.ID, Name: i.Name, Owner: org.String(), Profile: i.Profile, Version: i.Version, Type: "unknown", Management: "external", Lifetime: "until retirement", Observation: c.Observations[i.ID], Operations: []string{}, Bindings: []Binding{}}
+		item := Item{
+			ID: i.ID, Name: i.Name, Owner: org.String(), Profile: i.Profile, Version: i.Version,
+			Type: "unknown", Management: "external", Lifetime: "until retirement",
+			Observation: c.Observations[i.ID], Operations: []string{}, Bindings: []Binding{},
+		}
 		if err != nil || item.Health == "" || item.ObservedAt.After(time.Now()) || time.Since(item.ObservedAt) > 5*time.Minute {
 			item.Health = "unknown"
 		}
 		if c.Frozen[i.ID] {
 			item.Health = "disconnected"
+			for _, p := range c.Profiles {
+				if p.OrganizationID == org && p.Name == i.Profile && p.Version == i.Version {
+					item.Type = p.Type
+					item.Operator = p.Operator
+					item.Limits = p.Limits
+					break
+				}
+			}
 		}
 		if err == nil {
 			item.Type = g.Profile.Type

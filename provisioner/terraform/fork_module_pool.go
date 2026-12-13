@@ -2,6 +2,8 @@ package terraform
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +26,7 @@ type ModulePool struct {
 	binding   string
 	tokenFile string
 	templates map[string]bool
+	imports   map[[sha256.Size]byte]bool
 }
 
 var (
@@ -65,11 +68,23 @@ func ModulePoolFromEnv(keyOrganization uuid.UUID, env []string) (*ModulePool, er
 		tokenFile: safeEnvironValue(env, prefix+"TOKEN_FILE"),
 		binding:   keyOrganization.String() + ":" + binding.String(),
 		templates: make(map[string]bool),
+		imports:   make(map[[sha256.Size]byte]bool),
 	}
 	if !moduleHost.MatchString(pool.host) || len(pool.host) > 253 || pool.host == "registry.terraform.io" || !filepath.IsAbs(pool.tokenFile) {
 		return nil, errors.New("Terraform module pool requires a private registry hostname and absolute token file path")
 	}
-	for raw := range strings.SplitSeq(safeEnvironValue(env, prefix+"TEMPLATE_IDS"), ",") {
+	for _, raw := range strings.FieldsFunc(safeEnvironValue(env, prefix+"IMPORT_SHA256"), func(r rune) bool { return r == ',' }) {
+		digest, err := hex.DecodeString(strings.TrimSpace(raw))
+		if err != nil || len(digest) != sha256.Size {
+			return nil, errors.New("Terraform module pool requires valid import SHA-256 digests")
+		}
+		pool.imports[[sha256.Size]byte(digest)] = true
+	}
+	ids := safeEnvironValue(env, prefix+"TEMPLATE_IDS")
+	if ids == "" && len(pool.imports) > 0 {
+		return pool, nil
+	}
+	for raw := range strings.SplitSeq(ids, ",") {
 		id, err := uuid.Parse(strings.TrimSpace(raw))
 		if err != nil || id == uuid.Nil {
 			return nil, errors.New("Terraform module pool requires approved template IDs")
@@ -77,6 +92,16 @@ func ModulePoolFromEnv(keyOrganization uuid.UUID, env []string) (*ModulePool, er
 		pool.templates[id.String()] = true
 	}
 	return pool, nil
+}
+
+// First imports have a version but no template ID. Only the exact source tar
+// approved by the pool administrator can use that path, never a dry run.
+func (p *ModulePool) admitted(id, version string, source []byte) bool {
+	if id != "" {
+		return p.templates[id]
+	}
+	v, err := uuid.Parse(version)
+	return err == nil && v != uuid.Nil && p.imports[sha256.Sum256(source)]
 }
 
 // Keep module installation separate from provider init. A CLI provider mirror

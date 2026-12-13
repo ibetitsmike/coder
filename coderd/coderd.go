@@ -1219,6 +1219,7 @@ func New(options *Options) *API {
 		loggermw.Logger(api.Logger, func(r *http.Request) string {
 			return httpmw.EffectiveHost(api.RealIPConfig, r)
 		}),
+		api.forkComputeProtocol,
 		singleSlashMW,
 		rolestore.CustomRoleMW,
 		// Validate API key on every request (if present) and store
@@ -1633,6 +1634,7 @@ func New(options *Options) *API {
 				r.Get("/device", api.externalAuthDeviceByID)
 			})
 		})
+		api.registerForkCompute(r, apiKeyMiddleware, apiKeyMiddlewareRedirect)
 		r.Route("/organizations", func(r chi.Router) {
 			r.Use(
 				apiKeyMiddleware,
