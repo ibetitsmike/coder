@@ -663,6 +663,8 @@ const mockChatModel = {
 	model_config: {
 		reasoning_effort: { default: "medium", max: "high" },
 	},
+	reasoning_efforts: ["none", "minimal", "low", "medium", "high"],
+	default_reasoning_effort: "medium",
 };
 
 export const SubagentSpawnWithModelAndEffort: Story = {
