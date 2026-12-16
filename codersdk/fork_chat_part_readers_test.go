@@ -57,6 +57,7 @@ func TestRedactProtectedChatPart(t *testing.T) {
 		{name: "SecretNotBool", version: 1, payload: `{"tool_call_id":"call_1","secret":"yes"}`},
 		{name: "Unparseable", version: 1, payload: `{"tool_call_id":"call_1","secret":tr`},
 		{name: "NotObject", version: 1, payload: `"` + secretSentinel + `"`},
+		{name: "NullPayload", version: 1, payload: `null`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

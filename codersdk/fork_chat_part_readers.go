@@ -42,7 +42,8 @@ func indicatesSecretAnswer(p ChatMessagePart) bool {
 		return false
 	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(p.Payload, &fields); err != nil {
+	// A null payload unmarshals into a nil map without an error.
+	if err := json.Unmarshal(p.Payload, &fields); err != nil || fields == nil {
 		return true
 	}
 	secret, ok := fields["secret"]
