@@ -79,6 +79,11 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 		orgWakeups.Get("/organizations/{organization}/wakeup-caps", api.forkOrganizationWakeupCaps)
 		orgWakeups.Put("/organizations/{organization}/wakeup-caps", api.updateForkOrganizationWakeupCaps)
 
+		r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkChatScratch),
+			httpmw.ExtractWorkspaceParam(api.Database),
+		).Get("/workspaces/{workspace}/active-chats", api.forkWorkspaceActiveChats)
+
 		r.NotFound(func(rw http.ResponseWriter, _ *http.Request) {
 			httpapi.RouteNotFound(rw)
 		})
