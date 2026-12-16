@@ -1,0 +1,51 @@
+{
+  "resolved": {
+    "properties": {
+      "billing": {
+        "dependencies": {
+          "address": {
+            "properties": {
+              "country": {
+                "type": "string"
+              }
+            }
+          },
+          "card": [
+            "address"
+          ]
+        },
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "card": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "limit": {
+        "exclusiveMaximum": false,
+        "exclusiveMinimum": true,
+        "maximum": 100,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "point": {
+        "additionalItems": false,
+        "items": [
+          {
+            "description": "A coordinate in degrees.",
+            "type": "number"
+          },
+          {
+            "description": "A coordinate in degrees.",
+            "type": "number"
+          }
+        ],
+        "type": "array"
+      }
+    },
+    "type": "object"
+  }
+}
