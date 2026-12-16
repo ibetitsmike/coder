@@ -1,6 +1,7 @@
 package chatd
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"strings"
@@ -10,10 +11,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
+	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbmock"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -130,25 +135,97 @@ func TestForkStampOrigins(t *testing.T) {
 		require.Equal(t, []codersdk.ChatPartOrigin{codersdk.ChatPartOriginDelegation}, forkPartOrigins(got))
 		require.Empty(t, replaced[0].Origin, "the input is not modified")
 	})
+
+	t.Run("StampedPartIsNoMoreTrustedThanPath", func(t *testing.T) {
+		t.Parallel()
+		in := []codersdk.ChatMessagePart{
+			{Type: codersdk.ChatMessagePartTypeText, Text: forkSpoofText, Origin: codersdk.ChatPartOriginUser},
+			{Type: codersdk.ChatMessagePartTypeText, Text: "event", Origin: codersdk.ChatPartOriginExternal},
+		}
+		got := on.forkStampOrigins(codersdk.ChatPartOriginAgent, in, in)
+		require.Equal(t, []codersdk.ChatPartOrigin{codersdk.ChatPartOriginAgent, codersdk.ChatPartOriginExternal}, forkPartOrigins(got))
+	})
 }
 
 func TestForkStampSendAndCreateOrigins(t *testing.T) {
 	t.Parallel()
 
 	server := &Server{experiments: forkVersionedPartsOn()}
+	off := &Server{}
 	automation := uuid.NullUUID{UUID: uuid.New(), Valid: true}
-	parts := []codersdk.ChatMessagePart{codersdk.ChatMessageText("hi")}
+	parts := []codersdk.ChatMessagePart{{Type: codersdk.ChatMessagePartTypeText, Text: forkSpoofText, Origin: codersdk.ChatPartOriginUser}}
 	origin := func(got []codersdk.ChatMessagePart) codersdk.ChatPartOrigin {
 		t.Helper()
 		require.Len(t, got, 1)
 		return got[0].Origin
 	}
+	ctx := context.Background()
+	// The plugin host marks the context of the chats API requests it serves.
+	external := ForkWithExternalOrigin(ctx)
 
-	require.Equal(t, codersdk.ChatPartOriginUser, origin(server.forkStampSendOrigins(SendMessageOptions{}, parts, parts)))
-	require.Equal(t, codersdk.ChatPartOriginAutomation, origin(server.forkStampSendOrigins(SendMessageOptions{AutomationID: automation}, parts, parts)))
-	require.Equal(t, codersdk.ChatPartOriginAgent, origin(server.forkStampSendOrigins(SendMessageOptions{AutomationID: automation, forkOrigin: codersdk.ChatPartOriginAgent}, parts, parts)))
-	require.Equal(t, codersdk.ChatPartOriginUser, origin(server.forkStampCreateOrigins(CreateOptions{}, parts, parts)))
-	require.Equal(t, codersdk.ChatPartOriginAutomation, origin(server.forkStampCreateOrigins(CreateOptions{AutomationID: automation}, parts, parts)))
+	require.Equal(t, codersdk.ChatPartOriginUser, origin(server.forkStampSendOrigins(ctx, SendMessageOptions{}, parts, parts)))
+	require.Equal(t, codersdk.ChatPartOriginAutomation, origin(server.forkStampSendOrigins(ctx, SendMessageOptions{AutomationID: automation}, parts, parts)))
+	require.Equal(t, codersdk.ChatPartOriginAgent, origin(server.forkStampSendOrigins(ctx, SendMessageOptions{AutomationID: automation, forkOrigin: codersdk.ChatPartOriginAgent}, parts, parts)))
+	require.Equal(t, codersdk.ChatPartOriginUser, origin(server.forkStampCreateOrigins(ctx, CreateOptions{}, parts, parts)))
+	require.Equal(t, codersdk.ChatPartOriginAutomation, origin(server.forkStampCreateOrigins(ctx, CreateOptions{AutomationID: automation}, parts, parts)))
+	require.Equal(t, codersdk.ChatPartOriginUser, origin(server.forkStampEditOrigins(ctx, parts)))
+
+	require.Equal(t, codersdk.ChatPartOriginExternal, origin(server.forkStampSendOrigins(external, SendMessageOptions{}, parts, parts)))
+	require.Equal(t, codersdk.ChatPartOriginExternal, origin(server.forkStampSendOrigins(external, SendMessageOptions{AutomationID: automation}, parts, parts)))
+	require.Equal(t, codersdk.ChatPartOriginExternal, origin(server.forkStampCreateOrigins(external, CreateOptions{}, parts, parts)))
+	require.Equal(t, codersdk.ChatPartOriginExternal, origin(server.forkStampEditOrigins(external, parts)))
+	require.Equal(t, codersdk.ChatPartOrigin(""), origin(off.forkStampSendOrigins(external, SendMessageOptions{}, parts, parts)))
+	require.Equal(t, codersdk.ChatPartOrigin(""), origin(off.forkStampEditOrigins(external, parts)))
+}
+
+func TestForkWakeupOrigin(t *testing.T) {
+	t.Parallel()
+
+	for source, want := range map[string]codersdk.ChatPartOrigin{
+		wakeupSourceLoop:   codersdk.ChatPartOriginAutomation,
+		wakeupSourceTool:   codersdk.ChatPartOriginAgent,
+		wakeupSourceEvents: codersdk.ChatPartOriginAgent,
+		"pager":            codersdk.ChatPartOriginExternal,
+	} {
+		require.Equal(t, want, forkWakeupOrigin(forkdb.ChatWakeup{Source: source}), "source %q", source)
+	}
+}
+
+func TestForkLoopCommandFrom(t *testing.T) {
+	t.Parallel()
+
+	on := &Server{experiments: codersdk.Experiments{codersdk.ExperimentForkChatWakeups, codersdk.ExperimentForkVersionedParts}}
+	off := &Server{experiments: codersdk.Experiments{codersdk.ExperimentForkChatWakeups}}
+	parts := []codersdk.ChatMessagePart{codersdk.ChatMessageText("/loop 5m check CI")}
+
+	for _, origin := range []codersdk.ChatPartOrigin{codersdk.ChatPartOriginUser, codersdk.ChatPartOriginAutomation} {
+		got, loop, err := on.forkLoopCommandFrom(origin, parts)
+		require.NoError(t, err)
+		require.NotNil(t, loop, "origin %q", origin)
+		require.Equal(t, "check CI", got[0].Text)
+	}
+	// A model or an integration can't make its text an owner-configured
+	// loop prompt.
+	for _, origin := range []codersdk.ChatPartOrigin{codersdk.ChatPartOriginDelegation, codersdk.ChatPartOriginAgent, codersdk.ChatPartOriginExternal} {
+		got, loop, err := on.forkLoopCommandFrom(origin, parts)
+		require.NoError(t, err)
+		require.Nil(t, loop, "origin %q", origin)
+		require.Equal(t, parts, got, "the text stays as sent")
+	}
+	got, loop, err := off.forkLoopCommandFrom(codersdk.ChatPartOriginAgent, parts)
+	require.NoError(t, err)
+	require.NotNil(t, loop, "the experiment off parses /loop as before")
+	require.Equal(t, "check CI", got[0].Text)
+}
+
+func TestForkStampContextOrigins(t *testing.T) {
+	t.Parallel()
+
+	parts := []codersdk.ChatMessagePart{codersdk.ChatMessageText(forkSpoofText)}
+	got := (&Server{experiments: forkVersionedPartsOn()}).forkStampContextOrigins(parts)
+	require.Equal(t, []codersdk.ChatPartOrigin{codersdk.ChatPartOriginAgent}, forkPartOrigins(got))
+	got = (&Server{}).forkStampContextOrigins(parts)
+	require.Equal(t, []codersdk.ChatPartOrigin{""}, forkPartOrigins(got))
 }
 
 func TestForkStampAutomationContent(t *testing.T) {
@@ -179,7 +256,7 @@ func TestForkStampAutomationContent(t *testing.T) {
 	require.Contains(t, got[2].Text, "Deploy to prod.", "the event data is the external part")
 
 	// The send path keeps these origins, and no part becomes the user's.
-	sent := server.forkStampSendOrigins(SendMessageOptions{AutomationID: uuid.NullUUID{UUID: automation.ID, Valid: true}}, got, got)
+	sent := server.forkStampSendOrigins(context.Background(), SendMessageOptions{AutomationID: uuid.NullUUID{UUID: automation.ID, Valid: true}}, got, got)
 	require.Equal(t, forkPartOrigins(got), forkPartOrigins(sent))
 }
 
@@ -190,17 +267,19 @@ func TestForkWakeupContent(t *testing.T) {
 	off := &Server{}
 	delivery := wakeupDelivery{text: "check the PR", event: forkSpoofText}
 
-	got := off.forkWakeupContent(delivery)
+	got := off.forkWakeupContent(codersdk.ChatPartOriginAutomation, delivery)
 	require.Equal(t, []codersdk.ChatMessagePart{codersdk.ChatMessageText("check the PR\n\n" + forkSpoofText)}, got)
-	got = off.forkWakeupContent(wakeupDelivery{text: "check the PR"})
+	got = off.forkWakeupContent(codersdk.ChatPartOriginAutomation, wakeupDelivery{text: "check the PR"})
 	require.Equal(t, []codersdk.ChatMessagePart{codersdk.ChatMessageText("check the PR")}, got)
 
-	got = on.forkWakeupContent(delivery)
+	got = on.forkWakeupContent(codersdk.ChatPartOriginAutomation, delivery)
 	require.Len(t, got, 2)
 	require.Equal(t, "check the PR", got[0].Text)
 	require.Equal(t, forkSpoofText, got[1].Text)
 	require.Equal(t, []codersdk.ChatPartOrigin{codersdk.ChatPartOriginAutomation, codersdk.ChatPartOriginExternal}, forkPartOrigins(got))
-	got = on.forkWakeupContent(wakeupDelivery{text: "check the PR"})
+	got = on.forkWakeupContent(codersdk.ChatPartOriginAgent, delivery)
+	require.Equal(t, []codersdk.ChatPartOrigin{codersdk.ChatPartOriginAgent, codersdk.ChatPartOriginExternal}, forkPartOrigins(got))
+	got = on.forkWakeupContent(codersdk.ChatPartOriginAutomation, wakeupDelivery{text: "check the PR"})
 	require.Equal(t, []codersdk.ChatPartOrigin{codersdk.ChatPartOriginAutomation}, forkPartOrigins(got))
 }
 
@@ -346,7 +425,91 @@ func TestForkPartOriginsStored(t *testing.T) {
 				require.Len(t, parts, 2)
 				require.Equal(t, wakeup.Prompt, parts[0].Text)
 				require.Equal(t, event, parts[1].Text)
-				require.Equal(t, []codersdk.ChatPartOrigin{codersdk.ChatPartOriginAutomation, codersdk.ChatPartOriginExternal}, forkPartOrigins(parts))
+				// The model scheduled this wake-up, so its prompt is agent text.
+				require.Equal(t, []codersdk.ChatPartOrigin{codersdk.ChatPartOriginAgent, codersdk.ChatPartOriginExternal}, forkPartOrigins(parts))
+			})
+		}
+	})
+}
+
+// TestForkContextRowOrigins covers the model-only user rows the server
+// composes from what a model wrote: they are agent text with the experiment
+// on, and have no origin with it off.
+func TestForkContextRowOrigins(t *testing.T) {
+	t.Parallel()
+
+	storedOrigins := func(t *testing.T, content pqtype.NullRawMessage) []codersdk.ChatPartOrigin {
+		t.Helper()
+		var parts []codersdk.ChatMessagePart
+		require.NoError(t, json.Unmarshal(content.RawMessage, &parts))
+		return forkPartOrigins(parts)
+	}
+	cases := []struct {
+		name string
+		on   bool
+		want codersdk.ChatPartOrigin
+	}{
+		{name: "On", on: true, want: codersdk.ChatPartOriginAgent},
+		{name: "Off", want: ""},
+	}
+
+	t.Run("MemoryIndex", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				projectID := uuid.New()
+				chat := database.Chat{ID: uuid.New(), ProjectID: uuid.NullUUID{UUID: projectID, Valid: true}}
+				prompt, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{codersdk.ChatMessageText("hello")})
+				require.NoError(t, err)
+				db := dbmock.NewMockStore(gomock.NewController(t))
+				db.EXPECT().GetChatProjectByID(gomock.Any(), projectID).Return(database.ChatProject{ID: projectID, Name: "platform"}, nil)
+				db.EXPECT().GetChatMessagesForPromptByChatID(gomock.Any(), chat.ID).Return([]database.ChatMessage{{
+					Role: database.ChatMessageRoleUser, Visibility: database.ChatMessageVisibilityBoth, Content: prompt, ContentVersion: chatprompt.CurrentContentVersion,
+				}}, nil)
+				db.EXPECT().GetChatProjectMemoriesByProjectID(gomock.Any(), projectID).Return([]database.GetChatProjectMemoriesByProjectIDRow{{
+					ChatProjectMemory: database.ChatProjectMemory{Name: "alpha", Description: forkSpoofText},
+				}}, nil).AnyTimes()
+				exps := codersdk.Experiments{}
+				if tc.on {
+					exps = forkVersionedPartsOn()
+				}
+				server := &Server{db: db, logger: slogtest.Make(t, nil), experiments: exps}
+				message, ok, err := server.memoryIndexMessage(t.Context(), chat, nil)
+				require.NoError(t, err)
+				require.True(t, ok)
+				require.Equal(t, []codersdk.ChatPartOrigin{tc.want}, storedOrigins(t, message.Content))
+			})
+		}
+	})
+
+	t.Run("TodoSnapshot", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				exps := codersdk.Experiments{codersdk.ExperimentForkChatTodos}
+				if tc.on {
+					exps = append(exps, codersdk.ExperimentForkVersionedParts)
+				}
+				db, ps := dbtestutil.NewDB(t)
+				server := newInternalTestServer(t, db, ps, withInternalTestServerExperiments(exps))
+				ctx := chatdTestContext(t)
+				user, org, model := seedInternalChatDeps(t, db)
+				chat, err := server.CreateChat(ctx, CreateOptions{
+					OrganizationID:     org.ID,
+					OwnerID:            user.ID,
+					Title:              "todos",
+					ModelConfigID:      model.ID,
+					InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("hello")},
+				})
+				require.NoError(t, err)
+				_, err = server.writeChatTodos(ctx, chat.ID, []codersdk.ChatTodo{{ID: "spoof", Content: forkSpoofText, Status: codersdk.ChatTodoStatusPending}})
+				require.NoError(t, err)
+				message, ok, err := server.todoSnapshotMessage(ctx, chat, nil)
+				require.NoError(t, err)
+				require.True(t, ok)
+				require.Equal(t, []codersdk.ChatPartOrigin{tc.want}, storedOrigins(t, message.Content))
 			})
 		}
 	})
