@@ -197,6 +197,16 @@ func TestAdaptNeverTightens(t *testing.T) {
 		schema:   `{"properties": {"p": {"type": "array", "contains": {"dependencies": {"x": ["y"]}}, "maxContains": 1}}}`,
 		reading:  `{"properties": {"p": {"type": "array", "contains": {"dependentRequired": {"x": ["y"]}}, "maxContains": 1}}}`,
 		instance: `{"p": [{"x": 1}, {}]}`,
+	}, {
+		name:     "LegacyDependenciesUnderIfWithUnevaluated",
+		schema:   `{"properties": {"p": {"if": {"dependencies": {"x": ["y"]}}, "then": {"properties": {"z": {}}}, "unevaluatedProperties": false}}}`,
+		reading:  `{"properties": {"p": {"if": {"dependentRequired": {"x": ["y"]}}, "then": {"properties": {"z": {}}}, "unevaluatedProperties": false}}}`,
+		instance: `{"p": {"z": 1}}`,
+	}, {
+		name:     "LegacyDependenciesUnderAllOfWithUnevaluated",
+		schema:   `{"properties": {"p": {"allOf": [{"if": {"dependencies": {"x": ["y"]}}, "then": {"properties": {"z": {}}}}], "unevaluatedProperties": false}}}`,
+		reading:  `{"properties": {"p": {"allOf": [{"if": {"dependentRequired": {"x": ["y"]}}, "then": {"properties": {"z": {}}}}], "unevaluatedProperties": false}}}`,
+		instance: `{"p": {"z": 1}}`,
 	}} {
 		families := []forkmcpschema.Family{forkmcpschema.FamilyOpenAI, forkmcpschema.FamilyAnthropic, forkmcpschema.FamilyGoogle}
 		if tc.reading != "" {
@@ -378,19 +388,27 @@ func TestFamilyFor(t *testing.T) {
 }
 
 // TestAdaptGeminiShapeType pins the type a Gemini copy gives a schema that
-// has properties or items but no type. Gemini takes one type per schema and
-// the fantasy converter reads a missing type as a string, so the shape
-// keyword picks the type.
+// has properties, items or union values but no type. Gemini takes one type
+// per schema and the fantasy converter reads a missing type as a string, so
+// the shape keyword or the values pick the type.
 func TestAdaptGeminiShapeType(t *testing.T) {
 	t.Parallel()
 
 	properties, _, err := forkmcpschema.Adapt(map[string]any{"properties": map[string]any{
 		"o": map[string]any{"properties": map[string]any{"x": map[string]any{"type": "string"}}},
 		"a": map[string]any{"items": map[string]any{"type": "string"}},
+		// Gemini enums hold strings only, so a numeric union keeps the
+		// type its values imply.
+		"i": map[string]any{"anyOf": []any{map[string]any{"const": 1.0}, map[string]any{"const": 2.0}}},
+		"n": map[string]any{"oneOf": []any{map[string]any{"enum": []any{1.0}}, map[string]any{"const": 1.5}, map[string]any{"const": nil}}},
+		"b": map[string]any{"anyOf": []any{map[string]any{"const": true}, map[string]any{"const": false}}},
 	}}, forkmcpschema.FamilyGoogle)
 	require.NoError(t, err)
 	require.Equal(t, map[string]any{
 		"o": map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{"type": "string"}}},
 		"a": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"i": map[string]any{"type": "integer"},
+		"n": map[string]any{"type": "number", "nullable": true},
+		"b": map[string]any{"type": "boolean"},
 	}, properties)
 }
