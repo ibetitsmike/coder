@@ -10,8 +10,8 @@ Versioned parts carry that information in the stored message, so no reader has t
 
 Status: the part fields, kinds, builders and decoders in `codersdk` are in place, and so are the readers in API responses, transcripts and model prompts.
 The experiment is in place, the server stamps `origin` on the paths that [Origin assignment](#origin-assignment) lists, and it writes question answers as `question-answer` parts.
-The web UI renderer comes in a later pull request of #597, and the selection UI of #598 writes `inline-comment` parts.
-Until then, this page describes the intended behavior of those parts in the web UI.
+The web UI renders both kinds and the origin of a message, as [Web UI](#web-ui) describes.
+The selection UI of #598 will write `inline-comment` parts. Until then no path writes them, because the server turns every incoming versioned part into plain text.
 
 ## The part
 
@@ -87,6 +87,22 @@ They apply the audience and redaction rules whether the experiment is on or off.
 
 The model always gets `text`, with the provenance marker below.
 The server writes `text` as the model's view of the part, so the model does not need a renderer per kind.
+
+### Web UI
+
+The web UI reads parts in `site/src/pages/AgentsPage/components/ChatElements/tools/forkVersionedParts.ts`.
+It renders the payload of a message's first part only when the experiment is on, the part decodes, and the first rendered block is exactly the part's `text`.
+Otherwise it renders the blocks from `text`, so the content appears once either way.
+
+- A `question-answer` payload shows under the Answer label. A secret answer shows a fixed notice, never the stored text, and a declined answer says so.
+- An `inline-comment` payload shows the quote as a Markdown quote, then the comment.
+- With the experiment on, a message whose origin isn't `user` shows a label that names its origin, such as "From an integration".
+
+The web UI reads `origin`, not the text, whether the experiment is on or off.
+Text whose origin isn't `user` is never shown as an answer, never gets the answer prefix back when the user edits it, and never answers a specific question.
+It still ends a blocking question without a response, as any later message does.
+Only text of origin `agent`, or of a legacy row, is read as a family message envelope, so text the user typed that looks like one stays text.
+A legacy row has no origin and otherwise reads as before this contract.
 
 ## Audience
 
