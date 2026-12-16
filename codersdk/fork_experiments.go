@@ -30,6 +30,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkCompactionRecovery,
 	ExperimentForkTaskTool,
 	ExperimentForkToolOrdering,
+	ExperimentForkMCPSchemaCompat,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -124,11 +125,18 @@ const ExperimentForkTaskTool Experiment = "fork-task-tool"
 // failure.
 const ExperimentForkToolOrdering Experiment = "fork-tool-ordering"
 
+// ExperimentForkMCPSchemaCompat sends each MCP tool to the model with an
+// input schema the provider accepts, with local $ref pointers inlined. A tool
+// whose schema cannot be converted is left out of the step, and the user sees
+// a notice that names it.
+const ExperimentForkMCPSchemaCompat Experiment = "fork-mcp-schema-compat"
+
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".
 var forkExperimentDisplayNames = map[Experiment]string{
 	ExperimentForkHTMLAttachments: "Fork HTML Attachments",
 	ExperimentForkAPNsPush:        "Fork APNs Push",
+	ExperimentForkMCPSchemaCompat: "Fork MCP Schema Compat",
 }
 
 // forkExperimentDisplayName returns the display name of a fork experiment
