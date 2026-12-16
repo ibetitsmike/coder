@@ -18,7 +18,7 @@ import {
 // shows it after a reconnect replays the step and once the step is saved.
 // The reconnect itself is covered by forkParallelWorkspaceStart.test.tsx,
 // and scroll-follow through it by
-// e2e/tests/agents/forkParallelWorkspaceStartScroll.spec.ts. Issue #601.
+// AgentChatPage/ForkParallelWorkspaceStartScroll.stories.tsx. Issue #601.
 
 const startCallID = "call-start-workspace";
 const readCallID = "call-read-file";
