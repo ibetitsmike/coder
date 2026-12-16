@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/coderd/x/chatd/forkmcpschema"
@@ -47,6 +48,85 @@ func TestResolveGolden(t *testing.T) {
 			requireGolden(t, filepath.Join("testdata", name+".resolved.golden"), result)
 		})
 	}
+}
+
+// TestResolveNeverTightens validates instances that the original schema
+// accepts against the resolved copy. The MCP server validates arguments
+// against the original, so the copy may accept more but never less.
+func TestResolveNeverTightens(t *testing.T) {
+	t.Parallel()
+
+	const node = `"node": {"type": "object", "properties": {"children": {"type": "array", "items": {"$ref": "#/$defs/node"}}}}`
+	// notNode is an object but not a node: its grandchild is a number.
+	const notNode = `{"children": [{"children": [1]}]}`
+	for _, tc := range []struct {
+		name     string
+		schema   string
+		instance string
+	}{{
+		name:     "InteractingSibling",
+		schema:   `{"properties": {"tags": {"$ref": "#/$defs/tags", "minContains": 2}}, "$defs": {"tags": {"type": "array", "contains": {"type": "string"}}}}`,
+		instance: `{"tags": ["a"]}`,
+	}, {
+		name:     "UnevaluatedSibling",
+		schema:   `{"properties": {"p": {"$ref": "#/$defs/p", "unevaluatedProperties": false}}, "$defs": {"p": {"properties": {"a": {}}}}}`,
+		instance: `{"p": {"a": 1}}`,
+	}, {
+		name:     "Draft07IgnoresSiblings",
+		schema:   `{"$schema": "http://json-schema.org/draft-07/schema#", "properties": {"p": {"$ref": "#/definitions/s", "maxLength": 1}}, "definitions": {"s": {"type": "string"}}}`,
+		instance: `{"p": "abc"}`,
+	}, {
+		name:     "RecursionUnderNot",
+		schema:   `{"properties": {"excluded": {"not": {"$ref": "#/$defs/node"}}}, "$defs": {` + node + `}}`,
+		instance: `{"excluded": ` + notNode + `}`,
+	}, {
+		name:     "RecursionUnderIf",
+		schema:   `{"properties": {"c": {"if": {"$ref": "#/$defs/node"}, "then": {"required": ["name"]}}}, "$defs": {` + node + `}}`,
+		instance: `{"c": ` + notNode + `}`,
+	}, {
+		name:     "RecursionUnderContains",
+		schema:   `{"properties": {"l": {"contains": {"$ref": "#/$defs/node"}, "maxContains": 1}}, "$defs": {` + node + `}}`,
+		instance: `{"l": [{"children": []}, ` + notNode + `]}`,
+	}, {
+		name: "RecursionUnderOneOf",
+		schema: `{"properties": {"t": {"$ref": "#/$defs/tree"}}, "$defs": {"tree": {"oneOf": [
+			{"type": "object", "required": ["kids"], "properties": {"kids": {"type": "array", "items": {"$ref": "#/$defs/tree"}}}},
+			{"type": "object", "required": ["leaf"]}
+		]}}}`,
+		instance: `{"t": {"leaf": 1, "kids": [{"other": 1}]}}`,
+	}, {
+		name:     "RecursionUnderUnevaluated",
+		schema:   `{"properties": {"t": {"$ref": "#/$defs/node"}}, "$defs": {"node": {"type": "object", "properties": {"name": {}, "child": {"$ref": "#/$defs/node", "unevaluatedProperties": false}}}}}`,
+		instance: `{"t": {"child": {"name": "x"}}}`,
+	}, {
+		name:     "PercentEncodedSeparator",
+		schema:   `{"properties": {"p": {"$ref": "#/%24defs%2Fs"}}, "$defs": {"s": {"type": "string"}}, "$defs/s": {"type": "integer"}}`,
+		instance: `{"p": "x"}`,
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var original map[string]any
+			require.NoError(t, json.Unmarshal([]byte(tc.schema), &original))
+			resolved, err := forkmcpschema.Resolve(original)
+			require.NoError(t, err)
+			requireValid(t, original, tc.instance)
+			requireValid(t, resolved, tc.instance)
+		})
+	}
+}
+
+func requireValid(t *testing.T, schema map[string]any, instance string) {
+	t.Helper()
+	raw, err := json.Marshal(schema)
+	require.NoError(t, err)
+	var s jsonschema.Schema
+	require.NoError(t, json.Unmarshal(raw, &s))
+	validator, err := s.Resolve(nil)
+	require.NoError(t, err)
+	var value any
+	require.NoError(t, json.Unmarshal([]byte(instance), &value))
+	require.NoError(t, validator.Validate(value), "schema %s", raw)
 }
 
 func TestResolveBounds(t *testing.T) {

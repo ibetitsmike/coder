@@ -43,13 +43,11 @@
               "high"
             ],
             "type": "string"
-          },
-          {
-            "enum": [
-              "low",
-              "high"
-            ]
           }
+        ],
+        "enum": [
+          "low",
+          "high"
         ]
       }
     },

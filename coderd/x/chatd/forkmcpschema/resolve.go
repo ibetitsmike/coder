@@ -7,6 +7,7 @@ package forkmcpschema
 import (
 	"maps"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,13 +43,18 @@ func setOf(keys ...string) map[string]bool {
 // Resolve returns a deep copy of schema with every local $ref inlined and
 // the definition containers removed. A reference back into a schema that is
 // still being inlined becomes a stub with the target's type and description.
-// Resolve fails on remote, relative, anchor and dynamic references, and when
-// the inlined schema would pass the node or depth bound. Errors name JSON
-// pointer paths only, never a reference value, because a reference URL can
-// hold credentials.
+// Resolve fails on remote, relative, anchor and dynamic references, on
+// embedded schema resources, and when the inlined schema would pass the node
+// or depth bound. Errors name JSON pointer paths only, never a reference
+// value, because a reference URL can hold credentials.
 func Resolve(schema map[string]any) (map[string]any, error) {
-	r := &resolver{root: schema, stack: []string{"#"}}
-	out, err := r.schema(schema, "", 0)
+	// Fragment references resolve against the root. A nested $id starts a
+	// resource of its own, which Resolve rejects, so only the root may set it.
+	root := maps.Clone(schema)
+	delete(root, "$id")
+	dialect, _ := root["$schema"].(string)
+	r := &resolver{root: root, stack: []string{"#"}, legacy: legacyDialect.MatchString(dialect)}
+	out, err := r.schema(root, "", 0)
 	if err != nil {
 		return nil, err
 	}
@@ -59,11 +65,19 @@ func Resolve(schema map[string]any) (map[string]any, error) {
 	return resolved, nil
 }
 
+// legacyDialect matches the drafts in which keywords next to a $ref are
+// ignored.
+var legacyDialect = regexp.MustCompile(`/draft-0[4-7]/`)
+
 type resolver struct {
 	root  map[string]any
 	nodes int
 	// stack holds the pointers of the references being inlined.
 	stack []string
+	// stubs counts the recursion stubs written so far.
+	stubs int
+	// legacy is set when the root names draft-04, draft-06 or draft-07.
+	legacy bool
 }
 
 func where(path string) string { return "#" + path }
@@ -87,46 +101,97 @@ func (r *resolver) schema(value any, path string, depth int) (any, error) {
 }
 
 func (r *resolver) object(s map[string]any, path string, depth int) (any, error) {
-	for _, keyword := range []string{"$dynamicRef", "$recursiveRef"} {
+	for _, keyword := range []string{"$dynamicRef", "$recursiveRef", "$id"} {
 		if _, ok := s[keyword]; ok {
 			return nil, xerrors.Errorf("%s: %s is not supported", where(path), keyword)
 		}
 	}
+	start := r.stubs
 	out := make(map[string]any, len(s))
+	widened := map[string]bool{}
 	// Sorted order keeps the error for a schema the same on every run.
 	for _, keyword := range slices.Sorted(maps.Keys(s)) {
 		if metaKeywords[keyword] || keyword == "$ref" {
 			continue
 		}
+		stubs := r.stubs
 		child, err := r.keyword(keyword, s[keyword], path+"/"+keyword, depth)
 		if err != nil {
 			return nil, err
 		}
 		out[keyword] = child
+		widened[keyword] = r.stubs > stubs
 	}
+	relax(out, widened)
+	resolved, hasRef, err := r.ref(s, path, depth)
+	if err != nil {
+		return nil, err
+	}
+	if r.stubs > start {
+		// A stub evaluates fewer properties and items than the schema it
+		// replaces, which would make unevaluated keywords reject more.
+		delete(out, "unevaluatedProperties")
+		delete(out, "unevaluatedItems")
+	}
+	if !hasRef {
+		return out, nil
+	}
+	if r.legacy {
+		maps.DeleteFunc(out, func(keyword string, _ any) bool { return !annotations[keyword] })
+	}
+	return withSiblings(resolved, out), nil
+}
+
+// ref resolves the $ref of s, if s has one.
+func (r *resolver) ref(s map[string]any, path string, depth int) (any, bool, error) {
 	ref, ok := s["$ref"]
 	if !ok {
-		return out, nil
+		return nil, false, nil
 	}
 	refPath := path + "/$ref"
 	pointer, ok := ref.(string)
 	if !ok {
-		return nil, xerrors.Errorf("%s: $ref must be a string", where(refPath))
+		return nil, true, xerrors.Errorf("%s: $ref must be a string", where(refPath))
 	}
-	target, err := r.lookup(pointer, refPath)
+	target, canonical, err := r.lookup(pointer, refPath)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
-	if slices.Contains(r.stack, pointer) {
-		return withSiblings(cycleStub(target), out), nil
+	if slices.Contains(r.stack, canonical) {
+		r.stubs++
+		return cycleStub(target), true, nil
 	}
-	r.stack = append(r.stack, pointer)
+	r.stack = append(r.stack, canonical)
 	resolved, err := r.schema(target, refPath, depth+1)
 	r.stack = r.stack[:len(r.stack)-1]
-	if err != nil {
-		return nil, err
+	return resolved, true, err
+}
+
+// relax drops what a recursion stub would tighten. A stub accepts more than
+// the schema it replaces. That only widens most keywords, but it makes not
+// reject more, changes which if branch applies, lets more oneOf branches
+// match at once and lets contains count more items against maxContains.
+func relax(out map[string]any, widened map[string]bool) {
+	if widened["not"] {
+		delete(out, "not")
 	}
-	return withSiblings(resolved, out), nil
+	if widened["if"] {
+		delete(out, "if")
+		delete(out, "then")
+		delete(out, "else")
+	}
+	if widened["contains"] {
+		delete(out, "maxContains")
+	}
+	if widened["oneOf"] {
+		if _, ok := out["anyOf"]; ok {
+			allOf, _ := out["allOf"].([]any)
+			out["allOf"] = append(allOf, map[string]any{"anyOf": out["oneOf"]})
+		} else {
+			out["anyOf"] = out["oneOf"]
+		}
+		delete(out, "oneOf")
+	}
 }
 
 // keyword copies one keyword value, resolving the subschemas it holds.
@@ -189,40 +254,48 @@ func (r *resolver) schemaList(value any, path string, depth int) (any, error) {
 	return out, nil
 }
 
-// lookup finds the schema that a local JSON pointer reference names.
-func (r *resolver) lookup(ref, path string) (any, error) {
-	if ref == "#" {
-		return r.root, nil
+// lookup finds the schema that a local JSON pointer reference names. It
+// also returns the percent-decoded reference, so that two spellings of one
+// pointer count as the same reference.
+func (r *resolver) lookup(ref, path string) (any, string, error) {
+	unsupported := xerrors.Errorf("%s: only local JSON pointer references are supported", where(path))
+	if !strings.HasPrefix(ref, "#") {
+		return nil, "", unsupported
 	}
-	if !strings.HasPrefix(ref, "#/") {
-		return nil, xerrors.Errorf("%s: only local JSON pointer references are supported", where(path))
+	// The fragment is percent-decoded as a whole before it is split, since
+	// %2F decodes to a separator.
+	pointer, err := url.PathUnescape(ref[1:])
+	if err != nil {
+		return nil, "", xerrors.Errorf("%s: the reference is not a valid JSON pointer", where(path))
+	}
+	if pointer == "" {
+		return r.root, "#", nil
+	}
+	if !strings.HasPrefix(pointer, "/") {
+		return nil, "", unsupported
 	}
 	missing := xerrors.Errorf("%s: the reference names a schema that does not exist", where(path))
 	var node any = r.root
-	for _, token := range strings.Split(ref[2:], "/") {
-		unescaped, err := url.PathUnescape(token)
-		if err != nil {
-			return nil, xerrors.Errorf("%s: the reference is not a valid JSON pointer", where(path))
-		}
-		unescaped = strings.ReplaceAll(strings.ReplaceAll(unescaped, "~1", "/"), "~0", "~")
+	for _, token := range strings.Split(pointer[1:], "/") {
+		token = strings.ReplaceAll(strings.ReplaceAll(token, "~1", "/"), "~0", "~")
 		switch n := node.(type) {
 		case map[string]any:
-			next, ok := n[unescaped]
+			next, ok := n[token]
 			if !ok {
-				return nil, missing
+				return nil, "", missing
 			}
 			node = next
 		case []any:
-			i, err := strconv.Atoi(unescaped)
+			i, err := strconv.Atoi(token)
 			if err != nil || i < 0 || i >= len(n) {
-				return nil, missing
+				return nil, "", missing
 			}
 			node = n[i]
 		default:
-			return nil, missing
+			return nil, "", missing
 		}
 	}
-	return node, nil
+	return node, "#" + pointer, nil
 }
 
 func escapePointer(name string) string {
@@ -247,28 +320,33 @@ func cycleStub(target any) any {
 }
 
 // withSiblings applies the keywords next to a $ref to the resolved target.
-// Annotations and new keywords merge into the target; a validation keyword
-// that the target also sets keeps both schemas under allOf.
+// Annotations merge into the target. Validation keywords stay in their own
+// schema next to an allOf that holds the target, as the $ref did, because
+// keywords such as minContains and contains interact when they share one.
 func withSiblings(resolved any, siblings map[string]any) any {
 	if len(siblings) == 0 {
 		return resolved
 	}
-	target, ok := resolved.(map[string]any)
-	if !ok {
-		if b, _ := resolved.(bool); b {
-			return siblings
-		}
-		return map[string]any{"allOf": []any{resolved, siblings}}
+	if target, ok := resolved.(map[string]any); ok && onlyAnnotations(siblings) {
+		merged := maps.Clone(target)
+		maps.Copy(merged, siblings)
+		return merged
 	}
-	for keyword := range siblings {
-		if _, conflict := target[keyword]; conflict && !annotations[keyword] {
-			return map[string]any{"allOf": []any{target, siblings}}
+	if b, _ := resolved.(bool); b {
+		return siblings
+	}
+	allOf, _ := siblings["allOf"].([]any)
+	siblings["allOf"] = append([]any{resolved}, allOf...)
+	return siblings
+}
+
+func onlyAnnotations(schema map[string]any) bool {
+	for keyword := range schema {
+		if !annotations[keyword] {
+			return false
 		}
 	}
-	merged := make(map[string]any, len(target)+len(siblings))
-	maps.Copy(merged, target)
-	maps.Copy(merged, siblings)
-	return merged
+	return true
 }
 
 func deepCopy(value any) any {
