@@ -53,6 +53,7 @@ sql:
       - "../migrations/chatdmig/nodes/01a21f0f-c938-7cef-8dc8-cf9802b5fa40_sandbox_operations.up.sql"
       - "../migrations/chatdmig/nodes/01a22408-73c8-7464-87aa-d220bcbd50cf_sandbox_operation_leases.up.sql"
       - "../migrations/chatdmig/nodes/01a27e6f-89a0-7091-803e-d393fa5f8bfd_chat_user_notification_tool_calls.up.sql"
+      - "../migrations/chatdmig/nodes/01a27f50-6f4d-7eed-b082-59cf747f9ee9_chat_tool_call_files.up.sql"
     queries: "./queries"
     engine: "postgresql"
     gen:

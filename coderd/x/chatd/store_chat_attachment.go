@@ -97,6 +97,10 @@ func storeLinkedChatFileTx(
 		return chattool.AttachmentMetadata{}, err
 	}
 
+	if err := forkClaimToolCallFile(ctx, tx, chatID, row.ID); err != nil {
+		return chattool.AttachmentMetadata{}, err
+	}
+
 	return chattool.AttachmentMetadata{
 		FileID:    row.ID,
 		MediaType: mediaType,

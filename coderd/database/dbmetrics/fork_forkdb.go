@@ -462,6 +462,16 @@ func (f forkQueryMetricsStore) GetChatNoteCall(ctx context.Context, arg forkdb.G
 	return f.s.GetChatNoteCall(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetChatToolCallFile(ctx context.Context, arg forkdb.GetChatToolCallFileParams) (forkdb.GetChatToolCallFileRow, error) {
+	defer f.observe(ctx, "GetChatToolCallFile", time.Now())
+	return f.s.GetChatToolCallFile(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) InsertChatToolCallFile(ctx context.Context, arg forkdb.InsertChatToolCallFileParams) (int64, error) {
+	defer f.observe(ctx, "InsertChatToolCallFile", time.Now())
+	return f.s.InsertChatToolCallFile(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) ListChatHistoryRows(ctx context.Context, chatID uuid.UUID) ([]forkdb.ListChatHistoryRowsRow, error) {
 	defer f.observe(ctx, "ListChatHistoryRows", time.Now())
 	return f.s.ListChatHistoryRows(ctx, chatID)
