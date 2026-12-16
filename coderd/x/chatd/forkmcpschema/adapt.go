@@ -211,10 +211,20 @@ func toGemini(value any) map[string]any {
 		enum = []any{c}
 	}
 	if len(enum) > 0 {
-		if allStrings(enum) {
-			out["enum"] = enum
+		var values []any
+		for _, v := range enum {
+			if v == nil {
+				out["nullable"] = true
+			} else {
+				values = append(values, v)
+			}
 		}
-		setDefault(out, "type", jsonType(enum[0]))
+		if len(values) > 0 && allStrings(values) {
+			out["enum"] = values
+		}
+		if t := commonType(values); t != "" {
+			setDefault(out, "type", t)
+		}
 	}
 	if properties, ok := s["properties"].(map[string]any); ok {
 		converted := make(map[string]any, len(properties))
@@ -261,13 +271,14 @@ func toGemini(value any) map[string]any {
 // Gemini copy. Gemini has no union, so the first branch picks the type.
 // Constraints of one branch would reject the arguments of another branch,
 // so they are not merged.
-var shapeKeywords = setOf("type", "properties", "items", "prefixItems", "title", "description")
+var shapeKeywords = setOf("type", "items", "prefixItems", "title", "description")
 
 // flattenComposition merges allOf, anyOf and oneOf branches into s. Keywords
 // of s win over keywords of a branch, and properties are unioned. Required
 // names union over allOf branches only, since one anyOf branch need not
 // hold. The enums of anyOf or oneOf branches union when every branch has
-// one.
+// one. Each branch is flattened once, so the work stays linear in the size
+// of the schema.
 func flattenComposition(s map[string]any) map[string]any {
 	out := make(map[string]any, len(s))
 	for keyword, value := range s {
@@ -277,66 +288,42 @@ func flattenComposition(s map[string]any) map[string]any {
 	}
 	for _, keyword := range []string{"allOf", "anyOf", "oneOf"} {
 		branches, _ := s[keyword].([]any)
+		if keyword == "allOf" {
+			for _, branch := range branches {
+				if b, ok := branch.(map[string]any); ok {
+					mergeAllOf(out, flattenComposition(b))
+				}
+			}
+			continue
+		}
+		if len(branches) == 0 {
+			continue
+		}
+		flat := make([]map[string]any, 0, len(branches))
+		anyBranch := false
 		for _, branch := range branches {
 			b, ok := branch.(map[string]any)
 			if !ok {
+				anyBranch = true
 				continue
 			}
-			if keyword != "allOf" && b["type"] == "null" {
+			if b["type"] == "null" {
 				out["nullable"] = true
 				continue
 			}
-			mergeBranch(out, flattenComposition(b), keyword)
+			flat = append(flat, flattenComposition(b))
 		}
-		if keyword != "allOf" {
-			if enum, ok := unionEnum(branches); ok {
-				setDefault(out, "enum", enum)
-			}
-		}
+		mergeUnion(out, flat, anyBranch)
 	}
 	return out
 }
 
-// unionEnum returns the strings that the non-null branches allow, or false
-// when a branch allows more than string enums or consts. Gemini enums hold
-// strings only.
-func unionEnum(branches []any) ([]any, bool) {
-	var enum []any
-	for _, branch := range branches {
-		b, ok := branch.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		if b["type"] == "null" {
-			continue
-		}
-		b = flattenComposition(b)
-		if values, ok := b["enum"].([]any); ok {
-			enum = append(enum, values...)
-		} else if value, ok := b["const"]; ok {
-			enum = append(enum, value)
-		} else {
-			return nil, false
-		}
-	}
-	if !allStrings(enum) {
-		return nil, false
-	}
-	return dedupe(enum), len(enum) > 0
-}
-
-// mergeBranch merges src, a branch of the composition keyword, into dst.
-func mergeBranch(dst, src map[string]any, composition string) {
-	all := composition == "allOf"
+// mergeAllOf merges src, a flattened allOf branch, into dst. A property that
+// both define keeps both schemas.
+func mergeAllOf(dst, src map[string]any) {
 	for keyword, value := range src {
-		switch {
-		case keyword == "properties":
-			// A property that both define keeps both schemas, combined
-			// the way the branch combines with s.
-			combine := "anyOf"
-			if all {
-				combine = "allOf"
-			}
+		switch keyword {
+		case "properties":
 			merged, _ := dst[keyword].(map[string]any)
 			merged = maps.Clone(merged)
 			if merged == nil {
@@ -345,19 +332,81 @@ func mergeBranch(dst, src map[string]any, composition string) {
 			m, _ := value.(map[string]any)
 			for name, child := range m {
 				if existing, ok := merged[name]; ok {
-					merged[name] = map[string]any{combine: []any{existing, child}}
+					merged[name] = map[string]any{"allOf": []any{existing, child}}
 					continue
 				}
 				merged[name] = child
 			}
 			dst[keyword] = merged
-		case keyword == "required":
-			if all {
-				dst[keyword] = dedupe(append(stringList(dst[keyword]), stringList(value)...))
-			}
-		case all || shapeKeywords[keyword] || keyword == "nullable":
+		case "required":
+			dst[keyword] = dedupe(append(stringList(dst[keyword]), stringList(value)...))
+		default:
 			setDefault(dst, keyword, value)
 		}
+	}
+}
+
+// mergeUnion merges the flattened non-null branches of an anyOf or oneOf
+// into dst. anyBranch reports a branch that accepts any value. The copy may
+// accept more than the union but never less, so a property keeps a schema
+// only when every branch constrains it, and an enum survives only when
+// every branch holds string values only.
+func mergeUnion(dst map[string]any, branches []map[string]any, anyBranch bool) {
+	for _, b := range branches {
+		for keyword, value := range b {
+			if shapeKeywords[keyword] || keyword == "nullable" {
+				setDefault(dst, keyword, value)
+			}
+		}
+	}
+	var names []string
+	defs := map[string][]any{}
+	for _, b := range branches {
+		properties, _ := b["properties"].(map[string]any)
+		for _, name := range slices.Sorted(maps.Keys(properties)) {
+			if _, seen := defs[name]; !seen {
+				names = append(names, name)
+			}
+			defs[name] = append(defs[name], properties[name])
+		}
+	}
+	if len(names) > 0 {
+		merged, _ := dst["properties"].(map[string]any)
+		merged = maps.Clone(merged)
+		if merged == nil {
+			merged = map[string]any{}
+		}
+		for _, name := range names {
+			children := defs[name]
+			switch {
+			case merged[name] != nil:
+				// The schema of s holds whichever branch matches.
+			case anyBranch || len(children) < len(branches):
+				// A branch leaves the property unconstrained.
+				merged[name] = map[string]any{}
+			case len(children) == 1:
+				merged[name] = children[0]
+			default:
+				merged[name] = map[string]any{"anyOf": children}
+			}
+		}
+		dst["properties"] = merged
+	}
+	if anyBranch || len(branches) == 0 {
+		return
+	}
+	var enum []any
+	for _, b := range branches {
+		if values, ok := b["enum"].([]any); ok {
+			enum = append(enum, values...)
+		} else if value, ok := b["const"]; ok {
+			enum = append(enum, value)
+		} else {
+			return
+		}
+	}
+	if allStrings(enum) {
+		setDefault(dst, "enum", dedupe(enum))
 	}
 }
 
@@ -367,8 +416,26 @@ func setDefault(m map[string]any, key string, value any) {
 	}
 }
 
-// jsonType names the JSON type of a decoded value. Gemini enums hold strings
-// only, so a schema that loses a numeric enum keeps the type it implied.
+// commonType names the one JSON type that holds every value, or returns
+// "" when the values differ in type. Gemini enums hold strings only, so a
+// schema that loses a numeric enum keeps the type it implied.
+func commonType(values []any) string {
+	common := ""
+	for _, v := range values {
+		t := jsonType(v)
+		switch {
+		case common == "" || common == t:
+			common = t
+		case (common == "integer" && t == "number") || (common == "number" && t == "integer"):
+			common = "number"
+		default:
+			return ""
+		}
+	}
+	return common
+}
+
+// jsonType names the JSON type of a decoded value.
 func jsonType(value any) string {
 	switch v := value.(type) {
 	case bool:

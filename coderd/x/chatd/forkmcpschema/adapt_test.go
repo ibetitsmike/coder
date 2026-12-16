@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/coderd/x/chatd/forkmcpschema"
+	"github.com/coder/coder/v2/testutil"
 )
 
 // goldenProviders are the providers that each adapted golden file records.
@@ -91,6 +92,26 @@ func TestAdaptNeverTightens(t *testing.T) {
 		name:     "Draft07Tuple",
 		schema:   `{"$schema": "http://json-schema.org/draft-07/schema#", "properties": {"t": {"type": "array", "items": [{"type": "string"}], "additionalItems": {"type": "integer"}}}}`,
 		instance: `{"t": ["a", 1, 2]}`,
+	}, {
+		name:     "EnumMixedNumbers",
+		schema:   `{"properties": {"p": {"enum": [1, 1.5]}}}`,
+		instance: `{"p": 1.5}`,
+	}, {
+		name:     "EnumWithNull",
+		schema:   `{"properties": {"p": {"enum": [null, "x"]}}}`,
+		instance: `{"p": null}`,
+	}, {
+		name:     "EnumMixedTypes",
+		schema:   `{"properties": {"p": {"enum": ["a", 2]}}}`,
+		instance: `{"p": 2}`,
+	}, {
+		name:     "UnionPropertyUnconstrainedInOtherBranch",
+		schema:   `{"anyOf": [{"type": "object", "properties": {"value": {"type": "string"}}}, {"type": "object", "properties": {"other": {"type": "string"}}}]}`,
+		instance: `{"value": 1, "other": "x"}`,
+	}, {
+		name:     "NestedUnionPropertyUnconstrainedInOtherBranch",
+		schema:   `{"properties": {"p": {"oneOf": [{"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"]}, {"type": "object", "properties": {"b": {"type": "integer"}}, "required": ["b"]}]}}}`,
+		instance: `{"p": {"a": 1, "b": 2}}`,
 	}} {
 		for _, family := range []forkmcpschema.Family{forkmcpschema.FamilyOpenAI, forkmcpschema.FamilyAnthropic, forkmcpschema.FamilyGoogle} {
 			t.Run(fmt.Sprintf("%s/%s", tc.name, family), func(t *testing.T) {
@@ -105,10 +126,66 @@ func TestAdaptNeverTightens(t *testing.T) {
 					adapted["required"] = required
 				}
 				requireValid(t, original, tc.instance)
+				if family == forkmcpschema.FamilyGoogle {
+					adapted = openAPINullable(adapted).(map[string]any)
+				}
 				requireValid(t, adapted, tc.instance)
 			})
 		}
 	}
+}
+
+// TestAdaptNestedUnionsStayLinear adapts a chain of nested unions that
+// takes exponential work when each level flattens its branches twice.
+func TestAdaptNestedUnionsStayLinear(t *testing.T) {
+	t.Parallel()
+
+	node := map[string]any{"type": "string"}
+	for range 30 {
+		node = map[string]any{"anyOf": []any{node, map[string]any{"type": "string", "enum": []any{"x"}}}}
+	}
+	ctx := testutil.Context(t, testutil.WaitShort)
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := forkmcpschema.Adapt(map[string]any{"properties": map[string]any{"p": node}}, forkmcpschema.FamilyGoogle)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("adapting nested unions did not finish")
+	}
+}
+
+// openAPINullable rewrites the Gemini nullable keyword, which JSON Schema
+// validators ignore, into a union with null.
+func openAPINullable(node any) any {
+	m, ok := node.(map[string]any)
+	if !ok {
+		return node
+	}
+	out := map[string]any{}
+	for key, value := range m {
+		switch key {
+		case "nullable":
+		case "properties":
+			children, _ := value.(map[string]any)
+			converted := map[string]any{}
+			for name, child := range children {
+				converted[name] = openAPINullable(child)
+			}
+			out[key] = converted
+		case "items":
+			out[key] = openAPINullable(value)
+		default:
+			out[key] = value
+		}
+	}
+	if nullable, _ := m["nullable"].(bool); nullable {
+		return map[string]any{"anyOf": []any{out, map[string]any{"type": "null"}}}
+	}
+	return out
 }
 
 // requireDialect checks that a converted copy holds no keyword its family
