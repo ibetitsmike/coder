@@ -1,0 +1,113 @@
+// This file is fork code: the fork-secret-warnings scanner. It runs the
+// portable ruleset in forkSecretRules.json over chat text in the browser and
+// reports where a value that looks like a credential is. A match carries the
+// rule and its offsets only, never the matched value, so callers cannot copy a
+// value into warning text, logs or telemetry by accident.
+
+import ruleset from "./forkSecretRules.json";
+
+type ForkSecretRule = {
+	id: string;
+	label: string;
+	pattern: string;
+	caseInsensitive?: boolean;
+	valueGroup?: number;
+	minEntropy?: number;
+	minClasses?: number;
+	excludeValue?: string;
+};
+
+type ForkSecretMatch = {
+	ruleId: string;
+	label: string;
+	/** Offset of the first matched character in the scanned text. */
+	start: number;
+	/** Offset after the last matched character in the scanned text. */
+	end: number;
+};
+
+type CompiledRule = ForkSecretRule & {
+	regex: RegExp;
+	exclude?: RegExp;
+};
+
+const compiledRules: readonly CompiledRule[] = (
+	ruleset.rules as ForkSecretRule[]
+).map((rule) => ({
+	...rule,
+	regex: new RegExp(rule.pattern, rule.caseInsensitive ? "gi" : "g"),
+	exclude: rule.excludeValue ? new RegExp(rule.excludeValue) : undefined,
+}));
+
+/** Shannon entropy of value in bits per character. */
+export const forkSecretEntropy = (value: string): number => {
+	if (!value) {
+		return 0;
+	}
+	const counts = new Map<string, number>();
+	for (const char of value) {
+		counts.set(char, (counts.get(char) ?? 0) + 1);
+	}
+	let entropy = 0;
+	for (const count of counts.values()) {
+		const p = count / value.length;
+		entropy -= p * Math.log2(p);
+	}
+	return entropy;
+};
+
+/** How many of lower case, upper case, digit and other value contains. */
+export const forkSecretCharClasses = (value: string): number =>
+	[/[a-z]/, /[A-Z]/, /[0-9]/, /[^a-zA-Z0-9]/].filter((re) => re.test(value))
+		.length;
+
+const isSecretValue = (rule: CompiledRule, value: string): boolean =>
+	(rule.minEntropy === undefined ||
+		forkSecretEntropy(value) >= rule.minEntropy) &&
+	(rule.minClasses === undefined ||
+		forkSecretCharClasses(value) >= rule.minClasses) &&
+	!rule.exclude?.test(value);
+
+/**
+ * The places in text that look like credentials, ordered by start offset.
+ * Matches of different rules can overlap.
+ */
+export const scanForkSecrets = (text: string): ForkSecretMatch[] => {
+	const matches: ForkSecretMatch[] = [];
+	if (!text) {
+		return matches;
+	}
+	for (const rule of compiledRules) {
+		rule.regex.lastIndex = 0;
+		for (
+			let match = rule.regex.exec(text);
+			match !== null;
+			match = rule.regex.exec(text)
+		) {
+			if (match[0] === "") {
+				rule.regex.lastIndex++;
+				continue;
+			}
+			const value =
+				rule.valueGroup === undefined ? match[0] : match[rule.valueGroup];
+			if (value !== undefined && isSecretValue(rule, value)) {
+				matches.push({
+					ruleId: rule.id,
+					label: rule.label,
+					start: match.index,
+					end: match.index + match[0].length,
+				});
+			}
+		}
+	}
+	return matches.sort((a, b) => a.start - b.start || a.end - b.end);
+};
+
+/** Whether text holds anything that looks like a credential. */
+export const hasForkSecret = (text: string): boolean =>
+	scanForkSecrets(text).length > 0;
+
+/** The distinct labels of matches, in order of first appearance. */
+export const forkSecretLabels = (
+	matches: readonly ForkSecretMatch[],
+): string[] => [...new Set(matches.map((match) => match.label))];

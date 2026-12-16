@@ -374,6 +374,15 @@ When you pick a workspace that another active chat already uses, the composer sh
 The warning doesn't name the other chats, and you can close it or select **Don't show again**.
 The full page, [Chat scratch directories](https://github.com/ibetitsmike/coder/blob/main/docs/fork/chat-scratch.md), is in this fork's repository.
 
+## Secret warnings
+
+With the `fork-secret-warnings` experiment, the chat composer checks its text in the browser for credentials such as cloud keys, GitHub tokens, private key blocks and JSON Web Tokens.
+It highlights each match, doesn't save that text as a draft, keeps a large paste that holds one in the editor instead of attaching it, and asks before it sends.
+**Edit** sends nothing, and **Send anyway** sends the reviewed text one time.
+The warning names the kind of credential and never repeats the value.
+To turn it on, start the server with `--experiments=fork-secret-warnings` or add `fork-secret-warnings` to `CODER_EXPERIMENTS`.
+The full page, [Secret warnings](https://github.com/ibetitsmike/coder/blob/main/docs/fork/secret-warnings.md), is in this fork's repository.
+
 ## Saved workflow administration
 
 Organization administrators save, share, and manage workflows for their members in **AI Settings** > **Workflows**.

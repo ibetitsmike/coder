@@ -31,6 +31,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkTaskTool,
 	ExperimentForkToolOrdering,
 	ExperimentForkChatScratch,
+	ExperimentForkSecretWarnings,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -129,6 +130,12 @@ const ExperimentForkToolOrdering Experiment = "fork-tool-ordering"
 // workspace and points TMPDIR of the commands that the chat runs at it, so
 // chats that share a workspace do not overwrite each other's temporary files.
 const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
+
+// ExperimentForkSecretWarnings scans chat text in the browser for values that
+// look like credentials, such as cloud keys, tokens and private keys. A match
+// is highlighted, the draft is not saved, a large paste stays inline instead
+// of becoming an attachment, and sending asks for Edit or Send anyway.
+const ExperimentForkSecretWarnings Experiment = "fork-secret-warnings"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".
