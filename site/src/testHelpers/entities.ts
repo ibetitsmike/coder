@@ -594,6 +594,21 @@ export const MockChatProject: TypesGen.ChatProject = {
 	permissions: { update: true, delete: true, share: true },
 };
 
+export const MockChatProjectTemplate: TypesGen.ChatProjectTemplate = {
+	id: "chat-project-template-1",
+	name: "docker",
+	display_name: "Docker",
+	icon: "/icon/docker.svg",
+};
+
+export const MockChatProjectWithTemplates: TypesGen.ChatProject = {
+	...MockChatProject,
+	limit_templates: true,
+	templates: [MockChatProjectTemplate],
+	hidden_template_count: 2,
+	default_template: { template_id: MockChatProjectTemplate.id },
+};
+
 export const MockChatProjectSummary: TypesGen.ChatProjectSummary = {
 	project_id: MockChatProject.id,
 	pinned: true,
