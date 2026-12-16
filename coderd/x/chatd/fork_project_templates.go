@@ -78,7 +78,7 @@ func (p *Server) withForkProjectTemplates(tools []fantasy.AgentTool, chat databa
 	for i, tool := range tools {
 		switch tool.Info().Name {
 		case "create_workspace":
-			tools[i] = chattool.WithCreateWorkspaceTemplatePolicy(tool, load)
+			tools[i] = chattool.WithCreateWorkspaceTemplatePolicy(tool, p.db, chat.OrganizationID, chat.OwnerID, load)
 		case "read_template":
 			tools[i] = chattool.WithReadTemplateTemplatePolicy(tool, load)
 		}
@@ -87,7 +87,8 @@ func (p *Server) withForkProjectTemplates(tools []fantasy.AgentTool, chat databa
 }
 
 // checkForkProjectTemplate refuses a template that chat's project does not
-// allow.
+// allow. It checks eligibility only: a workspace copied for a subagent keeps
+// the template and parameters of the workspace it copies.
 func (p *Server) checkForkProjectTemplate(ctx context.Context, chat database.Chat, source subagentWorkspaceSource) error {
 	load := p.forkProjectTemplatePolicy(chat)
 	if load == nil {

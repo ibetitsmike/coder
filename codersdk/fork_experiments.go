@@ -132,8 +132,9 @@ const ExperimentForkToolOrdering Experiment = "fork-tool-ordering"
 const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
 
 // ExperimentForkProjectTemplates applies a chat project's template settings
-// to the workspaces its chats create: a project that limits its templates
-// allows only those in discovery and creation.
+// to the workspaces its chats create: the project's default template is used
+// unless the chat states why another fits better, and a project that limits
+// its templates allows only those in discovery and creation.
 const ExperimentForkProjectTemplates Experiment = "fork-project-templates"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased

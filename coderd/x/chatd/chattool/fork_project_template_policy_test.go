@@ -28,8 +28,8 @@ type projectTemplatePolicyFixture struct {
 	org     database.Organization
 	user    database.User
 	model   database.ChatModelConfig
-	// def and other are attached to projects. outside is not attached.
-	// hidden is attached but the user cannot read it.
+	// def is the project default. other is attached too. outside is not
+	// attached. hidden is attached but the user cannot read it.
 	def, other, outside, hidden database.Template
 	version                     database.TemplateVersion
 }
@@ -110,7 +110,7 @@ func (f projectTemplatePolicyFixture) createTool(ctx context.Context, t *testing
 			return codersdk.Workspace{}, database.Chat{}, nil
 		},
 	})
-	return chattool.WithCreateWorkspaceTemplatePolicy(tool, load)
+	return chattool.WithCreateWorkspaceTemplatePolicy(tool, f.db, f.org.ID, f.user.ID, load)
 }
 
 func runCreateWorkspace(ctx context.Context, t *testing.T, tool fantasy.AgentTool, input map[string]any) fantasy.ToolResponse {
@@ -131,6 +131,14 @@ func requireCreated(t *testing.T, resp fantasy.ToolResponse) map[string]any {
 	return result
 }
 
+func buildParameters(req codersdk.CreateWorkspaceRequest) map[string]string {
+	parameters := map[string]string{}
+	for _, p := range req.RichParameterValues {
+		parameters[p.Name] = p.Value
+	}
+	return parameters
+}
+
 func usableFlag(v bool) *atomic.Bool {
 	var b atomic.Bool
 	b.Store(v)
@@ -141,23 +149,129 @@ func TestCreateWorkspaceTemplatePolicy(t *testing.T) {
 	t.Parallel()
 	f := newProjectTemplatePolicyFixture(t)
 
-	t.Run("ForbiddenDirectID", func(t *testing.T) {
+	t.Run("DefaultWithParameters", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
-		project := f.project(t, database.ChatProject{LimitTemplates: true}, f.def, f.hidden)
+		project := f.project(t, database.ChatProject{
+			DefaultTemplateID: uuid.NullUUID{UUID: f.def.ID, Valid: true},
+			DefaultParameters: json.RawMessage(`{"region":"eu","size":"small"}`),
+		}, f.def, f.other)
 		var got createWorkspaceCall
 		tool := f.createTool(ctx, t, f.load(project.ID, usableFlag(true)), &got)
 
+		result := requireCreated(t, runCreateWorkspace(ctx, t, tool, map[string]any{"parameters": map[string]string{"size": "large"}}))
+		require.True(t, got.called)
+		require.Equal(t, f.def.ID, got.req.TemplateID)
+		require.Equal(t, map[string]string{"region": "eu", "size": "large"}, buildParameters(got.req))
+		require.Equal(t, uuid.Nil, got.req.TemplateVersionPresetID)
+		require.Equal(t, f.def.ID.String(), result["template_id"])
+		require.Equal(t, string(chattool.TemplateChoiceProjectDefault), result["template_source"])
+		require.Equal(t, f.def.Name, result["template_name"])
+		require.NotContains(t, result, "template_reason")
+	})
+
+	t.Run("DefaultWithPreset", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		preset := dbgen.Preset(t, f.db, database.InsertPresetParams{TemplateVersionID: f.version.ID})
+		project := f.project(t, database.ChatProject{
+			DefaultTemplateID:              uuid.NullUUID{UUID: f.def.ID, Valid: true},
+			DefaultTemplateVersionPresetID: uuid.NullUUID{UUID: preset.ID, Valid: true},
+		}, f.def)
+		load := f.load(project.ID, usableFlag(true))
+
+		var got createWorkspaceCall
+		tool := f.createTool(ctx, t, load, &got)
+		requireCreated(t, runCreateWorkspace(ctx, t, tool, map[string]any{"template_id": f.def.ID.String()}))
+		require.Equal(t, f.def.ID, got.req.TemplateID)
+		require.Equal(t, preset.ID, got.req.TemplateVersionPresetID)
+
+		// A preset the chat names wins over the project's.
+		chosen := uuid.New()
+		var gotChosen createWorkspaceCall
+		tool = f.createTool(ctx, t, load, &gotChosen)
+		requireCreated(t, runCreateWorkspace(ctx, t, tool, map[string]any{"preset_id": chosen.String()}))
+		require.Equal(t, chosen, gotChosen.req.TemplateVersionPresetID)
+	})
+
+	t.Run("OverrideWithReason", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		project := f.project(t, database.ChatProject{
+			DefaultTemplateID: uuid.NullUUID{UUID: f.def.ID, Valid: true},
+			DefaultParameters: json.RawMessage(`{"region":"eu"}`),
+		}, f.def, f.other)
+		var got createWorkspaceCall
+		tool := f.createTool(ctx, t, f.load(project.ID, usableFlag(true)), &got)
+
+		result := requireCreated(t, runCreateWorkspace(ctx, t, tool, map[string]any{
+			"template_id":     f.other.ID.String(),
+			"template_reason": "  The task needs a GPU.  ",
+		}))
+		require.Equal(t, f.other.ID, got.req.TemplateID)
+		require.Empty(t, buildParameters(got.req), "project defaults apply only to the default template")
+		require.Equal(t, string(chattool.TemplateChoiceOverride), result["template_source"])
+		require.Equal(t, "The task needs a GPU.", result["template_reason"])
+		require.Equal(t, f.other.Name, result["template_name"])
+	})
+
+	t.Run("MissingReason", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		project := f.project(t, database.ChatProject{DefaultTemplateID: uuid.NullUUID{UUID: f.def.ID, Valid: true}}, f.def, f.other)
+		var got createWorkspaceCall
+		tool := f.createTool(ctx, t, f.load(project.ID, usableFlag(true)), &got)
+
+		resp := runCreateWorkspace(ctx, t, tool, map[string]any{"template_id": f.other.ID.String(), "template_reason": "   "})
+		require.True(t, resp.IsError)
+		require.Contains(t, resp.Content, "template_reason")
+		require.False(t, got.called)
+	})
+
+	t.Run("NonObjectInput", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		project := f.project(t, database.ChatProject{DefaultTemplateID: uuid.NullUUID{UUID: f.def.ID, Valid: true}}, f.def)
+		load := f.load(project.ID, usableFlag(true))
+
+		for _, input := range []string{"null", " null ", "[]", `"text"`, "1", "{"} {
+			var got createWorkspaceCall
+			resp, err := f.createTool(ctx, t, load, &got).Run(ctx, fantasy.ToolCall{ID: uuid.NewString(), Name: "create_workspace", Input: input})
+			require.NoError(t, err, input)
+			require.True(t, resp.IsError, input)
+			require.Contains(t, resp.Content, "invalid parameters", input)
+			require.False(t, got.called, input)
+		}
+
+		// An empty object or no input uses the project default.
+		for _, input := range []string{"{}", ""} {
+			var got createWorkspaceCall
+			resp, err := f.createTool(ctx, t, load, &got).Run(ctx, fantasy.ToolCall{ID: uuid.NewString(), Name: "create_workspace", Input: input})
+			require.NoError(t, err, input)
+			requireCreated(t, resp)
+			require.Equal(t, f.def.ID, got.req.TemplateID, input)
+		}
+	})
+
+	t.Run("ForbiddenDirectID", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		project := f.project(t, database.ChatProject{
+			LimitTemplates:    true,
+			DefaultTemplateID: uuid.NullUUID{UUID: f.def.ID, Valid: true},
+		}, f.def, f.other, f.hidden)
+		var got createWorkspaceCall
+		tool := f.createTool(ctx, t, f.load(project.ID, usableFlag(true)), &got)
+
+		// hidden is attached, but the owner cannot read it, so it is refused
+		// like a template outside the project, and the error names neither.
 		for _, template := range []database.Template{f.outside, f.hidden} {
-			resp := runCreateWorkspace(ctx, t, tool, map[string]any{"template_id": template.ID.String()})
+			resp := runCreateWorkspace(ctx, t, tool, map[string]any{"template_id": template.ID.String(), "template_reason": "I prefer it."})
 			require.True(t, resp.IsError)
 			require.Contains(t, resp.Content, "does not allow that template")
 			require.NotContains(t, resp.Content, template.Name)
 			require.False(t, got.called)
 		}
-
-		requireCreated(t, runCreateWorkspace(ctx, t, tool, map[string]any{"template_id": f.def.ID.String()}))
-		require.Equal(t, f.def.ID, got.req.TemplateID)
 	})
 
 	t.Run("StaleChoiceAfterDetach", func(t *testing.T) {
@@ -182,30 +296,84 @@ func TestCreateWorkspaceTemplatePolicy(t *testing.T) {
 	t.Run("ProjectNoLongerUsable", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
+		limited := f.project(t, database.ChatProject{
+			LimitTemplates:    true,
+			DefaultTemplateID: uuid.NullUUID{UUID: f.def.ID, Valid: true},
+		}, f.def)
 		usable := usableFlag(true)
-		project := f.project(t, database.ChatProject{LimitTemplates: true}, f.def)
 		var got createWorkspaceCall
-		tool := f.createTool(ctx, t, f.load(project.ID, usable), &got)
-		requireCreated(t, runCreateWorkspace(ctx, t, tool, map[string]any{"template_id": f.def.ID.String()}))
+		tool := f.createTool(ctx, t, f.load(limited.ID, usable), &got)
+		requireCreated(t, runCreateWorkspace(ctx, t, tool, map[string]any{}))
 
+		// The owner loses access to the project.
 		usable.Store(false)
 		got = createWorkspaceCall{}
 		resp := runCreateWorkspace(ctx, t, tool, map[string]any{"template_id": f.def.ID.String()})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "can no longer use the project")
 		require.False(t, got.called)
+
+		// Without a limit the chat may still choose a template, but the
+		// default no longer applies.
+		open := f.project(t, database.ChatProject{DefaultTemplateID: uuid.NullUUID{UUID: f.def.ID, Valid: true}}, f.def)
+		load := f.load(open.ID, usableFlag(false))
+		resp = runCreateWorkspace(ctx, t, f.createTool(ctx, t, load, &got), map[string]any{})
+		require.True(t, resp.IsError)
+		require.Contains(t, resp.Content, "can no longer use this chat's project")
+		require.False(t, got.called)
+
+		result := requireCreated(t, runCreateWorkspace(ctx, t, f.createTool(ctx, t, load, &got), map[string]any{"template_id": f.outside.ID.String()}))
+		require.Equal(t, f.outside.ID, got.req.TemplateID)
+		require.Equal(t, string(chattool.TemplateChoiceChosen), result["template_source"])
+	})
+
+	t.Run("InaccessibleDefault", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		project := f.project(t, database.ChatProject{DefaultTemplateID: uuid.NullUUID{UUID: f.hidden.ID, Valid: true}}, f.hidden, f.other)
+		var got createWorkspaceCall
+		tool := f.createTool(ctx, t, f.load(project.ID, usableFlag(true)), &got)
+
+		resp := runCreateWorkspace(ctx, t, tool, map[string]any{})
+		require.True(t, resp.IsError)
+		require.Contains(t, resp.Content, "not available to the chat owner")
+		require.NotContains(t, resp.Content, f.hidden.Name)
+		require.NotContains(t, resp.Content, f.hidden.ID.String())
+		require.False(t, got.called)
+
+		// Another template needs no reason while the default is unusable.
+		result := requireCreated(t, runCreateWorkspace(ctx, t, tool, map[string]any{"template_id": f.other.ID.String()}))
+		require.Equal(t, string(chattool.TemplateChoiceChosen), result["template_source"])
 	})
 
 	t.Run("NoPolicy", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
 		project := f.project(t, database.ChatProject{}, f.def)
+		var got createWorkspaceCall
+		tool := f.createTool(ctx, t, f.load(project.ID, usableFlag(true)), &got)
+
+		resp := runCreateWorkspace(ctx, t, tool, map[string]any{"template_id": f.outside.ID.String()})
+		require.False(t, resp.IsError, resp.Content)
+		require.Equal(t, f.outside.ID, got.req.TemplateID)
+		var result map[string]any
+		require.NoError(t, json.Unmarshal([]byte(resp.Content), &result))
+		require.NotContains(t, result, "template_source", "a chat without a project rule keeps the upstream result")
+
 		noProject := func(context.Context) (chattool.TemplatePolicy, error) { return chattool.TemplatePolicy{}, nil }
-		for _, load := range []chattool.TemplatePolicyFn{f.load(project.ID, usableFlag(true)), f.load(project.ID, usableFlag(false)), noProject} {
-			var got createWorkspaceCall
-			requireCreated(t, runCreateWorkspace(ctx, t, f.createTool(ctx, t, load, &got), map[string]any{"template_id": f.outside.ID.String()}))
-			require.Equal(t, f.outside.ID, got.req.TemplateID)
-		}
+		resp = runCreateWorkspace(ctx, t, f.createTool(ctx, t, noProject, &got), map[string]any{})
+		require.True(t, resp.IsError)
+		require.Contains(t, resp.Content, "template_id")
+	})
+
+	t.Run("Schema", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		var got createWorkspaceCall
+		info := f.createTool(ctx, t, f.load(uuid.New(), usableFlag(true)), &got).Info()
+		require.Contains(t, info.Parameters, "template_reason")
+		require.Contains(t, info.Parameters, "template_id")
+		require.NotContains(t, info.Required, "template_id")
 	})
 }
 
@@ -222,16 +390,22 @@ func TestListAndReadTemplatesTemplatePolicy(t *testing.T) {
 		return ids
 	}
 
-	t.Run("Limit", func(t *testing.T) {
+	t.Run("LimitAndDefault", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
-		project := f.project(t, database.ChatProject{LimitTemplates: true}, f.def, f.other, f.hidden)
+		project := f.project(t, database.ChatProject{
+			LimitTemplates:    true,
+			DefaultTemplateID: uuid.NullUUID{UUID: f.def.ID, Valid: true},
+		}, f.def, f.other, f.hidden)
 		tool := chattool.ListTemplates(f.db, f.org.ID, chattool.ListTemplatesOptions{
 			OwnerID:        f.user.ID,
 			TemplatePolicy: f.load(project.ID, usableFlag(true)),
 		})
 		result := runListTemplates(ctx, t, tool, "{}")
 		require.Equal(t, map[string]bool{f.def.ID.String(): true, f.other.ID.String(): true}, listedIDs(t, result))
+		require.Equal(t, f.def.ID.String(), result["project_default_template_id"])
+		require.Equal(t, f.def.ID.String(), result["recommended_template_id"])
+		require.Equal(t, chattool.NextStepUseProjectDefault, result[chattool.NextStepField])
 		require.Contains(t, result["project_template_policy"], "only its own templates")
 	})
 
@@ -260,6 +434,20 @@ func TestListAndReadTemplatesTemplatePolicy(t *testing.T) {
 		require.Empty(t, listTemplateItems(t, result))
 		require.Equal(t, chattool.NextStepNoTemplates, result[chattool.NextStepField])
 		require.Contains(t, result["project_template_policy"], "can no longer use")
+	})
+
+	t.Run("InaccessibleDefault", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		project := f.project(t, database.ChatProject{DefaultTemplateID: uuid.NullUUID{UUID: f.hidden.ID, Valid: true}}, f.hidden)
+		tool := chattool.ListTemplates(f.db, f.org.ID, chattool.ListTemplatesOptions{
+			OwnerID:        f.user.ID,
+			TemplatePolicy: f.load(project.ID, usableFlag(true)),
+		})
+		result := runListTemplates(ctx, t, tool, `{"query":"project-default"}`)
+		require.NotContains(t, result, "project_default_template_id")
+		require.Contains(t, result["project_template_policy"], "not available to the chat owner")
+		require.NotContains(t, result["project_template_policy"], f.hidden.Name)
 	})
 
 	t.Run("ReadTemplate", func(t *testing.T) {
