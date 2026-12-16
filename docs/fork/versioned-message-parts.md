@@ -8,8 +8,8 @@ A question answer, a comment on a reply, an automation prompt and a message from
 A client that does not know a part, and a deployment that turns its experiment off, still need a readable transcript and accurate model context.
 Versioned parts carry that information in the stored message, so no reader has to guess it from text.
 
-Status: the part fields, kinds, builders and decoders in `codersdk` are in place.
-Reader filtering, the provenance marker, the write paths, the experiment and the web UI renderer come in later pull requests of #597.
+Status: the part fields, kinds, builders and decoders in `codersdk` are in place, and so are the readers in API responses, transcripts and model prompts.
+The write paths, the experiment and the web UI renderer come in later pull requests of #597.
 Until then, this page describes the intended behavior of those parts.
 
 ## The part
@@ -69,6 +69,15 @@ A reader renders a part exactly once, from either the payload or the fallback:
 A reader never renders both, so a known part does not appear twice, and an unknown part still appears once.
 With the experiment off, the web UI renders every part from `text`.
 
+Before any reader falls back to `text`, it redacts protected answers with `codersdk.RedactProtectedChatPart`.
+A `question-answer` part whose payload sets `secret`, or whose payload isn't a JSON object, indicates a protected answer.
+If it decodes as a valid secret answer, the reader rebuilds it from the tool call ID, so its `text` is the server's report.
+Otherwise, such as at an unknown version, with a malformed payload or when it is also declined, the reader replaces it with a plain text part that says the answer was withheld.
+No reader returns the stored `text` of such a part.
+
+The server's readers are `db2sdk.ChatMessage` and `db2sdk.ChatQueuedMessage` for API responses, which also feed transcripts, and `chatprompt.ConvertMessagesWithFiles` for model prompts.
+They apply the audience and redaction rules whether the experiment is on or off.
+
 The model always gets `text`, with the provenance marker below.
 The server writes `text` as the model's view of the part, so the model does not need a renderer per kind.
 
@@ -103,10 +112,19 @@ Text that imitates an envelope, such as a line that looks like a relayed agent m
 A legacy row has no origin, and readers treat it as they did before this contract.
 A reader treats an origin value it doesn't know as `external`, the least trusted value.
 
-In model input, a part whose origin isn't `user` is wrapped in a marker that names its origin and how to treat it.
+In model input, a part whose origin isn't `user` is wrapped in a marker that names its origin and how to treat it:
+
+```text
+<message-part origin="external" treatment="information">
+The deploy finished.
+</message-part>
+```
+
 Whether content is treated as instructions or as information is a policy, separate from the origin: the origin records a fact, and the policy maps it to a treatment.
+The policy treats `automation` and `agent` content as `instructions`, and `external` content as `information`.
 External content is always information and is never presented as the user's instructions.
 The server escapes text that imitates the marker inside a part, so a part can't close its own marker or forge another one.
+A part with origin `user`, and a legacy part without an origin, reaches the model unwrapped.
 
 ## Experiment
 

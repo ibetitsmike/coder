@@ -129,6 +129,7 @@ func ConvertMessagesWithFiles(
 		if err != nil {
 			return nil, err
 		}
+		parts = forkModelParts(parts)
 		parsed[i] = parsedMessage{role: codersdk.ChatMessageRole(msg.Role), parts: parts}
 
 		// Collect file IDs from user messages for resolution.
