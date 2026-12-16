@@ -5560,9 +5560,9 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 #### Enumerated Values
 
-| Value(s)                                  |
-|-------------------------------------------|
-| `agent`, `automation`, `external`, `user` |
+| Value(s)                                                |
+|---------------------------------------------------------|
+| `agent`, `automation`, `delegation`, `external`, `user` |
 
 ## codersdk.ChatPersonalModelOverride
 

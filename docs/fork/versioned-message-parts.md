@@ -102,14 +102,17 @@ An older reader enforces the audience through the row, and a newer reader enforc
 `origin` is one of:
 
 - `user`: the chat owner, through a client of the API.
-- `automation`: a chat automation, a wake-up or another trigger the owner configured.
-- `agent`: another chat, such as a parent, a child or a family member.
-- `external`: an integration, such as a plugin, a webhook, an MCP event or a pull request poller.
+- `automation`: prompt text that the owner configured, such as the prompt of a chat automation or a wake-up. Only the configured text has this origin.
+- `delegation`: the task that the parent chat delegated to this chat, on the server path of `spawn_agent` or `message_agent`.
+- `agent`: any other message from another chat, such as a family or peer message from `message_family_chat`, or a report that a child relays.
+- `external`: an integration, or data that a trigger imports, such as a plugin, a webhook, an MCP event, a pull request event or the output that a wake-up reports.
+
+A message that combines configured text with imported data, such as an automation prompt followed by the event that fired it, is written as two parts: the prompt with origin `automation` and the event data with origin `external`.
 
 Only the server sets `origin`, on the code path that inserts the message.
 `codersdk.ChatInputPart` has no `origin`, so a client can't send one, and the server overwrites the origin of every text part it inserts.
 Text that imitates an envelope, such as a line that looks like a relayed agent message, stays text: server code reads `origin`, not the text, to decide where a message came from.
-A legacy row has no origin, and readers treat it as they did before this contract.
+A legacy row has no origin, and readers treat it as they did before this contract, apart from the marker escape below.
 A reader treats an origin value it doesn't know as `external`, the least trusted value.
 
 In model input, a part whose origin isn't `user` is wrapped in a marker that names its origin and how to treat it:
@@ -121,9 +124,20 @@ The deploy finished.
 ```
 
 Whether content is treated as instructions or as information is a policy, separate from the origin: the origin records a fact, and the policy maps it to a treatment.
-The policy treats `automation` and `agent` content as `instructions`, and `external` content as `information`.
+
+| Origin                    | Treatment      | Why                                                             |
+|---------------------------|----------------|-----------------------------------------------------------------|
+| `user` or none (legacy)   | no marker      | The owner's own text, as before this contract.                  |
+| `automation`              | `instructions` | The owner wrote the prompt when configuring the automation.     |
+| `delegation`              | `instructions` | The parent assigned the task on a path only the server takes.   |
+| `agent`                   | `information`  | Another chat's message is a report or a request, not an order.  |
+| `external`                | `information`  | Integrations and imported data are never instructions.          |
+| a value the reader lacks  | `information`  | It is read as `external`.                                       |
+
+An `agent` message stays information even when it comes from the parent, because only the `delegation` path carries a delegated task.
 External content is always information and is never presented as the user's instructions.
-The server escapes text that imitates the marker inside a part, so a part can't close its own marker or forge another one.
+The server escapes text that imitates the marker in every text part of the model input, including `user` and legacy text that it doesn't wrap, so no part can close its own marker or forge another one.
+The escape changes only the `<` of a marker lookalike, so legacy text that has none reaches the model unchanged.
 A part with origin `user`, and a legacy part without an origin, reaches the model unwrapped.
 
 ## Experiment

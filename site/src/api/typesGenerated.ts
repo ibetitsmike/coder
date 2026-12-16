@@ -4022,11 +4022,17 @@ export const ChatPartKinds: ChatPartKind[] = [
 ];
 
 // From codersdk/fork_chat_message_parts.go
-export type ChatPartOrigin = "agent" | "automation" | "external" | "user";
+export type ChatPartOrigin =
+	| "agent"
+	| "automation"
+	| "delegation"
+	| "external"
+	| "user";
 
 export const ChatPartOrigins: ChatPartOrigin[] = [
 	"agent",
 	"automation",
+	"delegation",
 	"external",
 	"user",
 ];
@@ -4334,6 +4340,14 @@ export interface ChatPromptsOptions {
 export interface ChatPromptsResponse {
 	readonly prompts: readonly ChatPrompt[];
 }
+
+// From codersdk/fork_chat_part_readers.go
+/**
+ * ChatProtectedAnswerWithheld replaces the text of a question-answer part
+ * that indicates a secret answer but does not decode as a valid one.
+ */
+export const ChatProtectedAnswerWithheld =
+	"A protected answer to an ask_user_question call was withheld.";
 
 // From codersdk/chats.go
 /**
