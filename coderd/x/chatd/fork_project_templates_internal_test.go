@@ -19,6 +19,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/coderd/rbac/policy"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
 )
@@ -184,4 +185,47 @@ func TestForkProjectTemplatesSpawnWorkspace(t *testing.T) {
 	workspaces.mu.Lock()
 	require.Len(t, workspaces.creates, 1)
 	workspaces.mu.Unlock()
+}
+
+// The policy can change between the spawn's early check and the creation of
+// the child's workspace, so the creation checks it again.
+func TestForkProjectTemplatesSpawnWorkspaceRecheck(t *testing.T) {
+	t.Parallel()
+
+	f := newIsolationFixture(t, codersdk.Experiments{codersdk.ExperimentForkSubagentIsolation, codersdk.ExperimentForkProjectTemplates})
+	ctx := chatdTestContext(t)
+	workspaces := &fakeWorkspaces{t: t, db: f.db}
+	root, template := f.workspaceRoot(t, workspaces)
+	project := dbgen.ChatProject(t, f.db, database.ChatProject{OrganizationID: f.org.ID, OwnerID: f.user.ID, LimitTemplates: true})
+	dbgen.ChatProjectTemplate(t, f.db, database.ChatProjectTemplate{ProjectID: project.ID, TemplateID: template.ID, CreatedBy: f.user.ID})
+	require.NoError(t, f.db.UpdateChatProjectIDByID(ctx, database.UpdateChatProjectIDByIDParams{
+		ID:        root.ID,
+		ProjectID: uuid.NullUUID{UUID: project.ID, Valid: true},
+	}))
+	root, err := f.db.GetChatByID(ctx, root.ID)
+	require.NoError(t, err)
+
+	source, err := f.server.subagentWorkspaceSourceOf(ctx, root, chatstate.CreateChatInput{})
+	require.NoError(t, err)
+	child := dbgen.Chat(t, f.db, database.Chat{
+		OrganizationID:    f.org.ID,
+		OwnerID:           f.user.ID,
+		LastModelConfigID: f.model.ID,
+		ParentChatID:      uuid.NullUUID{UUID: root.ID, Valid: true},
+		RootChatID:        uuid.NullUUID{UUID: root.ID, Valid: true},
+		Status:            database.ChatStatusWaiting,
+	})
+	_, err = f.db.DeleteChatProjectTemplate(ctx, database.DeleteChatProjectTemplateParams{ProjectID: project.ID, TemplateID: template.ID})
+	require.NoError(t, err)
+
+	_, err = f.server.startSubagentWorkspace(ctx, child, source, chatstate.Message{})
+	require.ErrorContains(t, err, "does not allow that template")
+	f.server.drainInflight()
+	workspaces.mu.Lock()
+	require.Empty(t, workspaces.creates)
+	require.Empty(t, workspaces.stops)
+	workspaces.mu.Unlock()
+	child, err = f.db.GetChatByID(ctx, child.ID)
+	require.NoError(t, err)
+	require.True(t, child.Archived)
 }

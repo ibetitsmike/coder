@@ -107,6 +107,9 @@ func (p *Server) createSubagentWorkspace(ctx context.Context, child database.Cha
 	if err != nil {
 		return database.Chat{}, xerrors.Errorf("marshal workspace request: %w", err)
 	}
+	if err := p.checkForkProjectTemplate(ctx, child, source); err != nil {
+		return database.Chat{}, err
+	}
 	tool := chattool.CreateWorkspace(p.db, child.OrganizationID, child.ID, chattool.CreateWorkspaceOptions{
 		OwnerID:                        child.OwnerID,
 		CreateFn:                       p.createWorkspaceFn,
