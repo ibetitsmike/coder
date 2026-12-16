@@ -1,8 +1,7 @@
 import { queryOptions } from "react-query";
 import { getForkWorkspaceActiveChats } from "#/api/forkChatScratch";
 
-/** Query key for whether other chats are active on a workspace. */
-const forkWorkspaceActiveChatsKey = (
+export const forkWorkspaceActiveChatsKey = (
 	workspaceId: string,
 	excludeChatId: string | undefined,
 ) =>

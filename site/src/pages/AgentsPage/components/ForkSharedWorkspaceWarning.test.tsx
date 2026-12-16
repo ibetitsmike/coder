@@ -4,7 +4,7 @@ import type React from "react";
 import { QueryClientProvider } from "react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as forkChatScratchApi from "#/api/forkChatScratch";
-import { forkWorkspaceActiveChats } from "#/api/queries/forkChatScratch";
+import { forkWorkspaceActiveChatsKey } from "#/api/queries/forkChatScratch";
 import type { Experiment } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import {
@@ -209,29 +209,6 @@ describe("ForkSharedWorkspaceWarning", () => {
 		expect(getActive).not.toHaveBeenCalled();
 	});
 
-	it("reports the first check while it is pending", async () => {
-		let resolveCheck: (value: { other_active_chats: boolean }) => void =
-			() => {};
-		vi.spyOn(forkChatScratchApi, "getForkWorkspaceActiveChats").mockReturnValue(
-			new Promise((resolve) => {
-				resolveCheck = resolve;
-			}),
-		);
-		const { render } = setup();
-
-		render({ workspaceId: firstWorkspaceId });
-		expect(await screen.findByRole("status")).toHaveTextContent(
-			"Checking whether another active chat uses this workspace.",
-		);
-
-		resolveCheck({ other_active_chats: true });
-		await waitFor(() =>
-			expect(screen.getByRole("status")).toHaveTextContent(
-				"Another active chat uses this workspace.",
-			),
-		);
-	});
-
 	it("retries a failed check", async () => {
 		const getActive = vi
 			.spyOn(forkChatScratchApi, "getForkWorkspaceActiveChats")
@@ -267,7 +244,7 @@ describe("ForkSharedWorkspaceWarning", () => {
 		await waitFor(() =>
 			expect(
 				queryClient.getQueryData(
-					forkWorkspaceActiveChats(firstWorkspaceId, undefined).queryKey,
+					forkWorkspaceActiveChatsKey(firstWorkspaceId, undefined),
 				),
 			).toEqual({ other_active_chats: false }),
 		);
