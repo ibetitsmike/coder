@@ -398,7 +398,7 @@ func (p *Server) pinnedWorkspaceMCPTools(
 	}
 	resources = p.filterPackResources(ctx, chat, resources)
 	infos := workspaceMCPToolInfosFromResources(resources)
-	return chattool.NewWorkspaceMCPTools(infos, getConn), nil
+	return forkWithWorkspaceMCPInputSchemas(chattool.NewWorkspaceMCPTools(infos, getConn), resources), nil
 }
 
 // AgentConnFunc provides access to workspace agent connections.
