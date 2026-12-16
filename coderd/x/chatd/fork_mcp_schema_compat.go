@@ -12,6 +12,7 @@ import (
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database"
@@ -92,30 +93,93 @@ func forkAdaptMCPTool(tool fantasy.AgentTool, family forkmcpschema.Family) (fant
 // forkWithSchemaNotice puts the step's schema notice before the step's
 // messages, unless the current turn already shows the same notice.
 func (p *Server) forkWithSchemaNotice(ctx context.Context, prepared turnEnvironment, messages []chatstate.Message) []chatstate.Message {
-	notice := prepared.forkSchemaNotice
-	if notice == "" {
+	row, ok := p.forkSchemaNoticeRow(ctx, prepared)
+	if !ok {
 		return messages
 	}
+	return append([]chatstate.Message{row}, messages...)
+}
+
+func (p *Server) forkSchemaNoticeRow(ctx context.Context, prepared turnEnvironment) (chatstate.Message, bool) {
+	notice := prepared.forkSchemaNotice
+	if notice == "" {
+		return chatstate.Message{}, false
+	}
 	for _, msg := range prepared.Messages[currentTurnStartIndex(prepared.Messages):] {
-		if msg.Role != database.ChatMessageRoleSystem || msg.Visibility != database.ChatMessageVisibilityUser {
-			continue
-		}
-		parts, err := chatprompt.ParseContent(msg)
-		if err == nil && len(parts) == 1 && parts[0].Text == notice {
-			return messages
+		if forkIsSchemaNotice(msg, notice) {
+			return chatstate.Message{}, false
 		}
 	}
 	content, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{codersdk.ChatMessageText(notice)})
 	if err != nil {
 		p.logger.Warn(ctx, "marshal MCP schema notice", slog.Error(err))
-		return messages
+		return chatstate.Message{}, false
 	}
-	row := chatstate.Message{
+	return chatstate.Message{
 		Role:           database.ChatMessageRoleSystem,
 		Content:        content,
 		Visibility:     database.ChatMessageVisibilityUser,
 		ModelConfigID:  uuid.NullUUID{UUID: prepared.ModelConfigID, Valid: prepared.ModelConfigID != uuid.Nil},
 		ContentVersion: chatprompt.CurrentContentVersion,
+	}, true
+}
+
+func forkIsSchemaNotice(msg database.ChatMessage, notice string) bool {
+	if msg.Role != database.ChatMessageRoleSystem || msg.Visibility != database.ChatMessageVisibilityUser {
+		return false
 	}
-	return append([]chatstate.Message{row}, messages...)
+	parts, err := chatprompt.ParseContent(msg)
+	return err == nil && len(parts) == 1 && parts[0].Text == notice
+}
+
+type forkSchemaNoticeKey struct{}
+
+// forkPendingSchemaNotice is the notice of a model step that has not been
+// stored yet. afterID is the newest message the step was prepared from.
+type forkPendingSchemaNotice struct {
+	row     chatstate.Message
+	notice  string
+	afterID int64
+}
+
+// forkWithPendingSchemaNotice carries the step's notice in ctx, so a step
+// that ends without committing messages, such as an empty response or a
+// failed request, can still store it when it finishes the turn.
+func (p *Server) forkWithPendingSchemaNotice(ctx context.Context, prepared turnEnvironment) context.Context {
+	row, ok := p.forkSchemaNoticeRow(ctx, prepared)
+	if !ok {
+		return ctx
+	}
+	pending := forkPendingSchemaNotice{row: row, notice: prepared.forkSchemaNotice}
+	for _, msg := range prepared.Messages {
+		pending.afterID = max(pending.afterID, msg.ID)
+	}
+	return context.WithValue(ctx, forkSchemaNoticeKey{}, pending)
+}
+
+// forkCommitPendingSchemaNotice stores the pending notice of ctx in the
+// transaction that finishes the turn, unless the step already stored it.
+// It returns the snapshot the finish transition must use: nil after a
+// commit, because the commit wrote the chat.
+func forkCommitPendingSchemaNotice(ctx context.Context, tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) (*chatstate.ChatSnapshot, error) {
+	pending, ok := ctx.Value(forkSchemaNoticeKey{}).(forkPendingSchemaNotice)
+	if !ok || chatstate.AllowedExecutionTransitionOutputs(snapshot.State(), chatstate.TransitionCommitStep) == nil {
+		return snapshot, nil
+	}
+	later, err := store.GetChatMessagesByChatID(ctx, database.GetChatMessagesByChatIDParams{
+		ChatID:  snapshot.Chat.ID,
+		AfterID: pending.afterID,
+	})
+	if err != nil {
+		return nil, xerrors.Errorf("load messages for MCP schema notice: %w", err)
+	}
+	for _, msg := range later {
+		if forkIsSchemaNotice(msg, pending.notice) {
+			return snapshot, nil
+		}
+	}
+	if _, err := tx.CommitStep(chatstate.CommitStepInput{Snapshot: snapshot, Messages: []chatstate.Message{pending.row}}); err != nil {
+		return nil, xerrors.Errorf("commit MCP schema notice: %w", err)
+	}
+	return nil, nil
 }
