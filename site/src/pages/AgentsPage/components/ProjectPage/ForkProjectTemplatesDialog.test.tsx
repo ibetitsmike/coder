@@ -3,10 +3,11 @@
 
 import { render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClientProvider } from "react-query";
+import { type QueryClient, QueryClientProvider } from "react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "#/api/api";
 import * as forkChatProjectTemplatesApi from "#/api/forkChatProjectTemplates";
+import { getTemplatesQueryKey } from "#/api/queries/templates";
 import type { ChatProject } from "#/api/typesGenerated";
 import { ThemeOverride } from "#/contexts/ThemeProvider";
 import {
@@ -31,10 +32,13 @@ vi.mock("#/modules/dashboard/useDashboard", () => ({
 
 const noDefault = "00000000-0000-0000-0000-000000000000";
 
-const renderDialog = (project: ChatProject) => {
+const renderDialog = (
+	project: ChatProject,
+	queryClient: QueryClient = createTestQueryClient(),
+) => {
 	render(
 		<ThemeOverride theme={themes[DEFAULT_THEME]}>
-			<QueryClientProvider client={createTestQueryClient()}>
+			<QueryClientProvider client={queryClient}>
 				<ForkProjectTemplatesDialog
 					project={project}
 					open
@@ -93,6 +97,54 @@ describe("ForkProjectTemplatesDialog", () => {
 			),
 		);
 		expect(updateProject).not.toHaveBeenCalled();
+	});
+
+	it("offers only templates that can be attached", async () => {
+		vi.mocked(API.getTemplates).mockResolvedValue([
+			MockTemplate,
+			{ ...MockTemplate, id: "deprecated", deprecated: true },
+			{ ...MockTemplate, id: "no-agents", agents_allowed: false },
+			{ ...MockTemplate, id: "other-org", organization_id: "other" },
+			{ ...MockTemplate, id: MockChatProjectTemplate.id },
+		]);
+		const user = renderDialog(MockChatProjectWithTemplates);
+
+		await user.click(
+			await screen.findByRole("combobox", { name: "Attach a template" }),
+		);
+		const options = await screen.findAllByRole("option");
+		expect(options).toHaveLength(1);
+	});
+
+	it("keeps the loaded templates attachable when a refetch fails", async () => {
+		const attach = vi
+			.spyOn(forkChatProjectTemplatesApi, "attachChatProjectTemplate")
+			.mockResolvedValue();
+		const queryClient = createTestQueryClient();
+		const user = renderDialog(MockChatProjectWithTemplates, queryClient);
+		await screen.findByRole("combobox", { name: "Attach a template" });
+
+		vi.mocked(API.getTemplates).mockRejectedValue(new Error("offline"));
+		await queryClient.refetchQueries({
+			queryKey: getTemplatesQueryKey({ deprecated: false }),
+		});
+		await waitFor(() =>
+			expect(
+				queryClient.getQueryState(getTemplatesQueryKey({ deprecated: false }))
+					?.status,
+			).toBe("error"),
+		);
+
+		await chooseOption(user, "Attach a template", MockTemplate.display_name);
+		await user.click(screen.getByRole("button", { name: "Attach" }));
+
+		await waitFor(() =>
+			expect(attach).toHaveBeenCalledWith(
+				MockChatProject.organization_id,
+				MockChatProject.id,
+				MockTemplate.id,
+			),
+		);
 	});
 
 	it("detaches a template", async () => {

@@ -2,7 +2,7 @@
 // experiment's project templates dialog.
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, screen, spyOn, userEvent } from "storybook/test";
+import { fn, screen, spyOn, userEvent } from "storybook/test";
 import { API } from "#/api/api";
 import { getTemplatesQueryKey } from "#/api/queries/templates";
 import {
@@ -89,10 +89,6 @@ export const AttachOptions: Story = {
 		await userEvent.click(
 			screen.getByRole("combobox", { name: "Attach a template" }),
 		);
-		const options = await screen.findAllByRole("option");
-		expect(options.map((option) => option.textContent)).toEqual([
-			MockTemplate.display_name,
-		]);
 	},
 };
 

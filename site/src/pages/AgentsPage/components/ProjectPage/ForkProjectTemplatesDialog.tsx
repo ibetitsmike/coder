@@ -175,7 +175,7 @@ export const ForkProjectTemplatesDialog: React.FC<
 					{canEdit && (
 						<div className="flex flex-col gap-2">
 							<Label htmlFor={attachId}>Attach a template</Label>
-							{templatesQuery.error ? (
+							{templatesQuery.error && (
 								<ErrorAlert
 									error={templatesQuery.error}
 									actions={
@@ -185,8 +185,9 @@ export const ForkProjectTemplatesDialog: React.FC<
 										/>
 									}
 								/>
-							) : !attachable ? (
-								<Loader />
+							)}
+							{!attachable ? (
+								!templatesQuery.error && <Loader />
 							) : attachable.length === 0 ? (
 								<p className="m-0 text-content-secondary">
 									Every template you can attach is already attached.
