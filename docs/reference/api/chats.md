@@ -3631,6 +3631,7 @@ Pass only `after_id` to poll for newer messages, oldest first, and expect `queue
         {
           "args": {},
           "args_delta": "string",
+          "audience": "shared",
           "completed_at": "2019-08-24T14:15:22Z",
           "content": "string",
           "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -3648,15 +3649,19 @@ Pass only `after_id` to poll for newer messages, oldest first, and expect `queue
           "hook_rewritten": true,
           "is_error": true,
           "is_media": true,
+          "kind": "question-answer",
+          "kind_version": 0,
           "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
           "media_type": "string",
           "name": "string",
           "narration": true,
+          "origin": "user",
           "parsed_commands": [
             [
               "string"
             ]
           ],
+          "payload": {},
           "provider_executed": true,
           "reasoning_delta": "string",
           "result": {},
@@ -3706,6 +3711,7 @@ Pass only `after_id` to poll for newer messages, oldest first, and expect `queue
         {
           "args": {},
           "args_delta": "string",
+          "audience": "shared",
           "completed_at": "2019-08-24T14:15:22Z",
           "content": "string",
           "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -3723,15 +3729,19 @@ Pass only `after_id` to poll for newer messages, oldest first, and expect `queue
           "hook_rewritten": true,
           "is_error": true,
           "is_media": true,
+          "kind": "question-answer",
+          "kind_version": 0,
           "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
           "media_type": "string",
           "name": "string",
           "narration": true,
+          "origin": "user",
           "parsed_commands": [
             [
               "string"
             ]
           ],
+          "payload": {},
           "provider_executed": true,
           "reasoning_delta": "string",
           "result": {},
@@ -3864,6 +3874,7 @@ Only the chat owner can send messages, and setting `inline_mcp_servers` requires
       {
         "args": {},
         "args_delta": "string",
+        "audience": "shared",
         "completed_at": "2019-08-24T14:15:22Z",
         "content": "string",
         "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -3881,15 +3892,19 @@ Only the chat owner can send messages, and setting `inline_mcp_servers` requires
         "hook_rewritten": true,
         "is_error": true,
         "is_media": true,
+        "kind": "question-answer",
+        "kind_version": 0,
         "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
         "media_type": "string",
         "name": "string",
         "narration": true,
+        "origin": "user",
         "parsed_commands": [
           [
             "string"
           ]
         ],
+        "payload": {},
         "provider_executed": true,
         "reasoning_delta": "string",
         "result": {},
@@ -3938,6 +3953,7 @@ Only the chat owner can send messages, and setting `inline_mcp_servers` requires
         {
           "args": {},
           "args_delta": "string",
+          "audience": "shared",
           "completed_at": "2019-08-24T14:15:22Z",
           "content": "string",
           "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -3955,15 +3971,19 @@ Only the chat owner can send messages, and setting `inline_mcp_servers` requires
           "hook_rewritten": true,
           "is_error": true,
           "is_media": true,
+          "kind": "question-answer",
+          "kind_version": 0,
           "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
           "media_type": "string",
           "name": "string",
           "narration": true,
+          "origin": "user",
           "parsed_commands": [
             [
               "string"
             ]
           ],
+          "payload": {},
           "provider_executed": true,
           "reasoning_delta": "string",
           "result": {},
@@ -4013,6 +4033,7 @@ Only the chat owner can send messages, and setting `inline_mcp_servers` requires
       {
         "args": {},
         "args_delta": "string",
+        "audience": "shared",
         "completed_at": "2019-08-24T14:15:22Z",
         "content": "string",
         "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -4030,15 +4051,19 @@ Only the chat owner can send messages, and setting `inline_mcp_servers` requires
         "hook_rewritten": true,
         "is_error": true,
         "is_media": true,
+        "kind": "question-answer",
+        "kind_version": 0,
         "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
         "media_type": "string",
         "name": "string",
         "narration": true,
+        "origin": "user",
         "parsed_commands": [
           [
             "string"
           ]
         ],
+        "payload": {},
         "provider_executed": true,
         "reasoning_delta": "string",
         "result": {},
@@ -4154,6 +4179,7 @@ Only the chat owner can edit messages, and only user messages can be edited. The
       {
         "args": {},
         "args_delta": "string",
+        "audience": "shared",
         "completed_at": "2019-08-24T14:15:22Z",
         "content": "string",
         "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -4171,15 +4197,19 @@ Only the chat owner can edit messages, and only user messages can be edited. The
         "hook_rewritten": true,
         "is_error": true,
         "is_media": true,
+        "kind": "question-answer",
+        "kind_version": 0,
         "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
         "media_type": "string",
         "name": "string",
         "narration": true,
+        "origin": "user",
         "parsed_commands": [
           [
             "string"
           ]
         ],
+        "payload": {},
         "provider_executed": true,
         "reasoning_delta": "string",
         "result": {},
@@ -4228,6 +4258,7 @@ Only the chat owner can edit messages, and only user messages can be edited. The
         {
           "args": {},
           "args_delta": "string",
+          "audience": "shared",
           "completed_at": "2019-08-24T14:15:22Z",
           "content": "string",
           "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -4245,15 +4276,19 @@ Only the chat owner can edit messages, and only user messages can be edited. The
           "hook_rewritten": true,
           "is_error": true,
           "is_media": true,
+          "kind": "question-answer",
+          "kind_version": 0,
           "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
           "media_type": "string",
           "name": "string",
           "narration": true,
+          "origin": "user",
           "parsed_commands": [
             [
               "string"
             ]
           ],
+          "payload": {},
           "provider_executed": true,
           "reasoning_delta": "string",
           "result": {},
@@ -4944,6 +4979,7 @@ When the server can't subscribe to the chat or read it, the server returns `500 
         {
           "args": {},
           "args_delta": "string",
+          "audience": "shared",
           "completed_at": "2019-08-24T14:15:22Z",
           "content": "string",
           "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -4961,15 +4997,19 @@ When the server can't subscribe to the chat or read it, the server returns `500 
           "hook_rewritten": true,
           "is_error": true,
           "is_media": true,
+          "kind": "question-answer",
+          "kind_version": 0,
           "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
           "media_type": "string",
           "name": "string",
           "narration": true,
+          "origin": "user",
           "parsed_commands": [
             [
               "string"
             ]
           ],
+          "payload": {},
           "provider_executed": true,
           "reasoning_delta": "string",
           "result": {},
@@ -5016,6 +5056,7 @@ When the server can't subscribe to the chat or read it, the server returns `500 
       "part": {
         "args": {},
         "args_delta": "string",
+        "audience": "shared",
         "completed_at": "2019-08-24T14:15:22Z",
         "content": "string",
         "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -5033,15 +5074,19 @@ When the server can't subscribe to the chat or read it, the server returns `500 
         "hook_rewritten": true,
         "is_error": true,
         "is_media": true,
+        "kind": "question-answer",
+        "kind_version": 0,
         "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
         "media_type": "string",
         "name": "string",
         "narration": true,
+        "origin": "user",
         "parsed_commands": [
           [
             "string"
           ]
         ],
+        "payload": {},
         "provider_executed": true,
         "reasoning_delta": "string",
         "result": {},
@@ -5076,6 +5121,7 @@ When the server can't subscribe to the chat or read it, the server returns `500 
           {
             "args": {},
             "args_delta": "string",
+            "audience": "shared",
             "completed_at": "2019-08-24T14:15:22Z",
             "content": "string",
             "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -5093,15 +5139,19 @@ When the server can't subscribe to the chat or read it, the server returns `500 
             "hook_rewritten": true,
             "is_error": true,
             "is_media": true,
+            "kind": "question-answer",
+            "kind_version": 0,
             "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
             "media_type": "string",
             "name": "string",
             "narration": true,
+            "origin": "user",
             "parsed_commands": [
               [
                 "string"
               ]
             ],
+            "payload": {},
             "provider_executed": true,
             "reasoning_delta": "string",
             "result": {},
@@ -5185,6 +5235,7 @@ Status Code **101**
 | `»» content`                       | array                                                                            | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `»»» args`                         | object                                                                           | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `»»» args_delta`                   | string                                                                           | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
+| `»»» audience`                     | [codersdk.ChatPartAudience](schemas.md#codersdkchatpartaudience)                 | false    |              | Who may see the part. Empty means shared.                                                                                                                                                                                                                                                                                                                                                     |
 | `»»» completed_at`                 | string(date-time)                                                                | false    |              | The time a reasoning part finished streaming, so reasoning duration can be computed as completed_at minus created_at. For interrupted reasoning, this is the interruption time. Absent when reasoning timestamp data was not recorded (e.g. messages persisted before this feature was added).                                                                                                |
 | `»»» content`                      | string                                                                           | false    |              | The code content from the diff that was commented on.                                                                                                                                                                                                                                                                                                                                         |
 | `»»» context_file_agent_id`        | string(uuid)                                                                     | false    |              | The workspace agent that provided this context file. Used to detect when the agent changes (e.g. workspace rebuilt) so instruction files can be re-persisted with fresh content.                                                                                                                                                                                                              |
@@ -5202,11 +5253,15 @@ Status Code **101**
 | `»»» hook_rewritten`               | boolean                                                                          | false    |              | Indicates that a lifecycle hook replaced model-proposed tool input.                                                                                                                                                                                                                                                                                                                           |
 | `»»» is_error`                     | boolean                                                                          | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `»»» is_media`                     | boolean                                                                          | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
+| `»»» kind`                         | [codersdk.ChatPartKind](schemas.md#codersdkchatpartkind)                         | false    |              | The structured payload kind.                                                                                                                                                                                                                                                                                                                                                                  |
+| `»»» kind_version`                 | integer                                                                          | false    |              | The payload version of the kind, starting at 1.                                                                                                                                                                                                                                                                                                                                               |
 | `»»» mcp_server_config_id`         | string(uuid)                                                                     | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `»»» media_type`                   | string                                                                           | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `»»» name`                         | string                                                                           | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `»»» narration`                    | boolean                                                                          | false    |              | Marks assistant text that the model labeled as commentary on its work rather than its answer. Only providers that label their output set it.                                                                                                                                                                                                                                                  |
+| `»»» origin`                       | [codersdk.ChatPartOrigin](schemas.md#codersdkchatpartorigin)                     | false    |              | Who the content came from. Only the server sets it.                                                                                                                                                                                                                                                                                                                                           |
 | `»»» parsed_commands`              | array                                                                            | false    |              | Holds parsed programs from an execute tool call's shell command, one entry per simple command in source order. Each entry is [program] or [program, arg] where arg is the first non-flag positional argument. Program names are normalized to their base name (e.g. /usr/bin/go becomes go). Only populated when `tool_name` is "execute" and the command parses successfully. Nil otherwise. |
+| `»»» payload`                      | object                                                                           | false    |              | The payload of the kind at the version, as raw JSON.                                                                                                                                                                                                                                                                                                                                          |
 | `»»» provider_executed`            | boolean                                                                          | false    |              | Indicates the tool call was executed by the provider (e.g. Anthropic computer use).                                                                                                                                                                                                                                                                                                           |
 | `»»» reasoning_delta`              | string                                                                           | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `»»» result`                       | object                                                                           | false    |              | The tool output, which can be any JSON value.                                                                                                                                                                                                                                                                                                                                                 |
@@ -5275,7 +5330,9 @@ Status Code **101**
 
 | Property        | Value(s)                                                                                                                                                                                                                                                                                                                |
 |-----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `kind`          | `auth`, `config`, `content_filter`, `generic`, `hook_denied`, `hook_dispatch_failed`, `missing_key`, `overloaded`, `provider_disabled`, `rate_limit`, `stream_silence_timeout`, `timeout`, `usage_limit`                                                                                                                |
+| `kind`          | `auth`, `config`, `content_filter`, `generic`, `hook_denied`, `hook_dispatch_failed`, `inline-comment`, `missing_key`, `overloaded`, `provider_disabled`, `question-answer`, `rate_limit`, `stream_silence_timeout`, `timeout`, `usage_limit`                                                                           |
+| `audience`      | `model`, `shared`, `user`                                                                                                                                                                                                                                                                                               |
+| `origin`        | `agent`, `automation`, `external`, `user`                                                                                                                                                                                                                                                                               |
 | `skill_source`  | `org`, `personal`, `project`, `workspace`                                                                                                                                                                                                                                                                               |
 | `type`          | `action_required`, `context-file`, `error`, `file`, `file-reference`, `history_reset`, `hook-context`, `hook-notice`, `message`, `message_part`, `preview_reset`, `queue_update`, `reasoning`, `retry`, `skill`, `skill-invocation`, `source`, `status`, `text`, `tool-call`, `tool-result`, `workspace-file-reference` |
 | `role`          | `assistant`, `system`, `tool`, `user`                                                                                                                                                                                                                                                                                   |
