@@ -31,6 +31,15 @@ export const SharedWorkspace: Story = {
 	},
 };
 
+export const Checking: Story = {
+	beforeEach: () => {
+		spyOn(API.getAxiosInstance(), "get").mockReturnValue(new Promise(() => {}));
+	},
+	play: async () => {
+		await screen.findByRole("status");
+	},
+};
+
 export const CheckFailed: Story = {
 	beforeEach: () => {
 		spyOn(API.getAxiosInstance(), "get").mockRejectedValue(

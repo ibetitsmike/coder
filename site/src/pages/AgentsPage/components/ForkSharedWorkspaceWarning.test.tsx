@@ -209,6 +209,29 @@ describe("ForkSharedWorkspaceWarning", () => {
 		expect(getActive).not.toHaveBeenCalled();
 	});
 
+	it("reports the first check while it is pending", async () => {
+		let resolveCheck: (value: { other_active_chats: boolean }) => void =
+			() => {};
+		vi.spyOn(forkChatScratchApi, "getForkWorkspaceActiveChats").mockReturnValue(
+			new Promise((resolve) => {
+				resolveCheck = resolve;
+			}),
+		);
+		const { render } = setup();
+
+		render({ workspaceId: firstWorkspaceId });
+		expect(await screen.findByRole("status")).toHaveTextContent(
+			"Checking whether another active chat uses this workspace.",
+		);
+
+		resolveCheck({ other_active_chats: true });
+		await waitFor(() =>
+			expect(screen.getByRole("status")).toHaveTextContent(
+				"Another active chat uses this workspace.",
+			),
+		);
+	});
+
 	it("retries a failed check", async () => {
 		const getActive = vi
 			.spyOn(forkChatScratchApi, "getForkWorkspaceActiveChats")

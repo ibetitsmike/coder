@@ -8,6 +8,7 @@ import { useContext, useState } from "react";
 import { useQuery } from "react-query";
 import { forkWorkspaceActiveChats } from "#/api/queries/forkChatScratch";
 import { Button } from "#/components/Button/Button";
+import { Spinner } from "#/components/Spinner/Spinner";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 
 /**
@@ -138,6 +139,20 @@ const SharedWorkspaceWarning: React.FC<ForkSharedWorkspaceWarningProps> = ({
 					Retry
 				</Button>
 				{dismissButton}
+			</div>
+		);
+	}
+
+	// Only the first check for a workspace shows this; a refetch keeps the
+	// cached result on screen.
+	if (activeChatsQuery.isLoading) {
+		return (
+			<div
+				role="status"
+				className="flex items-center gap-1.5 border-b border-border/70 px-3 py-1.5 text-xs text-content-secondary"
+			>
+				<Spinner loading size="sm" className="shrink-0" />
+				<span>Checking whether another active chat uses this workspace.</span>
 			</div>
 		);
 	}
