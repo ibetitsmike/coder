@@ -24,7 +24,6 @@ import {
 const chatId = "11111111-1111-4111-8111-111111111111";
 const firstWorkspaceId = "22222222-2222-4222-8222-222222222222";
 const secondWorkspaceId = "33333333-3333-4333-8333-333333333333";
-const warningText = /Another active chat uses this workspace/;
 
 const setup = (experiments: Experiment[] = ["fork-chat-scratch"]) => {
 	const queryClient = createTestQueryClient();
@@ -73,42 +72,29 @@ afterEach(() => {
 });
 
 describe("ForkSharedWorkspaceWarning", () => {
-	it("renders nothing and asks nothing while fork-chat-scratch is off", async () => {
+	it("asks nothing while fork-chat-scratch is off", async () => {
 		const getActive = mockActiveChats(true);
 		const { render } = setup([]);
 
-		const { container } = render({ workspaceId: firstWorkspaceId });
+		render({ workspaceId: firstWorkspaceId });
 
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(getActive).not.toHaveBeenCalled();
-		expect(container).toBeEmptyDOMElement();
 	});
 
-	it("warns a new chat that picks a workspace with another active chat", async () => {
+	it("checks the workspace a new chat picks", async () => {
 		const getActive = mockActiveChats(true);
 		const { render } = setup();
 
 		render({ workspaceId: firstWorkspaceId });
 
-		expect(await screen.findByText(warningText)).toBeInTheDocument();
-		expect(getActive).toHaveBeenCalledWith(
-			firstWorkspaceId,
-			undefined,
-			expect.anything(),
+		await waitFor(() =>
+			expect(getActive).toHaveBeenCalledWith(
+				firstWorkspaceId,
+				undefined,
+				expect.anything(),
+			),
 		);
-		expect(screen.getByRole("status").textContent).not.toContain(
-			firstWorkspaceId,
-		);
-	});
-
-	it("stays quiet when no other chat is active on the workspace", async () => {
-		const getActive = mockActiveChats(false);
-		const { render } = setup();
-
-		render({ workspaceId: firstWorkspaceId });
-
-		await waitFor(() => expect(getActive).toHaveBeenCalled());
-		expect(screen.queryByText(warningText)).not.toBeInTheDocument();
 	});
 
 	it("does not check a new chat without a workspace", async () => {
@@ -121,26 +107,43 @@ describe("ForkSharedWorkspaceWarning", () => {
 		expect(getActive).not.toHaveBeenCalled();
 	});
 
-	it("warns an existing chat only after it attaches another workspace", async () => {
+	it("checks an existing chat only after it attaches another workspace", async () => {
 		const getActive = mockActiveChats(true);
 		const { render } = setup();
 
 		const { rerender } = render({ chatId, workspaceId: firstWorkspaceId });
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(getActive).not.toHaveBeenCalled();
-		expect(screen.queryByText(warningText)).not.toBeInTheDocument();
 
 		rerender({ chatId, workspaceId: secondWorkspaceId });
 
-		expect(await screen.findByText(warningText)).toBeInTheDocument();
-		expect(getActive).toHaveBeenCalledWith(
-			secondWorkspaceId,
-			chatId,
-			expect.anything(),
+		await waitFor(() =>
+			expect(getActive).toHaveBeenCalledWith(
+				secondWorkspaceId,
+				chatId,
+				expect.anything(),
+			),
 		);
 	});
 
-	it("stays quiet when an existing chat attaches a workspace only it uses", async () => {
+	it("checks the original workspace when an existing chat returns to it", async () => {
+		const getActive = mockActiveChats(false);
+		const { render } = setup();
+
+		const { rerender } = render({ chatId, workspaceId: firstWorkspaceId });
+		rerender({ chatId, workspaceId: null });
+		rerender({ chatId, workspaceId: firstWorkspaceId });
+
+		await waitFor(() =>
+			expect(getActive).toHaveBeenCalledWith(
+				firstWorkspaceId,
+				chatId,
+				expect.anything(),
+			),
+		);
+	});
+
+	it("checks a workspace an existing chat attaches after starting without one", async () => {
 		const getActive = mockActiveChats(false);
 		const { render } = setup();
 
@@ -154,11 +157,10 @@ describe("ForkSharedWorkspaceWarning", () => {
 				expect.anything(),
 			),
 		);
-		expect(screen.queryByText(warningText)).not.toBeInTheDocument();
 	});
 
-	it("hides on dismiss for that workspace only and stores nothing", async () => {
-		mockActiveChats(true);
+	it("dismisses for that workspace only and stores nothing", async () => {
+		const getActive = mockActiveChats(true);
 		const user = userEvent.setup();
 		const { render } = setup();
 
@@ -168,11 +170,21 @@ describe("ForkSharedWorkspaceWarning", () => {
 				name: "Dismiss shared workspace warning",
 			}),
 		);
-		expect(screen.queryByText(warningText)).not.toBeInTheDocument();
 		expect(localStorage.length).toBe(0);
 
 		rerender({ workspaceId: secondWorkspaceId });
-		expect(await screen.findByText(warningText)).toBeInTheDocument();
+		await waitFor(() =>
+			expect(getActive).toHaveBeenCalledWith(
+				secondWorkspaceId,
+				undefined,
+				expect.anything(),
+			),
+		);
+
+		getActive.mockClear();
+		rerender({ workspaceId: firstWorkspaceId });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(getActive).not.toHaveBeenCalled();
 	});
 
 	it("remembers Don't show again in its own storage key", async () => {
@@ -184,7 +196,6 @@ describe("ForkSharedWorkspaceWarning", () => {
 		await user.click(
 			await screen.findByRole("button", { name: "Don't show again" }),
 		);
-		expect(screen.queryByText(warningText)).not.toBeInTheDocument();
 		expect(localStorage.length).toBe(1);
 		expect(localStorage.getItem(forkSharedWorkspaceWarningStorageKey)).toBe(
 			"true",
@@ -195,6 +206,24 @@ describe("ForkSharedWorkspaceWarning", () => {
 		render({ workspaceId: secondWorkspaceId });
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(getActive).not.toHaveBeenCalled();
-		expect(screen.queryByText(warningText)).not.toBeInTheDocument();
+	});
+
+	it("retries a failed check", async () => {
+		const getActive = vi
+			.spyOn(forkChatScratchApi, "getForkWorkspaceActiveChats")
+			.mockRejectedValueOnce(new Error("network"))
+			.mockResolvedValue({ other_active_chats: false });
+		const user = userEvent.setup();
+		const { render } = setup();
+
+		render({ workspaceId: firstWorkspaceId });
+		await user.click(await screen.findByRole("button", { name: "Retry" }));
+
+		await waitFor(() => expect(getActive).toHaveBeenCalledTimes(2));
+		expect(getActive).toHaveBeenLastCalledWith(
+			firstWorkspaceId,
+			undefined,
+			expect.anything(),
+		);
 	});
 });

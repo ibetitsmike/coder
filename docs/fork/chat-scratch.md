@@ -80,6 +80,7 @@ A chat counts as active while it is running, interrupting, waiting for your acti
 
 The warning explains what the chats share and suggests a separate workspace for unrelated work.
 It doesn't name, link, or describe the other chats, so it reveals nothing about chats you can't read.
+When the check fails, the composer says so and offers **Retry**.
 
 Select the close button to hide the warning for the workspace you picked.
 Select **Don't show again** to stop the warning in this browser.

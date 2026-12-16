@@ -35,6 +35,9 @@ const writePermanentlyDismissed = () => {
 	}
 };
 
+const noticeClassName =
+	"flex items-start gap-1.5 border-b border-border/70 px-3 py-1.5 text-xs text-content-warning";
+
 type ForkSharedWorkspaceWarningProps = {
 	/** The chat being composed in, or undefined for a new chat. */
 	chatId?: string;
@@ -44,8 +47,9 @@ type ForkSharedWorkspaceWarningProps = {
 
 /**
  * Warns when the selected workspace is already in use by another active chat.
- * A new chat warns for any selected workspace. An existing chat warns only
- * after its workspace changes, because that is when it attaches.
+ * A new chat warns for any selected workspace. An existing chat skips the
+ * workspace it opened with and checks every workspace after its first change,
+ * because that is when it attaches.
  */
 export const ForkSharedWorkspaceWarning: React.FC<
 	ForkSharedWorkspaceWarningProps
@@ -63,7 +67,11 @@ const SharedWorkspaceWarning: React.FC<ForkSharedWorkspaceWarningProps> = ({
 	chatId,
 	workspaceId,
 }) => {
-	const [baseline, setBaseline] = useState(() => ({ chatId, workspaceId }));
+	const [baseline, setBaseline] = useState(() => ({
+		chatId,
+		workspaceId,
+		changed: false,
+	}));
 	const [permanentlyDismissed, setPermanentlyDismissed] = useState(
 		readPermanentlyDismissed,
 	);
@@ -74,13 +82,16 @@ const SharedWorkspaceWarning: React.FC<ForkSharedWorkspaceWarningProps> = ({
 	// A different chat starts a new baseline: its current workspace was
 	// attached before this composer opened.
 	if (baseline.chatId !== chatId) {
-		setBaseline({ chatId, workspaceId });
+		setBaseline({ chatId, workspaceId, changed: false });
+	} else if (!baseline.changed && baseline.workspaceId !== workspaceId) {
+		setBaseline({ ...baseline, changed: true });
 	}
 
 	const isAttaching =
 		Boolean(workspaceId) &&
 		(chatId === undefined ||
-			(baseline.chatId === chatId && baseline.workspaceId !== workspaceId));
+			(baseline.chatId === chatId &&
+				(baseline.changed || baseline.workspaceId !== workspaceId)));
 	const shouldCheck =
 		isAttaching &&
 		!permanentlyDismissed &&
@@ -91,15 +102,51 @@ const SharedWorkspaceWarning: React.FC<ForkSharedWorkspaceWarningProps> = ({
 		enabled: shouldCheck,
 	});
 
-	if (!shouldCheck || !activeChatsQuery.data?.other_active_chats) {
+	if (!shouldCheck) {
+		return null;
+	}
+
+	const dismissButton = (
+		<Button
+			type="button"
+			variant="subtle"
+			size="icon"
+			aria-label="Dismiss shared workspace warning"
+			className="size-6 shrink-0 rounded text-border-warning hover:text-content-primary"
+			onClick={() => setDismissedWorkspaceId(workspaceId ?? null)}
+		>
+			<XIcon className="size-3.5" />
+		</Button>
+	);
+
+	if (activeChatsQuery.isError && !activeChatsQuery.data) {
+		return (
+			<div role="status" className={noticeClassName}>
+				<TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
+				<span className="flex-1">
+					Couldn't check whether another active chat uses this workspace.
+				</span>
+				<Button
+					type="button"
+					variant="subtle"
+					size="xs"
+					className="shrink-0"
+					disabled={activeChatsQuery.isFetching}
+					onClick={() => void activeChatsQuery.refetch()}
+				>
+					Retry
+				</Button>
+				{dismissButton}
+			</div>
+		);
+	}
+
+	if (!activeChatsQuery.data?.other_active_chats) {
 		return null;
 	}
 
 	return (
-		<div
-			role="status"
-			className="flex items-start gap-1.5 border-b border-border/70 px-3 py-1.5 text-xs text-content-warning"
-		>
+		<div role="status" className={noticeClassName}>
 			<TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
 			<span className="flex-1">
 				Another active chat uses this workspace. Chats on one workspace share
@@ -120,16 +167,7 @@ const SharedWorkspaceWarning: React.FC<ForkSharedWorkspaceWarningProps> = ({
 			>
 				Don't show again
 			</Button>
-			<Button
-				type="button"
-				variant="subtle"
-				size="icon"
-				aria-label="Dismiss shared workspace warning"
-				className="size-6 shrink-0 rounded text-border-warning hover:text-content-primary"
-				onClick={() => setDismissedWorkspaceId(workspaceId ?? null)}
-			>
-				<XIcon className="size-3.5" />
-			</Button>
+			{dismissButton}
 		</div>
 	);
 };
