@@ -67,6 +67,10 @@ func forkPendingError(id uuid.UUID) error {
 	return &forkReplayError{text: fmt.Sprintf("This call already created automation %s, whose subscription is still pending: its subscribe is in progress or did not finish. The call did not subscribe again. Run list later to see whether it becomes active, or delete it and make a new call.", id)}
 }
 
+func forkDroppedError() error {
+	return &forkReplayError{text: "Another run of this call created an automation and then dropped it, for example because the MCP server refused its subscription. This run did not create or subscribe anything. Run list to see whether the call left an automation, and make the call again if it did not."}
+}
+
 // forkToolErrorText is the text that the model reads for a fork error.
 func forkToolErrorText(err error) (string, bool) {
 	var replay *forkReplayError
@@ -129,7 +133,13 @@ func forkRunReplayable(ctx context.Context, options ToolOptions, args toolArgs, 
 	}
 	switch {
 	case errors.Is(err, errForkReplayed):
-		result, _, err = forkRecordedAutomation(ctx, options, now)
+		// The other run may drop its record before this lookup, and this
+		// run does not subscribe in its place.
+		var found bool
+		result, found, err = forkRecordedAutomation(ctx, options, now)
+		if err == nil && !found {
+			err = forkDroppedError()
+		}
 	case err != nil:
 		err = forkOutcomeUnknown(ctx, options, err)
 	}

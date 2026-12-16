@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
@@ -23,6 +24,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatautomation"
 	"github.com/coder/coder/v2/coderd/x/chatd/mcpclient"
 	"github.com/coder/coder/v2/codersdk"
@@ -57,6 +59,45 @@ func (l *lossyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return nil, xerrors.New("connection reset after the request was sent")
 }
 
+// replayFaultStore fails to store a webhook grant while failGrant is set, so
+// a subscribe that the server accepted is not recorded, and runs the lookup
+// hook of a context around each tool call lookup.
+type replayFaultStore struct {
+	database.Store
+	failGrant *atomic.Bool
+}
+
+func (s replayFaultStore) UpdateChatAutomationWebhookGrant(ctx context.Context, arg database.UpdateChatAutomationWebhookGrantParams) (int64, error) {
+	if s.failGrant.Load() {
+		return 0, xerrors.New("store unavailable")
+	}
+	return s.Store.UpdateChatAutomationWebhookGrant(ctx, arg)
+}
+
+func (s replayFaultStore) ForkUnwrap() database.Store           { return s.Store }
+func (replayFaultStore) ForkWrap(fdb forkdb.Store) forkdb.Store { return lookupHookStore{Store: fdb} }
+
+// lookupHookKey marks a context with a hook that gets each tool call lookup
+// of the run and decides when it happens.
+type lookupHookKey struct{}
+
+type lookupHookStore struct {
+	forkdb.Store
+}
+
+func (s lookupHookStore) GetChatAutomationToolCall(ctx context.Context, arg forkdb.GetChatAutomationToolCallParams) (forkdb.ChatAutomationToolCall, error) {
+	hook, ok := ctx.Value(lookupHookKey{}).(func(lookup func()))
+	if !ok {
+		return s.Store.GetChatAutomationToolCall(ctx, arg)
+	}
+	var (
+		call forkdb.ChatAutomationToolCall
+		err  error
+	)
+	hook(func() { call, err = s.Store.GetChatAutomationToolCall(ctx, arg) })
+	return call, err
+}
+
 func TestForkManageAutomationsReplay(t *testing.T) {
 	t.Parallel()
 
@@ -69,6 +110,8 @@ func TestForkManageAutomationsReplay(t *testing.T) {
 		events  *fakeEventsServer
 		auditor *audit.MockAuditor
 		lossy   *lossyTransport
+		// failGrant makes the server fail to store webhook grants.
+		failGrant *atomic.Bool
 	}
 	setupWith := func(t *testing.T, accessURL string, delivery []mcpclient.DeliveryMode, experiments codersdk.Experiments) fixture {
 		db, ps := dbtestutil.NewDB(t)
@@ -81,9 +124,10 @@ func TestForkManageAutomationsReplay(t *testing.T) {
 		require.NoError(t, err)
 		auditor := audit.NewMock()
 		lossy := &lossyTransport{}
+		failGrant := &atomic.Bool{}
 		server, err := New(newRecordingPubsub(ps), Config{
 			Logger:             slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
-			Database:           db,
+			Database:           replayFaultStore{Store: db, failGrant: failGrant},
 			ReplicaID:          uuid.New(),
 			Experiments:        experiments,
 			AutomationsEnabled: func(context.Context, uuid.UUID) bool { return true },
@@ -94,7 +138,7 @@ func TestForkManageAutomationsReplay(t *testing.T) {
 		})
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
-		f := fixture{db: db, server: server, chat: chat, org: org, user: user, events: events, auditor: auditor, lossy: lossy}
+		f := fixture{db: db, server: server, chat: chat, org: org, user: user, events: events, auditor: auditor, lossy: lossy, failGrant: failGrant}
 		events.receive = func(callbackURL string, header http.Header, body []byte) (int, string) {
 			id, err := uuid.Parse(path.Base(path.Dir(callbackURL)))
 			if err != nil {
@@ -367,6 +411,55 @@ func TestForkManageAutomationsReplay(t *testing.T) {
 		require.Contains(t, replayed.Content, "still pending")
 		require.Equal(t, 1, subscribes(f), "the replay subscribed again")
 		require.Len(t, automationsOf(ctx, t, f), 1)
+
+		// The renewer refreshes the stranded subscription at the same
+		// webhook URL after its pending lease, and a replay then returns it.
+		f.server.tickWebhookRenewals(ctx, time.Now().Add(3*time.Minute))
+		f.events.mu.Lock()
+		require.Len(t, f.events.subscribes, 2)
+		require.Equal(t, f.events.subscribes[0].Delivery.URL, f.events.subscribes[1].Delivery.URL)
+		require.Equal(t, f.events.subscribes[0].Delivery.Secret, f.events.subscribes[1].Delivery.Secret)
+		f.events.mu.Unlock()
+		subs, err := f.db.GetChatAutomationMCPSubscriptionsByAutomationIDs(ctx, []uuid.UUID{rows[0].ID})
+		require.NoError(t, err)
+		require.Equal(t, database.ChatAutomationSubscriptionStateActive, subs[0].State)
+
+		replayed = run(ctx, t, f, callID, subscribeInput)
+		require.Equal(t, rows[0].ID, createdID(t, replayed))
+		require.Contains(t, replayed.Content, `"state":"active"`)
+		require.Equal(t, 2, subscribes(f), "the replay subscribed again")
+		require.Len(t, automationsOf(ctx, t, f), 1)
+		// The canceled run stopped before its create audit, and the
+		// replay adds none.
+		require.Equal(t, 0, audits(f, database.AuditActionCreate))
+	})
+
+	t.Run("GrantStoreFailureIsNotRetried", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setupWith(t, "https://coder.example.com", webhookOnly, on)
+		// The server subscribes and answers, and Coder fails to store the
+		// grant, so the server holds a subscription that Coder discarded.
+		f.failGrant.Store(true)
+		callID := uuid.New()
+		first := run(ctx, t, f, callID, subscribeInput)
+		require.True(t, first.IsError, first.Content)
+		require.Contains(t, first.Content, "whether the server subscribed is unknown")
+		require.NotContains(t, first.Content, "refused the subscription")
+		require.Equal(t, 1, subscribes(f))
+		require.Empty(t, automationsOf(ctx, t, f))
+
+		f.failGrant.Store(false)
+		replayed := run(ctx, t, f, callID, subscribeInput)
+		require.True(t, replayed.IsError, replayed.Content)
+		require.Contains(t, replayed.Content, "whether the server subscribed is unknown")
+		require.Equal(t, 1, subscribes(f), "the replay subscribed again")
+		require.Empty(t, automationsOf(ctx, t, f))
+		require.Equal(t, 0, audits(f, database.AuditActionCreate))
+
+		createdID(t, run(ctx, t, f, uuid.New(), subscribeInput))
+		require.Equal(t, 2, subscribes(f))
+		require.Equal(t, 1, audits(f, database.AuditActionCreate))
 	})
 
 	t.Run("ConcurrentRunDuringPendingSetup", func(t *testing.T) {
@@ -402,6 +495,79 @@ func TestForkManageAutomationsReplay(t *testing.T) {
 		require.Equal(t, 1, subscribes(f))
 		require.Len(t, automationsOf(ctx, t, f), 1)
 		require.Equal(t, 1, audits(f, database.AuditActionCreate))
+	})
+
+	t.Run("ConcurrentRunAfterDroppedRecord", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setupWith(t, "https://coder.example.com", webhookOnly, on)
+		callID := uuid.New()
+		// Run b misses the record, then loses the claim to run a, whose
+		// subscribe the server refuses, so a drops the record before b
+		// looks it up again.
+		var (
+			bMissed     = make(chan struct{})
+			aClaimed    = make(chan struct{})
+			bConflicted = make(chan struct{})
+			aDone       = make(chan struct{})
+			lookups     int
+		)
+		wait := func(c chan struct{}) {
+			select {
+			case <-c:
+			case <-ctx.Done():
+			}
+		}
+		hook := func(lookup func()) {
+			lookups++
+			switch lookups {
+			case 1:
+				lookup()
+				close(bMissed)
+				wait(aClaimed)
+			case 2:
+				close(bConflicted)
+				wait(aDone)
+				lookup()
+			default:
+				lookup()
+			}
+		}
+		f.events.mu.Lock()
+		f.events.receive = func(string, http.Header, []byte) (int, string) {
+			close(aClaimed)
+			wait(bConflicted)
+			// A failed verification is a definitive refusal.
+			return http.StatusNotFound, ""
+		}
+		f.events.mu.Unlock()
+		type result struct {
+			resp fantasy.ToolResponse
+			err  error
+		}
+		bResult := make(chan result, 1)
+		go func() {
+			bCtx := context.WithValue(workspacesdk.WithToolCallID(ctx, callID), lookupHookKey{}, hook)
+			resp, err := tool(f).Run(bCtx, fantasy.ToolCall{ID: callID.String(), Name: chatautomation.ToolName, Input: subscribeInput})
+			bResult <- result{resp, err}
+		}()
+		wait(bMissed)
+		a := run(ctx, t, f, callID, subscribeInput)
+		close(aDone)
+		require.True(t, a.IsError, a.Content)
+
+		var b result
+		select {
+		case b = <-bResult:
+		case <-ctx.Done():
+			t.Fatal("run b did not return")
+		}
+		require.NoError(t, b.err)
+		require.True(t, b.resp.IsError, b.resp.Content)
+		require.Contains(t, b.resp.Content, "Another run of this call created an automation and then dropped it")
+		require.Equal(t, 1, subscribes(f), "run b subscribed in place of run a")
+		require.Empty(t, automationsOf(ctx, t, f))
+		require.Equal(t, 0, audits(f, database.AuditActionCreate))
 	})
 
 	t.Run("ExperimentOffRunsAgain", func(t *testing.T) {
