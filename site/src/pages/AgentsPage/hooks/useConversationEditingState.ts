@@ -23,6 +23,7 @@ import {
 	type ParsedDraft,
 	parseStoredDraft,
 } from "../utils/draftStorage";
+import { useForkSecretDraftGuard } from "./useForkSecretGuards";
 import type { ComposerMode } from "./useQueuedMessageEdit";
 
 export class BuiltInCommandPendingError extends Error {}
@@ -176,6 +177,7 @@ export function useConversationEditingState(deps: {
 	} = deps;
 
 	const draftStorageKey = `${draftInputStorageKeyPrefix}${chatID}`;
+	const blocksForkSecretDraft = useForkSecretDraftGuard();
 	// Holds the SavedQueuedEdit of an open queued edit, so typed text survives
 	// a reload or a return to the chat until the edit ends. Every tab shares
 	// it, and loads it only while the row still has the content it was typed
@@ -281,6 +283,9 @@ export function useConversationEditingState(deps: {
 		if (!draft) {
 			localStorage.removeItem(draftStorageKey);
 			storedDraftRef.current = null;
+			return;
+		}
+		if (blocksForkSecretDraft(draft)) {
 			return;
 		}
 		try {
@@ -389,8 +394,11 @@ export function useConversationEditingState(deps: {
 			// persisted; the initialEditorState React state is stale.
 			setDraftBeforeEdit({
 				text: inputValueRef.current,
-				editorState: parseStoredDraft(localStorage.getItem(draftStorageKey))
-					.editorState,
+				editorState: blocksForkSecretDraft(
+					serializedEditorStateRef.current ?? "",
+				)
+					? serializedEditorStateRef.current
+					: parseStoredDraft(localStorage.getItem(draftStorageKey)).editorState,
 			});
 		}
 		loadEditorText(text, editorState);
@@ -564,7 +572,9 @@ export function useConversationEditingState(deps: {
 
 		if (loadedTarget?.target.kind === "queued") {
 			const loaded = loadedTarget.target;
-			if (isEditorChanged() && (content.trim() || hasFileReferences)) {
+			if (blocksForkSecretDraft(serializedEditorState)) {
+				// Keep the last saved edit; this text is not stored.
+			} else if (isEditorChanged() && (content.trim() || hasFileReferences)) {
 				const savedEdit: SavedQueuedEdit = {
 					base: loadedTarget.base,
 					state: serializedEditorState,
