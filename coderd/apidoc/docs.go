@@ -8117,6 +8117,52 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v2/chats/fork/workspaces/{workspace}/active-chats": {
+            "get": {
+                "description": "Tells a user who could attach the workspace to a chat whether\nanother chat is active on it. It counts the chats of every\nuser but returns only a boolean.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Check for other active chats on a workspace",
+                "operationId": "check-for-other-active-chats-on-a-workspace",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Workspace ID",
+                        "name": "workspace",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat ID to leave out",
+                        "name": "exclude_chat",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkWorkspaceActiveChats"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
         "/api/v2/chats/fork/{chat}/excluded-plugin-packs": {
             "get": {
                 "produces": [
@@ -33844,6 +33890,15 @@ const docTemplate = `{
                 "max_organization_spend_micros_per_day": {
                     "type": "integer",
                     "example": 200000000
+                }
+            }
+        },
+        "codersdk.ForkWorkspaceActiveChats": {
+            "type": "object",
+            "properties": {
+                "other_active_chats": {
+                    "description": "OtherActiveChats is true when an unarchived chat other than the\nexcluded one uses the workspace and has not finished: status running,\ninterrupting, requires_action or paused.",
+                    "type": "boolean"
                 }
             }
         },

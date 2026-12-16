@@ -123,7 +123,9 @@ func collectRoot(s map[string]any, path string, properties map[string]any, requi
 // it. Keywords whose meaning depends on the draft are dropped, so the copy
 // accepts at least what either reading accepts. It reports whether it
 // dropped anything, and relaxes the keywords that a widened subschema
-// would tighten, such as not.
+// would tighten, such as not. A widened node evaluates fewer properties
+// and items, so it also drops its unevaluated keywords, as Resolve does
+// for recursion stubs.
 func toDraft2020(value any) bool {
 	s, ok := value.(map[string]any)
 	if !ok {
@@ -176,6 +178,10 @@ func toDraft2020(value any) bool {
 	relax(s, children)
 	for _, w := range children {
 		widened = widened || w
+	}
+	if widened {
+		delete(s, "unevaluatedProperties")
+		delete(s, "unevaluatedItems")
 	}
 	return widened
 }
@@ -321,11 +327,14 @@ func flattenComposition(s map[string]any) map[string]any {
 				// constrains nothing.
 				b = map[string]any{}
 			}
+			// Flatten first, so a branch that only reads as null
+			// after its compositions merge still marks s nullable.
+			b = flattenComposition(b)
 			if b["type"] == "null" {
 				out["nullable"] = true
 				continue
 			}
-			flat = append(flat, flattenComposition(b))
+			flat = append(flat, b)
 		}
 		mergeUnion(out, flat)
 	}
@@ -429,9 +438,13 @@ func mergeUnion(dst map[string]any, branches []map[string]any) {
 		}
 	}
 	// Null is held by nullable above, and Gemini enums hold strings only.
+	// Other values keep the type they imply, since the fantasy converter
+	// reads a missing type as a string.
 	enum = slices.DeleteFunc(enum, func(v any) bool { return v == nil })
 	if len(enum) > 0 && allStrings(enum) {
 		setDefault(dst, "enum", dedupe(enum))
+	} else if t := commonType(enum); t != "" {
+		setDefault(dst, "type", t)
 	}
 }
 

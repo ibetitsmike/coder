@@ -798,6 +798,7 @@ func (m *Manager) refreshCatalog(ctx context.Context, wanted map[string]ServerCo
 		mu      sync.Mutex
 		results = make(map[string]listResult, len(servers))
 	)
+	var forkListed forkListedTools // fork: fork_schema.go
 	var eg errgroup.Group
 	for name, entry := range servers {
 		eg.Go(func() error {
@@ -822,7 +823,7 @@ func (m *Manager) refreshCatalog(ctx context.Context, wanted map[string]ServerCo
 					InputSchema: toolInputSchemaMap(tool.InputSchema),
 				})
 			}
-			forkKeepSchemaKeywords(tools, result.Tools)
+			forkListed.record(name, result.Tools)
 			mu.Lock()
 			results[name] = listResult{tools: tools}
 			mu.Unlock()
@@ -850,6 +851,7 @@ func (m *Manager) refreshCatalog(ctx context.Context, wanted map[string]ServerCo
 	slices.SortFunc(catalog, func(a, b ServerStatus) int {
 		return strings.Compare(a.Name, b.Name)
 	})
+	forkListed.keep(catalog)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()

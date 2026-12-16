@@ -7,18 +7,19 @@ package agentmcp
 import (
 	"encoding/json"
 	"maps"
+	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 )
 
-// forkSchemaKeywords are the root keywords that local "$ref" pointers
-// depend on.
-var forkSchemaKeywords = []string{"$schema", "$ref", "$defs", "definitions"}
-
-// forkMaxKeptSchemaBytes bounds the kept keywords per server, so the
-// additions stay small next to the 4MiB aggregate push cap.
+// forkMaxKeptSchemaBytes bounds what the kept keywords and markers add to
+// the whole catalog, across every server, so the additions stay small next
+// to coderd's 4MiB aggregate push cap (maxContextAggregateBodyBytes in
+// coderd/agentapi/context.go). The catalog cannot see the other context
+// resources, so agent/agentcontext/fork_mcp_schema.go fits the additions
+// into the room the whole push leaves before each push.
 const forkMaxKeptSchemaBytes = 64 * 1024
 
 // forkMaxServerBodyBytes bounds the estimated wire size of a server's whole
@@ -28,48 +29,112 @@ const forkMaxKeptSchemaBytes = 64 * 1024
 // and the body's own fields.
 const forkMaxServerBodyBytes = 240 * 1024
 
+// forkListedTools collects the listed tools of each server while
+// refreshCatalog lists them in parallel, so the keyword pass can run once
+// over the whole sorted catalog.
+type forkListedTools struct {
+	mu    sync.Mutex
+	tools map[string][]*mcp.Tool
+}
+
+func (l *forkListedTools) record(server string, tools []*mcp.Tool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.tools == nil {
+		l.tools = map[string][]*mcp.Tool{}
+	}
+	l.tools[server] = tools
+}
+
+func (l *forkListedTools) keep(catalog []ServerStatus) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	forkKeepSchemaKeywords(catalog, l.tools)
+}
+
+type forkSchemaCandidate struct {
+	server, tool       int
+	full, marked       ToolInfo
+	fullGrow, markGrow int
+}
+
 // forkKeepSchemaKeywords copies the ref keywords of each listed tool's
-// input schema into the matching ToolInfo. tools and listed share an index.
-// A tool whose keywords do not fit the budgets keeps the split schema and
-// gets ForkMCPSchemaIncompleteKey, so chatd skips it with a notice instead
-// of exposing a schema whose refs point at nothing.
-func forkKeepSchemaKeywords(tools []ToolInfo, listed []*mcp.Tool) {
-	total := 0
-	for _, tool := range tools {
-		total += forkWireSize(tool)
+// input schema into the matching ToolInfo of catalog. listed maps a server
+// name to its listed tools, which share an index with the ToolInfos. One
+// forkMaxKeptSchemaBytes budget covers the whole catalog, and each server
+// body stays under forkMaxServerBodyBytes. A tool whose ref keywords do
+// not fit keeps the split schema and gets ForkMCPSchemaIncompleteKey, so
+// chatd skips it with a notice instead of exposing refs that point at
+// nothing. Room for the markers of every later tool is reserved before a
+// tool keeps its keywords. The catalog order decides who keeps keywords,
+// so the result does not depend on listing order.
+func forkKeepSchemaKeywords(catalog []ServerStatus, listed map[string][]*mcp.Tool) {
+	totals := make([]int, len(catalog))
+	serverReserve := make([]int, len(catalog))
+	reserve := 0
+	var candidates []forkSchemaCandidate
+	for s := range catalog {
+		raw := listed[catalog[s].Name]
+		for i, tool := range catalog[s].Tools {
+			size := forkWireSize(tool)
+			totals[s] += size
+			kept, refs := forkRefKeywords(raw, i)
+			if len(kept) == 0 {
+				continue
+			}
+			c := forkSchemaCandidate{server: s, tool: i, full: forkWithKeywords(tool, kept)}
+			c.fullGrow = forkWireSize(c.full) - size
+			if refs {
+				// Only a schema with refs needs the marker. Dropping a lone
+				// $schema is the upstream behavior and breaks nothing.
+				c.marked = forkWithKeywords(tool, map[string]any{workspacesdk.ForkMCPSchemaIncompleteKey: true})
+				c.markGrow = forkWireSize(c.marked) - size
+			}
+			reserve += c.markGrow
+			serverReserve[s] += c.markGrow
+			candidates = append(candidates, c)
+		}
 	}
 	added := 0
-	for i := range tools {
-		if i >= len(listed) || listed[i] == nil {
-			continue
-		}
-		schema, ok := listed[i].InputSchema.(map[string]any)
-		if !ok {
-			continue
-		}
-		kept := map[string]any{}
-		for _, key := range forkSchemaKeywords {
-			if value, ok := schema[key]; ok {
-				kept[key] = value
-			}
-		}
-		if len(kept) == 0 {
-			continue
-		}
-		size := forkWireSize(tools[i])
-		full := forkWithKeywords(tools[i], kept)
-		if grow := forkWireSize(full) - size; added+grow <= forkMaxKeptSchemaBytes && total+grow <= forkMaxServerBodyBytes {
-			tools[i] = full
-			added += grow
-			total += grow
-			continue
-		}
-		marked := forkWithKeywords(tools[i], map[string]any{workspacesdk.ForkMCPSchemaIncompleteKey: true})
-		if grow := forkWireSize(marked) - size; total+grow <= forkMaxServerBodyBytes {
-			tools[i] = marked
-			total += grow
+	fits := func(c forkSchemaCandidate, grow int) bool {
+		return added+grow+reserve <= forkMaxKeptSchemaBytes &&
+			totals[c.server]+grow+serverReserve[c.server] <= forkMaxServerBodyBytes
+	}
+	for _, c := range candidates {
+		reserve -= c.markGrow
+		serverReserve[c.server] -= c.markGrow
+		switch {
+		case fits(c, c.fullGrow):
+			catalog[c.server].Tools[c.tool] = c.full
+			added += c.fullGrow
+			totals[c.server] += c.fullGrow
+		case c.markGrow > 0 && fits(c, c.markGrow):
+			catalog[c.server].Tools[c.tool] = c.marked
+			added += c.markGrow
+			totals[c.server] += c.markGrow
 		}
 	}
+}
+
+// forkRefKeywords returns the kept keywords of listed[i] and whether they
+// include a ref keyword.
+func forkRefKeywords(listed []*mcp.Tool, i int) (map[string]any, bool) {
+	if i >= len(listed) || listed[i] == nil {
+		return nil, false
+	}
+	schema, ok := listed[i].InputSchema.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	kept := map[string]any{}
+	refs := false
+	for _, key := range workspacesdk.ForkMCPSchemaKeywords {
+		if value, ok := schema[key]; ok {
+			kept[key] = value
+			refs = refs || key != "$schema"
+		}
+	}
+	return kept, refs
 }
 
 func forkWithKeywords(tool ToolInfo, keywords map[string]any) ToolInfo {

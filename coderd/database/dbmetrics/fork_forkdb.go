@@ -297,6 +297,21 @@ func (f forkQueryMetricsStore) InsertChatUserNotification(ctx context.Context, a
 	return f.s.InsertChatUserNotification(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetChatUserNotificationByToolCallID(ctx context.Context, toolCallID uuid.UUID) (forkdb.ChatUserNotification, error) {
+	defer f.observe(ctx, "GetChatUserNotificationByToolCallID", time.Now())
+	return f.s.GetChatUserNotificationByToolCallID(ctx, toolCallID)
+}
+
+func (f forkQueryMetricsStore) InsertChatUserNotificationForToolCall(ctx context.Context, arg forkdb.InsertChatUserNotificationForToolCallParams) (int64, error) {
+	defer f.observe(ctx, "InsertChatUserNotificationForToolCall", time.Now())
+	return f.s.InsertChatUserNotificationForToolCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) MarkChatUserNotificationSent(ctx context.Context, arg forkdb.MarkChatUserNotificationSentParams) error {
+	defer f.observe(ctx, "MarkChatUserNotificationSent", time.Now())
+	return f.s.MarkChatUserNotificationSent(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) DeleteOldChatUserNotifications(ctx context.Context, limitCount int32) (int64, error) {
 	defer f.observe(ctx, "DeleteOldChatUserNotifications", time.Now())
 	return f.s.DeleteOldChatUserNotifications(ctx, limitCount)

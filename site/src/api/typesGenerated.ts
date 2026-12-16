@@ -7653,6 +7653,21 @@ export interface ForkWakeupCapValues {
 	readonly max_organization_spend_micros_per_day: number;
 }
 
+// From codersdk/fork_chat_scratch.go
+/**
+ * ForkWorkspaceActiveChats tells whether other chats are active on a
+ * workspace. It holds no chat IDs, titles or owners, so it reveals nothing
+ * about chats the caller cannot read.
+ */
+export interface ForkWorkspaceActiveChats {
+	/**
+	 * OtherActiveChats is true when an unarchived chat other than the
+	 * excluded one uses the workspace and has not finished: status running,
+	 * interrupting, requires_action or paused.
+	 */
+	readonly other_active_chats: boolean;
+}
+
 // From codersdk/files.go
 export const FormatZip = "zip";
 

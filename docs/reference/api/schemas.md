@@ -12041,6 +12041,20 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `max_organization_runs_per_day`         | integer | false    |              |             |
 | `max_organization_spend_micros_per_day` | integer | false    |              |             |
 
+## codersdk.ForkWorkspaceActiveChats
+
+```json
+{
+  "other_active_chats": true
+}
+```
+
+### Properties
+
+| Name                 | Type    | Required | Restrictions | Description                                                                                                                                                                      |
+|----------------------|---------|----------|--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `other_active_chats` | boolean | false    |              | Other active chats is true when an unarchived chat other than the excluded one uses the workspace and has not finished: status running, interrupting, requires_action or paused. |
+
 ## codersdk.FriendlyDiagnostic
 
 ```json

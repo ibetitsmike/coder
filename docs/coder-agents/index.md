@@ -361,6 +361,19 @@ Once you select **Implement plan**, the next turn runs in normal mode again.
 With the `fork-workflows` experiment, a root chat can fan work out to sub-agent steps and combine their results with `run_workflow`, `await_workflow`, and `list_workflows`.
 Refer to [Workflows on Coder Agents](../fork/workflows.md) for scripts, limits, saved workflows, and the API.
 
+## Chat scratch directories
+
+With the `fork-chat-scratch` experiment, each chat with a workspace gets its own temporary directory there, `~/.coder/chats/<chat ID>/tmp`, with mode `0700`.
+Commands that the chat runs with the `execute` tool get that directory as `TMPDIR`, unless they set `TMPDIR` themselves, and the model is asked to write its temporary files there.
+To turn it on, start the server with `--experiments=fork-chat-scratch` or add `fork-chat-scratch` to `CODER_EXPERIMENTS`.
+
+The directory separates temporary files only and isn't an access-control boundary.
+Chats on one workspace still share the working directory, the git checkout, the home directory, ports, processes, and any fixed path such as `/tmp/out.txt`.
+For separate files or a separate machine, use the worktree or workspace isolation of the `fork-subagent-isolation` experiment.
+When you pick a workspace that another active chat already uses, the composer shows a warning about what the chats share.
+The warning doesn't name the other chats, and you can close it or select **Don't show again**.
+The full page, [Chat scratch directories](https://github.com/ibetitsmike/coder/blob/main/docs/fork/chat-scratch.md), is in this fork's repository.
+
 ## Saved workflow administration
 
 Organization administrators save, share, and manage workflows for their members in **AI Settings** > **Workflows**.
