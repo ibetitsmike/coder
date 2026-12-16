@@ -1,0 +1,22 @@
+{
+  "resolved": {
+    "properties": {
+      "flag": {},
+      "limit": {
+        "exclusiveMinimum": 0,
+        "maximum": 100,
+        "type": "integer"
+      },
+      "mode": {
+        "type": "string"
+      },
+      "ratio": {
+        "type": "number"
+      },
+      "tags": {
+        "type": "array"
+      }
+    },
+    "type": "object"
+  }
+}
