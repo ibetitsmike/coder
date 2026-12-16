@@ -1,6 +1,10 @@
 import { ExternalLinkIcon } from "lucide-react";
 import type React from "react";
 import { Link } from "react-router";
+import {
+	ForkCreateWorkspaceTemplateChoice,
+	forkTemplateChoice,
+} from "./ForkCreateWorkspaceTemplateChoice";
 import { ToolCall } from "./ToolCall";
 import { asString, parseArgs, type ToolStatus } from "./utils";
 import { WorkspaceAgentLogSection } from "./WorkspaceAgentLogSection";
@@ -58,7 +62,7 @@ export const CreateWorkspaceTool: React.FC<{
 			status={status}
 			isError={isError}
 			errorMessage={errorMessage || "Failed to create workspace"}
-			hasContent={hasBuildLogs}
+			hasContent={hasBuildLogs || forkTemplateChoice(rec) !== null}
 			defaultExpanded={isRunning}
 		>
 			<ToolCall.HeaderLayout>
@@ -81,6 +85,7 @@ export const CreateWorkspaceTool: React.FC<{
 				)}
 			</ToolCall.HeaderLayout>
 			<ToolCall.Content>
+				<ForkCreateWorkspaceTemplateChoice result={rec} />
 				<WorkspaceBuildLogSection status={status} buildId={buildId} />
 				<WorkspaceAgentLogSection status={status} buildId={buildId} />
 			</ToolCall.Content>
