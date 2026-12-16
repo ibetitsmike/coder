@@ -59,7 +59,7 @@ func TestCountChatUserNotificationsSincePlan(t *testing.T) {
 
 // TestDeleteOldChatUserNotificationsBatchPlan checks that one purge call
 // finds its batch of rows older than a day through an index rather than a
-// scan of every recent notification.
+// scan of every recent notification or of the kept rows of tool calls.
 func TestDeleteOldChatUserNotificationsBatchPlan(t *testing.T) {
 	t.Parallel()
 
@@ -72,6 +72,11 @@ func TestDeleteOldChatUserNotificationsBatchPlan(t *testing.T) {
 		SELECT $1, now() - make_interval(secs => g)
 		FROM generate_series(1, 10000) g`, chat.ID)
 	require.NoError(t, err)
+	_, err = sqlDB.ExecContext(ctx, `
+		INSERT INTO chat_user_notifications (chat_id, created_at, tool_call_id)
+		SELECT $1, now() - make_interval(days => 2, secs => g), gen_random_uuid()
+		FROM generate_series(1, 10000) g`, chat.ID)
+	require.NoError(t, err)
 	_, err = sqlDB.ExecContext(ctx, "ANALYZE chat_user_notifications")
 	require.NoError(t, err)
 	var raw []byte
@@ -81,13 +86,17 @@ func TestDeleteOldChatUserNotificationsBatchPlan(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(raw, &plan))
 	require.Len(t, plan, 1)
-	var seqScans []string
+	var seqScans, indexes []string
 	plan[0].Plan.walk(func(node planNode) {
 		if node.NodeType == "Seq Scan" {
 			seqScans = append(seqScans, node.RelationName)
 		}
+		if node.RelationName == "chat_user_notifications" && node.IndexName != "" {
+			indexes = append(indexes, node.IndexName)
+		}
 	})
 	require.Empty(t, seqScans, "plan:\n%s", raw)
+	require.Contains(t, indexes, "chat_user_notifications_purge_idx", "plan:\n%s", raw)
 }
 
 // wakeupTestChat creates a chat with its own organization, owner and model

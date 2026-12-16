@@ -426,6 +426,50 @@ func TestDeleteOldChatUserNotificationsBatch(t *testing.T) {
 	require.EqualValues(t, 1, count, "the recent record stays")
 }
 
+// TestChatUserNotificationToolCall checks that a notify_user call has one
+// record by its tool-call ID, which a replay finds and marks sent.
+func TestChatUserNotificationToolCall(t *testing.T) {
+	t.Parallel()
+
+	db, _, _ := dbtestutil.NewDBWithSQLDB(t)
+	fdb := mustFrom(t, db)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	chat := wakeupTestChat(t, db)
+	callID := uuid.New()
+	now := dbtime.Now()
+
+	_, err := fdb.GetChatUserNotificationByToolCallID(ctx, callID)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+
+	params := forkdb.InsertChatUserNotificationForToolCallParams{ChatID: chat.ID, CreatedAt: now, ToolCallID: callID}
+	inserted, err := fdb.InsertChatUserNotificationForToolCall(ctx, params)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, inserted)
+	params.CreatedAt = now.Add(time.Minute)
+	inserted, err = fdb.InsertChatUserNotificationForToolCall(ctx, params)
+	require.NoError(t, err)
+	require.Zero(t, inserted, "a second record of one call inserts nothing")
+
+	row, err := fdb.GetChatUserNotificationByToolCallID(ctx, callID)
+	require.NoError(t, err)
+	require.Equal(t, chat.ID, row.ChatID)
+	require.False(t, row.SentAt.Valid)
+
+	require.NoError(t, fdb.MarkChatUserNotificationSent(ctx, forkdb.MarkChatUserNotificationSentParams{SentAt: now, ToolCallID: callID}))
+	row, err = fdb.GetChatUserNotificationByToolCallID(ctx, callID)
+	require.NoError(t, err)
+	require.True(t, row.SentAt.Valid)
+
+	// Records without a tool-call ID, such as wake-up pause notifications,
+	// do not conflict.
+	for range 2 {
+		require.NoError(t, fdb.InsertChatUserNotification(ctx, forkdb.InsertChatUserNotificationParams{ChatID: chat.ID, CreatedAt: now}))
+	}
+	count, err := fdb.CountChatUserNotificationsSince(ctx, forkdb.CountChatUserNotificationsSinceParams{ChatID: chat.ID, Since: now.Add(-time.Hour)})
+	require.NoError(t, err)
+	require.EqualValues(t, 3, count)
+}
+
 // insertCostMessage inserts a message of chat that cost costMicros at
 // createdAt.
 func insertCostMessage(ctx context.Context, t *testing.T, db database.Store, sqlDB *sql.DB, chat database.Chat, costMicros sql.NullInt64, createdAt time.Time, deleted bool) {
