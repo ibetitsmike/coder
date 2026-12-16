@@ -41,6 +41,17 @@ The message is sent one time per prompt.
 When compaction drops it from the prompt, the next step sends it again.
 Like the todo list snapshot, it is appended after the history, so the cached part of the prompt stays the same.
 
+## Built-in tools
+
+The built-in tools that write files of their own to the workspace already use a place per chat:
+
+- Files the user uploads to the chat go to `~/.coder/chats/<chat ID>/files`.
+- The plan file of a chat is `~/.coder/plans/PLAN-<chat ID>.md`.
+- A desktop recording of a computer use chat is named after that chat's ID.
+
+The built-in file tools, such as `write_file` and `edit_files`, write the path they are given, because that path is a destination that the model or the user chose.
+The message above asks the model to choose a path in the chat's scratch directory for temporary files.
+
 ## What is still shared
 
 The chat scratch directory separates temporary files only.
