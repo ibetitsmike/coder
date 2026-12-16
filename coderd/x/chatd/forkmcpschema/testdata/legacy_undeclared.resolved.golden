@@ -1,0 +1,51 @@
+{
+  "resolved": {
+    "properties": {
+      "auth": {
+        "dependencies": {
+          "user": [
+            "token"
+          ]
+        },
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "point": {
+        "additionalItems": false,
+        "items": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "number"
+          }
+        ],
+        "type": "array"
+      },
+      "range": {
+        "exclusiveMaximum": false,
+        "exclusiveMinimum": true,
+        "maximum": 10,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "rest": {
+        "additionalItems": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "point"
+    ],
+    "type": "object"
+  }
+}

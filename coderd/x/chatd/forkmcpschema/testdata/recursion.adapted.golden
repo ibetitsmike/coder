@@ -1,0 +1,149 @@
+{
+  "anthropic": {
+    "properties": {
+      "filter": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "properties": {
+              "and": {
+                "items": {},
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "root": {
+        "description": "A node with children.",
+        "properties": {
+          "children": {
+            "items": {
+              "description": "A node with children.",
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "self": {
+        "description": "A tree of nodes.",
+        "type": "object"
+      }
+    }
+  },
+  "bedrock": {
+    "properties": {
+      "filter": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "properties": {
+              "and": {
+                "items": {},
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "root": {
+        "description": "A node with children.",
+        "properties": {
+          "children": {
+            "items": {
+              "description": "A node with children.",
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "self": {
+        "description": "A tree of nodes.",
+        "type": "object"
+      }
+    }
+  },
+  "google": {
+    "properties": {
+      "filter": {
+        "type": "string"
+      },
+      "root": {
+        "description": "A node with children.",
+        "properties": {
+          "children": {
+            "items": {
+              "description": "A node with children.",
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "self": {
+        "description": "A tree of nodes.",
+        "type": "object"
+      }
+    }
+  },
+  "openai-compat": {
+    "properties": {
+      "filter": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "properties": {
+              "and": {
+                "items": {},
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "root": {
+        "description": "A node with children.",
+        "properties": {
+          "children": {
+            "items": {
+              "description": "A node with children.",
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "self": {
+        "description": "A tree of nodes.",
+        "type": "object"
+      }
+    }
+  }
+}

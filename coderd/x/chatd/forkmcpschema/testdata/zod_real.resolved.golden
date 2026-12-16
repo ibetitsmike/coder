@@ -1,0 +1,108 @@
+{
+  "resolved": {
+    "additionalProperties": false,
+    "properties": {
+      "fallbackScope": {
+        "additionalProperties": false,
+        "properties": {
+          "org": {
+            "type": "string"
+          },
+          "topics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "org"
+        ],
+        "type": "object"
+      },
+      "filter": {
+        "allOf": [
+          {
+            "properties": {
+              "lang": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          {
+            "properties": {
+              "size": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "size"
+            ]
+          }
+        ]
+      },
+      "levels": {
+        "items": {
+          "enum": [
+            1,
+            2,
+            3
+          ]
+        },
+        "type": "array"
+      },
+      "mode": {
+        "const": "code"
+      },
+      "page": {
+        "minimum": 1,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "query": {
+        "description": "Search query.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "scope": {
+        "additionalProperties": false,
+        "properties": {
+          "org": {
+            "type": "string"
+          },
+          "topics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "org"
+        ],
+        "type": "object"
+      },
+      "sort": {
+        "default": "stars",
+        "enum": [
+          "stars",
+          "updated"
+        ],
+        "type": "string"
+      },
+      "weights": {
+        "additionalProperties": {
+          "type": "number"
+        },
+        "type": "object"
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "type": "object"
+  }
+}

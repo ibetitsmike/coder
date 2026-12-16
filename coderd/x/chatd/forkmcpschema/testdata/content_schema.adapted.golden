@@ -1,0 +1,57 @@
+{
+  "anthropic": {
+    "properties": {
+      "payload": {
+        "contentMediaType": "application/json",
+        "contentSchema": {
+          "properties": {
+            "id": {
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "type": "string"
+      }
+    }
+  },
+  "bedrock": {
+    "properties": {
+      "payload": {
+        "contentMediaType": "application/json",
+        "contentSchema": {
+          "properties": {
+            "id": {
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "type": "string"
+      }
+    }
+  },
+  "google": {
+    "properties": {
+      "payload": {
+        "type": "string"
+      }
+    }
+  },
+  "openai-compat": {
+    "properties": {
+      "payload": {
+        "contentMediaType": "application/json",
+        "contentSchema": {
+          "properties": {
+            "id": {
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "type": "string"
+      }
+    }
+  }
+}
