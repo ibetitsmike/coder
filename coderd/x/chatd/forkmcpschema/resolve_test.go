@@ -56,6 +56,7 @@ func TestResolveGolden(t *testing.T) {
 func TestResolveNeverTightens(t *testing.T) {
 	t.Parallel()
 
+	const draft07 = `"$schema": "http://json-schema.org/draft-07/schema#", `
 	const node = `"node": {"type": "object", "properties": {"children": {"type": "array", "items": {"$ref": "#/$defs/node"}}}}`
 	// notNode is an object but not a node: its grandchild is a number.
 	const notNode = `{"children": [{"children": [1]}]}`
@@ -106,6 +107,26 @@ func TestResolveNeverTightens(t *testing.T) {
 		name:     "Draft07StubIgnoresRefSiblingType",
 		schema:   `{"$schema": "http://json-schema.org/draft-07/schema#", "$ref": "#/definitions/node", "type": "integer", "definitions": {"node": {"type": "object", "properties": {"child": {"$ref": "#"}}}}}`,
 		instance: `{"child": {}}`,
+	}, {
+		name:     "Draft07DependenciesUnderNot",
+		schema:   `{` + draft07 + `"not": {"dependencies": {"a": ["b"]}}}`,
+		instance: `{"a": 1}`,
+	}, {
+		name:     "Draft07DependencySchemaUnderNot",
+		schema:   `{` + draft07 + `"not": {"dependencies": {"a": {"required": ["b"]}}}}`,
+		instance: `{"a": 1}`,
+	}, {
+		name:     "Draft07TupleUnderNot",
+		schema:   `{` + draft07 + `"not": {"items": [{"type": "string"}], "additionalItems": false}}`,
+		instance: `["a", 1]`,
+	}, {
+		name:     "Draft07UnknownDependentRequired",
+		schema:   `{` + draft07 + `"dependentRequired": {"a": ["b"]}}`,
+		instance: `{"a": 1}`,
+	}, {
+		name:     "Draft07UnknownPrefixItems",
+		schema:   `{` + draft07 + `"prefixItems": [{"type": "string"}]}`,
+		instance: `[1]`,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

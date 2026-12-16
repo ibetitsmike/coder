@@ -2,17 +2,19 @@
   "resolved": {
     "properties": {
       "billing": {
-        "dependencies": {
+        "dependentRequired": {
+          "card": [
+            "address"
+          ]
+        },
+        "dependentSchemas": {
           "address": {
             "properties": {
               "country": {
                 "type": "string"
               }
             }
-          },
-          "card": [
-            "address"
-          ]
+          }
         },
         "properties": {
           "address": {
@@ -25,15 +27,13 @@
         "type": "object"
       },
       "limit": {
-        "exclusiveMaximum": false,
-        "exclusiveMinimum": true,
         "maximum": 100,
         "minimum": 0,
         "type": "integer"
       },
       "point": {
-        "additionalItems": false,
-        "items": [
+        "items": false,
+        "prefixItems": [
           {
             "description": "A coordinate in degrees.",
             "type": "number"

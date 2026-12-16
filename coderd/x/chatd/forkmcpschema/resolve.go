@@ -43,6 +43,8 @@ func setOf(keys ...string) map[string]bool {
 // Resolve returns a deep copy of schema with every local $ref inlined and
 // the definition containers removed. A reference back into a schema that is
 // still being inlined becomes a stub with the target's type and description.
+// A schema that names an older draft in $schema is rewritten into 2020-12
+// keywords, since the copy carries no $schema.
 // Resolve fails on remote, relative, anchor and dynamic references, on
 // embedded schema resources, and when the inlined schema would pass the node
 // or depth bound. Errors name JSON pointer paths only, never a reference
@@ -52,8 +54,15 @@ func Resolve(schema map[string]any) (map[string]any, error) {
 	// resource of its own, which Resolve rejects, so only the root may set it.
 	root := maps.Clone(schema)
 	delete(root, "$id")
-	dialect, _ := root["$schema"].(string)
-	r := &resolver{root: root, stack: []string{"#"}, legacy: legacyDialect.MatchString(dialect)}
+	name, _ := root["$schema"].(string)
+	d, err := dialectOf(name)
+	if err != nil {
+		return nil, err
+	}
+	if d == draft04 {
+		delete(root, "id")
+	}
+	r := &resolver{root: root, stack: []string{"#"}, dialect: d}
 	out, err := r.schema(root, "", 0)
 	if err != nil {
 		return nil, err
@@ -65,9 +74,55 @@ func Resolve(schema map[string]any) (map[string]any, error) {
 	return resolved, nil
 }
 
-// legacyDialect matches the drafts in which keywords next to a $ref are
-// ignored.
-var legacyDialect = regexp.MustCompile(`/draft-0[4-7]/`)
+// dialect is the draft a schema follows. Later constants name older drafts.
+type dialect int
+
+const (
+	draft2020 dialect = iota
+	draft2019
+	// draft07 and the drafts below it ignore the keywords next to a $ref.
+	draft07
+	draft06
+	draft04
+)
+
+var (
+	draftNumber = regexp.MustCompile(`/draft-0(\d)/`)
+	draft201909 = regexp.MustCompile(`/draft/2019-09/`)
+)
+
+// dialectOf maps a $schema value to its draft. Unknown values follow
+// 2020-12, as validators assume.
+func dialectOf(schema string) (dialect, error) {
+	if draft201909.MatchString(schema) {
+		return draft2019, nil
+	}
+	match := draftNumber.FindStringSubmatch(schema)
+	if match == nil {
+		return draft2020, nil
+	}
+	switch match[1] {
+	case "7":
+		return draft07, nil
+	case "6":
+		return draft06, nil
+	case "4", "5":
+		return draft04, nil
+	default:
+		return 0, xerrors.New("#/$schema: drafts before draft-04 are not supported")
+	}
+}
+
+// addedIn maps the keywords that 2020-12 validates but older drafts do not
+// know to the oldest draft that knows them. An older draft ignores them.
+var addedIn = map[string]dialect{
+	"prefixItems": draft2020, "$dynamicRef": draft2020, "$dynamicAnchor": draft2020,
+	"dependentSchemas": draft2019, "dependentRequired": draft2019, "unevaluatedItems": draft2019,
+	"unevaluatedProperties": draft2019, "minContains": draft2019, "maxContains": draft2019,
+	"$recursiveRef": draft2019, "$recursiveAnchor": draft2019, "contentSchema": draft2019,
+	"if": draft07, "then": draft07, "else": draft07,
+	"const": draft06, "contains": draft06, "propertyNames": draft06, "$id": draft06,
+}
 
 type resolver struct {
 	root  map[string]any
@@ -75,9 +130,8 @@ type resolver struct {
 	// stack holds the pointers of the references being inlined.
 	stack []string
 	// stubs counts the recursion stubs written so far.
-	stubs int
-	// legacy is set when the root names draft-04, draft-06 or draft-07.
-	legacy bool
+	stubs   int
+	dialect dialect
 }
 
 func where(path string) string { return "#" + path }
@@ -101,6 +155,10 @@ func (r *resolver) schema(value any, path string, depth int) (any, error) {
 }
 
 func (r *resolver) object(s map[string]any, path string, depth int) (any, error) {
+	s, source, err := r.modernize(s, path)
+	if err != nil {
+		return nil, err
+	}
 	for _, keyword := range []string{"$dynamicRef", "$recursiveRef", "$id"} {
 		if _, ok := s[keyword]; ok {
 			return nil, xerrors.Errorf("%s: %s is not supported", where(path), keyword)
@@ -116,7 +174,7 @@ func (r *resolver) object(s map[string]any, path string, depth int) (any, error)
 			continue
 		}
 		stubs := r.stubs
-		child, err := r.keyword(keyword, s[keyword], path+"/"+keyword, depth)
+		child, err := r.keyword(keyword, s[keyword], path+"/"+source(keyword), depth)
 		if err != nil {
 			return nil, err
 		}
@@ -147,7 +205,87 @@ func (r *resolver) object(s map[string]any, path string, depth int) (any, error)
 // legacy drafts, only annotations next to a $ref count. Ignored keywords are
 // skipped before they are read, so they cannot fail the resolution.
 func (r *resolver) ignored(hasRef bool, keyword string) bool {
-	return r.legacy && hasRef && !annotations[keyword]
+	return r.dialect >= draft07 && hasRef && !annotations[keyword]
+}
+
+// modernize rewrites the keywords of one schema node of an older draft into
+// the 2020-12 keywords that validate the same way, and drops the keywords
+// that the draft does not know. It returns a copy and a function that names
+// the original keyword of each key, for error paths.
+func (r *resolver) modernize(s map[string]any, path string) (map[string]any, func(string) string, error) {
+	renamed := map[string]string{}
+	source := func(keyword string) string {
+		if original, ok := renamed[keyword]; ok {
+			return original
+		}
+		return keyword
+	}
+	if r.dialect == draft2020 {
+		return s, source, nil
+	}
+	out := maps.Clone(s)
+	for keyword, since := range addedIn {
+		if r.dialect > since {
+			delete(out, keyword)
+		}
+	}
+	// Before 2020-12, an items array is a tuple and additionalItems covers
+	// the rest. additionalItems does nothing without an items array.
+	additional, hasAdditional := out["additionalItems"]
+	delete(out, "additionalItems")
+	if tuple, ok := out["items"].([]any); ok {
+		delete(out, "items")
+		out["prefixItems"] = tuple
+		renamed["prefixItems"] = "items"
+		if hasAdditional {
+			out["items"] = additional
+			renamed["items"] = "additionalItems"
+		}
+	}
+	if r.dialect < draft07 {
+		return out, source, nil
+	}
+	// Draft-07 and older split dependencies into the two 2020-12 keywords.
+	if dependencies, ok := out["dependencies"].(map[string]any); ok {
+		delete(out, "dependencies")
+		for name, dependency := range dependencies {
+			keyword := "dependentSchemas"
+			if _, isList := dependency.([]any); isList {
+				keyword = "dependentRequired"
+			}
+			m, _ := out[keyword].(map[string]any)
+			if m == nil {
+				m = map[string]any{}
+				out[keyword] = m
+				renamed[keyword] = "dependencies"
+			}
+			m[name] = dependency
+		}
+	}
+	// Only draft-04 has boolean exclusive bounds, which modify maximum and
+	// minimum. A boolean bound in a later draft is invalid and dropped.
+	for bound, limit := range map[string]string{"exclusiveMaximum": "maximum", "exclusiveMinimum": "minimum"} {
+		exclusive, isBool := out[bound].(bool)
+		if !isBool {
+			continue
+		}
+		delete(out, bound)
+		if value, ok := out[limit]; ok && exclusive && r.dialect == draft04 {
+			delete(out, limit)
+			out[bound] = value
+			renamed[bound] = limit
+		}
+	}
+	// A draft-04 id other than a fragment starts an embedded resource. A
+	// fragment id names a plain-name anchor, which only matters to
+	// references that Resolve already rejects.
+	if id, ok := out["id"].(string); ok && r.dialect == draft04 {
+		if !strings.HasPrefix(id, "#") {
+			return nil, nil, xerrors.Errorf("%s: id is not supported", where(path))
+		}
+		delete(out, "id")
+	}
+	return out, source, nil
 }
 
 // ref resolves the $ref value of the schema at path.
