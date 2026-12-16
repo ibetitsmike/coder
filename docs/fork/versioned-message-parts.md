@@ -91,14 +91,22 @@ The server writes `text` as the model's view of the part, so the model does not 
 ### Web UI
 
 The web UI reads parts in `site/src/pages/AgentsPage/components/ChatElements/tools/forkVersionedParts.ts`.
-It renders the payload of a message's first part only when the experiment is on, the part decodes, and the first rendered block is exactly the part's `text`.
+It renders the payload of a message's first text part only when the experiment is on, the part decodes, and the first rendered block is exactly the part's `text`.
 Otherwise it renders the blocks from `text`, so the content appears once either way.
 
 - A `question-answer` payload shows under the Answer label. A secret answer shows a fixed notice, never the stored text, and a declined answer says so.
 - An `inline-comment` payload shows the quote as a Markdown quote, then the comment.
-- With the experiment on, a message whose origin isn't `user` shows a label that names its origin, such as "From an integration".
+- With the experiment on, a message with any origin other than `user` shows one label that names every origin its text parts record, in order, such as "From an automation and an integration".
+
+A message can hold more than one part, with these limits:
+
+- An attachment or another part that isn't text doesn't block the payload of the first text part.
+- Adjacent text parts join one rendered block. When text comes before a versioned part, or two versioned parts follow each other, the block isn't the part's `text`, so every part renders once from its `text`.
+- Only the first text part's payload renders. A later versioned part renders from its `text`.
+- The label belongs to the message, not to each part, so it doesn't say which origin wrote which line.
 
 The web UI reads `origin`, not the text, whether the experiment is on or off.
+The answer and envelope checks below use the least trusted origin of the message's text parts, so one external part keeps the whole message from reading as the user's.
 Text whose origin isn't `user` is never shown as an answer, never gets the answer prefix back when the user edits it, and never answers a specific question.
 It still ends a blocking question without a response, as any later message does.
 Only text of origin `agent`, or of a legacy row, is read as a family message envelope, so text the user typed that looks like one stays text.
