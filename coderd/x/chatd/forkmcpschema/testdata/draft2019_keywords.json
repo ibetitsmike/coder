@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2019-09/schema",
+  "type": "object",
+  "properties": {
+    "point": {"type": "array", "items": [{"type": "number"}, {"type": "number"}], "additionalItems": false, "unevaluatedItems": false},
+    "pair": {"type": "array", "prefixItems": [{"type": "string"}]},
+    "billing": {"type": "object", "dependentRequired": {"card": ["address"]}},
+    "loose": {"$dynamicRef": "#meta", "type": "string"}
+  }
+}

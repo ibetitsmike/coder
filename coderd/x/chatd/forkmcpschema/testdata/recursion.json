@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "description": "A tree of nodes.",
+  "properties": {
+    "root": {"$ref": "#/$defs/node"},
+    "filter": {"$ref": "#/$defs/expr"},
+    "self": {"$ref": "#"}
+  },
+  "$defs": {
+    "node": {
+      "type": "object",
+      "description": "A node with children.",
+      "properties": {
+        "name": {"type": "string"},
+        "children": {"type": "array", "items": {"$ref": "#/$defs/node"}}
+      }
+    },
+    "expr": {
+      "anyOf": [
+        {"type": "string"},
+        {"type": "object", "properties": {"and": {"type": "array", "items": {"$ref": "#/$defs/expr"}}}}
+      ]
+    }
+  }
+}
