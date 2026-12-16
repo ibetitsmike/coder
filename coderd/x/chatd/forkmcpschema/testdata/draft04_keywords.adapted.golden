@@ -1,0 +1,78 @@
+{
+  "anthropic": {
+    "properties": {
+      "flag": {},
+      "limit": {
+        "exclusiveMinimum": 0,
+        "maximum": 100,
+        "type": "integer"
+      },
+      "mode": {
+        "type": "string"
+      },
+      "ratio": {
+        "type": "number"
+      },
+      "tags": {
+        "type": "array"
+      }
+    }
+  },
+  "bedrock": {
+    "properties": {
+      "flag": {},
+      "limit": {
+        "exclusiveMinimum": 0,
+        "maximum": 100,
+        "type": "integer"
+      },
+      "mode": {
+        "type": "string"
+      },
+      "ratio": {
+        "type": "number"
+      },
+      "tags": {
+        "type": "array"
+      }
+    }
+  },
+  "google": {
+    "properties": {
+      "flag": {},
+      "limit": {
+        "maximum": 100,
+        "type": "integer"
+      },
+      "mode": {
+        "type": "string"
+      },
+      "ratio": {
+        "type": "number"
+      },
+      "tags": {
+        "items": {},
+        "type": "array"
+      }
+    }
+  },
+  "openai-compat": {
+    "properties": {
+      "flag": {},
+      "limit": {
+        "exclusiveMinimum": 0,
+        "maximum": 100,
+        "type": "integer"
+      },
+      "mode": {
+        "type": "string"
+      },
+      "ratio": {
+        "type": "number"
+      },
+      "tags": {
+        "type": "array"
+      }
+    }
+  }
+}
