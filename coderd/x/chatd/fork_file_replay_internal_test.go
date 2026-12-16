@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
@@ -38,6 +39,12 @@ type forkFileReplayFixture struct {
 	mu    sync.Mutex
 	files map[string][]byte
 	reads int
+	// home and resolveErr drive the plan path resolver, and conns and
+	// resolves count the workspace connections and plan path resolutions.
+	home       string
+	resolveErr error
+	conns      int
+	resolves   int
 }
 
 func newForkFileReplayFixture(t *testing.T) *forkFileReplayFixture {
@@ -56,6 +63,7 @@ func newForkFileReplayFixture(t *testing.T) *forkFileReplayFixture {
 		owner: user,
 		orgID: workspace.OrganizationID,
 		files: map[string][]byte{},
+		home:  "/home/coder",
 	}
 	f.chat = f.newChat(t, user.ID, workspace.ID, model.ID)
 	f.conn = agentconnmock.NewMockAgentConn(gomock.NewController(t))
@@ -93,9 +101,41 @@ func (f *forkFileReplayFixture) setFile(path string, data []byte) {
 	f.files[path] = data
 }
 
-// planPath is the chat-specific plan path of chat.
-func (*forkFileReplayFixture) planPath(chat database.Chat) string {
-	return "/home/coder/.coder/plans/PLAN-" + chat.ID.String() + ".md"
+// planPath is the chat-specific plan path of chat under the current home.
+func (f *forkFileReplayFixture) planPath(chat database.Chat) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.home + "/.coder/plans/PLAN-" + chat.ID.String() + ".md"
+}
+
+// setHome changes the home the plan path resolver reports, and err makes the
+// resolver and the workspace connection fail, as when the workspace is gone.
+func (f *forkFileReplayFixture) setHome(home string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.home = home
+	f.resolveErr = err
+}
+
+// workspaceUses is how many times the tools asked for the workspace
+// connection or resolved the plan path.
+func (f *forkFileReplayFixture) workspaceUses() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.conns + f.resolves
+}
+
+func (f *forkFileReplayFixture) resolve(chat database.Chat) func(context.Context) (string, string, error) {
+	return func(context.Context) (string, string, error) {
+		path := f.planPath(chat)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.resolves++
+		if f.resolveErr != nil {
+			return "", "", f.resolveErr
+		}
+		return path, f.home, nil
+	}
 }
 
 // rawTools builds attach_file and propose_plan the way a plan turn of chat
@@ -104,8 +144,16 @@ func (f *forkFileReplayFixture) rawTools(chat database.Chat) []fantasy.AgentTool
 	var chatMu sync.Mutex
 	current := chat
 	store := f.server.newStoreChatAttachmentFunc(&turnWorkspaceContext{chatStateMu: &chatMu, currentChat: &current})
-	getConn := func(context.Context) (workspacesdk.AgentConn, error) { return f.conn, nil }
-	resolve := func(context.Context) (string, string, error) { return f.planPath(chat), "/home/coder", nil }
+	getConn := func(context.Context) (workspacesdk.AgentConn, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.conns++
+		if f.resolveErr != nil {
+			return nil, f.resolveErr
+		}
+		return f.conn, nil
+	}
+	resolve := f.resolve(chat)
 	return []fantasy.AgentTool{
 		chattool.AttachFile(chattool.AttachFileOptions{GetWorkspaceConn: getConn, StoreFile: store}),
 		chattool.ProposePlan(chattool.ProposePlanOptions{
@@ -118,8 +166,25 @@ func (f *forkFileReplayFixture) rawTools(chat database.Chat) []fantasy.AgentTool
 }
 
 func (f *forkFileReplayFixture) tools(chat database.Chat) []fantasy.AgentTool {
-	resolve := func(context.Context) (string, string, error) { return f.planPath(chat), "/home/coder", nil }
-	return f.server.withForkReplaySafeFiles(f.rawTools(chat), chat, true, resolve)
+	return f.server.withForkReplaySafeFiles(f.rawTools(chat), chat)
+}
+
+// recordedPlanPath is the plan_path of the record of every call of chat, by
+// file ID.
+func (f *forkFileReplayFixture) recordedPlanPaths(ctx context.Context, t *testing.T, chatID uuid.UUID) map[uuid.UUID]sql.NullString {
+	t.Helper()
+	rows, err := f.rawDB.QueryContext(ctx, "SELECT file_id, plan_path FROM chat_tool_call_files WHERE chat_id = $1", chatID)
+	require.NoError(t, err)
+	defer rows.Close()
+	paths := map[uuid.UUID]sql.NullString{}
+	for rows.Next() {
+		var fileID uuid.UUID
+		var path sql.NullString
+		require.NoError(t, rows.Scan(&fileID, &path))
+		paths[fileID] = path
+	}
+	require.NoError(t, rows.Err())
+	return paths
 }
 
 func (f *forkFileReplayFixture) readCount() int {
@@ -222,9 +287,8 @@ func TestForkFileReplay(t *testing.T) {
 		f := newForkFileReplayFixture(t)
 		f.setFile("/tmp/build.log", []byte("build output"))
 		f.setFile(f.planPath(f.chat), []byte("# Plan\n"))
-		resolve := func(context.Context) (string, string, error) { return f.planPath(f.chat), "/home/coder", nil }
 		turnTools := func() []fantasy.AgentTool {
-			tools, err := f.server.appendForkTools(ctx, f.rawTools(f.chat), f.chat, f.chat.LastModelConfigID, forkToolsWithPlanTurn(true, resolve))
+			tools, err := f.server.appendForkTools(ctx, f.rawTools(f.chat), f.chat, f.chat.LastModelConfigID)
 			require.NoError(t, err)
 			return tools
 		}
@@ -236,6 +300,43 @@ func TestForkFileReplay(t *testing.T) {
 		replay := forkRunToolStep(ctx, t, turnTools(), f.chat.ID, 1, calls)
 		require.Equal(t, first, replay)
 		require.Len(t, f.chatFiles(ctx, t, f.chat.ID), 2)
+	})
+
+	// A propose_plan call with no path stores the plan at the path chatd
+	// resolved. Its replay returns that path even when the workspace is gone
+	// or its home changed, and does not reach the workspace at all.
+	t.Run("EmptyPathPlanReplaysWithoutWorkspace", func(t *testing.T) {
+		t.Parallel()
+		ctx := chatdTestContext(t)
+		f := newForkFileReplayFixture(t)
+		planPath := f.planPath(f.chat)
+		f.setFile(planPath, []byte("# Plan\n"))
+		f.setFile("/tmp/build.log", []byte("build output"))
+		calls := []fantasy.ToolCallContent{
+			forkFileCall("call-plan", "propose_plan", `{}`),
+			forkFileCall("call-explicit", "propose_plan", `{"path":" `+planPath+` "}`),
+			forkFileCall("call-attach", "attach_file", `{"path":"/tmp/build.log"}`),
+		}
+		first := forkRunToolStep(ctx, t, f.tools(f.chat), f.chat.ID, 1, calls)
+		require.Contains(t, first[0].Result.(fantasy.ToolResultOutputContentText).Text, planPath)
+
+		// Only the resolved path of the call with no path is stored.
+		require.Equal(t, map[uuid.UUID]sql.NullString{
+			forkResultFileID(t, first[0]): {String: planPath, Valid: true},
+			forkResultFileID(t, first[1]): {},
+			forkResultFileID(t, first[2]): {},
+		}, f.recordedPlanPaths(ctx, t, f.chat.ID))
+
+		uses := f.workspaceUses()
+		f.setHome("/home/coder", xerrors.New("workspace is unavailable"))
+		replay := forkRunToolStep(ctx, t, f.tools(f.chat), f.chat.ID, 1, calls)
+		require.Equal(t, first, replay)
+
+		f.setHome("/home/other", nil)
+		replay = forkRunToolStep(ctx, t, f.tools(f.chat), f.chat.ID, 1, calls)
+		require.Equal(t, first, replay)
+		require.Equal(t, uses, f.workspaceUses(), "a replay neither connects to the workspace nor resolves the plan path")
+		require.Len(t, f.chatFiles(ctx, t, f.chat.ID), 3)
 	})
 
 	t.Run("ChangedOrDeletedSourceKeepsFirstFile", func(t *testing.T) {

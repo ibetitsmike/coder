@@ -291,6 +291,7 @@ type Querier interface {
 	// stored. It returns 0 when the call is recorded already, and the caller then
 	// rolls back the file it stored. It runs under the chat row lock, so a
 	// concurrent run of the same call sees the committed record of the first.
+	// plan_path is NULL except for a propose_plan call that gave no path.
 	InsertChatToolCallFile(ctx context.Context, arg InsertChatToolCallFileParams) (int64, error)
 	// Records a notify_user call that passed the hourly limit of its chat, or a
 	// wake-up pause notification sent about it.

@@ -765,7 +765,7 @@ func (p *Server) buildTurnEnvironment(
 	}
 	// The viewed-image bound needs the policy, so it loads before the fork
 	// hook. The tools the policy filters are built later.
-	if tools, err = p.appendForkTools(ctx, tools, chat, modelConfig.ID, forkToolsWithWorkspaceConn(workspaceCtx.getWorkspaceConn), forkToolsWithModel(model, &prompt, pendingPrompt), forkToolsWithCustomAgentPolicy(customAgentPolicy), forkToolsWithPlanTurn(isPlanModeTurn, resolvePlanPathForTools)); err != nil {
+	if tools, err = p.appendForkTools(ctx, tools, chat, modelConfig.ID, forkToolsWithWorkspaceConn(workspaceCtx.getWorkspaceConn), forkToolsWithModel(model, &prompt, pendingPrompt), forkToolsWithCustomAgentPolicy(customAgentPolicy)); err != nil {
 		return turnEnvironment{}, err
 	}
 	acpSubagentsAvailable := !isExploreSubagent && customAgentPolicy.keepsACPTools(tools)

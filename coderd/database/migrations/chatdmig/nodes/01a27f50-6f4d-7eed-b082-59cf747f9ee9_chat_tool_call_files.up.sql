@@ -7,7 +7,11 @@
 -- the assistant message of the step and the provider call ID, and the key
 -- adds the chat, so a record never answers a call of another chat or step.
 --
--- The row holds metadata only: no arguments, no path and no file content.
+-- The row holds metadata only: no arguments and no file content. plan_path is
+-- set only for a propose_plan call that gave no path, and is the plan path
+-- chatd resolved for the chat, so a replay returns it without asking the
+-- workspace again. A path the model gave is never stored: the replay reads it
+-- from the call input, which is the same on every run of the call.
 -- file_id has no foreign key on purpose. The attachment cap deletes the
 -- oldest chat_files row, and the record must outlive that row: a cascade
 -- would drop the record and let a replay store the file again, and a
@@ -18,6 +22,7 @@ CREATE TABLE chat_tool_call_files (
     chat_id uuid NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
     tool_call_id uuid NOT NULL,
     file_id uuid NOT NULL,
+    plan_path text,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (chat_id, tool_call_id)
 );

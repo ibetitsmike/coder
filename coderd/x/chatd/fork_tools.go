@@ -26,20 +26,6 @@ type forkToolsOption struct {
 	prompt            *[]fantasy.Message
 	pending           []fantasy.Message
 	customAgentPolicy *customAgentToolPolicy
-	planTurn          *forkPlanTurn
-}
-
-// forkPlanTurn is whether the turn is a plan turn and the turn's resolver of
-// the chat-specific plan path, which propose_plan uses.
-type forkPlanTurn struct {
-	isPlanTurn      bool
-	resolvePlanPath func(context.Context) (string, string, error)
-}
-
-// forkToolsWithPlanTurn hands the turn's plan mode and plan path resolver to
-// the replay-safe propose_plan, which rebuilds the result of a replayed call.
-func forkToolsWithPlanTurn(isPlanTurn bool, resolvePlanPath func(context.Context) (string, string, error)) forkToolsOption {
-	return forkToolsOption{planTurn: &forkPlanTurn{isPlanTurn: isPlanTurn, resolvePlanPath: resolvePlanPath}}
 }
 
 // forkToolsWithWorkspaceConn hands the turn's workspace connection getter to
@@ -84,9 +70,6 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 		}
 		if o.customAgentPolicy != nil {
 			opt.customAgentPolicy = o.customAgentPolicy
-		}
-		if o.planTurn != nil {
-			opt.planTurn = o.planTurn
 		}
 	}
 	// The replay-safe spawn and message wrappers decide their own gate:
@@ -154,13 +137,9 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 		tools = p.withForkListDescendants(tools, chat)
 	}
 	tools = p.withForkReplaySafeMessageAgent(tools, chat)
-	var planTurn forkPlanTurn
-	if opt.planTurn != nil {
-		planTurn = *opt.planTurn
-	}
 	// The worktree binding below wraps these, so a replayed call sees the
 	// resolved path its first run read.
-	tools = p.withForkReplaySafeFiles(tools, chat, planTurn.isPlanTurn, planTurn.resolvePlanPath)
+	tools = p.withForkReplaySafeFiles(tools, chat)
 	tools = p.withStoredSubagentTypes(p.withComputerUseSpawnOverrides(tools), chat)
 	if p.experiments.Enabled(codersdk.ExperimentForkFamilyMessages) {
 		tools = append(tools, p.familyMessageTools(chat)...)

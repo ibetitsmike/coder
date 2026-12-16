@@ -7,6 +7,7 @@ package forkdb
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/google/uuid"
 )
@@ -14,6 +15,7 @@ import (
 const getChatToolCallFile = `-- name: GetChatToolCallFile :one
 SELECT
     r.file_id,
+    r.plan_path,
     (f.id IS NOT NULL)::boolean AS file_exists,
     EXISTS (
         SELECT 1 FROM chat_file_links l
@@ -34,13 +36,14 @@ type GetChatToolCallFileParams struct {
 }
 
 type GetChatToolCallFileRow struct {
-	FileID     uuid.UUID `db:"file_id" json:"file_id"`
-	FileExists bool      `db:"file_exists" json:"file_exists"`
-	Linked     bool      `db:"linked" json:"linked"`
-	OwnerID    uuid.UUID `db:"owner_id" json:"owner_id"`
-	Name       string    `db:"name" json:"name"`
-	Mimetype   string    `db:"mimetype" json:"mimetype"`
-	Size       int64     `db:"size" json:"size"`
+	FileID     uuid.UUID      `db:"file_id" json:"file_id"`
+	PlanPath   sql.NullString `db:"plan_path" json:"plan_path"`
+	FileExists bool           `db:"file_exists" json:"file_exists"`
+	Linked     bool           `db:"linked" json:"linked"`
+	OwnerID    uuid.UUID      `db:"owner_id" json:"owner_id"`
+	Name       string         `db:"name" json:"name"`
+	Mimetype   string         `db:"mimetype" json:"mimetype"`
+	Size       int64          `db:"size" json:"size"`
 }
 
 // GetChatToolCallFile returns the record of a call with the metadata of its
@@ -51,6 +54,7 @@ func (q *Queries) GetChatToolCallFile(ctx context.Context, arg GetChatToolCallFi
 	var i GetChatToolCallFileRow
 	err := row.Scan(
 		&i.FileID,
+		&i.PlanPath,
 		&i.FileExists,
 		&i.Linked,
 		&i.OwnerID,
@@ -62,23 +66,30 @@ func (q *Queries) GetChatToolCallFile(ctx context.Context, arg GetChatToolCallFi
 }
 
 const insertChatToolCallFile = `-- name: InsertChatToolCallFile :execrows
-INSERT INTO chat_tool_call_files (chat_id, tool_call_id, file_id)
-VALUES ($1::uuid, $2::uuid, $3::uuid)
+INSERT INTO chat_tool_call_files (chat_id, tool_call_id, file_id, plan_path)
+VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text)
 ON CONFLICT (chat_id, tool_call_id) DO NOTHING
 `
 
 type InsertChatToolCallFileParams struct {
-	ChatID     uuid.UUID `db:"chat_id" json:"chat_id"`
-	ToolCallID uuid.UUID `db:"tool_call_id" json:"tool_call_id"`
-	FileID     uuid.UUID `db:"file_id" json:"file_id"`
+	ChatID     uuid.UUID      `db:"chat_id" json:"chat_id"`
+	ToolCallID uuid.UUID      `db:"tool_call_id" json:"tool_call_id"`
+	FileID     uuid.UUID      `db:"file_id" json:"file_id"`
+	PlanPath   sql.NullString `db:"plan_path" json:"plan_path"`
 }
 
 // InsertChatToolCallFile records the file an attach_file or propose_plan call
 // stored. It returns 0 when the call is recorded already, and the caller then
 // rolls back the file it stored. It runs under the chat row lock, so a
 // concurrent run of the same call sees the committed record of the first.
+// plan_path is NULL except for a propose_plan call that gave no path.
 func (q *Queries) InsertChatToolCallFile(ctx context.Context, arg InsertChatToolCallFileParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, insertChatToolCallFile, arg.ChatID, arg.ToolCallID, arg.FileID)
+	result, err := q.db.ExecContext(ctx, insertChatToolCallFile,
+		arg.ChatID,
+		arg.ToolCallID,
+		arg.FileID,
+		arg.PlanPath,
+	)
 	if err != nil {
 		return 0, err
 	}

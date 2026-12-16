@@ -11,12 +11,19 @@ package chatd
 // and the provider call ID, so a record answers only the same call of the
 // same step. A step whose provider call IDs are missing or repeated has no
 // IDs, and its calls run at least once, as before.
+//
+// A replay builds its result from the record, the stored file and the call
+// input, and never reaches the workspace. A propose_plan call with no path
+// reads the plan path chatd resolves from the workspace home, so its record
+// keeps that resolved path. A path the model gave is not stored; the replay
+// reads it from the input.
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
@@ -40,10 +47,12 @@ const (
 type forkToolCallFileKey struct{}
 
 // forkToolCallFileClaim is the chat and tool call ID of an attach_file or
-// propose_plan call.
+// propose_plan call. recordPlanPath is true for a propose_plan call with no
+// path, whose record keeps the path the plan was read from.
 type forkToolCallFileClaim struct {
-	chatID uuid.UUID
-	callID uuid.UUID
+	chatID         uuid.UUID
+	callID         uuid.UUID
+	recordPlanPath bool
 }
 
 // errForkToolCallFileRecorded rolls back the store of a call whose record
@@ -55,16 +64,14 @@ var errForkToolCallFileRecorded = xerrors.New("this tool call already stored a f
 // that file without reading the workspace or storing again.
 type forkReplaySafeFileTool struct {
 	fantasy.AgentTool
-	server          *Server
-	chat            database.Chat
-	isPlanTurn      bool
-	resolvePlanPath func(context.Context) (string, string, error)
+	server *Server
+	chat   database.Chat
 }
 
 // withForkReplaySafeFiles wraps the attach_file and propose_plan tools of
 // tools with forkReplaySafeFileTool when fork-tool-ordering is on. A
 // caller-supplied tool of the same name stays as it is.
-func (p *Server) withForkReplaySafeFiles(tools []fantasy.AgentTool, chat database.Chat, isPlanTurn bool, resolvePlanPath func(context.Context) (string, string, error)) []fantasy.AgentTool {
+func (p *Server) withForkReplaySafeFiles(tools []fantasy.AgentTool, chat database.Chat) []fantasy.AgentTool {
 	if !p.experiments.Enabled(codersdk.ExperimentForkToolOrdering) {
 		return tools
 	}
@@ -74,13 +81,7 @@ func (p *Server) withForkReplaySafeFiles(tools []fantasy.AgentTool, chat databas
 			if _, dynamic := tool.(*dynamicTool); dynamic {
 				continue
 			}
-			tools[i] = forkReplaySafeFileTool{
-				AgentTool:       tool,
-				server:          p,
-				chat:            chat,
-				isPlanTurn:      isPlanTurn,
-				resolvePlanPath: resolvePlanPath,
-			}
+			tools[i] = forkReplaySafeFileTool{AgentTool: tool, server: p, chat: chat}
 		}
 	}
 	return tools
@@ -94,9 +95,15 @@ func (t forkReplaySafeFileTool) Run(ctx context.Context, call fantasy.ToolCall) 
 	if resp, found := t.recorded(ctx, callID, call); found {
 		return resp, nil
 	}
+	var args struct {
+		Path string `json:"path"`
+	}
+	// The tool reports a bad input itself, and then stores nothing.
+	parsed := json.Unmarshal([]byte(call.Input), &args) == nil
 	resp, err := t.AgentTool.Run(context.WithValue(ctx, forkToolCallFileKey{}, forkToolCallFileClaim{
-		chatID: t.chat.ID,
-		callID: callID,
+		chatID:         t.chat.ID,
+		callID:         callID,
+		recordPlanPath: parsed && t.Info().Name == proposePlanToolName && strings.TrimSpace(args.Path) == "",
 	}), call)
 	if err != nil || !resp.IsError {
 		return resp, err
@@ -151,29 +158,39 @@ func (t forkReplaySafeFileTool) recorded(ctx context.Context, callID uuid.UUID, 
 	if t.Info().Name == attachFileToolName {
 		return chattool.AttachFileResult(args.Path, attachment, int(row.Size)), true
 	}
-	var planTurnPath func(context.Context) (string, string, error)
-	if t.isPlanTurn {
-		planTurnPath = t.resolvePlanPath
+	// A call with no path stored the plan only in a plan turn, at the
+	// resolved path its record keeps.
+	path := strings.TrimSpace(args.Path)
+	if row.PlanPath.Valid {
+		path = row.PlanPath.String
 	}
-	path, err := chattool.ProposePlanPath(ctx, args.Path, planTurnPath)
-	if err != nil {
-		return fantasy.NewTextErrorResponse(err.Error()), true
+	if path == "" {
+		return fantasy.NewTextErrorResponse("this tool call already stored file " + row.FileID.String() +
+			", but its plan path was not recorded; it was not stored again. Make a new call with the path."), true
 	}
 	return chattool.ProposePlanResult(path, attachment), true
 }
 
-// forkClaimToolCallFile is the hook of storeLinkedChatFileTx. For a store from
+// forkClaimToolCallFile is the hook of storeChatAttachment, which passes the
+// result of its store of fileID, read from path, as storeErr. For a store from
 // forkReplaySafeFileTool it records the call in the store's transaction,
 // after the link took the chat row lock. That lock orders the runs: a second
 // run of the call waits for the first one to commit, finds its record here
 // and rolls back, which undoes its file, its link and any eviction its link
 // made. Recording before the lock would deadlock two calls of one chat, since
 // the record's foreign key holds a share lock on the chat row. Any other
-// store records nothing.
-func forkClaimToolCallFile(ctx context.Context, tx database.Store, chatID, fileID uuid.UUID) error {
+// store records nothing, and computer use recordings do not pass here.
+func forkClaimToolCallFile(ctx context.Context, tx database.Store, chatID, fileID uuid.UUID, path string, storeErr error) error {
+	if storeErr != nil {
+		return storeErr
+	}
 	claim, ok := ctx.Value(forkToolCallFileKey{}).(forkToolCallFileClaim)
 	if !ok {
 		return nil
+	}
+	var planPath sql.NullString
+	if claim.recordPlanPath {
+		planPath = sql.NullString{String: path, Valid: true}
 	}
 	if claim.chatID != chatID {
 		return xerrors.Errorf("tool call of chat %s cannot store a file for chat %s", claim.chatID, chatID)
@@ -187,6 +204,7 @@ func forkClaimToolCallFile(ctx context.Context, tx database.Store, chatID, fileI
 		ChatID:     chatID,
 		ToolCallID: claim.callID,
 		FileID:     fileID,
+		PlanPath:   planPath,
 	})
 	if err != nil {
 		return xerrors.Errorf("record tool call file: %w", err)

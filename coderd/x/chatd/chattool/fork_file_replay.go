@@ -6,7 +6,6 @@ package chattool
 // ones executeAttachFileTool and executeProposePlanTool build.
 
 import (
-	"context"
 	"strings"
 
 	"charm.land/fantasy"
@@ -35,19 +34,4 @@ func ProposePlanResult(path string, attachment AttachmentMetadata) fantasy.ToolR
 		"file_id":    attachment.FileID.String(),
 		"media_type": attachment.MediaType,
 	}), attachment)
-}
-
-// ProposePlanPath is the path a propose_plan call of path reads: the trimmed
-// path, or in a plan turn with no path, the chat-specific plan path that
-// planTurnPath resolves. planTurnPath is nil outside a plan turn.
-func ProposePlanPath(
-	ctx context.Context,
-	path string,
-	planTurnPath func(context.Context) (chatPath string, home string, err error),
-) (string, error) {
-	path = strings.TrimSpace(path)
-	if planTurnPath == nil || path != "" {
-		return path, nil
-	}
-	return resolvePlanTurnPath(ctx, planTurnPath)
 }
