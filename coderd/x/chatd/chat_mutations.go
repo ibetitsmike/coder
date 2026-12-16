@@ -127,6 +127,7 @@ func (p *Server) SendMessage(
 		}
 	}
 
+	contentParts = p.forkStampSendOrigins(opts, submittedParts, contentParts)
 	content, err := chatprompt.MarshalParts(contentParts)
 	if err != nil {
 		return SendMessageResult{}, xerrors.Errorf("marshal message content: %w", err)
@@ -369,6 +370,7 @@ func (p *Server) EditMessage(
 		}
 	}
 
+	contentParts = p.forkStampOrigins(codersdk.ChatPartOriginUser, nil, contentParts)
 	content, err := chatprompt.MarshalParts(contentParts)
 	if err != nil {
 		return EditMessageResult{}, xerrors.Errorf("marshal message content: %w", err)
@@ -693,6 +695,7 @@ func (p *Server) EditQueuedMessage(
 	}
 
 	if len(contentParts) > 0 {
+		contentParts = p.forkStampOrigins(codersdk.ChatPartOriginUser, nil, contentParts)
 		content, err := chatprompt.MarshalParts(contentParts)
 		if err != nil {
 			return xerrors.Errorf("marshal message content: %w", err)

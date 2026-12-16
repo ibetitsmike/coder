@@ -9,7 +9,8 @@ A client that does not know a part, and a deployment that turns its experiment o
 Versioned parts carry that information in the stored message, so no reader has to guess it from text.
 
 Status: the part fields, kinds, builders and decoders in `codersdk` are in place, and so are the readers in API responses, transcripts and model prompts.
-The write paths, the experiment and the web UI renderer come in later pull requests of #597.
+The experiment is in place, and the server stamps `origin` on the paths that [Origin assignment](#origin-assignment) lists.
+The write paths of the kinds and the web UI renderer come in later pull requests of #597.
 Until then, this page describes the intended behavior of those parts.
 
 ## The part
@@ -140,10 +141,30 @@ The server escapes text that imitates the marker in every text part of the model
 The escape changes only the `<` of a marker lookalike, so legacy text that has none reaches the model unchanged.
 A part with origin `user`, and a legacy part without an origin, reaches the model unwrapped.
 
+### Origin assignment
+
+The helpers in `coderd/x/chatd/fork_part_origins.go` stamp the parts of each insert path just before the server marshals them:
+
+| Path                                                    | Origin                                                                            |
+|---------------------------------------------------------|-----------------------------------------------------------------------------------|
+| The chats API: create, send, edit, edit queued          | `user`                                                                            |
+| A chat automation run                                   | `automation` for its header and prompt, `external` for the events part           |
+| A wake-up                                               | `automation` for the scheduled prompt, `external` for the event it reports       |
+| `spawn_agent` task, `message_agent` message             | `delegation`                                                                      |
+| `message_family_chat`                                   | `agent`                                                                           |
+| The message that ends a workflow run                    | `external`                                                                        |
+
+A send or create without a server origin, such as one from the chats API or a plugin through it, is `user`, and the server replaces any origin its parts carry.
+An edit is `user` as well.
+A path that stamps its parts first, such as an automation run, keeps those origins.
+A prompt-submit hook can replace the parts of a message after they were stamped, so a text part without an origin gets the least trusted of the path's origin and the origins of the submitted parts.
+A hook that merges an automation prompt with its event data therefore makes one `external` part, never a trusted one.
+
 ## Experiment
 
 The `fork-versioned-parts` experiment controls writing the five fields and rendering payloads in the web UI.
 With it off, the server writes plain text parts as upstream does, and every reader renders `text`.
+The stamping paths clear `origin` on every part, and a wake-up writes its prompt and event as one text part, as before.
 Turning it off does not change rows written while it was on: their audience and origin still apply, because dropping them would expose content to a reader it was not meant for.
 
 ## Adding a kind or a version
