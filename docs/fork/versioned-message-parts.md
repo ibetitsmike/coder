@@ -106,10 +106,13 @@ A message can hold more than one part, with these limits:
 - The label belongs to the message, not to each part, so it doesn't say which origin wrote which line.
 
 The web UI reads `origin`, not the text, whether the experiment is on or off.
-The answer and envelope checks below use the least trusted origin of the message's text parts, so one external part keeps the whole message from reading as the user's.
+The answer checks below use the least trusted origin of the message's text parts, so one external part keeps the whole message from reading as the user's.
 Text whose origin isn't `user` is never shown as an answer, never gets the answer prefix back when the user edits it, and never answers a specific question.
 It still ends a blocking question without a response, as any later message does.
-Only text of origin `agent`, or of a legacy row, is read as a family message envelope, so text the user typed that looks like one stays text.
+Whether text is a family message envelope depends on who wrote it, not on how far to trust it, so the least trusted origin doesn't decide it.
+Text is read as an envelope only when every text part has origin `agent`, or, as in a legacy row, no text part has an origin.
+Text the user typed that looks like an envelope stays text, and so does an envelope whose parts mix the agent's text with the user's, an automation's or a legacy part's.
+The timeline, the copy text, the queue preview and the edit draft apply the same rule.
 A legacy row has no origin and otherwise reads as before this contract.
 
 ## Audience
