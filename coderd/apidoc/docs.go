@@ -32800,6 +32800,7 @@ const docTemplate = `{
                 "fork-sandbox-provisioner",
                 "fork-compaction-recovery",
                 "fork-task-tool",
+                "fork-tool-ordering",
                 "fork-chat-scratch"
             ],
             "x-enum-comments": {
@@ -32864,6 +32865,7 @@ const docTemplate = `{
                 "",
                 "",
                 "",
+                "",
                 ""
             ],
             "x-enum-varnames": [
@@ -32906,6 +32908,7 @@ const docTemplate = `{
                 "ExperimentForkSandboxProvisioner",
                 "ExperimentForkCompactionRecovery",
                 "ExperimentForkTaskTool",
+                "ExperimentForkToolOrdering",
                 "ExperimentForkChatScratch"
             ]
         },

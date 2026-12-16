@@ -29,6 +29,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkSandboxProvisioner,
 	ExperimentForkCompactionRecovery,
 	ExperimentForkTaskTool,
+	ExperimentForkToolOrdering,
 	ExperimentForkChatScratch,
 }
 
@@ -117,6 +118,12 @@ const ExperimentForkCompactionRecovery Experiment = "fork-compaction-recovery"
 // onto spawn_agent, wait_agent and message_agent, when the chat has
 // spawn_agent.
 const ExperimentForkTaskTool Experiment = "fork-task-tool"
+
+// ExperimentForkToolOrdering runs the subagent tool calls of one step that
+// name the same child in call order, so wait_agent after message_agent waits
+// for the reply to that message, and a failed message is reported as a
+// failure.
+const ExperimentForkToolOrdering Experiment = "fork-tool-ordering"
 
 // ExperimentForkChatScratch gives each chat its own scratch directory in the
 // workspace and points TMPDIR of the commands that the chat runs at it, so

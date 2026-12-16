@@ -6757,6 +6757,7 @@ export type Experiment =
 	| "fork-subagent-isolation"
 	| "fork-task-tool"
 	| "fork-token-budget"
+	| "fork-tool-ordering"
 	| "fork-view-image"
 	| "fork-workflows"
 	| "mcp-server-http"
@@ -6859,6 +6860,7 @@ export const Experiments: Experiment[] = [
 	"fork-subagent-isolation",
 	"fork-task-tool",
 	"fork-token-budget",
+	"fork-tool-ordering",
 	"fork-view-image",
 	"fork-workflows",
 	"mcp-server-http",
