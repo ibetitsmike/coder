@@ -18,6 +18,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/notifications"
 	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/workspacesdk"
 )
 
 const (
@@ -127,6 +128,18 @@ func (p *Server) notifyChatOwner(ctx context.Context, chat database.Chat, args n
 	}); err != nil {
 		return xerrors.Errorf("record chat notification: %w", err)
 	}
+	data := map[string]any{"chat_id": chat.ID}
+	if id, ok := workspacesdk.ToolCallIDFromContext(ctx); ok {
+		// The enqueuer drops a message whose payload it already queued that
+		// UTC day. Keyed by the tool call ID, a replayed call sends nothing
+		// again, and two calls with the same content both send.
+		data["tool_call_id"] = id
+	} else {
+		// Like postCustomNotification: a minute bucket bypasses the
+		// per-day dedupe, so identical content can be sent again later in
+		// the day.
+		data["dedupe_bypass_ts"] = now.Truncate(time.Minute)
+	}
 	_, err = p.chatWorker.opts.NotificationsEnqueuer.EnqueueWithData(
 		notifierCtx,
 		chat.OwnerID,
@@ -135,13 +148,7 @@ func (p *Server) notifyChatOwner(ctx context.Context, chat database.Chat, args n
 			"custom_title":   content.Title,
 			"custom_message": content.Message,
 		},
-		map[string]any{
-			"chat_id": chat.ID,
-			// Like postCustomNotification: a minute bucket bypasses the
-			// per-day dedupe, so identical content can be sent again later
-			// in the day.
-			"dedupe_bypass_ts": now.Truncate(time.Minute),
-		},
+		data,
 		notifyUserToolName,
 	)
 	if err != nil {

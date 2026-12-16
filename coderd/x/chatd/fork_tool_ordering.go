@@ -106,7 +106,7 @@ var forkToolDeclarations = map[string]forkToolDeclaration{
 	"view_image":           {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"schedule_wakeup":      {replay: forkReplayCallID, ordering: forkOrderConcurrent},
 	"wait_for_events":      {replay: forkReplayCallID, ordering: forkOrderSerial},
-	"notify_user":          {replay: forkReplayAtLeastOnce, ordering: forkOrderSerial},
+	"notify_user":          {replay: forkReplayCallID, ordering: forkOrderSerial},
 	"message_family_chat":  {replay: forkReplayCallID, ordering: forkOrderSerial},
 	"list_family_chats":    {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"run_workflow":         {replay: forkReplayCallID, ordering: forkOrderSerial},

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
@@ -104,6 +105,47 @@ func TestNotifyUserTool(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, notify(res.Chat, notifyUserArgs{Message: "hi"}, true), "system user")
 	require.Empty(t, f.inboxNotifications(t, system.ID))
+}
+
+// TestNotifyUserReplay replays a notify_user step on a replica whose clock
+// reads a later minute, as after a worker restart. The replay sends nothing
+// and returns the first result, while two calls with the same content in one
+// step both send.
+func TestNotifyUserReplay(t *testing.T) {
+	t.Parallel()
+	f := newWorkerTestFixture(t)
+	ctx := chatdTestContext(t)
+	chat := f.createWakeupChat(t)
+
+	runStep := func(at time.Time, messageID int64, calls []fantasy.ToolCallContent) []fantasy.ToolResultContent {
+		t.Helper()
+		mClock := quartz.NewMock(t)
+		mClock.Set(at)
+		server := newUnstartedServer(t, f.pubsub, f.db, withInternalTestServerClock(mClock))
+		server.experiments = codersdk.Experiments{codersdk.ExperimentForkChatWakeups}
+		useStoreEnqueuer(t, f, server, mClock)
+		tools, err := server.appendForkTools(ctx, nil, chat, chat.LastModelConfigID)
+		require.NoError(t, err)
+		return forkRunToolStep(ctx, t, tools, chat.ID, messageID, calls)
+	}
+	call := func(id string) fantasy.ToolCallContent {
+		return fantasy.ToolCallContent{ToolCallID: id, ToolName: notifyUserToolName, Input: `{"message":"The build is green."}`}
+	}
+	sent := func() int {
+		t.Helper()
+		return len(f.inboxNotifications(t, chat.OwnerID))
+	}
+
+	step := []fantasy.ToolCallContent{call("call_a"), call("call_b")}
+	first := runStep(wakeupTestSlot, 300, step)
+	require.Equal(t, 2, sent(), "identical content in two calls sends twice")
+
+	replay := runStep(wakeupTestSlot.Add(2*time.Minute), 300, step)
+	require.Equal(t, 2, sent(), "a replay of the step in a later minute sends nothing")
+	require.Equal(t, first, replay, "a replay returns the first results")
+
+	runStep(wakeupTestSlot.Add(3*time.Minute), 301, []fantasy.ToolCallContent{call("call_a")})
+	require.Equal(t, 3, sent(), "a provider call ID reused in a later step is a new call")
 }
 
 type inboxNotification struct {

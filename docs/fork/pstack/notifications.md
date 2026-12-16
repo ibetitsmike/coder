@@ -12,4 +12,6 @@ The result is `{"sent":true}`.
 When the chat has sent 10 notifications in the past hour, the next call fails with `notification limit reached: at most 10 per chat per hour`.
 The wake-up pause notifications of the chat count toward those 10, but Coder Agents still sends a pause notification when the chat is at the limit.
 An empty `message` fails with `message is required`, and a chat that a system user owns fails with `chats owned by a system user cannot send notifications`.
-The result is also `{"sent":true}` when Coder drops the notification, because the owner turned off the **Custom Notification** template, the chat sent the same title and message earlier in the same clock minute, or the deployment has the inbox off and sends no email or webhook notifications.
+The result is also `{"sent":true}` when Coder drops the notification, because the owner turned off the **Custom Notification** template, or the deployment has the inbox off and sends no email or webhook notifications.
+Two calls with the same title and message both send.
+When a server restart runs a call again, Coder does not send it again on the same UTC day, and the result is `{"sent":true}`. The repeat still counts toward the 10 of the hour.
