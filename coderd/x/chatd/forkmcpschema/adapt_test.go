@@ -66,8 +66,12 @@ func TestAdaptNeverTightens(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name     string
-		schema   string
+		name   string
+		schema string
+		// reading is the draft 2020-12 form of a draft-07 schema, which the
+		// test validator cannot read. When set, it stands in for schema to
+		// show that the original accepts instance.
+		reading  string
 		instance string
 	}{{
 		name:     "AnyOfRequiredStaysInItsBranch",
@@ -149,8 +153,46 @@ func TestAdaptNeverTightens(t *testing.T) {
 		name:     "UnionNullTypeBranch",
 		schema:   `{"properties": {"p": {"oneOf": [{"type": "string"}, {"type": "null"}]}}}`,
 		instance: `{"p": null}`,
+	}, {
+		name:     "UnionNullConstBranch",
+		schema:   `{"properties": {"p": {"anyOf": [{"type": "string"}, {"const": null}]}}}`,
+		instance: `{"p": null}`,
+	}, {
+		name:     "UnionNullEnumBranch",
+		schema:   `{"properties": {"p": {"anyOf": [{"type": "string"}, {"enum": [null]}]}}}`,
+		instance: `{"p": null}`,
+	}, {
+		name:     "UnionEnumBranchesWithNull",
+		schema:   `{"properties": {"p": {"anyOf": [{"enum": ["a"]}, {"const": null}]}}}`,
+		instance: `{"p": "a"}`,
+	}, {
+		name:     "LegacyDependenciesUnderNot",
+		schema:   `{"properties": {"p": {"not": {"dependencies": {"x": ["y"]}}}}}`,
+		reading:  `{"properties": {"p": {"not": {"dependentRequired": {"x": ["y"]}}}}}`,
+		instance: `{"p": {"x": 1}}`,
+	}, {
+		name:     "LegacyDependenciesUnderIf",
+		schema:   `{"properties": {"p": {"if": {"dependencies": {"x": ["y"]}}, "then": {"required": ["z"]}}}}`,
+		reading:  `{"properties": {"p": {"if": {"dependentRequired": {"x": ["y"]}}, "then": {"required": ["z"]}}}}`,
+		instance: `{"p": {"x": 1}}`,
+	}, {
+		name:     "LegacyDependenciesUnderOneOf",
+		schema:   `{"properties": {"p": {"oneOf": [{"dependencies": {"x": ["y"]}}, {"required": ["x"]}]}}}`,
+		reading:  `{"properties": {"p": {"oneOf": [{"dependentRequired": {"x": ["y"]}}, {"required": ["x"]}]}}}`,
+		instance: `{"p": {"x": 1}}`,
+	}, {
+		name:     "LegacyDependenciesUnderContains",
+		schema:   `{"properties": {"p": {"type": "array", "contains": {"dependencies": {"x": ["y"]}}, "maxContains": 1}}}`,
+		reading:  `{"properties": {"p": {"type": "array", "contains": {"dependentRequired": {"x": ["y"]}}, "maxContains": 1}}}`,
+		instance: `{"p": [{"x": 1}, {}]}`,
 	}} {
-		for _, family := range []forkmcpschema.Family{forkmcpschema.FamilyOpenAI, forkmcpschema.FamilyAnthropic, forkmcpschema.FamilyGoogle} {
+		families := []forkmcpschema.Family{forkmcpschema.FamilyOpenAI, forkmcpschema.FamilyAnthropic, forkmcpschema.FamilyGoogle}
+		if tc.reading != "" {
+			// OpenAI receives the draft-07 schema as is, which the test
+			// validator cannot read either.
+			families = families[1:]
+		}
+		for _, family := range families {
 			for _, reversed := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/reversed=%t", tc.name, family, reversed), func(t *testing.T) {
 					t.Parallel()
@@ -166,7 +208,14 @@ func TestAdaptNeverTightens(t *testing.T) {
 					if len(required) > 0 {
 						adapted["required"] = required
 					}
-					requireValid(t, original, tc.instance)
+					reading := original
+					if tc.reading != "" {
+						require.NoError(t, json.Unmarshal([]byte(tc.reading), &reading))
+						if reversed {
+							reverseBranches(reading)
+						}
+					}
+					requireValid(t, reading, tc.instance)
 					if family == forkmcpschema.FamilyGoogle {
 						adapted = openAPINullable(adapted).(map[string]any)
 					}
