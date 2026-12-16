@@ -48,7 +48,7 @@ func TestForkAdaptMCPTool(t *testing.T) {
 	t.Run("SkipsIncompleteMarker", func(t *testing.T) {
 		t.Parallel()
 		tool := forkWorkspaceSchemaTool(t, map[string]any{
-			"type":                                 "object",
+			"type":                                  "object",
 			workspacesdk.ForkMCPSchemaIncompleteKey: true,
 		})
 		adapted, reason := forkAdaptMCPTool(tool, forkmcpschema.FamilyOpenAI)

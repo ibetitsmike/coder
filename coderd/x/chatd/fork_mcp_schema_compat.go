@@ -50,7 +50,7 @@ func (p *Server) forkAdaptMCPSchemas(ctx context.Context, logger slog.Logger, re
 			adapted, reason := forkAdaptMCPTool(tool, family)
 			if reason != "" {
 				name := tool.Info().Name
-				logger.Warn(ctx, "MCP tool left out of the step, its input schema cannot be converted",
+				logger.Warn(ctx, "mcp tool left out of the step, its input schema cannot be converted",
 					slog.F("tool_name", name), slog.F("schema_family", family), slog.F("reason", reason))
 				skipped = append(skipped, fmt.Sprintf("- `%s`: %s", name, reason))
 				continue
