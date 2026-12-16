@@ -361,6 +361,11 @@ Once you select **Implement plan**, the next turn runs in normal mode again.
 With the `fork-workflows` experiment, a root chat can fan work out to sub-agent steps and combine their results with `run_workflow`, `await_workflow`, and `list_workflows`.
 Refer to [Workflows on Coder Agents](../fork/workflows.md) for scripts, limits, saved workflows, and the API.
 
+## Chat scratch directories
+
+With the `fork-chat-scratch` experiment, each chat with a workspace gets its own temporary directory there, and the commands it runs get that directory as `TMPDIR`.
+Refer to [Chat scratch directories](../fork/chat-scratch.md) for the path, what the model is told, and what chats on one workspace still share.
+
 ## Saved workflow administration
 
 Organization administrators save, share, and manage workflows for their members in **AI Settings** > **Workflows**.

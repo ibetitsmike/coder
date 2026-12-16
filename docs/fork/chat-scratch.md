@@ -1,0 +1,61 @@
+# Chat scratch directories
+
+This page documents the chat scratch directories of this fork's `main`.
+It is for a user who runs several Coder Agents chats on one workspace, such as a parent chat and its child chats, and wants each chat to keep its temporary files apart from the others.
+Like the other pages in `docs/fork`, it isn't in `docs/manifest.json`.
+
+Chat scratch directories exist only with the `fork-chat-scratch` experiment.
+Start the server with `--experiments=fork-chat-scratch` or set `CODER_EXPERIMENTS` to include `fork-chat-scratch`.
+A fork experiment is not safe for production use and can change or be removed at any time.
+
+## What a chat gets
+
+Each chat that has a workspace gets its own directory in the home directory of the workspace user:
+
+```text
+~/.coder/chats/<chat ID>/tmp
+```
+
+A child chat has its own chat ID, so it gets its own directory, even when it works in its parent's workspace.
+
+The workspace agent creates the directory the first time the chat runs a command, with mode `0700`.
+It also sets mode `0700` on `~/.coder/chats` and `~/.coder/chats/<chat ID>`.
+The directory stays after the chat ends or is archived, until someone removes it.
+
+## Commands of the chat
+
+A command that the chat starts with the `execute` tool, in the foreground or the background, runs with `TMPDIR` set to the chat's directory.
+Programs that honor `TMPDIR`, such as `mktemp`, write their temporary files there.
+
+A command that sets `TMPDIR` itself keeps its own value.
+When the agent can't create the directory, the command runs with the workspace's usual `TMPDIR`, and the agent logs a warning.
+An agent built without this fork ignores the experiment, so commands on it run with the workspace's usual `TMPDIR`.
+
+## What the model is told
+
+Before a step, Coder Agents adds a message that only the model sees.
+It names the chat's directory, tells the model that the chat's commands get it as `TMPDIR`, and asks the model to write temporary files such as drafts and saved command output to `"$TMPDIR"` instead of fixed names in `/tmp`.
+It also tells the model that files the user asked for, or that belong in the project, go where they belong, and that the directory isn't private.
+
+The message is sent one time per prompt.
+When compaction drops it from the prompt, the next step sends it again.
+Like the todo list snapshot, it is appended after the history, so the cached part of the prompt stays the same.
+
+## What is still shared
+
+The chat scratch directory separates temporary files only.
+Chats on one workspace still share the working directory, the git repository and its checkout, the home directory, the network ports, the running processes, and every file outside their scratch directories.
+
+These writes don't go to the scratch directory:
+
+- A command that writes to a fixed path, such as `/tmp/out.txt`, instead of using `TMPDIR`.
+- A path the model or the user names on purpose.
+- Terminals, SSH sessions, and IDE sessions that the user opens on the workspace.
+- The built-in file tools, such as `write_file` and `edit_files`, which write the path they are given.
+
+The directory isn't an access-control boundary.
+Every process of the workspace user, including the other chats on the workspace, can read and write it.
+
+For separate files, give each child its own git worktree with [worktree isolation](./pstack/worktree-isolation.md).
+For a separate machine, give it its own workspace with [workspace isolation](./pstack/workspace-isolation.md).
+Both need the `fork-subagent-isolation` experiment.
