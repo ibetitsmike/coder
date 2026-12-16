@@ -141,6 +141,9 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 	if p.experiments.Enabled(codersdk.ExperimentForkFamilyMessages) {
 		tools = append(tools, p.familyMessageTools(chat)...)
 	}
+	if p.experiments.Enabled(codersdk.ExperimentForkProjectTemplates) {
+		tools = p.withForkProjectTemplates(tools, chat)
+	}
 	if p.experiments.Enabled(codersdk.ExperimentForkTokenBudget) {
 		tokenBudgetTools, err := p.tokenBudgetTools(ctx, chat)
 		if err != nil {

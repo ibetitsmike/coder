@@ -84,6 +84,9 @@ type ListTemplatesOptions struct {
 	OwnerID uuid.UUID
 	Logger  slog.Logger
 	Clock   quartz.Clock
+	// TemplatePolicy loads the chat's project template policy. Nil applies
+	// none.
+	TemplatePolicy TemplatePolicyFn
 }
 
 type listTemplatesArgs struct {
@@ -143,6 +146,10 @@ func ListTemplates(db database.Store, organizationID uuid.UUID, options ListTemp
 				},
 			}
 			templates, err := db.GetTemplatesWithFilter(ctx, filterParams)
+			if err != nil {
+				return fantasy.NewTextErrorResponse(err.Error()), nil
+			}
+			policy, templates, err := loadListTemplatePolicy(ctx, options.TemplatePolicy, templates)
 			if err != nil {
 				return fantasy.NewTextErrorResponse(err.Error()), nil
 			}
@@ -213,6 +220,7 @@ func ListTemplates(db database.Store, organizationID uuid.UUID, options ListTemp
 			if recommendedID != uuid.Nil {
 				result["recommended_template_id"] = recommendedID.String()
 			}
+			policy.annotateListResult(result)
 			return toolResponse(result), nil
 		},
 	)

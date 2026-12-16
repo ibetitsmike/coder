@@ -66,6 +66,9 @@ func (p *Server) subagentWorkspaceSourceOf(ctx context.Context, parent database.
 	for _, parameter := range parameters {
 		source.Parameters[parameter.Name] = parameter.Value
 	}
+	if err := p.checkForkProjectTemplate(ctx, parent, source); err != nil {
+		return subagentWorkspaceSource{}, err
+	}
 	return source, nil
 }
 
