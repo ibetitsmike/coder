@@ -321,11 +321,14 @@ func flattenComposition(s map[string]any) map[string]any {
 				// constrains nothing.
 				b = map[string]any{}
 			}
+			// Flatten first, so a branch that only reads as null
+			// after its compositions merge still marks s nullable.
+			b = flattenComposition(b)
 			if b["type"] == "null" {
 				out["nullable"] = true
 				continue
 			}
-			flat = append(flat, flattenComposition(b))
+			flat = append(flat, b)
 		}
 		mergeUnion(out, flat)
 	}

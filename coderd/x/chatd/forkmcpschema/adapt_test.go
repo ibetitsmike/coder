@@ -162,6 +162,18 @@ func TestAdaptNeverTightens(t *testing.T) {
 		schema:   `{"properties": {"p": {"anyOf": [{"type": "string"}, {"enum": [null]}]}}}`,
 		instance: `{"p": null}`,
 	}, {
+		name:     "UnionComposedNullBranch",
+		schema:   `{"properties": {"p": {"anyOf": [{"type": "string"}, {"allOf": [{"type": "null"}]}]}}}`,
+		instance: `{"p": null}`,
+	}, {
+		name:     "UnionComposedNullBranchFirst",
+		schema:   `{"properties": {"p": {"oneOf": [{"allOf": [{"type": "null"}]}, {"type": "string"}]}}}`,
+		instance: `{"p": "a"}`,
+	}, {
+		name:     "UnionNestedNullBranchFirst",
+		schema:   `{"properties": {"p": {"anyOf": [{"anyOf": [{"allOf": [{"type": "null"}]}]}, {"type": "string"}]}}}`,
+		instance: `{"p": null}`,
+	}, {
 		name:     "UnionEnumBranchesWithNull",
 		schema:   `{"properties": {"p": {"anyOf": [{"enum": ["a"]}, {"const": null}]}}}`,
 		instance: `{"p": "a"}`,
