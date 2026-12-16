@@ -31,7 +31,7 @@ const chatUserNotificationsBatchSize = 1000
 // chat secret answers it purged. It also deletes the wake-up run counts older
 // than 7 days, expired plugin link codes, the closed wake-ups and ended
 // workflow runs older than 30 days, and the notify_user records older than a
-// day.
+// day, except those of tool calls, which stay until their chat is deleted.
 func (i *instance) purgeForkInTx(ctx context.Context, tx database.Store) (int64, error) {
 	ftx, err := forkdb.From(tx)
 	if err != nil {

@@ -537,6 +537,21 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().InsertChatUserNotification(gomock.Any(), arg).Return(nil).AnyTimes()
 			check.Args(arg).Asserts(rbac.ResourceNotificationMessage, policy.ActionCreate).Returns()
 		},
+		"GetChatUserNotificationByToolCallID": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			row := testutil.Fake(t, faker, forkdb.ChatUserNotification{})
+			fdb.EXPECT().GetChatUserNotificationByToolCallID(gomock.Any(), row.ToolCallID.UUID).Return(row, nil).AnyTimes()
+			check.Args(row.ToolCallID.UUID).Asserts(rbac.ResourceNotificationMessage, policy.ActionRead).Returns(row)
+		},
+		"InsertChatUserNotificationForToolCall": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			arg := testutil.Fake(t, faker, forkdb.InsertChatUserNotificationForToolCallParams{})
+			fdb.EXPECT().InsertChatUserNotificationForToolCall(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceNotificationMessage, policy.ActionCreate).Returns(int64(1))
+		},
+		"MarkChatUserNotificationSent": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			arg := testutil.Fake(t, faker, forkdb.MarkChatUserNotificationSentParams{})
+			fdb.EXPECT().MarkChatUserNotificationSent(gomock.Any(), arg).Return(nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceNotificationMessage, policy.ActionUpdate).Returns()
+		},
 		"DeleteOldChatUserNotifications": func(_ *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, _ *gofakeit.Faker, check *expects) {
 			fdb.EXPECT().DeleteOldChatUserNotifications(gomock.Any(), int32(1000)).Return(int64(2), nil).AnyTimes()
 			check.Args(int32(1000)).Asserts(rbac.ResourceSystem, policy.ActionDelete).Returns(int64(2))

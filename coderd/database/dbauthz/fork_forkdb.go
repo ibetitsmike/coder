@@ -116,6 +116,32 @@ func (f *forkQuerier) InsertChatUserNotification(ctx context.Context, arg forkdb
 	return f.db.InsertChatUserNotification(ctx, arg)
 }
 
+// GetChatUserNotificationByToolCallID reads the record of a notify_user call,
+// which the notifier enqueued as a notification message.
+func (f *forkQuerier) GetChatUserNotificationByToolCallID(ctx context.Context, toolCallID uuid.UUID) (forkdb.ChatUserNotification, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceNotificationMessage); err != nil {
+		return forkdb.ChatUserNotification{}, err
+	}
+	return f.db.GetChatUserNotificationByToolCallID(ctx, toolCallID)
+}
+
+// InsertChatUserNotificationForToolCall records a notify_user call under its
+// tool-call ID, which the notifier enqueues as a notification message.
+func (f *forkQuerier) InsertChatUserNotificationForToolCall(ctx context.Context, arg forkdb.InsertChatUserNotificationForToolCallParams) (int64, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionCreate, rbac.ResourceNotificationMessage); err != nil {
+		return 0, err
+	}
+	return f.db.InsertChatUserNotificationForToolCall(ctx, arg)
+}
+
+// MarkChatUserNotificationSent marks a notify_user call as enqueued.
+func (f *forkQuerier) MarkChatUserNotificationSent(ctx context.Context, arg forkdb.MarkChatUserNotificationSentParams) error {
+	if err := f.q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceNotificationMessage); err != nil {
+		return err
+	}
+	return f.db.MarkChatUserNotificationSent(ctx, arg)
+}
+
 func (f *forkQuerier) DeleteOldChatUserNotifications(ctx context.Context, limitCount int32) (int64, error) {
 	if err := f.q.authorizeContext(ctx, policy.ActionDelete, rbac.ResourceSystem); err != nil {
 		return 0, err
