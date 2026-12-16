@@ -70,19 +70,27 @@ func forkPartOriginRank(origin codersdk.ChatPartOrigin) int {
 // by a prompt-submit hook override or a /loop rewrite, so it gets the least
 // trusted origin of origin and the submitted text parts. A pre-stamped part
 // is never more trusted than origin.
+//
+// Only the server builds versioned parts: forkPlainParts turns incoming ones
+// into text and, with the experiment on and origin user,
+// forkBuildQuestionAnswers also writes the user's answers to ask_user_question calls as question-answer
+// parts.
 func (p *Server) forkStampOrigins(origin codersdk.ChatPartOrigin, submitted, parts []codersdk.ChatMessagePart) []codersdk.ChatMessagePart {
 	out := make([]codersdk.ChatMessagePart, len(parts))
 	copy(out, parts)
 	if !p.experiments.Enabled(codersdk.ExperimentForkVersionedParts) {
+		forkPlainParts(out)
 		for i := range out {
 			out[i].Origin = ""
 		}
 		return out
 	}
 	if origin == "" || origin == codersdk.ChatPartOriginUser {
+		forkBuildQuestionAnswers(out)
 		codersdk.StampChatPartOrigin(out, codersdk.ChatPartOriginUser)
 		return out
 	}
+	forkPlainParts(out)
 	fallback := origin
 	for _, part := range submitted {
 		if part.Type != codersdk.ChatMessagePartTypeText || part.Origin == "" {
@@ -128,9 +136,14 @@ func forkCreateOrigin(ctx context.Context, opts CreateOptions) codersdk.ChatPart
 	return forkRequestOrigin(ctx, origin)
 }
 
-// forkStampSendOrigins stamps the parts of a SendMessage with forkSendOrigin.
+// forkStampSendOrigins stamps the parts of a SendMessage with forkSendOrigin,
+// and marks the report of a secret answer or decline that coderd sends.
 func (p *Server) forkStampSendOrigins(ctx context.Context, opts SendMessageOptions, submitted, parts []codersdk.ChatMessagePart) []codersdk.ChatMessagePart {
-	return p.forkStampOrigins(forkSendOrigin(ctx, opts), submitted, parts)
+	out := p.forkStampOrigins(forkSendOrigin(ctx, opts), submitted, parts)
+	if p.experiments.Enabled(codersdk.ExperimentForkVersionedParts) {
+		forkMarkSecretAnswerReport(ctx, out)
+	}
+	return out
 }
 
 // forkStampCreateOrigins stamps the initial user message of a CreateChat
