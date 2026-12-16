@@ -83,7 +83,6 @@ func TestForkOrderedToolCalls(t *testing.T) {
 				close(unkeyedStarted)
 			}
 			record(args.Name + ":start")
-			time.Sleep(time.Millisecond)
 			record(args.Name + ":end")
 			return fantasy.NewTextResponse(args.Name), nil
 		})
