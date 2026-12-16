@@ -17,7 +17,10 @@ export const forkWorkspaceActiveChatsKey = (
 		excludeChatId ?? null,
 	] as const;
 
-/** Query options for whether other chats are active on a workspace. */
+/**
+ * Asks the server again on every attach because chat activity changes often.
+ * An earlier answer only fills the view until the new one arrives.
+ */
 export const forkWorkspaceActiveChats = (
 	workspaceId: string,
 	excludeChatId: string | undefined,
@@ -26,6 +29,5 @@ export const forkWorkspaceActiveChats = (
 		queryKey: forkWorkspaceActiveChatsKey(workspaceId, excludeChatId),
 		queryFn: ({ signal }) =>
 			getForkWorkspaceActiveChats(workspaceId, excludeChatId, signal),
-		// Chat activity changes often, so each attach reads it fresh.
 		staleTime: 0,
 	});
