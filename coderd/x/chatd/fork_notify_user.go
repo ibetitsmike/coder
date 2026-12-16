@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
 
+	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
@@ -75,12 +76,15 @@ func (serialNotifyUserTool) SerialToolCalls() bool { return true }
 // restarts.
 //
 // Each call needs the deterministic tool-call ID of chattool.ToolCallIDs, so
-// a replay of the call after a restart finds its row. A replay neither counts
-// against the limit nor adds a row. When the first run marked the row sent,
-// the replay returns sent without a send. Otherwise it enqueues again, and
-// the enqueuer drops the deliveries it already queued that UTC day. Only a
-// crash between the enqueue and the mark, followed by a replay on the next
-// UTC day, can deliver twice.
+// a replay of the call after a restart finds its row. Only the run that
+// inserted the row enqueues. A replay neither counts against the limit nor
+// adds a row, and it never enqueues. When the row is marked sent, the replay
+// returns sent. When it is not, an earlier run stopped or is still running
+// between the insert and the mark and may have queued the notification, so
+// the replay returns errNotifyUserOutcomeUnknown. The enqueuer stores its
+// messages through its own store, so the enqueue and the mark cannot share a
+// transaction. Rows of tool calls stay 30 days. A replay after dbpurge
+// deleted the row is a new call and sends again.
 func (p *Server) notifyChatOwner(ctx context.Context, chat database.Chat, args notifyUserArgs) error {
 	content := codersdk.CustomNotificationContent{
 		Title:   strings.TrimSpace(args.Title),
@@ -127,16 +131,18 @@ func (p *Server) notifyChatOwner(ctx context.Context, chat database.Chat, args n
 		return xerrors.New("notifications are unavailable")
 	}
 	now := p.clock.Now().UTC()
-	recorded, err := p.recordNotifyUserCall(notifierCtx, fdb, chat.ID, toolCallID, now)
+	recorded, ownsSend, err := recordNotifyUserCall(notifierCtx, fdb, chat.ID, toolCallID, now)
 	if err != nil {
 		return err
 	}
-	if recorded.SentAt.Valid {
-		return nil
+	if !ownsSend {
+		if recorded.SentAt.Valid {
+			return nil
+		}
+		return errNotifyUserOutcomeUnknown
 	}
 	// The tool call ID in the payload makes two calls with the same content
-	// both send, and lets the per-day dedupe of the enqueuer drop what a
-	// failed earlier run of this call already queued.
+	// both send.
 	data := map[string]any{"chat_id": chat.ID, "tool_call_id": toolCallID}
 	_, err = p.chatWorker.opts.NotificationsEnqueuer.EnqueueWithData(
 		notifierCtx,
@@ -150,43 +156,56 @@ func (p *Server) notifyChatOwner(ctx context.Context, chat database.Chat, args n
 		notifyUserToolName,
 	)
 	if err != nil {
+		// The enqueuer may have queued some deliveries before it failed,
+		// so a replay of this call reports an unknown outcome.
 		return xerrors.Errorf("send notification: %w", err)
 	}
 	if err := fdb.MarkChatUserNotificationSent(notifierCtx, forkdb.MarkChatUserNotificationSentParams{
 		SentAt:     now,
 		ToolCallID: toolCallID,
 	}); err != nil {
-		return xerrors.Errorf("mark chat notification sent: %w", err)
+		// The notification is queued, so this call sent it. Only a replay
+		// of the call sees the missing mark, as an unknown outcome.
+		p.logger.Warn(ctx, "mark chat notification sent",
+			slog.F("chat_id", chat.ID), slog.F("tool_call_id", toolCallID), slog.Error(err))
 	}
 	return nil
 }
 
-// recordNotifyUserCall returns the row of a notify_user call. A new call must
-// pass the hourly limit and gets a row, recorded before the send so a send
-// that fails after it queued some of its deliveries still counts. A replay
-// returns the row of its first run, without a limit check.
-func (*Server) recordNotifyUserCall(
+// errNotifyUserOutcomeUnknown is the result of a replayed notify_user call
+// whose earlier run recorded the call and did not mark it sent. That run may
+// have queued the notification, so the replay sends nothing and does not
+// claim it was sent.
+var errNotifyUserOutcomeUnknown = xerrors.New("notify_user outcome unknown: an earlier run of this call may have sent the notification, so it was not sent again")
+
+// recordNotifyUserCall returns the row of a notify_user call, and whether
+// this run inserted it and so owns the send. A new call must pass the hourly
+// limit and gets a row, recorded before the send so a send that fails after
+// it queued some of its deliveries still counts. A replay, or a run that lost
+// the insert to a concurrent run of the same call, gets the existing row
+// without a limit check.
+func recordNotifyUserCall(
 	ctx context.Context,
 	fdb forkdb.Store,
 	chatID, toolCallID uuid.UUID,
 	now time.Time,
-) (forkdb.ChatUserNotification, error) {
+) (forkdb.ChatUserNotification, bool, error) {
 	row, err := fdb.GetChatUserNotificationByToolCallID(ctx, toolCallID)
 	if err == nil {
-		return row, nil
+		return row, false, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return forkdb.ChatUserNotification{}, xerrors.Errorf("get chat notification: %w", err)
+		return forkdb.ChatUserNotification{}, false, xerrors.Errorf("get chat notification: %w", err)
 	}
 	sent, err := fdb.CountChatUserNotificationsSince(ctx, forkdb.CountChatUserNotificationsSinceParams{
 		ChatID: chatID,
 		Since:  now.Add(-time.Hour),
 	})
 	if err != nil {
-		return forkdb.ChatUserNotification{}, xerrors.Errorf("count chat notifications: %w", err)
+		return forkdb.ChatUserNotification{}, false, xerrors.Errorf("count chat notifications: %w", err)
 	}
 	if sent >= maxChatUserNotificationsPerHour {
-		return forkdb.ChatUserNotification{}, xerrors.Errorf("notification limit reached: at most %d per chat per hour", maxChatUserNotificationsPerHour)
+		return forkdb.ChatUserNotification{}, false, xerrors.Errorf("notification limit reached: at most %d per chat per hour", maxChatUserNotificationsPerHour)
 	}
 	inserted, err := fdb.InsertChatUserNotificationForToolCall(ctx, forkdb.InsertChatUserNotificationForToolCallParams{
 		ChatID:     chatID,
@@ -194,17 +213,16 @@ func (*Server) recordNotifyUserCall(
 		ToolCallID: toolCallID,
 	})
 	if err != nil {
-		return forkdb.ChatUserNotification{}, xerrors.Errorf("record chat notification: %w", err)
+		return forkdb.ChatUserNotification{}, false, xerrors.Errorf("record chat notification: %w", err)
 	}
 	if inserted == 0 {
-		// Another run of the same call recorded it first.
 		row, err = fdb.GetChatUserNotificationByToolCallID(ctx, toolCallID)
 		if err != nil {
-			return forkdb.ChatUserNotification{}, xerrors.Errorf("get chat notification: %w", err)
+			return forkdb.ChatUserNotification{}, false, xerrors.Errorf("get chat notification: %w", err)
 		}
-		return row, nil
+		return row, false, nil
 	}
-	return forkdb.ChatUserNotification{ChatID: chatID, CreatedAt: now}, nil
+	return forkdb.ChatUserNotification{ChatID: chatID, CreatedAt: now}, true, nil
 }
 
 // truncateUTF8Bytes cuts s to at most maxBytes bytes without splitting a rune.

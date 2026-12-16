@@ -1,20 +1,26 @@
 package chatd
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/database/forkdb/forkdbmock"
 	"github.com/coder/coder/v2/coderd/notifications"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/testutil"
@@ -111,8 +117,10 @@ func TestNotifyUserTool(t *testing.T) {
 // TestNotifyUserReplay replays notify_user steps on a replica whose clock
 // reads a later time, as after a worker restart. A replay sends nothing,
 // charges no quota and returns the first result, on the same day, across
-// midnight UTC and at the hourly limit. Two calls with the same content in one
-// step both send, and calls without a unique provider ID are refused.
+// midnight UTC and at the hourly limit. A replay of a call whose first run
+// stopped before the mark reports an unknown outcome and sends nothing. Two
+// calls with the same content in one step both send, and calls without a
+// unique provider ID are refused.
 func TestNotifyUserReplay(t *testing.T) {
 	t.Parallel()
 
@@ -125,17 +133,21 @@ func TestNotifyUserReplay(t *testing.T) {
 		f := newWorkerTestFixture(t)
 		return replayFixture{f: f, chat: f.createWakeupChat(t)}
 	}
-	runStep := func(t *testing.T, rf replayFixture, at time.Time, messageID int64, calls []fantasy.ToolCallContent) []fantasy.ToolResultContent {
+	// replicaTools returns the tools of a new replica whose clock reads at.
+	replicaTools := func(t *testing.T, rf replayFixture, at time.Time) []fantasy.AgentTool {
 		t.Helper()
-		ctx := chatdTestContext(t)
 		mClock := quartz.NewMock(t)
 		mClock.Set(at)
 		server := newUnstartedServer(t, rf.f.pubsub, rf.f.db, withInternalTestServerClock(mClock))
 		server.experiments = codersdk.Experiments{codersdk.ExperimentForkChatWakeups}
 		useStoreEnqueuer(t, rf.f, server, mClock)
-		tools, err := server.appendForkTools(ctx, nil, rf.chat, rf.chat.LastModelConfigID)
+		tools, err := server.appendForkTools(chatdTestContext(t), nil, rf.chat, rf.chat.LastModelConfigID)
 		require.NoError(t, err)
-		return forkExecuteToolStep(ctx, t, tools, rf.chat.ID, messageID, calls)
+		return tools
+	}
+	runStep := func(t *testing.T, rf replayFixture, at time.Time, messageID int64, calls []fantasy.ToolCallContent) []fantasy.ToolResultContent {
+		t.Helper()
+		return forkExecuteToolStep(chatdTestContext(t), t, replicaTools(t, rf, at), rf.chat.ID, messageID, calls)
 	}
 	call := func(id string) fantasy.ToolCallContent {
 		return fantasy.ToolCallContent{ToolCallID: id, ToolName: notifyUserToolName, Input: `{"message":"The build is green."}`}
@@ -158,6 +170,52 @@ func TestNotifyUserReplay(t *testing.T) {
 			require.True(t, ok, "%s failed: %v", tr.ToolCallID, tr.Result)
 			require.JSONEq(t, `{"sent": true}`, text.Text)
 		}
+	}
+	requireUnknown := func(t *testing.T, results []fantasy.ToolResultContent) {
+		t.Helper()
+		require.Len(t, results, 1)
+		out, ok := results[0].Result.(fantasy.ToolResultOutputContentError)
+		require.True(t, ok, "a replay of an unmarked call must not report sent: %v", results[0].Result)
+		require.ErrorContains(t, out.Error, errNotifyUserOutcomeUnknown.Error())
+	}
+	// crashBeforeMark clears the mark of every call of the chat, as a crash
+	// of the first run between its insert and its mark leaves the row.
+	crashBeforeMark := func(t *testing.T, rf replayFixture) {
+		t.Helper()
+		_, err := rf.f.sqlDB.ExecContext(chatdTestContext(t), "UPDATE chat_user_notifications SET sent_at = NULL WHERE chat_id = $1", rf.chat.ID)
+		require.NoError(t, err)
+	}
+	// runConcurrently runs one call on two replicas at once.
+	runConcurrently := func(t *testing.T, rf replayFixture, messageID int64, tc fantasy.ToolCallContent) []fantasy.ToolResponse {
+		t.Helper()
+		ctx := chatdTestContext(t)
+		callID, ok := chattool.ToolCallIDs(rf.chat.ID, messageID, []fantasy.ToolCallContent{tc})[tc.ToolCallID]
+		require.True(t, ok)
+		var tools []fantasy.AgentTool
+		for range 2 {
+			tool := findToolByName(replicaTools(t, rf, wakeupTestSlot), notifyUserToolName)
+			require.NotNil(t, tool)
+			tools = append(tools, tool)
+		}
+		start := make(chan struct{})
+		responses := make([]fantasy.ToolResponse, len(tools))
+		errs := make([]error, len(tools))
+		var wg sync.WaitGroup
+		for i, tool := range tools {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				responses[i], errs[i] = tool.Run(workspacesdk.WithToolCallID(ctx, callID),
+					fantasy.ToolCall{ID: tc.ToolCallID, Name: notifyUserToolName, Input: tc.Input})
+			}()
+		}
+		close(start)
+		wg.Wait()
+		for _, err := range errs {
+			require.NoError(t, err)
+		}
+		return responses
 	}
 
 	t.Run("SameDay", func(t *testing.T) {
@@ -208,35 +266,76 @@ func TestNotifyUserReplay(t *testing.T) {
 		require.Equal(t, maxChatUserNotificationsPerHour, charged(t, rf), "a replay at the limit charges no quota")
 	})
 
-	t.Run("InterruptedSend", func(t *testing.T) {
+	t.Run("CrashAfterEnqueueAcrossMidnight", func(t *testing.T) {
+		t.Parallel()
+		rf := setup(t)
+		beforeMidnight := time.Date(2026, 5, 29, 23, 59, 0, 0, time.UTC)
+		step := []fantasy.ToolCallContent{call("call_a")}
+		requireSent(t, runStep(t, rf, beforeMidnight, 800, step))
+		crashBeforeMark(t, rf)
+
+		// The enqueuer dedupes per UTC day, so an enqueue on the next day
+		// would deliver again. The replay does not enqueue.
+		requireUnknown(t, runStep(t, rf, beforeMidnight.Add(2*time.Minute), 800, step))
+		require.Equal(t, 1, sent(t, rf), "a replay after midnight of a queued send sends nothing again")
+		require.Equal(t, 1, charged(t, rf))
+		requireUnknown(t, runStep(t, rf, beforeMidnight.Add(3*time.Minute), 800, step))
+		require.Equal(t, 1, sent(t, rf), "a second replay sends nothing either")
+	})
+
+	t.Run("CrashBeforeEnqueue", func(t *testing.T) {
 		t.Parallel()
 		rf := setup(t)
 		ctx := chatdTestContext(t)
 		step := []fantasy.ToolCallContent{call("call_a")}
-		first := runStep(t, rf, wakeupTestSlot, 800, step)
-		requireSent(t, first)
-
-		// A crash after the enqueue and before the mark: the replay enqueues
-		// again, and the per-day dedupe of the enqueuer drops it.
-		_, err := rf.f.sqlDB.ExecContext(ctx, "UPDATE chat_user_notifications SET sent_at = NULL WHERE chat_id = $1", rf.chat.ID)
+		requireSent(t, runStep(t, rf, wakeupTestSlot, 810, step))
+		// A crash after the insert and before the enqueue leaves the row
+		// and no message. The replay cannot tell this from a crash after
+		// the enqueue, so it does not send.
+		crashBeforeMark(t, rf)
+		_, err := rf.f.sqlDB.ExecContext(ctx, "DELETE FROM notification_messages WHERE user_id = $1", rf.chat.OwnerID)
 		require.NoError(t, err)
-		require.Equal(t, first, runStep(t, rf, wakeupTestSlot.Add(time.Minute), 800, step))
-		require.Equal(t, 1, sent(t, rf), "a replay of a queued send sends nothing again")
 
-		// A crash after the record and before the enqueue: the replay sends
-		// once and charges no quota again.
-		_, err = rf.f.sqlDB.ExecContext(ctx, "UPDATE chat_user_notifications SET sent_at = NULL WHERE chat_id = $1", rf.chat.ID)
-		require.NoError(t, err)
-		_, err = rf.f.sqlDB.ExecContext(ctx, "DELETE FROM notification_messages WHERE user_id = $1", rf.chat.OwnerID)
-		require.NoError(t, err)
-		require.Equal(t, first, runStep(t, rf, wakeupTestSlot.Add(2*time.Minute), 800, step))
-		require.Equal(t, 1, sent(t, rf), "a replay of an unsent call sends it")
-		require.Equal(t, 1, charged(t, rf))
-
+		requireUnknown(t, runStep(t, rf, wakeupTestSlot.Add(time.Minute), 810, step))
+		require.Zero(t, sent(t, rf), "a replay with an unknown outcome sends nothing")
+		require.Equal(t, 1, charged(t, rf), "a replay charges no quota")
 		var marked bool
 		require.NoError(t, rf.f.sqlDB.QueryRowContext(ctx,
 			"SELECT sent_at IS NOT NULL FROM chat_user_notifications WHERE chat_id = $1", rf.chat.ID).Scan(&marked))
-		require.True(t, marked, "the replay marks the call sent")
+		require.False(t, marked, "a replay does not mark a call it did not send")
+	})
+
+	t.Run("SimultaneousRuns", func(t *testing.T) {
+		t.Parallel()
+		rf := setup(t)
+		var sentResults int
+		for _, resp := range runConcurrently(t, rf, 820, call("call_a")) {
+			if !resp.IsError {
+				require.JSONEq(t, `{"sent": true}`, resp.Content)
+				sentResults++
+				continue
+			}
+			// The run that lost the insert saw the row before the winner
+			// marked it.
+			require.Contains(t, resp.Content, errNotifyUserOutcomeUnknown.Error())
+		}
+		require.GreaterOrEqual(t, sentResults, 1, "the run that recorded the call reports sent")
+		require.Equal(t, 1, sent(t, rf), "two runs of one call send once")
+		require.Equal(t, 1, charged(t, rf), "two runs of one call record one row")
+	})
+
+	t.Run("SimultaneousReplay", func(t *testing.T) {
+		t.Parallel()
+		rf := setup(t)
+		step := []fantasy.ToolCallContent{call("call_a")}
+		requireSent(t, runStep(t, rf, wakeupTestSlot, 830, step))
+		crashBeforeMark(t, rf)
+		for _, resp := range runConcurrently(t, rf, 830, step[0]) {
+			require.True(t, resp.IsError, "a replay of an unmarked call must not report sent: %s", resp.Content)
+			require.Contains(t, resp.Content, errNotifyUserOutcomeUnknown.Error())
+		}
+		require.Equal(t, 1, sent(t, rf), "two replays of a crashed call send nothing again")
+		require.Equal(t, 1, charged(t, rf), "two replays of a crashed call record one row")
 	})
 
 	t.Run("RepeatedProviderID", func(t *testing.T) {
@@ -254,6 +353,32 @@ func TestNotifyUserReplay(t *testing.T) {
 		require.Zero(t, sent(t, rf))
 		require.Zero(t, charged(t, rf))
 	})
+}
+
+// TestRecordNotifyUserCallConflict covers a run that loses the insert to a
+// concurrent run of the same call. It must not own the send.
+func TestRecordNotifyUserCallConflict(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	fdb := forkdbmock.NewMockStore(gomock.NewController(t))
+	chatID, callID := uuid.New(), uuid.New()
+	now := time.Date(2026, 5, 29, 23, 59, 0, 0, time.UTC)
+	winner := forkdb.ChatUserNotification{
+		ID:         uuid.New(),
+		ChatID:     chatID,
+		CreatedAt:  now,
+		ToolCallID: uuid.NullUUID{UUID: callID, Valid: true},
+	}
+	gomock.InOrder(
+		fdb.EXPECT().GetChatUserNotificationByToolCallID(gomock.Any(), callID).Return(forkdb.ChatUserNotification{}, sql.ErrNoRows),
+		fdb.EXPECT().CountChatUserNotificationsSince(gomock.Any(), gomock.Any()).Return(int64(0), nil),
+		fdb.EXPECT().InsertChatUserNotificationForToolCall(gomock.Any(), gomock.Any()).Return(int64(0), nil),
+		fdb.EXPECT().GetChatUserNotificationByToolCallID(gomock.Any(), callID).Return(winner, nil),
+	)
+	row, owner, err := recordNotifyUserCall(ctx, fdb, chatID, callID, now)
+	require.NoError(t, err)
+	require.False(t, owner, "the loser of the insert must not send")
+	require.Equal(t, winner, row)
 }
 
 type inboxNotification struct {
