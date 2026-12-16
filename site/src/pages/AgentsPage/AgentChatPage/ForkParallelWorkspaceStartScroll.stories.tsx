@@ -143,8 +143,6 @@ const status = (value: TypesGen.ChatStatus): TypesGen.ChatStreamEvent => ({
 	status: { status: value },
 });
 
-// The two calls' argument fragments arrive interleaved, and read_file
-// finishes while the workspace is still starting.
 const runningStep: TypesGen.ChatStreamEvent[] = [
 	status("running"),
 	callDelta(startCallID, "start_workspace", '{"workspace_'),
@@ -219,8 +217,6 @@ const savedStep: TypesGen.ChatStreamEvent[] = [
 	status("waiting"),
 ];
 
-// Streams the step on the first socket, drops it, and replays the step on
-// the socket the page reconnects with.
 const reconnectAndReplay = async () => {
 	const viewport = await screen.findByRole("region", { name: "Messages" });
 	await within(viewport).findByText(/Question 10:/);
@@ -313,7 +309,6 @@ const meta: Meta<typeof Layout> = {
 export default meta;
 type Story = StoryObj<typeof Layout>;
 
-// The replayed step after the reconnect: the workspace is still starting.
 export const ReplayedStepAfterReconnect: Story = {
 	play: async () => {
 		const { viewport } = await reconnectAndReplay();
@@ -321,7 +316,6 @@ export const ReplayedStepAfterReconnect: Story = {
 	},
 };
 
-// The workspace started and the step was saved on the reconnected socket.
 export const SavedStepAfterReconnect: Story = {
 	play: async () => {
 		const { viewport, socket } = await reconnectAndReplay();

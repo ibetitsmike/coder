@@ -59,7 +59,6 @@ const meta: Meta<typeof ConversationTimeline> = {
 export default meta;
 type Story = StoryObj<typeof ConversationTimeline>;
 
-// The replayed step: the workspace is still starting and read_file is done.
 export const StartingBesideFinishedRead: Story = {
 	args: {
 		chatStatus: "running",
@@ -101,7 +100,6 @@ export const StartingBesideFinishedRead: Story = {
 	},
 };
 
-// The saved step after the workspace started.
 export const SavedStep: Story = {
 	args: {
 		chatStatus: "waiting",

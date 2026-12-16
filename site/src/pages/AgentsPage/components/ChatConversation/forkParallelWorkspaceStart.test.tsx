@@ -66,8 +66,6 @@ const startResult = part({
 	result: { workspace_name: "dev" },
 });
 
-// The two calls' argument fragments arrive interleaved, and read_file
-// finishes while the workspace is still starting.
 const runningStep: TypesGen.ChatStreamEvent[] = [
 	status("running"),
 	callDelta(startCallID, "start_workspace", '{"workspace_'),
@@ -207,13 +205,11 @@ describe("parallel start_workspace stream", () => {
 			expect(streamedCalls()).toEqual([startRunning, readDone]),
 		);
 
-		// The stream drops while the workspace is still starting.
 		act(() => servers[0].publishClose(new CloseEvent("close")));
 		await waitFor(() => expect(result.current.reconnectState).not.toBeNull());
 		await waitFor(() => expect(servers).toHaveLength(2), { timeout: 3_000 });
 		expect(watchChat).toHaveBeenLastCalledWith(chatID, 1);
 
-		// The new socket replays the step's parts, then the workspace starts.
 		act(() => servers[1].publishOpen(new Event("open")));
 		publish(servers[1], runningStep);
 		await waitFor(() =>
@@ -229,7 +225,6 @@ describe("parallel start_workspace stream", () => {
 			]),
 		);
 
-		// The durable step replaces the streamed one.
 		publish(servers[1], [
 			{
 				type: "message",
@@ -248,8 +243,6 @@ describe("parallel start_workspace stream", () => {
 		await waitFor(() => expect(result.current.messageIDs).toEqual([1, 2, 3]));
 		expect(streamedCalls()).toEqual([]);
 
-		// An idle stream reconnects silently at the durable version and
-		// keeps the same transcript.
 		act(() => servers[1].publishClose(new CloseEvent("close")));
 		await waitFor(() => expect(servers).toHaveLength(3), { timeout: 3_000 });
 		expect(watchChat).toHaveBeenLastCalledWith(chatID, 3);
