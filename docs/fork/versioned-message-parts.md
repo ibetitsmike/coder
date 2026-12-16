@@ -11,7 +11,8 @@ Versioned parts carry that information in the stored message, so no reader has t
 Status: the part fields, kinds, builders and decoders in `codersdk` are in place, and so are the readers in API responses, transcripts and model prompts.
 The experiment is in place, the server stamps `origin` on the paths that [Origin assignment](#origin-assignment) lists, and it writes question answers as `question-answer` parts.
 The web UI renders both kinds and the origin of a message, as [Web UI](#web-ui) describes.
-The selection UI of #598 will write `inline-comment` parts. Until then no path writes them, because the server turns every incoming versioned part into plain text.
+The selection UI of #598 will write `inline-comment` parts.
+Until then no path writes them, because the server turns every incoming versioned part into plain text.
 
 ## The part
 
@@ -94,15 +95,18 @@ The web UI reads parts in `site/src/pages/AgentsPage/components/ChatElements/too
 It renders the payload of a message's first text part only when the experiment is on, the part decodes, and the first rendered block is exactly the part's `text`.
 Otherwise it renders the blocks from `text`, so the content appears once either way.
 
-- A `question-answer` payload shows under the Answer label. A secret answer shows a fixed notice, never the stored text, and a declined answer says so.
+- A `question-answer` payload shows under the Answer label.
+  A secret answer shows a fixed notice, never the stored text, and a declined answer says so.
 - An `inline-comment` payload shows the quote as a Markdown quote, then the comment.
 - With the experiment on, a message with any origin other than `user` shows one label that names every origin its text parts record, in order, such as "From an automation and an integration".
 
 A message can hold more than one part, with these limits:
 
 - An attachment or another part that isn't text doesn't block the payload of the first text part.
-- Adjacent text parts join one rendered block. When text comes before a versioned part, or two versioned parts follow each other, the block isn't the part's `text`, so every part renders once from its `text`.
-- Only the first text part's payload renders. A later versioned part renders from its `text`.
+- Adjacent text parts join one rendered block.
+  When text comes before a versioned part, or two versioned parts follow each other, the block isn't the part's `text`, so every part renders once from its `text`.
+- Only the first text part's payload renders.
+  A later versioned part renders from its `text`.
 - The label belongs to the message, not to each part, so it doesn't say which origin wrote which line.
 
 The web UI reads `origin`, not the text, whether the experiment is on or off.
