@@ -28,7 +28,10 @@ const (
 	// forkReplayCallID calls record their effect under the tool-call ID,
 	// so a replay of the same call returns the first effect. A replay of a
 	// notify_user call whose first run stopped before it recorded the send
-	// returns an unknown outcome and sends nothing. The ID is
+	// returns an unknown outcome and sends nothing. A replay of a
+	// process_signal call gets the response the workspace agent saved for
+	// the call, which the agent keeps for an hour after the last request
+	// and drops on restart. The ID is
 	// deterministic only when the provider gave the call an ID that is
 	// unique in its step. Without one, schedule_wakeup, wait_for_events,
 	// message_family_chat and notify_user refuse the call, and the other
@@ -69,7 +72,7 @@ var forkToolDeclarations = map[string]forkToolDeclaration{
 	"execute":              {replay: forkReplayCallID, ordering: forkOrderConcurrent},
 	"process_output":       {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"process_list":         {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
-	"process_signal":       {replay: forkReplayAtLeastOnce, ordering: forkOrderConcurrent},
+	"process_signal":       {replay: forkReplayCallID, ordering: forkOrderConcurrent},
 	"attach_file":          {replay: forkReplayAtLeastOnce, ordering: forkOrderConcurrent},
 	"ask_user_question":    {replay: forkReplayIdempotent, ordering: forkOrderConcurrent},
 	"list_templates":       {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
