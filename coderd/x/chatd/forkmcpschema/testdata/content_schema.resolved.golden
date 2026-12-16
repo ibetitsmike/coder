@@ -1,0 +1,19 @@
+{
+  "resolved": {
+    "properties": {
+      "payload": {
+        "contentMediaType": "application/json",
+        "contentSchema": {
+          "properties": {
+            "id": {
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "type": "string"
+      }
+    },
+    "type": "object"
+  }
+}
