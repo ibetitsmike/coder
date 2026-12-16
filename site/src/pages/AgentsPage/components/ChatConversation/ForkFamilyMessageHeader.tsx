@@ -129,7 +129,7 @@ export const useForkFamilyMessage = (
 		};
 	}
 	const originLabel = isPartsEnabled
-		? getForkOriginLabel(parts.origin)
+		? getForkOriginLabel(parts.origins)
 		: undefined;
 	if (!isForkUserOrigin(parts.origin)) {
 		return {

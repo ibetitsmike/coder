@@ -16,7 +16,7 @@ import {
 	parseAsyncAnswer,
 } from "../components/ChatElements/tools/asyncAnswer";
 import {
-	getForkPartOrigin,
+	getForkMessageOrigin,
 	isForkUserOrigin,
 } from "../components/ChatElements/tools/forkVersionedParts";
 import type { SendChatMessageOptions } from "../components/ChatPageContent";
@@ -386,9 +386,7 @@ export function useConversationEditingState(deps: {
 
 		const payload = getEditableContentPayload(targetContent);
 		// An edit keeps the answer prefix only of the user's own answer.
-		const asyncAnswer = isForkUserOrigin(
-			getForkPartOrigin(targetContent?.at(0)),
-		)
+		const asyncAnswer = isForkUserOrigin(getForkMessageOrigin(targetContent))
 			? parseAsyncAnswer(payload.text)
 			: undefined;
 		const text = asyncAnswer?.body ?? payload.text;

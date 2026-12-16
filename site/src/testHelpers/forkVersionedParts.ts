@@ -5,13 +5,14 @@ import type {
 	ChatTextPart,
 } from "#/api/typesGenerated";
 import { MockChatMessage } from "./chatEntities";
+import { MockFamilyMessage } from "./forkFamilyMessages";
 
 // Synthetic user messages with versioned parts of the fork-versioned-parts
 // experiment. The text of an answer and its payload body differ on purpose, so
 // a test can tell which of the two a renderer showed.
 
 /** A user message that holds the parts. */
-export const versionedMessage = (
+const versionedMessage = (
 	content: readonly ChatMessagePart[],
 ): ChatMessage => ({
 	...MockChatMessage,
@@ -98,6 +99,52 @@ export const MockInlineComment = versionedMessage([
 		origin: "user",
 	},
 ]);
+
+/** A user answer joined with text an integration sent. */
+export const MockMixedOriginAnswer = versionedMessage([
+	{
+		type: "text",
+		text: "Answer to ask_user_question call call_1:\nUser body.",
+		origin: "user",
+	},
+	{ type: "text", text: "\nIntegration text.", origin: "external" },
+]);
+
+/** An automation prompt followed by the event data that fired it. */
+export const MockAutomationWithEvent = versionedMessage([
+	{ type: "text", text: "Triage the new issue.", origin: "automation" },
+	{ type: "text", text: "\nIssue title: Build fails.", origin: "external" },
+]);
+
+/** An attachment before the answer is not an inline block. */
+export const MockAttachmentBeforeAnswer = versionedMessage([
+	{
+		type: "file",
+		media_type: "image/png",
+		name: "screenshot.png",
+		file_id: "5f8b6a52-3c1e-4c6f-9d6e-2b7a1c0e4f12",
+	},
+	answerPart(),
+]);
+
+/** Ordinary text joins the answer's block, so the answer renders as text. */
+export const MockTextBeforeAnswer = versionedMessage([
+	{ type: "text", text: "A note first.\n", origin: "user" },
+	answerPart(),
+]);
+
+/** Two versioned parts join one block, so both render from their text. */
+export const MockTwoVersionedParts = versionedMessage([
+	answerPart(),
+	...(MockInlineComment.content ?? []),
+]);
+
+/** A family message envelope that an agent sent. */
+export const MockAgentFamilyMessage = versionedMessage(
+	(MockFamilyMessage.content ?? []).map((part) =>
+		part.type === "text" ? { ...part, origin: "agent" as const } : part,
+	),
+);
 
 export const MockEnvelopeLookalike = versionedMessage([
 	{

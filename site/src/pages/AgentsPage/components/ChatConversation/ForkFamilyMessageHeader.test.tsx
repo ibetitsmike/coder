@@ -3,11 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { defaultUrlTransform } from "streamdown";
 import { describe, expect, it, vi } from "vitest";
-import type {
-	ChatMessage,
-	ChatMessagePart,
-	Experiment,
-} from "#/api/typesGenerated";
+import type { ChatMessage, Experiment } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import {
 	MockAppearanceConfig,
@@ -20,22 +16,30 @@ import {
 	MockFamilyMessageSenderId,
 } from "#/testHelpers/forkFamilyMessages";
 import {
+	MockAgentFamilyMessage,
 	MockAgentOriginAnswer,
+	MockAttachmentBeforeAnswer,
+	MockAutomationWithEvent,
 	MockDeclinedAnswer,
 	MockEnvelopeLookalike,
 	MockInlineComment,
 	MockLegacyAnswer,
 	MockMismatchedAnswer,
+	MockMixedOriginAnswer,
 	MockPlainAnswer,
 	MockSecretAnswer,
+	MockTextBeforeAnswer,
+	MockTwoVersionedParts,
 	MockUnknownOriginAnswer,
 	MockUnknownVersionAnswer,
-	versionedMessage,
 } from "#/testHelpers/forkVersionedParts";
 import { renderComponent } from "#/testHelpers/renderHelpers";
 import { getAsyncAnswerPrefix } from "../ChatElements/tools/asyncAnswer";
 import { useForkFamilyMessage } from "./ForkFamilyMessageHeader";
-import { deriveMessageDisplayState } from "./messageHelpers";
+import {
+	deriveMessageDisplayState,
+	type UserInlineRenderBlock,
+} from "./messageHelpers";
 import { parseMessageContent } from "./messageParsing";
 import { UserMessageContent } from "./UserMessageContent";
 
@@ -118,7 +122,7 @@ describe("UserMessageContent family messages", () => {
 						},
 					],
 					splitAsyncAnswer,
-					{ origin: undefined, payload: undefined },
+					{ origin: undefined, origins: [], payload: undefined },
 				),
 			{ wrapper: WithFamilyMessages },
 		);
@@ -129,160 +133,191 @@ describe("UserMessageContent family messages", () => {
 	});
 });
 
-const renderUserMessage = (
+// Reads a message the way UserMessageContent does and reports whether its
+// text would be split as an answer or shown as a family message.
+const readUserMessage = (
 	message: ChatMessage,
 	experiments: Experiment[] = ["fork-versioned-parts", "fork-family-messages"],
 ) => {
-	const parsed = parseMessageContent(message.content);
-	const router = createMemoryRouter(
-		[
-			{
-				path: "/agents/:agentId",
-				element: (
-					<UserMessageContent
-						displayState={deriveMessageDisplayState({
-							message,
-							parsed,
-							hideActions: false,
-							hasActiveStream: false,
-							isAwaitingFirstStreamChunk: false,
-						})}
-						markdown={parsed.markdown}
-						isEditing={false}
-						onImageClick={vi.fn()}
-						onTextFileClick={vi.fn()}
-						urlTransform={defaultUrlTransform}
-					/>
-				),
-			},
-		],
-		{ initialEntries: ["/agents/recipient-chat"] },
-	);
-	return renderComponent(
-		<WithExperiments experiments={experiments}>
-			<RouterProvider router={router} />
-		</WithExperiments>,
-	);
-};
-
-const firstText = (content: readonly ChatMessagePart[] | undefined): string => {
-	const part = content?.at(0);
-	return part?.type === "text" ? part.text : "";
-};
-
-describe("UserMessageContent versioned parts", () => {
-	it("renders a plain answer from its payload", () => {
-		renderUserMessage(MockPlainAnswer);
-
-		expect(screen.getByText("Answer")).toBeInTheDocument();
-		expect(screen.getByText("Use the payload body.")).toBeInTheDocument();
-		expect(screen.queryByText(/Use the text body/)).not.toBeInTheDocument();
+	const displayState = deriveMessageDisplayState({
+		message,
+		parsed: parseMessageContent(message.content),
+		hideActions: false,
+		hasActiveStream: false,
+		isAwaitingFirstStreamChunk: false,
 	});
-
-	it("renders a secret answer without the stored text", () => {
-		renderUserMessage(MockSecretAnswer);
-
-		expect(screen.getByText("Answer")).toBeInTheDocument();
-		expect(
-			screen.getByText(
-				"Secret answer given. The value is stored outside the chat.",
+	const splitAsyncAnswer = vi.fn(
+		(blocks: readonly UserInlineRenderBlock[]) => ({
+			isAsyncAnswer: true,
+			blocks,
+		}),
+	);
+	const { result } = renderHook(
+		() =>
+			useForkFamilyMessage(
+				displayState.userInlineContent,
+				splitAsyncAnswer,
+				displayState.forkParts,
 			),
-		).toBeInTheDocument();
-		expect(screen.queryByText(/secret report/)).not.toBeInTheDocument();
+		{
+			wrapper: ({ children }) => (
+				<WithExperiments experiments={experiments}>{children}</WithExperiments>
+			),
+		},
+	);
+	return { result: result.current, splitAsyncAnswer, displayState };
+};
+
+// Joins the text of every response block, to count how often a text shows.
+const blockText = (blocks: readonly UserInlineRenderBlock[]): string =>
+	blocks.map((block) => (block.type === "response" ? block.text : "")).join("");
+
+const countOf = (text: string, part: string): number =>
+	text.split(part).length - 1;
+
+describe("useForkFamilyMessage versioned parts", () => {
+	it.each([
+		["a plain answer", MockPlainAnswer, "Use the payload body."],
+		[
+			"a secret answer",
+			MockSecretAnswer,
+			"Secret answer given. The value is stored outside the chat.",
+		],
+		["a declined answer", MockDeclinedAnswer, "Declined to answer."],
+		[
+			"an answer after an attachment",
+			MockAttachmentBeforeAnswer,
+			"Use the payload body.",
+		],
+	] as const)("reads %s from its payload", (_, message, body) => {
+		const { result, splitAsyncAnswer } = readUserMessage(message);
+
+		expect(splitAsyncAnswer).not.toHaveBeenCalled();
+		expect(result.isAsyncAnswer).toBe(true);
+		expect(result.label).toBeUndefined();
+		expect(blockText(result.blocks)).toBe(body);
+		expect(blockText(result.blocks)).not.toMatch(/report|text body/);
 	});
 
-	it("renders a declined answer", () => {
-		renderUserMessage(MockDeclinedAnswer);
+	it("reads an inline comment from its payload", () => {
+		const { result, splitAsyncAnswer } = readUserMessage(MockInlineComment);
 
-		expect(screen.getByText("Declined to answer.")).toBeInTheDocument();
-	});
-
-	it("renders an inline comment with its quote", () => {
-		renderUserMessage(MockInlineComment);
-
-		expect(screen.getByText("Comment on a quote")).toBeInTheDocument();
-		expect(screen.getByText("Use staging.")).toBeInTheDocument();
-		expect(screen.getByText("Why not prod?")).toBeInTheDocument();
-		expect(screen.queryByText(/Comment on message/)).not.toBeInTheDocument();
+		expect(splitAsyncAnswer).not.toHaveBeenCalled();
+		expect(result.isAsyncAnswer).toBe(false);
+		expect(result.label).toBe("Comment on a quote");
+		expect(blockText(result.blocks)).toBe("> Use staging.\n\nWhy not prod?");
 	});
 
 	it.each([
 		["the experiment is off", MockPlainAnswer, ["fork-family-messages"]],
 		["the version is unknown", MockUnknownVersionAnswer, undefined],
 		["the block differs from the part's text", MockMismatchedAnswer, undefined],
-	] as const)("renders the text once when %s", (_, message, experiments) => {
-		renderUserMessage(message, experiments && [...experiments]);
+	] as const)("reads the text once when %s", (_, message, experiments) => {
+		const { result, splitAsyncAnswer, displayState } = readUserMessage(
+			message,
+			experiments && [...experiments],
+		);
 
-		expect(screen.getByText("Answer")).toBeInTheDocument();
-		expect(screen.getByText(/Use the text body\./)).toBeInTheDocument();
-		expect(screen.queryByText("Use the payload body.")).not.toBeInTheDocument();
+		expect(splitAsyncAnswer).toHaveBeenCalledOnce();
+		expect(splitAsyncAnswer).toHaveBeenCalledWith(
+			displayState.userInlineContent,
+		);
+		expect(result.label).toBeUndefined();
+		const text = blockText(result.blocks);
+		expect(countOf(text, "Use the text body.")).toBe(1);
+		expect(text).not.toContain("Use the payload body.");
 	});
 
-	it("renders a legacy answer as before", () => {
-		renderUserMessage(MockLegacyAnswer);
+	it("reads ordinary text before an answer as one text block", () => {
+		const { result, splitAsyncAnswer } = readUserMessage(MockTextBeforeAnswer);
 
-		expect(screen.getByText("Answer")).toBeInTheDocument();
-		expect(screen.getByText("Legacy body.")).toBeInTheDocument();
-		expect(screen.queryByText(/From an/)).not.toBeInTheDocument();
+		expect(splitAsyncAnswer).toHaveBeenCalledOnce();
+		expect(result.label).toBeUndefined();
+		const text = blockText(result.blocks);
+		expect(countOf(text, "A note first.")).toBe(1);
+		expect(countOf(text, "Use the text body.")).toBe(1);
+		expect(text).not.toContain("Use the payload body.");
+	});
+
+	it("reads two versioned parts from their text, each once", () => {
+		const { result, splitAsyncAnswer } = readUserMessage(MockTwoVersionedParts);
+
+		expect(splitAsyncAnswer).toHaveBeenCalledOnce();
+		expect(result.label).toBeUndefined();
+		const text = blockText(result.blocks);
+		expect(countOf(text, "Use the text body.")).toBe(1);
+		expect(countOf(text, "Why not prod?")).toBe(1);
+		expect(text).not.toContain("Use the payload body.");
+	});
+});
+
+describe("useForkFamilyMessage part origins", () => {
+	it("reads a legacy answer as before", () => {
+		const { result, splitAsyncAnswer } = readUserMessage(MockLegacyAnswer);
+
+		expect(splitAsyncAnswer).toHaveBeenCalledOnce();
+		expect(result.isAsyncAnswer).toBe(true);
+		expect(result.label).toBeUndefined();
 	});
 
 	it.each([
 		["an agent", MockAgentOriginAnswer, "From an agent"],
 		["an unknown origin", MockUnknownOriginAnswer, "From an integration"],
-	])("does not label text from %s as an answer", (_, message, label) => {
-		renderUserMessage(message);
+		[
+			"a user and an integration",
+			MockMixedOriginAnswer,
+			"From you and an integration",
+		],
+		[
+			"an automation and its event data",
+			MockAutomationWithEvent,
+			"From an automation and an integration",
+		],
+	])("does not read text from %s as an answer", (_, message, label) => {
+		const { result, splitAsyncAnswer, displayState } = readUserMessage(message);
 
-		expect(screen.queryByText("Answer")).not.toBeInTheDocument();
-		expect(screen.getByText(label)).toBeInTheDocument();
-		expect(
-			screen.getByText(/Answer to ask_user_question call call_1:/),
-		).toBeInTheDocument();
+		expect(splitAsyncAnswer).not.toHaveBeenCalled();
+		expect(result.isAsyncAnswer).toBe(false);
+		expect(result.familyMessage).toBeUndefined();
+		expect(result.label).toBe(label);
+		expect(result.blocks).toEqual(displayState.userInlineContent);
 	});
 
-	it("hides the origin label with the experiment off", () => {
-		renderUserMessage(MockAgentOriginAnswer, ["fork-family-messages"]);
+	it("reads no origin label with the experiment off", () => {
+		const { result, splitAsyncAnswer } = readUserMessage(
+			MockAgentOriginAnswer,
+			["fork-family-messages"],
+		);
 
-		expect(screen.queryByText("Answer")).not.toBeInTheDocument();
-		expect(screen.queryByText("From an agent")).not.toBeInTheDocument();
+		expect(splitAsyncAnswer).not.toHaveBeenCalled();
+		expect(result.isAsyncAnswer).toBe(false);
+		expect(result.label).toBeUndefined();
 	});
 
 	it("keeps user text that looks like a family envelope as text", () => {
-		renderUserMessage(MockEnvelopeLookalike);
+		const { result, displayState } = readUserMessage(MockEnvelopeLookalike);
 
-		expect(
-			screen.queryByRole("link", { name: "Review the API" }),
-		).not.toBeInTheDocument();
-		expect(
-			screen.getAllByText(/<agent-message from_chat_id=/),
-		).not.toHaveLength(0);
+		expect(result.familyMessage).toBeUndefined();
+		expect(result.blocks).toEqual(displayState.userInlineContent);
+		expect(displayState.copyText).toMatch(/^<agent-message from_chat_id=/);
 	});
 
-	it("still shows a family message that an agent sent", () => {
-		const envelope = MockFamilyMessage.content?.at(0);
-		if (envelope?.type !== "text") {
-			throw new Error("MockFamilyMessage must hold a text part");
-		}
-		renderUserMessage(versionedMessage([{ ...envelope, origin: "agent" }]));
+	it("still reads a family message that an agent sent", () => {
+		const { result, displayState } = readUserMessage(MockAgentFamilyMessage);
 
-		expect(
-			screen.getByRole("link", { name: "Review the API" }),
-		).toBeInTheDocument();
-		expect(screen.queryByText("From an agent")).not.toBeInTheDocument();
+		expect(result.familyMessage).toEqual({
+			fromChatId: MockFamilyMessageSenderId,
+			fromTitle: "Review the API",
+			body: expect.any(String),
+		});
+		expect(result.isAsyncAnswer).toBe(false);
+		expect(result.label).toBeUndefined();
+		expect(displayState.copyText).toBe(result.familyMessage?.body);
 	});
 
-	it("renders each fixture's block from the part's text", () => {
-		const parsed = parseMessageContent(MockPlainAnswer.content);
-		const state = deriveMessageDisplayState({
-			message: MockPlainAnswer,
-			parsed,
-			hideActions: false,
-			hasActiveStream: false,
-			isAwaitingFirstStreamChunk: false,
-		});
+	it("reads no family message with the experiment off", () => {
+		const { result } = readUserMessage(MockAgentFamilyMessage, []);
 
-		expect(state.userInlineContent[0]).toEqual({
-			type: "response",
-			text: firstText(MockPlainAnswer.content),
-		});
+		expect(result.familyMessage).toBeUndefined();
 	});
 });

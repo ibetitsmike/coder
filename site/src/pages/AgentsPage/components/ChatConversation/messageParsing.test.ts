@@ -108,6 +108,15 @@ describe("parseAsyncAnswerContent", () => {
 			).toBeUndefined();
 		},
 	);
+
+	it("never reads a user answer joined with integration text as an answer", () => {
+		expect(
+			parseAsyncAnswerContent([
+				{ type: "text", text: answer, origin: "user" },
+				{ type: "text", text: "\nEvent data.", origin: "external" },
+			]),
+		).toBeUndefined();
+	});
 });
 
 describe("getEditableContentPayload origin", () => {

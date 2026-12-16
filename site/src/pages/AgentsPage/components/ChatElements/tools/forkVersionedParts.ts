@@ -35,11 +35,33 @@ export const getForkPartOrigin = (
 	return ChatPartOrigins.includes(part.origin) ? part.origin : "external";
 };
 
-/** Returns the origin of a message's first text part. */
+// Orders origins from the most trusted to the least trusted, as
+// forkPartOriginRank in coderd/x/chatd/fork_part_origins.go does.
+const originRanks: Record<ChatPartOrigin, number> = {
+	user: 0,
+	automation: 1,
+	delegation: 1,
+	agent: 2,
+	external: 3,
+};
+
+/**
+ * Returns the least trusted origin of a message's text parts, so text that
+ * the user didn't write never reads as the user's because another part is.
+ * A part without an origin counts for nothing, as on the server.
+ */
 export const getForkMessageOrigin = (
 	content: readonly ChatMessagePart[] | undefined,
-): ChatPartOrigin | undefined =>
-	getForkPartOrigin(content?.find((part) => part.type === "text"));
+): ChatPartOrigin | undefined => {
+	let least: ChatPartOrigin | undefined;
+	for (const part of content ?? []) {
+		const origin = getForkPartOrigin(part);
+		if (origin && (!least || originRanks[origin] > originRanks[least])) {
+			least = origin;
+		}
+	}
+	return least;
+};
 
 /**
  * Reports whether text of the origin may be the user's own, such as an answer
@@ -57,18 +79,48 @@ export const mayBeForkFamilyMessage = (
 	origin: ChatPartOrigin | undefined,
 ): boolean => origin === undefined || origin === "agent";
 
-const originLabels: Record<Exclude<ChatPartOrigin, "user">, string> = {
-	automation: "From an automation",
-	delegation: "Task from the parent chat",
-	agent: "From an agent",
-	external: "From an integration",
+const originPhrases: Record<ChatPartOrigin, string> = {
+	user: "you",
+	automation: "an automation",
+	delegation: "the parent chat",
+	agent: "an agent",
+	external: "an integration",
 };
 
-/** Names an origin other than the user's, or returns undefined. */
+/**
+ * Names where a message came from when not all of it is the user's, or
+ * returns undefined. It names every origin its text parts record, so text an
+ * integration sent never reads as the automation's or the parent chat's.
+ */
 export const getForkOriginLabel = (
-	origin: ChatPartOrigin | undefined,
-): string | undefined =>
-	origin === undefined || origin === "user" ? undefined : originLabels[origin];
+	origins: readonly ChatPartOrigin[],
+): string | undefined => {
+	if (origins.every((origin) => origin === "user")) {
+		return undefined;
+	}
+	if (origins.length === 1 && origins[0] === "delegation") {
+		return "Task from the parent chat";
+	}
+	const phrases = origins.map((origin) => originPhrases[origin]);
+	const last = phrases.pop();
+	return phrases.length > 0
+		? `From ${phrases.join(", ")} and ${last}`
+		: `From ${last}`;
+};
+
+/** Returns the distinct origins of a message's text parts, in order. */
+const getForkMessageOrigins = (
+	content: readonly ChatMessagePart[] | undefined,
+): ChatPartOrigin[] => {
+	const origins: ChatPartOrigin[] = [];
+	for (const part of content ?? []) {
+		const origin = getForkPartOrigin(part);
+		if (origin && !origins.includes(origin)) {
+			origins.push(origin);
+		}
+	}
+	return origins;
+};
 
 const decodablePayload = (
 	part: ChatTextPart,
@@ -153,38 +205,47 @@ export const decodeForkInlineComment = (
 	};
 };
 
-/** The payload of a message's first part, with the text it replaces. */
+/** The payload of a message's first text part, with the text it replaces. */
 type ForkPartPayload =
 	| { kind: "question-answer"; text: string; answer: ChatQuestionAnswerPayload }
 	| { kind: "inline-comment"; text: string; comment: ChatInlineCommentPayload };
 
 /** What a user message's versioned parts tell its renderer. */
 export type ForkMessageParts = {
+	/** The least trusted origin of the text parts. */
 	origin: ChatPartOrigin | undefined;
+	/** Every origin the text parts record, in order, for the label. */
+	origins: readonly ChatPartOrigin[];
 	payload: ForkPartPayload | undefined;
 };
 
-/** Reads the origin of a message and the payload of its first part. */
+/**
+ * Reads the origins of a message and the payload of its first text part. Only
+ * that part's payload renders: a later versioned part renders from its text.
+ */
 export const getForkMessageParts = (
 	content: readonly ChatMessagePart[] | undefined,
 ): ForkMessageParts => {
 	const origin = getForkMessageOrigin(content);
-	const firstPart = content?.at(0);
-	if (firstPart?.type !== "text") {
-		return { origin, payload: undefined };
+	const origins = getForkMessageOrigins(content);
+	const firstText = content?.find((part) => part.type === "text");
+	if (firstText?.type !== "text") {
+		return { origin, origins, payload: undefined };
 	}
-	const answer = decodeForkQuestionAnswer(firstPart);
+	const answer = decodeForkQuestionAnswer(firstText);
 	if (answer) {
 		return {
 			origin,
-			payload: { kind: "question-answer", text: firstPart.text, answer },
+			origins,
+			payload: { kind: "question-answer", text: firstText.text, answer },
 		};
 	}
-	const comment = decodeForkInlineComment(firstPart);
+	const comment = decodeForkInlineComment(firstText);
 	return {
 		origin,
+		origins,
 		payload: comment
-			? { kind: "inline-comment", text: firstPart.text, comment }
+			? { kind: "inline-comment", text: firstText.text, comment }
 			: undefined,
 	};
 };

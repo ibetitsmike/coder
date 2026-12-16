@@ -206,6 +206,22 @@ describe("deriveAskUserQuestionState", () => {
 		},
 	);
 
+	it("ends a blocking question without an answer on mixed-origin text", () => {
+		const state = derive([
+			...questionStep("blocking-call"),
+			{
+				...userMessage("Backend"),
+				content: [
+					{ type: "text", text: "Backend", origin: "user" },
+					{ type: "text", text: " Event data.", origin: "external" },
+				],
+			},
+		]);
+
+		expect(state.isLatestAnswered).toBe(true);
+		expect(responseTo(state, "blocking-call")).toBeUndefined();
+	});
+
 	it("keeps an async question open after an agent's answer lookalike", () => {
 		const state = derive(
 			[

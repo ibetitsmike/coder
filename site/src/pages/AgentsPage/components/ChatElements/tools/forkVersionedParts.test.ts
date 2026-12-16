@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { ChatPartOrigin, ChatTextPart } from "#/api/typesGenerated";
+import type {
+	ChatMessagePart,
+	ChatPartOrigin,
+	ChatTextPart,
+} from "#/api/typesGenerated";
 import {
 	decodeForkInlineComment,
 	decodeForkQuestionAnswer,
@@ -64,9 +68,44 @@ describe("getForkPartOrigin", () => {
 });
 
 describe("getForkMessageOrigin", () => {
-	it("reads the first text part", () => {
-		expect(
-			getForkMessageOrigin([
+	const text = (origin?: ChatPartOrigin): ChatMessagePart => ({
+		type: "text",
+		text: "Hi",
+		origin,
+	});
+
+	it.each([
+		["no text part", [], undefined],
+		["legacy parts", [text(), text()], undefined],
+		["a user part after a legacy part", [text(), text("user")], "user"],
+		[
+			"an agent part before a user part",
+			[text("agent"), text("user")],
+			"agent",
+		],
+		[
+			"a user part before an agent part",
+			[text("user"), text("agent")],
+			"agent",
+		],
+		[
+			"automation prompt and external event data",
+			[text("automation"), text("external")],
+			"external",
+		],
+		[
+			"external event data and an automation prompt",
+			[text("external"), text("automation")],
+			"external",
+		],
+		[
+			"an unknown origin after a user part",
+			[text("user"), text("operator" as ChatPartOrigin)],
+			"external",
+		],
+		[
+			"a file reference before the text",
+			[
 				{
 					type: "file-reference",
 					file_name: "a.go",
@@ -74,10 +113,12 @@ describe("getForkMessageOrigin", () => {
 					end_line: 2,
 					content: "x",
 				},
-				{ type: "text", text: "Hi", origin: "agent" },
-				{ type: "text", text: "Bye", origin: "user" },
-			]),
-		).toBe("agent");
+				text("delegation"),
+			],
+			"delegation",
+		],
+	] as const)("reads the least trusted origin of %s", (_, content, origin) => {
+		expect(getForkMessageOrigin(content)).toBe(origin);
 	});
 });
 
@@ -92,7 +133,21 @@ describe("origin predicates", () => {
 	] as const)("origin %s", (origin, isUser, mayBeFamily, label) => {
 		expect(isForkUserOrigin(origin)).toBe(isUser);
 		expect(mayBeForkFamilyMessage(origin)).toBe(mayBeFamily);
-		expect(getForkOriginLabel(origin)).toBe(label);
+		expect(getForkOriginLabel(origin ? [origin] : [])).toBe(label);
+	});
+});
+
+describe("getForkOriginLabel", () => {
+	it.each([
+		[[], undefined],
+		[["user", "user"], undefined],
+		[["delegation"], "Task from the parent chat"],
+		[["delegation", "external"], "From the parent chat and an integration"],
+		[["automation", "external"], "From an automation and an integration"],
+		[["user", "external"], "From you and an integration"],
+		[["user", "agent", "external"], "From you, an agent and an integration"],
+	] as const)("labels %j as %s", (origins, label) => {
+		expect(getForkOriginLabel(origins)).toBe(label);
 	});
 });
 
@@ -168,6 +223,7 @@ describe("getForkMessageParts", () => {
 	it("reads the payload of the first part with the text it replaces", () => {
 		expect(getForkMessageParts([answerPart()])).toEqual({
 			origin: "user",
+			origins: ["user"],
 			payload: {
 				kind: "question-answer",
 				text: answerText,
@@ -184,6 +240,7 @@ describe("getForkMessageParts", () => {
 	it("reads no payload from a legacy part", () => {
 		expect(getForkMessageParts([{ type: "text", text: answerText }])).toEqual({
 			origin: undefined,
+			origins: [],
 			payload: undefined,
 		});
 	});
@@ -195,6 +252,36 @@ describe("getForkMessageParts", () => {
 				answerPart(),
 			]).payload,
 		).toBeUndefined();
+	});
+
+	it("reads the payload of the first text part after an attachment", () => {
+		expect(
+			getForkMessageParts([
+				{
+					type: "file",
+					media_type: "image/png",
+					file_id: "5f8b6a52-3c1e-4c6f-9d6e-2b7a1c0e4f12",
+				},
+				answerPart(),
+			]).payload?.kind,
+		).toBe("question-answer");
+	});
+
+	it("reads every origin once, in order", () => {
+		const text = (origin: ChatPartOrigin): ChatMessagePart => ({
+			type: "text",
+			text: "Hi",
+			origin,
+		});
+		expect(
+			getForkMessageParts([
+				text("automation"),
+				{ type: "text", text: "Legacy." },
+				text("operator" as ChatPartOrigin),
+				text("automation"),
+				text("external"),
+			]).origins,
+		).toEqual(["automation", "external"]);
 	});
 });
 
