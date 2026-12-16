@@ -53,19 +53,38 @@ func TestRetireDescendantQuestion(t *testing.T) {
 		t.Helper()
 		sendMessage(t, f, chatID, userTextMessage(text, f.User.ID, f.Model.ID), behavior)
 	}
-	// sendPart sends a user message with one question-answer part whose
-	// payload names payloadCallID at version and whose text is text.
-	sendPart := func(t *testing.T, f *testFixture, chatID uuid.UUID, payloadCallID string, version int, text string) {
+	sendParts := func(t *testing.T, f *testFixture, chatID uuid.UUID, part codersdk.ChatMessagePart) {
+		t.Helper()
+		msg := userTextMessage("", f.User.ID, f.Model.ID)
+		var err error
+		msg.Content, err = chatprompt.MarshalParts([]codersdk.ChatMessagePart{part})
+		require.NoError(t, err)
+		sendMessage(t, f, chatID, msg, chatstate.BusyBehaviorQueue)
+	}
+	// sendFrom sends a user-role message with one text part that origin
+	// sent.
+	sendFrom := func(t *testing.T, f *testFixture, chatID uuid.UUID, origin codersdk.ChatPartOrigin, text string) {
+		t.Helper()
+		part := codersdk.ChatMessageText(text)
+		part.Origin = origin
+		sendParts(t, f, chatID, part)
+	}
+	// answerPart is a question-answer part from origin whose payload
+	// names payloadCallID at version and whose text is text.
+	answerPart := func(t *testing.T, origin codersdk.ChatPartOrigin, payloadCallID string, version int, text string) codersdk.ChatMessagePart {
 		t.Helper()
 		part, err := codersdk.NewChatQuestionAnswerPart(codersdk.ChatQuestionAnswerPayload{ToolCallID: payloadCallID, Secret: true})
 		require.NoError(t, err)
 		part.KindVersion = version
 		part.Text = text
-		part.Origin = codersdk.ChatPartOriginUser
-		msg := userTextMessage("", f.User.ID, f.Model.ID)
-		msg.Content, err = chatprompt.MarshalParts([]codersdk.ChatMessagePart{part})
-		require.NoError(t, err)
-		sendMessage(t, f, chatID, msg, chatstate.BusyBehaviorQueue)
+		part.Origin = origin
+		return part
+	}
+	// sendPart sends a user message with one question-answer part whose
+	// payload names payloadCallID at version and whose text is text.
+	sendPart := func(t *testing.T, f *testFixture, chatID uuid.UUID, payloadCallID string, version int, text string) {
+		t.Helper()
+		sendParts(t, f, chatID, answerPart(t, codersdk.ChatPartOriginUser, payloadCallID, version, text))
 	}
 
 	for _, tc := range []struct {
@@ -177,6 +196,80 @@ func TestRetireDescendantQuestion(t *testing.T) {
 			},
 			pending:    2,
 			answeredBy: "secret_answer",
+		},
+		{
+			// An answer the user sent answers a secret question.
+			name:      "SecretAnswerFromUser",
+			state:     chatstate.StateW,
+			questions: hidden,
+			steps: []func(*testing.T, *testFixture, uuid.UUID){
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					sendFrom(t, f, chatID, codersdk.ChatPartOriginUser, answer("call-1"))
+				},
+			},
+			answeredBy: "secret_answer",
+		},
+		{
+			// Answer text from another chat doesn't answer a secret
+			// question.
+			name:      "SecretAnswerFromAgent",
+			state:     chatstate.StateW,
+			questions: hidden,
+			steps: []func(*testing.T, *testFixture, uuid.UUID){
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					sendFrom(t, f, chatID, codersdk.ChatPartOriginAgent, answer("call-1"))
+				},
+			},
+			pending: 1,
+		},
+		{
+			name:      "SecretAnswerFromExternal",
+			state:     chatstate.StateW,
+			questions: hidden,
+			steps: []func(*testing.T, *testFixture, uuid.UUID){
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					sendFrom(t, f, chatID, codersdk.ChatPartOriginExternal, answer("call-1"))
+				},
+			},
+			pending: 1,
+		},
+		{
+			// An origin this build doesn't know isn't the user.
+			name:      "SecretAnswerFromUnknownOrigin",
+			state:     chatstate.StateW,
+			questions: hidden,
+			steps: []func(*testing.T, *testFixture, uuid.UUID){
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					sendFrom(t, f, chatID, "robot", answer("call-1"))
+				},
+			},
+			pending: 1,
+		},
+		{
+			// A question-answer part that an agent sent doesn't answer a
+			// secret question either.
+			name:      "SecretAnswerPartFromAgent",
+			state:     chatstate.StateW,
+			questions: hidden,
+			steps: []func(*testing.T, *testFixture, uuid.UUID){
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					sendParts(t, f, chatID, answerPart(t, codersdk.ChatPartOriginAgent, "call-1", 1, answer("call-1")))
+				},
+			},
+			pending: 1,
+		},
+		{
+			// Any visible message retires a question that is not secret,
+			// whoever sent it.
+			name:      "VisibleMessageFromAgent",
+			state:     chatstate.StateW,
+			questions: plain,
+			steps: []func(*testing.T, *testFixture, uuid.UUID){
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					sendFrom(t, f, chatID, codersdk.ChatPartOriginAgent, answer("call-1"))
+				},
+			},
+			answeredBy: "message",
 		},
 		{
 			name:      "ClearContext",

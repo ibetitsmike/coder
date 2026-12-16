@@ -332,6 +332,9 @@ func secretAnswerQueued(ctx context.Context, db database.Store, chatID uuid.UUID
 	prefix := questionAnswerPrefix + toolCallID + ":"
 	for _, message := range messages {
 		for _, part := range db2sdk.ChatQueuedMessage(message).Content {
+			if part.Type == codersdk.ChatMessagePartTypeText && part.PartOrigin() != "" && part.PartOrigin() != codersdk.ChatPartOriginUser {
+				continue
+			}
 			if part.Type == codersdk.ChatMessagePartTypeText && strings.HasPrefix(part.Text, prefix) {
 				return true, nil
 			}

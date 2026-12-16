@@ -55,14 +55,18 @@ func (tx *Tx) forkRetireDescendantQuestion(messages []Message) error {
 // ask_user_question call, the tool call ID, a colon and the body. It reads
 // the payload of a question-answer part that decodes, and otherwise the text
 // after QuestionAnswerPrefix, as a legacy row or a part at a version this
-// build doesn't know holds it.
+// build doesn't know holds it. Only a part from the user, or a legacy part
+// without an origin, answers a question: text that another chat or an
+// integration sent never answers a secret question, though any visible
+// message still retires a question that is not secret.
 func questionAnswers(m Message) []string {
 	if !m.Content.Valid {
 		return nil
 	}
 	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+		Type   string                  `json:"type"`
+		Text   string                  `json:"text"`
+		Origin codersdk.ChatPartOrigin `json:"origin"`
 	}
 	// Content that is not an array of parts holds no answer.
 	if json.Unmarshal(m.Content.RawMessage, &parts) != nil {
@@ -77,6 +81,9 @@ func questionAnswers(m Message) []string {
 	var answers []string
 	for i, part := range parts {
 		if part.Type != string(codersdk.ChatMessagePartTypeText) {
+			continue
+		}
+		if part.Origin != "" && part.Origin != codersdk.ChatPartOriginUser {
 			continue
 		}
 		if versioned != nil {
