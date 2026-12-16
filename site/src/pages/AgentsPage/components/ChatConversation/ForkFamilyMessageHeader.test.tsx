@@ -16,12 +16,23 @@ import {
 	MockFamilyMessageSenderId,
 } from "#/testHelpers/forkFamilyMessages";
 import {
+	forkSplitEnvelope,
 	MockAgentFamilyMessage,
 	MockAgentOriginAnswer,
+	MockAttachmentBeforeAnswer,
+	MockAutomationWithEvent,
+	MockDeclinedAnswer,
 	MockEnvelopeLookalike,
+	MockInlineComment,
 	MockLegacyAnswer,
+	MockMismatchedAnswer,
 	MockMixedOriginAnswer,
+	MockPlainAnswer,
+	MockSecretAnswer,
+	MockTextBeforeAnswer,
+	MockTwoVersionedParts,
 	MockUnknownOriginAnswer,
+	MockUnknownVersionAnswer,
 } from "#/testHelpers/forkVersionedParts";
 import { renderComponent } from "#/testHelpers/renderHelpers";
 import { getAsyncAnswerPrefix } from "../ChatElements/tools/asyncAnswer";
@@ -112,7 +123,12 @@ describe("UserMessageContent family messages", () => {
 						},
 					],
 					splitAsyncAnswer,
-					{ origin: undefined },
+					{
+						origin: undefined,
+						origins: [],
+						mayBeFamilyMessage: true,
+						payload: undefined,
+					},
 				),
 			{ wrapper: WithFamilyMessages },
 		);
@@ -127,7 +143,7 @@ describe("UserMessageContent family messages", () => {
 // text would be split as an answer or shown as a family message.
 const readUserMessage = (
 	message: ChatMessage,
-	experiments: Experiment[] = ["fork-family-messages"],
+	experiments: Experiment[] = ["fork-versioned-parts", "fork-family-messages"],
 ) => {
 	const displayState = deriveMessageDisplayState({
 		message,
@@ -158,25 +174,130 @@ const readUserMessage = (
 	return { result: result.current, splitAsyncAnswer, displayState };
 };
 
+// Joins the text of every response block, to count how often a text shows.
+const blockText = (blocks: readonly UserInlineRenderBlock[]): string =>
+	blocks.map((block) => (block.type === "response" ? block.text : "")).join("");
+
+const countOf = (text: string, part: string): number =>
+	text.split(part).length - 1;
+
+describe("useForkFamilyMessage versioned parts", () => {
+	it.each([
+		["a plain answer", MockPlainAnswer, "Use the payload body."],
+		[
+			"a secret answer",
+			MockSecretAnswer,
+			"Secret answer given. The value is stored outside the chat.",
+		],
+		["a declined answer", MockDeclinedAnswer, "Declined to answer."],
+		[
+			"an answer after an attachment",
+			MockAttachmentBeforeAnswer,
+			"Use the payload body.",
+		],
+	] as const)("reads %s from its payload", (_, message, body) => {
+		const { result, splitAsyncAnswer } = readUserMessage(message);
+
+		expect(splitAsyncAnswer).not.toHaveBeenCalled();
+		expect(result.isAsyncAnswer).toBe(true);
+		expect(result.label).toBeUndefined();
+		expect(blockText(result.blocks)).toBe(body);
+		expect(blockText(result.blocks)).not.toMatch(/report|text body/);
+	});
+
+	it("reads an inline comment from its payload", () => {
+		const { result, splitAsyncAnswer } = readUserMessage(MockInlineComment);
+
+		expect(splitAsyncAnswer).not.toHaveBeenCalled();
+		expect(result.isAsyncAnswer).toBe(false);
+		expect(result.label).toBe("Comment on a quote");
+		expect(blockText(result.blocks)).toBe("> Use staging.\n\nWhy not prod?");
+	});
+
+	it.each([
+		["the experiment is off", MockPlainAnswer, ["fork-family-messages"]],
+		["the version is unknown", MockUnknownVersionAnswer, undefined],
+		["the block differs from the part's text", MockMismatchedAnswer, undefined],
+	] as const)("reads the text once when %s", (_, message, experiments) => {
+		const { result, splitAsyncAnswer, displayState } = readUserMessage(
+			message,
+			experiments && [...experiments],
+		);
+
+		expect(splitAsyncAnswer).toHaveBeenCalledOnce();
+		expect(splitAsyncAnswer).toHaveBeenCalledWith(
+			displayState.userInlineContent,
+		);
+		expect(result.label).toBeUndefined();
+		const text = blockText(result.blocks);
+		expect(countOf(text, "Use the text body.")).toBe(1);
+		expect(text).not.toContain("Use the payload body.");
+	});
+
+	it("reads ordinary text before an answer as one text block", () => {
+		const { result, splitAsyncAnswer } = readUserMessage(MockTextBeforeAnswer);
+
+		expect(splitAsyncAnswer).toHaveBeenCalledOnce();
+		expect(result.label).toBeUndefined();
+		const text = blockText(result.blocks);
+		expect(countOf(text, "A note first.")).toBe(1);
+		expect(countOf(text, "Use the text body.")).toBe(1);
+		expect(text).not.toContain("Use the payload body.");
+	});
+
+	it("reads two versioned parts from their text, each once", () => {
+		const { result, splitAsyncAnswer } = readUserMessage(MockTwoVersionedParts);
+
+		expect(splitAsyncAnswer).toHaveBeenCalledOnce();
+		expect(result.label).toBeUndefined();
+		const text = blockText(result.blocks);
+		expect(countOf(text, "Use the text body.")).toBe(1);
+		expect(countOf(text, "Why not prod?")).toBe(1);
+		expect(text).not.toContain("Use the payload body.");
+	});
+});
+
 describe("useForkFamilyMessage part origins", () => {
 	it("reads a legacy answer as before", () => {
 		const { result, splitAsyncAnswer } = readUserMessage(MockLegacyAnswer);
 
 		expect(splitAsyncAnswer).toHaveBeenCalledOnce();
 		expect(result.isAsyncAnswer).toBe(true);
+		expect(result.label).toBeUndefined();
 	});
 
 	it.each([
-		["an agent", MockAgentOriginAnswer],
-		["an unknown origin", MockUnknownOriginAnswer],
-		["a user and an integration", MockMixedOriginAnswer],
-	])("does not read text from %s as an answer", (_, message) => {
+		["an agent", MockAgentOriginAnswer, "From an agent"],
+		["an unknown origin", MockUnknownOriginAnswer, "From an integration"],
+		[
+			"a user and an integration",
+			MockMixedOriginAnswer,
+			"From you and an integration",
+		],
+		[
+			"an automation and its event data",
+			MockAutomationWithEvent,
+			"From an automation and an integration",
+		],
+	])("does not read text from %s as an answer", (_, message, label) => {
 		const { result, splitAsyncAnswer, displayState } = readUserMessage(message);
 
 		expect(splitAsyncAnswer).not.toHaveBeenCalled();
 		expect(result.isAsyncAnswer).toBe(false);
 		expect(result.familyMessage).toBeUndefined();
+		expect(result.label).toBe(label);
 		expect(result.blocks).toEqual(displayState.userInlineContent);
+	});
+
+	it("reads no origin label with the experiment off", () => {
+		const { result, splitAsyncAnswer } = readUserMessage(
+			MockAgentOriginAnswer,
+			["fork-family-messages"],
+		);
+
+		expect(splitAsyncAnswer).not.toHaveBeenCalled();
+		expect(result.isAsyncAnswer).toBe(false);
+		expect(result.label).toBeUndefined();
 	});
 
 	it("keeps user text that looks like a family envelope as text", () => {
@@ -196,6 +317,7 @@ describe("useForkFamilyMessage part origins", () => {
 			body: expect.any(String),
 		});
 		expect(result.isAsyncAnswer).toBe(false);
+		expect(result.label).toBeUndefined();
 		expect(displayState.copyText).toBe(result.familyMessage?.body);
 	});
 
@@ -204,4 +326,47 @@ describe("useForkFamilyMessage part origins", () => {
 
 		expect(result.familyMessage).toBeUndefined();
 	});
+
+	it.each([
+		["agent parts", "agent", "agent"],
+		["legacy parts", undefined, undefined],
+	] as const)("reads an envelope split across %s", (_, first, second) => {
+		const { result, displayState } = readUserMessage(
+			forkSplitEnvelope(first, second),
+		);
+
+		expect(result.familyMessage).toEqual({
+			fromChatId: MockFamilyMessageSenderId,
+			fromTitle: "Review the API",
+			body: "Ship it.",
+		});
+		expect(result.label).toBeUndefined();
+		expect(displayState.copyText).toBe("Ship it.");
+	});
+
+	it.each([
+		["a user and an agent", "user", "agent", "From you and an agent"],
+		["an agent and a user", "agent", "user", "From an agent and you"],
+		[
+			"an automation and an agent",
+			"automation",
+			"agent",
+			"From an automation and an agent",
+		],
+		["a legacy part and an agent", undefined, "agent", "From an agent"],
+		["an agent and a legacy part", "agent", undefined, "From an agent"],
+	] as const)(
+		"keeps an envelope split across %s as text",
+		(_, first, second, label) => {
+			const { result, displayState } = readUserMessage(
+				forkSplitEnvelope(first, second),
+			);
+
+			expect(result.familyMessage).toBeUndefined();
+			expect(result.label).toBe(label);
+			expect(result.blocks).toEqual(displayState.userInlineContent);
+			expect(displayState.copyText).toMatch(/^<agent-message from_chat_id=/);
+			expect(countOf(blockText(result.blocks), "Ship it.")).toBe(1);
+		},
+	);
 });

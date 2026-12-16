@@ -18,7 +18,7 @@ import {
 	type PreviewTextAttachment,
 } from "./AttachmentBlocks";
 import {
-	ForkFamilyMessageHeader,
+	ForkMessageHeader,
 	useForkFamilyMessage,
 } from "./ForkFamilyMessageHeader";
 import type {
@@ -158,9 +158,7 @@ export const UserMessageContent: React.FC<{
 				)}
 			>
 				<div className="flex flex-col gap-2">
-					{inlineContent.familyMessage && (
-						<ForkFamilyMessageHeader message={inlineContent.familyMessage} />
-					)}
+					<ForkMessageHeader content={inlineContent} />
 					{displayState.hasUserMessageBody &&
 						(inlineContent.isAsyncAnswer ? (
 							<div>
