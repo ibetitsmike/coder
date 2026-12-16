@@ -2191,6 +2191,20 @@ func (mr *MockStoreMockRecorder) LockChatForNoKeyUpdate(ctx, id any) *gomock.Cal
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockChatForNoKeyUpdate", reflect.TypeOf((*MockStore)(nil).LockChatForNoKeyUpdate), ctx, id)
 }
 
+// MarkChatAutomationToolCallOutcomeUnknown mocks base method.
+func (m *MockStore) MarkChatAutomationToolCallOutcomeUnknown(ctx context.Context, arg forkdb.MarkChatAutomationToolCallOutcomeUnknownParams) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MarkChatAutomationToolCallOutcomeUnknown", ctx, arg)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// MarkChatAutomationToolCallOutcomeUnknown indicates an expected call of MarkChatAutomationToolCallOutcomeUnknown.
+func (mr *MockStoreMockRecorder) MarkChatAutomationToolCallOutcomeUnknown(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkChatAutomationToolCallOutcomeUnknown", reflect.TypeOf((*MockStore)(nil).MarkChatAutomationToolCallOutcomeUnknown), ctx, arg)
+}
+
 // MarkChatProcessWatchesReported mocks base method.
 func (m *MockStore) MarkChatProcessWatchesReported(ctx context.Context, arg forkdb.MarkChatProcessWatchesReportedParams) (int64, error) {
 	m.ctrl.T.Helper()

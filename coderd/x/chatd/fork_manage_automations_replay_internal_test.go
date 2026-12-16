@@ -1,18 +1,22 @@
 package chatd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/coderd/audit"
@@ -26,6 +30,33 @@ import (
 	"github.com/coder/coder/v2/testutil"
 )
 
+// lossyTransport loses the answer to each events/subscribe request while lose
+// is set: the server gets the request and answers, and the client sees a
+// failed exchange.
+type lossyTransport struct {
+	lose atomic.Bool
+}
+
+func (l *lossyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !l.lose.Load() || req.Body == nil {
+		return http.DefaultTransport.RoundTrip(req)
+	}
+	body, err := io.ReadAll(req.Body)
+	_ = req.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	req = req.Clone(req.Context())
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil || !bytes.Contains(body, []byte(`"events/subscribe"`)) {
+		return resp, err
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	return nil, xerrors.New("connection reset after the request was sent")
+}
+
 func TestForkManageAutomationsReplay(t *testing.T) {
 	t.Parallel()
 
@@ -37,6 +68,7 @@ func TestForkManageAutomationsReplay(t *testing.T) {
 		user    database.User
 		events  *fakeEventsServer
 		auditor *audit.MockAuditor
+		lossy   *lossyTransport
 	}
 	setupWith := func(t *testing.T, accessURL string, delivery []mcpclient.DeliveryMode, experiments codersdk.Experiments) fixture {
 		db, ps := dbtestutil.NewDB(t)
@@ -48,6 +80,7 @@ func TestForkManageAutomationsReplay(t *testing.T) {
 		parsed, err := url.Parse(accessURL)
 		require.NoError(t, err)
 		auditor := audit.NewMock()
+		lossy := &lossyTransport{}
 		server, err := New(newRecordingPubsub(ps), Config{
 			Logger:             slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
 			Database:           db,
@@ -57,11 +90,11 @@ func TestForkManageAutomationsReplay(t *testing.T) {
 			AccessURL:          parsed,
 			Auditor:            mockAuditorPtr(auditor),
 			// The fake server listens on loopback, which the default client refuses.
-			MCPHTTPClient: &http.Client{Transport: http.DefaultTransport},
+			MCPHTTPClient: &http.Client{Transport: lossy},
 		})
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
-		f := fixture{db: db, server: server, chat: chat, org: org, user: user, events: events, auditor: auditor}
+		f := fixture{db: db, server: server, chat: chat, org: org, user: user, events: events, auditor: auditor, lossy: lossy}
 		events.receive = func(callbackURL string, header http.Header, body []byte) (int, string) {
 			id, err := uuid.Parse(path.Base(path.Dir(callbackURL)))
 			if err != nil {
@@ -268,6 +301,107 @@ func TestForkManageAutomationsReplay(t *testing.T) {
 		f.events.mu.Lock()
 		require.Len(t, f.events.subscribes, 2)
 		f.events.mu.Unlock()
+	})
+
+	subscribes := func(f fixture) int {
+		f.events.mu.Lock()
+		defer f.events.mu.Unlock()
+		return len(f.events.subscribes)
+	}
+	webhookOnly := []mcpclient.DeliveryMode{mcpclient.DeliveryWebhook}
+
+	t.Run("LostSubscribeAnswerIsNotRetried", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setupWith(t, "https://coder.example.com", webhookOnly, on)
+		// The server subscribes and answers, and the answer is lost, so
+		// whether a subscription exists is unknown.
+		f.lossy.lose.Store(true)
+		callID := uuid.New()
+		first := run(ctx, t, f, callID, subscribeInput)
+		require.True(t, first.IsError, first.Content)
+		require.Contains(t, first.Content, "whether the server subscribed is unknown")
+		require.NotContains(t, first.Content, "refused the subscription")
+		require.Equal(t, 1, subscribes(f))
+		require.Empty(t, automationsOf(ctx, t, f))
+
+		f.lossy.lose.Store(false)
+		replayed := run(ctx, t, f, callID, subscribeInput)
+		require.True(t, replayed.IsError, replayed.Content)
+		require.Contains(t, replayed.Content, "whether the server subscribed is unknown")
+		require.Equal(t, 1, subscribes(f), "the replay subscribed again")
+		require.Empty(t, automationsOf(ctx, t, f))
+
+		createdID(t, run(ctx, t, f, uuid.New(), subscribeInput))
+		require.Equal(t, 2, subscribes(f))
+		require.Equal(t, 1, audits(f, database.AuditActionCreate))
+	})
+
+	t.Run("CanceledSubscribeLeavesPending", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setupWith(t, "https://coder.example.com", webhookOnly, on)
+		// The run stops after the server got the subscribe and before
+		// Coder read its answer, so the subscription stays pending.
+		runCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		f.events.mu.Lock()
+		receive := f.events.receive
+		f.events.receive = func(callbackURL string, header http.Header, body []byte) (int, string) {
+			status, challenge := receive(callbackURL, header, body)
+			cancel()
+			return status, challenge
+		}
+		f.events.mu.Unlock()
+		callID := uuid.New()
+		_, _ = tool(f).Run(workspacesdk.WithToolCallID(runCtx, callID), fantasy.ToolCall{ID: callID.String(), Name: chatautomation.ToolName, Input: subscribeInput})
+		rows := automationsOf(ctx, t, f)
+		require.Len(t, rows, 1)
+		f.events.mu.Lock()
+		f.events.receive = receive
+		f.events.mu.Unlock()
+
+		replayed := run(ctx, t, f, callID, subscribeInput)
+		require.True(t, replayed.IsError, replayed.Content)
+		require.Contains(t, replayed.Content, rows[0].ID.String())
+		require.Contains(t, replayed.Content, "still pending")
+		require.Equal(t, 1, subscribes(f), "the replay subscribed again")
+		require.Len(t, automationsOf(ctx, t, f), 1)
+	})
+
+	t.Run("ConcurrentRunDuringPendingSetup", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setupWith(t, "https://coder.example.com", webhookOnly, on)
+		callID := uuid.New()
+		// A second run of the call starts while the first one waits for
+		// the server, whose verification shows the pending subscription.
+		var (
+			once       sync.Once
+			concurrent fantasy.ToolResponse
+			runErr     error
+		)
+		f.events.mu.Lock()
+		receive := f.events.receive
+		f.events.receive = func(callbackURL string, header http.Header, body []byte) (int, string) {
+			once.Do(func() {
+				concurrent, runErr = tool(f).Run(workspacesdk.WithToolCallID(ctx, callID), fantasy.ToolCall{ID: callID.String(), Name: chatautomation.ToolName, Input: subscribeInput})
+			})
+			return receive(callbackURL, header, body)
+		}
+		f.events.mu.Unlock()
+		first := createdID(t, run(ctx, t, f, callID, subscribeInput))
+		require.NoError(t, runErr)
+		require.True(t, concurrent.IsError, concurrent.Content)
+		require.Contains(t, concurrent.Content, first.String())
+		require.Contains(t, concurrent.Content, "still pending")
+
+		replayed := run(ctx, t, f, callID, subscribeInput)
+		require.Equal(t, first, createdID(t, replayed))
+		require.Contains(t, replayed.Content, `"state":"active"`)
+		require.Equal(t, 1, subscribes(f))
+		require.Len(t, automationsOf(ctx, t, f), 1)
+		require.Equal(t, 1, audits(f, database.AuditActionCreate))
 	})
 
 	t.Run("ExperimentOffRunsAgain", func(t *testing.T) {

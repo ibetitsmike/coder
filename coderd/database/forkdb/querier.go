@@ -76,8 +76,8 @@ type Querier interface {
 	// registered again after not_after, so a newer registration survives a
 	// rejection of an older push.
 	DeleteChatAPNsDeviceByToken(ctx context.Context, arg DeleteChatAPNsDeviceByTokenParams) error
-	// Forgets the call that created an automation which a failed subscribe
-	// discarded, so a replay of the call may subscribe again.
+	// Forgets the call that created an automation whose subscribe the MCP server
+	// refused, so a replay of the call may subscribe again.
 	DeleteChatAutomationToolCallsByAutomationID(ctx context.Context, arg DeleteChatAutomationToolCallsByAutomationIDParams) error
 	DeleteChatExcludedPluginPack(ctx context.Context, arg DeleteChatExcludedPluginPackParams) error
 	DeleteChatFamilyMessagesBefore(ctx context.Context, arg DeleteChatFamilyMessagesBeforeParams) error
@@ -397,6 +397,10 @@ type Querier interface {
 	// conflict with the FOR KEY SHARE locks that foreign key checks of child chat
 	// rows take, so a child transaction can commit while the lock is held.
 	LockChatForNoKeyUpdate(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// Marks the call that created an automation whose subscribe failed without an
+	// answer from the MCP server, so a replay of the call reports the unknown
+	// outcome instead of subscribing again.
+	MarkChatAutomationToolCallOutcomeUnknown(ctx context.Context, arg MarkChatAutomationToolCallOutcomeUnknownParams) error
 	// Records that agent @agent_id held no event at @reported_at that coderd
 	// did not ack: sets reported_at in the spec of its open process
 	// watches of active or paused wake-ups that have not ended. The final poll

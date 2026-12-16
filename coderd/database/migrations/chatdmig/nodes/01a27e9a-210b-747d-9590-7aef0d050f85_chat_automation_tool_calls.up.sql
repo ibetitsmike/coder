@@ -8,6 +8,10 @@ CREATE TABLE chat_automation_tool_calls (
     -- No foreign key: the row outlives a deleted automation, so a replay of
     -- the call reports the deletion instead of creating it again.
     automation_id uuid NOT NULL,
+    -- True when the call's webhook subscribe failed without an answer from
+    -- the MCP server, which may have subscribed. A replay of the call then
+    -- reports the unknown outcome instead of subscribing again.
+    outcome_unknown boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now()
 );
 

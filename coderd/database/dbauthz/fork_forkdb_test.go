@@ -190,6 +190,13 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().DeleteChatAutomationToolCallsByAutomationID(gomock.Any(), arg).Return(nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns()
 		},
+		"MarkChatAutomationToolCallOutcomeUnknown": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.MarkChatAutomationToolCallOutcomeUnknownParams{ChatID: chat.ID, AutomationID: uuid.New()}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().MarkChatAutomationToolCallOutcomeUnknown(gomock.Any(), arg).Return(nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns()
+		},
 		"GetChatNote": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			arg := forkdb.GetChatNoteParams{ChatID: chat.ID, Path: "checkpoint.md"}

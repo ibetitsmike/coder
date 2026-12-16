@@ -467,6 +467,11 @@ func (f forkQueryMetricsStore) DeleteChatAutomationToolCallsByAutomationID(ctx c
 	return f.s.DeleteChatAutomationToolCallsByAutomationID(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) MarkChatAutomationToolCallOutcomeUnknown(ctx context.Context, arg forkdb.MarkChatAutomationToolCallOutcomeUnknownParams) error {
+	defer f.observe(ctx, "MarkChatAutomationToolCallOutcomeUnknown", time.Now())
+	return f.s.MarkChatAutomationToolCallOutcomeUnknown(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) GetChatNote(ctx context.Context, arg forkdb.GetChatNoteParams) (forkdb.ChatNote, error) {
 	defer f.observe(ctx, "GetChatNote", time.Now())
 	return f.s.GetChatNote(ctx, arg)

@@ -156,6 +156,7 @@ func subscribeWebhook(ctx context.Context, options ToolOptions, session *mcpclie
 		}
 	}
 	if err != nil {
+		ctx = forkWithSubscribeError(ctx, err)
 		if derr := discardPending(ctx, options.DB, created.ID); derr != nil {
 			return database.ChatAutomation{}, sub, derr
 		}

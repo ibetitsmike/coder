@@ -22,15 +22,15 @@ type DeleteChatAutomationToolCallsByAutomationIDParams struct {
 	AutomationID uuid.UUID `db:"automation_id" json:"automation_id"`
 }
 
-// Forgets the call that created an automation which a failed subscribe
-// discarded, so a replay of the call may subscribe again.
+// Forgets the call that created an automation whose subscribe the MCP server
+// refused, so a replay of the call may subscribe again.
 func (q *Queries) DeleteChatAutomationToolCallsByAutomationID(ctx context.Context, arg DeleteChatAutomationToolCallsByAutomationIDParams) error {
 	_, err := q.db.ExecContext(ctx, deleteChatAutomationToolCallsByAutomationID, arg.ChatID, arg.AutomationID)
 	return err
 }
 
 const getChatAutomationToolCall = `-- name: GetChatAutomationToolCall :one
-SELECT tool_call_id, chat_id, automation_id, created_at
+SELECT tool_call_id, chat_id, automation_id, outcome_unknown, created_at
 FROM chat_automation_tool_calls
 WHERE chat_id = $1::uuid
     AND tool_call_id = $2::uuid
@@ -50,6 +50,7 @@ func (q *Queries) GetChatAutomationToolCall(ctx context.Context, arg GetChatAuto
 		&i.ToolCallID,
 		&i.ChatID,
 		&i.AutomationID,
+		&i.OutcomeUnknown,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -75,4 +76,24 @@ func (q *Queries) InsertChatAutomationToolCall(ctx context.Context, arg InsertCh
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const markChatAutomationToolCallOutcomeUnknown = `-- name: MarkChatAutomationToolCallOutcomeUnknown :exec
+UPDATE chat_automation_tool_calls
+SET outcome_unknown = true
+WHERE chat_id = $1::uuid
+    AND automation_id = $2::uuid
+`
+
+type MarkChatAutomationToolCallOutcomeUnknownParams struct {
+	ChatID       uuid.UUID `db:"chat_id" json:"chat_id"`
+	AutomationID uuid.UUID `db:"automation_id" json:"automation_id"`
+}
+
+// Marks the call that created an automation whose subscribe failed without an
+// answer from the MCP server, so a replay of the call reports the unknown
+// outcome instead of subscribing again.
+func (q *Queries) MarkChatAutomationToolCallOutcomeUnknown(ctx context.Context, arg MarkChatAutomationToolCallOutcomeUnknownParams) error {
+	_, err := q.db.ExecContext(ctx, markChatAutomationToolCallOutcomeUnknown, arg.ChatID, arg.AutomationID)
+	return err
 }

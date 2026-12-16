@@ -419,6 +419,15 @@ func (f *forkQuerier) DeleteChatAutomationToolCallsByAutomationID(ctx context.Co
 	return f.db.DeleteChatAutomationToolCallsByAutomationID(ctx, arg)
 }
 
+// MarkChatAutomationToolCallOutcomeUnknown authorizes as an update of the
+// owning chat.
+func (f *forkQuerier) MarkChatAutomationToolCallOutcomeUnknown(ctx context.Context, arg forkdb.MarkChatAutomationToolCallOutcomeUnknownParams) error {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return err
+	}
+	return f.db.MarkChatAutomationToolCallOutcomeUnknown(ctx, arg)
+}
+
 // GetChatTodosByChatID authorizes through the owning chat.
 func (f *forkQuerier) GetChatTodosByChatID(ctx context.Context, chatID uuid.UUID) (forkdb.ChatTodo, error) {
 	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {

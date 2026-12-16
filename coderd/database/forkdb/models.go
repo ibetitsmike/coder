@@ -304,10 +304,11 @@ type ChatApnsDevice struct {
 
 // manage_automations calls that created an automation, so that a replayed call returns that automation without creating another.
 type ChatAutomationToolCall struct {
-	ToolCallID   uuid.UUID `db:"tool_call_id" json:"tool_call_id"`
-	ChatID       uuid.UUID `db:"chat_id" json:"chat_id"`
-	AutomationID uuid.UUID `db:"automation_id" json:"automation_id"`
-	CreatedAt    time.Time `db:"created_at" json:"created_at"`
+	ToolCallID     uuid.UUID `db:"tool_call_id" json:"tool_call_id"`
+	ChatID         uuid.UUID `db:"chat_id" json:"chat_id"`
+	AutomationID   uuid.UUID `db:"automation_id" json:"automation_id"`
+	OutcomeUnknown bool      `db:"outcome_unknown" json:"outcome_unknown"`
+	CreatedAt      time.Time `db:"created_at" json:"created_at"`
 }
 
 // The latest question each descendant chat asked the user with ask_user_question. The question is pending while answered_at is NULL. The transaction that inserts the user message that answers or retires it sets answered_at, and a new question of the chat clears it.
