@@ -182,6 +182,42 @@ describe("scanForkSecrets", () => {
 		scanForkSecrets(`${text}\n${"password= ".repeat(20_000)}`);
 		expect(performance.now() - started).toBeLessThan(2_000);
 	});
+
+	// A JSON Web Token pattern that may start at any word boundary rescans the
+	// rest of a long base64url run from each "eyJ" in it.
+	it("scans a long run of JSON Web Token prefixes in linear time", () => {
+		const started = performance.now();
+		expect(scanForkSecrets("eyJ-".repeat(60_000))).toEqual([]);
+		expect(performance.now() - started).toBeLessThan(1_000);
+	});
+
+	it("highlights a JSON Web Token without the character before it", () => {
+		const fixture = fixtures.secrets.find((f) => f.rules[0] === "jwt");
+		const token =
+			fixture?.parts.join("").match(/eyJ[A-Za-z0-9_.-]+/)?.[0] ?? "";
+		expect(token).not.toBe("");
+		for (const text of [token, ` ${token}`, `"${token}"`, `a.${token}`]) {
+			const [match] = scanForkSecrets(text);
+			expect(match?.ruleId).toBe("jwt");
+			expect(match.start).toBe(text.indexOf("eyJ"));
+			expect(text.slice(match.start, match.end)).toBe(token);
+		}
+		expect(scanForkSecrets(`x-${token}`)).toEqual([]);
+	});
+
+	// Built at runtime so no complete token shape sits in the repository.
+	it("skips hex API tokens that are placeholders or have the wrong length", () => {
+		const shopify = ["shp", "at_"].join("");
+		const digitalOcean = ["dop", "_v1_"].join("");
+		for (const text of [
+			`${shopify}${"0".repeat(32)}`,
+			`${shopify}${"ab12".repeat(7)}`,
+			`${digitalOcean}${"f".repeat(64)}`,
+			`${digitalOcean}${"ab12".repeat(17)}`,
+		]) {
+			expect(scanForkSecrets(text)).toEqual([]);
+		}
+	});
 });
 
 describe("forkSecretOverlaps", () => {

@@ -22,9 +22,11 @@ These kinds of values count as credentials:
 - GitHub tokens, such as `ghp_`, `gho_`, `ghs_` and `github_pat_` tokens.
 - Private key blocks, from `-----BEGIN ... PRIVATE KEY-----` to the end of the block.
 - JSON Web Tokens.
+  A token right after a letter, digit, `_` or `-` doesn't count, which keeps the check fast on long base64 text.
 - Slack tokens, which start with `xox`.
 - Stripe live secret and restricted keys.
 - API tokens with a known prefix, such as `sk-`, `glpat-`, `npm_`, `pypi-` and `hf_`.
+- DigitalOcean tokens, such as `dop_v1_` followed by 64 hex digits, and Shopify tokens, such as `shpat_` followed by 32 hex digits.
 - Bearer tokens after the word `Bearer`.
 - Values assigned to a name such as `password`, `secret`, `api_key` or `token`.
 
@@ -72,7 +74,7 @@ The tests measure false positives on non-sensitive text:
 |----------------------------------------------------------------------------------------------------------------------------------------------------------|---------:|--------:|
 | Generated messages with UUIDs, ULIDs, commit hashes, SHA digests, package integrity hashes, base64 data, pod names, variable references and placeholders |   10,000 |       0 |
 | Hand-written chat messages about builds, logs, commands, config and reviews                                                                              |       21 |       0 |
-| Benign fixtures that sit close to a rule, such as public keys, certificates, placeholders, variable references and bare prefixes                         |       26 |       0 |
+| Benign fixtures that sit close to a rule, such as public keys, certificates, placeholders, variable references and bare prefixes                         |       27 |       0 |
 
 The rules can still miss a credential that has no known shape, and can flag random text after a word such as `token:`.
 The warning is a guard against accidents, not a data loss prevention system.

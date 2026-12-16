@@ -11,6 +11,7 @@ type ForkSecretRule = {
 	label: string;
 	pattern: string;
 	caseInsensitive?: boolean;
+	matchGroup?: number;
 	valueGroup?: number;
 	minEntropy?: number;
 	minClasses?: number;
@@ -31,11 +32,16 @@ type CompiledRule = ForkSecretRule & {
 	exclude?: RegExp;
 };
 
-const compiledRules: readonly CompiledRule[] = ruleset.rules.map((rule) => ({
-	...rule,
-	regex: new RegExp(rule.pattern, rule.caseInsensitive ? "gi" : "g"),
-	exclude: rule.excludeValue ? new RegExp(rule.excludeValue) : undefined,
-}));
+const compiledRules: readonly CompiledRule[] = ruleset.rules.map(
+	(rule: ForkSecretRule) => ({
+		...rule,
+		regex: new RegExp(
+			rule.pattern,
+			`g${rule.caseInsensitive ? "i" : ""}${rule.matchGroup === undefined ? "" : "d"}`,
+		),
+		exclude: rule.excludeValue ? new RegExp(rule.excludeValue) : undefined,
+	}),
+);
 
 /** Shannon entropy of value in bits per character. */
 export const forkSecretEntropy = (value: string): number => {
@@ -86,15 +92,19 @@ export const scanForkSecrets = (text: string): ForkSecretMatch[] => {
 				rule.regex.lastIndex++;
 				continue;
 			}
+			const [start, end] =
+				rule.matchGroup === undefined
+					? [match.index, match.index + match[0].length]
+					: (match.indices?.[rule.matchGroup] ?? []);
+			if (start === undefined || end === undefined) {
+				continue;
+			}
 			const value =
-				rule.valueGroup === undefined ? match[0] : match[rule.valueGroup];
+				rule.valueGroup === undefined
+					? text.slice(start, end)
+					: match[rule.valueGroup];
 			if (value !== undefined && isSecretValue(rule, value)) {
-				matches.push({
-					ruleId: rule.id,
-					label: rule.label,
-					start: match.index,
-					end: match.index + match[0].length,
-				});
+				matches.push({ ruleId: rule.id, label: rule.label, start, end });
 			}
 		}
 	}

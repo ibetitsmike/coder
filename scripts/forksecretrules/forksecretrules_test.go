@@ -25,6 +25,7 @@ type rule struct {
 	Label           string   `json:"label"`
 	Pattern         string   `json:"pattern"`
 	CaseInsensitive bool     `json:"caseInsensitive"`
+	MatchGroup      *int     `json:"matchGroup"`
 	ValueGroup      *int     `json:"valueGroup"`
 	MinEntropy      *float64 `json:"minEntropy"`
 	MinClasses      *int     `json:"minClasses"`
@@ -71,6 +72,9 @@ func loadRules(t *testing.T) []rule {
 		}
 		if r.ExcludeValue != "" {
 			r.exclude = regexp.MustCompile(r.ExcludeValue)
+		}
+		if r.MatchGroup != nil {
+			require.LessOrEqual(t, *r.MatchGroup, r.regex.NumSubexp(), "rule %s", r.ID)
 		}
 		if r.ValueGroup != nil {
 			require.LessOrEqual(t, *r.ValueGroup, r.regex.NumSubexp(), "rule %s", r.ID)
@@ -123,7 +127,15 @@ func ruleIDs(rules []rule, text string) []string {
 			if loc[0] == loc[1] {
 				continue
 			}
-			value := text[loc[0]:loc[1]]
+			start, end := loc[0], loc[1]
+			if r.MatchGroup != nil {
+				g := *r.MatchGroup
+				if loc[2*g] < 0 {
+					continue
+				}
+				start, end = loc[2*g], loc[2*g+1]
+			}
+			value := text[start:end]
 			if r.ValueGroup != nil {
 				g := *r.ValueGroup
 				if loc[2*g] < 0 {
@@ -140,7 +152,7 @@ func ruleIDs(rules []rule, text string) []string {
 			if r.exclude != nil && r.exclude.MatchString(value) {
 				continue
 			}
-			matches = append(matches, match{id: r.ID, start: loc[0], end: loc[1]})
+			matches = append(matches, match{id: r.ID, start: start, end: end})
 		}
 	}
 	sort.SliceStable(matches, func(i, j int) bool {
