@@ -1,6 +1,9 @@
 package codersdk
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // ChatProtectedAnswerWithheld replaces the text of a question-answer part
 // that indicates a secret answer but does not decode as a valid one.
@@ -36,7 +39,8 @@ func RedactProtectedChatPart(p ChatMessagePart) ChatMessagePart {
 
 // indicatesSecretAnswer reports whether a question-answer part may hold a
 // secret answer: its payload doesn't parse as an object, or it has a secret
-// field that isn't false or null.
+// field that isn't false or null. Keys match case-insensitively, as they do
+// when the payload decodes into ChatQuestionAnswerPayload.
 func indicatesSecretAnswer(p ChatMessagePart) bool {
 	if p.Kind != ChatPartKindQuestionAnswer || len(p.Payload) == 0 {
 		return false
@@ -46,14 +50,15 @@ func indicatesSecretAnswer(p ChatMessagePart) bool {
 	if err := json.Unmarshal(p.Payload, &fields); err != nil || fields == nil {
 		return true
 	}
-	secret, ok := fields["secret"]
-	if !ok {
-		return false
+	for key, value := range fields {
+		if !strings.EqualFold(key, "secret") {
+			continue
+		}
+		switch string(value) {
+		case "false", "null":
+		default:
+			return true
+		}
 	}
-	switch string(secret) {
-	case "false", "null":
-		return false
-	default:
-		return true
-	}
+	return false
 }
