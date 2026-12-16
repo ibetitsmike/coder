@@ -28329,6 +28329,31 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ChatInlineCommentPayload": {
+            "type": "object",
+            "properties": {
+                "comment": {
+                    "description": "The user's comment on the span.",
+                    "type": "string"
+                },
+                "occurrence": {
+                    "description": "Which occurrence of the quote in the source part it is, counted from 1.",
+                    "type": "integer"
+                },
+                "quote": {
+                    "description": "The span as it was when the comment was written.",
+                    "type": "string"
+                },
+                "source_message_id": {
+                    "description": "The message that holds the quoted span.",
+                    "type": "integer"
+                },
+                "source_part_index": {
+                    "description": "The index of the quoted part in the source message.",
+                    "type": "integer"
+                }
+            }
+        },
         "codersdk.ChatInputPart": {
             "type": "object",
             "properties": {
@@ -28346,6 +28371,14 @@ const docTemplate = `{
                 "file_name": {
                     "description": "The following fields are only set when Type is\nChatInputPartTypeFileReference.",
                     "type": "string"
+                },
+                "inline_comment": {
+                    "description": "Fork: set only when Type is ChatInputPartTypeInlineComment.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatInlineCommentPayload"
+                        }
+                    ]
                 },
                 "skill_name": {
                     "type": "string"
@@ -28394,14 +28427,16 @@ const docTemplate = `{
                 "file",
                 "file-reference",
                 "workspace-file-reference",
-                "skill-invocation"
+                "skill-invocation",
+                "inline-comment"
             ],
             "x-enum-varnames": [
                 "ChatInputPartTypeText",
                 "ChatInputPartTypeFile",
                 "ChatInputPartTypeFileReference",
                 "ChatInputPartTypeWorkspaceFileReference",
-                "ChatInputPartTypeSkillInvocation"
+                "ChatInputPartTypeSkillInvocation",
+                "ChatInputPartTypeInlineComment"
             ]
         },
         "codersdk.ChatMessage": {
