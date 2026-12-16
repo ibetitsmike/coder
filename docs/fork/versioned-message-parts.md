@@ -9,7 +9,7 @@ A client that does not know a part, and a deployment that turns its experiment o
 Versioned parts carry that information in the stored message, so no reader has to guess it from text.
 
 Status: the part fields, kinds, builders and decoders in `codersdk` are in place, and so are the readers in API responses, transcripts and model prompts.
-The experiment is in place, and the server stamps `origin` on the paths that [Stamping origin](#stamping-origin) lists.
+The experiment is in place, and the server stamps `origin` on the paths that [Origin assignment](#origin-assignment) lists.
 The write paths of the kinds and the web UI renderer come in later pull requests of #597.
 Until then, this page describes the intended behavior of those parts.
 
@@ -141,7 +141,7 @@ The server escapes text that imitates the marker in every text part of the model
 The escape changes only the `<` of a marker lookalike, so legacy text that has none reaches the model unchanged.
 A part with origin `user`, and a legacy part without an origin, reaches the model unwrapped.
 
-### Stamping origin
+### Origin assignment
 
 The helpers in `coderd/x/chatd/fork_part_origins.go` stamp the parts of each insert path just before the server marshals them:
 
