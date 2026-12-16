@@ -14,6 +14,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
@@ -37,16 +38,34 @@ func TestRetireDescendantQuestion(t *testing.T) {
 		_, err := chatstate.NewChatMachine(f.DB, f.Pub, chatID).Update(ctx, fn)
 		require.NoError(t, err)
 	}
-	send := func(t *testing.T, f *testFixture, chatID uuid.UUID, text string, behavior chatstate.BusyBehavior) {
+	sendMessage := func(t *testing.T, f *testFixture, chatID uuid.UUID, msg chatstate.Message, behavior chatstate.BusyBehavior) {
 		t.Helper()
 		update(t, f, chatID, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
 			_, err := tx.SendMessage(chatstate.SendMessageInput{
-				Message:      userTextMessage(text, f.User.ID, f.Model.ID),
+				Message:      msg,
 				BusyBehavior: behavior,
 				MaxQueueSize: codersdk.DefaultChatMaxQueuedMessagesPerChat,
 			})
 			return err
 		})
+	}
+	send := func(t *testing.T, f *testFixture, chatID uuid.UUID, text string, behavior chatstate.BusyBehavior) {
+		t.Helper()
+		sendMessage(t, f, chatID, userTextMessage(text, f.User.ID, f.Model.ID), behavior)
+	}
+	// sendPart sends a user message with one question-answer part whose
+	// payload names payloadCallID at version and whose text is text.
+	sendPart := func(t *testing.T, f *testFixture, chatID uuid.UUID, payloadCallID string, version int, text string) {
+		t.Helper()
+		part, err := codersdk.NewChatQuestionAnswerPart(codersdk.ChatQuestionAnswerPayload{ToolCallID: payloadCallID, Secret: true})
+		require.NoError(t, err)
+		part.KindVersion = version
+		part.Text = text
+		part.Origin = codersdk.ChatPartOriginUser
+		msg := userTextMessage("", f.User.ID, f.Model.ID)
+		msg.Content, err = chatprompt.MarshalParts([]codersdk.ChatMessagePart{part})
+		require.NoError(t, err)
+		sendMessage(t, f, chatID, msg, chatstate.BusyBehaviorQueue)
 	}
 
 	for _, tc := range []struct {
@@ -118,6 +137,42 @@ func TestRetireDescendantQuestion(t *testing.T) {
 				},
 				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
 					send(t, f, chatID, answer("call-1"), chatstate.BusyBehaviorQueue)
+				},
+			},
+			pending:    2,
+			answeredBy: "secret_answer",
+		},
+		{
+			// The payload of a question-answer part names the call it
+			// answers, whatever its text says.
+			name:      "SecretAnswerPart",
+			state:     chatstate.StateW,
+			questions: hidden,
+			steps: []func(*testing.T, *testFixture, uuid.UUID){
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					sendPart(t, f, chatID, "call-1", 1, "The user gave a secret answer.")
+				},
+			},
+			answeredBy: "secret_answer",
+		},
+		{
+			// A part at a version this build doesn't read answers from its
+			// fallback text, as a legacy row does.
+			name:      "UnknownVersionAnswerPart",
+			state:     chatstate.StateW,
+			questions: hidden,
+			steps: []func(*testing.T, *testFixture, uuid.UUID){
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					sendPart(t, f, chatID, "call-1", 2, "The user gave a secret answer.")
+				},
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					update(t, f, chatID, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
+						_, err := tx.FinishTurn(chatstate.FinishTurnInput{})
+						return err
+					})
+				},
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					sendPart(t, f, chatID, "call-other", 2, answer("call-1"))
 				},
 			},
 			pending:    2,

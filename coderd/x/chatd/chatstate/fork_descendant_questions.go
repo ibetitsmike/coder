@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/codersdk"
 )
 
 // QuestionAnswerPrefix starts the user message that answers an
@@ -50,8 +51,11 @@ func (tx *Tx) forkRetireDescendantQuestion(messages []Message) error {
 	return nil
 }
 
-// questionAnswers returns, for each text part of m that starts with
-// QuestionAnswerPrefix, the text after the prefix.
+// questionAnswers returns, for each text part of m that answers an
+// ask_user_question call, the tool call ID, a colon and the body. It reads
+// the payload of a question-answer part that decodes, and otherwise the text
+// after QuestionAnswerPrefix, as a legacy row or a part at a version this
+// build doesn't know holds it.
 func questionAnswers(m Message) []string {
 	if !m.Content.Valid {
 		return nil
@@ -64,10 +68,26 @@ func questionAnswers(m Message) []string {
 	if json.Unmarshal(m.Content.RawMessage, &parts) != nil {
 		return nil
 	}
+	// Content that doesn't decode as codersdk parts answers from its text
+	// alone, as it did before the payload existed.
+	var versioned []codersdk.ChatMessagePart
+	if json.Unmarshal(m.Content.RawMessage, &versioned) != nil || len(versioned) != len(parts) {
+		versioned = nil
+	}
 	var answers []string
-	for _, part := range parts {
-		if part.Type != "text" {
+	for i, part := range parts {
+		if part.Type != string(codersdk.ChatMessagePartTypeText) {
 			continue
+		}
+		if versioned != nil {
+			if answer, ok := codersdk.DecodeChatQuestionAnswer(versioned[i]); ok {
+				text := answer.ToolCallID + ":"
+				if answer.Body != "" {
+					text += "\n" + answer.Body
+				}
+				answers = append(answers, text)
+				continue
+			}
 		}
 		if rest, ok := strings.CutPrefix(part.Text, QuestionAnswerPrefix); ok {
 			answers = append(answers, rest)

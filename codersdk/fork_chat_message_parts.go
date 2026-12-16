@@ -107,6 +107,12 @@ func ChatSecretAnswerReport(toolCallID string) string {
 	return "The user gave a secret answer. Write {{secret:" + toolCallID + "}} where the value belongs in execute, write_file or edit_files input."
 }
 
+// ChatSecretAnswerDeclineReport is the body of the question-answer part that
+// says the user declined a secret question. The server defines it too.
+func ChatSecretAnswerDeclineReport() string {
+	return "The user declined to give a secret answer. Ask again without the secret option if the value is not sensitive, or continue without it."
+}
+
 // NewChatQuestionAnswerPart builds a question-answer part. Its fallback is the
 // legacy answer text, so a reader without the contract still retires the
 // question. A secret answer takes no body: the builder writes
