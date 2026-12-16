@@ -246,7 +246,8 @@ func TestForkMCPSchemaCompat(t *testing.T) {
 				return chattest.OpenAIStreamingResponse(
 					chattest.OpenAIToolCallChunk("test-mcp__lookup", `{"id":"abc","next":{"next":{"id":"NOT VALID"}}}`),
 				)
-			case 4:
+			case 5:
+				// The second user turn calls the tool with valid arguments.
 				return chattest.OpenAIStreamingResponse(
 					chattest.OpenAIToolCallChunk("test-mcp__lookup", `{"id":"abc","next":{"id":"def"}}`),
 				)
@@ -276,12 +277,16 @@ func TestForkMCPSchemaCompat(t *testing.T) {
 		requests := run.recorded(t)
 		require.Len(t, requests, 6)
 		require.Contains(t, requests[0].Offered, "test-mcp__lookup")
-		// The steps after the failed calls and the next turn still offer
-		// the adapted tool.
-		for _, request := range requests[1:5] {
+		// Every step after the search, including the second user turn,
+		// has the adapted tool loaded without a new search.
+		for _, request := range requests[1:] {
 			require.Contains(t, request.Tools, "test-mcp__lookup")
 		}
-		require.Contains(t, requests[5].Offered, "test-mcp__lookup")
+		secondTurn := func(msg chattest.OpenAIMessage) bool {
+			return msg.Role == "user" && strings.Contains(msg.Content, "again")
+		}
+		require.False(t, slices.ContainsFunc(requests[3].Messages, secondTurn))
+		require.True(t, slices.ContainsFunc(requests[4].Messages, secondTurn), "%v", requests[4].Messages)
 
 		// The provider copy inlines the local $refs, keeps the pattern and
 		// stubs the recursive link with its type and description.
@@ -309,9 +314,11 @@ func TestForkMCPSchemaCompat(t *testing.T) {
 			"retained pattern: %v", requests[2].Messages)
 		require.Equal(t, 2, forkSchemaToolResults(requests[3], validationError),
 			"omitted constraint: %v", requests[3].Messages)
-		// A valid call after the failed ones runs.
-		require.Equal(t, 2, forkSchemaToolResults(requests[4], validationError))
-		require.Equal(t, 1, forkSchemaToolResults(requests[4], "found abc"), "%v", requests[4].Messages)
+		// The valid call in the second turn runs, and its result reaches
+		// the model.
+		require.Zero(t, forkSchemaToolResults(requests[4], "found abc"))
+		require.Equal(t, 2, forkSchemaToolResults(requests[5], validationError))
+		require.Equal(t, 1, forkSchemaToolResults(requests[5], "found abc"), "%v", requests[5].Messages)
 	})
 
 	// A step that ends without committing a model response still stores
