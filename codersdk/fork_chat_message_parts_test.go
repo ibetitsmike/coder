@@ -79,6 +79,57 @@ func TestChatQuestionAnswerPart(t *testing.T) {
 			require.Error(t, err, "tool call ID %q", id)
 		}
 	})
+
+	t.Run("Secret", func(t *testing.T) {
+		t.Parallel()
+
+		part, err := codersdk.NewChatQuestionAnswerPart(codersdk.ChatQuestionAnswerPayload{
+			ToolCallID: "call_3",
+			Secret:     true,
+		})
+		require.NoError(t, err)
+		report := codersdk.ChatSecretAnswerReport("call_3")
+		require.Equal(t, "Answer to ask_user_question call call_3:\n"+report, part.Text)
+		payload, ok := codersdk.DecodeChatQuestionAnswer(part)
+		require.True(t, ok)
+		require.Equal(t, codersdk.ChatQuestionAnswerPayload{ToolCallID: "call_3", Body: report, Secret: true}, payload)
+	})
+
+	t.Run("SecretRejectsCallerText", func(t *testing.T) {
+		t.Parallel()
+
+		const sentinel = "synthetic-protected-value-0f3a"
+		for name, payload := range map[string]codersdk.ChatQuestionAnswerPayload{
+			"Body":     {ToolCallID: "call_4", Secret: true, Body: sentinel},
+			"Declined": {ToolCallID: "call_4", Secret: true, Declined: true},
+		} {
+			part, err := codersdk.NewChatQuestionAnswerPart(payload)
+			require.Error(t, err, name)
+			require.NotContains(t, err.Error(), sentinel, name)
+			require.Zero(t, part, name)
+		}
+	})
+
+	t.Run("SecretDecodeIgnoresStoredBody", func(t *testing.T) {
+		t.Parallel()
+
+		const sentinel = "synthetic-protected-value-7c21"
+		part := codersdk.ChatMessagePart{
+			Type:        codersdk.ChatMessagePartTypeText,
+			Text:        "Answer to ask_user_question call call_5:",
+			Kind:        codersdk.ChatPartKindQuestionAnswer,
+			KindVersion: 1,
+			Payload:     json.RawMessage(`{"tool_call_id":"call_5","secret":true,"body":"` + sentinel + `"}`),
+		}
+		payload, ok := codersdk.DecodeChatQuestionAnswer(part)
+		require.True(t, ok)
+		require.Equal(t, codersdk.ChatSecretAnswerReport("call_5"), payload.Body)
+
+		part.Payload = json.RawMessage(`{"tool_call_id":"call_5","secret":true,"declined":true,"body":"` + sentinel + `"}`)
+		payload, ok = codersdk.DecodeChatQuestionAnswer(part)
+		require.False(t, ok, "a secret answer can't also be declined")
+		require.Zero(t, payload)
+	})
 }
 
 func TestChatInlineCommentPart(t *testing.T) {

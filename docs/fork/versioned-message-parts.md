@@ -49,8 +49,9 @@ Code that retires a pending question reads the payload, and reads the prefix of 
 
 A secret answer never puts its value in a part.
 The value stays in its own table, outside `chat_messages`, as #119 and #126 describe.
-The part sets `secret` and its body tells the model to write `{{secret:<id>}}` where the value belongs.
-No builder of the part takes the value, so no fallback, payload or transcript can hold it.
+The part sets `secret`, and its body is always `codersdk.ChatSecretAnswerReport`, a report the server defines that tells the model to write `{{secret:<id>}}` where the value belongs.
+The builder rejects a secret answer that has a body or is also declined, so no caller text reaches the payload or the fallback.
+The decoder replaces the stored body of a secret payload with the report and doesn't decode a secret payload that is also declined.
 
 `inline-comment` is a comment on a span of an earlier message, for the selection UI in #598.
 The payload holds the verbatim `quote`, the `comment`, the `source_message_id` and `source_part_index` of the quoted message, and the `occurrence` of the quote in that part, counted from 1, so a repeated span stays unambiguous.

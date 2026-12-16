@@ -58,8 +58,8 @@ const (
 type ChatQuestionAnswerPayload struct {
 	// The ask_user_question call that the part answers.
 	ToolCallID string `json:"tool_call_id"`
-	// The answer as the user wrote it, or the server's report of a secret
-	// answer or a decline.
+	// The answer as the user wrote it, or the server's report of a decline.
+	// On a secret answer it is always ChatSecretAnswerReport.
 	Body string `json:"body,omitempty"`
 	// Set when the user answered with a secret value, which is stored
 	// outside chat messages.
@@ -88,12 +88,25 @@ type ChatInlineCommentPayload struct {
 // it.
 const ChatQuestionAnswerPrefix = "Answer to ask_user_question call "
 
+// ChatSecretAnswerReport is the body of every secret question-answer part. The
+// server defines it, so no caller text reaches a secret part.
+func ChatSecretAnswerReport(toolCallID string) string {
+	return "The user gave a secret answer. Write {{secret:" + toolCallID + "}} where the value belongs in execute, write_file or edit_files input."
+}
+
 // NewChatQuestionAnswerPart builds a question-answer part. Its fallback is the
 // legacy answer text, so a reader without the contract still retires the
-// question.
+// question. A secret answer takes no body: the builder writes
+// ChatSecretAnswerReport instead.
 func NewChatQuestionAnswerPart(payload ChatQuestionAnswerPayload) (ChatMessagePart, error) {
 	if payload.ToolCallID == "" || strings.ContainsAny(payload.ToolCallID, "\r\n") {
 		return ChatMessagePart{}, xerrors.New("tool call ID must be one non-empty line")
+	}
+	if payload.Secret {
+		if payload.Body != "" || payload.Declined {
+			return ChatMessagePart{}, xerrors.New("a secret answer takes no body and can't be declined")
+		}
+		payload.Body = ChatSecretAnswerReport(payload.ToolCallID)
 	}
 	text := ChatQuestionAnswerPrefix + payload.ToolCallID + ":"
 	if payload.Body != "" {
@@ -135,11 +148,21 @@ func newVersionedPart(kind ChatPartKind, payload any, text string) (ChatMessageP
 }
 
 // DecodeChatQuestionAnswer returns the payload of a question-answer part, or
-// false when a reader must render the part from its fallback.
+// false when a reader must render the part from its fallback. The body of a
+// secret payload is always ChatSecretAnswerReport, whatever the row holds, and
+// a secret payload that is also declined is not decoded.
 func DecodeChatQuestionAnswer(p ChatMessagePart) (ChatQuestionAnswerPayload, bool) {
 	var payload ChatQuestionAnswerPayload
-	ok := decodeVersionedPart(p, ChatPartKindQuestionAnswer, &payload) && payload.ToolCallID != ""
-	return payload, ok
+	if !decodeVersionedPart(p, ChatPartKindQuestionAnswer, &payload) || payload.ToolCallID == "" {
+		return ChatQuestionAnswerPayload{}, false
+	}
+	if payload.Secret {
+		if payload.Declined {
+			return ChatQuestionAnswerPayload{}, false
+		}
+		payload.Body = ChatSecretAnswerReport(payload.ToolCallID)
+	}
+	return payload, true
 }
 
 // DecodeChatInlineComment returns the payload of an inline-comment part, or

@@ -4390,8 +4390,8 @@ export interface ChatQuestionAnswerPayload {
 	 */
 	readonly tool_call_id: string;
 	/**
-	 * The answer as the user wrote it, or the server's report of a secret
-	 * answer or a decline.
+	 * The answer as the user wrote it, or the server's report of a decline.
+	 * On a secret answer it is always ChatSecretAnswerReport.
 	 */
 	readonly body?: string;
 	/**
