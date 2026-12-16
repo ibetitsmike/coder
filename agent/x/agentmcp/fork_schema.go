@@ -14,14 +14,12 @@ import (
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 )
 
-// forkSchemaKeywords are the root keywords that local "$ref" pointers
-// depend on.
-var forkSchemaKeywords = []string{"$schema", "$ref", "$defs", "definitions"}
-
 // forkMaxKeptSchemaBytes bounds what the kept keywords and markers add to
 // the whole catalog, across every server, so the additions stay small next
 // to coderd's 4MiB aggregate push cap (maxContextAggregateBodyBytes in
-// coderd/agentapi/context.go).
+// coderd/agentapi/context.go). The catalog cannot see the other context
+// resources, so agent/agentcontext/fork_mcp_schema.go fits the additions
+// into the room the whole push leaves before each push.
 const forkMaxKeptSchemaBytes = 64 * 1024
 
 // forkMaxServerBodyBytes bounds the estimated wire size of a server's whole
@@ -130,7 +128,7 @@ func forkRefKeywords(listed []*mcp.Tool, i int) (map[string]any, bool) {
 	}
 	kept := map[string]any{}
 	refs := false
-	for _, key := range forkSchemaKeywords {
+	for _, key := range workspacesdk.ForkMCPSchemaKeywords {
 		if value, ok := schema[key]; ok {
 			kept[key] = value
 			refs = refs || key != "$schema"

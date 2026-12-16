@@ -9,3 +9,8 @@ package workspacesdk
 // schema do not resolve, so chatd must skip the tool instead of sending
 // the split schema to a model.
 const ForkMCPSchemaIncompleteKey = "x-coder-schema-incomplete"
+
+// ForkMCPSchemaKeywords are the root keywords of a tool's input schema that
+// local "$ref" pointers depend on. The agent keeps them next to the
+// properties and required split that upstream pushes.
+var ForkMCPSchemaKeywords = []string{"$schema", "$ref", "$defs", "definitions"}
