@@ -32920,7 +32920,8 @@ const docTemplate = `{
                 "fork-compaction-recovery",
                 "fork-task-tool",
                 "fork-tool-ordering",
-                "fork-chat-scratch"
+                "fork-chat-scratch",
+                "fork-versioned-parts"
             ],
             "x-enum-comments": {
                 "ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
@@ -32985,6 +32986,7 @@ const docTemplate = `{
                 "",
                 "",
                 "",
+                "",
                 ""
             ],
             "x-enum-varnames": [
@@ -33028,7 +33030,8 @@ const docTemplate = `{
                 "ExperimentForkCompactionRecovery",
                 "ExperimentForkTaskTool",
                 "ExperimentForkToolOrdering",
-                "ExperimentForkChatScratch"
+                "ExperimentForkChatScratch",
+                "ExperimentForkVersionedParts"
             ]
         },
         "codersdk.ExperimentRule": {

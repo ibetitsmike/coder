@@ -31,6 +31,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkTaskTool,
 	ExperimentForkToolOrdering,
 	ExperimentForkChatScratch,
+	ExperimentForkVersionedParts,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -129,6 +130,11 @@ const ExperimentForkToolOrdering Experiment = "fork-tool-ordering"
 // workspace and points TMPDIR of the commands that the chat runs at it, so
 // chats that share a workspace do not overwrite each other's temporary files.
 const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
+
+// ExperimentForkVersionedParts makes the server record the origin of every
+// chat message part it inserts, such as the user, an automation or another
+// chat, so the model prompt marks content that isn't the user's.
+const ExperimentForkVersionedParts Experiment = "fork-versioned-parts"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".
