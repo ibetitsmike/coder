@@ -717,7 +717,7 @@ func (p *Server) CreateChat(ctx context.Context, opts CreateOptions) (database.C
 	var loop *forkLoop
 	// A subagent's first message comes from its parent's model, not a user.
 	if !opts.ParentChatID.Valid {
-		contentParts, loop, err = p.forkLoopCommand(contentParts)
+		contentParts, loop, err = p.forkLoopCommandFrom(forkCreateOrigin(ctx, opts), contentParts)
 		if err != nil {
 			return database.Chat{}, err
 		}
@@ -802,7 +802,7 @@ func (p *Server) CreateChat(ctx context.Context, opts CreateOptions) (database.C
 	}
 	initialMessages = append(initialMessages, systemMessage(workspaceAwarenessContent, opts.ModelConfigID))
 	if len(contentParts) > 0 {
-		contentParts = p.forkStampCreateOrigins(opts, submittedParts, contentParts)
+		contentParts = p.forkStampCreateOrigins(ctx, opts, submittedParts, contentParts)
 		userContent, marshalErr := chatprompt.MarshalParts(contentParts)
 		if marshalErr != nil {
 			return database.Chat{}, xerrors.Errorf("marshal initial user content: %w", marshalErr)
