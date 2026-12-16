@@ -363,8 +363,14 @@ Refer to [Workflows on Coder Agents](../fork/workflows.md) for scripts, limits, 
 
 ## Chat scratch directories
 
-With the `fork-chat-scratch` experiment, each chat with a workspace gets its own temporary directory there, and the commands it runs get that directory as `TMPDIR`.
-Refer to [Chat scratch directories](../fork/chat-scratch.md) for the path, what the model is told, and what chats on one workspace still share.
+With the `fork-chat-scratch` experiment, each chat with a workspace gets its own temporary directory there, `~/.coder/chats/<chat ID>/tmp`, with mode `0700`.
+Commands that the chat runs with the `execute` tool get that directory as `TMPDIR`, unless they set `TMPDIR` themselves, and the model is asked to write its temporary files there.
+To turn it on, start the server with `--experiments=fork-chat-scratch` or add `fork-chat-scratch` to `CODER_EXPERIMENTS`.
+
+The directory separates temporary files only and isn't an access-control boundary.
+Chats on one workspace still share the working directory, the git checkout, the home directory, ports, processes, and any fixed path such as `/tmp/out.txt`.
+For separate files or a separate machine, use the worktree or workspace isolation of the `fork-subagent-isolation` experiment.
+The full page, [Chat scratch directories](https://github.com/ibetitsmike/coder/blob/main/docs/fork/chat-scratch.md), is in this fork's repository.
 
 ## Saved workflow administration
 
