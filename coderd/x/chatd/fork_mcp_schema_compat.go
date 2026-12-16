@@ -159,27 +159,27 @@ func (p *Server) forkWithPendingSchemaNotice(ctx context.Context, prepared turnE
 
 // forkCommitPendingSchemaNotice stores the pending notice of ctx in the
 // transaction that finishes the turn, unless the step already stored it.
-// It returns the snapshot the finish transition must use: nil after a
-// commit, because the commit wrote the chat.
-func forkCommitPendingSchemaNotice(ctx context.Context, tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) (*chatstate.ChatSnapshot, error) {
+// It only appends a message, so the snapshot stays valid for the finish
+// transition.
+func forkCommitPendingSchemaNotice(ctx context.Context, tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
 	pending, ok := ctx.Value(forkSchemaNoticeKey{}).(forkPendingSchemaNotice)
-	if !ok || chatstate.AllowedExecutionTransitionOutputs(snapshot.State(), chatstate.TransitionCommitStep) == nil {
-		return snapshot, nil
+	if !ok {
+		return nil
 	}
 	later, err := store.GetChatMessagesByChatID(ctx, database.GetChatMessagesByChatIDParams{
 		ChatID:  snapshot.Chat.ID,
 		AfterID: pending.afterID,
 	})
 	if err != nil {
-		return nil, xerrors.Errorf("load messages for MCP schema notice: %w", err)
+		return xerrors.Errorf("load messages for MCP schema notice: %w", err)
 	}
 	for _, msg := range later {
 		if forkIsSchemaNotice(msg, pending.notice) {
-			return snapshot, nil
+			return nil
 		}
 	}
-	if _, err := tx.CommitStep(chatstate.CommitStepInput{Snapshot: snapshot, Messages: []chatstate.Message{pending.row}}); err != nil {
-		return nil, xerrors.Errorf("commit MCP schema notice: %w", err)
+	if err := tx.ForkAppendNotice(pending.row); err != nil {
+		return xerrors.Errorf("store MCP schema notice: %w", err)
 	}
-	return nil, nil
+	return nil
 }

@@ -1790,8 +1790,7 @@ func (s *taskStarter) finishGenerationTurnWithoutHook(
 		if _, err := verifyLockedGenerationFence(snapshot, input, fence); err != nil {
 			return xerrors.Errorf("verify generation fence: %w", err)
 		}
-		snapshot, err := forkCommitPendingSchemaNotice(ctx, tx, store, snapshot)
-		if err != nil {
+		if err := forkCommitPendingSchemaNotice(ctx, tx, store, snapshot); err != nil {
 			return err
 		}
 		finishResult, err := tx.FinishTurn(chatstate.FinishTurnInput{Snapshot: snapshot})
@@ -1859,8 +1858,7 @@ func (s *taskStarter) finishGenerationTurn(
 		if _, err := verifyLockedGenerationFence(snapshot, input, fence); err != nil {
 			return xerrors.Errorf("verify generation fence: %w", err)
 		}
-		snapshot, err := forkCommitPendingSchemaNotice(ctx, tx, store, snapshot)
-		if err != nil {
+		if err := forkCommitPendingSchemaNotice(ctx, tx, store, snapshot); err != nil {
 			return err
 		}
 		if len(stopMessages) > 0 {
@@ -1925,8 +1923,7 @@ func (s *taskStarter) finishGenerationError(
 		if _, err := verifyLockedGenerationFence(snapshot, input, fence); err != nil {
 			return xerrors.Errorf("verify generation fence: %w", err)
 		}
-		snapshot, err := forkCommitPendingSchemaNotice(ctx, tx, store, snapshot)
-		if err != nil {
+		if err := forkCommitPendingSchemaNotice(ctx, tx, store, snapshot); err != nil {
 			return err
 		}
 		if _, err := tx.FinishError(chatstate.FinishErrorInput{Snapshot: snapshot, LastError: lastError}); err != nil {
