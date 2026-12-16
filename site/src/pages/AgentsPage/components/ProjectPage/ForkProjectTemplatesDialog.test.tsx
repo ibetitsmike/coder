@@ -75,7 +75,16 @@ describe("ForkProjectTemplatesDialog", () => {
 		dashboard.experiments = [];
 	});
 
-	it("attaches a chosen template", async () => {
+	it("attaches a chosen template and offers only attachable ones", async () => {
+		// The ineligible templates share the eligible one's name, so the
+		// option lookup below fails if any of them is offered.
+		vi.mocked(API.getTemplates).mockResolvedValue([
+			MockTemplate,
+			{ ...MockTemplate, id: "deprecated", deprecated: true },
+			{ ...MockTemplate, id: "no-agents", agents_allowed: false },
+			{ ...MockTemplate, id: "other-org", organization_id: "other" },
+			{ ...MockTemplate, id: MockChatProjectTemplate.id },
+		]);
 		const attach = vi
 			.spyOn(forkChatProjectTemplatesApi, "attachChatProjectTemplate")
 			.mockResolvedValue();
@@ -97,23 +106,6 @@ describe("ForkProjectTemplatesDialog", () => {
 			),
 		);
 		expect(updateProject).not.toHaveBeenCalled();
-	});
-
-	it("offers only templates that can be attached", async () => {
-		vi.mocked(API.getTemplates).mockResolvedValue([
-			MockTemplate,
-			{ ...MockTemplate, id: "deprecated", deprecated: true },
-			{ ...MockTemplate, id: "no-agents", agents_allowed: false },
-			{ ...MockTemplate, id: "other-org", organization_id: "other" },
-			{ ...MockTemplate, id: MockChatProjectTemplate.id },
-		]);
-		const user = renderDialog(MockChatProjectWithTemplates);
-
-		await user.click(
-			await screen.findByRole("combobox", { name: "Attach a template" }),
-		);
-		const options = await screen.findAllByRole("option");
-		expect(options).toHaveLength(1);
 	});
 
 	it("keeps the loaded templates attachable when a refetch fails", async () => {
@@ -184,6 +176,23 @@ describe("ForkProjectTemplatesDialog", () => {
 		const user = renderDialog(MockChatProjectWithTemplates);
 
 		await chooseOption(user, "Default template", "None");
+
+		await waitFor(() =>
+			expect(updateProject).toHaveBeenCalledWith(
+				MockChatProject.organization_id,
+				MockChatProject.id,
+				{ default_template: { template_id: noDefault } },
+			),
+		);
+	});
+
+	it("clears a default the editor cannot see", async () => {
+		const user = renderDialog({
+			...MockChatProjectWithTemplates,
+			default_template: undefined,
+		});
+
+		await user.click(screen.getByRole("button", { name: "Clear default" }));
 
 		await waitFor(() =>
 			expect(updateProject).toHaveBeenCalledWith(

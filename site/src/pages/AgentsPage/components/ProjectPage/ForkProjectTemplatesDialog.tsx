@@ -113,6 +113,9 @@ export const ForkProjectTemplatesDialog: React.FC<
 		defaultTemplateId === noDefaultTemplateId ||
 		attached.some((template) => template.id === defaultTemplateId);
 	const hiddenCount = project.hidden_template_count;
+	// The API omits a default the caller cannot read, so None may hide a
+	// real default. Offer an explicit clear without naming the template.
+	const mayHideDefault = !project.default_template && hiddenCount > 0;
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
@@ -272,6 +275,25 @@ export const ForkProjectTemplatesDialog: React.FC<
 							Changing the default template clears the default preset and
 							parameters set for the old one.
 						</p>
+						{canEdit && mayHideDefault && (
+							<div className="flex items-center justify-between gap-4">
+								<p className="m-0 text-xs text-content-secondary">
+									A template you cannot access may be the default.
+								</p>
+								<Button
+									size="sm"
+									variant="outline"
+									disabled={isPending}
+									onClick={() =>
+										update({
+											default_template: { template_id: noDefaultTemplateId },
+										})
+									}
+								>
+									Clear default
+								</Button>
+							</div>
+						)}
 					</div>
 					{!canEdit && (
 						<p className="m-0 text-content-secondary">

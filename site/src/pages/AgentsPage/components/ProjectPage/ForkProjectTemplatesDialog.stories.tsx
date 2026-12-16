@@ -120,6 +120,15 @@ export const UnavailableDefault: Story = {
 	},
 };
 
+export const HiddenDefault: Story = {
+	args: {
+		project: { ...MockChatProjectWithTemplates, default_template: undefined },
+	},
+	play: async () => {
+		await screen.findByRole("button", { name: "Clear default" });
+	},
+};
+
 export const TemplatesLoading: Story = {
 	parameters: { queries: [] },
 	beforeEach: () => {
