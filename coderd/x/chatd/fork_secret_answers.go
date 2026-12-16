@@ -97,6 +97,14 @@ func (t secretAnswerTool) SerialToolCalls() bool {
 	return ok && serial.SerialToolCalls()
 }
 
+func (t secretAnswerTool) ToolCallOrderKey(input string) string {
+	ordered, ok := t.AgentTool.(interface{ ToolCallOrderKey(string) string })
+	if !ok {
+		return ""
+	}
+	return ordered.ToolCallOrderKey(input)
+}
+
 func (t secretAnswerTool) HaltedToolCallError() (string, bool) {
 	halting, ok := t.AgentTool.(interface{ HaltedToolCallError() (string, bool) })
 	if !ok {
