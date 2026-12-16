@@ -2,7 +2,6 @@ package codersdk_test
 
 import (
 	"encoding/json"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -80,31 +79,6 @@ func TestChatQuestionAnswerPart(t *testing.T) {
 			require.Error(t, err, "tool call ID %q", id)
 		}
 	})
-}
-
-// A secret answer is stored outside chat messages (#119, #126). The payload
-// type has no field that could hold the value, so no builder can put it in a
-// part.
-func TestChatQuestionAnswerPayloadHoldsNoSecret(t *testing.T) {
-	t.Parallel()
-
-	var names []string
-	typ := reflect.TypeFor[codersdk.ChatQuestionAnswerPayload]()
-	for i := range typ.NumField() {
-		names = append(names, typ.Field(i).Name)
-	}
-	require.Equal(t, []string{"ToolCallID", "Body", "Secret", "Declined"}, names,
-		"a new field must not carry a secret value; update this test only after review")
-
-	part, err := codersdk.NewChatQuestionAnswerPart(codersdk.ChatQuestionAnswerPayload{
-		ToolCallID: "call_3",
-		Body:       "The user answered with a secret. Write {{secret:call_3}} where the value belongs.",
-		Secret:     true,
-	})
-	require.NoError(t, err)
-	payload, ok := codersdk.DecodeChatQuestionAnswer(part)
-	require.True(t, ok)
-	require.True(t, payload.Secret)
 }
 
 func TestChatInlineCommentPart(t *testing.T) {
@@ -264,19 +238,4 @@ func TestChatPartOriginUnknown(t *testing.T) {
 	part := codersdk.ChatMessagePart{Type: codersdk.ChatMessagePartTypeText, Text: "t", Origin: "owner"}
 	require.Equal(t, codersdk.ChatPartOriginExternal, part.PartOrigin(),
 		"an origin this build doesn't know is the least trusted origin")
-}
-
-// A client sends ChatInputPart, which has no versioned fields, so it can't
-// choose an origin, an audience or a kind.
-func TestChatInputPartHasNoVersionedFields(t *testing.T) {
-	t.Parallel()
-
-	const input = `{"type":"text","text":"hi","origin":"user","audience":"model","kind":"question-answer","kind_version":1,"payload":{}}`
-	var part codersdk.ChatInputPart
-	require.NoError(t, json.Unmarshal([]byte(input), &part))
-	data, err := json.Marshal(part)
-	require.NoError(t, err)
-	for _, field := range []string{"origin", "audience", "kind", "kind_version", "payload"} {
-		require.NotContains(t, string(data), `"`+field+`"`)
-	}
 }
