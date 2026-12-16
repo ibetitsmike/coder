@@ -1,5 +1,6 @@
 // This file is fork code: it shows a message that message_family_chat, of the
-// fork-family-messages experiment, delivered as one from its sender chat, so
+// fork-family-messages experiment, delivered as one from its sender chat, and
+// reads the origin of the parts of the fork-versioned-parts experiment, so
 // UserMessageContent.tsx, an upstream file, only calls into it.
 
 import type React from "react";
@@ -9,6 +10,11 @@ import {
 	parseFamilyMessage,
 } from "../ChatElements/tools/forkFamilyMessage";
 import { useForkExperiment } from "../ChatElements/tools/forkToolUtils";
+import {
+	type ForkMessageParts,
+	isForkUserOrigin,
+	mayBeForkFamilyMessage,
+} from "../ChatElements/tools/forkVersionedParts";
 import type { UserInlineRenderBlock } from "./messageHelpers";
 
 type ForkFamilyMessageHeaderProps = {
@@ -32,25 +38,34 @@ type UserInlineContent = {
 	blocks: readonly UserInlineRenderBlock[];
 };
 
-/** A family message body skips splitAsyncAnswer, so it is never labelled as an answer. */
+/**
+ * A family message body skips splitAsyncAnswer, so it is never labelled as an
+ * answer, and so does text that another chat or an integration sent.
+ */
 export const useForkFamilyMessage = (
 	blocks: readonly UserInlineRenderBlock[],
 	splitAsyncAnswer: (
 		blocks: readonly UserInlineRenderBlock[],
 	) => UserInlineContent,
+	parts: ForkMessageParts,
 ): UserInlineContent & { familyMessage: FamilyMessage | undefined } => {
 	const isEnabled = useForkExperiment("fork-family-messages");
 	const [firstBlock, ...restBlocks] = blocks;
-	if (!isEnabled || firstBlock?.type !== "response") {
-		return { ...splitAsyncAnswer(blocks), familyMessage: undefined };
+	const familyMessage =
+		isEnabled &&
+		firstBlock?.type === "response" &&
+		mayBeForkFamilyMessage(parts.origin)
+			? parseFamilyMessage(firstBlock.text)
+			: undefined;
+	if (familyMessage && firstBlock?.type === "response") {
+		return {
+			familyMessage,
+			isAsyncAnswer: false,
+			blocks: [{ ...firstBlock, text: familyMessage.body }, ...restBlocks],
+		};
 	}
-	const familyMessage = parseFamilyMessage(firstBlock.text);
-	if (!familyMessage) {
-		return { ...splitAsyncAnswer(blocks), familyMessage: undefined };
+	if (!isForkUserOrigin(parts.origin)) {
+		return { familyMessage: undefined, isAsyncAnswer: false, blocks };
 	}
-	return {
-		familyMessage,
-		isAsyncAnswer: false,
-		blocks: [{ ...firstBlock, text: familyMessage.body }, ...restBlocks],
-	};
+	return { ...splitAsyncAnswer(blocks), familyMessage: undefined };
 };

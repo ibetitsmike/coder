@@ -135,6 +135,7 @@ export const UserMessageContent: React.FC<{
 	const inlineContent = useForkFamilyMessage(
 		displayState.userInlineContent,
 		splitAsyncAnswer,
+		displayState.forkParts,
 	);
 	const body = (
 		<Response

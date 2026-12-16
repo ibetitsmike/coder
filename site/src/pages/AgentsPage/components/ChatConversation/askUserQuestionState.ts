@@ -1,5 +1,9 @@
 import type * as TypesGen from "#/api/typesGenerated";
 import { isAfter } from "#/utils/time";
+import {
+	getForkMessageOrigin,
+	isForkUserOrigin,
+} from "../ChatElements/tools/forkVersionedParts";
 import { isAsyncAskUserQuestionResult } from "../ChatElements/tools/utils";
 import { isPendingRowID } from "./chatStore";
 import { getMessageText, parseAsyncAnswerContent } from "./messageParsing";
@@ -93,7 +97,14 @@ export const deriveAskUserQuestionState = (
 			}
 		} else if (pendingBlockingTool !== undefined) {
 			isLatestAnswered = true;
-			const responseText = getMessageText(message.content);
+			// Any visible message ends a blocking question, but only the user's
+			// own text is its answer, not text another chat or an integration
+			// sent.
+			const responseText = isForkUserOrigin(
+				getForkMessageOrigin(message.content),
+			)
+				? getMessageText(message.content)
+				: "";
 			if (responseText.length > 0) {
 				responseTextByTool.set(pendingBlockingTool, responseText);
 			}

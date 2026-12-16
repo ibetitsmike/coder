@@ -24,6 +24,11 @@ import {
 import { isPendingRowID } from "./ChatConversation/chatStore";
 import { parseAsyncAnswer } from "./ChatElements/tools/asyncAnswer";
 import { parseFamilyMessage } from "./ChatElements/tools/forkFamilyMessage";
+import {
+	getForkPartOrigin,
+	isForkUserOrigin,
+	mayBeForkFamilyMessage,
+} from "./ChatElements/tools/forkVersionedParts";
 import { SkillChip } from "./ChatMessageInput/SkillChip";
 
 type QueuedMessagesListProps = {
@@ -65,10 +70,14 @@ export const getQueuedMessageInfo = (
 				(previewParts.length > 0 && part.text?.includes("\n")))
 		) {
 			const familyMessage =
-				previewParts.length === 0 ? parseFamilyMessage(part.text) : undefined;
+				previewParts.length === 0 &&
+				mayBeForkFamilyMessage(getForkPartOrigin(part))
+					? parseFamilyMessage(part.text)
+					: undefined;
 			previewParts.push({
 				type: "text",
 				text: familyMessage?.body ?? part.text,
+				origin: part.origin,
 			});
 		} else if (part.type === "skill-invocation") {
 			previewParts.push(part);
@@ -113,7 +122,9 @@ const QueuedMessagePreview: React.FC<{
 	}
 	const [firstPart, ...restParts] = parts;
 	const asyncAnswer =
-		firstPart.type === "text" ? parseAsyncAnswer(firstPart.text) : undefined;
+		firstPart.type === "text" && isForkUserOrigin(getForkPartOrigin(firstPart))
+			? parseAsyncAnswer(firstPart.text)
+			: undefined;
 	const firstLine = getFirstLinePreview(
 		asyncAnswer
 			? [{ type: "text", text: asyncAnswer.body }, ...restParts]

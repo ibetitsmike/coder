@@ -8,6 +8,11 @@ import {
 } from "../ChatElements/tools/asyncAnswer";
 import { parseFamilyMessage } from "../ChatElements/tools/forkFamilyMessage";
 import {
+	getForkPartOrigin,
+	isForkUserOrigin,
+	mayBeForkFamilyMessage,
+} from "../ChatElements/tools/forkVersionedParts";
+import {
 	getProvidedSubagentTitle,
 	getSubagentChatId,
 	getSubagentDescriptor,
@@ -424,7 +429,9 @@ const withoutAsyncAnswerPrefix = (
 	if (firstPart?.type !== "text") {
 		return content;
 	}
-	const answer = parseAsyncAnswer(firstPart.text);
+	const answer = isForkUserOrigin(getForkPartOrigin(firstPart))
+		? parseAsyncAnswer(firstPart.text)
+		: undefined;
 	return answer
 		? [{ ...firstPart, text: answer.body }, ...content.slice(1)]
 		: content;
@@ -446,7 +453,8 @@ export const parseAsyncAnswerContent = (
 	const firstPart = content?.at(0);
 	const answer =
 		firstPart?.type === "text" ? parseAsyncAnswer(firstPart.text) : undefined;
-	if (!answer) {
+	// Text that another chat or an integration sent is never an answer.
+	if (!answer || !isForkUserOrigin(getForkPartOrigin(firstPart))) {
 		return undefined;
 	}
 	const body = answer.body + getMessageText(content?.slice(1));
@@ -469,7 +477,8 @@ export const getEditableContentPayload = (
 	// message works on the body, or it would resend the envelope.
 	const firstPart = content?.at(0);
 	const familyBody =
-		firstPart?.type === "text"
+		firstPart?.type === "text" &&
+		mayBeForkFamilyMessage(getForkPartOrigin(firstPart))
 			? parseFamilyMessage(firstPart.text)?.body
 			: undefined;
 	const text =
