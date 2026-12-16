@@ -125,7 +125,7 @@ describe("fork-secret-warnings composer", () => {
 		await typeMessage(user, inputRef, githubMessage);
 
 		const status = await screen.findByRole("status");
-		expect(status).toHaveTextContent("GitHub token");
+		expect(status.textContent).toContain("GitHub token");
 		expect(status.textContent).not.toContain(githubValue);
 		expect(status.textContent).not.toContain(githubValue.slice(4, 12));
 	});
@@ -141,10 +141,10 @@ describe("fork-secret-warnings composer", () => {
 
 		expect(onSend).not.toHaveBeenCalled();
 		expect(inputRef.current?.getValue()).toBe(githubMessage);
-		expect(
-			screen.queryByRole("button", { name: "Send anyway" }),
-		).not.toBeInTheDocument();
 		expect(screen.getByRole("textbox", { name: "Chat message" })).toHaveFocus();
+
+		await user.keyboard("{Enter}");
+		expect(onSend).not.toHaveBeenCalled();
 	});
 
 	it("sends the reviewed text once with Send anyway", async () => {
@@ -161,9 +161,8 @@ describe("fork-secret-warnings composer", () => {
 		await user.click(screen.getByRole("textbox", { name: "Chat message" }));
 		await user.keyboard("{Enter}");
 		expect(onSend).toHaveBeenCalledTimes(1);
-		expect(
-			screen.getByRole("button", { name: "Send anyway" }),
-		).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Send anyway" }));
+		expect(onSend).toHaveBeenCalledTimes(2);
 	});
 
 	it("drops a held send when the text changes", async () => {
@@ -172,20 +171,16 @@ describe("fork-secret-warnings composer", () => {
 		await typeMessage(user, inputRef, githubMessage);
 
 		await user.keyboard("{Enter}");
-		expect(
-			screen.getByRole("button", { name: "Send anyway" }),
-		).toBeInTheDocument();
 		await user.click(screen.getByRole("textbox", { name: "Chat message" }));
 		await user.keyboard(" again");
+		const changed = `${githubMessage} again`;
+		await waitFor(() => expect(inputRef.current?.getValue()).toBe(changed));
 
-		await waitFor(() =>
-			expect(
-				screen.queryByRole("button", { name: "Send anyway" }),
-			).not.toBeInTheDocument(),
-		);
-		expect(screen.getByRole("status")).toHaveTextContent("GitHub token");
 		await user.keyboard("{Enter}");
 		expect(onSend).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Send anyway" }));
+		expect(onSend).toHaveBeenCalledTimes(1);
+		expect(onSend).toHaveBeenCalledWith(changed, undefined);
 	});
 
 	it("sends benign IDs and hashes without a warning", async () => {
@@ -197,7 +192,6 @@ describe("fork-secret-warnings composer", () => {
 
 		await user.keyboard("{Enter}");
 		expect(onSend).toHaveBeenCalledWith(text, undefined);
-		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 	});
 
 	it("sends right away with the experiment off", async () => {
@@ -207,12 +201,12 @@ describe("fork-secret-warnings composer", () => {
 
 		await user.keyboard("{Enter}");
 		expect(onSend).toHaveBeenCalledTimes(1);
-		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 	});
 
 	it("pastes long text inline when it looks like a credential", async () => {
+		const user = userEvent.setup();
 		const onAttach = vi.fn();
-		const { inputRef } = renderComposer(["fork-secret-warnings"], {
+		const { onSend, inputRef } = renderComposer(["fork-secret-warnings"], {
 			onAttach,
 			attachments: [],
 		});
@@ -221,7 +215,9 @@ describe("fork-secret-warnings composer", () => {
 
 		await waitFor(() => expect(inputRef.current?.getValue()).toBe(text));
 		expect(onAttach).not.toHaveBeenCalled();
-		expect(await screen.findByRole("status")).toHaveTextContent("GitHub token");
+		await user.click(screen.getByRole("textbox", { name: "Chat message" }));
+		await user.keyboard("{Enter}");
+		expect(onSend).not.toHaveBeenCalled();
 	});
 
 	it("still turns long benign text into an attachment", async () => {

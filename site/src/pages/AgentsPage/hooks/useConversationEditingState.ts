@@ -394,8 +394,11 @@ export function useConversationEditingState(deps: {
 			// persisted; the initialEditorState React state is stale.
 			setDraftBeforeEdit({
 				text: inputValueRef.current,
-				editorState: parseStoredDraft(localStorage.getItem(draftStorageKey))
-					.editorState,
+				editorState: blocksForkSecretDraft(
+					serializedEditorStateRef.current ?? "",
+				)
+					? serializedEditorStateRef.current
+					: parseStoredDraft(localStorage.getItem(draftStorageKey)).editorState,
 			});
 		}
 		loadEditorText(text, editorState);

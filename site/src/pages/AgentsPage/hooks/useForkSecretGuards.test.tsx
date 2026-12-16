@@ -83,6 +83,8 @@ describe("useConversationEditingState with fork-secret-warnings", () => {
 
 	const renderEditing = (experiments: Experiment[]) => {
 		const content = new Map<number, string>();
+		const chatInputRef = createRef<ChatMessageInputRef>();
+		const inputValueRef = { current: "" };
 		const hook = renderHook(
 			({ markedID }: { markedID: number | null }) => {
 				const [composerMode, setComposerMode] =
@@ -91,8 +93,8 @@ describe("useConversationEditingState with fork-secret-warnings", () => {
 				const editing = useConversationEditingState({
 					chatID,
 					onSend: vi.fn().mockResolvedValue(undefined),
-					chatInputRef: createRef<ChatMessageInputRef>(),
-					inputValueRef: { current: "" },
+					chatInputRef,
+					inputValueRef,
 					composerMode,
 					setComposerMode,
 					target,
@@ -150,6 +152,33 @@ describe("useConversationEditingState with fork-secret-warnings", () => {
 			result.current.handleContentChange(secretMessage, secretMessage, false),
 		);
 		expect(localStorage.getItem(queuedKey)).toBe(saved);
+	});
+
+	it("restores the unstored draft when an edit is canceled", () => {
+		const { result, beginQueuedEdit } = renderEditing(on);
+		const stateOf = (text: string) =>
+			JSON.stringify({
+				root: {
+					type: "root",
+					children: [{ type: "paragraph", children: [{ type: "text", text }] }],
+				},
+			});
+		act(() =>
+			result.current.handleContentChange("deploy", stateOf("deploy"), false),
+		);
+		act(() =>
+			result.current.handleContentChange(
+				secretMessage,
+				stateOf(secretMessage),
+				false,
+			),
+		);
+		act(() => beginQueuedEdit({ kind: "queued", id: 7 }, "queued text"));
+		act(() => result.current.handleCancelEdit());
+
+		expect(result.current.editorInitialValue).toBe(secretMessage);
+		expect(result.current.initialEditorState).toBe(stateOf(secretMessage));
+		expect(localStorage.getItem(draftKey)).toBe(stateOf("deploy"));
 	});
 
 	it("stores the chat draft with the experiment off", () => {
