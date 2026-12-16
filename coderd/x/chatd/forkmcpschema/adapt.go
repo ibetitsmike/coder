@@ -270,8 +270,8 @@ func toGemini(value any) map[string]any {
 // shapeKeywords are the keywords that an anyOf or oneOf branch lends to the
 // Gemini copy. Gemini has no union, so the first branch picks the type.
 // Constraints of one branch would reject the arguments of another branch,
-// so they are not merged.
-var shapeKeywords = setOf("type", "items", "prefixItems", "title", "description")
+// so they are not merged. Item schemas merge in mergeUnionItems.
+var shapeKeywords = setOf("type", "title", "description")
 
 // flattenComposition merges allOf, anyOf and oneOf branches into s. Keywords
 // of s win over keywords of a branch, and properties are unioned. Required
@@ -357,7 +357,11 @@ func mergeUnion(dst map[string]any, branches []map[string]any) {
 				setDefault(dst, keyword, value)
 			}
 		}
+		if types, ok := b["type"].([]any); ok && slices.Contains(types, any("null")) {
+			dst["nullable"] = true
+		}
 	}
+	mergeUnionItems(dst, branches)
 	var names []string
 	defs := map[string][]any{}
 	for _, b := range branches {
@@ -406,6 +410,65 @@ func mergeUnion(dst map[string]any, branches []map[string]any) {
 	}
 	if allStrings(enum) {
 		setDefault(dst, "enum", dedupe(enum))
+	}
+}
+
+// mergeUnionItems gives dst one items schema that holds the items of every
+// branch that accepts an array. A branch without a type accepts arrays too.
+// When such a branch leaves its items unconstrained or holds a tuple, or
+// when the item schemas differ in type, dst gets no items schema, since a
+// Gemini schema holds one type.
+func mergeUnionItems(dst map[string]any, branches []map[string]any) {
+	if _, ok := dst["items"]; ok {
+		return
+	}
+	if _, ok := dst["prefixItems"]; ok {
+		return
+	}
+	var items []any
+	var first map[string]any
+	for _, b := range branches {
+		if !acceptsArray(b["type"]) {
+			continue
+		}
+		_, isTuple := b["prefixItems"]
+		schema, ok := b["items"].(map[string]any)
+		if isTuple || !ok {
+			return
+		}
+		if first == nil {
+			first = schema
+		} else if !sameType(first, schema) {
+			return
+		}
+		items = append(items, schema)
+	}
+	switch len(items) {
+	case 0:
+	case 1:
+		dst["items"] = items[0]
+	default:
+		dst["items"] = map[string]any{"anyOf": items}
+	}
+}
+
+// sameType reports whether two schemas name the same single type.
+func sameType(a, b map[string]any) bool {
+	t, ok := a["type"].(string)
+	return ok && b["type"] == t
+}
+
+// acceptsArray reports whether a type keyword admits a JSON array.
+func acceptsArray(value any) bool {
+	switch t := value.(type) {
+	case nil:
+		return true
+	case string:
+		return t == "array"
+	case []any:
+		return slices.Contains(t, any("array"))
+	default:
+		return false
 	}
 }
 

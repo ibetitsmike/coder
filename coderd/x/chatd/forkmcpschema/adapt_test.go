@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"charm.land/fantasy/schema"
@@ -116,25 +117,80 @@ func TestAdaptNeverTightens(t *testing.T) {
 		name:     "UnionBooleanBranch",
 		schema:   `{"properties": {"p": {"anyOf": [{"type": "object", "properties": {"a": {"type": "string"}}}, true]}}}`,
 		instance: `{"p": {"a": 1}}`,
+	}, {
+		name:     "UnionArrayItemsCombine",
+		schema:   `{"properties": {"p": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "array", "items": {"type": "integer"}}]}}}`,
+		instance: `{"p": [1]}`,
+	}, {
+		name:     "UnionArrayItemsCombineFirstBranch",
+		schema:   `{"properties": {"p": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "array", "items": {"type": "integer"}}]}}}`,
+		instance: `{"p": ["a"]}`,
+	}, {
+		name:     "UnionArrayObjectItemsCombine",
+		schema:   `{"properties": {"p": {"anyOf": [{"type": "array", "items": {"type": "object", "properties": {"a": {"type": "string"}}}}, {"type": "array", "items": {"type": "object", "properties": {"b": {"type": "integer"}}}}]}}}`,
+		instance: `{"p": [{"a": 1, "b": 2}]}`,
+	}, {
+		name:     "UnionArrayItemsUnconstrainedInOtherBranch",
+		schema:   `{"properties": {"p": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "array"}]}}}`,
+		instance: `{"p": [1]}`,
+	}, {
+		name:     "UnionArrayItemsUntypedBranch",
+		schema:   `{"properties": {"p": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"minItems": 2}]}}}`,
+		instance: `{"p": [1, 2]}`,
+	}, {
+		name:     "UnionArrayItemsTupleBranch",
+		schema:   `{"properties": {"p": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "array", "prefixItems": [{"type": "integer"}]}]}}}`,
+		instance: `{"p": [1, true]}`,
+	}, {
+		name:     "UnionNullInLaterTypeList",
+		schema:   `{"properties": {"p": {"anyOf": [{"type": "string"}, {"type": ["string", "null"]}]}}}`,
+		instance: `{"p": null}`,
+	}, {
+		name:     "UnionNullTypeBranch",
+		schema:   `{"properties": {"p": {"oneOf": [{"type": "string"}, {"type": "null"}]}}}`,
+		instance: `{"p": null}`,
 	}} {
 		for _, family := range []forkmcpschema.Family{forkmcpschema.FamilyOpenAI, forkmcpschema.FamilyAnthropic, forkmcpschema.FamilyGoogle} {
-			t.Run(fmt.Sprintf("%s/%s", tc.name, family), func(t *testing.T) {
-				t.Parallel()
+			for _, reversed := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/reversed=%t", tc.name, family, reversed), func(t *testing.T) {
+					t.Parallel()
 
-				var original map[string]any
-				require.NoError(t, json.Unmarshal([]byte(tc.schema), &original))
-				properties, required, err := forkmcpschema.Adapt(original, family)
-				require.NoError(t, err)
-				adapted := map[string]any{"type": "object", "properties": properties}
-				if len(required) > 0 {
-					adapted["required"] = required
-				}
-				requireValid(t, original, tc.instance)
-				if family == forkmcpschema.FamilyGoogle {
-					adapted = openAPINullable(adapted).(map[string]any)
-				}
-				requireValid(t, adapted, tc.instance)
-			})
+					var original map[string]any
+					require.NoError(t, json.Unmarshal([]byte(tc.schema), &original))
+					if reversed {
+						reverseBranches(original)
+					}
+					properties, required, err := forkmcpschema.Adapt(original, family)
+					require.NoError(t, err)
+					adapted := map[string]any{"type": "object", "properties": properties}
+					if len(required) > 0 {
+						adapted["required"] = required
+					}
+					requireValid(t, original, tc.instance)
+					if family == forkmcpschema.FamilyGoogle {
+						adapted = openAPINullable(adapted).(map[string]any)
+					}
+					requireValid(t, adapted, tc.instance)
+				})
+			}
+		}
+	}
+}
+
+// reverseBranches reverses every anyOf and oneOf branch list in value, so
+// a case also runs with the branches in the other order.
+func reverseBranches(value any) {
+	switch v := value.(type) {
+	case map[string]any:
+		for keyword, child := range v {
+			if list, ok := child.([]any); ok && (keyword == "anyOf" || keyword == "oneOf") {
+				slices.Reverse(list)
+			}
+			reverseBranches(child)
+		}
+	case []any:
+		for _, child := range v {
+			reverseBranches(child)
 		}
 	}
 }
