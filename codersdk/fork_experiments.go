@@ -29,6 +29,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkSandboxProvisioner,
 	ExperimentForkCompactionRecovery,
 	ExperimentForkTaskTool,
+	ExperimentForkChatScratch,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -116,6 +117,11 @@ const ExperimentForkCompactionRecovery Experiment = "fork-compaction-recovery"
 // onto spawn_agent, wait_agent and message_agent, when the chat has
 // spawn_agent.
 const ExperimentForkTaskTool Experiment = "fork-task-tool"
+
+// ExperimentForkChatScratch gives each chat its own scratch directory in the
+// workspace and points TMPDIR of the commands that the chat runs at it, so
+// chats that share a workspace do not overwrite each other's temporary files.
+const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".

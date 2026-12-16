@@ -96,6 +96,7 @@ func (api *API) handleStartProcess(rw http.ResponseWriter, r *http.Request) {
 	if id == uuid.Nil {
 		id = uuid.New()
 	}
+	api.forkApplyChatScratch(r, chat.ID, &req)
 
 	proc, err := api.manager.start(req, chat.ID, id.String())
 	if err != nil {
