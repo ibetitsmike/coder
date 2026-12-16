@@ -4,6 +4,7 @@ import type React from "react";
 import { QueryClientProvider } from "react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as forkChatScratchApi from "#/api/forkChatScratch";
+import { forkWorkspaceActiveChats } from "#/api/queries/forkChatScratch";
 import type { Experiment } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import {
@@ -54,7 +55,7 @@ const setup = (experiments: Experiment[] = ["fork-chat-scratch"]) => {
 				result.rerender(wrap(<ForkSharedWorkspaceWarning {...next} />)),
 		};
 	};
-	return { render };
+	return { render, queryClient };
 };
 
 const mockActiveChats = (otherActive: boolean) =>
@@ -220,6 +221,41 @@ describe("ForkSharedWorkspaceWarning", () => {
 		await user.click(await screen.findByRole("button", { name: "Retry" }));
 
 		await waitFor(() => expect(getActive).toHaveBeenCalledTimes(2));
+		expect(getActive).toHaveBeenLastCalledWith(
+			firstWorkspaceId,
+			undefined,
+			expect.anything(),
+		);
+	});
+
+	it("offers Retry when a recheck fails over a cached result", async () => {
+		const getActive = mockActiveChats(false);
+		const user = userEvent.setup();
+		const { render, queryClient } = setup();
+		// Keep results cached between checks, as the production client does.
+		queryClient.setDefaultOptions({
+			queries: {
+				...queryClient.getDefaultOptions().queries,
+				gcTime: Number.POSITIVE_INFINITY,
+			},
+		});
+
+		const { rerender } = render({ workspaceId: firstWorkspaceId });
+		await waitFor(() =>
+			expect(
+				queryClient.getQueryData(
+					forkWorkspaceActiveChats(firstWorkspaceId, undefined).queryKey,
+				),
+			).toEqual({ other_active_chats: false }),
+		);
+		rerender({ workspaceId: secondWorkspaceId });
+		await waitFor(() => expect(getActive).toHaveBeenCalledTimes(2));
+
+		getActive.mockRejectedValueOnce(new Error("network"));
+		rerender({ workspaceId: firstWorkspaceId });
+		await user.click(await screen.findByRole("button", { name: "Retry" }));
+
+		await waitFor(() => expect(getActive).toHaveBeenCalledTimes(4));
 		expect(getActive).toHaveBeenLastCalledWith(
 			firstWorkspaceId,
 			undefined,

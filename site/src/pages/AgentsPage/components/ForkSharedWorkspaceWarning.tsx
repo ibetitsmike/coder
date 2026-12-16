@@ -119,7 +119,8 @@ const SharedWorkspaceWarning: React.FC<ForkSharedWorkspaceWarningProps> = ({
 		</Button>
 	);
 
-	if (activeChatsQuery.isError && !activeChatsQuery.data) {
+	// A failed recheck keeps the earlier result cached; the failure still wins.
+	if (activeChatsQuery.isError) {
 		return (
 			<div role="status" className={noticeClassName}>
 				<TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
