@@ -228,6 +228,31 @@ func TestCreateWorkspaceTemplatePolicy(t *testing.T) {
 		require.False(t, got.called)
 	})
 
+	t.Run("NonObjectInput", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		project := f.project(t, database.ChatProject{DefaultTemplateID: uuid.NullUUID{UUID: f.def.ID, Valid: true}}, f.def)
+		load := f.load(project.ID, usableFlag(true))
+
+		for _, input := range []string{"null", " null ", "[]", `"text"`, "1", "{"} {
+			var got createWorkspaceCall
+			resp, err := f.createTool(ctx, t, load, &got).Run(ctx, fantasy.ToolCall{ID: uuid.NewString(), Name: "create_workspace", Input: input})
+			require.NoError(t, err, input)
+			require.True(t, resp.IsError, input)
+			require.Contains(t, resp.Content, "invalid parameters", input)
+			require.False(t, got.called, input)
+		}
+
+		// An empty object or no input uses the project default.
+		for _, input := range []string{"{}", ""} {
+			var got createWorkspaceCall
+			resp, err := f.createTool(ctx, t, load, &got).Run(ctx, fantasy.ToolCall{ID: uuid.NewString(), Name: "create_workspace", Input: input})
+			require.NoError(t, err, input)
+			requireCreated(t, resp)
+			require.Equal(t, f.def.ID, got.req.TemplateID, input)
+		}
+	})
+
 	t.Run("ForbiddenDirectID", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)

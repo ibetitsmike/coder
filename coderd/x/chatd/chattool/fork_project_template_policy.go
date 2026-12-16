@@ -288,6 +288,9 @@ func (t createWorkspacePolicyTool) Run(ctx context.Context, call fantasy.ToolCal
 		if err := json.Unmarshal([]byte(call.Input), &input); err != nil {
 			return fantasy.NewTextErrorResponse(fmt.Sprintf("invalid parameters: %s", err)), nil
 		}
+		if input == nil {
+			return fantasy.NewTextErrorResponse("invalid parameters: expected a JSON object"), nil
+		}
 	}
 	var args createWorkspacePolicyArgs
 	if len(input) > 0 {
