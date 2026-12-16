@@ -109,9 +109,10 @@ func (r *resolver) object(s map[string]any, path string, depth int) (any, error)
 	start := r.stubs
 	out := make(map[string]any, len(s))
 	widened := map[string]bool{}
+	_, hasRef := s["$ref"]
 	// Sorted order keeps the error for a schema the same on every run.
 	for _, keyword := range slices.Sorted(maps.Keys(s)) {
-		if metaKeywords[keyword] || keyword == "$ref" {
+		if metaKeywords[keyword] || keyword == "$ref" || r.ignored(hasRef, keyword) {
 			continue
 		}
 		stubs := r.stubs
@@ -123,9 +124,12 @@ func (r *resolver) object(s map[string]any, path string, depth int) (any, error)
 		widened[keyword] = r.stubs > stubs
 	}
 	relax(out, widened)
-	resolved, hasRef, err := r.ref(s, path, depth)
-	if err != nil {
-		return nil, err
+	var resolved any
+	if hasRef {
+		var err error
+		if resolved, err = r.ref(s["$ref"], path, depth); err != nil {
+			return nil, err
+		}
 	}
 	if r.stubs > start {
 		// A stub evaluates fewer properties and items than the schema it
@@ -136,35 +140,35 @@ func (r *resolver) object(s map[string]any, path string, depth int) (any, error)
 	if !hasRef {
 		return out, nil
 	}
-	if r.legacy {
-		maps.DeleteFunc(out, func(keyword string, _ any) bool { return !annotations[keyword] })
-	}
 	return withSiblings(resolved, out), nil
 }
 
-// ref resolves the $ref of s, if s has one.
-func (r *resolver) ref(s map[string]any, path string, depth int) (any, bool, error) {
-	ref, ok := s["$ref"]
-	if !ok {
-		return nil, false, nil
-	}
+// ignored reports whether keyword has no effect on a schema node: in the
+// legacy drafts, only annotations next to a $ref count. Ignored keywords are
+// skipped before they are read, so they cannot fail the resolution.
+func (r *resolver) ignored(hasRef bool, keyword string) bool {
+	return r.legacy && hasRef && !annotations[keyword]
+}
+
+// ref resolves the $ref value of the schema at path.
+func (r *resolver) ref(ref any, path string, depth int) (any, error) {
 	refPath := path + "/$ref"
 	pointer, ok := ref.(string)
 	if !ok {
-		return nil, true, xerrors.Errorf("%s: $ref must be a string", where(refPath))
+		return nil, xerrors.Errorf("%s: $ref must be a string", where(refPath))
 	}
 	target, canonical, err := r.lookup(pointer, refPath)
 	if err != nil {
-		return nil, true, err
+		return nil, err
 	}
 	if slices.Contains(r.stack, canonical) {
 		r.stubs++
-		return cycleStub(target), true, nil
+		return r.cycleStub(target), nil
 	}
 	r.stack = append(r.stack, canonical)
 	resolved, err := r.schema(target, refPath, depth+1)
 	r.stack = r.stack[:len(r.stack)-1]
-	return resolved, true, err
+	return resolved, err
 }
 
 // relax drops what a recursion stub would tighten. A stub accepts more than
@@ -207,7 +211,7 @@ func (r *resolver) keyword(keyword string, value any, path string, depth int) (a
 		}
 		return r.schema(value, path, depth+1)
 	case "additionalItems", "additionalProperties", "unevaluatedItems", "unevaluatedProperties",
-		"contains", "propertyNames", "not", "if", "then", "else":
+		"contains", "propertyNames", "not", "if", "then", "else", "contentSchema":
 		return r.schema(value, path, depth+1)
 	case "allOf", "anyOf", "oneOf", "prefixItems":
 		return r.schemaList(value, path, depth)
@@ -304,15 +308,16 @@ func escapePointer(name string) string {
 
 // cycleStub stands in for a recursive reference. It keeps the target's type
 // and description so the model still knows the shape, and leaves the rest to
-// the MCP server's validation.
-func cycleStub(target any) any {
+// the MCP server's validation. A type that the target ignores is not kept.
+func (r *resolver) cycleStub(target any) any {
 	t, ok := target.(map[string]any)
 	if !ok {
 		return target
 	}
+	_, hasRef := t["$ref"]
 	stub := map[string]any{}
 	for _, keyword := range []string{"type", "description"} {
-		if value, ok := t[keyword]; ok {
+		if value, ok := t[keyword]; ok && !r.ignored(hasRef, keyword) {
 			stub[keyword] = deepCopy(value)
 		}
 	}

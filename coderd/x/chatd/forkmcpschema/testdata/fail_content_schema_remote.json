@@ -1,0 +1,1 @@
+{"type": "object", "properties": {"payload": {"type": "string", "contentSchema": {"$ref": "https://user:secret-token@schemas.example.com/payload.json"}}}}

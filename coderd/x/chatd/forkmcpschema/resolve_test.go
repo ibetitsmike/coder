@@ -102,6 +102,10 @@ func TestResolveNeverTightens(t *testing.T) {
 		name:     "PercentEncodedSeparator",
 		schema:   `{"properties": {"p": {"$ref": "#/%24defs%2Fs"}}, "$defs": {"s": {"type": "string"}}, "$defs/s": {"type": "integer"}}`,
 		instance: `{"p": "x"}`,
+	}, {
+		name:     "Draft07StubIgnoresRefSiblingType",
+		schema:   `{"$schema": "http://json-schema.org/draft-07/schema#", "$ref": "#/definitions/node", "type": "integer", "definitions": {"node": {"type": "object", "properties": {"child": {"$ref": "#"}}}}}`,
+		instance: `{"child": {}}`,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
