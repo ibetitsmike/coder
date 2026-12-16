@@ -25,7 +25,7 @@ import { isPendingRowID } from "./ChatConversation/chatStore";
 import { parseAsyncAnswer } from "./ChatElements/tools/asyncAnswer";
 import { parseFamilyMessage } from "./ChatElements/tools/forkFamilyMessage";
 import {
-	getForkPartOrigin,
+	getForkMessageOrigin,
 	isForkUserOrigin,
 	mayBeForkFamilyMessage,
 } from "./ChatElements/tools/forkVersionedParts";
@@ -71,7 +71,7 @@ export const getQueuedMessageInfo = (
 		) {
 			const familyMessage =
 				previewParts.length === 0 &&
-				mayBeForkFamilyMessage(getForkPartOrigin(part))
+				mayBeForkFamilyMessage(getForkMessageOrigin(message.content))
 					? parseFamilyMessage(part.text)
 					: undefined;
 			previewParts.push({
@@ -122,7 +122,7 @@ const QueuedMessagePreview: React.FC<{
 	}
 	const [firstPart, ...restParts] = parts;
 	const asyncAnswer =
-		firstPart.type === "text" && isForkUserOrigin(getForkPartOrigin(firstPart))
+		firstPart.type === "text" && isForkUserOrigin(getForkMessageOrigin(parts))
 			? parseAsyncAnswer(firstPart.text)
 			: undefined;
 	const firstLine = getFirstLinePreview(

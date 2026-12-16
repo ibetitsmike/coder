@@ -8,7 +8,7 @@ import {
 } from "../ChatElements/tools/asyncAnswer";
 import { parseFamilyMessage } from "../ChatElements/tools/forkFamilyMessage";
 import {
-	getForkPartOrigin,
+	getForkMessageOrigin,
 	isForkUserOrigin,
 	mayBeForkFamilyMessage,
 } from "../ChatElements/tools/forkVersionedParts";
@@ -429,7 +429,7 @@ const withoutAsyncAnswerPrefix = (
 	if (firstPart?.type !== "text") {
 		return content;
 	}
-	const answer = isForkUserOrigin(getForkPartOrigin(firstPart))
+	const answer = isForkUserOrigin(getForkMessageOrigin(content))
 		? parseAsyncAnswer(firstPart.text)
 		: undefined;
 	return answer
@@ -454,7 +454,7 @@ export const parseAsyncAnswerContent = (
 	const answer =
 		firstPart?.type === "text" ? parseAsyncAnswer(firstPart.text) : undefined;
 	// Text that another chat or an integration sent is never an answer.
-	if (!answer || !isForkUserOrigin(getForkPartOrigin(firstPart))) {
+	if (!answer || !isForkUserOrigin(getForkMessageOrigin(content))) {
 		return undefined;
 	}
 	const body = answer.body + getMessageText(content?.slice(1));
@@ -478,7 +478,7 @@ export const getEditableContentPayload = (
 	const firstPart = content?.at(0);
 	const familyBody =
 		firstPart?.type === "text" &&
-		mayBeForkFamilyMessage(getForkPartOrigin(firstPart))
+		mayBeForkFamilyMessage(getForkMessageOrigin(content))
 			? parseFamilyMessage(firstPart.text)?.body
 			: undefined;
 	const text =

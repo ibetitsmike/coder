@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ChatPartOrigin } from "#/api/typesGenerated";
+import type { ChatMessagePart, ChatPartOrigin } from "#/api/typesGenerated";
 import {
 	getForkMessageOrigin,
 	getForkPartOrigin,
@@ -30,9 +30,44 @@ describe("getForkPartOrigin", () => {
 });
 
 describe("getForkMessageOrigin", () => {
-	it("reads the first text part", () => {
-		expect(
-			getForkMessageOrigin([
+	const text = (origin?: ChatPartOrigin): ChatMessagePart => ({
+		type: "text",
+		text: "Hi",
+		origin,
+	});
+
+	it.each([
+		["no text part", [], undefined],
+		["legacy parts", [text(), text()], undefined],
+		["a user part after a legacy part", [text(), text("user")], "user"],
+		[
+			"an agent part before a user part",
+			[text("agent"), text("user")],
+			"agent",
+		],
+		[
+			"a user part before an agent part",
+			[text("user"), text("agent")],
+			"agent",
+		],
+		[
+			"automation prompt and external event data",
+			[text("automation"), text("external")],
+			"external",
+		],
+		[
+			"external event data and an automation prompt",
+			[text("external"), text("automation")],
+			"external",
+		],
+		[
+			"an unknown origin after a user part",
+			[text("user"), text("operator" as ChatPartOrigin)],
+			"external",
+		],
+		[
+			"a file reference before the text",
+			[
 				{
 					type: "file-reference",
 					file_name: "a.go",
@@ -40,10 +75,12 @@ describe("getForkMessageOrigin", () => {
 					end_line: 2,
 					content: "x",
 				},
-				{ type: "text", text: "Hi", origin: "agent" },
-				{ type: "text", text: "Bye", origin: "user" },
-			]),
-		).toBe("agent");
+				text("delegation"),
+			],
+			"delegation",
+		],
+	] as const)("reads the least trusted origin of %s", (_, content, origin) => {
+		expect(getForkMessageOrigin(content)).toBe(origin);
 	});
 });
 

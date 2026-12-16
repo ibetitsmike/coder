@@ -5,12 +5,13 @@ import type {
 	ChatTextPart,
 } from "#/api/typesGenerated";
 import { MockChatMessage } from "./chatEntities";
+import { MockFamilyMessage } from "./forkFamilyMessages";
 
 // Synthetic user messages with versioned parts of the fork-versioned-parts
 // experiment.
 
 /** A user message that holds the parts. */
-export const versionedMessage = (
+const versionedMessage = (
 	content: readonly ChatMessagePart[],
 ): ChatMessage => ({
 	...MockChatMessage,
@@ -36,6 +37,23 @@ export const MockAgentOriginAnswer = versionedMessage([originText("agent")]);
 export const MockUnknownOriginAnswer = versionedMessage([
 	originText("operator" as ChatPartOrigin),
 ]);
+
+/** A user answer joined with text an integration sent. */
+export const MockMixedOriginAnswer = versionedMessage([
+	{
+		type: "text",
+		text: "Answer to ask_user_question call call_1:\nUser body.",
+		origin: "user",
+	},
+	{ type: "text", text: "\nIntegration text.", origin: "external" },
+]);
+
+/** A family message envelope that an agent sent. */
+export const MockAgentFamilyMessage = versionedMessage(
+	(MockFamilyMessage.content ?? []).map((part) =>
+		part.type === "text" ? { ...part, origin: "agent" as const } : part,
+	),
+);
 
 export const MockEnvelopeLookalike = versionedMessage([
 	{

@@ -23,11 +23,33 @@ export const getForkPartOrigin = (
 	return ChatPartOrigins.includes(part.origin) ? part.origin : "external";
 };
 
-/** Returns the origin of a message's first text part. */
+// Orders origins from the most trusted to the least trusted, as
+// forkPartOriginRank in coderd/x/chatd/fork_part_origins.go does.
+const originRanks: Record<ChatPartOrigin, number> = {
+	user: 0,
+	automation: 1,
+	delegation: 1,
+	agent: 2,
+	external: 3,
+};
+
+/**
+ * Returns the least trusted origin of a message's text parts, so text that
+ * the user didn't write never reads as the user's because another part is.
+ * A part without an origin counts for nothing, as on the server.
+ */
 export const getForkMessageOrigin = (
 	content: readonly ChatMessagePart[] | undefined,
-): ChatPartOrigin | undefined =>
-	getForkPartOrigin(content?.find((part) => part.type === "text"));
+): ChatPartOrigin | undefined => {
+	let least: ChatPartOrigin | undefined;
+	for (const part of content ?? []) {
+		const origin = getForkPartOrigin(part);
+		if (origin && (!least || originRanks[origin] > originRanks[least])) {
+			least = origin;
+		}
+	}
+	return least;
+};
 
 /**
  * Reports whether text of the origin may be the user's own, such as an answer
