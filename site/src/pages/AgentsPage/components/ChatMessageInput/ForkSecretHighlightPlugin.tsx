@@ -13,7 +13,10 @@ import {
 } from "lexical";
 import { useEffect } from "react";
 import { useForkSecretWarningsEnabled } from "../../hooks/useForkSecretGuards";
-import { scanForkSecrets } from "../../utils/forkSecretScan";
+import {
+	forkSecretOverlaps,
+	scanForkSecrets,
+} from "../../utils/forkSecretScan";
 import "./forkSecretHighlight.css";
 
 export const forkSecretHighlightName = "fork-secret-warning";
@@ -63,22 +66,19 @@ const textNodeOf = (element: HTMLElement | null): Text | null => {
 const secretRanges = (editor: LexicalEditor): Range[] => {
 	const { text, segments } = editor.getEditorState().read($readSegments);
 	const ranges: Range[] = [];
-	for (const match of scanForkSecrets(text)) {
-		for (const segment of segments) {
-			const start = Math.max(match.start, segment.start);
-			const end = Math.min(match.end, segment.end);
-			if (segment.key === null || start >= end) {
-				continue;
-			}
-			const textNode = textNodeOf(editor.getElementByKey(segment.key));
-			if (!textNode) {
-				continue;
-			}
-			const range = document.createRange();
-			range.setStart(textNode, start - segment.start);
-			range.setEnd(textNode, end - segment.start);
-			ranges.push(range);
+	const overlaps = forkSecretOverlaps(scanForkSecrets(text), segments);
+	for (const { span, start, end } of overlaps) {
+		if (span.key === null) {
+			continue;
 		}
+		const textNode = textNodeOf(editor.getElementByKey(span.key));
+		if (!textNode) {
+			continue;
+		}
+		const range = document.createRange();
+		range.setStart(textNode, start - span.start);
+		range.setEnd(textNode, end - span.start);
+		ranges.push(range);
 	}
 	return ranges;
 };
@@ -97,7 +97,13 @@ const paint = () => {
 		CSS.highlights.delete(forkSecretHighlightName);
 		return;
 	}
-	CSS.highlights.set(forkSecretHighlightName, new Highlight(...ranges));
+	// Add the ranges one by one: spreading a large paste's ranges as
+	// arguments can exceed the engine's argument limit.
+	const highlight = new Highlight();
+	for (const range of ranges) {
+		highlight.add(range);
+	}
+	CSS.highlights.set(forkSecretHighlightName, highlight);
 };
 
 /** Highlights text that looks like a credential in the composer editor. */

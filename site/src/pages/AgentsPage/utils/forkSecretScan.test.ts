@@ -5,6 +5,7 @@ import {
 	forkSecretCharClasses,
 	forkSecretEntropy,
 	forkSecretLabels,
+	forkSecretOverlaps,
 	hasForkSecret,
 	scanForkSecrets,
 } from "./forkSecretScan";
@@ -180,5 +181,96 @@ describe("scanForkSecrets", () => {
 		const started = performance.now();
 		scanForkSecrets(`${text}\n${"password= ".repeat(20_000)}`);
 		expect(performance.now() - started).toBeLessThan(2_000);
+	});
+});
+
+describe("forkSecretOverlaps", () => {
+	const spans = [
+		{ id: "a", start: 0, end: 5 },
+		{ id: "empty", start: 5, end: 5 },
+		{ id: "break", start: 5, end: 6 },
+		{ id: "b", start: 6, end: 12 },
+		{ id: "c", start: 14, end: 20 },
+	];
+	const summary = (
+		overlaps: { span: { id: string }; start: number; end: number }[],
+	) => overlaps.map(({ span, start, end }) => [span.id, start, end]);
+
+	it("clips each match to every span it touches", () => {
+		const matches = [
+			{ start: 3, end: 8 },
+			{ start: 4, end: 7 },
+			{ start: 10, end: 16 },
+			{ start: 12, end: 14 },
+			{ start: 25, end: 30 },
+		];
+		expect(summary(forkSecretOverlaps(matches, spans))).toEqual([
+			["a", 3, 5],
+			["break", 5, 6],
+			["b", 6, 8],
+			["a", 4, 5],
+			["break", 5, 6],
+			["b", 6, 7],
+			["b", 10, 12],
+			["c", 14, 16],
+		]);
+		expect(forkSecretOverlaps([], spans)).toEqual([]);
+		expect(forkSecretOverlaps(matches, [])).toEqual([]);
+	});
+
+	it("keeps overlapping matches of different rules", () => {
+		const fixture = fixtures.secrets.find((f) => f.name === "npm token");
+		const text = fixture?.parts.join("") ?? "";
+		const matches = scanForkSecrets(text);
+		expect(matches.length).toBeGreaterThan(1);
+		const overlaps = forkSecretOverlaps(matches, [
+			{ start: 0, end: text.length },
+		]);
+		expect(overlaps.map(({ start, end }) => ({ start, end }))).toEqual(
+			matches.map(({ start, end }) => ({ start, end })),
+		);
+	});
+
+	// A large multi-line paste becomes one text node per line with a line
+	// break between them. Testing every match against every node made a
+	// 20,000-line log take seconds, so count the span reads instead of
+	// timing them.
+	it("reads each span a bounded number of times on a large paste", () => {
+		const fixture = fixtures.secrets.find(
+			(f) => f.name === "AWS access key ID",
+		);
+		const line = `log ${fixture?.parts.join("")}`;
+		const lines = 20_000;
+		const text = Array.from({ length: lines }, () => line).join("\n");
+		const layout: { start: number; end: number }[] = [];
+		for (let i = 0; i < lines; i++) {
+			const start = i * (line.length + 1);
+			layout.push({ start, end: start + line.length });
+			if (i < lines - 1) {
+				layout.push({
+					start: start + line.length,
+					end: start + line.length + 1,
+				});
+			}
+		}
+		const matches = scanForkSecrets(text);
+		expect(matches.length).toBe(lines);
+		// Fail fast instead of making hundreds of millions of reads.
+		const budget = 10 * (layout.length + matches.length);
+		let reads = 0;
+		const counted = new Proxy(layout, {
+			get(target, property, receiver) {
+				if (typeof property === "string" && /^\d+$/.test(property)) {
+					reads++;
+					if (reads > budget) {
+						throw new Error(`more than ${budget} span reads`);
+					}
+				}
+				return Reflect.get(target, property, receiver);
+			},
+		});
+		const overlaps = forkSecretOverlaps(matches, counted);
+		expect(overlaps.length).toBe(lines);
+		expect(reads).toBeLessThanOrEqual(budget);
 	});
 });

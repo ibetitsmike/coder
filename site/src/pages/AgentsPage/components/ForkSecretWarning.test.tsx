@@ -237,28 +237,20 @@ describe("fork-secret-warnings composer", () => {
 	});
 
 	it("highlights exactly the value in the editor", async () => {
-		const highlights = new Map<string, { ranges: Range[] }>();
+		const highlights = new Map<string, Set<Range>>();
 		vi.stubGlobal("CSS", { highlights });
-		vi.stubGlobal(
-			"Highlight",
-			class {
-				ranges: Range[];
-				constructor(...ranges: Range[]) {
-					this.ranges = ranges;
-				}
-			},
-		);
+		// Highlight is set-like in the browser.
+		vi.stubGlobal("Highlight", class extends Set<Range> {});
 		const user = userEvent.setup();
 		const { inputRef } = renderComposer(["fork-secret-warnings"]);
 		await typeMessage(user, inputRef, githubMessage);
 
-		await waitFor(() =>
+		await waitFor(() => {
+			const highlight = highlights.get(forkSecretHighlightName);
 			expect(
-				highlights
-					.get(forkSecretHighlightName)
-					?.ranges.map((range) => range.toString()),
-			).toEqual([githubValue]),
-		);
+				highlight && [...highlight].map((range) => range.toString()),
+			).toEqual([githubValue]);
+		});
 
 		act(() => inputRef.current?.clear());
 		await waitFor(() =>

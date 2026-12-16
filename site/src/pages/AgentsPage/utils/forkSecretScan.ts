@@ -101,6 +101,36 @@ export const scanForkSecrets = (text: string): ForkSecretMatch[] => {
 	return matches.sort((a, b) => a.start - b.start || a.end - b.end);
 };
 
+type ForkSecretSpan = { start: number; end: number };
+
+/**
+ * The non-empty overlaps of matches with spans, such as the text nodes of an
+ * editor. Both lists must be ordered by start offset, and spans must not
+ * overlap each other, so one ordered pass finds every overlap without testing
+ * each match against each span.
+ */
+export const forkSecretOverlaps = <S extends ForkSecretSpan>(
+	matches: readonly ForkSecretSpan[],
+	spans: readonly S[],
+): { span: S; start: number; end: number }[] => {
+	const overlaps: { span: S; start: number; end: number }[] = [];
+	let first = 0;
+	for (const match of matches) {
+		while (first < spans.length && spans[first].end <= match.start) {
+			first++;
+		}
+		for (let i = first; i < spans.length && spans[i].start < match.end; i++) {
+			const span = spans[i];
+			const start = Math.max(match.start, span.start);
+			const end = Math.min(match.end, span.end);
+			if (start < end) {
+				overlaps.push({ span, start, end });
+			}
+		}
+	}
+	return overlaps;
+};
+
 /** Whether text holds anything that looks like a credential. */
 export const hasForkSecret = (text: string): boolean =>
 	scanForkSecrets(text).length > 0;
