@@ -264,6 +264,20 @@ func (mr *MockStoreMockRecorder) DeleteChatAPNsDeviceByToken(ctx, arg any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteChatAPNsDeviceByToken", reflect.TypeOf((*MockStore)(nil).DeleteChatAPNsDeviceByToken), ctx, arg)
 }
 
+// DeleteChatAutomationToolCallsByAutomationID mocks base method.
+func (m *MockStore) DeleteChatAutomationToolCallsByAutomationID(ctx context.Context, arg forkdb.DeleteChatAutomationToolCallsByAutomationIDParams) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteChatAutomationToolCallsByAutomationID", ctx, arg)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteChatAutomationToolCallsByAutomationID indicates an expected call of DeleteChatAutomationToolCallsByAutomationID.
+func (mr *MockStoreMockRecorder) DeleteChatAutomationToolCallsByAutomationID(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteChatAutomationToolCallsByAutomationID", reflect.TypeOf((*MockStore)(nil).DeleteChatAutomationToolCallsByAutomationID), ctx, arg)
+}
+
 // DeleteChatExcludedPluginPack mocks base method.
 func (m *MockStore) DeleteChatExcludedPluginPack(ctx context.Context, arg forkdb.DeleteChatExcludedPluginPackParams) error {
 	m.ctrl.T.Helper()
@@ -698,6 +712,21 @@ func (m *MockStore) GetChatAPNsDevicesByUserID(ctx context.Context, userID uuid.
 func (mr *MockStoreMockRecorder) GetChatAPNsDevicesByUserID(ctx, userID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatAPNsDevicesByUserID", reflect.TypeOf((*MockStore)(nil).GetChatAPNsDevicesByUserID), ctx, userID)
+}
+
+// GetChatAutomationToolCall mocks base method.
+func (m *MockStore) GetChatAutomationToolCall(ctx context.Context, arg forkdb.GetChatAutomationToolCallParams) (forkdb.ChatAutomationToolCall, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatAutomationToolCall", ctx, arg)
+	ret0, _ := ret[0].(forkdb.ChatAutomationToolCall)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatAutomationToolCall indicates an expected call of GetChatAutomationToolCall.
+func (mr *MockStoreMockRecorder) GetChatAutomationToolCall(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatAutomationToolCall", reflect.TypeOf((*MockStore)(nil).GetChatAutomationToolCall), ctx, arg)
 }
 
 // GetChatFamilyMessageRecipient mocks base method.
@@ -1493,6 +1522,21 @@ func (m *MockStore) HeartbeatWorkflowRuns(ctx context.Context, arg forkdb.Heartb
 func (mr *MockStoreMockRecorder) HeartbeatWorkflowRuns(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HeartbeatWorkflowRuns", reflect.TypeOf((*MockStore)(nil).HeartbeatWorkflowRuns), ctx, arg)
+}
+
+// InsertChatAutomationToolCall mocks base method.
+func (m *MockStore) InsertChatAutomationToolCall(ctx context.Context, arg forkdb.InsertChatAutomationToolCallParams) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InsertChatAutomationToolCall", ctx, arg)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// InsertChatAutomationToolCall indicates an expected call of InsertChatAutomationToolCall.
+func (mr *MockStoreMockRecorder) InsertChatAutomationToolCall(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertChatAutomationToolCall", reflect.TypeOf((*MockStore)(nil).InsertChatAutomationToolCall), ctx, arg)
 }
 
 // InsertChatExcludedPluginPack mocks base method.

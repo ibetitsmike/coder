@@ -138,6 +138,9 @@ func runTool(ctx context.Context, options ToolOptions, args toolArgs) (any, erro
 	}
 	ctx = dbauthz.As(ctx, owner)
 	now := dbtime.Time(options.Clock.Now())
+	if result, ok, err := forkRunReplayable(ctx, options, args, now); ok {
+		return result, err
+	}
 	switch args.Action {
 	case toolActionCreate:
 		return createHeartbeat(ctx, options, args, now)
@@ -297,6 +300,9 @@ func toToolAutomation(a database.ChatAutomation, refs db2sdk.ChatAutomationRefs,
 // toolErrorText is the text that the model reads for an error that the chat
 // can act on. No text quotes the prompt.
 func toolErrorText(err error) (string, bool) {
+	if text, ok := forkToolErrorText(err); ok {
+		return text, true
+	}
 	var invalid *InvalidRequestError
 	switch {
 	case errors.Is(err, errUnknownAction), errors.Is(err, errNotInThisChat),

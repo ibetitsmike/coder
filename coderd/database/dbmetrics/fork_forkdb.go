@@ -452,6 +452,21 @@ func (f forkQueryMetricsStore) DeleteChatNote(ctx context.Context, arg forkdb.De
 	return f.s.DeleteChatNote(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetChatAutomationToolCall(ctx context.Context, arg forkdb.GetChatAutomationToolCallParams) (forkdb.ChatAutomationToolCall, error) {
+	defer f.observe(ctx, "GetChatAutomationToolCall", time.Now())
+	return f.s.GetChatAutomationToolCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) InsertChatAutomationToolCall(ctx context.Context, arg forkdb.InsertChatAutomationToolCallParams) (int64, error) {
+	defer f.observe(ctx, "InsertChatAutomationToolCall", time.Now())
+	return f.s.InsertChatAutomationToolCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) DeleteChatAutomationToolCallsByAutomationID(ctx context.Context, arg forkdb.DeleteChatAutomationToolCallsByAutomationIDParams) error {
+	defer f.observe(ctx, "DeleteChatAutomationToolCallsByAutomationID", time.Now())
+	return f.s.DeleteChatAutomationToolCallsByAutomationID(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) GetChatNote(ctx context.Context, arg forkdb.GetChatNoteParams) (forkdb.ChatNote, error) {
 	defer f.observe(ctx, "GetChatNote", time.Now())
 	return f.s.GetChatNote(ctx, arg)

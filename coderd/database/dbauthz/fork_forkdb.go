@@ -394,6 +394,31 @@ func (f *forkQuerier) GetChatNoteCall(ctx context.Context, arg forkdb.GetChatNot
 	return f.db.GetChatNoteCall(ctx, arg)
 }
 
+// GetChatAutomationToolCall authorizes through the owning chat.
+func (f *forkQuerier) GetChatAutomationToolCall(ctx context.Context, arg forkdb.GetChatAutomationToolCallParams) (forkdb.ChatAutomationToolCall, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return forkdb.ChatAutomationToolCall{}, err
+	}
+	return f.db.GetChatAutomationToolCall(ctx, arg)
+}
+
+// InsertChatAutomationToolCall authorizes as an update of the owning chat.
+func (f *forkQuerier) InsertChatAutomationToolCall(ctx context.Context, arg forkdb.InsertChatAutomationToolCallParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.InsertChatAutomationToolCall(ctx, arg)
+}
+
+// DeleteChatAutomationToolCallsByAutomationID authorizes as an update of the
+// owning chat.
+func (f *forkQuerier) DeleteChatAutomationToolCallsByAutomationID(ctx context.Context, arg forkdb.DeleteChatAutomationToolCallsByAutomationIDParams) error {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return err
+	}
+	return f.db.DeleteChatAutomationToolCallsByAutomationID(ctx, arg)
+}
+
 // GetChatTodosByChatID authorizes through the owning chat.
 func (f *forkQuerier) GetChatTodosByChatID(ctx context.Context, chatID uuid.UUID) (forkdb.ChatTodo, error) {
 	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {

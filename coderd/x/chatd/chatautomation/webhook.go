@@ -180,6 +180,9 @@ func discardPending(ctx context.Context, db database.Store, id uuid.UUID) error 
 		if err != nil {
 			return err
 		}
+		if err := forkForgetToolCall(ctx, tx, automation); err != nil {
+			return err
+		}
 		return tx.DeleteChatAutomationByID(ctx, id)
 	}, nil)
 	if errors.Is(err, errSubscribeInterrupted) {

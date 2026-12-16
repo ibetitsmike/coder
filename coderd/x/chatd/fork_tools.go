@@ -167,6 +167,7 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 	// tools after every wrapper above, so its model field resolves through
 	// forkSpawnModelTool and its spawns and resumes replay safely.
 	tools = p.appendTaskTool(tools, chat)
+	tools = p.withForkAutomationReplay(tools)
 	// Ordering wraps last, so its key sits on the tool the chat loop sees.
 	tools = p.withForkToolOrdering(tools)
 	return tools, nil

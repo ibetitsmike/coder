@@ -28,7 +28,9 @@ const (
 	// forkReplayCallID calls record their effect under the tool-call ID,
 	// so a replay of the same call returns the first effect. A replay of a
 	// notify_user call whose first run stopped before it recorded the send
-	// returns an unknown outcome and sends nothing. The ID is
+	// returns an unknown outcome and sends nothing. A replay of a
+	// manage_automations create or subscribe returns the automation that
+	// the first run created, or says that it was deleted since. The ID is
 	// deterministic only when the provider gave the call an ID that is
 	// unique in its step. Without one, schedule_wakeup, wait_for_events,
 	// message_family_chat and notify_user refuse the call, and the other
@@ -79,7 +81,7 @@ var forkToolDeclarations = map[string]forkToolDeclaration{
 	"stop_workspace":       {replay: forkReplayIdempotent, ordering: forkOrderConcurrent},
 	"open_preview":         {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"propose_plan":         {replay: forkReplayAtLeastOnce, ordering: forkOrderConcurrent},
-	"manage_automations":   {replay: forkReplayAtLeastOnce, ordering: forkOrderConcurrent},
+	"manage_automations":   {replay: forkReplayCallID, ordering: forkOrderConcurrent},
 	"read_skill":           {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"read_skill_file":      {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"read_memory":          {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},

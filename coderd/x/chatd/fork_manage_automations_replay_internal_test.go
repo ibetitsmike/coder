@@ -1,0 +1,282 @@
+package chatd
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"path"
+	"sync"
+	"testing"
+
+	"charm.land/fantasy"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"cdr.dev/slog/v3/sloggers/slogtest"
+	"github.com/coder/coder/v2/coderd/audit"
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatautomation"
+	"github.com/coder/coder/v2/coderd/x/chatd/mcpclient"
+	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/workspacesdk"
+	"github.com/coder/coder/v2/testutil"
+)
+
+func TestForkManageAutomationsReplay(t *testing.T) {
+	t.Parallel()
+
+	type fixture struct {
+		db      database.Store
+		server  *Server
+		chat    database.Chat
+		org     database.Organization
+		user    database.User
+		events  *fakeEventsServer
+		auditor *audit.MockAuditor
+	}
+	setupWith := func(t *testing.T, accessURL string, delivery []mcpclient.DeliveryMode, experiments codersdk.Experiments) fixture {
+		db, ps := dbtestutil.NewDB(t)
+		user, org, model := seedInternalChatDeps(t, db)
+		events, serverURL := newFakeEventsServer(t)
+		events.delivery = delivery
+		cfg := dbgen.MCPServerConfig(t, db, database.MCPServerConfig{OrganizationID: org.ID, Slug: "events", Url: serverURL + "?token=secret", CreatedBy: uuid.NullUUID{UUID: user.ID, Valid: true}})
+		chat := dbgen.Chat(t, db, database.Chat{OrganizationID: org.ID, OwnerID: user.ID, LastModelConfigID: model.ID, MCPServerIDs: []uuid.UUID{cfg.ID}})
+		parsed, err := url.Parse(accessURL)
+		require.NoError(t, err)
+		auditor := audit.NewMock()
+		server, err := New(newRecordingPubsub(ps), Config{
+			Logger:             slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
+			Database:           db,
+			ReplicaID:          uuid.New(),
+			Experiments:        experiments,
+			AutomationsEnabled: func(context.Context, uuid.UUID) bool { return true },
+			AccessURL:          parsed,
+			Auditor:            mockAuditorPtr(auditor),
+			// The fake server listens on loopback, which the default client refuses.
+			MCPHTTPClient: &http.Client{Transport: http.DefaultTransport},
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, server.Close()) })
+		f := fixture{db: db, server: server, chat: chat, org: org, user: user, events: events, auditor: auditor}
+		events.receive = func(callbackURL string, header http.Header, body []byte) (int, string) {
+			id, err := uuid.Parse(path.Base(path.Dir(callbackURL)))
+			if err != nil {
+				return http.StatusNotFound, ""
+			}
+			return server.ReceiveMCPEventWebhook(context.Background(), id, header, body)
+		}
+		return f
+	}
+	on := codersdk.Experiments{codersdk.ExperimentForkToolOrdering}
+	setup := func(t *testing.T) fixture {
+		return setupWith(t, "", []mcpclient.DeliveryMode{mcpclient.DeliveryPoll}, on)
+	}
+	// tool is manage_automations as appendForkTools hands it to the chat loop.
+	tool := func(f fixture) fantasy.AgentTool {
+		return f.server.withForkAutomationReplay([]fantasy.AgentTool{f.server.manageAutomationsTool(f.chat)})[0]
+	}
+	// run calls the tool as the chat loop does: the tool call ID is in the
+	// context, and a replay of the call runs it again with the same ID.
+	run := func(ctx context.Context, t *testing.T, f fixture, callID uuid.UUID, input string) fantasy.ToolResponse {
+		t.Helper()
+		tool := tool(f)
+		resp, err := tool.Run(workspacesdk.WithToolCallID(ctx, callID), fantasy.ToolCall{ID: callID.String(), Name: chatautomation.ToolName, Input: input})
+		require.NoError(t, err)
+		return resp
+	}
+	createdID := func(t *testing.T, resp fantasy.ToolResponse) uuid.UUID {
+		t.Helper()
+		require.False(t, resp.IsError, resp.Content)
+		var created struct {
+			ID uuid.UUID `json:"id"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(resp.Content), &created))
+		require.NotEqual(t, uuid.Nil, created.ID)
+		return created.ID
+	}
+	automationsOf := func(ctx context.Context, t *testing.T, f fixture) []database.ChatAutomation {
+		t.Helper()
+		rows, err := f.db.GetChatAutomationsByOrganizationID(ctx, database.GetChatAutomationsByOrganizationIDParams{OrganizationID: f.org.ID, OwnerID: f.user.ID})
+		require.NoError(t, err)
+		var ofChat []database.ChatAutomation
+		for _, row := range rows {
+			if row.TargetChatID == (uuid.NullUUID{UUID: f.chat.ID, Valid: true}) {
+				ofChat = append(ofChat, row)
+			}
+		}
+		return ofChat
+	}
+	audits := func(f fixture, action database.AuditAction) int {
+		n := 0
+		for _, l := range f.auditor.AuditLogs() {
+			if l.ResourceType == database.ResourceTypeChatAutomation && l.Action == action {
+				n++
+			}
+		}
+		return n
+	}
+	const createInput = `{"action":"create","name":"done check","prompt":"Check /tmp/done.","schedule_cron":"*/5 * * * *","schedule_time_zone":"UTC"}`
+	const subscribeInput = `{"action":"subscribe","name":"pushes","prompt":"Review the push.","mcp_server":"events","event":"repo.push","arguments":{"repo":"coder/coder"}}`
+
+	t.Run("CreateReplayReturnsFirstAutomation", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setup(t)
+		callID := uuid.New()
+		first := createdID(t, run(ctx, t, f, callID, createInput))
+		replayed := run(ctx, t, f, callID, createInput)
+		require.Equal(t, first, createdID(t, replayed))
+		require.Len(t, automationsOf(ctx, t, f), 1)
+		require.Equal(t, 1, audits(f, database.AuditActionCreate))
+	})
+
+	t.Run("DistinctCallsWithSameArgumentsBothCreate", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setup(t)
+		a := createdID(t, run(ctx, t, f, uuid.New(), createInput))
+		b := createdID(t, run(ctx, t, f, uuid.New(), createInput))
+		require.NotEqual(t, a, b)
+		require.Len(t, automationsOf(ctx, t, f), 2)
+	})
+
+	t.Run("ReplayAfterDeleteDoesNotRecreate", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setup(t)
+		callID := uuid.New()
+		id := createdID(t, run(ctx, t, f, callID, createInput))
+		require.False(t, run(ctx, t, f, uuid.New(), fmt.Sprintf(`{"action":"delete","automation_id":%q}`, id)).IsError)
+		require.Empty(t, automationsOf(ctx, t, f))
+
+		replayed := run(ctx, t, f, callID, createInput)
+		require.True(t, replayed.IsError, replayed.Content)
+		require.Contains(t, replayed.Content, id.String())
+		require.Contains(t, replayed.Content, "was deleted")
+		require.Empty(t, automationsOf(ctx, t, f))
+		require.Equal(t, 1, audits(f, database.AuditActionCreate))
+	})
+
+	t.Run("ReplayAtLimitReturnsFirstAutomation", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setup(t)
+		callID := uuid.New()
+		first := createdID(t, run(ctx, t, f, callID, createInput))
+		for range chatautomation.MaxAutomationsPerOwner - 1 {
+			dbgen.ChatAutomation(t, f.db, database.ChatAutomation{OrganizationID: f.org.ID, OwnerID: f.user.ID})
+		}
+		require.True(t, run(ctx, t, f, uuid.New(), createInput).IsError)
+		require.Equal(t, first, createdID(t, run(ctx, t, f, callID, createInput)))
+	})
+
+	t.Run("ConcurrentReplaysCreateOnce", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setup(t)
+		callID := uuid.New()
+		const runs = 4
+		ids := make([]uuid.UUID, runs)
+		var wg sync.WaitGroup
+		for i := range runs {
+			wg.Go(func() {
+				resp, err := tool(f).Run(workspacesdk.WithToolCallID(ctx, callID), fantasy.ToolCall{ID: callID.String(), Name: chatautomation.ToolName, Input: createInput})
+				if err == nil && !resp.IsError {
+					var created struct {
+						ID uuid.UUID `json:"id"`
+					}
+					_ = json.Unmarshal([]byte(resp.Content), &created)
+					ids[i] = created.ID
+				}
+			})
+		}
+		wg.Wait()
+		rows := automationsOf(ctx, t, f)
+		require.Len(t, rows, 1)
+		for _, id := range ids {
+			require.Equal(t, rows[0].ID, id)
+		}
+		require.Equal(t, 1, audits(f, database.AuditActionCreate))
+	})
+
+	t.Run("SubscribeReplayReturnsFirstSubscription", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setup(t)
+		callID := uuid.New()
+		first := createdID(t, run(ctx, t, f, callID, subscribeInput))
+		f.events.mu.Lock()
+		polls := f.events.polls
+		f.events.mu.Unlock()
+		replayed := run(ctx, t, f, callID, subscribeInput)
+		require.Equal(t, first, createdID(t, replayed))
+		require.Contains(t, replayed.Content, `"state":"active"`)
+		require.Len(t, automationsOf(ctx, t, f), 1)
+		f.events.mu.Lock()
+		require.Equal(t, polls, f.events.polls, "the replay polled the MCP server again")
+		f.events.mu.Unlock()
+	})
+
+	t.Run("WebhookSubscribeReplaySubscribesOnce", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setupWith(t, "https://coder.example.com", []mcpclient.DeliveryMode{mcpclient.DeliveryWebhook, mcpclient.DeliveryPoll}, on)
+		callID := uuid.New()
+		first := createdID(t, run(ctx, t, f, callID, subscribeInput))
+		require.Equal(t, first, createdID(t, run(ctx, t, f, callID, subscribeInput)))
+		require.Len(t, automationsOf(ctx, t, f), 1)
+		f.events.mu.Lock()
+		require.Len(t, f.events.subscribes, 1)
+		f.events.mu.Unlock()
+	})
+
+	t.Run("WebhookFallbackReplayReturnsPollAutomation", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setupWith(t, "https://coder.example.com", []mcpclient.DeliveryMode{mcpclient.DeliveryWebhook, mcpclient.DeliveryPoll}, on)
+		// CallbackEndpointError: the server cannot reach the webhook URL,
+		// so the call discards the webhook automation and polls instead.
+		f.events.subscribeCode = -32027
+		callID := uuid.New()
+		first := run(ctx, t, f, callID, subscribeInput)
+		require.Contains(t, first.Content, `"delivery":"poll"`)
+		id := createdID(t, first)
+		require.Equal(t, id, createdID(t, run(ctx, t, f, callID, subscribeInput)))
+		require.Len(t, automationsOf(ctx, t, f), 1)
+		f.events.mu.Lock()
+		require.Len(t, f.events.subscribes, 1)
+		f.events.mu.Unlock()
+	})
+
+	t.Run("FailedWebhookSubscribeReplaySubscribesAgain", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setupWith(t, "https://coder.example.com", []mcpclient.DeliveryMode{mcpclient.DeliveryWebhook}, on)
+		f.events.subscribeCode = -32024
+		callID := uuid.New()
+		require.True(t, run(ctx, t, f, callID, subscribeInput).IsError)
+		require.Empty(t, automationsOf(ctx, t, f))
+		f.events.mu.Lock()
+		f.events.subscribeCode = 0
+		f.events.mu.Unlock()
+		createdID(t, run(ctx, t, f, callID, subscribeInput))
+		require.Len(t, automationsOf(ctx, t, f), 1)
+		f.events.mu.Lock()
+		require.Len(t, f.events.subscribes, 2)
+		f.events.mu.Unlock()
+	})
+
+	t.Run("ExperimentOffRunsAgain", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setupWith(t, "", []mcpclient.DeliveryMode{mcpclient.DeliveryPoll}, nil)
+		callID := uuid.New()
+		createdID(t, run(ctx, t, f, callID, createInput))
+		createdID(t, run(ctx, t, f, callID, createInput))
+		require.Len(t, automationsOf(ctx, t, f), 2)
+	})
+}

@@ -76,6 +76,9 @@ type Querier interface {
 	// registered again after not_after, so a newer registration survives a
 	// rejection of an older push.
 	DeleteChatAPNsDeviceByToken(ctx context.Context, arg DeleteChatAPNsDeviceByTokenParams) error
+	// Forgets the call that created an automation which a failed subscribe
+	// discarded, so a replay of the call may subscribe again.
+	DeleteChatAutomationToolCallsByAutomationID(ctx context.Context, arg DeleteChatAutomationToolCallsByAutomationIDParams) error
 	DeleteChatExcludedPluginPack(ctx context.Context, arg DeleteChatExcludedPluginPackParams) error
 	DeleteChatFamilyMessagesBefore(ctx context.Context, arg DeleteChatFamilyMessagesBeforeParams) error
 	// DeleteChatNote deletes a note and returns the number of deleted notes.
@@ -153,6 +156,9 @@ type Querier interface {
 	GetChatAPNsDevice(ctx context.Context, arg GetChatAPNsDeviceParams) (ChatApnsDevice, error)
 	// Lists the devices of a user, for a push.
 	GetChatAPNsDevicesByUserID(ctx context.Context, userID uuid.UUID) ([]ChatApnsDevice, error)
+	// Returns the automation that a manage_automations call created, by the
+	// call's tool-call ID, so a replay of the call finds what the first run did.
+	GetChatAutomationToolCall(ctx context.Context, arg GetChatAutomationToolCallParams) (ChatAutomationToolCall, error)
 	GetChatFamilyMessageRecipient(ctx context.Context, arg GetChatFamilyMessageRecipientParams) (uuid.UUID, error)
 	GetChatNote(ctx context.Context, arg GetChatNoteParams) (ChatNote, error)
 	GetChatNoteCall(ctx context.Context, arg GetChatNoteCallParams) (ChatNoteCall, error)
@@ -272,6 +278,9 @@ type Querier interface {
 	// process. The heartbeat leaves updated_at alone, which tells the UI that a
 	// run changed.
 	HeartbeatWorkflowRuns(ctx context.Context, arg HeartbeatWorkflowRunsParams) ([]uuid.UUID, error)
+	// Records the automation that a manage_automations call created. It inserts
+	// nothing when the call already has a record.
+	InsertChatAutomationToolCall(ctx context.Context, arg InsertChatAutomationToolCallParams) (int64, error)
 	// Turns off a pack of the chat's organization for the chat. It returns no
 	// row for a pack that does not exist or is in another organization.
 	InsertChatExcludedPluginPack(ctx context.Context, arg InsertChatExcludedPluginPackParams) (ChatExcludedPluginPack, error)
