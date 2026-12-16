@@ -66,6 +66,9 @@ func (p *Server) subagentWorkspaceSourceOf(ctx context.Context, parent database.
 	for _, parameter := range parameters {
 		source.Parameters[parameter.Name] = parameter.Value
 	}
+	if err := p.checkForkProjectTemplate(ctx, parent, source); err != nil {
+		return subagentWorkspaceSource{}, err
+	}
 	return source, nil
 }
 
@@ -103,6 +106,9 @@ func (p *Server) createSubagentWorkspace(ctx context.Context, child database.Cha
 	input, err := json.Marshal(source)
 	if err != nil {
 		return database.Chat{}, xerrors.Errorf("marshal workspace request: %w", err)
+	}
+	if err := p.checkForkProjectTemplate(ctx, child, source); err != nil {
+		return database.Chat{}, err
 	}
 	tool := chattool.CreateWorkspace(p.db, child.OrganizationID, child.ID, chattool.CreateWorkspaceOptions{
 		OwnerID:                        child.OwnerID,

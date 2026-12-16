@@ -2649,9 +2649,10 @@ func (p *Server) appendRootChatTools(
 
 	tools = append(tools,
 		chattool.ListTemplates(p.db, opts.chat.OrganizationID, chattool.ListTemplatesOptions{
-			OwnerID: opts.chat.OwnerID,
-			Logger:  p.logger,
-			Clock:   p.clock,
+			OwnerID:        opts.chat.OwnerID,
+			Logger:         p.logger,
+			Clock:          p.clock,
+			TemplatePolicy: p.forkProjectTemplatePolicy(opts.chat),
 		}),
 		chattool.ReadTemplate(p.db, opts.chat.OrganizationID, chattool.ReadTemplateOptions{
 			OwnerID:          opts.chat.OwnerID,
