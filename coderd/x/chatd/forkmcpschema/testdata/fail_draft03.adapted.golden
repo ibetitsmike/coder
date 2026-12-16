@@ -1,0 +1,14 @@
+{
+  "anthropic": {
+    "error": "#/$schema: drafts before draft-04 are not supported"
+  },
+  "bedrock": {
+    "error": "#/$schema: drafts before draft-04 are not supported"
+  },
+  "google": {
+    "error": "#/$schema: drafts before draft-04 are not supported"
+  },
+  "openai-compat": {
+    "error": "#/$schema: drafts before draft-04 are not supported"
+  }
+}

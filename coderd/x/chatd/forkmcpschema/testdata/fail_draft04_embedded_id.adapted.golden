@@ -1,0 +1,14 @@
+{
+  "anthropic": {
+    "error": "#/properties/p: id is not supported"
+  },
+  "bedrock": {
+    "error": "#/properties/p: id is not supported"
+  },
+  "google": {
+    "error": "#/properties/p: id is not supported"
+  },
+  "openai-compat": {
+    "error": "#/properties/p: id is not supported"
+  }
+}
