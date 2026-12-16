@@ -1097,7 +1097,7 @@ func processStepStream(
 				Type:             codersdk.ChatMessagePartTypeToolCall,
 				ToolCallID:       part.ID,
 				ToolName:         toolName,
-				ArgsDelta:        part.Delta,
+				ArgsDelta:        forkToolInputDelta(part),
 				ProviderExecuted: providerExecuted,
 			})
 		case fantasy.StreamPartTypeToolInputEnd:

@@ -714,6 +714,34 @@ describe("applyMessagePartToStreamState", () => {
 		expect(state!.toolCalls["tc-1"].argsRaw).toBe('{"command":"ls"}');
 	});
 
+	it("keeps interleaved args_delta of parallel tool calls apart", () => {
+		const deltas: Array<[string, string]> = [
+			["tc-a", '{"pa'],
+			["tc-b", '{"path":'],
+			["tc-a", 'th":"/tmp/'],
+			["tc-b", '"/tmp/b.txt"}'],
+			["tc-a", 'a.txt"}'],
+		];
+		let state: StreamState | null = null;
+		for (const [id, delta] of deltas) {
+			state = applyMessagePartToStreamState(state, {
+				type: "tool-call",
+				tool_call_id: id,
+				tool_name: "read_file",
+				args_delta: delta,
+			});
+		}
+		expect(state).not.toBeNull();
+		expect(state!.toolCalls["tc-a"].argsRaw).toBe('{"path":"/tmp/a.txt"}');
+		expect(state!.toolCalls["tc-a"].args).toEqual({ path: "/tmp/a.txt" });
+		expect(state!.toolCalls["tc-b"].argsRaw).toBe('{"path":"/tmp/b.txt"}');
+		expect(state!.toolCalls["tc-b"].args).toEqual({ path: "/tmp/b.txt" });
+		expect(state!.blocks).toEqual([
+			{ type: "tool", id: "tc-a" },
+			{ type: "tool", id: "tc-b" },
+		]);
+	});
+
 	it("accepts complete args without args_delta", () => {
 		let state: StreamState | null = null;
 		state = applyMessagePartToStreamState(state, {
