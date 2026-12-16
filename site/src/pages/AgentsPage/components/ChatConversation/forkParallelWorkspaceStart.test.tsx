@@ -24,7 +24,7 @@ import { buildStreamTools } from "./streamState";
 // stream drops while the workspace is still starting, and the new socket
 // replays the step. Issue #601. The rendered cards are in
 // ForkParallelWorkspaceStart.stories.tsx, and scroll-follow through the
-// reconnect is in AgentChatPage/ForkParallelWorkspaceStartScroll.stories.tsx.
+// reconnect is in e2e/tests/agents/forkParallelWorkspaceStartScroll.spec.ts.
 
 const chatID = "chat-parallel-start-workspace";
 const startCallID = "call-start-workspace";
