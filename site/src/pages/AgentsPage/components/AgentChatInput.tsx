@@ -95,6 +95,7 @@ import { type AttachedWorkspaceInfo, ChatToolBadges } from "./ChatToolBadges";
 import type { AgentContextUsage } from "./ContextUsageIndicator";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ForkComposerSlot } from "./ForkComposerSlot";
+import { ForkSharedWorkspaceWarning } from "./ForkSharedWorkspaceWarning";
 import { ImageLightbox } from "./ImageLightbox";
 import { MCPServersMenuContent } from "./MCPServersMenuContent";
 import { getActiveMCPServers } from "./mcpMenuServers";
@@ -1106,6 +1107,10 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 						{warning}
 					</div>
 				)}
+				<ForkSharedWorkspaceWarning
+					chatId={chatId}
+					workspaceId={selectedWorkspaceId}
+				/>
 				{isEditingMessage && (
 					<div className="flex items-center justify-between border-b border-border/70 px-3 py-1.5">
 						<span className="flex items-center gap-1.5 text-xs text-content-warning">
