@@ -38,15 +38,16 @@ WHERE id = ANY(ARRAY(
     SELECT id
     FROM chat_user_notifications
     WHERE created_at < now() - interval '1 day'
-        AND (tool_call_id IS NULL OR created_at < now() - interval '30 days')
+        AND tool_call_id IS NULL
     ORDER BY created_at
     LIMIT $1::int
 ))
 `
 
 // Deletes at most @limit_count rows older than a day, on the database clock.
-// The hourly limit never reads them. A row of a notify_user call stays 30
-// days, so a replay of the call within 30 days sends nothing again.
+// The hourly limit never reads them. A row of a notify_user call stays until
+// its chat is deleted, because the call can replay for as long as the chat
+// exists, and a replay that finds no row sends again.
 func (q *Queries) DeleteOldChatUserNotifications(ctx context.Context, limitCount int32) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteOldChatUserNotifications, limitCount)
 	if err != nil {

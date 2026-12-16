@@ -305,6 +305,31 @@ func TestNotifyUserReplay(t *testing.T) {
 		require.False(t, marked, "a replay does not mark a call it did not send")
 	})
 
+	t.Run("ReplayAfterPurge", func(t *testing.T) {
+		t.Parallel()
+		rf := setup(t)
+		ctx := chatdTestContext(t)
+		step := []fantasy.ToolCallContent{call("call_a")}
+		first := runStep(t, rf, wakeupTestSlot, 830, step)
+		requireSent(t, first)
+
+		// A chat that failed between the commit of a step and the commit of
+		// its results keeps the call unanswered, and a compaction request
+		// runs the call again however much later it comes. The purge keeps
+		// the record of the call, so that replay sends nothing.
+		_, err := rf.f.sqlDB.ExecContext(ctx,
+			"UPDATE chat_user_notifications SET created_at = now() - interval '400 days' WHERE chat_id = $1", rf.chat.ID)
+		require.NoError(t, err)
+		fdb, err := forkdb.From(rf.f.db)
+		require.NoError(t, err)
+		_, err = fdb.DeleteOldChatUserNotifications(ctx, 100)
+		require.NoError(t, err)
+
+		replay := runStep(t, rf, wakeupTestSlot.Add(400*24*time.Hour), 830, step)
+		require.Equal(t, first, replay, "a replay after the purge returns the first result")
+		require.Equal(t, 1, sent(t, rf), "a replay after the purge sends nothing")
+	})
+
 	t.Run("SimultaneousRuns", func(t *testing.T) {
 		t.Parallel()
 		rf := setup(t)

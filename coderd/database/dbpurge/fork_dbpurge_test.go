@@ -322,9 +322,9 @@ func TestDeleteOldChatUserNotifications(t *testing.T) {
 			ChatID: chat.ID, CreatedAt: createdAt,
 		}))
 	}
-	// A notify_user call keeps its record 30 days, so a replay of it finds
-	// the record.
-	callOld := now.Add(-31 * 24 * time.Hour)
+	// A notify_user call keeps its record until its chat is deleted, so a
+	// replay of it finds the record however late it comes.
+	callOld := now.Add(-400 * 24 * time.Hour)
 	callRecent := now.Add(-29 * 24 * time.Hour)
 	for _, createdAt := range []time.Time{callOld, callRecent} {
 		inserted, err := fdb.InsertChatUserNotificationForToolCall(ctx, forkdb.InsertChatUserNotificationForToolCallParams{
@@ -349,6 +349,6 @@ func TestDeleteOldChatUserNotifications(t *testing.T) {
 		kept = append(kept, createdAt.UTC())
 	}
 	require.NoError(t, rows.Err())
-	require.Equal(t, []time.Time{callRecent, recent}, kept,
-		"the purge deletes the records older than a day, and those of tool calls older than 30 days")
+	require.Equal(t, []time.Time{callOld, callRecent, recent}, kept,
+		"the purge deletes the records older than a day, except those of tool calls")
 }

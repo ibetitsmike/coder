@@ -83,8 +83,8 @@ func (serialNotifyUserTool) SerialToolCalls() bool { return true }
 // between the insert and the mark and may have queued the notification, so
 // the replay returns errNotifyUserOutcomeUnknown. The enqueuer stores its
 // messages through its own store, so the enqueue and the mark cannot share a
-// transaction. Rows of tool calls stay 30 days. A replay after dbpurge
-// deleted the row is a new call and sends again.
+// transaction. Rows of tool calls stay until their chat is deleted, because a
+// call can replay for as long as its chat exists.
 func (p *Server) notifyChatOwner(ctx context.Context, chat database.Chat, args notifyUserArgs) error {
 	content := codersdk.CustomNotificationContent{
 		Title:   strings.TrimSpace(args.Title),

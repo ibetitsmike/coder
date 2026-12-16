@@ -94,8 +94,9 @@ type Querier interface {
 	// GetChatSecretAnswersByChatID, on the same clock.
 	DeleteOldChatSecretAnswers(ctx context.Context, limitCount int32) (int64, error)
 	// Deletes at most @limit_count rows older than a day, on the database clock.
-	// The hourly limit never reads them. A row of a notify_user call stays 30
-	// days, so a replay of the call within 30 days sends nothing again.
+	// The hourly limit never reads them. A row of a notify_user call stays until
+	// its chat is deleted, because the call can replay for as long as the chat
+	// exists, and a replay that finds no row sends again.
 	DeleteOldChatUserNotifications(ctx context.Context, limitCount int32) (int64, error)
 	// Deletes the run counts older than 7 days, on the database clock. The caps
 	// read only the last 24 hours.
