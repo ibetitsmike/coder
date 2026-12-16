@@ -925,6 +925,21 @@ func (mr *MockStoreMockRecorder) GetChatTodosByChatID(ctx, chatID any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatTodosByChatID", reflect.TypeOf((*MockStore)(nil).GetChatTodosByChatID), ctx, chatID)
 }
 
+// GetChatUserNotificationByToolCallID mocks base method.
+func (m *MockStore) GetChatUserNotificationByToolCallID(ctx context.Context, toolCallID uuid.UUID) (forkdb.ChatUserNotification, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatUserNotificationByToolCallID", ctx, toolCallID)
+	ret0, _ := ret[0].(forkdb.ChatUserNotification)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatUserNotificationByToolCallID indicates an expected call of GetChatUserNotificationByToolCallID.
+func (mr *MockStoreMockRecorder) GetChatUserNotificationByToolCallID(ctx, toolCallID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatUserNotificationByToolCallID", reflect.TypeOf((*MockStore)(nil).GetChatUserNotificationByToolCallID), ctx, toolCallID)
+}
+
 // GetChatWakeupByID mocks base method.
 func (m *MockStore) GetChatWakeupByID(ctx context.Context, id uuid.UUID) (forkdb.ChatWakeup, error) {
 	m.ctrl.T.Helper()
@@ -1595,6 +1610,21 @@ func (mr *MockStoreMockRecorder) InsertChatUserNotification(ctx, arg any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertChatUserNotification", reflect.TypeOf((*MockStore)(nil).InsertChatUserNotification), ctx, arg)
 }
 
+// InsertChatUserNotificationForToolCall mocks base method.
+func (m *MockStore) InsertChatUserNotificationForToolCall(ctx context.Context, arg forkdb.InsertChatUserNotificationForToolCallParams) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InsertChatUserNotificationForToolCall", ctx, arg)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// InsertChatUserNotificationForToolCall indicates an expected call of InsertChatUserNotificationForToolCall.
+func (mr *MockStoreMockRecorder) InsertChatUserNotificationForToolCall(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertChatUserNotificationForToolCall", reflect.TypeOf((*MockStore)(nil).InsertChatUserNotificationForToolCall), ctx, arg)
+}
+
 // InsertChatWakeup mocks base method.
 func (m *MockStore) InsertChatWakeup(ctx context.Context, arg forkdb.InsertChatWakeupParams) (forkdb.ChatWakeup, error) {
 	m.ctrl.T.Helper()
@@ -2130,6 +2160,20 @@ func (m *MockStore) MarkChatProcessWatchesReported(ctx context.Context, arg fork
 func (mr *MockStoreMockRecorder) MarkChatProcessWatchesReported(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkChatProcessWatchesReported", reflect.TypeOf((*MockStore)(nil).MarkChatProcessWatchesReported), ctx, arg)
+}
+
+// MarkChatUserNotificationSent mocks base method.
+func (m *MockStore) MarkChatUserNotificationSent(ctx context.Context, arg forkdb.MarkChatUserNotificationSentParams) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MarkChatUserNotificationSent", ctx, arg)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// MarkChatUserNotificationSent indicates an expected call of MarkChatUserNotificationSent.
+func (mr *MockStoreMockRecorder) MarkChatUserNotificationSent(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkChatUserNotificationSent", reflect.TypeOf((*MockStore)(nil).MarkChatUserNotificationSent), ctx, arg)
 }
 
 // MarkChatWakeupWatchDelivered mocks base method.

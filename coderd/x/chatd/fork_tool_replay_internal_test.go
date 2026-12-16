@@ -29,6 +29,17 @@ import (
 // saved.
 func forkRunToolStep(ctx context.Context, t *testing.T, tools []fantasy.AgentTool, chatID uuid.UUID, messageID int64, calls []fantasy.ToolCallContent) []fantasy.ToolResultContent {
 	t.Helper()
+	results := forkExecuteToolStep(ctx, t, tools, chatID, messageID, calls)
+	for _, tr := range results {
+		_, failed := tr.Result.(fantasy.ToolResultOutputContentError)
+		require.False(t, failed, "%s failed: %v", tr.ToolName, tr.Result)
+	}
+	return results
+}
+
+// forkExecuteToolStep is forkRunToolStep for steps whose calls may fail.
+func forkExecuteToolStep(ctx context.Context, t *testing.T, tools []fantasy.AgentTool, chatID uuid.UUID, messageID int64, calls []fantasy.ToolCallContent) []fantasy.ToolResultContent {
+	t.Helper()
 	ids := chattool.ToolCallIDs(chatID, messageID, calls)
 	step, err := chatloop.ExecuteLocalTools(ctx, chatloop.ExecuteLocalToolsOptions{
 		Tools:     tools,
@@ -46,8 +57,6 @@ func forkRunToolStep(ctx context.Context, t *testing.T, tools []fantasy.AgentToo
 	var results []fantasy.ToolResultContent
 	for _, c := range step.Content {
 		if tr, ok := fantasy.AsContentType[fantasy.ToolResultContent](c); ok {
-			_, failed := tr.Result.(fantasy.ToolResultOutputContentError)
-			require.False(t, failed, "%s failed: %v", tr.ToolName, tr.Result)
 			results = append(results, tr)
 		}
 	}
