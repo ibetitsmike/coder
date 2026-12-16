@@ -731,12 +731,14 @@ describe("applyMessagePartToStreamState", () => {
 				args_delta: delta,
 			});
 		}
-		expect(state).not.toBeNull();
-		expect(state!.toolCalls["tc-a"].argsRaw).toBe('{"path":"/tmp/a.txt"}');
-		expect(state!.toolCalls["tc-a"].args).toEqual({ path: "/tmp/a.txt" });
-		expect(state!.toolCalls["tc-b"].argsRaw).toBe('{"path":"/tmp/b.txt"}');
-		expect(state!.toolCalls["tc-b"].args).toEqual({ path: "/tmp/b.txt" });
-		expect(state!.blocks).toEqual([
+		if (!state) {
+			throw new Error("expected stream state after args deltas");
+		}
+		expect(state.toolCalls["tc-a"].argsRaw).toBe('{"path":"/tmp/a.txt"}');
+		expect(state.toolCalls["tc-a"].args).toEqual({ path: "/tmp/a.txt" });
+		expect(state.toolCalls["tc-b"].argsRaw).toBe('{"path":"/tmp/b.txt"}');
+		expect(state.toolCalls["tc-b"].args).toEqual({ path: "/tmp/b.txt" });
+		expect(state.blocks).toEqual([
 			{ type: "tool", id: "tc-a" },
 			{ type: "tool", id: "tc-b" },
 		]);
