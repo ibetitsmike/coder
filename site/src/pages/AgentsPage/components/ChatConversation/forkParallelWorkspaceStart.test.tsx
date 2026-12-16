@@ -23,7 +23,8 @@ import { buildStreamTools } from "./streamState";
 // A start_workspace call streams beside a read_file call in one step. The
 // stream drops while the workspace is still starting, and the new socket
 // replays the step. Issue #601. The rendered cards are in
-// ForkParallelWorkspaceStart.stories.tsx.
+// ForkParallelWorkspaceStart.stories.tsx, and scroll-follow through the
+// reconnect is in AgentChatPage/ForkParallelWorkspaceStartScroll.stories.tsx.
 
 const chatID = "chat-parallel-start-workspace";
 const startCallID = "call-start-workspace";

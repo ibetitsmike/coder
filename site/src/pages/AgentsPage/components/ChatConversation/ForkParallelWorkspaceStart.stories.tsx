@@ -16,8 +16,9 @@ import {
 
 // A start_workspace call beside a read_file call in one step, as the stream
 // shows it after a reconnect replays the step and once the step is saved.
-// The reconnect itself is covered by forkParallelWorkspaceStart.test.tsx.
-// Issue #601.
+// The reconnect itself is covered by forkParallelWorkspaceStart.test.tsx,
+// and scroll-follow through it by
+// AgentChatPage/ForkParallelWorkspaceStartScroll.stories.tsx. Issue #601.
 
 const startCallID = "call-start-workspace";
 const readCallID = "call-read-file";
