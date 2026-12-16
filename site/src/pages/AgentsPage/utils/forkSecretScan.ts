@@ -31,9 +31,7 @@ type CompiledRule = ForkSecretRule & {
 	exclude?: RegExp;
 };
 
-const compiledRules: readonly CompiledRule[] = (
-	ruleset.rules as ForkSecretRule[]
-).map((rule) => ({
+const compiledRules: readonly CompiledRule[] = ruleset.rules.map((rule) => ({
 	...rule,
 	regex: new RegExp(rule.pattern, rule.caseInsensitive ? "gi" : "g"),
 	exclude: rule.excludeValue ? new RegExp(rule.excludeValue) : undefined,
