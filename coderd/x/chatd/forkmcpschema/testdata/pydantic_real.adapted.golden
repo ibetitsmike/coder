@@ -1,0 +1,289 @@
+{
+  "anthropic": {
+    "properties": {
+      "labels": {
+        "anyOf": [
+          {
+            "items": {
+              "properties": {
+                "color": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Color"
+                },
+                "name": {
+                  "title": "Name",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "title": "Label",
+              "type": "object"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Labels"
+      },
+      "limit": {
+        "default": 30,
+        "exclusiveMinimum": 0,
+        "maximum": 100,
+        "title": "Limit",
+        "type": "integer"
+      },
+      "repo": {
+        "description": "owner/name",
+        "title": "Repo",
+        "type": "string"
+      },
+      "since": {
+        "anyOf": [
+          {
+            "format": "date-time",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Since"
+      },
+      "state": {
+        "default": "open",
+        "enum": [
+          "open",
+          "closed"
+        ],
+        "title": "IssueState",
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo"
+    ]
+  },
+  "bedrock": {
+    "properties": {
+      "labels": {
+        "anyOf": [
+          {
+            "items": {
+              "properties": {
+                "color": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Color"
+                },
+                "name": {
+                  "title": "Name",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "title": "Label",
+              "type": "object"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Labels"
+      },
+      "limit": {
+        "default": 30,
+        "exclusiveMinimum": 0,
+        "maximum": 100,
+        "title": "Limit",
+        "type": "integer"
+      },
+      "repo": {
+        "description": "owner/name",
+        "title": "Repo",
+        "type": "string"
+      },
+      "since": {
+        "anyOf": [
+          {
+            "format": "date-time",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Since"
+      },
+      "state": {
+        "default": "open",
+        "enum": [
+          "open",
+          "closed"
+        ],
+        "title": "IssueState",
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo"
+    ]
+  },
+  "google": {
+    "properties": {
+      "labels": {
+        "items": {
+          "properties": {
+            "color": {
+              "nullable": true,
+              "title": "Color",
+              "type": "string"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "Label",
+          "type": "object"
+        },
+        "nullable": true,
+        "title": "Labels",
+        "type": "array"
+      },
+      "limit": {
+        "maximum": 100,
+        "title": "Limit",
+        "type": "integer"
+      },
+      "repo": {
+        "description": "owner/name",
+        "title": "Repo",
+        "type": "string"
+      },
+      "since": {
+        "nullable": true,
+        "title": "Since",
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "open",
+          "closed"
+        ],
+        "title": "IssueState",
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo"
+    ]
+  },
+  "openai-compat": {
+    "properties": {
+      "labels": {
+        "anyOf": [
+          {
+            "items": {
+              "properties": {
+                "color": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Color"
+                },
+                "name": {
+                  "title": "Name",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "title": "Label",
+              "type": "object"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Labels"
+      },
+      "limit": {
+        "default": 30,
+        "exclusiveMinimum": 0,
+        "maximum": 100,
+        "title": "Limit",
+        "type": "integer"
+      },
+      "repo": {
+        "description": "owner/name",
+        "title": "Repo",
+        "type": "string"
+      },
+      "since": {
+        "anyOf": [
+          {
+            "format": "date-time",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Since"
+      },
+      "state": {
+        "default": "open",
+        "enum": [
+          "open",
+          "closed"
+        ],
+        "title": "IssueState",
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo"
+    ]
+  }
+}
