@@ -156,6 +156,7 @@ func subscribeWebhook(ctx context.Context, options ToolOptions, session *mcpclie
 		}
 	}
 	if err != nil {
+		ctx = forkWithSubscribeError(ctx, err)
 		if derr := discardPending(ctx, options.DB, created.ID); derr != nil {
 			return database.ChatAutomation{}, sub, derr
 		}
@@ -178,6 +179,9 @@ func discardPending(ctx context.Context, db database.Store, id uuid.UUID) error 
 			return errSubscribeInterrupted
 		}
 		if err != nil {
+			return err
+		}
+		if err := forkForgetToolCall(ctx, tx, automation); err != nil {
 			return err
 		}
 		return tx.DeleteChatAutomationByID(ctx, id)

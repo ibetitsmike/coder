@@ -132,6 +132,9 @@ func insertAutomation(ctx context.Context, db database.Store, params database.In
 		if err := tx.AcquireLock(ctx, database.GenLockID("chat-automations-owner:"+owner.String())); err != nil {
 			return xerrors.Errorf("lock owner: %w", err)
 		}
+		if err := forkClaimToolCall(ctx, tx, &params); err != nil {
+			return err
+		}
 		// The count spans organizations, which no organization-scoped grant of
 		// the actor covers.
 		count, err := tx.CountChatAutomationsByOwnerID(dbauthz.AsChatAutomationCounter(ctx, owner), owner)
