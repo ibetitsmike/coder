@@ -1325,6 +1325,7 @@ func (b *toolBatch) run(ctx context.Context, localToolCalls []fantasy.ToolCallCo
 		}
 		executions[i].content, execErr = b.runOne(callCtx, tc, startRun)
 	}
+	runCall = b.forkOrderToolCalls(ctx, localToolCalls, executions, runCall)
 	// SerialToolCalls run in call order after concurrent siblings settle, so
 	// order-sensitive state observes final sibling outcomes.
 	var serialIndexes []int
