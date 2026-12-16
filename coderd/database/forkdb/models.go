@@ -415,6 +415,14 @@ type ChatTodo struct {
 	UpdatedAt time.Time       `db:"updated_at" json:"updated_at"`
 }
 
+type ChatUserNotification struct {
+	ID         uuid.UUID     `db:"id" json:"id"`
+	ChatID     uuid.UUID     `db:"chat_id" json:"chat_id"`
+	CreatedAt  time.Time     `db:"created_at" json:"created_at"`
+	ToolCallID uuid.NullUUID `db:"tool_call_id" json:"tool_call_id"`
+	SentAt     sql.NullTime  `db:"sent_at" json:"sent_at"`
+}
+
 type ChatWakeup struct {
 	ID              uuid.UUID        `db:"id" json:"id"`
 	ChatID          uuid.UUID        `db:"chat_id" json:"chat_id"`
