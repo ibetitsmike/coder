@@ -1,0 +1,34 @@
+{
+  "resolved": {
+    "properties": {
+      "billing": {
+        "dependentRequired": {
+          "card": [
+            "address"
+          ]
+        },
+        "type": "object"
+      },
+      "loose": {
+        "type": "string"
+      },
+      "pair": {
+        "type": "array"
+      },
+      "point": {
+        "items": false,
+        "prefixItems": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "number"
+          }
+        ],
+        "type": "array",
+        "unevaluatedItems": false
+      }
+    },
+    "type": "object"
+  }
+}
