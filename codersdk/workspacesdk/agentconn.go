@@ -1684,7 +1684,7 @@ func (c *agentConn) ProcessOutput(ctx context.Context, id string, opts *ProcessO
 func (c *agentConn) SignalProcess(ctx context.Context, id string, signal string) error {
 	ctx, span := tracing.StartSpan(ctx)
 	defer span.End()
-	res, err := c.apiRequest(ctx, http.MethodPost, "/api/v0/processes/"+id+"/signal", SignalProcessRequest{Signal: signal})
+	res, err := c.forkSignalRequest(ctx, "/api/v0/processes/"+id+"/signal", SignalProcessRequest{Signal: signal})
 	if err != nil {
 		return xerrors.Errorf("do request: %w", err)
 	}
