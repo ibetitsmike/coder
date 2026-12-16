@@ -27,7 +27,10 @@ import {
 	withProxyProvider,
 } from "#/testHelpers/storybook";
 import type { AgentsPageOutletContext } from "../AgentsPageLayout";
-import { buildLongConversation } from "../components/ChatConversation/storyFixtures";
+import {
+	buildLongConversation,
+	pinFixtureClock,
+} from "../components/ChatConversation/storyFixtures";
 import AgentChatPage from "./AgentChatPage";
 
 // A start_workspace call streams beside a read_file call below a history
@@ -100,6 +103,10 @@ class ChatStreamSocket extends EventTarget implements WebSocket {
 		this.readyState = ChatStreamSocket.CLOSED;
 		this.dispatchEvent(new CloseEvent("close"));
 	}
+}
+
+function createChatStreamSocket(url: string | URL) {
+	return new ChatStreamSocket(url);
 }
 
 const chatSocket = (index: number) =>
@@ -270,10 +277,10 @@ const meta: Meta<typeof Layout> = {
 		}),
 	},
 	beforeEach: () => {
+		const restoreClock = pinFixtureClock();
 		chatSockets = [];
 		notifyChatSocket = () => {};
-		const originalWebSocket = window.WebSocket;
-		window.WebSocket = ChatStreamSocket;
+		spyOn(window, "WebSocket").mockImplementation(createChatStreamSocket);
 		spyOn(API.experimental, "getChat").mockResolvedValue(chat);
 		spyOn(API.experimental, "getChatMessages").mockResolvedValue({
 			messages: buildLongConversation(chatID, historyLength),
@@ -300,9 +307,7 @@ const meta: Meta<typeof Layout> = {
 			Object.fromEntries(Object.keys(checks).map((key) => [key, true])),
 		);
 		spyOn(API.experimental, "getMCPServerConfigs").mockResolvedValue([]);
-		return () => {
-			window.WebSocket = originalWebSocket;
-		};
+		return restoreClock;
 	},
 };
 export default meta;
