@@ -21,6 +21,68 @@ import (
 	"github.com/coder/quartz"
 )
 
+// TestChatScratchMessage checks that the model hears about the chat's scratch
+// directory once per prompt, only while fork-chat-scratch is on and the chat
+// has a workspace.
+func TestChatScratchMessage(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitShort)
+	on := &Server{experiments: codersdk.Experiments{codersdk.ExperimentForkChatScratch}}
+	chat := database.Chat{
+		ID:          uuid.New(),
+		WorkspaceID: uuid.NullUUID{UUID: uuid.New(), Valid: true},
+	}
+	hello := tokenBudgetRow(t, database.ChatMessageRoleUser, database.ChatMessageVisibilityBoth, 0, codersdk.ChatMessageText("hello"))
+
+	// scratch returns the text of a due message for rows, and the row that
+	// syncForkContext would commit.
+	scratch := func(t *testing.T, server *Server, chat database.Chat, rows ...database.ChatMessage) (string, database.ChatMessage, bool) {
+		t.Helper()
+		message, ok, err := server.chatScratchMessage(ctx, chat, rows)
+		require.NoError(t, err)
+		if !ok {
+			return "", database.ChatMessage{}, false
+		}
+		require.Equal(t, database.ChatMessageRoleUser, message.Role)
+		require.Equal(t, database.ChatMessageVisibilityModel, message.Visibility)
+		row := database.ChatMessage{
+			Role:           message.Role,
+			Visibility:     message.Visibility,
+			Content:        message.Content,
+			ContentVersion: message.ContentVersion,
+		}
+		texts := memoryIndexTexts([]database.ChatMessage{row})
+		require.Len(t, texts, 1)
+		return texts[0], row, true
+	}
+
+	_, _, ok := scratch(t, &Server{}, chat, hello)
+	require.False(t, ok, "experiment off")
+	_, _, ok = scratch(t, on, database.Chat{ID: uuid.New()}, hello)
+	require.False(t, ok, "chat without a workspace")
+
+	text, row, ok := scratch(t, on, chat, hello)
+	require.True(t, ok)
+	require.Equal(t, chatScratchHeader+"~/.coder/chats/"+chat.ID.String()+"/tmp\n"+chatScratchGuidance, text)
+	require.Contains(t, text, "$TMPDIR")
+	_, _, ok = scratch(t, on, chat, hello, row)
+	require.False(t, ok, "the prompt already shows the directory")
+
+	// A child chat on the same workspace has its own directory, so the
+	// parent's message does not count for it.
+	child := database.Chat{ID: uuid.New(), WorkspaceID: chat.WorkspaceID}
+	text, _, ok = scratch(t, on, child, hello, row)
+	require.True(t, ok)
+	require.Contains(t, text, child.ID.String())
+
+	// Compaction leaves the summary and drops the message, so it is due again.
+	summary := tokenBudgetRow(t, database.ChatMessageRoleUser, database.ChatMessageVisibilityModel, 0, codersdk.ChatMessageText("Compacted summary."))
+	summary.Compressed = true
+	_, _, ok = scratch(t, on, chat, summary)
+	require.True(t, ok)
+}
+
 // TestForkChatScratchHeaders checks that the chat's agent connection asks for
 // a chat scratch directory only while fork-chat-scratch is on.
 func TestForkChatScratchHeaders(t *testing.T) {
