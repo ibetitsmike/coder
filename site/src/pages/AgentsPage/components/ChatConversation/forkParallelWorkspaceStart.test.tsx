@@ -1,49 +1,39 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
-import { Outlet } from "react-router";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { QueryClientProvider } from "react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "#/api/api";
 import { API } from "#/api/api";
 import type * as TypesGen from "#/api/typesGenerated";
-import { MockChat, MockChatMessage } from "#/testHelpers/chatEntities";
-import {
-	MockChatModel,
-	MockChatModelProviderDescriptor,
-} from "#/testHelpers/chatModels";
-import { MockUserPreferenceSettings } from "#/testHelpers/entities";
-import {
-	flushLayout,
-	setupMessageScrollerLayout,
-	viewport,
-} from "#/testHelpers/messageScrollerLayout";
-import { renderWithAuth } from "#/testHelpers/renderHelpers";
+import { MockChatMessage } from "#/testHelpers/chatEntities";
+import { createTestQueryClient } from "#/testHelpers/renderHelpers";
 import {
 	createMockWebSocket,
 	type MockWebSocketServer,
 } from "#/testHelpers/websockets";
 import { OneWayWebSocket } from "#/utils/OneWayWebSocket";
-import type { AgentsPageOutletContext } from "../AgentsPageLayout";
-import AgentChatPage from "./AgentChatPage";
+import {
+	selectOrderedMessageIDs,
+	selectReconnectState,
+	selectStreamState,
+	useChatSelector,
+	useChatStore,
+} from "./chatStore";
+import { buildStreamTools } from "./streamState";
 
 // A start_workspace call streams beside a read_file call in one step. The
 // stream drops while the workspace is still starting, and the new socket
-// replays the step. Issue #601.
+// replays the step. Issue #601. The rendered cards are in
+// ForkParallelWorkspaceStart.stories.tsx.
 
-const chat: TypesGen.Chat = { ...MockChat, status: "running" };
+const chatID = "chat-parallel-start-workspace";
 const startCallID = "call-start-workspace";
 const readCallID = "call-read-file";
-
-const outletContext: Partial<AgentsPageOutletContext> = {
-	chatErrorReasons: {},
-	setChatErrorReason: vi.fn(),
-	clearChatErrorReason: vi.fn(),
-	onChatReady: vi.fn(),
-};
 
 const part = (
 	messagePart: TypesGen.ChatMessagePart,
 ): TypesGen.ChatStreamEvent => ({
 	type: "message_part",
-	chat_id: chat.id,
+	chat_id: chatID,
 	message_part: { role: "assistant", part: messagePart },
 });
 
@@ -54,6 +44,12 @@ const callDelta = (id: string, name: string, delta: string) =>
 		tool_name: name,
 		args_delta: delta,
 	});
+
+const status = (value: TypesGen.ChatStatus): TypesGen.ChatStreamEvent => ({
+	type: "status",
+	chat_id: chatID,
+	status: { status: value },
+});
 
 const readResult = part({
 	type: "tool-result",
@@ -72,7 +68,7 @@ const startResult = part({
 // The two calls' argument fragments arrive interleaved, and read_file
 // finishes while the workspace is still starting.
 const runningStep: TypesGen.ChatStreamEvent[] = [
-	{ type: "status", chat_id: chat.id, status: { status: "running" } },
+	status("running"),
 	callDelta(startCallID, "start_workspace", '{"workspace_'),
 	callDelta(readCallID, "read_file", '{"path":"main'),
 	callDelta(startCallID, "start_workspace", 'name":"dev"}'),
@@ -83,7 +79,7 @@ const runningStep: TypesGen.ChatStreamEvent[] = [
 const assistantMessage: TypesGen.ChatMessage = {
 	...MockChatMessage,
 	id: 2,
-	chat_id: chat.id,
+	chat_id: chatID,
 	role: "assistant",
 	content: [
 		{
@@ -104,7 +100,7 @@ const assistantMessage: TypesGen.ChatMessage = {
 const toolMessage: TypesGen.ChatMessage = {
 	...MockChatMessage,
 	id: 3,
-	chat_id: chat.id,
+	chat_id: chatID,
 	role: "tool",
 	content: [
 		{
@@ -127,7 +123,7 @@ const renderStreamingChat = () => {
 	const watchChat = vi.spyOn(apiModule, "watchChat").mockImplementation(
 		() =>
 			new OneWayWebSocket({
-				apiRoute: `/api/experimental/chats/${chat.id}/stream`,
+				apiRoute: `/api/experimental/chats/${chatID}/stream`,
 				websocketInit: (url, protocol) => {
 					const [socket, server] = createMockWebSocket(url, protocol);
 					servers.push(server);
@@ -135,38 +131,35 @@ const renderStreamingChat = () => {
 				},
 			}),
 	);
-	vi.spyOn(API.experimental, "getChat").mockResolvedValue(chat);
 	vi.spyOn(API.experimental, "getChatMessages").mockResolvedValue({
-		messages: [{ ...MockChatMessage, chat_id: chat.id }],
+		messages: [{ ...MockChatMessage, chat_id: chatID }],
 		queued_messages: [],
 		has_more: false,
 		snapshot_version: 1,
 	});
-	vi.spyOn(API.experimental, "getChatModels").mockResolvedValue({
-		models: [
-			{
-				...MockChatModel,
-				id: chat.last_model_config_id,
-				organization_id: chat.organization_id,
-				is_default: true,
-			},
-		],
-		providers: [MockChatModelProviderDescriptor],
-		unsupported_providers: [],
-	});
-	vi.spyOn(API, "getUserPreferenceSettings").mockResolvedValue(
-		MockUserPreferenceSettings,
-	);
-	vi.spyOn(API, "checkAuthorization").mockImplementation(async ({ checks }) =>
-		Object.fromEntries(Object.keys(checks).map((key) => [key, true])),
-	);
-	vi.spyOn(API.experimental, "getMCPServerConfigs").mockResolvedValue([]);
 
-	renderWithAuth(<Outlet context={outletContext} />, {
-		path: "/agents",
-		route: `/agents/${chat.id}`,
-		children: [{ path: ":agentId", element: <AgentChatPage /> }],
-	});
+	const queryClient = createTestQueryClient();
+	const { result } = renderHook(
+		() => {
+			const { store } = useChatStore({
+				chatID,
+				setChatErrorReason: vi.fn(),
+				clearChatErrorReason: vi.fn(),
+			});
+			return {
+				streamState: useChatSelector(store, selectStreamState),
+				reconnectState: useChatSelector(store, selectReconnectState),
+				messageIDs: useChatSelector(store, selectOrderedMessageIDs),
+			};
+		},
+		{
+			wrapper: ({ children }) => (
+				<QueryClientProvider client={queryClient}>
+					{children}
+				</QueryClientProvider>
+			),
+		},
+	);
 
 	const publish = (
 		server: MockWebSocketServer,
@@ -177,109 +170,94 @@ const renderStreamingChat = () => {
 				new MessageEvent("message", { data: JSON.stringify(events) }),
 			),
 		);
-	return { servers, watchChat, publish };
+	// The streamed calls in call order, with their parsed arguments and
+	// whether each has finished.
+	const streamedCalls = () =>
+		buildStreamTools(
+			result.current.streamState?.toolCalls,
+			result.current.streamState?.toolResults,
+		).map(({ id, args, status }) => ({ id, args, status }));
+	return { servers, watchChat, publish, result, streamedCalls };
 };
 
-// The tool card headers in document order.
-const toolLabels = () =>
-	within(viewport())
-		.queryAllByText(
-			/^(Starting workspace…|Started dev|Reading main\.go…|Read main\.go)$/,
-		)
-		.map((element) => element.textContent);
-
-// Whether the transcript is scrolled to its end, and the end is below the
-// fold, so the assertion would fail if the view stopped following.
-const expectFollowingEnd = async () => {
-	await flushLayout();
-	const end = viewport().scrollHeight - viewport().clientHeight;
-	expect(end).toBeGreaterThan(0);
-	expect(viewport().scrollTop).toBe(end);
+const startRunning = {
+	id: startCallID,
+	args: { workspace_name: "dev" },
+	status: "running",
+};
+const readDone = {
+	id: readCallID,
+	args: { path: "main.go" },
+	status: "completed",
 };
 
 afterEach(() => {
 	vi.restoreAllMocks();
-	vi.unstubAllGlobals();
-	localStorage.clear();
 });
 
 describe("parallel start_workspace stream", () => {
-	// Every row is taller than the viewport.
-	setupMessageScrollerLayout({ rowHeight: () => 500 });
-
-	it("keeps call order and one card per call across a reconnect", async () => {
-		const { servers, watchChat, publish } = renderStreamingChat();
-		await screen.findByRole("region", { name: "Messages" });
+	it("keeps call order and one entry per call across a reconnect", async () => {
+		const { servers, watchChat, publish, result, streamedCalls } =
+			renderStreamingChat();
 		await waitFor(() => expect(servers).toHaveLength(1));
-		expect(watchChat).toHaveBeenLastCalledWith(chat.id, 1);
+		expect(watchChat).toHaveBeenLastCalledWith(chatID, 1);
 
 		act(() => servers[0].publishOpen(new Event("open")));
 		publish(servers[0], runningStep);
 		await waitFor(() =>
-			expect(toolLabels()).toEqual(["Starting workspace…", "Read main.go"]),
+			expect(streamedCalls()).toEqual([startRunning, readDone]),
 		);
-		await expectFollowingEnd();
 
 		// The stream drops while the workspace is still starting.
 		act(() => servers[0].publishClose(new CloseEvent("close")));
-		await screen.findByText(/Reconnecting in/);
+		await waitFor(() => expect(result.current.reconnectState).not.toBeNull());
 		await waitFor(() => expect(servers).toHaveLength(2), { timeout: 3_000 });
-		expect(watchChat).toHaveBeenLastCalledWith(chat.id, 1);
+		expect(watchChat).toHaveBeenLastCalledWith(chatID, 1);
 
 		// The new socket replays the step's parts, then the workspace starts.
 		act(() => servers[1].publishOpen(new Event("open")));
 		publish(servers[1], runningStep);
 		await waitFor(() =>
-			expect(toolLabels()).toEqual(["Starting workspace…", "Read main.go"]),
+			expect(streamedCalls()).toEqual([startRunning, readDone]),
 		);
-		await expectFollowingEnd();
-		expect(screen.queryByText(/Reconnecting in/)).not.toBeInTheDocument();
+		expect(result.current.reconnectState).toBeNull();
 
 		publish(servers[1], [startResult]);
 		await waitFor(() =>
-			expect(toolLabels()).toEqual(["Started dev", "Read main.go"]),
+			expect(streamedCalls()).toEqual([
+				{ ...startRunning, status: "completed" },
+				readDone,
+			]),
 		);
-		await expectFollowingEnd();
 
 		// The durable step replaces the streamed one.
 		publish(servers[1], [
 			{
 				type: "message",
-				chat_id: chat.id,
+				chat_id: chatID,
 				message: assistantMessage,
 				snapshot_version: 2,
 			},
 			{
 				type: "message",
-				chat_id: chat.id,
+				chat_id: chatID,
 				message: toolMessage,
 				snapshot_version: 3,
 			},
+			status("waiting"),
 		]);
-		await waitFor(() =>
-			expect(toolLabels()).toEqual(["Started dev", "Read main.go"]),
-		);
-		await expectFollowingEnd();
-
-		publish(servers[1], [
-			{ type: "status", chat_id: chat.id, status: { status: "waiting" } },
-		]);
-		await waitFor(() =>
-			expect(toolLabels()).toEqual(["Started dev", "Read main.go"]),
-		);
-		await expectFollowingEnd();
+		await waitFor(() => expect(result.current.messageIDs).toEqual([1, 2, 3]));
+		expect(streamedCalls()).toEqual([]);
 
 		// An idle stream reconnects silently at the durable version and
-		// renders the same transcript.
+		// keeps the same transcript.
 		act(() => servers[1].publishClose(new CloseEvent("close")));
 		await waitFor(() => expect(servers).toHaveLength(3), { timeout: 3_000 });
-		expect(watchChat).toHaveBeenLastCalledWith(chat.id, 3);
-		expect(screen.queryByText(/Reconnecting in/)).not.toBeInTheDocument();
+		expect(watchChat).toHaveBeenLastCalledWith(chatID, 3);
+		expect(result.current.reconnectState).toBeNull();
 		act(() => servers[2].publishOpen(new Event("open")));
-		publish(servers[2], [
-			{ type: "status", chat_id: chat.id, status: { status: "waiting" } },
-		]);
-		expect(toolLabels()).toEqual(["Started dev", "Read main.go"]);
-		await expectFollowingEnd();
+		publish(servers[2], [status("waiting")]);
+		expect(result.current.messageIDs).toEqual([1, 2, 3]);
+		expect(streamedCalls()).toEqual([]);
 	});
 });
