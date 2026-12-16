@@ -71,13 +71,21 @@ export const isForkUserOrigin = (origin: ChatPartOrigin | undefined): boolean =>
 	origin === undefined || origin === "user";
 
 /**
- * Reports whether text of the origin may be a family message envelope. Only
- * another chat sends one, so text the user typed that looks like an envelope
- * stays the user's text.
+ * Reports whether a message's text may be a family message envelope. Only
+ * another chat sends one, so every text part must record the agent origin,
+ * or, as in a legacy row, none may record an origin. Text that mixes the
+ * agent's with the user's, an automation's or a legacy part's stays text,
+ * even though the agent is its least trusted origin.
  */
 export const mayBeForkFamilyMessage = (
-	origin: ChatPartOrigin | undefined,
-): boolean => origin === undefined || origin === "agent";
+	content: readonly ChatMessagePart[] | undefined,
+): boolean => {
+	const texts = (content ?? []).filter((part) => part.type === "text");
+	return (
+		texts.every((part) => !part.origin) ||
+		texts.every((part) => part.origin === "agent")
+	);
+};
 
 const originPhrases: Record<ChatPartOrigin, string> = {
 	user: "you",
@@ -216,6 +224,8 @@ export type ForkMessageParts = {
 	origin: ChatPartOrigin | undefined;
 	/** Every origin the text parts record, in order, for the label. */
 	origins: readonly ChatPartOrigin[];
+	/** Whether the text may be a family message envelope. */
+	mayBeFamilyMessage: boolean;
 	payload: ForkPartPayload | undefined;
 };
 
@@ -228,15 +238,17 @@ export const getForkMessageParts = (
 ): ForkMessageParts => {
 	const origin = getForkMessageOrigin(content);
 	const origins = getForkMessageOrigins(content);
+	const mayBeFamilyMessage = mayBeForkFamilyMessage(content);
 	const firstText = content?.find((part) => part.type === "text");
 	if (firstText?.type !== "text") {
-		return { origin, origins, payload: undefined };
+		return { origin, origins, mayBeFamilyMessage, payload: undefined };
 	}
 	const answer = decodeForkQuestionAnswer(firstText);
 	if (answer) {
 		return {
 			origin,
 			origins,
+			mayBeFamilyMessage,
 			payload: { kind: "question-answer", text: firstText.text, answer },
 		};
 	}
@@ -244,6 +256,7 @@ export const getForkMessageParts = (
 	return {
 		origin,
 		origins,
+		mayBeFamilyMessage,
 		payload: comment
 			? { kind: "inline-comment", text: firstText.text, comment }
 			: undefined,

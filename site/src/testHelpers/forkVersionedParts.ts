@@ -5,7 +5,10 @@ import type {
 	ChatTextPart,
 } from "#/api/typesGenerated";
 import { MockChatMessage } from "./chatEntities";
-import { MockFamilyMessage } from "./forkFamilyMessages";
+import {
+	MockFamilyMessage,
+	MockFamilyMessageSenderId,
+} from "./forkFamilyMessages";
 
 // Synthetic user messages with versioned parts of the fork-versioned-parts
 // experiment. The text of an answer and its payload body differ on purpose, so
@@ -153,3 +156,35 @@ export const MockEnvelopeLookalike = versionedMessage([
 		origin: "user",
 	},
 ]);
+
+const envelopeStart = `<agent-message from_chat_id="${MockFamilyMessageSenderId}" from_title="Review the API">\nPreamble.\n\n`;
+const envelopeEnd = "Ship it.\n</agent-message>";
+
+/**
+ * A family message envelope split across two text parts, so only the joined
+ * text is an envelope. An origin of undefined makes a legacy part.
+ */
+export const forkSplitEnvelope = (
+	first: ChatPartOrigin | undefined,
+	second: ChatPartOrigin | undefined,
+): ChatMessage =>
+	versionedMessage([
+		{ type: "text", text: envelopeStart, origin: first },
+		{ type: "text", text: envelopeEnd, origin: second },
+	]);
+
+/**
+ * A whole family message envelope in the first text part, followed by a note
+ * of another origin. An origin of undefined makes a legacy part.
+ */
+export const forkEnvelopeThenNote = (
+	first: ChatPartOrigin | undefined,
+	second: ChatPartOrigin | undefined,
+): ChatMessage =>
+	versionedMessage([
+		{ type: "text", text: envelopeStart + envelopeEnd, origin: first },
+		{ type: "text", text: "\nMore.", origin: second },
+	]);
+
+/** Envelope text the user started and an agent finished. */
+export const MockUserAgentEnvelope = forkSplitEnvelope("user", "agent");

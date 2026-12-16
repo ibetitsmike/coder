@@ -20,6 +20,7 @@ import {
 	MockTwoVersionedParts,
 	MockUnknownOriginAnswer,
 	MockUnknownVersionAnswer,
+	MockUserAgentEnvelope,
 } from "#/testHelpers/forkVersionedParts";
 import { withDashboardProvider } from "#/testHelpers/storybook";
 import { deriveMessageDisplayState } from "./messageHelpers";
@@ -119,6 +120,18 @@ export const EnvelopeLookalike: Story = {
 
 export const AgentFamilyMessage: Story = {
 	args: messageArgs(MockAgentFamilyMessage),
+};
+
+/** Envelope text the user started is no family message, even with agent text. */
+export const MixedEnvelope: Story = {
+	args: messageArgs(MockUserAgentEnvelope),
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		await expect(canvas.getByText("From you and an agent")).toBeVisible();
+		await expect(
+			canvas.queryByRole("link", { name: "Review the API" }),
+		).toBeNull();
+	},
 };
 
 /** An answer renders its payload body, not the text the model reads. */

@@ -16,6 +16,7 @@ import {
 	MockFamilyMessageSenderId,
 } from "#/testHelpers/forkFamilyMessages";
 import {
+	forkSplitEnvelope,
 	MockAgentFamilyMessage,
 	MockAgentOriginAnswer,
 	MockAttachmentBeforeAnswer,
@@ -122,7 +123,12 @@ describe("UserMessageContent family messages", () => {
 						},
 					],
 					splitAsyncAnswer,
-					{ origin: undefined, origins: [], payload: undefined },
+					{
+						origin: undefined,
+						origins: [],
+						mayBeFamilyMessage: true,
+						payload: undefined,
+					},
 				),
 			{ wrapper: WithFamilyMessages },
 		);
@@ -320,4 +326,47 @@ describe("useForkFamilyMessage part origins", () => {
 
 		expect(result.familyMessage).toBeUndefined();
 	});
+
+	it.each([
+		["agent parts", "agent", "agent"],
+		["legacy parts", undefined, undefined],
+	] as const)("reads an envelope split across %s", (_, first, second) => {
+		const { result, displayState } = readUserMessage(
+			forkSplitEnvelope(first, second),
+		);
+
+		expect(result.familyMessage).toEqual({
+			fromChatId: MockFamilyMessageSenderId,
+			fromTitle: "Review the API",
+			body: "Ship it.",
+		});
+		expect(result.label).toBeUndefined();
+		expect(displayState.copyText).toBe("Ship it.");
+	});
+
+	it.each([
+		["a user and an agent", "user", "agent", "From you and an agent"],
+		["an agent and a user", "agent", "user", "From an agent and you"],
+		[
+			"an automation and an agent",
+			"automation",
+			"agent",
+			"From an automation and an agent",
+		],
+		["a legacy part and an agent", undefined, "agent", "From an agent"],
+		["an agent and a legacy part", "agent", undefined, "From an agent"],
+	] as const)(
+		"keeps an envelope split across %s as text",
+		(_, first, second, label) => {
+			const { result, displayState } = readUserMessage(
+				forkSplitEnvelope(first, second),
+			);
+
+			expect(result.familyMessage).toBeUndefined();
+			expect(result.label).toBe(label);
+			expect(result.blocks).toEqual(displayState.userInlineContent);
+			expect(displayState.copyText).toMatch(/^<agent-message from_chat_id=/);
+			expect(countOf(blockText(result.blocks), "Ship it.")).toBe(1);
+		},
+	);
 });

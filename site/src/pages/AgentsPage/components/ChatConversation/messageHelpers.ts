@@ -5,7 +5,6 @@ import { parseFamilyMessage } from "../ChatElements/tools/forkFamilyMessage";
 import {
 	type ForkMessageParts,
 	getForkMessageParts,
-	mayBeForkFamilyMessage,
 } from "../ChatElements/tools/forkVersionedParts";
 import { shouldRenderTool } from "../ChatElements/tools/toolVisibility";
 import { parseAsyncAnswerContent } from "./messageParsing";
@@ -205,7 +204,7 @@ export const deriveMessageDisplayState = ({
 	// Envelope parsing is not gated here because only the
 	// fork-family-messages experiment produces envelopes.
 	const familyMessage =
-		isUser && mayBeForkFamilyMessage(forkParts.origin)
+		isUser && forkParts.mayBeFamilyMessage
 			? parseFamilyMessage(parsed.markdown)
 			: undefined;
 	const copyText =

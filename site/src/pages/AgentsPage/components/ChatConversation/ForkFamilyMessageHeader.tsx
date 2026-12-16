@@ -16,7 +16,6 @@ import {
 	getForkInlineCommentMarkdown,
 	getForkOriginLabel,
 	isForkUserOrigin,
-	mayBeForkFamilyMessage,
 } from "../ChatElements/tools/forkVersionedParts";
 import type { UserInlineRenderBlock } from "./messageHelpers";
 
@@ -117,7 +116,7 @@ export const useForkFamilyMessage = (
 	const familyMessage =
 		isFamilyEnabled &&
 		firstBlock?.type === "response" &&
-		mayBeForkFamilyMessage(parts.origin)
+		parts.mayBeFamilyMessage
 			? parseFamilyMessage(firstBlock.text)
 			: undefined;
 	if (familyMessage && firstBlock?.type === "response") {

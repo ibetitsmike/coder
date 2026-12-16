@@ -124,16 +124,66 @@ describe("getForkMessageOrigin", () => {
 
 describe("origin predicates", () => {
 	it.each([
-		[undefined, true, true, undefined],
-		["user", true, false, undefined],
-		["agent", false, true, "From an agent"],
-		["delegation", false, false, "Task from the parent chat"],
-		["automation", false, false, "From an automation"],
-		["external", false, false, "From an integration"],
-	] as const)("origin %s", (origin, isUser, mayBeFamily, label) => {
+		[undefined, true, undefined],
+		["user", true, undefined],
+		["agent", false, "From an agent"],
+		["delegation", false, "Task from the parent chat"],
+		["automation", false, "From an automation"],
+		["external", false, "From an integration"],
+	] as const)("origin %s", (origin, isUser, label) => {
 		expect(isForkUserOrigin(origin)).toBe(isUser);
-		expect(mayBeForkFamilyMessage(origin)).toBe(mayBeFamily);
 		expect(getForkOriginLabel(origin ? [origin] : [])).toBe(label);
+	});
+});
+
+describe("mayBeForkFamilyMessage", () => {
+	const text = (origin?: ChatPartOrigin): ChatMessagePart => ({
+		type: "text",
+		text: "Hi",
+		origin,
+	});
+
+	it.each([
+		["no content", undefined],
+		["no text part", []],
+		["a legacy part", [text()]],
+		["legacy parts", [text(), text()]],
+		["an agent part", [text("agent")]],
+		["agent parts", [text("agent"), text("agent")]],
+		[
+			"a file reference before an agent part",
+			[
+				{
+					type: "file-reference",
+					file_name: "a.go",
+					start_line: 1,
+					end_line: 2,
+					content: "x",
+				},
+				text("agent"),
+			],
+		],
+	] as const)("may read %s as an envelope", (_, content) => {
+		expect(mayBeForkFamilyMessage(content)).toBe(true);
+	});
+
+	it.each([
+		["a user part", [text("user")]],
+		["a user part before an agent part", [text("user"), text("agent")]],
+		["an agent part before a user part", [text("agent"), text("user")]],
+		[
+			"an automation part before an agent part",
+			[text("automation"), text("agent")],
+		],
+		["a legacy part before an agent part", [text(), text("agent")]],
+		["an agent part before a legacy part", [text("agent"), text()]],
+		[
+			"an agent part before an unknown origin",
+			[text("agent"), text("operator" as ChatPartOrigin)],
+		],
+		["a delegation part", [text("delegation")]],
+	] as const)("never reads %s as an envelope", (_, content) => {
+		expect(mayBeForkFamilyMessage(content)).toBe(false);
 	});
 });
 
@@ -224,6 +274,7 @@ describe("getForkMessageParts", () => {
 		expect(getForkMessageParts([answerPart()])).toEqual({
 			origin: "user",
 			origins: ["user"],
+			mayBeFamilyMessage: false,
 			payload: {
 				kind: "question-answer",
 				text: answerText,
@@ -241,6 +292,7 @@ describe("getForkMessageParts", () => {
 		expect(getForkMessageParts([{ type: "text", text: answerText }])).toEqual({
 			origin: undefined,
 			origins: [],
+			mayBeFamilyMessage: true,
 			payload: undefined,
 		});
 	});
