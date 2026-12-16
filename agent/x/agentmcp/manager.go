@@ -822,6 +822,7 @@ func (m *Manager) refreshCatalog(ctx context.Context, wanted map[string]ServerCo
 					InputSchema: toolInputSchemaMap(tool.InputSchema),
 				})
 			}
+			forkKeepSchemaKeywords(tools, result.Tools)
 			mu.Lock()
 			results[name] = listResult{tools: tools}
 			mu.Unlock()
