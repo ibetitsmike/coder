@@ -26,7 +26,13 @@ const (
 	// the first one left and changes nothing more.
 	forkReplayIdempotent forkToolReplay = "idempotent"
 	// forkReplayCallID calls record their effect under the tool-call ID,
-	// so a replay of the same call returns the first effect.
+	// so a replay of the same call returns the first effect. A replay of a
+	// notify_user call whose first run stopped before it recorded the send
+	// returns an unknown outcome and sends nothing. The ID is
+	// deterministic only when the provider gave the call an ID that is
+	// unique in its step. Without one, schedule_wakeup, wait_for_events,
+	// message_family_chat and notify_user refuse the call, and the other
+	// tools of this class run it at least once.
 	forkReplayCallID forkToolReplay = "call_id"
 	// forkReplayAtLeastOnce calls repeat their effect on replay.
 	forkReplayAtLeastOnce forkToolReplay = "at_least_once"
@@ -106,7 +112,7 @@ var forkToolDeclarations = map[string]forkToolDeclaration{
 	"view_image":           {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"schedule_wakeup":      {replay: forkReplayCallID, ordering: forkOrderConcurrent},
 	"wait_for_events":      {replay: forkReplayCallID, ordering: forkOrderSerial},
-	"notify_user":          {replay: forkReplayAtLeastOnce, ordering: forkOrderSerial},
+	"notify_user":          {replay: forkReplayCallID, ordering: forkOrderSerial},
 	"message_family_chat":  {replay: forkReplayCallID, ordering: forkOrderSerial},
 	"list_family_chats":    {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"run_workflow":         {replay: forkReplayCallID, ordering: forkOrderSerial},

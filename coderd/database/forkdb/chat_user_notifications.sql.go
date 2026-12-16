@@ -38,19 +38,43 @@ WHERE id = ANY(ARRAY(
     SELECT id
     FROM chat_user_notifications
     WHERE created_at < now() - interval '1 day'
+        AND tool_call_id IS NULL
     ORDER BY created_at
     LIMIT $1::int
 ))
 `
 
 // Deletes at most @limit_count rows older than a day, on the database clock.
-// The hourly limit never reads them.
+// The hourly limit never reads them. A row of a notify_user call stays until
+// its chat is deleted, because the call can replay for as long as the chat
+// exists, and a replay that finds no row sends again.
 func (q *Queries) DeleteOldChatUserNotifications(ctx context.Context, limitCount int32) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteOldChatUserNotifications, limitCount)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const getChatUserNotificationByToolCallID = `-- name: GetChatUserNotificationByToolCallID :one
+SELECT id, chat_id, created_at, tool_call_id, sent_at
+FROM chat_user_notifications
+WHERE tool_call_id = $1::uuid
+`
+
+// Returns the record of a notify_user call by its tool-call ID, so a replay
+// of the call finds what the first run did.
+func (q *Queries) GetChatUserNotificationByToolCallID(ctx context.Context, toolCallID uuid.UUID) (ChatUserNotification, error) {
+	row := q.db.QueryRowContext(ctx, getChatUserNotificationByToolCallID, toolCallID)
+	var i ChatUserNotification
+	err := row.Scan(
+		&i.ID,
+		&i.ChatID,
+		&i.CreatedAt,
+		&i.ToolCallID,
+		&i.SentAt,
+	)
+	return i, err
 }
 
 const insertChatUserNotification = `-- name: InsertChatUserNotification :exec
@@ -67,5 +91,44 @@ type InsertChatUserNotificationParams struct {
 // wake-up pause notification sent about it.
 func (q *Queries) InsertChatUserNotification(ctx context.Context, arg InsertChatUserNotificationParams) error {
 	_, err := q.db.ExecContext(ctx, insertChatUserNotification, arg.ChatID, arg.CreatedAt)
+	return err
+}
+
+const insertChatUserNotificationForToolCall = `-- name: InsertChatUserNotificationForToolCall :execrows
+INSERT INTO chat_user_notifications (chat_id, created_at, tool_call_id)
+VALUES ($1, $2, $3::uuid)
+ON CONFLICT (tool_call_id) WHERE tool_call_id IS NOT NULL DO NOTHING
+`
+
+type InsertChatUserNotificationForToolCallParams struct {
+	ChatID     uuid.UUID `db:"chat_id" json:"chat_id"`
+	CreatedAt  time.Time `db:"created_at" json:"created_at"`
+	ToolCallID uuid.UUID `db:"tool_call_id" json:"tool_call_id"`
+}
+
+// Records a notify_user call that passed the hourly limit of its chat, under
+// its tool-call ID. It inserts nothing when the call already has a record.
+func (q *Queries) InsertChatUserNotificationForToolCall(ctx context.Context, arg InsertChatUserNotificationForToolCallParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertChatUserNotificationForToolCall, arg.ChatID, arg.CreatedAt, arg.ToolCallID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const markChatUserNotificationSent = `-- name: MarkChatUserNotificationSent :exec
+UPDATE chat_user_notifications
+SET sent_at = $1::timestamptz
+WHERE tool_call_id = $2::uuid
+`
+
+type MarkChatUserNotificationSentParams struct {
+	SentAt     time.Time `db:"sent_at" json:"sent_at"`
+	ToolCallID uuid.UUID `db:"tool_call_id" json:"tool_call_id"`
+}
+
+// Marks the notify_user call of a tool-call ID as sent.
+func (q *Queries) MarkChatUserNotificationSent(ctx context.Context, arg MarkChatUserNotificationSentParams) error {
+	_, err := q.db.ExecContext(ctx, markChatUserNotificationSent, arg.SentAt, arg.ToolCallID)
 	return err
 }

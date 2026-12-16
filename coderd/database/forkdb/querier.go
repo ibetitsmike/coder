@@ -94,7 +94,9 @@ type Querier interface {
 	// GetChatSecretAnswersByChatID, on the same clock.
 	DeleteOldChatSecretAnswers(ctx context.Context, limitCount int32) (int64, error)
 	// Deletes at most @limit_count rows older than a day, on the database clock.
-	// The hourly limit never reads them.
+	// The hourly limit never reads them. A row of a notify_user call stays until
+	// its chat is deleted, because the call can replay for as long as the chat
+	// exists, and a replay that finds no row sends again.
 	DeleteOldChatUserNotifications(ctx context.Context, limitCount int32) (int64, error)
 	// Deletes the run counts older than 7 days, on the database clock. The caps
 	// read only the last 24 hours.
@@ -178,6 +180,9 @@ type Querier interface {
 	// The depth guard stops the walk if a cycle ever appears in the hierarchy.
 	GetChatSubtreeIDs(ctx context.Context, rootID uuid.UUID) ([]GetChatSubtreeIDsRow, error)
 	GetChatTodosByChatID(ctx context.Context, chatID uuid.UUID) (ChatTodo, error)
+	// Returns the record of a notify_user call by its tool-call ID, so a replay
+	// of the call finds what the first run did.
+	GetChatUserNotificationByToolCallID(ctx context.Context, toolCallID uuid.UUID) (ChatUserNotification, error)
 	GetChatWakeupByID(ctx context.Context, id uuid.UUID) (ChatWakeup, error)
 	// Locks the wake-up until the transaction ends, so a delivery that starts in
 	// between skips it.
@@ -281,6 +286,9 @@ type Querier interface {
 	// Records a notify_user call that passed the hourly limit of its chat, or a
 	// wake-up pause notification sent about it.
 	InsertChatUserNotification(ctx context.Context, arg InsertChatUserNotificationParams) error
+	// Records a notify_user call that passed the hourly limit of its chat, under
+	// its tool-call ID. It inserts nothing when the call already has a record.
+	InsertChatUserNotificationForToolCall(ctx context.Context, arg InsertChatUserNotificationForToolCallParams) (int64, error)
 	// The organization comes from the chat.
 	InsertChatWakeup(ctx context.Context, arg InsertChatWakeupParams) (ChatWakeup, error)
 	// Returns no row when the run of this occurrence already exists. The chat and
@@ -385,6 +393,8 @@ type Querier interface {
 	// watches of active or paused wake-ups that have not ended. The final poll
 	// of a wake-up waits for it.
 	MarkChatProcessWatchesReported(ctx context.Context, arg MarkChatProcessWatchesReportedParams) (int64, error)
+	// Marks the notify_user call of a tool-call ID as sent.
+	MarkChatUserNotificationSent(ctx context.Context, arg MarkChatUserNotificationSentParams) error
 	// Records a message that the watch sent. Run it in the transaction that
 	// inserts the message, after the wake-up row is locked. @deliveries is the
 	// count the caller read: no row means another delivery of the watch won,
