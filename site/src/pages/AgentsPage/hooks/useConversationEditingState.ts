@@ -15,6 +15,10 @@ import {
 	getAsyncAnswerPrefix,
 	parseAsyncAnswer,
 } from "../components/ChatElements/tools/asyncAnswer";
+import {
+	getForkMessageOrigin,
+	isForkUserOrigin,
+} from "../components/ChatElements/tools/forkVersionedParts";
 import type { SendChatMessageOptions } from "../components/ChatPageContent";
 import type { ChatComposerContentPart } from "../utils/chatInputContent";
 import {
@@ -381,7 +385,10 @@ export function useConversationEditingState(deps: {
 		}
 
 		const payload = getEditableContentPayload(targetContent);
-		const asyncAnswer = parseAsyncAnswer(payload.text);
+		// An edit keeps the answer prefix only of the user's own answer.
+		const asyncAnswer = isForkUserOrigin(getForkMessageOrigin(targetContent))
+			? parseAsyncAnswer(payload.text)
+			: undefined;
 		const text = asyncAnswer?.body ?? payload.text;
 		const { fileBlocks, editorState } = payload;
 		if (draftBeforeEdit === null) {

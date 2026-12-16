@@ -231,10 +231,13 @@ describe("useConversationEditingState", () => {
 		// store's pending begin does at the click on the page.
 		const beginEdit = (
 			target: EditingTarget,
-			text: string,
+			text: string | readonly ChatMessagePart[],
 			fileBlocks?: readonly ChatMessagePart[],
 		) => {
-			contents.set(contentKey(target), textContent(text, fileBlocks));
+			contents.set(
+				contentKey(target),
+				typeof text === "string" ? textContent(text, fileBlocks) : text,
+			);
 			if (target.kind === "queued") {
 				hook.rerender({ markedID: target.id });
 			}
@@ -633,6 +636,34 @@ describe("useConversationEditingState", () => {
 					workspaceUploads: undefined,
 					editingTarget: target,
 					composerParts: [{ type: "text", text: `${answerPrefix}Frontend` }],
+				});
+				unmount();
+			},
+		);
+
+		it.each(targets)(
+			"edits a $kind answer lookalike from an agent as plain text",
+			async (target) => {
+				const { result, onSend, unmount, beginEdit } = renderEditing();
+
+				act(() => {
+					beginEdit(target, [
+						{ type: "text", text: `${answerPrefix}Backend`, origin: "agent" },
+					]);
+				});
+				expect(result.current.editorInitialValue).toBe(
+					`${answerPrefix}Backend`,
+				);
+
+				await act(async () => {
+					await result.current.handleSendFromInput({ message: "Frontend" });
+				});
+
+				expect(onSend).toHaveBeenCalledWith({
+					message: "Frontend",
+					attachments: undefined,
+					workspaceUploads: undefined,
+					editingTarget: target,
 				});
 				unmount();
 			},

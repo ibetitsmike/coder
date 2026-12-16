@@ -1,13 +1,34 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { fn } from "storybook/test";
 import { defaultUrlTransform } from "streamdown";
+import type { ChatMessage } from "#/api/typesGenerated";
 import { MockFamilyMessage } from "#/testHelpers/forkFamilyMessages";
+import {
+	MockAgentFamilyMessage,
+	MockAgentOriginAnswer,
+	MockEnvelopeLookalike,
+	MockLegacyAnswer,
+	MockMixedOriginAnswer,
+	MockUnknownOriginAnswer,
+} from "#/testHelpers/forkVersionedParts";
 import { withDashboardProvider } from "#/testHelpers/storybook";
 import { deriveMessageDisplayState } from "./messageHelpers";
 import { parseMessageContent } from "./messageParsing";
 import { UserMessageContent } from "./UserMessageContent";
 
-const parsed = parseMessageContent(MockFamilyMessage.content);
+const messageArgs = (message: ChatMessage) => {
+	const parsed = parseMessageContent(message.content);
+	return {
+		displayState: deriveMessageDisplayState({
+			message,
+			parsed,
+			hideActions: false,
+			hasActiveStream: false,
+			isAwaitingFirstStreamChunk: false,
+		}),
+		markdown: parsed.markdown,
+	};
+};
 
 const meta: Meta<typeof UserMessageContent> = {
 	title: "pages/AgentsPage/ChatConversation/ForkFamilyMessageHeader",
@@ -15,14 +36,7 @@ const meta: Meta<typeof UserMessageContent> = {
 	decorators: [withDashboardProvider],
 	parameters: { experiments: ["fork-family-messages"] },
 	args: {
-		displayState: deriveMessageDisplayState({
-			message: MockFamilyMessage,
-			parsed,
-			hideActions: false,
-			hasActiveStream: false,
-			isAwaitingFirstStreamChunk: false,
-		}),
-		markdown: parsed.markdown,
+		...messageArgs(MockFamilyMessage),
 		isEditing: false,
 		onImageClick: fn(),
 		onTextFileClick: fn(),
@@ -37,4 +51,33 @@ export const FamilyMessage: Story = {};
 
 export const ExperimentOff: Story = {
 	parameters: { experiments: [] },
+};
+
+/** A row without origins still reads as an answer. */
+export const LegacyAnswer: Story = {
+	args: messageArgs(MockLegacyAnswer),
+};
+
+/** Answer text that an agent wrote shows as plain text. */
+export const AgentOriginAnswer: Story = {
+	args: messageArgs(MockAgentOriginAnswer),
+};
+
+/** An origin this client does not know counts as external. */
+export const UnknownOriginAnswer: Story = {
+	args: messageArgs(MockUnknownOriginAnswer),
+};
+
+/** One external part keeps the whole message from reading as an answer. */
+export const MixedOriginAnswer: Story = {
+	args: messageArgs(MockMixedOriginAnswer),
+};
+
+/** A user who types an envelope gets their text back, not a header. */
+export const EnvelopeLookalike: Story = {
+	args: messageArgs(MockEnvelopeLookalike),
+};
+
+export const AgentFamilyMessage: Story = {
+	args: messageArgs(MockAgentFamilyMessage),
 };
