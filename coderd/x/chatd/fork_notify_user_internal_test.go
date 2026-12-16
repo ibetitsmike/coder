@@ -16,6 +16,7 @@ import (
 	"github.com/coder/coder/v2/coderd/notifications"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/testutil"
 	"github.com/coder/quartz"
 )
@@ -36,7 +37,7 @@ func TestNotifyUserTool(t *testing.T) {
 		t.Helper()
 		tools, err := server.appendForkTools(ctx, nil, chat, chat.LastModelConfigID)
 		require.NoError(t, err)
-		return runChatTodoTool(ctx, t, tools, notifyUserToolName, args, wantError)
+		return runChatTodoTool(workspacesdk.WithToolCallID(ctx, uuid.New()), t, tools, notifyUserToolName, args, wantError)
 	}
 
 	require.JSONEq(t, `{"sent": true}`, notify(chat, notifyUserArgs{Title: "CI", Message: "The build is green."}, false))
@@ -107,45 +108,152 @@ func TestNotifyUserTool(t *testing.T) {
 	require.Empty(t, f.inboxNotifications(t, system.ID))
 }
 
-// TestNotifyUserReplay replays a notify_user step on a replica whose clock
-// reads a later minute, as after a worker restart. The replay sends nothing
-// and returns the first result, while two calls with the same content in one
-// step both send.
+// TestNotifyUserReplay replays notify_user steps on a replica whose clock
+// reads a later time, as after a worker restart. A replay sends nothing,
+// charges no quota and returns the first result, on the same day, across
+// midnight UTC and at the hourly limit. Two calls with the same content in one
+// step both send, and calls without a unique provider ID are refused.
 func TestNotifyUserReplay(t *testing.T) {
 	t.Parallel()
-	f := newWorkerTestFixture(t)
-	ctx := chatdTestContext(t)
-	chat := f.createWakeupChat(t)
 
-	runStep := func(at time.Time, messageID int64, calls []fantasy.ToolCallContent) []fantasy.ToolResultContent {
+	type replayFixture struct {
+		f    *workerTestFixture
+		chat database.Chat
+	}
+	setup := func(t *testing.T) replayFixture {
 		t.Helper()
+		f := newWorkerTestFixture(t)
+		return replayFixture{f: f, chat: f.createWakeupChat(t)}
+	}
+	runStep := func(t *testing.T, rf replayFixture, at time.Time, messageID int64, calls []fantasy.ToolCallContent) []fantasy.ToolResultContent {
+		t.Helper()
+		ctx := chatdTestContext(t)
 		mClock := quartz.NewMock(t)
 		mClock.Set(at)
-		server := newUnstartedServer(t, f.pubsub, f.db, withInternalTestServerClock(mClock))
+		server := newUnstartedServer(t, rf.f.pubsub, rf.f.db, withInternalTestServerClock(mClock))
 		server.experiments = codersdk.Experiments{codersdk.ExperimentForkChatWakeups}
-		useStoreEnqueuer(t, f, server, mClock)
-		tools, err := server.appendForkTools(ctx, nil, chat, chat.LastModelConfigID)
+		useStoreEnqueuer(t, rf.f, server, mClock)
+		tools, err := server.appendForkTools(ctx, nil, rf.chat, rf.chat.LastModelConfigID)
 		require.NoError(t, err)
-		return forkRunToolStep(ctx, t, tools, chat.ID, messageID, calls)
+		return forkExecuteToolStep(ctx, t, tools, rf.chat.ID, messageID, calls)
 	}
 	call := func(id string) fantasy.ToolCallContent {
 		return fantasy.ToolCallContent{ToolCallID: id, ToolName: notifyUserToolName, Input: `{"message":"The build is green."}`}
 	}
-	sent := func() int {
+	sent := func(t *testing.T, rf replayFixture) int {
 		t.Helper()
-		return len(f.inboxNotifications(t, chat.OwnerID))
+		return len(rf.f.inboxNotifications(t, rf.chat.OwnerID))
+	}
+	charged := func(t *testing.T, rf replayFixture) int {
+		t.Helper()
+		var n int
+		require.NoError(t, rf.f.sqlDB.QueryRowContext(chatdTestContext(t),
+			"SELECT count(*) FROM chat_user_notifications WHERE chat_id = $1", rf.chat.ID).Scan(&n))
+		return n
+	}
+	requireSent := func(t *testing.T, results []fantasy.ToolResultContent) {
+		t.Helper()
+		for _, tr := range results {
+			text, ok := tr.Result.(fantasy.ToolResultOutputContentText)
+			require.True(t, ok, "%s failed: %v", tr.ToolCallID, tr.Result)
+			require.JSONEq(t, `{"sent": true}`, text.Text)
+		}
 	}
 
-	step := []fantasy.ToolCallContent{call("call_a"), call("call_b")}
-	first := runStep(wakeupTestSlot, 300, step)
-	require.Equal(t, 2, sent(), "identical content in two calls sends twice")
+	t.Run("SameDay", func(t *testing.T) {
+		t.Parallel()
+		rf := setup(t)
+		step := []fantasy.ToolCallContent{call("call_a"), call("call_b")}
+		first := runStep(t, rf, wakeupTestSlot, 300, step)
+		requireSent(t, first)
+		require.Equal(t, 2, sent(t, rf), "identical content in two calls sends twice")
 
-	replay := runStep(wakeupTestSlot.Add(2*time.Minute), 300, step)
-	require.Equal(t, 2, sent(), "a replay of the step in a later minute sends nothing")
-	require.Equal(t, first, replay, "a replay returns the first results")
+		replay := runStep(t, rf, wakeupTestSlot.Add(2*time.Minute), 300, step)
+		require.Equal(t, first, replay, "a replay returns the first results")
+		require.Equal(t, 2, sent(t, rf), "a replay in a later minute sends nothing")
+		require.Equal(t, 2, charged(t, rf), "a replay charges no quota")
 
-	runStep(wakeupTestSlot.Add(3*time.Minute), 301, []fantasy.ToolCallContent{call("call_a")})
-	require.Equal(t, 3, sent(), "a provider call ID reused in a later step is a new call")
+		requireSent(t, runStep(t, rf, wakeupTestSlot.Add(3*time.Minute), 301, []fantasy.ToolCallContent{call("call_a")}))
+		require.Equal(t, 3, sent(t, rf), "a provider call ID reused in a later step is a new call")
+	})
+
+	t.Run("AcrossMidnight", func(t *testing.T) {
+		t.Parallel()
+		rf := setup(t)
+		beforeMidnight := time.Date(2026, 5, 29, 23, 59, 0, 0, time.UTC)
+		step := []fantasy.ToolCallContent{call("call_a")}
+		first := runStep(t, rf, beforeMidnight, 400, step)
+		requireSent(t, first)
+
+		replay := runStep(t, rf, beforeMidnight.Add(2*time.Minute), 400, step)
+		require.Equal(t, first, replay, "a replay after midnight returns the first result")
+		require.Equal(t, 1, sent(t, rf), "a replay after midnight UTC sends nothing")
+		require.Equal(t, 1, charged(t, rf), "a replay after midnight charges no quota")
+	})
+
+	t.Run("AtLimit", func(t *testing.T) {
+		t.Parallel()
+		rf := setup(t)
+		for i := range maxChatUserNotificationsPerHour - 1 {
+			requireSent(t, runStep(t, rf, wakeupTestSlot, int64(500+i), []fantasy.ToolCallContent{call("call_a")}))
+		}
+		step := []fantasy.ToolCallContent{call("call_last")}
+		first := runStep(t, rf, wakeupTestSlot.Add(time.Minute), 600, step)
+		requireSent(t, first)
+		require.Equal(t, maxChatUserNotificationsPerHour, charged(t, rf))
+
+		replay := runStep(t, rf, wakeupTestSlot.Add(2*time.Minute), 600, step)
+		require.Equal(t, first, replay, "a replay at the limit returns the first result, not the limit error")
+		require.Equal(t, maxChatUserNotificationsPerHour, sent(t, rf))
+		require.Equal(t, maxChatUserNotificationsPerHour, charged(t, rf), "a replay at the limit charges no quota")
+	})
+
+	t.Run("InterruptedSend", func(t *testing.T) {
+		t.Parallel()
+		rf := setup(t)
+		ctx := chatdTestContext(t)
+		step := []fantasy.ToolCallContent{call("call_a")}
+		first := runStep(t, rf, wakeupTestSlot, 800, step)
+		requireSent(t, first)
+
+		// A crash after the enqueue and before the mark: the replay enqueues
+		// again, and the per-day dedupe of the enqueuer drops it.
+		_, err := rf.f.sqlDB.ExecContext(ctx, "UPDATE chat_user_notifications SET sent_at = NULL WHERE chat_id = $1", rf.chat.ID)
+		require.NoError(t, err)
+		require.Equal(t, first, runStep(t, rf, wakeupTestSlot.Add(time.Minute), 800, step))
+		require.Equal(t, 1, sent(t, rf), "a replay of a queued send sends nothing again")
+
+		// A crash after the record and before the enqueue: the replay sends
+		// once and charges no quota again.
+		_, err = rf.f.sqlDB.ExecContext(ctx, "UPDATE chat_user_notifications SET sent_at = NULL WHERE chat_id = $1", rf.chat.ID)
+		require.NoError(t, err)
+		_, err = rf.f.sqlDB.ExecContext(ctx, "DELETE FROM notification_messages WHERE user_id = $1", rf.chat.OwnerID)
+		require.NoError(t, err)
+		require.Equal(t, first, runStep(t, rf, wakeupTestSlot.Add(2*time.Minute), 800, step))
+		require.Equal(t, 1, sent(t, rf), "a replay of an unsent call sends it")
+		require.Equal(t, 1, charged(t, rf))
+
+		var marked bool
+		require.NoError(t, rf.f.sqlDB.QueryRowContext(ctx,
+			"SELECT sent_at IS NOT NULL FROM chat_user_notifications WHERE chat_id = $1", rf.chat.ID).Scan(&marked))
+		require.True(t, marked, "the replay marks the call sent")
+	})
+
+	t.Run("RepeatedProviderID", func(t *testing.T) {
+		t.Parallel()
+		rf := setup(t)
+		// Two calls of a step with one provider ID get no tool-call ID, so
+		// a replay could not tell them apart. Both are refused.
+		results := runStep(t, rf, wakeupTestSlot, 700, []fantasy.ToolCallContent{call("call_dup"), call("call_dup")})
+		require.Len(t, results, 2)
+		for _, tr := range results {
+			text, ok := tr.Result.(fantasy.ToolResultOutputContentError)
+			require.True(t, ok, "a call without a tool-call ID must fail: %v", tr.Result)
+			require.ErrorContains(t, text.Error, "requires a deterministic tool-call ID")
+		}
+		require.Zero(t, sent(t, rf))
+		require.Zero(t, charged(t, rf))
+	})
 }
 
 type inboxNotification struct {

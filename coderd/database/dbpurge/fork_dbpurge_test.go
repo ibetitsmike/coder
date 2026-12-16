@@ -322,6 +322,17 @@ func TestDeleteOldChatUserNotifications(t *testing.T) {
 			ChatID: chat.ID, CreatedAt: createdAt,
 		}))
 	}
+	// A notify_user call keeps its record 30 days, so a replay of it finds
+	// the record.
+	callOld := now.Add(-31 * 24 * time.Hour)
+	callRecent := now.Add(-29 * 24 * time.Hour)
+	for _, createdAt := range []time.Time{callOld, callRecent} {
+		inserted, err := fdb.InsertChatUserNotificationForToolCall(ctx, forkdb.InsertChatUserNotificationForToolCallParams{
+			ChatID: chat.ID, CreatedAt: createdAt, ToolCallID: uuid.New(),
+		})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, inserted)
+	}
 
 	done := awaitDoTick(ctx, t, clk)
 	closer := dbpurge.New(ctx, logger, db, &codersdk.DeploymentValues{}, prometheus.NewRegistry(), dbpurge.WithClock(clk))
@@ -329,7 +340,7 @@ func TestDeleteOldChatUserNotifications(t *testing.T) {
 	<-done
 
 	var kept []time.Time
-	rows, err := sqlDB.QueryContext(ctx, `SELECT created_at FROM chat_user_notifications WHERE chat_id = $1`, chat.ID)
+	rows, err := sqlDB.QueryContext(ctx, `SELECT created_at FROM chat_user_notifications WHERE chat_id = $1 ORDER BY created_at`, chat.ID)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
@@ -338,5 +349,6 @@ func TestDeleteOldChatUserNotifications(t *testing.T) {
 		kept = append(kept, createdAt.UTC())
 	}
 	require.NoError(t, rows.Err())
-	require.Equal(t, []time.Time{recent}, kept, "the purge deletes only the records older than a day")
+	require.Equal(t, []time.Time{callRecent, recent}, kept,
+		"the purge deletes the records older than a day, and those of tool calls older than 30 days")
 }

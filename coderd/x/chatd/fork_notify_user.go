@@ -5,12 +5,15 @@ package chatd
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"charm.land/fantasy"
+	"github.com/google/uuid"
 	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
@@ -70,6 +73,14 @@ func (serialNotifyUserTool) SerialToolCalls() bool { return true }
 // maxChatUserNotificationsPerHour per chat in the rolling hour. The limit
 // counts the rows of chat_user_notifications, so it holds across replicas and
 // restarts.
+//
+// Each call needs the deterministic tool-call ID of chattool.ToolCallIDs, so
+// a replay of the call after a restart finds its row. A replay neither counts
+// against the limit nor adds a row. When the first run marked the row sent,
+// the replay returns sent without a send. Otherwise it enqueues again, and
+// the enqueuer drops the deliveries it already queued that UTC day. Only a
+// crash between the enqueue and the mark, followed by a replay on the next
+// UTC day, can deliver twice.
 func (p *Server) notifyChatOwner(ctx context.Context, chat database.Chat, args notifyUserArgs) error {
 	content := codersdk.CustomNotificationContent{
 		Title:   strings.TrimSpace(args.Title),
@@ -83,6 +94,12 @@ func (p *Server) notifyChatOwner(ctx context.Context, chat database.Chat, args n
 	}
 	if err := content.Validate(); err != nil {
 		return err
+	}
+	// A call without an ID has an empty or repeated provider ID, and a
+	// replay of it could not be told from a new call.
+	toolCallID, ok := workspacesdk.ToolCallIDFromContext(ctx)
+	if !ok {
+		return xerrors.Errorf("%s requires a deterministic tool-call ID", notifyUserToolName)
 	}
 
 	// System users cannot receive custom notifications, as in
@@ -106,40 +123,21 @@ func (p *Server) notifyChatOwner(ctx context.Context, chat database.Chat, args n
 	if err != nil {
 		return xerrors.Errorf("fork queries: %w", err)
 	}
-	now := p.clock.Now().UTC()
-	sent, err := fdb.CountChatUserNotificationsSince(notifierCtx, forkdb.CountChatUserNotificationsSinceParams{
-		ChatID: chat.ID,
-		Since:  now.Add(-time.Hour),
-	})
-	if err != nil {
-		return xerrors.Errorf("count chat notifications: %w", err)
-	}
-	if sent >= maxChatUserNotificationsPerHour {
-		return xerrors.Errorf("notification limit reached: at most %d per chat per hour", maxChatUserNotificationsPerHour)
-	}
 	if p.chatWorker == nil {
 		return xerrors.New("notifications are unavailable")
 	}
-	// Recorded before the send, so a send that fails after it queued some of
-	// its deliveries still counts.
-	if err := fdb.InsertChatUserNotification(notifierCtx, forkdb.InsertChatUserNotificationParams{
-		ChatID:    chat.ID,
-		CreatedAt: now,
-	}); err != nil {
-		return xerrors.Errorf("record chat notification: %w", err)
+	now := p.clock.Now().UTC()
+	recorded, err := p.recordNotifyUserCall(notifierCtx, fdb, chat.ID, toolCallID, now)
+	if err != nil {
+		return err
 	}
-	data := map[string]any{"chat_id": chat.ID}
-	if id, ok := workspacesdk.ToolCallIDFromContext(ctx); ok {
-		// The enqueuer drops a message whose payload it already queued that
-		// UTC day. Keyed by the tool call ID, a replayed call sends nothing
-		// again, and two calls with the same content both send.
-		data["tool_call_id"] = id
-	} else {
-		// Like postCustomNotification: a minute bucket bypasses the
-		// per-day dedupe, so identical content can be sent again later in
-		// the day.
-		data["dedupe_bypass_ts"] = now.Truncate(time.Minute)
+	if recorded.SentAt.Valid {
+		return nil
 	}
+	// The tool call ID in the payload makes two calls with the same content
+	// both send, and lets the per-day dedupe of the enqueuer drop what a
+	// failed earlier run of this call already queued.
+	data := map[string]any{"chat_id": chat.ID, "tool_call_id": toolCallID}
 	_, err = p.chatWorker.opts.NotificationsEnqueuer.EnqueueWithData(
 		notifierCtx,
 		chat.OwnerID,
@@ -154,7 +152,59 @@ func (p *Server) notifyChatOwner(ctx context.Context, chat database.Chat, args n
 	if err != nil {
 		return xerrors.Errorf("send notification: %w", err)
 	}
+	if err := fdb.MarkChatUserNotificationSent(notifierCtx, forkdb.MarkChatUserNotificationSentParams{
+		SentAt:     now,
+		ToolCallID: toolCallID,
+	}); err != nil {
+		return xerrors.Errorf("mark chat notification sent: %w", err)
+	}
 	return nil
+}
+
+// recordNotifyUserCall returns the row of a notify_user call. A new call must
+// pass the hourly limit and gets a row, recorded before the send so a send
+// that fails after it queued some of its deliveries still counts. A replay
+// returns the row of its first run, without a limit check.
+func (*Server) recordNotifyUserCall(
+	ctx context.Context,
+	fdb forkdb.Store,
+	chatID, toolCallID uuid.UUID,
+	now time.Time,
+) (forkdb.ChatUserNotification, error) {
+	row, err := fdb.GetChatUserNotificationByToolCallID(ctx, toolCallID)
+	if err == nil {
+		return row, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return forkdb.ChatUserNotification{}, xerrors.Errorf("get chat notification: %w", err)
+	}
+	sent, err := fdb.CountChatUserNotificationsSince(ctx, forkdb.CountChatUserNotificationsSinceParams{
+		ChatID: chatID,
+		Since:  now.Add(-time.Hour),
+	})
+	if err != nil {
+		return forkdb.ChatUserNotification{}, xerrors.Errorf("count chat notifications: %w", err)
+	}
+	if sent >= maxChatUserNotificationsPerHour {
+		return forkdb.ChatUserNotification{}, xerrors.Errorf("notification limit reached: at most %d per chat per hour", maxChatUserNotificationsPerHour)
+	}
+	inserted, err := fdb.InsertChatUserNotificationForToolCall(ctx, forkdb.InsertChatUserNotificationForToolCallParams{
+		ChatID:     chatID,
+		CreatedAt:  now,
+		ToolCallID: toolCallID,
+	})
+	if err != nil {
+		return forkdb.ChatUserNotification{}, xerrors.Errorf("record chat notification: %w", err)
+	}
+	if inserted == 0 {
+		// Another run of the same call recorded it first.
+		row, err = fdb.GetChatUserNotificationByToolCallID(ctx, toolCallID)
+		if err != nil {
+			return forkdb.ChatUserNotification{}, xerrors.Errorf("get chat notification: %w", err)
+		}
+		return row, nil
+	}
+	return forkdb.ChatUserNotification{ChatID: chatID, CreatedAt: now}, nil
 }
 
 // truncateUTF8Bytes cuts s to at most maxBytes bytes without splitting a rune.

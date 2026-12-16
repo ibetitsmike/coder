@@ -26,7 +26,11 @@ const (
 	// the first one left and changes nothing more.
 	forkReplayIdempotent forkToolReplay = "idempotent"
 	// forkReplayCallID calls record their effect under the tool-call ID,
-	// so a replay of the same call returns the first effect.
+	// so a replay of the same call returns the first effect. The ID is
+	// deterministic only when the provider gave the call an ID that is
+	// unique in its step. Without one, schedule_wakeup, wait_for_events,
+	// message_family_chat and notify_user refuse the call, and the other
+	// tools of this class run it at least once.
 	forkReplayCallID forkToolReplay = "call_id"
 	// forkReplayAtLeastOnce calls repeat their effect on replay.
 	forkReplayAtLeastOnce forkToolReplay = "at_least_once"
