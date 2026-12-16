@@ -8,6 +8,10 @@ A question answer, a comment on a reply, an automation prompt and a message from
 A client that does not know a part, and a deployment that turns its experiment off, still need a readable transcript and accurate model context.
 Versioned parts carry that information in the stored message, so no reader has to guess it from text.
 
+Status: the part fields, kinds, builders and decoders in `codersdk` are in place.
+Reader filtering, the provenance marker, the write paths, the experiment and the web UI renderer come in later pull requests of #597.
+Until then, this page describes the intended behavior of those parts.
+
 ## The part
 
 A versioned part is a stored `text` part, `codersdk.ChatMessagePart`, with five optional fields:
@@ -51,7 +55,7 @@ No builder of the part takes the value, so no fallback, payload or transcript ca
 `inline-comment` is a comment on a span of an earlier message, for the selection UI in #598.
 The payload holds the verbatim `quote`, the `comment`, the `source_message_id` and `source_part_index` of the quoted message, and the `occurrence` of the quote in that part, counted from 1, so a repeated span stays unambiguous.
 The quote is saved when the comment is written, so edits, reloads and compaction keep it.
-The fallback names the source message, quotes the span with `> ` on each line, and then gives the comment, so the model reads the three as distinct information.
+The fallback names the source message, quotes each line of the span after `>` and a space, and then gives the comment, so the model reads the three as distinct information.
 
 ## Readers
 
