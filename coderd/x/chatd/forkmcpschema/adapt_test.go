@@ -315,3 +315,21 @@ func TestFamilyFor(t *testing.T) {
 	require.Equal(t, forkmcpschema.FamilyAnthropic, forkmcpschema.FamilyFor("openai-compat", " Bedrock "))
 	require.Equal(t, forkmcpschema.FamilyGoogle, forkmcpschema.FamilyFor("anthropic", "google"))
 }
+
+// TestAdaptGeminiShapeType pins the type a Gemini copy gives a schema that
+// has properties or items but no type. Gemini takes one type per schema and
+// the fantasy converter reads a missing type as a string, so the shape
+// keyword picks the type.
+func TestAdaptGeminiShapeType(t *testing.T) {
+	t.Parallel()
+
+	properties, _, err := forkmcpschema.Adapt(map[string]any{"properties": map[string]any{
+		"o": map[string]any{"properties": map[string]any{"x": map[string]any{"type": "string"}}},
+		"a": map[string]any{"items": map[string]any{"type": "string"}},
+	}}, forkmcpschema.FamilyGoogle)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{
+		"o": map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{"type": "string"}}},
+		"a": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+	}, properties)
+}

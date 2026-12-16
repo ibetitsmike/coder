@@ -232,6 +232,9 @@ func toGemini(value any) map[string]any {
 			converted[name] = toGemini(child)
 		}
 		out["properties"] = converted
+		// Gemini takes one type per schema, and the fantasy converter
+		// reads a schema without a type as a string. Object is the widest
+		// type that keeps the properties. Array below is the same case.
 		setDefault(out, "type", "object")
 		var required []any
 		for _, name := range stringList(s["required"]) {
