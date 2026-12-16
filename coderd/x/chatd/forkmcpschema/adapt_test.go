@@ -112,6 +112,10 @@ func TestAdaptNeverTightens(t *testing.T) {
 		name:     "NestedUnionPropertyUnconstrainedInOtherBranch",
 		schema:   `{"properties": {"p": {"oneOf": [{"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"]}, {"type": "object", "properties": {"b": {"type": "integer"}}, "required": ["b"]}]}}}`,
 		instance: `{"p": {"a": 1, "b": 2}}`,
+	}, {
+		name:     "UnionBooleanBranch",
+		schema:   `{"properties": {"p": {"anyOf": [{"type": "object", "properties": {"a": {"type": "string"}}}, true]}}}`,
+		instance: `{"p": {"a": 1}}`,
 	}} {
 		for _, family := range []forkmcpschema.Family{forkmcpschema.FamilyOpenAI, forkmcpschema.FamilyAnthropic, forkmcpschema.FamilyGoogle} {
 			t.Run(fmt.Sprintf("%s/%s", tc.name, family), func(t *testing.T) {

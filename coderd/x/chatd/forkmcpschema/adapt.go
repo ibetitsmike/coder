@@ -300,12 +300,12 @@ func flattenComposition(s map[string]any) map[string]any {
 			continue
 		}
 		flat := make([]map[string]any, 0, len(branches))
-		anyBranch := false
 		for _, branch := range branches {
 			b, ok := branch.(map[string]any)
 			if !ok {
-				anyBranch = true
-				continue
+				// A boolean branch reads as the empty schema, which
+				// constrains nothing.
+				b = map[string]any{}
 			}
 			if b["type"] == "null" {
 				out["nullable"] = true
@@ -313,7 +313,7 @@ func flattenComposition(s map[string]any) map[string]any {
 			}
 			flat = append(flat, flattenComposition(b))
 		}
-		mergeUnion(out, flat, anyBranch)
+		mergeUnion(out, flat)
 	}
 	return out
 }
@@ -347,11 +347,10 @@ func mergeAllOf(dst, src map[string]any) {
 }
 
 // mergeUnion merges the flattened non-null branches of an anyOf or oneOf
-// into dst. anyBranch reports a branch that accepts any value. The copy may
-// accept more than the union but never less, so a property keeps a schema
-// only when every branch constrains it, and an enum survives only when
-// every branch holds string values only.
-func mergeUnion(dst map[string]any, branches []map[string]any, anyBranch bool) {
+// into dst. The copy may accept more than the union but never less, so a
+// property keeps a schema only when every branch constrains it, and an enum
+// survives only when every branch holds string values only.
+func mergeUnion(dst map[string]any, branches []map[string]any) {
 	for _, b := range branches {
 		for keyword, value := range b {
 			if shapeKeywords[keyword] || keyword == "nullable" {
@@ -381,7 +380,7 @@ func mergeUnion(dst map[string]any, branches []map[string]any, anyBranch bool) {
 			switch {
 			case merged[name] != nil:
 				// The schema of s holds whichever branch matches.
-			case anyBranch || len(children) < len(branches):
+			case len(children) < len(branches):
 				// A branch leaves the property unconstrained.
 				merged[name] = map[string]any{}
 			case len(children) == 1:
@@ -392,7 +391,7 @@ func mergeUnion(dst map[string]any, branches []map[string]any, anyBranch bool) {
 		}
 		dst["properties"] = merged
 	}
-	if anyBranch || len(branches) == 0 {
+	if len(branches) == 0 {
 		return
 	}
 	var enum []any
