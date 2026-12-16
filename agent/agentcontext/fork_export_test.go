@@ -8,16 +8,6 @@ import (
 	"testing"
 )
 
-// ForkBuildMCPServerResources exposes buildMCPServerResources to fork tests.
-func ForkBuildMCPServerResources(servers []MCPServerStatus) []Resource {
-	return buildMCPServerResources(servers)
-}
-
-// ForkHashMCPServer exposes hashMCPServer to fork tests.
-func ForkHashMCPServer(server string, tools []MCPTool) [32]byte {
-	return hashMCPServer(server, tools)
-}
-
 // HoldResolveMemo turns the file memo on until the test ends, as a Manager
 // with the context cache on does.
 func HoldResolveMemo(tb testing.TB) {

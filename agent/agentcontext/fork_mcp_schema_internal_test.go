@@ -1,4 +1,4 @@
-package agentcontext_test
+package agentcontext
 
 // This file is fork code for issue #600. It pushes resolved snapshots
 // through coderd's ContextAPI to check that the schema keywords
@@ -23,7 +23,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"cdr.dev/slog/v3/sloggers/slogtest"
-	"github.com/coder/coder/v2/agent/agentcontext"
 	agentproto "github.com/coder/coder/v2/agent/proto"
 	"github.com/coder/coder/v2/coderd/agentapi"
 	"github.com/coder/coder/v2/coderd/database/dbmock"
@@ -63,7 +62,7 @@ type forkPushResult struct {
 // forkPush pushes resources through a DRPCPusher to coderd's ContextAPI and
 // measures the bodies coderd counted. The store fails every transaction
 // with errForkStored, so that error means coderd accepted the push.
-func forkPush(t *testing.T, resources []agentcontext.Resource) forkPushResult {
+func forkPush(t *testing.T, resources []Resource) forkPushResult {
 	t.Helper()
 	dbm := dbmock.NewMockStore(gomock.NewController(t))
 	dbm.EXPECT().InTx(gomock.Any(), gomock.Any()).Return(errForkStored).AnyTimes()
@@ -74,7 +73,7 @@ func forkPush(t *testing.T, resources []agentcontext.Resource) forkPushResult {
 		Database: dbm,
 	}}
 	ctx := testutil.Context(t, testutil.WaitLong)
-	_, err := agentcontext.NewDRPCPusher(client).PushContextState(ctx, &agentcontext.PushRequest{
+	_, err := NewDRPCPusher(client).PushContextState(ctx, &PushRequest{
 		Version:   1,
 		Resources: resources,
 		Initial:   true,
@@ -99,14 +98,14 @@ func requireForkAccepted(t *testing.T, res forkPushResult) {
 
 func requireForkRejected(t *testing.T, res forkPushResult, msg string) {
 	t.Helper()
-	require.ErrorIs(t, res.err, agentcontext.ErrPushInvalid)
+	require.ErrorIs(t, res.err, ErrPushInvalid)
 	require.ErrorContains(t, res.err, msg)
 }
 
 // forkRefTool returns a tool whose property points into $defs, as
 // agent/x/agentmcp keeps it, and the split form that upstream pushes.
-func forkRefTool(name string) (kept, split agentcontext.MCPTool) {
-	split = agentcontext.MCPTool{
+func forkRefTool(name string) (kept, split MCPTool) {
+	split = MCPTool{
 		Name:        name,
 		Description: "Takes an item.",
 		InputSchema: map[string]any{
@@ -124,16 +123,16 @@ func forkRefTool(name string) (kept, split agentcontext.MCPTool) {
 	return kept, split
 }
 
-func forkPadTool(n int) agentcontext.MCPTool {
-	return agentcontext.MCPTool{Name: "pad", Description: strings.Repeat("p", n)}
+func forkPadTool(n int) MCPTool {
+	return MCPTool{Name: "pad", Description: strings.Repeat("p", n)}
 }
 
 // forkFixture is a workspace with one instruction file, MCP servers whose
 // tools carry $defs, and padding servers that fill the push.
 type forkFixture struct {
 	dir         string
-	kept, split []agentcontext.MCPServerStatus
-	pads        []agentcontext.MCPServerStatus
+	kept, split []MCPServerStatus
+	pads        []MCPServerStatus
 }
 
 func newForkFixture(t *testing.T, servers map[string][]string) *forkFixture {
@@ -141,7 +140,7 @@ func newForkFixture(t *testing.T, servers map[string][]string) *forkFixture {
 	f := &forkFixture{dir: t.TempDir()}
 	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "AGENTS.md"), []byte(strings.Repeat("a", 60<<10)), 0o600))
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
-		kept := agentcontext.MCPServerStatus{Name: name, Connected: true}
+		kept := MCPServerStatus{Name: name, Connected: true}
 		split := kept
 		for _, tool := range servers[name] {
 			k, s := forkRefTool(tool)
@@ -154,26 +153,26 @@ func newForkFixture(t *testing.T, servers map[string][]string) *forkFixture {
 	return f
 }
 
-func (f *forkFixture) resolve(servers []agentcontext.MCPServerStatus) []agentcontext.Resource {
+func (f *forkFixture) resolve(servers []MCPServerStatus) []Resource {
 	all := slices.Concat(servers, f.pads)
-	r := &agentcontext.Resolver{MCPResources: func() []agentcontext.Resource {
-		return agentcontext.ForkBuildMCPServerResources(all)
+	r := &Resolver{MCPResources: func() []Resource {
+		return buildMCPServerResources(all)
 	}}
-	return r.Resolve([]agentcontext.ScanRoot{{Path: f.dir}}).Resources
+	return r.Resolve([]ScanRoot{{Path: f.dir}}).Resources
 }
 
 // padTo adds padding servers until the split push has exactly target
 // aggregate body bytes.
 func (f *forkFixture) padTo(t *testing.T, target int) {
 	t.Helper()
-	pad := func(i, n int) agentcontext.MCPServerStatus {
-		return agentcontext.MCPServerStatus{
+	pad := func(i, n int) MCPServerStatus {
+		return MCPServerStatus{
 			Name:      fmt.Sprintf("pad-%02d", i),
 			Connected: true,
-			Tools:     []agentcontext.MCPTool{forkPadTool(n)},
+			Tools:     []MCPTool{forkPadTool(n)},
 		}
 	}
-	f.pads = []agentcontext.MCPServerStatus{pad(0, 1)}
+	f.pads = []MCPServerStatus{pad(0, 1)}
 	one := forkPush(t, f.resolve(f.split)).total
 	f.pads = append(f.pads, pad(1, 1))
 	perPad := forkPush(t, f.resolve(f.split)).total - one
@@ -188,12 +187,12 @@ func (f *forkFixture) padTo(t *testing.T, target int) {
 }
 
 // forms names the form of each tool of the servers with $defs.
-func (f *forkFixture) forms(t *testing.T, resources []agentcontext.Resource) []string {
+func (f *forkFixture) forms(t *testing.T, resources []Resource) []string {
 	t.Helper()
 	var forms []string
 	for i, server := range f.kept {
 		got := forkFindServer(t, resources, server.Name)
-		require.Equal(t, agentcontext.ForkHashMCPServer(got.Name, got.Tools), got.ContentHash)
+		require.Equal(t, hashMCPServer(got.Name, got.Tools), got.ContentHash)
 		for j, tool := range got.Tools {
 			split := f.split[i].Tools[j]
 			marked := split
@@ -215,35 +214,35 @@ func (f *forkFixture) forms(t *testing.T, resources []agentcontext.Resource) []s
 	return forms
 }
 
-func forkSameTool(a, b agentcontext.MCPTool) bool {
-	return agentcontext.ForkHashMCPServer("", []agentcontext.MCPTool{a}) == agentcontext.ForkHashMCPServer("", []agentcontext.MCPTool{b})
+func forkSameTool(a, b MCPTool) bool {
+	return hashMCPServer("", []MCPTool{a}) == hashMCPServer("", []MCPTool{b})
 }
 
-func forkFindServer(t *testing.T, resources []agentcontext.Resource, name string) agentcontext.Resource {
+func forkFindServer(t *testing.T, resources []Resource, name string) Resource {
 	t.Helper()
 	for _, r := range resources {
-		if r.Kind == agentcontext.KindMCPServer && r.Name == name {
+		if r.Kind == KindMCPServer && r.Name == name {
 			return r
 		}
 	}
 	t.Fatalf("no MCP server resource %q", name)
-	return agentcontext.Resource{}
+	return Resource{}
 }
 
 // requireOthersUnchanged checks that every resource other than the servers
 // with $defs is the one the split snapshot holds.
-func (f *forkFixture) requireOthersUnchanged(t *testing.T, got, split []agentcontext.Resource) {
+func (f *forkFixture) requireOthersUnchanged(t *testing.T, got, split []Resource) {
 	t.Helper()
 	require.Len(t, got, len(split))
-	kinds := map[agentcontext.ResourceKind]bool{}
+	kinds := map[ResourceKind]bool{}
 	for i := range split {
 		require.Equal(t, split[i].ID, got[i].ID)
 		kinds[got[i].Kind] = true
-		if !slices.ContainsFunc(f.kept, func(s agentcontext.MCPServerStatus) bool { return s.Name == got[i].Name }) {
+		if !slices.ContainsFunc(f.kept, func(s MCPServerStatus) bool { return s.Name == got[i].Name }) {
 			require.Equal(t, split[i], got[i])
 		}
 	}
-	require.True(t, kinds[agentcontext.KindInstructionFile], "the instruction file is part of the push")
+	require.True(t, kinds[KindInstructionFile], "the instruction file is part of the push")
 }
 
 // TestForkFitMCPSchemas checks the schema keywords against coderd's real
@@ -264,8 +263,8 @@ func TestForkFitMCPSchemas(t *testing.T) {
 		// The servers as agent/x/agentmcp builds them, without the fit,
 		// push the previously valid snapshot over coderd's cap.
 		unfitted := slices.Clone(split)
-		for _, built := range agentcontext.ForkBuildMCPServerResources(f.kept) {
-			i := slices.IndexFunc(unfitted, func(r agentcontext.Resource) bool { return r.ID == built.ID })
+		for _, built := range buildMCPServerResources(f.kept) {
+			i := slices.IndexFunc(unfitted, func(r Resource) bool { return r.ID == built.ID })
 			unfitted[i] = built
 		}
 		requireForkRejected(t, forkPush(t, unfitted), "aggregate body size exceeds")
@@ -284,7 +283,7 @@ func TestForkFitMCPSchemas(t *testing.T) {
 		fitted := f.resolve(f.kept)
 		requireForkAccepted(t, forkPush(t, fitted))
 		require.Equal(t, []string{"kept", "kept", "kept", "kept"}, f.forms(t, fitted))
-		for _, built := range agentcontext.ForkBuildMCPServerResources(f.kept) {
+		for _, built := range buildMCPServerResources(f.kept) {
 			require.Equal(t, built, forkFindServer(t, fitted, built.Name))
 		}
 		f.requireOthersUnchanged(t, fitted, f.resolve(f.split))
@@ -330,7 +329,7 @@ func TestForkFitMCPSchemas(t *testing.T) {
 		res := forkPush(t, split)
 		requireForkAccepted(t, res)
 		require.Equal(t, forkTestBodyCap-3000, res.bodies["refs-a"])
-		requireForkRejected(t, forkPush(t, agentcontext.ForkBuildMCPServerResources(f.kept)), "byte cap")
+		requireForkRejected(t, forkPush(t, buildMCPServerResources(f.kept)), "byte cap")
 
 		fitted := f.resolve(f.kept)
 		requireForkAccepted(t, forkPush(t, fitted))
