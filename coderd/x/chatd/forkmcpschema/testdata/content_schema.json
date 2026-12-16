@@ -1,0 +1,1 @@
+{"type": "object", "properties": {"payload": {"type": "string", "contentMediaType": "application/json", "contentSchema": {"$ref": "#/$defs/payload"}}}, "$defs": {"payload": {"type": "object", "properties": {"id": {"type": "integer"}}}}}

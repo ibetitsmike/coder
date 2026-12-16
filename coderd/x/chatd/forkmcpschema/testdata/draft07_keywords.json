@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "point": {
+      "type": "array",
+      "items": [{"$ref": "#/definitions/coordinate"}, {"$ref": "#/definitions/coordinate"}],
+      "additionalItems": false
+    },
+    "limit": {"type": "integer", "minimum": 0, "exclusiveMinimum": true, "maximum": 100, "exclusiveMaximum": false},
+    "billing": {
+      "type": "object",
+      "properties": {"card": {"type": "string"}, "address": {"type": "string"}},
+      "dependencies": {
+        "card": ["address"],
+        "address": {"properties": {"country": {"type": "string"}}}
+      }
+    }
+  },
+  "definitions": {
+    "coordinate": {"type": "number", "description": "A coordinate in degrees."}
+  }
+}
