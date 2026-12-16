@@ -70,3 +70,18 @@ Every process of the workspace user, including the other chats on the workspace,
 For separate files, give each child its own git worktree with [worktree isolation](./pstack/worktree-isolation.md).
 For a separate machine, give it its own workspace with [workspace isolation](./pstack/workspace-isolation.md).
 Both need the `fork-subagent-isolation` experiment.
+
+## Shared workspace warning
+
+When you pick a workspace that another active chat already uses, the composer shows a warning.
+A new chat checks the workspace you select.
+An existing chat checks a workspace when you switch it to that workspace.
+A chat counts as active while it is running, interrupting, waiting for your action, or paused, and the chat you're in doesn't count.
+
+The warning explains what the chats share and suggests a separate workspace for unrelated work.
+It doesn't name, link, or describe the other chats, so it reveals nothing about chats you can't read.
+
+Select the close button to hide the warning for the workspace you picked.
+Select **Don't show again** to stop the warning in this browser.
+That choice is saved in the browser's local storage under `agents.fork-chat-scratch.shared-workspace-warning-dismissed`.
+It applies only to this warning and doesn't confirm or allow anything else.
