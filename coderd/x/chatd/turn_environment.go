@@ -2011,10 +2011,10 @@ func (c *turnWorkspaceContext) getWorkspaceBinding(ctx context.Context) (workspa
 			if marshalErr != nil {
 				ancestorJSON = []byte("[]")
 			}
-			agentConn.SetExtraHeaders(http.Header{
+			agentConn.SetExtraHeaders(c.server.forkChatScratchHeaders(http.Header{
 				workspacesdk.CoderChatIDHeader:          {chatSnapshot.ID.String()},
 				workspacesdk.CoderAncestorChatIDsHeader: {string(ancestorJSON)},
-			})
+			}))
 
 			c.mu.Unlock()
 			c.server.logger.Debug(ctx, "set chat headers on agent conn",

@@ -31,6 +31,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkTaskTool,
 	ExperimentForkToolOrdering,
 	ExperimentForkMCPSchemaCompat,
+	ExperimentForkChatScratch,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -130,6 +131,11 @@ const ExperimentForkToolOrdering Experiment = "fork-tool-ordering"
 // whose schema cannot be converted is left out of the step, and the user sees
 // a notice that names it.
 const ExperimentForkMCPSchemaCompat Experiment = "fork-mcp-schema-compat"
+
+// ExperimentForkChatScratch gives each chat its own scratch directory in the
+// workspace and points TMPDIR of the commands that the chat runs at it, so
+// chats that share a workspace do not overwrite each other's temporary files.
+const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".

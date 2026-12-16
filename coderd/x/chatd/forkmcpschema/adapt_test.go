@@ -66,8 +66,12 @@ func TestAdaptNeverTightens(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name     string
-		schema   string
+		name   string
+		schema string
+		// reading is the draft 2020-12 form of a draft-07 schema, which the
+		// test validator cannot read. When set, it stands in for schema to
+		// show that the original accepts instance.
+		reading  string
 		instance string
 	}{{
 		name:     "AnyOfRequiredStaysInItsBranch",
@@ -149,8 +153,46 @@ func TestAdaptNeverTightens(t *testing.T) {
 		name:     "UnionNullTypeBranch",
 		schema:   `{"properties": {"p": {"oneOf": [{"type": "string"}, {"type": "null"}]}}}`,
 		instance: `{"p": null}`,
+	}, {
+		name:     "UnionNullConstBranch",
+		schema:   `{"properties": {"p": {"anyOf": [{"type": "string"}, {"const": null}]}}}`,
+		instance: `{"p": null}`,
+	}, {
+		name:     "UnionNullEnumBranch",
+		schema:   `{"properties": {"p": {"anyOf": [{"type": "string"}, {"enum": [null]}]}}}`,
+		instance: `{"p": null}`,
+	}, {
+		name:     "UnionEnumBranchesWithNull",
+		schema:   `{"properties": {"p": {"anyOf": [{"enum": ["a"]}, {"const": null}]}}}`,
+		instance: `{"p": "a"}`,
+	}, {
+		name:     "LegacyDependenciesUnderNot",
+		schema:   `{"properties": {"p": {"not": {"dependencies": {"x": ["y"]}}}}}`,
+		reading:  `{"properties": {"p": {"not": {"dependentRequired": {"x": ["y"]}}}}}`,
+		instance: `{"p": {"x": 1}}`,
+	}, {
+		name:     "LegacyDependenciesUnderIf",
+		schema:   `{"properties": {"p": {"if": {"dependencies": {"x": ["y"]}}, "then": {"required": ["z"]}}}}`,
+		reading:  `{"properties": {"p": {"if": {"dependentRequired": {"x": ["y"]}}, "then": {"required": ["z"]}}}}`,
+		instance: `{"p": {"x": 1}}`,
+	}, {
+		name:     "LegacyDependenciesUnderOneOf",
+		schema:   `{"properties": {"p": {"oneOf": [{"dependencies": {"x": ["y"]}}, {"required": ["x"]}]}}}`,
+		reading:  `{"properties": {"p": {"oneOf": [{"dependentRequired": {"x": ["y"]}}, {"required": ["x"]}]}}}`,
+		instance: `{"p": {"x": 1}}`,
+	}, {
+		name:     "LegacyDependenciesUnderContains",
+		schema:   `{"properties": {"p": {"type": "array", "contains": {"dependencies": {"x": ["y"]}}, "maxContains": 1}}}`,
+		reading:  `{"properties": {"p": {"type": "array", "contains": {"dependentRequired": {"x": ["y"]}}, "maxContains": 1}}}`,
+		instance: `{"p": [{"x": 1}, {}]}`,
 	}} {
-		for _, family := range []forkmcpschema.Family{forkmcpschema.FamilyOpenAI, forkmcpschema.FamilyAnthropic, forkmcpschema.FamilyGoogle} {
+		families := []forkmcpschema.Family{forkmcpschema.FamilyOpenAI, forkmcpschema.FamilyAnthropic, forkmcpschema.FamilyGoogle}
+		if tc.reading != "" {
+			// OpenAI receives the draft-07 schema as is, which the test
+			// validator cannot read either.
+			families = families[1:]
+		}
+		for _, family := range families {
 			for _, reversed := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/reversed=%t", tc.name, family, reversed), func(t *testing.T) {
 					t.Parallel()
@@ -166,7 +208,14 @@ func TestAdaptNeverTightens(t *testing.T) {
 					if len(required) > 0 {
 						adapted["required"] = required
 					}
-					requireValid(t, original, tc.instance)
+					reading := original
+					if tc.reading != "" {
+						require.NoError(t, json.Unmarshal([]byte(tc.reading), &reading))
+						if reversed {
+							reverseBranches(reading)
+						}
+					}
+					requireValid(t, reading, tc.instance)
 					if family == forkmcpschema.FamilyGoogle {
 						adapted = openAPINullable(adapted).(map[string]any)
 					}
@@ -314,4 +363,22 @@ func TestFamilyFor(t *testing.T) {
 	require.Equal(t, forkmcpschema.FamilyAnthropic, forkmcpschema.FamilyFor("anthropic"))
 	require.Equal(t, forkmcpschema.FamilyAnthropic, forkmcpschema.FamilyFor("openai-compat", " Bedrock "))
 	require.Equal(t, forkmcpschema.FamilyGoogle, forkmcpschema.FamilyFor("anthropic", "google"))
+}
+
+// TestAdaptGeminiShapeType pins the type a Gemini copy gives a schema that
+// has properties or items but no type. Gemini takes one type per schema and
+// the fantasy converter reads a missing type as a string, so the shape
+// keyword picks the type.
+func TestAdaptGeminiShapeType(t *testing.T) {
+	t.Parallel()
+
+	properties, _, err := forkmcpschema.Adapt(map[string]any{"properties": map[string]any{
+		"o": map[string]any{"properties": map[string]any{"x": map[string]any{"type": "string"}}},
+		"a": map[string]any{"items": map[string]any{"type": "string"}},
+	}}, forkmcpschema.FamilyGoogle)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{
+		"o": map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{"type": "string"}}},
+		"a": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+	}, properties)
 }

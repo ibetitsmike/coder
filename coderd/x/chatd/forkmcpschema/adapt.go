@@ -117,56 +117,67 @@ func collectRoot(s map[string]any, path string, properties map[string]any, requi
 	return nil
 }
 
-// eachSubschema applies fn to each subschema that s holds.
-func eachSubschema(s map[string]any, fn func(any)) {
+// toDraft2020 rewrites, in place, the draft-07 shapes that Resolve keeps in
+// a schema that names no draft, since 2020-12 rejects or reads them
+// differently. A tuple items array becomes prefixItems, as draft-07 reads
+// it. Keywords whose meaning depends on the draft are dropped, so the copy
+// accepts at least what either reading accepts. It reports whether it
+// dropped anything, and relaxes the keywords that a widened subschema
+// would tighten, such as not.
+func toDraft2020(value any) bool {
+	s, ok := value.(map[string]any)
+	if !ok {
+		return false
+	}
+	widened := false
+	drop := func(keyword string) {
+		if _, ok := s[keyword]; ok {
+			delete(s, keyword)
+			widened = true
+		}
+	}
+	if tuple, ok := s["items"].([]any); ok {
+		delete(s, "items")
+		if _, ok := s["prefixItems"]; ok {
+			drop("prefixItems")
+		} else {
+			s["prefixItems"] = tuple
+			if additional, ok := s["additionalItems"]; ok {
+				s["items"] = additional
+				delete(s, "additionalItems")
+			}
+		}
+	}
+	drop("additionalItems")
+	drop("dependencies")
+	for _, bound := range []string{"exclusiveMinimum", "exclusiveMaximum"} {
+		if _, isBool := s[bound].(bool); isBool {
+			drop(bound)
+		}
+	}
+	children := map[string]bool{}
 	for keyword, value := range s {
 		switch keyword {
 		case "properties", "patternProperties", "dependentSchemas":
 			m, _ := value.(map[string]any)
 			for _, child := range m {
-				fn(child)
+				children[keyword] = toDraft2020(child) || children[keyword]
 			}
 		case "allOf", "anyOf", "oneOf", "prefixItems":
 			list, _ := value.([]any)
 			for _, child := range list {
-				fn(child)
+				children[keyword] = toDraft2020(child) || children[keyword]
 			}
 		case "items", "additionalProperties", "unevaluatedItems", "unevaluatedProperties",
 			"contains", "propertyNames", "not", "if", "then", "else", "contentSchema":
-			fn(value)
+			children[keyword] = toDraft2020(value)
 		}
 	}
-}
-
-// toDraft2020 rewrites, in place, the draft-07 shapes that Resolve keeps in
-// a schema that names no draft, since 2020-12 rejects or reads them
-// differently. A tuple items array becomes prefixItems, as draft-07 reads
-// it. Keywords whose meaning depends on the draft are dropped, so the copy
-// accepts at least what either reading accepts.
-func toDraft2020(value any) {
-	s, ok := value.(map[string]any)
-	if !ok {
-		return
+	relax(s, children)
+	for _, w := range children {
+		widened = widened || w
 	}
-	if tuple, ok := s["items"].([]any); ok {
-		delete(s, "items")
-		if _, ok := s["prefixItems"]; ok {
-			delete(s, "prefixItems")
-		} else {
-			s["prefixItems"] = tuple
-			if additional, ok := s["additionalItems"]; ok {
-				s["items"] = additional
-			}
-		}
-	}
-	delete(s, "additionalItems")
-	delete(s, "dependencies")
-	for _, bound := range []string{"exclusiveMinimum", "exclusiveMaximum"} {
-		if _, isBool := s[bound].(bool); isBool {
-			delete(s, bound)
-		}
-	}
-	eachSubschema(s, toDraft2020)
+	return widened
 }
 
 // geminiKeywords are the keywords of the Gemini schema subset that copy
@@ -232,6 +243,9 @@ func toGemini(value any) map[string]any {
 			converted[name] = toGemini(child)
 		}
 		out["properties"] = converted
+		// Gemini takes one type per schema, and the fantasy converter
+		// reads a schema without a type as a string. Object is the widest
+		// type that keeps the properties. Array below is the same case.
 		setDefault(out, "type", "object")
 		var required []any
 		for _, name := range stringList(s["required"]) {
@@ -360,6 +374,12 @@ func mergeUnion(dst map[string]any, branches []map[string]any) {
 		if types, ok := b["type"].([]any); ok && slices.Contains(types, any("null")) {
 			dst["nullable"] = true
 		}
+		if value, ok := b["const"]; ok && value == nil {
+			dst["nullable"] = true
+		}
+		if values, ok := b["enum"].([]any); ok && slices.Contains(values, nil) {
+			dst["nullable"] = true
+		}
 	}
 	mergeUnionItems(dst, branches)
 	var names []string
@@ -408,7 +428,9 @@ func mergeUnion(dst map[string]any, branches []map[string]any) {
 			return
 		}
 	}
-	if allStrings(enum) {
+	// Null is held by nullable above, and Gemini enums hold strings only.
+	enum = slices.DeleteFunc(enum, func(v any) bool { return v == nil })
+	if len(enum) > 0 && allStrings(enum) {
 		setDefault(dst, "enum", dedupe(enum))
 	}
 }
