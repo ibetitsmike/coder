@@ -370,6 +370,8 @@ To turn it on, start the server with `--experiments=fork-chat-scratch` or add `f
 The directory separates temporary files only and isn't an access-control boundary.
 Chats on one workspace still share the working directory, the git checkout, the home directory, ports, processes, and any fixed path such as `/tmp/out.txt`.
 For separate files or a separate machine, use the worktree or workspace isolation of the `fork-subagent-isolation` experiment.
+When you pick a workspace that another active chat already uses, the composer shows a warning about what the chats share.
+The warning doesn't name the other chats, and you can close it or select **Don't show again**.
 The full page, [Chat scratch directories](https://github.com/ibetitsmike/coder/blob/main/docs/fork/chat-scratch.md), is in this fork's repository.
 
 ## Saved workflow administration
