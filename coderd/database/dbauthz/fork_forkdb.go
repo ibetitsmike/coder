@@ -394,6 +394,22 @@ func (f *forkQuerier) GetChatNoteCall(ctx context.Context, arg forkdb.GetChatNot
 	return f.db.GetChatNoteCall(ctx, arg)
 }
 
+// GetChatToolCallFile authorizes through the owning chat.
+func (f *forkQuerier) GetChatToolCallFile(ctx context.Context, arg forkdb.GetChatToolCallFileParams) (forkdb.GetChatToolCallFileRow, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return forkdb.GetChatToolCallFileRow{}, err
+	}
+	return f.db.GetChatToolCallFile(ctx, arg)
+}
+
+// InsertChatToolCallFile authorizes through the owning chat.
+func (f *forkQuerier) InsertChatToolCallFile(ctx context.Context, arg forkdb.InsertChatToolCallFileParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.InsertChatToolCallFile(ctx, arg)
+}
+
 // GetChatTodosByChatID authorizes through the owning chat.
 func (f *forkQuerier) GetChatTodosByChatID(ctx context.Context, chatID uuid.UUID) (forkdb.ChatTodo, error) {
 	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {

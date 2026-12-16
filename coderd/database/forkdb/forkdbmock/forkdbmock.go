@@ -925,6 +925,21 @@ func (mr *MockStoreMockRecorder) GetChatTodosByChatID(ctx, chatID any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatTodosByChatID", reflect.TypeOf((*MockStore)(nil).GetChatTodosByChatID), ctx, chatID)
 }
 
+// GetChatToolCallFile mocks base method.
+func (m *MockStore) GetChatToolCallFile(ctx context.Context, arg forkdb.GetChatToolCallFileParams) (forkdb.GetChatToolCallFileRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatToolCallFile", ctx, arg)
+	ret0, _ := ret[0].(forkdb.GetChatToolCallFileRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatToolCallFile indicates an expected call of GetChatToolCallFile.
+func (mr *MockStoreMockRecorder) GetChatToolCallFile(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatToolCallFile", reflect.TypeOf((*MockStore)(nil).GetChatToolCallFile), ctx, arg)
+}
+
 // GetChatUserNotificationByToolCallID mocks base method.
 func (m *MockStore) GetChatUserNotificationByToolCallID(ctx context.Context, toolCallID uuid.UUID) (forkdb.ChatUserNotification, error) {
 	m.ctrl.T.Helper()
@@ -1594,6 +1609,21 @@ func (m *MockStore) InsertChatSubagentMessage(ctx context.Context, arg forkdb.In
 func (mr *MockStoreMockRecorder) InsertChatSubagentMessage(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertChatSubagentMessage", reflect.TypeOf((*MockStore)(nil).InsertChatSubagentMessage), ctx, arg)
+}
+
+// InsertChatToolCallFile mocks base method.
+func (m *MockStore) InsertChatToolCallFile(ctx context.Context, arg forkdb.InsertChatToolCallFileParams) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InsertChatToolCallFile", ctx, arg)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// InsertChatToolCallFile indicates an expected call of InsertChatToolCallFile.
+func (mr *MockStoreMockRecorder) InsertChatToolCallFile(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertChatToolCallFile", reflect.TypeOf((*MockStore)(nil).InsertChatToolCallFile), ctx, arg)
 }
 
 // InsertChatUserNotification mocks base method.

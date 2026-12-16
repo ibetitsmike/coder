@@ -63,7 +63,7 @@ func (p *Server) storeChatAttachment(
 			data,
 			p.chatLimits.MaxAttachmentsPerChat,
 		)
-		return err
+		return forkClaimToolCallFile(ctx, tx, chatSnapshot.ID, attachment.FileID, detectName, err)
 	}, database.DefaultTXOptions().WithID("store_chat_attachment"))
 	if err != nil {
 		return chattool.AttachmentMetadata{}, err

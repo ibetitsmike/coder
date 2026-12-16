@@ -184,6 +184,21 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().GetChatNoteCall(gomock.Any(), arg).Return(call, nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(call)
 		},
+		"GetChatToolCallFile": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.GetChatToolCallFileParams{ChatID: chat.ID, ToolCallID: uuid.New()}
+			row := forkdb.GetChatToolCallFileRow{FileID: uuid.New(), FileExists: true, Linked: true, OwnerID: chat.OwnerID}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().GetChatToolCallFile(gomock.Any(), arg).Return(row, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(row)
+		},
+		"InsertChatToolCallFile": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.InsertChatToolCallFileParams{ChatID: chat.ID, ToolCallID: uuid.New(), FileID: uuid.New()}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().InsertChatToolCallFile(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
+		},
 		"ListChatHistoryRows": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			rows := []forkdb.ListChatHistoryRowsRow{{ID: 1, Role: "user", Visibility: "both", CreatedAt: dbtime.Now()}}

@@ -137,6 +137,9 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 		tools = p.withForkListDescendants(tools, chat)
 	}
 	tools = p.withForkReplaySafeMessageAgent(tools, chat)
+	// The worktree binding below wraps these, so a replayed call sees the
+	// resolved path its first run read.
+	tools = p.withForkReplaySafeFiles(tools, chat)
 	tools = p.withStoredSubagentTypes(p.withComputerUseSpawnOverrides(tools), chat)
 	if p.experiments.Enabled(codersdk.ExperimentForkFamilyMessages) {
 		tools = append(tools, p.familyMessageTools(chat)...)

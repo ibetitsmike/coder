@@ -180,6 +180,10 @@ type Querier interface {
 	// The depth guard stops the walk if a cycle ever appears in the hierarchy.
 	GetChatSubtreeIDs(ctx context.Context, rootID uuid.UUID) ([]GetChatSubtreeIDsRow, error)
 	GetChatTodosByChatID(ctx context.Context, chatID uuid.UUID) (ChatTodo, error)
+	// GetChatToolCallFile returns the record of a call with the metadata of its
+	// file. file_exists is false when the attachment cap or a delete removed the
+	// file, and linked is false when the file is no longer linked to the chat.
+	GetChatToolCallFile(ctx context.Context, arg GetChatToolCallFileParams) (GetChatToolCallFileRow, error)
 	// Returns the record of a notify_user call by its tool-call ID, so a replay
 	// of the call finds what the first run did.
 	GetChatUserNotificationByToolCallID(ctx context.Context, toolCallID uuid.UUID) (ChatUserNotification, error)
@@ -283,6 +287,12 @@ type Querier interface {
 	InsertChatSecretAnswer(ctx context.Context, arg InsertChatSecretAnswerParams) error
 	InsertChatSubagent(ctx context.Context, arg InsertChatSubagentParams) (ChatSubagent, error)
 	InsertChatSubagentMessage(ctx context.Context, arg InsertChatSubagentMessageParams) error
+	// InsertChatToolCallFile records the file an attach_file or propose_plan call
+	// stored. It returns 0 when the call is recorded already, and the caller then
+	// rolls back the file it stored. It runs under the chat row lock, so a
+	// concurrent run of the same call sees the committed record of the first.
+	// plan_path is NULL except for a propose_plan call that gave no path.
+	InsertChatToolCallFile(ctx context.Context, arg InsertChatToolCallFileParams) (int64, error)
 	// Records a notify_user call that passed the hourly limit of its chat, or a
 	// wake-up pause notification sent about it.
 	InsertChatUserNotification(ctx context.Context, arg InsertChatUserNotificationParams) error
