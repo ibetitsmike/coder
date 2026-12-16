@@ -1,0 +1,24 @@
+{
+  "$defs": {
+    "IssueState": {"enum": ["open", "closed"], "title": "IssueState", "type": "string"},
+    "Label": {
+      "properties": {
+        "name": {"title": "Name", "type": "string"},
+        "color": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Color"}
+      },
+      "required": ["name"],
+      "title": "Label",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "repo": {"description": "owner/name", "title": "Repo", "type": "string"},
+    "state": {"$ref": "#/$defs/IssueState", "default": "open"},
+    "labels": {"anyOf": [{"items": {"$ref": "#/$defs/Label"}, "type": "array"}, {"type": "null"}], "default": null, "title": "Labels"},
+    "limit": {"default": 30, "exclusiveMinimum": 0, "maximum": 100, "title": "Limit", "type": "integer"},
+    "since": {"anyOf": [{"format": "date-time", "type": "string"}, {"type": "null"}], "default": null, "title": "Since"}
+  },
+  "required": ["repo"],
+  "title": "list_issuesArguments",
+  "type": "object"
+}

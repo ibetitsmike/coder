@@ -1,0 +1,14 @@
+{
+  "anthropic": {
+    "error": "#/properties/item/$ref: the reference names a schema that does not exist"
+  },
+  "bedrock": {
+    "error": "#/properties/item/$ref: the reference names a schema that does not exist"
+  },
+  "google": {
+    "error": "#/properties/item/$ref: the reference names a schema that does not exist"
+  },
+  "openai-compat": {
+    "error": "#/properties/item/$ref: the reference names a schema that does not exist"
+  }
+}

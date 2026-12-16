@@ -1,0 +1,14 @@
+{
+  "anthropic": {
+    "error": "#/type: the schema root must accept an object"
+  },
+  "bedrock": {
+    "error": "#/type: the schema root must accept an object"
+  },
+  "google": {
+    "error": "#/type: the schema root must accept an object"
+  },
+  "openai-compat": {
+    "error": "#/type: the schema root must accept an object"
+  }
+}
