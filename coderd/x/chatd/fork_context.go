@@ -53,8 +53,9 @@ func (s *taskStarter) syncForkContext(
 	if err != nil || synced.Chat.ID != uuid.Nil {
 		return synced, nil, err
 	}
-	// One load feeds the todo snapshot, the pinned skills and the token
-	// budget checks, and the turn environment that builds this step's prompt.
+	// One load feeds the todo snapshot, the pinned skills, the chat scratch
+	// and the token budget checks, and the turn environment that builds this
+	// step's prompt.
 	var promptRows []database.ChatMessage
 	if s.server.forkContextSharesPromptRows() {
 		promptRows, err = s.server.db.GetChatMessagesForPromptByChatID(ctx, chat.ID)
@@ -83,6 +84,13 @@ func (s *taskStarter) syncForkContext(
 		synced, err := s.commitForkContextMessage(ctx, machine, input, message)
 		return synced, nil, err
 	}
+	message, ok, err = s.server.chatScratchMessage(ctx, chat, promptRows)
+	if err != nil {
+		s.server.logger.Warn(ctx, "failed to sync chat scratch directory message", slog.F("chat_id", chat.ID), slog.Error(err))
+	} else if ok {
+		synced, err := s.commitForkContextMessage(ctx, machine, input, message)
+		return synced, nil, err
+	}
 	message, ok, err = s.server.tokenBudgetMessage(ctx, chat, promptRows)
 	if err != nil {
 		s.server.logger.Warn(ctx, "failed to sync chat context budget request", slog.F("chat_id", chat.ID), slog.Error(err))
@@ -102,6 +110,7 @@ func (s *taskStarter) syncForkContext(
 func (p *Server) forkContextSharesPromptRows() bool {
 	return p.experiments.Enabled(codersdk.ExperimentForkChatTodos) ||
 		p.experiments.Enabled(codersdk.ExperimentForkPinnedSkills) ||
+		p.experiments.Enabled(codersdk.ExperimentForkChatScratch) ||
 		p.experiments.Enabled(codersdk.ExperimentForkTokenBudget)
 }
 
