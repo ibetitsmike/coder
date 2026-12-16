@@ -6741,6 +6741,7 @@ export type Experiment =
 	| "example"
 	| "fork-apns-push"
 	| "fork-agent-definitions"
+	| "fork-chat-scratch"
 	| "fork-chat-todos"
 	| "fork-chat-wakeups"
 	| "fork-compaction-recovery"
@@ -6843,6 +6844,7 @@ export const Experiments: Experiment[] = [
 	"example",
 	"fork-apns-push",
 	"fork-agent-definitions",
+	"fork-chat-scratch",
 	"fork-chat-todos",
 	"fork-chat-wakeups",
 	"fork-compaction-recovery",
