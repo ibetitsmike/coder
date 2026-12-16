@@ -48,9 +48,10 @@ func TestForkProjectTemplates(t *testing.T) {
 	allowed := dbgen.Template(t, db, database.Template{OrganizationID: org.ID, CreatedBy: owner.ID, AgentsAllowed: true})
 	other := dbgen.Template(t, db, database.Template{OrganizationID: org.ID, CreatedBy: owner.ID, AgentsAllowed: true})
 	project := dbgen.ChatProject(t, db, database.ChatProject{
-		OrganizationID: org.ID,
-		OwnerID:        owner.ID,
-		LimitTemplates: true,
+		OrganizationID:    org.ID,
+		OwnerID:           owner.ID,
+		LimitTemplates:    true,
+		DefaultTemplateID: uuid.NullUUID{UUID: allowed.ID, Valid: true},
 	})
 	dbgen.ChatProjectTemplate(t, db, database.ChatProjectTemplate{ProjectID: project.ID, TemplateID: allowed.ID, CreatedBy: owner.ID})
 	inProject := uuid.NullUUID{UUID: project.ID, Valid: true}
@@ -89,14 +90,23 @@ func TestForkProjectTemplates(t *testing.T) {
 		require.NoError(t, check(ctx, chat, allowed.ID))
 		require.ErrorContains(t, check(ctx, chat, other.ID), "does not allow that template")
 
+		loaded, err := server.forkProjectTemplatePolicy(chat)(ctx)
+		require.NoError(t, err)
+		def, ok := loaded.Default(org.ID)
+		require.True(t, ok)
+		require.Equal(t, allowed.ID, def.ID)
+
 		tools := []fantasy.AgentTool{
 			chattool.CreateWorkspace(authzDB, org.ID, chat.ID, chattool.CreateWorkspaceOptions{OwnerID: owner.ID}),
 			chattool.ReadTemplate(authzDB, org.ID, chattool.ReadTemplateOptions{OwnerID: owner.ID}),
 		}
 		wrapped, err := server.appendForkTools(ctx, tools, chat, chat.LastModelConfigID)
 		require.NoError(t, err)
+		require.NotContains(t, wrapped[0].Info().Required, "template_id")
+		require.Contains(t, wrapped[0].Info().Parameters, "template_reason")
+		input := `{"template_id":"` + other.ID.String() + `","template_reason":"needs a GPU"}`
 		for _, tool := range wrapped {
-			resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "call", Name: tool.Info().Name, Input: `{"template_id":"` + other.ID.String() + `"}`})
+			resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "call", Name: tool.Info().Name, Input: input})
 			require.NoError(t, err)
 			require.True(t, resp.IsError)
 			require.Contains(t, resp.Content, "does not allow that template")
@@ -164,7 +174,16 @@ func TestForkProjectTemplatesSpawnWorkspace(t *testing.T) {
 	ctx := chatdTestContext(t)
 	workspaces := &fakeWorkspaces{t: t, db: f.db}
 	root, template := f.workspaceRoot(t, workspaces)
-	project := dbgen.ChatProject(t, f.db, database.ChatProject{OrganizationID: f.org.ID, OwnerID: f.user.ID, LimitTemplates: true})
+	// The project default is another template. A workspace-mode child copies
+	// the parent's template, so only eligibility applies and no reason is needed.
+	defaultTemplate := dbgen.Template(t, f.db, database.Template{OrganizationID: f.org.ID, CreatedBy: f.user.ID, AgentsAllowed: true})
+	project := dbgen.ChatProject(t, f.db, database.ChatProject{
+		OrganizationID:    f.org.ID,
+		OwnerID:           f.user.ID,
+		LimitTemplates:    true,
+		DefaultTemplateID: uuid.NullUUID{UUID: defaultTemplate.ID, Valid: true},
+	})
+	dbgen.ChatProjectTemplate(t, f.db, database.ChatProjectTemplate{ProjectID: project.ID, TemplateID: defaultTemplate.ID, CreatedBy: f.user.ID})
 	require.NoError(t, f.db.UpdateChatProjectIDByID(ctx, database.UpdateChatProjectIDByIDParams{
 		ID:        root.ID,
 		ProjectID: uuid.NullUUID{UUID: project.ID, Valid: true},

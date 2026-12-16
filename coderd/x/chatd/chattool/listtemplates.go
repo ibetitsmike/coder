@@ -220,7 +220,7 @@ func ListTemplates(db database.Store, organizationID uuid.UUID, options ListTemp
 			if recommendedID != uuid.Nil {
 				result["recommended_template_id"] = recommendedID.String()
 			}
-			policy.annotateListResult(result)
+			policy.annotateListResult(result, organizationID, ranked)
 			return toolResponse(result), nil
 		},
 	)
