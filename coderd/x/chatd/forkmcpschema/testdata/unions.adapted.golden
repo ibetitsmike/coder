@@ -153,13 +153,8 @@
             ],
             "type": "string"
           },
-          "path": {
-            "type": "string"
-          },
-          "url": {
-            "format": "uri",
-            "type": "string"
-          }
+          "path": {},
+          "url": {}
         },
         "type": "object"
       }
