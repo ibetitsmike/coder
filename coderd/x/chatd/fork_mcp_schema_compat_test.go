@@ -210,6 +210,10 @@ func TestForkMCPSchemaCompat(t *testing.T) {
 		}
 		require.Contains(t, requests[0].Offered, "test-mcp__lookup")
 		require.Contains(t, requests[1].Tools, "test-mcp__lookup")
+		// The step after the failed call and the next turn still offer the
+		// adapted tool.
+		require.Contains(t, requests[2].Tools, "test-mcp__lookup")
+		require.Contains(t, requests[3].Offered, "test-mcp__lookup")
 
 		// The provider copy inlines the local $ref and keeps its pattern.
 		require.NotNil(t, lookup)
