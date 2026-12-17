@@ -509,8 +509,11 @@ type Querier interface {
 	// for the stale window. err_text, not error: it becomes a mock parameter
 	// name.
 	ReleaseWorkflowRuns(ctx context.Context, arg ReleaseWorkflowRunsParams) (int64, error)
-	// Extends a live lease. An attempt whose lease ended by the database clock
-	// cannot renew, even before another claim takes the file.
+	// Extends a live lease. Leases use clock_timestamp(), not the transaction
+	// start, so a lease is live while lease_expires_at > clock_timestamp() and
+	// claimable once it is not. An attempt whose lease ended cannot renew, even
+	// before another claim takes the file or inside a transaction that started
+	// earlier.
 	RenewChatStagedFileLease(ctx context.Context, arg RenewChatStagedFileLeaseParams) (int64, error)
 	// Renews the leases a replica holds on enabled plugins. It returns only the
 	// id and updated_at, so a renewal reads and decrypts no config: the replica

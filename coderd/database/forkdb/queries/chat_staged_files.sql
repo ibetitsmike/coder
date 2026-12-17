@@ -87,7 +87,7 @@ WITH old AS (
     SELECT id
     FROM chat_staged_files
     WHERE (expires_at < now() OR (state = 'uploading' AND updated_at < now() - make_interval(secs => @idle_seconds::integer)))
-        AND NOT (state = 'delivering' AND COALESCE(lease_expires_at > now(), false))
+        AND NOT (state = 'delivering' AND COALESCE(lease_expires_at > clock_timestamp(), false))
     ORDER BY expires_at
     LIMIT @limit_count::int
     FOR UPDATE SKIP LOCKED
@@ -162,7 +162,7 @@ SET state = 'failed',
     lease_expires_at = NULL,
     updated_at = now()
 WHERE f.chat_id = @chat_id::uuid
-    AND (f.state = 'pending' OR (f.state = 'delivering' AND f.lease_expires_at < now()))
+    AND (f.state = 'pending' OR (f.state = 'delivering' AND f.lease_expires_at <= clock_timestamp()))
     AND f.target_workspace_id IS NOT NULL
     AND EXISTS (SELECT 1 FROM chats c WHERE c.id = f.chat_id AND c.workspace_id IS NOT NULL AND c.workspace_id <> f.target_workspace_id)
 RETURNING f.id;
@@ -175,7 +175,7 @@ RETURNING f.id;
 UPDATE chat_staged_files
 SET state = 'delivering',
     attempt_id = @attempt_id::uuid,
-    lease_expires_at = now() + make_interval(secs => @lease_seconds::integer),
+    lease_expires_at = clock_timestamp() + make_interval(secs => @lease_seconds::integer),
     attempts = attempts + 1,
     error = '',
     updated_at = now()
@@ -186,7 +186,7 @@ WHERE id = (
     WHERE f.chat_id = @chat_id::uuid
         AND f.target_workspace_id = c.workspace_id
         AND f.expires_at > now()
-        AND (f.state = 'pending' OR (f.state = 'delivering' AND f.lease_expires_at < now()))
+        AND (f.state = 'pending' OR (f.state = 'delivering' AND f.lease_expires_at <= clock_timestamp()))
     ORDER BY f.created_at, f.id
     LIMIT 1
     FOR UPDATE OF f SKIP LOCKED
@@ -194,12 +194,15 @@ WHERE id = (
 RETURNING *;
 
 -- name: RenewChatStagedFileLease :execrows
--- Extends a live lease. An attempt whose lease ended by the database clock
--- cannot renew, even before another claim takes the file.
+-- Extends a live lease. Leases use clock_timestamp(), not the transaction
+-- start, so a lease is live while lease_expires_at > clock_timestamp() and
+-- claimable once it is not. An attempt whose lease ended cannot renew, even
+-- before another claim takes the file or inside a transaction that started
+-- earlier.
 UPDATE chat_staged_files
-SET lease_expires_at = now() + make_interval(secs => @lease_seconds::integer), updated_at = now()
+SET lease_expires_at = clock_timestamp() + make_interval(secs => @lease_seconds::integer), updated_at = now()
 WHERE id = @id::uuid AND chat_id = @chat_id::uuid AND state = 'delivering' AND attempt_id = @attempt_id::uuid
-    AND lease_expires_at > now();
+    AND lease_expires_at > clock_timestamp();
 
 -- name: PublishChatStagedFileDelivery :one
 -- Records where an attempt delivered the file. It returns no row when the
@@ -219,7 +222,7 @@ WHERE f.id = @id::uuid
     AND f.chat_id = @chat_id::uuid
     AND f.state = 'delivering'
     AND f.attempt_id = @attempt_id::uuid
-    AND f.lease_expires_at > now()
+    AND f.lease_expires_at > clock_timestamp()
     AND f.target_workspace_id = @workspace_id::uuid
     AND EXISTS (SELECT 1 FROM chats c WHERE c.id = f.chat_id AND c.workspace_id = @workspace_id::uuid)
 RETURNING f.*;
@@ -241,7 +244,7 @@ SET state = CASE WHEN @final::boolean THEN 'failed' ELSE 'pending' END,
     lease_expires_at = NULL,
     updated_at = now()
 WHERE id = @id::uuid AND chat_id = @chat_id::uuid AND state = 'delivering' AND attempt_id = @attempt_id::uuid
-    AND lease_expires_at > now();
+    AND lease_expires_at > clock_timestamp();
 
 -- name: RetryChatStagedFile :one
 -- Returns a failed file to pending. It keeps its pin, so it returns no row

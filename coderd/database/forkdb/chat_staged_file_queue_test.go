@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -496,6 +497,74 @@ func TestChatStagedFileDeliveryAttempts(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, usage.ChatBytes, "a delivery releases its reservation")
 	require.Equal(t, "delivered", f.get(t, file.ID).State, "the delivered row stays as the record")
+}
+
+// A publish can wait for the chat lock in a transaction that began while
+// the lease was live. now() stays at the start of the transaction, so the
+// lease checks must read the statement clock.
+func TestChatStagedFileLeaseEndsInsideTransaction(t *testing.T) {
+	t.Parallel()
+
+	f := newStagedQueueFixture(t)
+	ws := f.workspace(t)
+	f.bind(t, uuid.NullUUID{UUID: ws, Valid: true})
+	file := f.stage(t)
+	require.Equal(t, []uuid.UUID{file.ID}, f.submit(t, f.message(t), file.ID))
+	first, err := f.claim(t)
+	require.NoError(t, err)
+
+	tx, err := f.sqlDB.BeginTx(f.ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(f.ctx, `UPDATE chat_staged_files SET lease_expires_at = clock_timestamp() + interval '100 milliseconds' WHERE id = $1`, file.ID)
+	require.NoError(t, err)
+	var liveAtStart bool
+	require.NoError(t, tx.QueryRowContext(f.ctx, `SELECT lease_expires_at > now() FROM chat_staged_files WHERE id = $1`, file.ID).Scan(&liveAtStart))
+	require.True(t, liveAtStart, "the lease ends after the transaction starts")
+	_, err = tx.ExecContext(f.ctx, `SELECT pg_sleep(0.2)`)
+	require.NoError(t, err)
+	var ended bool
+	require.NoError(t, tx.QueryRowContext(f.ctx, `SELECT lease_expires_at <= clock_timestamp() FROM chat_staged_files WHERE id = $1`, file.ID).Scan(&ended))
+	require.True(t, ended, "the lease ended before the statements below")
+
+	q := forkdb.New(tx)
+	publish := forkdb.PublishChatStagedFileDeliveryParams{
+		WorkspaceID: ws, AgentID: uuid.New(), Path: "/home/coder/.coder/chats/x/files/blob-st00000000.bin",
+		ID: file.ID, ChatID: f.chat.ID, AttemptID: first.AttemptID.UUID,
+	}
+	_, err = q.PublishChatStagedFileDelivery(f.ctx, publish)
+	require.ErrorIs(t, err, sql.ErrNoRows, "a lease that ended inside the transaction cannot publish")
+	n, err := q.RenewChatStagedFileLease(f.ctx, forkdb.RenewChatStagedFileLeaseParams{
+		LeaseSeconds: 60, ID: file.ID, ChatID: f.chat.ID, AttemptID: first.AttemptID.UUID,
+	})
+	require.NoError(t, err)
+	require.Zero(t, n, "a lease that ended inside the transaction cannot renew")
+	for _, final := range []bool{false, true} {
+		n, err = q.FailChatStagedFileAttempt(f.ctx, forkdb.FailChatStagedFileAttemptParams{
+			Final: final, Error: "expired", ID: file.ID, ChatID: f.chat.ID, AttemptID: first.AttemptID.UUID,
+		})
+		require.NoError(t, err)
+		require.Zero(t, n, "a lease that ended inside the transaction cannot fail the file")
+	}
+
+	// The same boundary makes the file claimable, and the new deadline
+	// counts from the claim, not from the start of the transaction.
+	var beforeClaim time.Time
+	require.NoError(t, tx.QueryRowContext(f.ctx, `SELECT clock_timestamp()`).Scan(&beforeClaim))
+	second, err := q.ClaimChatStagedFile(f.ctx, forkdb.ClaimChatStagedFileParams{
+		AttemptID: uuid.New(), LeaseSeconds: 60, ChatID: f.chat.ID,
+	})
+	require.NoError(t, err, "a lease that ended inside the transaction is claimable")
+	require.EqualValues(t, 2, second.Attempts)
+	require.False(t, second.LeaseExpiresAt.Time.Before(beforeClaim.Add(60*time.Second)), "the lease deadline counts from the claim")
+
+	_, err = q.PublishChatStagedFileDelivery(f.ctx, publish)
+	require.ErrorIs(t, err, sql.ErrNoRows, "the replaced attempt still cannot publish")
+	publish.AttemptID = second.AttemptID.UUID
+	delivered, err := q.PublishChatStagedFileDelivery(f.ctx, publish)
+	require.NoError(t, err)
+	require.Equal(t, "delivered", delivered.State)
+	require.NoError(t, tx.Commit())
 }
 
 func TestChatStagedFileFailAttempt(t *testing.T) {

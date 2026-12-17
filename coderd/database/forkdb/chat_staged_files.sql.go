@@ -31,7 +31,7 @@ const claimChatStagedFile = `-- name: ClaimChatStagedFile :one
 UPDATE chat_staged_files
 SET state = 'delivering',
     attempt_id = $1::uuid,
-    lease_expires_at = now() + make_interval(secs => $2::integer),
+    lease_expires_at = clock_timestamp() + make_interval(secs => $2::integer),
     attempts = attempts + 1,
     error = '',
     updated_at = now()
@@ -42,7 +42,7 @@ WHERE id = (
     WHERE f.chat_id = $3::uuid
         AND f.target_workspace_id = c.workspace_id
         AND f.expires_at > now()
-        AND (f.state = 'pending' OR (f.state = 'delivering' AND f.lease_expires_at < now()))
+        AND (f.state = 'pending' OR (f.state = 'delivering' AND f.lease_expires_at <= clock_timestamp()))
     ORDER BY f.created_at, f.id
     LIMIT 1
     FOR UPDATE OF f SKIP LOCKED
@@ -136,7 +136,7 @@ WITH old AS (
     SELECT id
     FROM chat_staged_files
     WHERE (expires_at < now() OR (state = 'uploading' AND updated_at < now() - make_interval(secs => $1::integer)))
-        AND NOT (state = 'delivering' AND COALESCE(lease_expires_at > now(), false))
+        AND NOT (state = 'delivering' AND COALESCE(lease_expires_at > clock_timestamp(), false))
     ORDER BY expires_at
     LIMIT $2::int
     FOR UPDATE SKIP LOCKED
@@ -175,7 +175,7 @@ SET state = CASE WHEN $1::boolean THEN 'failed' ELSE 'pending' END,
     lease_expires_at = NULL,
     updated_at = now()
 WHERE id = $3::uuid AND chat_id = $4::uuid AND state = 'delivering' AND attempt_id = $5::uuid
-    AND lease_expires_at > now()
+    AND lease_expires_at > clock_timestamp()
 `
 
 type FailChatStagedFileAttemptParams struct {
@@ -211,7 +211,7 @@ SET state = 'failed',
     lease_expires_at = NULL,
     updated_at = now()
 WHERE f.chat_id = $1::uuid
-    AND (f.state = 'pending' OR (f.state = 'delivering' AND f.lease_expires_at < now()))
+    AND (f.state = 'pending' OR (f.state = 'delivering' AND f.lease_expires_at <= clock_timestamp()))
     AND f.target_workspace_id IS NOT NULL
     AND EXISTS (SELECT 1 FROM chats c WHERE c.id = f.chat_id AND c.workspace_id IS NOT NULL AND c.workspace_id <> f.target_workspace_id)
 RETURNING f.id
@@ -578,7 +578,7 @@ WHERE f.id = $4::uuid
     AND f.chat_id = $5::uuid
     AND f.state = 'delivering'
     AND f.attempt_id = $6::uuid
-    AND f.lease_expires_at > now()
+    AND f.lease_expires_at > clock_timestamp()
     AND f.target_workspace_id = $1::uuid
     AND EXISTS (SELECT 1 FROM chats c WHERE c.id = f.chat_id AND c.workspace_id = $1::uuid)
 RETURNING f.id, f.chat_id, f.owner_id, f.organization_id, f.name, f.media_type, f.size_bytes, f.received_bytes, f.sha256, f.state, f.message_id, f.target_workspace_id, f.attempt_id, f.lease_expires_at, f.attempts, f.error, f.delivered_workspace_id, f.delivered_agent_id, f.delivered_path, f.created_at, f.updated_at, f.expires_at, f.queued_message_id
@@ -710,9 +710,9 @@ func (q *Queries) ReleaseChatStagedFilesFromQueuedMessage(ctx context.Context, a
 
 const renewChatStagedFileLease = `-- name: RenewChatStagedFileLease :execrows
 UPDATE chat_staged_files
-SET lease_expires_at = now() + make_interval(secs => $1::integer), updated_at = now()
+SET lease_expires_at = clock_timestamp() + make_interval(secs => $1::integer), updated_at = now()
 WHERE id = $2::uuid AND chat_id = $3::uuid AND state = 'delivering' AND attempt_id = $4::uuid
-    AND lease_expires_at > now()
+    AND lease_expires_at > clock_timestamp()
 `
 
 type RenewChatStagedFileLeaseParams struct {
@@ -722,8 +722,11 @@ type RenewChatStagedFileLeaseParams struct {
 	AttemptID    uuid.UUID `db:"attempt_id" json:"attempt_id"`
 }
 
-// Extends a live lease. An attempt whose lease ended by the database clock
-// cannot renew, even before another claim takes the file.
+// Extends a live lease. Leases use clock_timestamp(), not the transaction
+// start, so a lease is live while lease_expires_at > clock_timestamp() and
+// claimable once it is not. An attempt whose lease ended cannot renew, even
+// before another claim takes the file or inside a transaction that started
+// earlier.
 func (q *Queries) RenewChatStagedFileLease(ctx context.Context, arg RenewChatStagedFileLeaseParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, renewChatStagedFileLease,
 		arg.LeaseSeconds,
