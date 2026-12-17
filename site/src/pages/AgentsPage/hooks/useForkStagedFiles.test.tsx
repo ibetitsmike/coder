@@ -303,4 +303,47 @@ describe("useForkStagedFiles", () => {
 		expect(result.current.sendableIds).toEqual([]);
 		expect(result.current.entries).toEqual([]);
 	});
+
+	it("restores a failed send while the first list is still loading", async () => {
+		const first = deferred<ForkChatStagedFile[]>();
+		vi.spyOn(stagedApi, "uploadForkChatStagedFile").mockResolvedValue(
+			stagedFile("a"),
+		);
+		vi.spyOn(stagedApi, "getForkChatStagedFiles").mockImplementationOnce(
+			() => first.promise,
+		);
+		const { result } = renderStaged({ listed: [stagedFile("a")] });
+
+		act(() => result.current.stage([zip("a.zip")]));
+		await waitFor(() => expect(result.current.sendableIds).toEqual(["a"]));
+
+		let sent: readonly string[] = [];
+		act(() => {
+			sent = result.current.beginSend();
+		});
+		act(() => result.current.endSend(sent));
+
+		// The first list predates the upload and the send, so it must not
+		// stand in for the list that endSend requests.
+		await waitFor(() => expect(result.current.sendableIds).toEqual(["a"]));
+		await act(async () => first.resolve([]));
+		expect(result.current.sendableIds).toEqual(["a"]);
+	});
+
+	it("reports a list that fails to load and loads it again", async () => {
+		vi.spyOn(stagedApi, "getForkChatStagedFiles").mockRejectedValueOnce(
+			new Error("Service unavailable"),
+		);
+		const { list, result } = renderStaged();
+
+		await waitFor(() =>
+			expect(result.current.listError).toBe("Service unavailable"),
+		);
+
+		list.mockResolvedValue([stagedFile("a")]);
+		act(() => result.current.reloadList());
+
+		await waitFor(() => expect(result.current.sendableIds).toEqual(["a"]));
+		expect(result.current.listError).toBeUndefined();
+	});
 });

@@ -2,7 +2,7 @@
 
 import { useContext, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "react-query";
-import { isApiError } from "#/api/errors";
+import { getErrorMessage, isApiError } from "#/api/errors";
 import {
 	deleteForkChatStagedFile,
 	uploadForkChatStagedFile,
@@ -15,6 +15,7 @@ import {
 import type { ForkChatStagedFile } from "#/api/typesGenerated";
 import { toast } from "#/components/Toaster/toast";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
+import { generateUUID } from "#/utils/random";
 import { renameChatFileForUpload } from "../utils/chatAttachments";
 import { formatAgentAttachmentUploadError } from "../utils/fileAttachmentLimits";
 
@@ -48,6 +49,10 @@ type UseForkStagedFilesReturn = {
 	entries: readonly ForkStagedFileEntry[];
 	/** The staged files the next message attaches. */
 	sendableIds: readonly string[];
+	/** Why the list of staged files could not load, if it failed. */
+	listError: string | undefined;
+	/** Requests the list again. */
+	reloadList: () => void;
 	isUploading: boolean;
 	stage: (files: File[]) => void;
 	/** Uploads a failed file again. */
@@ -101,12 +106,15 @@ export function useForkStagedFiles(
 	const controllersRef = useRef(new Map<string, AbortController>());
 	const queueRef = useRef<Promise<void>>(Promise.resolve());
 
-	// invalidateQueries cancels a list in flight and requests a new one,
-	// which shows every change that ended before it.
-	const refetchList = (listChatId: string) =>
-		void queryClient.invalidateQueries({
-			queryKey: forkChatStagedFilesKey(listChatId),
-		});
+	// Requests a list that shows every change that ended before the call.
+	// invalidateQueries alone reuses a first fetch in flight, which can
+	// predate the change, so the fetch in flight is canceled first.
+	const refetchList = (listChatId: string) => {
+		const queryKey = forkChatStagedFilesKey(listChatId);
+		void queryClient
+			.cancelQueries({ queryKey })
+			.then(() => queryClient.invalidateQueries({ queryKey }));
+	};
 	const changeWithheld = (
 		ids: readonly string[],
 		change: (next: Map<string, ListChange>, id: string) => void,
@@ -225,7 +233,7 @@ export function useForkStagedFiles(
 		}
 		const uploads = files.map(
 			(original): LocalUpload => ({
-				id: crypto.randomUUID(),
+				id: generateUUID(),
 				chatId,
 				file: renameChatFileForUpload(original),
 				status: "uploading",
@@ -319,6 +327,15 @@ export function useForkStagedFiles(
 		isActive: active,
 		entries,
 		sendableIds,
+		listError:
+			active && listQuery.isError
+				? getErrorMessage(listQuery.error, "Could not load staged files.")
+				: undefined,
+		reloadList: () => {
+			if (chatId && active) {
+				refetchList(chatId);
+			}
+		},
 		isUploading: local.some((upload) => upload.status === "uploading"),
 		stage,
 		retry,
