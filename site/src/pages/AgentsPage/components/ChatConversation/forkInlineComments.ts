@@ -99,8 +99,31 @@ const collectRenderedText = (node: Node, nodes: Text[]) => {
 };
 
 /**
+ * Returns the text nodes that root renders, split into runs where the text
+ * moves to another DOM root, such as a code block's shadow root. A range
+ * can't span two roots, so a quote matches only within a run.
+ */
+const collectRenderedRuns = (root: Node): Text[][] => {
+	const nodes: Text[] = [];
+	collectRenderedText(root, nodes);
+	const runs: Text[][] = [];
+	let runRoot: Node | undefined;
+	for (const node of nodes) {
+		const nodeRoot = node.getRootNode();
+		if (nodeRoot !== runRoot) {
+			runs.push([]);
+			runRoot = nodeRoot;
+		}
+		runs.at(-1)?.push(node);
+	}
+	return runs;
+};
+
+/**
  * Finds the occurrence-th match of quote, counting from 1 and counting
  * overlapping matches, in the text that root renders, and returns its range.
+ * The count goes through the runs of collectRenderedRuns in order, so a
+ * quote across a code block's edge matches nothing.
  */
 export const findForkQuoteRange = (
 	root: Node,
@@ -110,17 +133,29 @@ export const findForkQuoteRange = (
 	if (!quote || occurrence < 1) {
 		return undefined;
 	}
-	const nodes: Text[] = [];
-	collectRenderedText(root, nodes);
-	const text = nodes.map((node) => node.data).join("");
-	let start = -1;
-	for (let seen = 0; seen < occurrence; seen++) {
-		start = text.indexOf(quote, start + 1);
-		if (start < 0) {
-			return undefined;
+	let seen = 0;
+	for (const nodes of collectRenderedRuns(root)) {
+		const text = nodes.map((node) => node.data).join("");
+		for (
+			let start = text.indexOf(quote);
+			start >= 0;
+			start = text.indexOf(quote, start + 1)
+		) {
+			seen++;
+			if (seen === occurrence) {
+				return rangeInRun(nodes, start, start + quote.length);
+			}
 		}
 	}
-	const end = start + quote.length;
+	return undefined;
+};
+
+/** Returns the range from start to end of the joined text of nodes. */
+const rangeInRun = (
+	nodes: readonly Text[],
+	start: number,
+	end: number,
+): Range | undefined => {
 	const range = document.createRange();
 	let offset = 0;
 	let startSet = false;

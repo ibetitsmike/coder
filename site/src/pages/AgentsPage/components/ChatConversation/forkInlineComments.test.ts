@@ -141,6 +141,25 @@ describe("findForkQuoteRange", () => {
 		expect(findForkQuoteRange(root, "Run make.", 4)).toBeUndefined();
 	});
 
+	it("matches no quote across a code block's edge", () => {
+		const element = document.createElement("div");
+		const before = document.createElement("p");
+		before.textContent = "xa";
+		const host = document.createElement("div");
+		host.attachShadow({ mode: "open" }).textContent = "b";
+		const after = document.createElement("p");
+		after.textContent = "ab";
+		element.append(before, host, after);
+
+		// The joined text "xabab" holds "ab" across the edge first.
+		const range = findForkQuoteRange(element, "ab", 1);
+		expect(range?.toString()).toBe("ab");
+		expect(range?.startContainer).toBe(after.firstChild);
+		expect(findForkQuoteRange(element, "ab", 2)).toBeUndefined();
+		expect(findForkQuoteRange(element, "xab", 1)).toBeUndefined();
+		expect(findForkQuoteRange(element, "bab", 1)).toBeUndefined();
+	});
+
 	it.each([
 		["an occurrence that is not there", "Use staging.", 3],
 		["a quote that is not there", "Use prod.", 1],
