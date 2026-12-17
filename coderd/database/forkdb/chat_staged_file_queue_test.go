@@ -567,6 +567,68 @@ func TestChatStagedFileLeaseEndsInsideTransaction(t *testing.T) {
 	require.NoError(t, tx.Commit())
 }
 
+// TestChatStagedFileClaimSerializesChat claims the files of one chat with
+// two independent claimers, as two replicas would. The second claimer gets
+// nothing while the oldest file has a live lease, even when both claim at
+// once, so the files of a chat are delivered one at a time and in order.
+func TestChatStagedFileClaimSerializesChat(t *testing.T) {
+	t.Parallel()
+
+	f := newStagedQueueFixture(t)
+	ws := f.workspace(t)
+	f.bind(t, uuid.NullUUID{UUID: ws, Valid: true})
+	first, second := f.stage(t), f.stage(t)
+	_, err := f.sqlDB.ExecContext(f.ctx, `UPDATE chat_staged_files SET created_at = created_at - interval '1 minute' WHERE id = $1`, first.ID)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []uuid.UUID{first.ID, second.ID}, f.submit(t, f.message(t), first.ID, second.ID))
+
+	// The first claimer holds its claim open. The second one waits for it
+	// instead of skipping to the next file.
+	tx, err := f.sqlDB.BeginTx(f.ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	claimed, err := forkdb.New(tx).ClaimChatStagedFile(f.ctx, forkdb.ClaimChatStagedFileParams{
+		AttemptID: uuid.New(), LeaseSeconds: 60, ChatID: f.chat.ID,
+	})
+	require.NoError(t, err)
+	require.Equal(t, first.ID, claimed.ID, "the oldest file is claimed first")
+	secondClaim := make(chan error, 1)
+	go func() {
+		_, err := f.claim(t)
+		secondClaim <- err
+	}()
+	require.Eventually(t, func() bool {
+		var waiting int
+		err := f.sqlDB.QueryRowContext(f.ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
+		return err == nil && waiting == 1
+	}, testutil.WaitShort, testutil.IntervalFast, "the second claimer waits for the first one")
+	require.NoError(t, tx.Commit())
+	require.ErrorIs(t, testutil.RequireReceive(f.ctx, t, secondClaim), sql.ErrNoRows,
+		"the second claimer reads the committed lease and claims nothing")
+
+	_, err = f.claim(t)
+	require.ErrorIs(t, err, sql.ErrNoRows, "a later file waits while an earlier one has a live lease")
+	require.Equal(t, "pending", f.get(t, second.ID).State)
+
+	// An expired lease gives the oldest file back, not the next one.
+	_, err = f.sqlDB.ExecContext(f.ctx, `UPDATE chat_staged_files SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id = $1`, first.ID)
+	require.NoError(t, err)
+	reclaimed, err := f.claim(t)
+	require.NoError(t, err)
+	require.Equal(t, first.ID, reclaimed.ID)
+	require.EqualValues(t, 2, reclaimed.Attempts)
+
+	n, err := f.fdb.FailChatStagedFileAttempt(f.ctx, forkdb.FailChatStagedFileAttemptParams{
+		Final: true, Error: "failed", ID: first.ID, ChatID: f.chat.ID, AttemptID: reclaimed.AttemptID.UUID,
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	next, err := f.claim(t)
+	require.NoError(t, err)
+	require.Equal(t, second.ID, next.ID, "the next file is claimable once the earlier one ends")
+}
+
 func TestChatStagedFileFailAttempt(t *testing.T) {
 	t.Parallel()
 

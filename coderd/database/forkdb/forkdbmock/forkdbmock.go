@@ -2176,6 +2176,21 @@ func (mr *MockStoreMockRecorder) ListChatWakeupsByChatID(ctx, arg any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListChatWakeupsByChatID", reflect.TypeOf((*MockStore)(nil).ListChatWakeupsByChatID), ctx, arg)
 }
 
+// ListChatsWithDeliverableStagedFiles mocks base method.
+func (m *MockStore) ListChatsWithDeliverableStagedFiles(ctx context.Context, arg forkdb.ListChatsWithDeliverableStagedFilesParams) ([]uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListChatsWithDeliverableStagedFiles", ctx, arg)
+	ret0, _ := ret[0].([]uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListChatsWithDeliverableStagedFiles indicates an expected call of ListChatsWithDeliverableStagedFiles.
+func (mr *MockStoreMockRecorder) ListChatsWithDeliverableStagedFiles(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListChatsWithDeliverableStagedFiles", reflect.TypeOf((*MockStore)(nil).ListChatsWithDeliverableStagedFiles), ctx, arg)
+}
+
 // ListChildChatIDsWithOpenWakeupWatches mocks base method.
 func (m *MockStore) ListChildChatIDsWithOpenWakeupWatches(ctx context.Context, parentChatID uuid.UUID) ([]uuid.UUID, error) {
 	m.ctrl.T.Helper()
