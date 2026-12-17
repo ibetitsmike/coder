@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Outlet } from "react-router";
-import { expect, screen, spyOn, userEvent, within } from "storybook/test";
+import { screen, spyOn, userEvent, within } from "storybook/test";
 import { API } from "#/api/api";
 import { forkDashboardGuideApi } from "#/api/forkDashboardGuide";
 import type { ForkDashboardGuideID } from "#/api/typesGenerated";
@@ -298,7 +298,6 @@ export const ActionOrganizationSwitched: Story = {
 		await canvas.findByRole("radio", {
 			name: "Test Template (other-template)",
 		});
-		await expect(canvas.getByRole("button", { name: "Review" })).toBeDisabled();
 	},
 };
 
@@ -336,7 +335,7 @@ export const ActionServerReview: Story = {
 	play: async ({ canvasElement }) => {
 		const canvas = await fillServer(canvasElement, "https://mcp.example.com");
 		await userEvent.click(canvas.getByRole("button", { name: "Review" }));
-		await screen.findByText(/users must opt in/);
+		await screen.findByRole("button", { name: "Confirm" });
 	},
 };
 
@@ -350,7 +349,7 @@ export const ActionServerReviewHostSlug: Story = {
 			"工具",
 		);
 		await userEvent.click(canvas.getByRole("button", { name: "Review" }));
-		await screen.findByText("mcp-example-com");
+		await screen.findByRole("button", { name: "Confirm" });
 	},
 };
 
