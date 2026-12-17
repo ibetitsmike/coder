@@ -111,9 +111,9 @@ func StagedMediaTypeAllowed(p codersdk.ForkStagedFilePolicyValues, mediaType str
 	return len(p.AllowedMediaTypes) == 0 || slices.ContainsFunc(p.AllowedMediaTypes, matches)
 }
 
-// organizationStagedFilePolicy returns the staged file limits in force in the
+// OrganizationStagedFilePolicy returns the staged file limits in force in the
 // organization.
-func organizationStagedFilePolicy(ctx context.Context, fdb forkdb.Store, organizationID uuid.UUID) (codersdk.ForkStagedFilePolicyValues, error) {
+func OrganizationStagedFilePolicy(ctx context.Context, fdb forkdb.Store, organizationID uuid.UUID) (codersdk.ForkStagedFilePolicyValues, error) {
 	//nolint:gocritic // Chat owners cannot read organization config, so chatd reads it.
 	row, err := fdb.GetChatOrganizationStagedFilePolicy(dbauthz.AsChatd(ctx), organizationID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -143,7 +143,7 @@ func ReserveStagedFile(ctx context.Context, db database.Store, chatID uuid.UUID,
 		if err != nil {
 			return xerrors.Errorf("get staged file usage: %w", err)
 		}
-		p, err := organizationStagedFilePolicy(ctx, ftx, usage.OrganizationID)
+		p, err := OrganizationStagedFilePolicy(ctx, ftx, usage.OrganizationID)
 		if err != nil {
 			return err
 		}

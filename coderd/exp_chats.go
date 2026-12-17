@@ -7655,6 +7655,9 @@ func (api *API) postChatWorkspaceFile(rw http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		contentType = "application/octet-stream"
 	}
+	if !api.forkLimitDirectUpload(rw, r, chat, contentType) { // fork: staged file policy
+		return
+	}
 
 	if workspace.Deleted {
 		httpapi.Write(ctx, rw, http.StatusConflict, codersdk.Response{
@@ -7789,7 +7792,7 @@ func (api *API) postChatWorkspaceFile(rw http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		failure = err
-		writeWorkspaceAgentUploadError(ctx, rw, err)
+		forkWriteWorkspaceAgentUploadError(ctx, rw, r, err) // fork: staged file policy
 		return
 	}
 
