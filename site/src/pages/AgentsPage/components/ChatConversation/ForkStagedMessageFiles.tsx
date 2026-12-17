@@ -12,6 +12,7 @@ import { useQuery, useQueryClient } from "react-query";
 import { getErrorMessage } from "#/api/errors";
 import { retryForkChatStagedFile } from "#/api/forkStagedFiles";
 import {
+	type ForkChatStagedFilesList,
 	forkChatStagedFiles,
 	forkChatStagedFilesKey,
 } from "#/api/queries/forkStagedFiles";
@@ -47,7 +48,6 @@ export const ForkStagedMessageFileChips: React.FC<{
 	/** The chat's staged files by ID, once the list loaded. */
 	files: ReadonlyMap<string, ForkChatStagedFile> | undefined;
 	listFailed?: boolean;
-	/** The retries of failed files by file ID. */
 	retries?: ReadonlyMap<string, ForkStagedFileRetry>;
 	/** Retries the delivery of a failed file. Without it no retry shows. */
 	onRetry?: (fileId: string) => void;
@@ -149,19 +149,38 @@ export const useForkStagedFileRetries = (
 		});
 	const retry = async (fileId: string) => {
 		setRetry(fileId, { status: "pending" });
+		let retried: ForkChatStagedFile | undefined;
 		let error: string | undefined;
 		try {
-			await retryForkChatStagedFile(chatId, fileId);
+			retried = await retryForkChatStagedFile(chatId, fileId);
 		} catch (err) {
 			error = getErrorMessage(err, "The retry failed.");
 		}
 		const queryKey = forkChatStagedFilesKey(chatId);
-		await queryClient.cancelQueries({ queryKey });
-		await queryClient.invalidateQueries({ queryKey });
-		setRetry(
-			fileId,
-			error === undefined ? undefined : { status: "error", error },
-		);
+		try {
+			await queryClient.cancelQueries({ queryKey });
+			// The list may fail to load again, so the cache takes the retried
+			// file first and cannot keep showing it as failed.
+			if (retried) {
+				const file = retried;
+				queryClient.setQueryData<ForkChatStagedFilesList>(
+					queryKey,
+					(list) =>
+						list && {
+							...list,
+							files: list.files.map((item) =>
+								item.id === file.id ? file : item,
+							),
+						},
+				);
+			}
+			await queryClient.invalidateQueries({ queryKey });
+		} finally {
+			setRetry(
+				fileId,
+				error === undefined ? undefined : { status: "error", error },
+			);
+		}
 	};
 	return { retries, retry };
 };

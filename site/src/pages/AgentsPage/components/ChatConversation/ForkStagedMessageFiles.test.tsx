@@ -357,6 +357,25 @@ describe("retrying a failed staged file", () => {
 		});
 	});
 
+	it("shows the retried file waiting when the list then fails to load", async () => {
+		const list = vi
+			.spyOn(stagedApi, "getForkChatStagedFiles")
+			.mockResolvedValueOnce([MockForkChatStagedFileFailed])
+			.mockRejectedValue(mockAxiosError({ status: 500, message: "down" }));
+		vi.spyOn(stagedApi, "retryForkChatStagedFile").mockResolvedValue(
+			MockForkChatStagedFilePending,
+		);
+		const { result } = await renderBubble();
+
+		await act(() => result.current.retry(fileId));
+
+		expect(list).toHaveBeenCalledTimes(2);
+		expect(result.current.view).toMatchObject({
+			status: "Waiting for a workspace",
+			canRetry: false,
+		});
+	});
+
 	it("shows the error of a refused retry and allows another", async () => {
 		const message = "The staged attachment expired. Upload the file again.";
 		const list = vi
