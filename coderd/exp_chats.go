@@ -3275,6 +3275,10 @@ func (api *API) sendChatMessage(
 			Detail:  inputError.Detail,
 		})
 	}
+	forkStagedFileIDs, err := api.forkStagedFileIDs(contentBlocks)
+	if err != nil {
+		return codersdk.CreateChatMessageResponse{}, err
+	}
 
 	normalizedMCPServerIDs, status, mcpResp := api.normalizeRequestedChatMCPServerIDs(ctx, chat, req.MCPServerIDs)
 	if mcpResp != nil {
@@ -3381,6 +3385,8 @@ func (api *API) sendChatMessage(
 			PlanMode:         sendPlanMode,
 			MCPServerIDs:     req.MCPServerIDs,
 			InlineMCPServers: req.InlineMCPServers,
+
+			ForkStagedFileIDs: forkStagedFileIDs,
 		},
 	)
 	if sendErr != nil {
@@ -3554,6 +3560,9 @@ func (api *API) patchChatMessage(rw http.ResponseWriter, r *http.Request) {
 			Message: inputError.Message,
 			Detail:  inputError.Detail,
 		})
+		return
+	}
+	if maybeWriteChatError(ctx, rw, forkRejectStagedFileParts(contentBlocks)) {
 		return
 	}
 
@@ -3918,6 +3927,11 @@ func (api *API) patchChatQueuedMessage(rw http.ResponseWriter, r *http.Request) 
 			return
 		}
 		opts.Content = contentBlocks
+		stagedFileIDs, err := api.forkStagedFileIDs(contentBlocks)
+		if maybeWriteChatError(ctx, rw, err) {
+			return
+		}
+		opts.ForkStagedFileIDs = stagedFileIDs
 
 		if req.ModelConfigID != nil {
 			opts.ModelConfigID = *req.ModelConfigID
@@ -8142,6 +8156,12 @@ func createChatInputFromParts(
 				}
 			}
 			content = append(content, codersdk.ChatMessageSkillInvocation(part.SkillSource, part.SkillName))
+		case string(codersdk.ChatInputPartTypeForkStagedFile):
+			staged, resp := forkStagedFileInputPart(ctx, db, chatID, part, fieldName, i)
+			if resp != nil {
+				return nil, nil, resp
+			}
+			content = append(content, staged)
 		default:
 			return nil, nil, &codersdk.Response{
 				Message: "Invalid input part.",
@@ -8193,6 +8213,11 @@ func (api *API) chatFileError(err error) error {
 		return httperror.WrapResponseError(http.StatusBadRequest, codersdk.Response{
 			Message: "Chat attachment unavailable.",
 			Detail:  "An attachment is no longer available. Upload it again and retry.",
+		}, err)
+	case errors.Is(err, chatstate.ErrStagedFilesUnavailable):
+		return httperror.WrapResponseError(http.StatusConflict, codersdk.Response{
+			Message: "Staged attachment unavailable.",
+			Detail:  "A staged attachment is still uploading, expired, or attached to another message.",
 		}, err)
 	default:
 		return nil

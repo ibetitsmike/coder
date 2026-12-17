@@ -79,6 +79,7 @@ type ForkChatStagedFileState string
 const (
 	ForkChatStagedFileStateUploading  ForkChatStagedFileState = "uploading"
 	ForkChatStagedFileStateStaged     ForkChatStagedFileState = "staged"
+	ForkChatStagedFileStateQueued     ForkChatStagedFileState = "queued"
 	ForkChatStagedFileStatePending    ForkChatStagedFileState = "pending"
 	ForkChatStagedFileStateDelivering ForkChatStagedFileState = "delivering"
 	ForkChatStagedFileStateDelivered  ForkChatStagedFileState = "delivered"
@@ -94,7 +95,7 @@ type ForkChatStagedFile struct {
 	MediaType     string                  `json:"media_type"`
 	SizeBytes     int64                   `json:"size_bytes"`
 	ReceivedBytes int64                   `json:"received_bytes"`
-	State         ForkChatStagedFileState `json:"state" enums:"uploading,staged,pending,delivering,delivered,failed"`
+	State         ForkChatStagedFileState `json:"state" enums:"uploading,staged,queued,pending,delivering,delivered,failed"`
 	// Error is why the last delivery failed.
 	Error string `json:"error,omitempty"`
 	// DeliveredPath is where the file is in the workspace once delivered.
@@ -135,4 +136,21 @@ func (c *Client) ForkChatStagedFiles(ctx context.Context, chatID uuid.UUID) ([]F
 func (c *Client) DeleteForkChatStagedFile(ctx context.Context, chatID, stagedFileID uuid.UUID) error {
 	path := fmt.Sprintf("/api/v2/chats/fork/%s/staged-files/%s", chatID, stagedFileID)
 	return requestNoContent(ctx, c, http.MethodDelete, path, nil)
+}
+
+// ChatMessagePartTypeForkStagedFile is a user message part that names a
+// staged attachment. The model sees only a note that the file is on its way.
+const ChatMessagePartTypeForkStagedFile ChatMessagePartType = "fork-staged-file"
+
+// ChatInputPartTypeForkStagedFile attaches a staged file, named by FileID,
+// to a user message.
+const ChatInputPartTypeForkStagedFile ChatInputPartType = "fork-staged-file"
+
+// ChatMessageForkStagedFile builds a fork-staged-file chat message part.
+func ChatMessageForkStagedFile(stagedFileID uuid.UUID, name string) ChatMessagePart {
+	return ChatMessagePart{
+		Type:   ChatMessagePartTypeForkStagedFile,
+		FileID: uuid.NullUUID{UUID: stagedFileID, Valid: true},
+		Name:   name,
+	}
 }

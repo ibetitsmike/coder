@@ -25979,14 +25979,16 @@
 				"file",
 				"file-reference",
 				"workspace-file-reference",
-				"skill-invocation"
+				"skill-invocation",
+				"fork-staged-file"
 			],
 			"x-enum-varnames": [
 				"ChatInputPartTypeText",
 				"ChatInputPartTypeFile",
 				"ChatInputPartTypeFileReference",
 				"ChatInputPartTypeWorkspaceFileReference",
-				"ChatInputPartTypeSkillInvocation"
+				"ChatInputPartTypeSkillInvocation",
+				"ChatInputPartTypeForkStagedFile"
 			]
 		},
 		"codersdk.ChatMessage": {
@@ -26234,7 +26236,8 @@
 				"workspace-file-reference",
 				"skill-invocation",
 				"hook-context",
-				"hook-notice"
+				"hook-notice",
+				"fork-staged-file"
 			],
 			"x-enum-varnames": [
 				"ChatMessagePartTypeText",
@@ -26249,7 +26252,8 @@
 				"ChatMessagePartTypeWorkspaceFileReference",
 				"ChatMessagePartTypeSkillInvocation",
 				"ChatMessagePartTypeHookContext",
-				"ChatMessagePartTypeHookNotice"
+				"ChatMessagePartTypeHookNotice",
+				"ChatMessagePartTypeForkStagedFile"
 			]
 		},
 		"codersdk.ChatMessageRole": {
@@ -30931,6 +30935,7 @@
 					"enum": [
 						"uploading",
 						"staged",
+						"queued",
 						"pending",
 						"delivering",
 						"delivered",
@@ -30949,6 +30954,7 @@
 			"enum": [
 				"uploading",
 				"staged",
+				"queued",
 				"pending",
 				"delivering",
 				"delivered",
@@ -30957,6 +30963,7 @@
 			"x-enum-varnames": [
 				"ForkChatStagedFileStateUploading",
 				"ForkChatStagedFileStateStaged",
+				"ForkChatStagedFileStateQueued",
 				"ForkChatStagedFileStatePending",
 				"ForkChatStagedFileStateDelivering",
 				"ForkChatStagedFileStateDelivered",

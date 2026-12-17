@@ -1,0 +1,222 @@
+package coderd_test
+
+// This file is fork code: it covers the fork-staged-file message parts of
+// the fork-staged-attachments experiment at the API.
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"net/http"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/coder/coder/v2/coderd/coderdtest"
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbauthz"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/testutil"
+)
+
+func TestForkStagedFileParts(t *testing.T) {
+	t.Parallel()
+
+	enabled := func(o *coderdtest.Options) {
+		o.DeploymentValues.Experiments = append(o.DeploymentValues.Experiments, string(codersdk.ExperimentForkStagedAttachments))
+	}
+	client, db := newChatClientWithDatabase(t, withChatWorkerDisabled, enabled)
+	user := coderdtest.CreateFirstUser(t, client.Client)
+	modelConfig := createChatModel(t, client)
+
+	newChat := func(t *testing.T, status database.ChatStatus) database.Chat {
+		return dbgen.Chat(t, db, database.Chat{
+			OrganizationID: user.OrganizationID, OwnerID: user.UserID,
+			LastModelConfigID: modelConfig.ID, Status: status,
+		})
+	}
+	upload := func(t *testing.T, chatID uuid.UUID) codersdk.ForkChatStagedFile {
+		ctx := testutil.Context(t, testutil.WaitLong)
+		data := []byte("synthetic staged bytes\x00\xff")
+		staged, err := client.UploadForkChatStagedFile(ctx, chatID, "application/x-tar", "logs.tar", int64(len(data)), bytes.NewReader(data))
+		require.NoError(t, err)
+		require.Equal(t, codersdk.ForkChatStagedFileStateStaged, staged.State)
+		return staged
+	}
+	state := func(t *testing.T, chatID, fileID uuid.UUID) codersdk.ForkChatStagedFileState {
+		files, err := client.ForkChatStagedFiles(testutil.Context(t, testutil.WaitLong), chatID)
+		require.NoError(t, err)
+		for _, file := range files {
+			if file.ID == fileID {
+				return file.State
+			}
+		}
+		t.Fatalf("staged file %s not listed", fileID)
+		return ""
+	}
+	stagedPart := func(id uuid.UUID) codersdk.ChatInputPart {
+		return codersdk.ChatInputPart{Type: codersdk.ChatInputPartTypeForkStagedFile, FileID: id}
+	}
+
+	t.Run("SendSubmits", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		chat := newChat(t, database.ChatStatusWaiting)
+		staged := upload(t, chat.ID)
+
+		// A staged-only send. The client name is ignored; the stored row
+		// supplies it.
+		part := stagedPart(staged.ID)
+		part.FileName = "evil.sh"
+		resp, err := client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{Content: []codersdk.ChatInputPart{part}})
+		require.NoError(t, err)
+		require.NotNil(t, resp.Message)
+		require.Len(t, resp.Message.Content, 1)
+		got := resp.Message.Content[0]
+		require.Equal(t, codersdk.ChatMessagePartTypeForkStagedFile, got.Type)
+		require.Equal(t, uuid.NullUUID{UUID: staged.ID, Valid: true}, got.FileID)
+		require.Equal(t, "logs.tar", got.Name)
+		require.Equal(t, codersdk.ForkChatStagedFileStatePending, state(t, chat.ID, staged.ID))
+
+		listed, err := client.GetChatMessages(ctx, chat.ID, nil)
+		require.NoError(t, err)
+		last := listed.Messages[len(listed.Messages)-1]
+		require.Equal(t, resp.Message.ID, last.ID)
+		require.Equal(t, codersdk.ChatMessagePartTypeForkStagedFile, last.Content[0].Type)
+
+		// The file belongs to that message now; another send cannot take it.
+		_, err = client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{Content: []codersdk.ChatInputPart{
+			{Type: codersdk.ChatInputPartTypeText, Text: "again"}, stagedPart(staged.ID),
+		}})
+		require.Equal(t, "Staged attachment unavailable.", requireSDKError(t, err, http.StatusConflict).Message)
+	})
+
+	t.Run("QueuedSend", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		chat := newChat(t, database.ChatStatusRunning)
+		staged := upload(t, chat.ID)
+
+		resp, err := client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{
+			Content:      []codersdk.ChatInputPart{{Type: codersdk.ChatInputPartTypeText, Text: "later"}, stagedPart(staged.ID)},
+			BusyBehavior: codersdk.ChatBusyBehaviorQueue,
+		})
+		require.NoError(t, err)
+		require.True(t, resp.Queued)
+		require.Equal(t, codersdk.ForkChatStagedFileStateQueued, state(t, chat.ID, staged.ID))
+	})
+
+	t.Run("Rejected", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		chat := newChat(t, database.ChatStatusWaiting)
+		staged := upload(t, chat.ID)
+
+		send := func(parts ...codersdk.ChatInputPart) error {
+			_, err := client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{Content: parts})
+			return err
+		}
+		requireSDKError(t, send(stagedPart(uuid.New())), http.StatusBadRequest)
+		requireSDKError(t, send(stagedPart(uuid.Nil)), http.StatusBadRequest)
+		require.Equal(t, "A staged file can be attached only once.",
+			requireSDKError(t, send(stagedPart(staged.ID), stagedPart(staged.ID)), http.StatusBadRequest).Detail)
+
+		// A file of another chat is unknown here.
+		elsewhere := upload(t, newChat(t, database.ChatStatusWaiting).ID)
+		requireSDKError(t, send(stagedPart(elsewhere.ID)), http.StatusBadRequest)
+
+		// An upload that has not finished cannot be sent.
+		fdb, err := forkdb.From(db)
+		require.NoError(t, err)
+		uploading, err := fdb.InsertChatStagedFile(dbauthz.AsSystemRestricted(ctx), forkdb.InsertChatStagedFileParams{
+			ID: uuid.New(), Name: "part.bin", MediaType: "application/octet-stream",
+			SizeBytes: 10, RetentionSeconds: 3600, ChatID: chat.ID,
+		})
+		require.NoError(t, err)
+		requireSDKError(t, send(stagedPart(uploading.ID)), http.StatusConflict)
+
+		// Creating a chat and editing a stored message cannot attach staged files.
+		_, err = client.CreateChat(ctx, codersdk.CreateChatRequest{
+			OrganizationID: user.OrganizationID,
+			Content:        []codersdk.ChatInputPart{stagedPart(staged.ID)},
+		})
+		requireSDKError(t, err, http.StatusBadRequest)
+		sent, err := client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{Content: []codersdk.ChatInputPart{
+			{Type: codersdk.ChatInputPartTypeText, Text: "hello"},
+		}})
+		require.NoError(t, err)
+		require.NotNil(t, sent.Message)
+		_, err = client.EditChatMessage(ctx, chat.ID, sent.Message.ID, codersdk.EditChatMessageRequest{Content: []codersdk.ChatInputPart{
+			{Type: codersdk.ChatInputPartTypeText, Text: "hello"}, stagedPart(staged.ID),
+		}})
+		require.Equal(t, "An edited message cannot attach staged files. Send them in a new message.",
+			requireSDKError(t, err, http.StatusBadRequest).Detail)
+
+		// None of the refused requests took the file.
+		require.Equal(t, codersdk.ForkChatStagedFileStateStaged, state(t, chat.ID, staged.ID))
+	})
+
+	t.Run("QueuedEdit", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		chat := newChat(t, database.ChatStatusError)
+		staged := upload(t, chat.ID)
+		queued := insertTestChatQueuedMessage(ctx, t, db, chat.ID, queuedTextContent(t, "queued"), modelConfig.ID)
+
+		text := codersdk.ChatInputPart{Type: codersdk.ChatInputPartTypeText, Text: "queued"}
+		require.NoError(t, client.EditChatQueuedMessage(ctx, chat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{
+			Content: []codersdk.ChatInputPart{text, stagedPart(staged.ID)},
+		}))
+		require.Equal(t, codersdk.ForkChatStagedFileStateQueued, state(t, chat.ID, staged.ID))
+		listed, err := client.GetChatMessages(ctx, chat.ID, nil)
+		require.NoError(t, err)
+		require.Len(t, listed.QueuedMessages, 1)
+		require.Len(t, listed.QueuedMessages[0].Content, 2)
+		require.Equal(t, codersdk.ChatMessagePartTypeForkStagedFile, listed.QueuedMessages[0].Content[1].Type)
+
+		// Removing the last staged part releases the file.
+		require.NoError(t, client.EditChatQueuedMessage(ctx, chat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{
+			Content: []codersdk.ChatInputPart{text},
+		}))
+		require.Equal(t, codersdk.ForkChatStagedFileStateStaged, state(t, chat.ID, staged.ID))
+	})
+}
+
+func TestForkStagedFilePartsDisabled(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	client, db := newChatClientWithDatabase(t, withChatWorkerDisabled)
+	user := coderdtest.CreateFirstUser(t, client.Client)
+	modelConfig := createChatModel(t, client)
+	chat := dbgen.Chat(t, db, database.Chat{
+		OrganizationID: user.OrganizationID, OwnerID: user.UserID,
+		LastModelConfigID: modelConfig.ID, Status: database.ChatStatusWaiting,
+	})
+
+	// A file staged while the experiment was on cannot be sent once it is off.
+	sysCtx := dbauthz.AsSystemRestricted(ctx)
+	fdb, err := forkdb.From(db)
+	require.NoError(t, err)
+	data := []byte{0x00, 0xff}
+	file, err := fdb.InsertChatStagedFile(sysCtx, forkdb.InsertChatStagedFileParams{
+		ID: uuid.New(), Name: "blob.bin", MediaType: "application/octet-stream",
+		SizeBytes: int64(len(data)), RetentionSeconds: 3600, ChatID: chat.ID,
+	})
+	require.NoError(t, err)
+	_, err = fdb.InsertChatStagedFileChunk(sysCtx, forkdb.InsertChatStagedFileChunkParams{Data: data, StagedFileID: file.ID, ChatID: chat.ID})
+	require.NoError(t, err)
+	sum := sha256.Sum256(data)
+	_, err = fdb.FinishChatStagedFileUpload(sysCtx, forkdb.FinishChatStagedFileUploadParams{Sha256: sum[:], ID: file.ID, ChatID: chat.ID})
+	require.NoError(t, err)
+
+	_, err = client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{Content: []codersdk.ChatInputPart{
+		{Type: codersdk.ChatInputPartTypeForkStagedFile, FileID: file.ID},
+	}})
+	require.Equal(t, "Staged attachments are disabled.", requireSDKError(t, err, http.StatusBadRequest).Message)
+	row, err := fdb.GetChatStagedFile(sysCtx, forkdb.GetChatStagedFileParams{ID: file.ID, ChatID: chat.ID})
+	require.NoError(t, err)
+	require.Equal(t, "staged", row.State)
+}
