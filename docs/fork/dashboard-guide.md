@@ -5,7 +5,7 @@ Like the other pages in `docs/fork`, it isn't in `docs/manifest.json`.
 
 The guide exists only with the `fork-dashboard-guide` experiment: start the server with `--experiments=fork-dashboard-guide` or add it to `CODER_EXPERIMENTS`.
 A fork experiment is not safe for production use and can change or be removed at any time.
-The guide is a prototype. It has an API and a dashboard panel, and it doesn't take actions yet.
+The guide is a prototype. It has an API and a dashboard panel, and the panel takes an action only after you confirm its exact target.
 
 ## Ask a question
 
@@ -43,7 +43,70 @@ The open panel stays with you on Agents, which has no "Dashboard guide" button o
 Each step finds its control by a `data-fork-dashboard-guide` attribute, not by its text, so a control with the same name elsewhere is never chosen.
 The guide can reach only the controls in its catalog, and it never presses one for you.
 It doesn't focus a control that is disabled, read-only or hidden, and the panel says so.
-The panel says a control is focused only when it has focus.
+The panel says a control is highlighted. It doesn't claim the control has focus, because focus can move.
 When you can't create workspaces, the workspace guide explains that and stays on the current page.
 When the control doesn't appear within 3 seconds, the panel says why it may be missing.
 Leaving the guide's pages or closing the panel removes the outline.
+
+## Take an action from the panel
+
+Under "Show me", the panel offers to take the guide's action for you.
+First pick the organization. It starts on the one the panel asks, and it lists each organization by its unique name.
+
+- Create a workspace: pick a template of that organization and type the new workspace name. The panel names each template by its unique name, so two templates with the same display name stay apart. When the organization has no template you can use, the panel says so.
+- Start a chat: type the first message.
+- Add an MCP server: type the server name and its origin, such as `https://mcp.example.com`, and pick the path `/mcp` or `/sse`.
+
+"Review" opens a dialog that lists the exact target, starting with the organization.
+The panel freezes that target when you select "Review", so the dialog shows what it sends.
+A chat message keeps its line breaks and indentation in the dialog.
+Switching the organization drops the template you picked and closes the review, so a confirmation never goes to an organization you did not review.
+"Cancel" or Escape closes the dialog and sends nothing. Escape in the dialog doesn't close the panel.
+"Confirm" sends the target to the confirm endpoint below.
+Only when that answers 204 does the panel take the action, with the same target, through the endpoint the dashboard uses for it:
+`POST /api/v2/users/me/workspaces`, `POST /api/v2/chats` or `POST /api/v2/organizations/{organization}/mcp-servers`.
+A chat is created with `client_type: "ui"`, as on Agents, so it keeps the tools that need a browser.
+When the confirmation or the action fails, the panel shows the error, and a failed confirmation sends no action.
+After the action, the panel refreshes the workspace, chat or MCP server lists, as the dashboard's own forms do, and links to the new workspace, the new chat or the MCP servers page of the organization the server went to.
+
+The panel adds an MCP server as the add form does by default: enabled, with no authentication, and "Default off", so each user turns it on.
+The dialog shows the server's slug, URL, transport, authentication, enabled state and availability.
+The slug comes from the server name, or from the origin's host when the name has no ASCII letters or digits.
+
+The panel checks the server origin as the confirm endpoint does, and "Review" stays disabled for an origin with credentials, a path, a query or a fragment.
+
+## Confirm an action
+
+`POST /api/v2/chats/fork/organizations/{organization}/dashboard-guide/confirm` checks and records that the user confirmed one guide action and its exact target.
+It takes no action. The dashboard then takes the action through its usual endpoint, which checks permissions again and writes its own audit entry for the action.
+It answers 204 when the user may take the action now, and 403 when the user may not.
+
+| `guide_id`         | Target                                          | Permission checked                                      |
+|--------------------|-------------------------------------------------|---------------------------------------------------------|
+| `create_workspace` | `template_id` and the workspace `name`          | The same checks as workspace creation, before any build |
+| `start_chat`       | The organization                                | Membership of the organization and create a chat in it  |
+| `add_mcp_server`   | The server display `name` and its http(s) `url` | Create an MCP server configuration in the organization  |
+
+The guide adds only an MCP server whose `url` is an http(s) origin followed by `/mcp` or `/sse`.
+A `url` with credentials, a query, a fragment, an encoded path or another path gives 400.
+The dashboard adds such a server with no authentication.
+Add other servers, and servers that need authentication, on the MCP servers page.
+
+The server checks the permission on every request, so a role removed after the page loaded denies the action.
+A template of another organization gives 400.
+As in chat creation, a site owner who is not a member of the organization gets 403 for `start_chat`.
+Each confirmation of a catalog guide, allowed, denied or invalid, writes an audit entry for the organization.
+Its additional fields hold `fork_resource` `dashboard_guide_confirmation`, the guide ID as `operation`, the target name as `resource_name` and, in `details`, `executed` `false` and the template or the server URL origin.
+The entry never means the action ran. Look for the action's own audit entry, such as the workspace build or the MCP server configuration, to see whether it ran.
+The request takes no form values such as parameters, headers or tokens.
+The path, query and fragment of a server URL can carry a secret, so the audit keeps only its scheme, host and port.
+The MCP server endpoint audits the whole URL it adds. The URL rule above keeps secrets out of that entry.
+
+Limits of the prototype:
+
+- The host is still logged, in both entries.
+- The guide does not block private or local hosts.
+- The action endpoint does not check that the server it adds matches the confirmation. The dashboard sends the confirmed target to both requests, but a client that skips the guide can add any server through the usual endpoint, as it can today.
+- The panel creates a workspace with the template's defaults. A template with a required parameter fails, so use the template's page for it.
+- The panel adds an MCP server with no authentication and the default settings of the add form.
+- The panel shows the template list without a search, so a long list is hard to scan.
