@@ -92,7 +92,7 @@ func TestForkDashboardGuideActionAudit(t *testing.T) {
 		Transport:     "streamable_http",
 		URL:           forkGuideServerURL,
 		AuthType:      "none",
-		Availability:  "default_on",
+		Availability:  "default_off",
 		Enabled:       true,
 		ToolAllowList: []string{},
 		ToolDenyList:  []string{},
