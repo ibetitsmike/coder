@@ -479,7 +479,7 @@ type Querier interface {
 	// replaces the text. No row changes when the watch is delivered.
 	RecordPullRequestWatchPoll(ctx context.Context, arg RecordPullRequestWatchPollParams) (int64, error)
 	// Gives the files that a queued message holds back to the chat, except the
-	// files in keep_ids, which keep their pin.
+	// files in keep_ids, which keep their pin. A NULL keep_ids keeps none.
 	ReleaseChatStagedFilesFromQueuedMessage(ctx context.Context, arg ReleaseChatStagedFilesFromQueuedMessageParams) (int64, error)
 	ReleasePluginLeases(ctx context.Context, runnerID uuid.UUID) error
 	// Ends the lease of an operation, whatever its status.

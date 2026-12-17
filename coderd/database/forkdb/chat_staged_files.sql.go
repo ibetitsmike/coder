@@ -459,7 +459,7 @@ SET state = 'staged', queued_message_id = NULL, target_workspace_id = NULL, upda
 WHERE chat_id = $1::uuid
     AND queued_message_id = $2::bigint
     AND state = 'queued'
-    AND NOT (id = ANY($3::uuid[]))
+    AND NOT (id = ANY(COALESCE($3::uuid[], '{}'::uuid[])))
 `
 
 type ReleaseChatStagedFilesFromQueuedMessageParams struct {
@@ -469,7 +469,7 @@ type ReleaseChatStagedFilesFromQueuedMessageParams struct {
 }
 
 // Gives the files that a queued message holds back to the chat, except the
-// files in keep_ids, which keep their pin.
+// files in keep_ids, which keep their pin. A NULL keep_ids keeps none.
 func (q *Queries) ReleaseChatStagedFilesFromQueuedMessage(ctx context.Context, arg ReleaseChatStagedFilesFromQueuedMessageParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, releaseChatStagedFilesFromQueuedMessage, arg.ChatID, arg.QueuedMessageID, pq.Array(arg.KeepIds))
 	if err != nil {

@@ -189,6 +189,47 @@ func TestChatStagedFileQueueRelease(t *testing.T) {
 	require.Equal(t, "staged", f.get(t, c.ID).State)
 }
 
+// A queue edit that removes every file can pass a nil or an empty keep
+// list. Both must release every file of that queued message.
+func TestChatStagedFileQueueReleaseAll(t *testing.T) {
+	t.Parallel()
+
+	for name, keep := range map[string][]uuid.UUID{"Nil": nil, "Empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newStagedQueueFixture(t)
+			ws := f.workspace(t)
+			f.bind(t, uuid.NullUUID{UUID: ws, Valid: true})
+
+			a, b, c := f.stage(t), f.stage(t), f.stage(t)
+			q1, q2 := f.enqueue(t), f.enqueue(t)
+			require.Len(t, f.queue(t, q1.ID, a.ID, b.ID), 2)
+			require.Len(t, f.queue(t, q2.ID, c.ID), 1)
+			before := f.get(t, c.ID)
+			require.Empty(t, f.queue(t, q2.ID), "a nil ID list queues nothing")
+			require.Empty(t, f.submit(t, f.message(t)), "a nil ID list submits nothing")
+
+			n, err := f.fdb.ReleaseChatStagedFilesFromQueuedMessage(f.ctx, forkdb.ReleaseChatStagedFilesFromQueuedMessageParams{
+				ChatID: f.chat.ID, QueuedMessageID: q1.ID, KeepIds: keep,
+			})
+			require.NoError(t, err)
+			require.EqualValues(t, 2, n)
+			for _, id := range []uuid.UUID{a.ID, b.ID} {
+				got := f.get(t, id)
+				require.Equal(t, "staged", got.State)
+				require.False(t, got.QueuedMessageID.Valid)
+				require.False(t, got.TargetWorkspaceID.Valid)
+			}
+			require.Empty(t, f.promote(t, q1.ID, f.message(t)), "no removed file submits on promotion")
+			for _, id := range []uuid.UUID{a.ID, b.ID} {
+				require.Equal(t, "staged", f.get(t, id).State)
+			}
+			require.Equal(t, before, f.get(t, c.ID), "another queued message keeps its files")
+		})
+	}
+}
+
 func TestChatStagedFileQueueRejects(t *testing.T) {
 	t.Parallel()
 

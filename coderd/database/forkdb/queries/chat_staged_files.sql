@@ -114,13 +114,13 @@ RETURNING f.id;
 
 -- name: ReleaseChatStagedFilesFromQueuedMessage :execrows
 -- Gives the files that a queued message holds back to the chat, except the
--- files in keep_ids, which keep their pin.
+-- files in keep_ids, which keep their pin. A NULL keep_ids keeps none.
 UPDATE chat_staged_files
 SET state = 'staged', queued_message_id = NULL, target_workspace_id = NULL, updated_at = now()
 WHERE chat_id = @chat_id::uuid
     AND queued_message_id = @queued_message_id::bigint
     AND state = 'queued'
-    AND NOT (id = ANY(@keep_ids::uuid[]));
+    AND NOT (id = ANY(COALESCE(@keep_ids::uuid[], '{}'::uuid[])));
 
 -- name: SubmitChatStagedFiles :many
 -- Submits staged files of the chat with an owner message in the history and
