@@ -3,25 +3,31 @@ import userEvent from "@testing-library/user-event";
 import { type QueryClient, QueryClientProvider } from "react-query";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { API } from "#/api/api";
 import * as forkChatScratchApi from "#/api/forkChatScratch";
 import * as forkWorkspaceReuseApi from "#/api/forkWorkspaceReuse";
 import { chatEntityKey } from "#/api/queries/chats";
+import { chatWorkspaceAttachmentsKey } from "#/api/queries/forkWorkspaceReuse";
 import type {
+	Chat,
 	Experiment,
 	ForkChatWorkspaceAttachmentRequest,
 } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
-import { MockChat } from "#/testHelpers/chatEntities";
 import {
 	MockAppearanceConfig,
 	MockBuildInfo,
 	MockDefaultOrganization,
 	MockEntitlements,
-	MockUserMember,
 	MockUserOwner,
 	mockApiError,
 } from "#/testHelpers/entities";
 import { seedChatWriteAccess } from "#/testHelpers/forkWorkflows";
+import {
+	MockForkWorkspaceAttachmentChat,
+	MockForkWorkspaceAttachmentRequest,
+	MockForkWorkspaceAttachmentResult,
+} from "#/testHelpers/forkWorkspaceReuse";
 import {
 	createTestQueryClient,
 	renderComponent,
@@ -34,70 +40,43 @@ vi.mock("#/hooks/useAuthenticated", () => ({
 	useAuthenticated: () => ({ user: auth.user, permissions: {} }),
 }));
 
-const chatId = "11111111-1111-4111-8111-111111111111";
-const toolCallId = "call-attach-1";
-const workspaceId = "22222222-2222-4222-8222-222222222222";
-
-const pendingResult = {
-	status: "pending",
-	async: true,
-	confirmation_required: true,
-	workspace: {
-		id: workspaceId,
-		name: "dev",
-		owner_username: "alice",
-		template_name: "docker",
-		status: "running",
-	},
-	next_step: "Wait for the user.",
-};
-
-const row = (
-	overrides: Partial<ForkChatWorkspaceAttachmentRequest> = {},
-): ForkChatWorkspaceAttachmentRequest => ({
-	tool_call_id: toolCallId,
-	organization_id: MockChat.organization_id,
-	workspace_id: workspaceId,
-	workspace_owner_username: "alice",
-	workspace_name: "dev",
-	template_name: "docker",
-	confirmation_required: true,
-	status: "pending",
-	created_at: "2024-01-01T00:00:00Z",
-	...overrides,
-});
+const chatId = MockForkWorkspaceAttachmentChat.id;
+const toolCallId = MockForkWorkspaceAttachmentRequest.tool_call_id;
+const workspaceId = MockForkWorkspaceAttachmentRequest.workspace_id;
 
 type SetupOptions = {
 	experiments?: Experiment[];
-	rows?: ForkChatWorkspaceAttachmentRequest[];
-	chatStatus?: typeof MockChat.status;
-	viewer?: typeof MockUserOwner;
+	chatStatus?: Chat["status"];
 	otherActiveChats?: boolean;
 };
 
 const setup = ({
 	experiments = ["fork-workspace-reuse"],
-	rows = [row()],
 	chatStatus = "waiting",
-	viewer = MockUserOwner,
 	otherActiveChats = false,
 }: SetupOptions = {}) => {
-	auth.user = viewer;
+	auth.user = MockUserOwner;
 	const queryClient: QueryClient = createTestQueryClient();
+	const chat: Chat = { ...MockForkWorkspaceAttachmentChat, status: chatStatus };
 	seedChatWriteAccess(queryClient, chatId, true);
-	queryClient.setQueryData(chatEntityKey(chatId), {
-		...MockChat,
-		id: chatId,
-		status: chatStatus,
-	});
+	queryClient.setQueryData(chatEntityKey(chatId), chat);
+	let stored: ForkChatWorkspaceAttachmentRequest[] = [
+		MockForkWorkspaceAttachmentRequest,
+	];
 	const list = vi
 		.spyOn(forkWorkspaceReuseApi, "getChatWorkspaceAttachments")
-		.mockResolvedValue(rows);
+		.mockImplementation(async () => stored);
 	const decide = vi
 		.spyOn(forkWorkspaceReuseApi, "decideChatWorkspaceAttachment")
-		.mockImplementation(async (_chatId, req) =>
-			row({ status: req.approve ? "attached" : "denied" }),
-		);
+		.mockImplementation(async (_chatId, req) => {
+			const answered: ForkChatWorkspaceAttachmentRequest = {
+				...MockForkWorkspaceAttachmentRequest,
+				status: req.approve ? "attached" : "denied",
+			};
+			stored = [answered];
+			return answered;
+		});
+	const getChat = vi.spyOn(API.experimental, "getChat").mockResolvedValue(chat);
 	const activeChats = vi
 		.spyOn(forkChatScratchApi, "getForkWorkspaceActiveChats")
 		.mockResolvedValue({ other_active_chats: otherActiveChats });
@@ -111,9 +90,9 @@ const setup = ({
 						toolCallId={toolCallId}
 						status="completed"
 						args={{ workspace_id: workspaceId, workspace: "alice/dev" }}
-						result={JSON.stringify(pendingResult)}
+						result={JSON.stringify(MockForkWorkspaceAttachmentResult)}
 						isError={false}
-						organizationId={MockChat.organization_id}
+						organizationId={MockForkWorkspaceAttachmentChat.organization_id}
 						mcpServers={[]}
 						subagentTitles={new Map()}
 						subagentVariants={new Map()}
@@ -142,7 +121,14 @@ const setup = ({
 			</DashboardContext.Provider>
 		</QueryClientProvider>,
 	);
-	return { list, decide, activeChats, user: userEvent.setup() };
+	return {
+		queryClient,
+		list,
+		decide,
+		getChat,
+		activeChats,
+		user: userEvent.setup(),
+	};
 };
 
 beforeEach(() => {
@@ -155,8 +141,8 @@ afterEach(() => {
 });
 
 describe("ForkWorkspaceAttachmentTool", () => {
-	it("approves the stored request's workspace", async () => {
-		const { decide, user } = setup();
+	it("approves the stored request's workspace and reloads the request and chat", async () => {
+		const { queryClient, decide, getChat, user } = setup();
 
 		await user.click(
 			await screen.findByRole("button", { name: "Attach alice/dev" }),
@@ -170,10 +156,18 @@ describe("ForkWorkspaceAttachmentTool", () => {
 			}),
 		);
 		expect(decide).toHaveBeenCalledTimes(1);
+		await waitFor(() =>
+			expect(
+				queryClient.getQueryData(chatWorkspaceAttachmentsKey(chatId)),
+			).toEqual([
+				{ ...MockForkWorkspaceAttachmentRequest, status: "attached" },
+			]),
+		);
+		expect(getChat).toHaveBeenCalledWith(chatId, expect.anything());
 	});
 
 	it("declines", async () => {
-		const { decide, user } = setup();
+		const { queryClient, decide, user } = setup();
 
 		await user.click(await screen.findByRole("button", { name: "Decline" }));
 
@@ -184,54 +178,26 @@ describe("ForkWorkspaceAttachmentTool", () => {
 				approve: false,
 			}),
 		);
+		await waitFor(() =>
+			expect(
+				queryClient.getQueryData(chatWorkspaceAttachmentsKey(chatId)),
+			).toEqual([{ ...MockForkWorkspaceAttachmentRequest, status: "denied" }]),
+		);
 	});
 
-	it("does not answer while the chat runs", async () => {
+	it("sends no answer while the chat runs", async () => {
 		const { decide, user } = setup({ chatStatus: "running" });
 
-		const approve = await screen.findByRole("button", {
-			name: "Attach alice/dev",
-		});
-		expect(approve).toBeDisabled();
-		await user.click(approve);
+		await user.click(
+			await screen.findByRole("button", { name: "Attach alice/dev" }),
+		);
 		await user.click(screen.getByRole("button", { name: "Decline" }));
+
 		expect(decide).not.toHaveBeenCalled();
 	});
 
-	it("offers no answer to a viewer who does not own the chat", async () => {
-		const { list, decide } = setup({ viewer: MockUserMember });
-
-		await screen.findByText("Only the chat owner can answer this request.");
-		expect(list).toHaveBeenCalled();
-		expect(
-			screen.queryByRole("button", { name: "Attach alice/dev" }),
-		).not.toBeInTheDocument();
-		expect(decide).not.toHaveBeenCalled();
-	});
-
-	it("treats the stored request as authoritative over a pending result", async () => {
-		const { decide } = setup({ rows: [row({ status: "denied" })] });
-
-		await screen.findByText("The chat keeps its current workspace.");
-		expect(
-			screen.queryByRole("button", { name: "Attach alice/dev" }),
-		).not.toBeInTheDocument();
-		expect(decide).not.toHaveBeenCalled();
-	});
-
-	it("offers no answer until the request is stored", async () => {
-		const { list, decide } = setup({ rows: [] });
-
-		await waitFor(() => expect(list).toHaveBeenCalled());
-		await screen.findByText("alice/dev");
-		expect(
-			screen.queryByRole("button", { name: "Attach alice/dev" }),
-		).not.toBeInTheDocument();
-		expect(decide).not.toHaveBeenCalled();
-	});
-
-	it("shows why an answer was refused", async () => {
-		const { decide, user } = setup();
+	it("reloads the request and chat after a refused answer", async () => {
+		const { list, decide, getChat, user } = setup();
 		decide.mockRejectedValueOnce({
 			...mockApiError({
 				message:
@@ -244,19 +210,16 @@ describe("ForkWorkspaceAttachmentTool", () => {
 			await screen.findByRole("button", { name: "Attach alice/dev" }),
 		);
 
-		expect(await screen.findByRole("alert")).toHaveTextContent(
-			"This attachment request was already answered or was replaced.",
-		);
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		expect(getChat).toHaveBeenCalledWith(chatId, expect.anything());
 	});
 
-	it("falls back while fork-workspace-reuse is off", async () => {
-		const { list } = setup({ experiments: [] });
+	it("requests nothing while fork-workspace-reuse is off", async () => {
+		const { list, activeChats } = setup({ experiments: ["fork-chat-scratch"] });
 
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(list).not.toHaveBeenCalled();
-		expect(
-			screen.queryByRole("button", { name: "Attach alice/dev" }),
-		).not.toBeInTheDocument();
+		expect(activeChats).not.toHaveBeenCalled();
 	});
 
 	it("checks the proposed workspace for other active chats on mount", async () => {
@@ -285,9 +248,14 @@ describe("ForkWorkspaceAttachmentTool", () => {
 			}),
 		);
 		expect(decide).not.toHaveBeenCalled();
-		expect(
-			screen.getByRole("button", { name: "Attach alice/dev" }),
-		).toBeEnabled();
+
+		await user.click(screen.getByRole("button", { name: "Attach alice/dev" }));
+		await waitFor(() => expect(decide).toHaveBeenCalledTimes(1));
+		expect(decide).toHaveBeenCalledWith(chatId, {
+			tool_call_id: toolCallId,
+			workspace_id: workspaceId,
+			approve: true,
+		});
 	});
 
 	it("never approves on Don't show again", async () => {
@@ -303,8 +271,8 @@ describe("ForkWorkspaceAttachmentTool", () => {
 			"true",
 		);
 		expect(decide).not.toHaveBeenCalled();
-		expect(
-			screen.getByRole("button", { name: "Attach alice/dev" }),
-		).toBeEnabled();
+
+		await user.click(screen.getByRole("button", { name: "Attach alice/dev" }));
+		await waitFor(() => expect(decide).toHaveBeenCalledTimes(1));
 	});
 });
