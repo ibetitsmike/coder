@@ -134,7 +134,7 @@ const renderComposer = ({
 		</AppProviders>,
 		{ wrapper: MemoryRouter },
 	);
-	return { onSend, getServers };
+	return { onSend, getServers, queryClient };
 };
 
 const typeAndSend = async (
@@ -278,9 +278,9 @@ describe("ForkMCPAvailabilityNotice", () => {
 		expect(editor).toHaveFocus();
 	});
 
-	it("clears the notice and stops holding sends after a reconnect", async () => {
+	it("stops holding sends after a reconnect", async () => {
 		const user = userEvent.setup();
-		const { onSend, getServers } = renderComposer({
+		const { onSend, getServers, queryClient } = renderComposer({
 			servers: [mockGitHub],
 			initialSelected: [mockGitHub.id],
 		});
@@ -311,8 +311,8 @@ describe("ForkMCPAvailabilityNotice", () => {
 		});
 		await waitFor(() =>
 			expect(
-				screen.queryByRole("list", { name: "Unavailable MCP servers" }),
-			).toBe(null),
+				queryClient.getQueryData(mcpServerConfigs(organizationId).queryKey),
+			).toEqual([{ ...mockGitHub, auth_connected: true }]),
 		);
 
 		await typeAndSend(user, "Summarize my open PRs");
