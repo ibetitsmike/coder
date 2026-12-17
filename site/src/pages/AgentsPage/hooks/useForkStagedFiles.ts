@@ -330,7 +330,12 @@ export function useForkStagedFiles(
 		}
 		const uploadId = rows.get(id)?.upload_id;
 		if (uploadId) {
+			// A retry of the upload can still reach the server and store the
+			// file again, so the upload is canceled by its ID.
 			abortLocal(uploadId);
+			withhold([uploadId]);
+			cancelMutation.mutate({ chatId, uploadId });
+			return;
 		}
 		withhold([id]);
 		deleteMutation.mutate({ chatId, id });

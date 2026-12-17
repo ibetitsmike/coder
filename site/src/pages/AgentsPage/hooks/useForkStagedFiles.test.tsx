@@ -185,13 +185,18 @@ describe("useForkStagedFiles", () => {
 		]);
 		expect(result.current.entries).toHaveLength(1);
 
-		// Removing the stored file must not bring the failed chip back.
-		const remove = vi
-			.spyOn(stagedApi, "deleteForkChatStagedFile")
+		// Removing the stored file cancels its upload, so a retry still on
+		// its way cannot store it again, and the failed chip stays gone.
+		const uploadId = upload.mock.calls[0][2].uploadId;
+		const cancel = vi
+			.spyOn(stagedApi, "cancelForkChatStagedFileUpload")
 			.mockResolvedValue(undefined);
+		const remove = vi.spyOn(stagedApi, "deleteForkChatStagedFile");
 		list.mockResolvedValue([]);
 		act(() => result.current.remove("a"));
-		await waitFor(() => expect(remove).toHaveBeenCalledWith(chatId, "a"));
+		expect(result.current.entries).toEqual([]);
+		await waitFor(() => expect(cancel).toHaveBeenCalledWith(chatId, uploadId));
+		expect(remove).not.toHaveBeenCalled();
 		await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
 		expect(result.current.entries).toEqual([]);
 	});
