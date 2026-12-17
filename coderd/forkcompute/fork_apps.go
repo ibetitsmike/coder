@@ -300,7 +300,7 @@ func (a *appsAdapter) Execute(w http.ResponseWriter, r *http.Request, g Grant) {
 		appLogin(w, r, g, t)
 		return
 	}
-	if r.Method != http.MethodPost || (!g.Admin && g.Binding.Operation != "app."+g.Path) {
+	if r.Method != http.MethodPost || (g.Admin && g.Path != "status") || (!g.Admin && g.Binding.Operation != "app."+g.Path) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}

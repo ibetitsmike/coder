@@ -115,6 +115,13 @@ func TestAppRelease(t *testing.T) {
 	g.Binding.Operation = "app.rollback"
 	require.Equal(t, http.StatusOK, postApp(a, g, rollback).Code)
 	require.Equal(t, []string{staged[0], staged[2], staged[0]}, promotions)
+
+	admin := Grant{Admin: true, Profile: g.Profile, Instance: g.Instance, Path: "status"}
+	require.Equal(t, http.StatusOK, postApp(a, admin, `{}`).Code)
+	admin.Path = "publish"
+	require.Equal(t, http.StatusForbidden, postApp(a, admin, `{"expected_generation":3,"bundle":"djM="}`).Code)
+	admin.Path = "rollback"
+	require.Equal(t, http.StatusForbidden, postApp(a, admin, fmt.Sprintf(`{"expected_generation":3,"revision":%q}`, staged[0])).Code)
 }
 
 func TestAppServerBuild(t *testing.T) {
