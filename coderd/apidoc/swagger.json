@@ -6626,6 +6626,78 @@
 				}
 			}
 		},
+		"/api/v2/chats/fork/organizations/{organization}/staged-file-policy": {
+			"get": {
+				"description": "Returns the limits and media types that apply to chat attachments the server holds until the chat has a workspace.",
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Get organization staged file policy",
+				"operationId": "get-organization-staged-file-policy",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Organization ID",
+						"name": "organization",
+						"in": "path",
+						"required": true
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"$ref": "#/definitions/codersdk.ForkOrganizationStagedFilePolicyResponse"
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
+			},
+			"put": {
+				"description": "Replaces the limits and media types that apply to chat attachments the server holds until the chat has a workspace. An omitted limit uses the built-in default.",
+				"consumes": ["application/json"],
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Update organization staged file policy",
+				"operationId": "update-organization-staged-file-policy",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Organization ID",
+						"name": "organization",
+						"in": "path",
+						"required": true
+					},
+					{
+						"description": "Request body",
+						"name": "request",
+						"in": "body",
+						"required": true,
+						"schema": {
+							"$ref": "#/definitions/codersdk.ForkOrganizationStagedFilePolicy"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"$ref": "#/definitions/codersdk.ForkOrganizationStagedFilePolicyResponse"
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
+			}
+		},
 		"/api/v2/chats/fork/organizations/{organization}/subagent-limits": {
 			"get": {
 				"produces": ["application/json"],
@@ -30649,6 +30721,77 @@
 				}
 			}
 		},
+		"codersdk.ForkOrganizationStagedFilePolicy": {
+			"type": "object",
+			"properties": {
+				"allowed_media_types": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"blocked_media_types": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"max_chat_bytes": {
+					"description": "MaxChatBytes is the most bytes that one chat holds staged.",
+					"type": "integer",
+					"example": 104857600
+				},
+				"max_chat_files": {
+					"description": "MaxChatFiles is the most files that one chat holds staged.",
+					"type": "integer",
+					"example": 20
+				},
+				"max_file_bytes": {
+					"description": "MaxFileBytes is the largest staged file, at most 100 MiB.",
+					"type": "integer",
+					"example": 26214400
+				},
+				"max_organization_bytes": {
+					"description": "MaxOrganizationBytes is the most bytes that all chats of the\norganization hold staged.",
+					"type": "integer",
+					"example": 524288000
+				},
+				"retention_seconds": {
+					"description": "RetentionSeconds is how long an undelivered file stays, from 1 hour\nto 7 days.",
+					"type": "integer",
+					"example": 86400
+				}
+			}
+		},
+		"codersdk.ForkOrganizationStagedFilePolicyResponse": {
+			"type": "object",
+			"properties": {
+				"default": {
+					"description": "Default holds the built-in limits.",
+					"allOf": [
+						{
+							"$ref": "#/definitions/codersdk.ForkStagedFilePolicyValues"
+						}
+					]
+				},
+				"effective": {
+					"description": "Effective holds the limits in force in the organization.",
+					"allOf": [
+						{
+							"$ref": "#/definitions/codersdk.ForkStagedFilePolicyValues"
+						}
+					]
+				},
+				"organization": {
+					"description": "Organization holds the stored policy. A nil limit is unset.",
+					"allOf": [
+						{
+							"$ref": "#/definitions/codersdk.ForkOrganizationStagedFilePolicy"
+						}
+					]
+				}
+			}
+		},
 		"codersdk.ForkOrganizationSubagentLimits": {
 			"type": "object",
 			"properties": {
@@ -30993,6 +31136,43 @@
 				},
 				"update": {
 					"type": "boolean"
+				}
+			}
+		},
+		"codersdk.ForkStagedFilePolicyValues": {
+			"type": "object",
+			"properties": {
+				"allowed_media_types": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"blocked_media_types": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"max_chat_bytes": {
+					"type": "integer",
+					"example": 104857600
+				},
+				"max_chat_files": {
+					"type": "integer",
+					"example": 20
+				},
+				"max_file_bytes": {
+					"type": "integer",
+					"example": 26214400
+				},
+				"max_organization_bytes": {
+					"type": "integer",
+					"example": 524288000
+				},
+				"retention_seconds": {
+					"type": "integer",
+					"example": 86400
 				}
 			}
 		},

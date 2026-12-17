@@ -7348,6 +7348,60 @@ export interface ForkEnabledPluginPack {
 	readonly commit_sha: string;
 }
 
+// From codersdk/fork_staged_files.go
+/**
+ * ForkOrganizationStagedFilePolicy is the staged attachment policy of an
+ * organization. A nil limit, which is omitted from JSON, uses the built-in
+ * default. A media type is "type/subtype" or "type/*". A blocked type wins
+ * over an allowed one, and an empty allowed list allows every type.
+ */
+export interface ForkOrganizationStagedFilePolicy {
+	/**
+	 * MaxFileBytes is the largest staged file, at most 100 MiB.
+	 */
+	readonly max_file_bytes?: number;
+	/**
+	 * MaxChatBytes is the most bytes that one chat holds staged.
+	 */
+	readonly max_chat_bytes?: number;
+	/**
+	 * MaxChatFiles is the most files that one chat holds staged.
+	 */
+	readonly max_chat_files?: number;
+	/**
+	 * MaxOrganizationBytes is the most bytes that all chats of the
+	 * organization hold staged.
+	 */
+	readonly max_organization_bytes?: number;
+	/**
+	 * RetentionSeconds is how long an undelivered file stays, from 1 hour
+	 * to 7 days.
+	 */
+	readonly retention_seconds?: number;
+	readonly allowed_media_types: readonly string[];
+	readonly blocked_media_types: readonly string[];
+}
+
+// From codersdk/fork_staged_files.go
+/**
+ * ForkOrganizationStagedFilePolicyResponse holds the staged file policy of
+ * an organization with the defaults and the limits in force.
+ */
+export interface ForkOrganizationStagedFilePolicyResponse {
+	/**
+	 * Organization holds the stored policy. A nil limit is unset.
+	 */
+	readonly organization: ForkOrganizationStagedFilePolicy;
+	/**
+	 * Default holds the built-in limits.
+	 */
+	readonly default: ForkStagedFilePolicyValues;
+	/**
+	 * Effective holds the limits in force in the organization.
+	 */
+	readonly effective: ForkStagedFilePolicyValues;
+}
+
 // From codersdk/fork_subagent_limits.go
 /**
  * ForkOrganizationSubagentLimits are the subagent limits of an organization.

@@ -78,6 +78,12 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 		)
 		orgWakeups.Get("/organizations/{organization}/wakeup-caps", api.forkOrganizationWakeupCaps)
 		orgWakeups.Put("/organizations/{organization}/wakeup-caps", api.updateForkOrganizationWakeupCaps)
+		orgStagedFiles := r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkStagedAttachments),
+			httpmw.ExtractOrganizationParam(api.Database),
+		)
+		orgStagedFiles.Get("/organizations/{organization}/staged-file-policy", api.forkOrganizationStagedFilePolicy)
+		orgStagedFiles.Put("/organizations/{organization}/staged-file-policy", api.updateForkOrganizationStagedFilePolicy)
 
 		r.With(
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkChatScratch),
