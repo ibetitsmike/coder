@@ -85,14 +85,25 @@ export const SendHeld: Story = {
 	},
 };
 
-export const SendHeldForTwoServers: Story = {
+export const SendHeldWithRequiredServer: Story = {
 	args: {
 		mcpServers: [mockGitHubSignedOut, mockSlackRequiredSignedOut],
 		selectedMCPServerIds: [mockGitHubSignedOut.id],
 	},
 	play: async () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Send" }));
-		await screen.findByRole("button", { name: "Send without them" });
+		await screen.findByRole("button", { name: "Send without it" });
+	},
+};
+
+export const SendHeldForRequiredServerOnly: Story = {
+	args: {
+		mcpServers: [mockSlackRequiredSignedOut],
+		selectedMCPServerIds: [],
+	},
+	play: async () => {
+		await userEvent.click(await screen.findByRole("button", { name: "Send" }));
+		await screen.findByRole("button", { name: "Send anyway" });
 	},
 };
 
