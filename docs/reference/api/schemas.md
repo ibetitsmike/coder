@@ -242,6 +242,34 @@ title: Schemas
 |------------------|--------|----------|--------------|-------------|
 | `[any property]` | string | false    |              |             |
 
+## coderd.computeBindingRequest
+
+```json
+{
+  "consumer": "string",
+  "expires_at": "string",
+  "id": "string",
+  "instance_id": "string",
+  "operation": "string",
+  "runner_key_id": "string",
+  "scope": "string",
+  "task_id": "string"
+}
+```
+
+### Properties
+
+| Name            | Type   | Required | Restrictions | Description |
+|-----------------|--------|----------|--------------|-------------|
+| `consumer`      | string | false    |              |             |
+| `expires_at`    | string | false    |              |             |
+| `id`            | string | false    |              |             |
+| `instance_id`   | string | false    |              |             |
+| `operation`     | string | false    |              |             |
+| `runner_key_id` | string | false    |              |             |
+| `scope`         | string | false    |              |             |
+| `task_id`       | string | false    |              |             |
+
 ## coderd.cspViolation
 
 ```json
@@ -11177,9 +11205,9 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
 
 #### Enumerated Values
 
-| Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `agent-lifecycle-hooks`, `agent-plugins`, `ai-gateway-reverse-proxy`, `ai-gateway-seat-exclusion`, `chat-acp-subagents`, `chat-automations`, `chat-inline-mcp-servers`, `chat-project-sharing`, `chat-stage-metrics`, `chat-virtual-desktop`, `enable-ai-workspace-debug`, `example`, `fork-agent-definitions`, `fork-apns-push`, `fork-chat-scratch`, `fork-chat-todos`, `fork-chat-wakeups`, `fork-compaction-recovery`, `fork-context-cache`, `fork-context-hash-rows`, `fork-cursor-skills`, `fork-family-messages`, `fork-html-attachments`, `fork-nested-subagents`, `fork-pinned-skills`, `fork-plugin-packs`, `fork-sandbox-provisioner`, `fork-subagent-isolation`, `fork-task-tool`, `fork-token-budget`, `fork-tool-ordering`, `fork-view-image`, `fork-workflows`, `mcp-server-http`, `no_nats_pubsub`, `notifications`, `open-preview`, `plugins`, `workspace-build-updates`, `workspace-capable-licensing`, `workspace-usage` |
+| Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `agent-lifecycle-hooks`, `agent-plugins`, `ai-gateway-reverse-proxy`, `ai-gateway-seat-exclusion`, `chat-acp-subagents`, `chat-automations`, `chat-inline-mcp-servers`, `chat-project-sharing`, `chat-stage-metrics`, `chat-virtual-desktop`, `enable-ai-workspace-debug`, `example`, `fork-agent-definitions`, `fork-apns-push`, `fork-chat-scratch`, `fork-chat-todos`, `fork-chat-wakeups`, `fork-compaction-recovery`, `fork-compute`, `fork-context-cache`, `fork-context-hash-rows`, `fork-cursor-skills`, `fork-family-messages`, `fork-html-attachments`, `fork-nested-subagents`, `fork-pinned-skills`, `fork-plugin-packs`, `fork-sandbox-provisioner`, `fork-subagent-isolation`, `fork-task-tool`, `fork-token-budget`, `fork-tool-ordering`, `fork-view-image`, `fork-workflows`, `mcp-server-http`, `no_nats_pubsub`, `notifications`, `open-preview`, `plugins`, `workspace-build-updates`, `workspace-capable-licensing`, `workspace-usage` |
 
 ## codersdk.ExperimentRule
 
@@ -11635,6 +11663,133 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `live_subagents`       | integer         | false    |              | Live subagents counts the unarchived subagent chats in the family of a root chat that have not finished: status running, interrupting, requires_action or paused. A workflow step child whose step is reported counts as finished until a user message, such as a message_agent resume, arrives after the report. |
 | `max_live_subagents`   | integer         | false    |              | Max live subagents is the family's live subagent limit in force. 0 means no limit. A spawn, or a message_agent that resumes a finished subagent, fails while LiveSubagents is at the limit.                                                                                                                       |
 | `waiting_for_capacity` | array of string | false    |              | Waiting for capacity lists the running subagents that no worker owns because a deployment, organization or family concurrency limit is full.                                                                                                                                                                      |
+
+## codersdk.ForkComputeBinding
+
+```json
+{
+  "consumer": "string",
+  "expires_at": "string",
+  "id": "string",
+  "instance_id": "string",
+  "operation": "string",
+  "scope": "string"
+}
+```
+
+### Properties
+
+| Name          | Type   | Required | Restrictions | Description |
+|---------------|--------|----------|--------------|-------------|
+| `consumer`    | string | false    |              |             |
+| `expires_at`  | string | false    |              |             |
+| `id`          | string | false    |              |             |
+| `instance_id` | string | false    |              |             |
+| `operation`   | string | false    |              |             |
+| `scope`       | string | false    |              |             |
+
+## codersdk.ForkComputeInstance
+
+```json
+{
+  "bindings": [
+    {
+      "consumer": "string",
+      "expires_at": "string",
+      "id": "string",
+      "instance_id": "string",
+      "operation": "string",
+      "scope": "string"
+    }
+  ],
+  "cost": 0,
+  "health": "string",
+  "id": "string",
+  "lifetime": "string",
+  "limits": "string",
+  "management": "string",
+  "name": "string",
+  "observed_at": "string",
+  "operations": [
+    "string"
+  ],
+  "operator": "string",
+  "owner": "string",
+  "profile": "string",
+  "type": "string",
+  "usage": 0,
+  "version": 0
+}
+```
+
+### Properties
+
+| Name          | Type                                                                | Required | Restrictions | Description |
+|---------------|---------------------------------------------------------------------|----------|--------------|-------------|
+| `bindings`    | array of [codersdk.ForkComputeBinding](#codersdkforkcomputebinding) | false    |              |             |
+| `cost`        | integer                                                             | false    |              |             |
+| `health`      | string                                                              | false    |              |             |
+| `id`          | string                                                              | false    |              |             |
+| `lifetime`    | string                                                              | false    |              |             |
+| `limits`      | string                                                              | false    |              |             |
+| `management`  | string                                                              | false    |              |             |
+| `name`        | string                                                              | false    |              |             |
+| `observed_at` | string                                                              | false    |              |             |
+| `operations`  | array of string                                                     | false    |              |             |
+| `operator`    | string                                                              | false    |              |             |
+| `owner`       | string                                                              | false    |              |             |
+| `profile`     | string                                                              | false    |              |             |
+| `type`        | string                                                              | false    |              |             |
+| `usage`       | integer                                                             | false    |              |             |
+| `version`     | integer                                                             | false    |              |             |
+
+## codersdk.ForkComputeInventory
+
+```json
+{
+  "can_manage": true,
+  "instances": [
+    {
+      "bindings": [
+        {
+          "consumer": "string",
+          "expires_at": "string",
+          "id": "string",
+          "instance_id": "string",
+          "operation": "string",
+          "scope": "string"
+        }
+      ],
+      "cost": 0,
+      "health": "string",
+      "id": "string",
+      "lifetime": "string",
+      "limits": "string",
+      "management": "string",
+      "name": "string",
+      "observed_at": "string",
+      "operations": [
+        "string"
+      ],
+      "operator": "string",
+      "owner": "string",
+      "profile": "string",
+      "type": "string",
+      "usage": 0,
+      "version": 0
+    }
+  ],
+  "workspace_count": 0
+}
+```
+
+### Properties
+
+| Name              | Type                                                                  | Required | Restrictions | Description |
+|-------------------|-----------------------------------------------------------------------|----------|--------------|-------------|
+| `can_manage`      | boolean                                                               | false    |              |             |
+| `instances`       | array of [codersdk.ForkComputeInstance](#codersdkforkcomputeinstance) | false    |              |             |
+| `workspace_count` | integer                                                               | false    |              |             |
 
 ## codersdk.ForkEnabledPluginPack
 
@@ -24203,6 +24358,56 @@ Deprecated: use `shareable_workspace_owners` instead|
 Zero means unspecified. There might be a limit, but the client need not try to respect it.|
 |`tokenBucketBytesPerSecond`|integer|false||Tokenbucketbytespersecond is how many bytes per second the server says it will accept, including all framing bytes.
 Zero means unspecified. There might be a limit, but the client need not try to respect it.|
+
+## forkcompute.Instance
+
+```json
+{
+  "id": "string",
+  "name": "string",
+  "organization_id": "string",
+  "profile": "string",
+  "settings": {},
+  "version": 0
+}
+```
+
+### Properties
+
+| Name              | Type    | Required | Restrictions | Description |
+|-------------------|---------|----------|--------------|-------------|
+| `id`              | string  | false    |              |             |
+| `name`            | string  | false    |              |             |
+| `organization_id` | string  | false    |              |             |
+| `profile`         | string  | false    |              |             |
+| `settings`        | object  | false    |              |             |
+| `version`         | integer | false    |              |             |
+
+## forkcompute.Profile
+
+```json
+{
+  "limits": "string",
+  "name": "string",
+  "operator": "string",
+  "organization_id": "string",
+  "settings": {},
+  "type": "string",
+  "version": 0
+}
+```
+
+### Properties
+
+| Name              | Type    | Required | Restrictions | Description |
+|-------------------|---------|----------|--------------|-------------|
+| `limits`          | string  | false    |              |             |
+| `name`            | string  | false    |              |             |
+| `operator`        | string  | false    |              |             |
+| `organization_id` | string  | false    |              |             |
+| `settings`        | object  | false    |              |             |
+| `type`            | string  | false    |              |             |
+| `version`         | integer | false    |              |             |
 
 ## health.Code
 

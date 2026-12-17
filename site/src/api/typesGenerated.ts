@@ -7333,6 +7333,59 @@ export interface ForkChatFamilyCapacity {
 	readonly waiting_for_capacity: readonly string[];
 }
 
+// From codersdk/fork_compute.go
+/**
+ * ForkComputeBinding delegates one operation to a specific identity.
+ */
+export interface ForkComputeBinding {
+	readonly id: string;
+	readonly instance_id: string;
+	readonly consumer: string;
+	readonly operation: string;
+	readonly scope: string;
+	readonly expires_at: string;
+}
+
+// From codersdk/fork_compute.go
+/**
+ * ForkComputeInstance excludes adapter settings and execution proofs.
+ */
+export interface ForkComputeInstance extends ForkComputeObservation {
+	readonly id: string;
+	readonly name: string;
+	readonly type: string;
+	readonly profile: string;
+	readonly version: number;
+	readonly operator: string;
+	readonly limits: string;
+	readonly owner: string;
+	readonly management: string;
+	readonly lifetime: string;
+	readonly operations: readonly string[];
+	readonly bindings: readonly ForkComputeBinding[];
+}
+
+// From codersdk/fork_compute.go
+/**
+ * ForkComputeInventory includes external instances only on the first page.
+ */
+export interface ForkComputeInventory {
+	readonly can_manage: boolean;
+	readonly instances: readonly ForkComputeInstance[];
+	readonly workspace_count: number;
+}
+
+// From codersdk/fork_compute.go
+/**
+ * ForkComputeObservation records the last attempted probe, not the last successful one.
+ */
+export interface ForkComputeObservation {
+	readonly health: string;
+	readonly observed_at?: string;
+	readonly usage?: number;
+	readonly cost?: number;
+}
+
 // From codersdk/fork_plugin_pack_enablement.go
 /**
  * ForkEnabledPluginPack is the member-visible view of a plugin pack. It lists

@@ -189,6 +189,7 @@ type Querier interface {
 	// between skips it.
 	GetChatWakeupByIDForUpdate(ctx context.Context, id uuid.UUID) (ChatWakeup, error)
 	GetComputeCatalog(ctx context.Context, organizationID uuid.UUID) (ComputeCatalog, error)
+	GetComputeCatalogRevision(ctx context.Context, organizationID uuid.UUID) (int64, error)
 	// Returns the descendants of the given chats up to max_depth levels below
 	// them (at most 64) in one statement, with the row
 	// shape of upstream's GetChildChatsByParentIDs, optionally filtered by

@@ -301,6 +301,13 @@ func (f *forkQuerier) GetComputeCatalog(ctx context.Context, organizationID uuid
 	return f.db.GetComputeCatalog(ctx, organizationID)
 }
 
+func (f *forkQuerier) GetComputeCatalogRevision(ctx context.Context, organizationID uuid.UUID) (int64, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceOrganization.WithID(organizationID).InOrg(organizationID)); err != nil {
+		return 0, err
+	}
+	return f.db.GetComputeCatalogRevision(ctx, organizationID)
+}
+
 func (f *forkQuerier) CompareAndSwapComputeCatalog(ctx context.Context, arg forkdb.CompareAndSwapComputeCatalogParams) (int64, error) {
 	if err := f.q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceOrganization.WithID(arg.OrganizationID).InOrg(arg.OrganizationID)); err != nil {
 		return 0, err

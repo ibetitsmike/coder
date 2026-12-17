@@ -1,11 +1,14 @@
 import { isAxiosError } from "axios";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "react-query";
 import { getErrorMessage } from "#/api/errors";
 import {
 	computeInventory,
+	computePageSize,
 	updateComputeInventory,
 } from "#/api/queries/forkCompute";
 import { EmptyState } from "#/components/EmptyState/EmptyState";
+import { PaginationWidgetBase } from "#/components/PaginationWidget/PaginationWidgetBase";
 import { toast } from "#/components/Toaster/toast";
 import { useDashboard } from "#/modules/dashboard/useDashboard";
 import { useOrganizationSettings } from "#/modules/management/OrganizationSettingsLayout";
@@ -42,37 +45,51 @@ const mutationError = (error: unknown, fallback: string) =>
 
 const Inventory: React.FC<InventoryProps> = ({ organizationId }) => {
 	const queryClient = useQueryClient();
-	const { data, error } = useQuery(computeInventory(organizationId));
+	const [page, setPage] = useState(1);
+	const { data, error } = useQuery(computeInventory(organizationId, page));
 	const denied = data && "denied" in data;
+	const inventory = denied ? undefined : data;
+	const count = inventory?.workspace_count ?? 0;
 	const update = useMutation(
 		updateComputeInventory(queryClient, organizationId),
 	);
 	return (
-		<ForkComputeView
-			inventory={denied ? undefined : data}
-			error={denied ? data.denied : error}
-			pending={update.isPending}
-			onProbe={(instanceId) =>
-				update.mutate(
-					{ instanceId },
-					{
-						onSuccess: () => toast.success("Probe complete."),
-						onError: (error) =>
-							toast.error(mutationError(error, "Probe failed.")),
-					},
-				)
-			}
-			onRevoke={(bindingId) =>
-				update.mutate(
-					{ bindingId },
-					{
-						onSuccess: () => toast.success("Binding revoked."),
-						onError: (error) =>
-							toast.error(mutationError(error, "Failed to revoke binding.")),
-					},
-				)
-			}
-		/>
+		<>
+			<ForkComputeView
+				inventory={inventory}
+				error={denied ? data.denied : error}
+				pending={update.isPending}
+				onProbe={(instanceId) =>
+					update.mutate(
+						{ instanceId },
+						{
+							onSuccess: () => toast.success("Probe complete."),
+							onError: (error) =>
+								toast.error(mutationError(error, "Probe failed.")),
+						},
+					)
+				}
+				onRevoke={(bindingId) =>
+					update.mutate(
+						{ bindingId },
+						{
+							onSuccess: () => toast.success("Binding revoked."),
+							onError: (error) =>
+								toast.error(mutationError(error, "Failed to revoke binding.")),
+						},
+					)
+				}
+			/>
+			{!denied && (
+				<PaginationWidgetBase
+					currentPage={page}
+					pageSize={computePageSize}
+					totalRecords={count}
+					totalPages={Math.max(page, Math.ceil(count / computePageSize))}
+					onPageChange={setPage}
+				/>
+			)}
+		</>
 	);
 };
 

@@ -12297,13 +12297,25 @@
 						"name": "organization",
 						"in": "path",
 						"required": true
+					},
+					{
+						"type": "integer",
+						"description": "Workspace page size, default and maximum 50",
+						"name": "limit",
+						"in": "query"
+					},
+					{
+						"type": "integer",
+						"description": "Workspace offset. External instances appear at offset zero only.",
+						"name": "offset",
+						"in": "query"
 					}
 				],
 				"responses": {
 					"200": {
 						"description": "OK",
 						"schema": {
-							"$ref": "#/definitions/coderd.computeInventory"
+							"$ref": "#/definitions/codersdk.ForkComputeInventory"
 						}
 					}
 				},
@@ -12347,7 +12359,7 @@
 					"201": {
 						"description": "Created",
 						"schema": {
-							"$ref": "#/definitions/forkcompute.Binding"
+							"$ref": "#/definitions/codersdk.ForkComputeBinding"
 						}
 					}
 				},
@@ -22787,20 +22799,6 @@
 				}
 			}
 		},
-		"coderd.computeInventory": {
-			"type": "object",
-			"properties": {
-				"can_manage": {
-					"type": "boolean"
-				},
-				"instances": {
-					"type": "array",
-					"items": {
-						"$ref": "#/definitions/forkcompute.Item"
-					}
-				}
-			}
-		},
 		"coderd.cspViolation": {
 			"type": "object",
 			"properties": {
@@ -31111,6 +31109,105 @@
 						"type": "string",
 						"format": "uuid"
 					}
+				}
+			}
+		},
+		"codersdk.ForkComputeBinding": {
+			"type": "object",
+			"properties": {
+				"consumer": {
+					"type": "string"
+				},
+				"expires_at": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"instance_id": {
+					"type": "string"
+				},
+				"operation": {
+					"type": "string"
+				},
+				"scope": {
+					"type": "string"
+				}
+			}
+		},
+		"codersdk.ForkComputeInstance": {
+			"type": "object",
+			"properties": {
+				"bindings": {
+					"type": "array",
+					"items": {
+						"$ref": "#/definitions/codersdk.ForkComputeBinding"
+					}
+				},
+				"cost": {
+					"type": "integer"
+				},
+				"health": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"lifetime": {
+					"type": "string"
+				},
+				"limits": {
+					"type": "string"
+				},
+				"management": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"observed_at": {
+					"type": "string"
+				},
+				"operations": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"operator": {
+					"type": "string"
+				},
+				"owner": {
+					"type": "string"
+				},
+				"profile": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string"
+				},
+				"usage": {
+					"type": "integer"
+				},
+				"version": {
+					"type": "integer"
+				}
+			}
+		},
+		"codersdk.ForkComputeInventory": {
+			"type": "object",
+			"properties": {
+				"can_manage": {
+					"type": "boolean"
+				},
+				"instances": {
+					"type": "array",
+					"items": {
+						"$ref": "#/definitions/codersdk.ForkComputeInstance"
+					}
+				},
+				"workspace_count": {
+					"type": "integer"
 				}
 			}
 		},
@@ -41401,29 +41498,6 @@
 				}
 			}
 		},
-		"forkcompute.Binding": {
-			"type": "object",
-			"properties": {
-				"consumer": {
-					"type": "string"
-				},
-				"expires_at": {
-					"type": "string"
-				},
-				"id": {
-					"type": "string"
-				},
-				"instance_id": {
-					"type": "string"
-				},
-				"operation": {
-					"type": "string"
-				},
-				"scope": {
-					"type": "string"
-				}
-			}
-		},
 		"forkcompute.Instance": {
 			"type": "object",
 			"properties": {
@@ -41441,65 +41515,6 @@
 				},
 				"settings": {
 					"type": "object"
-				},
-				"version": {
-					"type": "integer"
-				}
-			}
-		},
-		"forkcompute.Item": {
-			"type": "object",
-			"properties": {
-				"bindings": {
-					"type": "array",
-					"items": {
-						"$ref": "#/definitions/forkcompute.Binding"
-					}
-				},
-				"cost": {
-					"type": "integer"
-				},
-				"health": {
-					"type": "string"
-				},
-				"id": {
-					"type": "string"
-				},
-				"lifetime": {
-					"type": "string"
-				},
-				"limits": {
-					"type": "string"
-				},
-				"management": {
-					"type": "string"
-				},
-				"name": {
-					"type": "string"
-				},
-				"observed_at": {
-					"type": "string"
-				},
-				"operations": {
-					"type": "array",
-					"items": {
-						"type": "string"
-					}
-				},
-				"operator": {
-					"type": "string"
-				},
-				"owner": {
-					"type": "string"
-				},
-				"profile": {
-					"type": "string"
-				},
-				"type": {
-					"type": "string"
-				},
-				"usage": {
-					"type": "integer"
 				},
 				"version": {
 					"type": "integer"

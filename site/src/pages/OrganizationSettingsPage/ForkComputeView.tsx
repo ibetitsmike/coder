@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import type {
 	ForkComputeInstance,
 	ForkComputeInventory,
-} from "#/api/forkCompute";
+} from "#/api/typesGenerated";
 import { ErrorAlert } from "#/components/Alert/ErrorAlert";
 import { Badge } from "#/components/Badge/Badge";
 import { Button } from "#/components/Button/Button";

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/coder/coder/v2/codersdk"
 )
 
 // Registry contains only built-in protocol versions. A missing entry never
@@ -210,27 +212,9 @@ func (d Delegation) authorized(a Adapter, p Profile, i Instance, user uuid.UUID,
 		slices.Contains(a.Operations(), d.Operation) && a.ValidateBinding(p, i, d) == nil && check(d)
 }
 
-// Item is the safe inventory projection. Never serialize adapter settings,
-// execution proofs or private operator configuration into it.
-type Item struct {
-	ID         uuid.UUID `json:"id"`
-	Name       string    `json:"name"`
-	Type       string    `json:"type"`
-	Profile    string    `json:"profile"`
-	Version    int64     `json:"version"`
-	Operator   string    `json:"operator"`
-	Limits     string    `json:"limits"`
-	Owner      string    `json:"owner"`
-	Management string    `json:"management"`
-	Lifetime   string    `json:"lifetime"`
-	Observation
-	Operations []string  `json:"operations"`
-	Bindings   []Binding `json:"bindings"`
-}
-
 // Inventory shows members their currently authorized grants. Administrators
 // see all stored bindings so they can revoke even expired or broken grants.
-func (c Catalog) Inventory(r Registry, org, user uuid.UUID, admin bool, check func(Delegation) bool) []Item {
+func (c Catalog) Inventory(r Registry, org, user uuid.UUID, admin bool, check func(Delegation) bool) []codersdk.ForkComputeInstance {
 	type revision struct {
 		name    string
 		version int64
@@ -247,7 +231,7 @@ func (c Catalog) Inventory(r Registry, org, user uuid.UUID, admin bool, check fu
 			bindings[d.InstanceID] = append(bindings[d.InstanceID], d)
 		}
 	}
-	items := []Item{}
+	items := []codersdk.ForkComputeInstance{}
 	for _, i := range c.Instances {
 		if i.OrganizationID != org || (!admin && len(bindings[i.ID]) == 0) {
 			continue
@@ -257,10 +241,10 @@ func (c Catalog) Inventory(r Registry, org, user uuid.UUID, admin bool, check fu
 		if found && !c.Frozen[i.ID] {
 			a = p.adapter(r, i)
 		}
-		item := Item{
+		item := codersdk.ForkComputeInstance{
 			ID: i.ID, Name: i.Name, Owner: org.String(), Profile: i.Profile, Version: i.Version,
 			Type: "unknown", Management: "external", Lifetime: "until retirement",
-			Observation: c.Observations[i.ID], Operations: []string{}, Bindings: []Binding{},
+			ForkComputeObservation: c.Observations[i.ID], Operations: []string{}, Bindings: []Binding{},
 		}
 		if a == nil || item.Health == "" || item.ObservedAt.After(time.Now()) || time.Since(item.ObservedAt) > 5*time.Minute {
 			item.Health = "unknown"

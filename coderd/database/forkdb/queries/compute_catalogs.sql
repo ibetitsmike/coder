@@ -1,6 +1,9 @@
 -- name: GetComputeCatalog :one
 SELECT * FROM compute_catalogs WHERE organization_id = @organization_id::uuid;
 
+-- name: GetComputeCatalogRevision :one
+SELECT revision FROM compute_catalogs WHERE organization_id = @organization_id::uuid;
+
 -- name: CompareAndSwapComputeCatalog :one
 WITH inserted AS (
     INSERT INTO compute_catalogs (organization_id, revision, catalog)

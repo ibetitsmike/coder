@@ -1,4 +1,4 @@
-import type { ForkComputeInstance } from "#/api/forkCompute";
+import type { ForkComputeInstance } from "#/api/typesGenerated";
 
 const gitInstanceId = "872f1712-5de4-43f5-ad52-e0f2e5b04b68";
 

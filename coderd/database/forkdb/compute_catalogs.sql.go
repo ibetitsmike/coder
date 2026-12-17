@@ -55,3 +55,14 @@ func (q *Queries) GetComputeCatalog(ctx context.Context, organizationID uuid.UUI
 	err := row.Scan(&i.OrganizationID, &i.Revision, &i.Catalog)
 	return i, err
 }
+
+const getComputeCatalogRevision = `-- name: GetComputeCatalogRevision :one
+SELECT revision FROM compute_catalogs WHERE organization_id = $1::uuid
+`
+
+func (q *Queries) GetComputeCatalogRevision(ctx context.Context, organizationID uuid.UUID) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getComputeCatalogRevision, organizationID)
+	var revision int64
+	err := row.Scan(&revision)
+	return revision, err
+}

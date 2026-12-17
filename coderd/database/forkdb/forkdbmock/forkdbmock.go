@@ -1000,6 +1000,21 @@ func (mr *MockStoreMockRecorder) GetComputeCatalog(ctx, organizationID any) *gom
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetComputeCatalog", reflect.TypeOf((*MockStore)(nil).GetComputeCatalog), ctx, organizationID)
 }
 
+// GetComputeCatalogRevision mocks base method.
+func (m *MockStore) GetComputeCatalogRevision(ctx context.Context, organizationID uuid.UUID) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetComputeCatalogRevision", ctx, organizationID)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetComputeCatalogRevision indicates an expected call of GetComputeCatalogRevision.
+func (mr *MockStoreMockRecorder) GetComputeCatalogRevision(ctx, organizationID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetComputeCatalogRevision", reflect.TypeOf((*MockStore)(nil).GetComputeCatalogRevision), ctx, organizationID)
+}
+
 // GetDescendantChatsByRootIDs mocks base method.
 func (m *MockStore) GetDescendantChatsByRootIDs(ctx context.Context, arg forkdb.GetDescendantChatsByRootIDsParams) ([]forkdb.GetDescendantChatsByRootIDsRow, error) {
 	m.ctrl.T.Helper()

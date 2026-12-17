@@ -79,6 +79,11 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().GetComputeCatalog(gomock.Any(), row.OrganizationID).Return(row, nil).AnyTimes()
 			check.Args(row.OrganizationID).Asserts(rbac.ResourceOrganization.WithID(row.OrganizationID).InOrg(row.OrganizationID), policy.ActionRead).Returns(row)
 		},
+		"GetComputeCatalogRevision": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			row := testutil.Fake(t, faker, forkdb.ComputeCatalog{})
+			fdb.EXPECT().GetComputeCatalogRevision(gomock.Any(), row.OrganizationID).Return(row.Revision, nil).AnyTimes()
+			check.Args(row.OrganizationID).Asserts(rbac.ResourceOrganization.WithID(row.OrganizationID).InOrg(row.OrganizationID), policy.ActionRead).Returns(row.Revision)
+		},
 		"CompareAndSwapComputeCatalog": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			arg := testutil.Fake(t, faker, forkdb.CompareAndSwapComputeCatalogParams{})
 			fdb.EXPECT().CompareAndSwapComputeCatalog(gomock.Any(), arg).Return(int64(2), nil).AnyTimes()

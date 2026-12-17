@@ -47,6 +47,12 @@ func TestCompareAndSwapComputeCatalog(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(2), rev)
 
+	current, err := fdb.GetComputeCatalogRevision(ctx, org.ID)
+	require.NoError(t, err)
+	require.Equal(t, rev, current)
+	_, err = fdb.GetComputeCatalogRevision(ctx, other.ID)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+
 	stale := arg
 	stale.Catalog = json.RawMessage(`{}`)
 	_, err = fdb.CompareAndSwapComputeCatalog(ctx, stale)

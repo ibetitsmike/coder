@@ -1,37 +1,6 @@
 import { API } from "./api";
 
-/** Inventory returned by the organization compute routes, outside codersdk. */
-export type ForkComputeInventory = {
-	readonly can_manage: boolean;
-	readonly instances: readonly ForkComputeInstance[];
-};
-
-/** Common inventory fields across adapter types and workspace projections. */
-export type ForkComputeInstance = {
-	readonly id: string;
-	readonly name: string;
-	readonly type: string;
-	readonly profile: string;
-	readonly version: number;
-	readonly operator: string;
-	readonly limits: string;
-	readonly owner: string;
-	readonly management: string;
-	readonly lifetime: string;
-	readonly health: string;
-	readonly observed_at?: string;
-	readonly usage?: number;
-	readonly cost?: number;
-	readonly operations: readonly string[];
-	readonly bindings: readonly {
-		readonly id: string;
-		readonly instance_id: string;
-		readonly consumer: string;
-		readonly operation: string;
-		readonly scope: string;
-		readonly expires_at: string;
-	}[];
-};
+import type { ForkComputeInventory } from "./typesGenerated";
 
 const computePath = (organizationId: string) =>
 	`/api/v2/organizations/${organizationId}/compute`;
@@ -39,11 +8,13 @@ const computePath = (organizationId: string) =>
 /** Loads the instances visible to the current viewer. */
 export const getComputeInventory = async (
 	organizationId: string,
+	offset: number,
+	limit: number,
 	signal: AbortSignal,
 ) => {
 	const response = await API.getAxiosInstance().get<ForkComputeInventory>(
 		computePath(organizationId),
-		{ signal },
+		{ signal, params: { offset, limit } },
 	);
 	return response.data;
 };

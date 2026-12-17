@@ -11,10 +11,14 @@ import ForkComputePage from "./ForkComputePage";
 import { ForkComputeView } from "./ForkComputeView";
 
 const path = `/api/v2/organizations/${MockOrganization.id}/compute`;
-const mockInventory = { can_manage: true, instances: [MockComputeGit] };
+const mockInventory = {
+	can_manage: true,
+	workspace_count: 0,
+	instances: [MockComputeGit],
+};
 const { queryKey } = computeInventory(MockOrganization.id);
 
-const renderInventory = () => {
+const renderInventory = (inventory = mockInventory) => {
 	const requests: string[] = [];
 	server.use(
 		http.get("/api/v2/experiments", () => HttpResponse.json(["fork-compute"])),
@@ -26,7 +30,7 @@ const renderInventory = () => {
 		),
 		http.get(path, () => {
 			requests.push("inventory");
-			return HttpResponse.json(mockInventory);
+			return HttpResponse.json(inventory);
 		}),
 		http.post(`${path}/probes/:id`, ({ params }) => {
 			requests.push(`probe ${params.id}`);
@@ -46,6 +50,29 @@ const renderInventory = () => {
 	);
 	return { requests, queryClient };
 };
+
+it("requests the next page of workspaces without repeating the first page", async () => {
+	const user = userEvent.setup();
+	renderInventory({ ...mockInventory, workspace_count: 51 });
+	const next = await screen.findByRole("button", { name: "Next page" });
+	const offsets: string[] = [];
+	server.use(
+		http.get(path, ({ request }) => {
+			const params = new URL(request.url).searchParams;
+			offsets.push(`${params.get("offset")}:${params.get("limit")}`);
+			return HttpResponse.json({
+				...mockInventory,
+				workspace_count: 51,
+				instances: [],
+			});
+		}),
+	);
+	await user.click(next);
+	await user.click(
+		await screen.findByRole("button", { name: "Previous page" }),
+	);
+	await waitFor(() => expect(offsets).toEqual(["50:50", "0:50"]));
+});
 
 it.each([403, 404])(
 	"discards cached instances after a %i even when the next refresh fails",

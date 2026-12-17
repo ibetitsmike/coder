@@ -5,9 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/coder/coder/v2/codersdk"
 )
 
 // Adapter implements one version of a protocol. Execute receives only an
@@ -43,23 +44,11 @@ type Instance struct {
 	Settings       json.RawMessage `json:"settings"`
 }
 
-// Binding delegates one operation to a specific identity.
-type Binding struct {
-	ID         uuid.UUID `json:"id"`
-	InstanceID uuid.UUID `json:"instance_id"`
-	Consumer   string    `json:"consumer"`
-	Operation  string    `json:"operation"`
-	Scope      string    `json:"scope"`
-	ExpiresAt  time.Time `json:"expires_at"`
-}
+// Binding is the public part of a delegation.
+type Binding = codersdk.ForkComputeBinding
 
-// Observation records the last attempted probe, not the last successful one.
-type Observation struct {
-	Health     string    `json:"health"`
-	ObservedAt time.Time `json:"observed_at,omitzero"`
-	Usage      *int64    `json:"usage,omitempty"`
-	Cost       *int64    `json:"cost,omitempty"`
-}
+// Observation is the last reported status of an instance.
+type Observation = codersdk.ForkComputeObservation
 
 // Grant is resolved server-side on every request.
 type Grant struct {

@@ -397,6 +397,11 @@ func (f forkQueryMetricsStore) GetComputeCatalog(ctx context.Context, organizati
 	return f.s.GetComputeCatalog(ctx, organizationID)
 }
 
+func (f forkQueryMetricsStore) GetComputeCatalogRevision(ctx context.Context, organizationID uuid.UUID) (int64, error) {
+	defer f.observe(ctx, "GetComputeCatalogRevision", time.Now())
+	return f.s.GetComputeCatalogRevision(ctx, organizationID)
+}
+
 func (f forkQueryMetricsStore) CompareAndSwapComputeCatalog(ctx context.Context, arg forkdb.CompareAndSwapComputeCatalogParams) (int64, error) {
 	defer f.observe(ctx, "CompareAndSwapComputeCatalog", time.Now())
 	return f.s.CompareAndSwapComputeCatalog(ctx, arg)

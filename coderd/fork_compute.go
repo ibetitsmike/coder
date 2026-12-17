@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ammario/tlru"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
@@ -30,7 +31,15 @@ import (
 
 type computeAPI struct {
 	*API
-	adapters forkcompute.Registry
+	adapters        forkcompute.Registry
+	gatewayCatalogs *tlru.Cache[uuid.UUID, gatewayCatalog]
+}
+
+// Only the gateway reads shared snapshots. Mutation handlers always decode
+// private catalogs, and authorization decisions are never cached.
+type gatewayCatalog struct {
+	revision int64
+	catalog  forkcompute.Catalog
 }
 
 func (api *API) forkComputeProtocol(next http.Handler) http.Handler {
@@ -45,7 +54,11 @@ func (api *API) registerForkCompute(r chi.Router, key, login func(http.Handler) 
 	if api.Experiments.Enabled(codersdk.ExperimentForkCompute) {
 		adapters = append([]forkcompute.Adapter{forkcompute.NewGit(), forkcompute.NewModules()}, forkcompute.NewApps()...)
 	}
-	c := computeAPI{api, forkcompute.NewRegistry(adapters...)}
+	c := computeAPI{
+		API:             api,
+		adapters:        forkcompute.NewRegistry(adapters...),
+		gatewayCatalogs: tlru.New[uuid.UUID](tlru.ConstantCost[gatewayCatalog], 4),
+	}
 	gate := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !api.Experiments.Enabled(codersdk.ExperimentForkCompute) {
@@ -177,13 +190,29 @@ func computeID(r *http.Request, param string) uuid.UUID {
 // @Tags Organizations
 // @Produce json
 // @Param organization path string true "Organization ID or name"
-// @Success 200 {object} computeInventory
+// @Param limit query int false "Workspace page size, default and maximum 50"
+// @Param offset query int false "Workspace offset. External instances appear at offset zero only."
+// @Success 200 {object} codersdk.ForkComputeInventory
 // @Router /api/v2/organizations/{organization}/compute [get]
 // @x-apidocgen {"skip": true}
 func (c computeAPI) inventory(w http.ResponseWriter, r *http.Request, s *computeSession) {
-	items := s.catalog.Inventory(c.adapters, s.org, s.user, s.admin, c.check(r.Context(), s))
-	rows, err := c.Database.GetWorkspaces(r.Context(), database.GetWorkspacesParams{OrganizationID: s.org, RequesterID: s.user})
-	if err != nil {
+	page, ok := ParsePagination(w, r)
+	if !ok {
+		return
+	}
+	const maxWorkspaces = 50
+	if page.Limit == 0 || page.Limit > maxWorkspaces {
+		page.Limit = maxWorkspaces
+	}
+	items := []codersdk.ForkComputeInstance{}
+	if page.Offset == 0 {
+		items = s.catalog.Inventory(c.adapters, s.org, s.user, s.admin, c.check(r.Context(), s))
+	}
+	rows, err := c.Database.GetWorkspaces(r.Context(), database.GetWorkspacesParams{
+		OrganizationID: s.org, RequesterID: s.user,
+		Limit: int32(page.Limit), Offset: int32(page.Offset), WithSummary: true,
+	})
+	if err != nil || len(rows) == 0 {
 		httpapi.InternalServerError(w, errors.New("cannot list workspaces"))
 		return
 	}
@@ -195,19 +224,16 @@ func (c computeAPI) inventory(w http.ResponseWriter, r *http.Request, s *compute
 		if row.LatestBuildError.Valid && row.LatestBuildError.String != "" {
 			health = "degraded"
 		}
-		items = append(items, forkcompute.Item{
+		items = append(items, codersdk.ForkComputeInstance{
 			ID: row.ID, Name: row.Name, Type: "workspace/v1", Profile: row.TemplateName, Version: 1,
 			Operator: "Coder", Management: "native", Owner: row.OwnerUsername, Lifetime: "workspace",
-			Observation: forkcompute.Observation{Health: health, ObservedAt: row.LatestBuildCompletedAt.Time},
-			Operations:  []string{}, Bindings: []forkcompute.Binding{},
+			ForkComputeObservation: forkcompute.Observation{Health: health, ObservedAt: row.LatestBuildCompletedAt.Time},
+			Operations:             []string{}, Bindings: []forkcompute.Binding{},
 		})
 	}
-	httpapi.Write(r.Context(), w, http.StatusOK, computeInventory{CanManage: s.admin, Instances: items})
-}
-
-type computeInventory struct {
-	CanManage bool               `json:"can_manage"`
-	Instances []forkcompute.Item `json:"instances"`
+	httpapi.Write(r.Context(), w, http.StatusOK, codersdk.ForkComputeInventory{
+		CanManage: s.admin, Instances: items, WorkspaceCount: rows[0].Count,
+	})
 }
 
 // @Summary Approve compute profile
@@ -404,7 +430,7 @@ func (c computeAPI) check(ctx context.Context, s *computeSession) func(forkcompu
 // @Produce json
 // @Param organization path string true "Organization ID or name"
 // @Param request body computeBindingRequest true "Grant"
-// @Success 201 {object} forkcompute.Binding
+// @Success 201 {object} codersdk.ForkComputeBinding
 // @Router /api/v2/organizations/{organization}/compute/bindings [post]
 // @x-apidocgen {"skip": true}
 func (c computeAPI) bind(w http.ResponseWriter, r *http.Request, s *computeSession) {
@@ -503,6 +529,30 @@ func (c computeAPI) manage(w http.ResponseWriter, r *http.Request, s *computeSes
 	a.Execute(w, r, g)
 }
 
+func (c computeAPI) gatewayCatalog(ctx context.Context, org uuid.UUID) (forkcompute.Catalog, error) {
+	if snapshot, _, ok := c.gatewayCatalogs.Get(org); ok {
+		store, err := forkdb.From(c.Database)
+		if err != nil {
+			return forkcompute.Catalog{}, err
+		}
+		revision, err := store.GetComputeCatalogRevision(ctx, org)
+		if err != nil {
+			return forkcompute.Catalog{}, err
+		}
+		if revision == snapshot.revision {
+			return snapshot.catalog, nil
+		}
+	}
+	s, err := c.load(ctx, org, uuid.Nil)
+	if err != nil {
+		return forkcompute.Catalog{}, err
+	}
+	if s.revision > 0 {
+		c.gatewayCatalogs.Set(org, gatewayCatalog{s.revision, s.catalog}, time.Minute)
+	}
+	return s.catalog, nil
+}
+
 func (c computeAPI) gateway(w http.ResponseWriter, r *http.Request) {
 	org, binding := computeID(r, "organization"), computeID(r, "binding")
 	if org == uuid.Nil || binding == uuid.Nil {
@@ -516,11 +566,11 @@ func (c computeAPI) gateway(w http.ResponseWriter, r *http.Request) {
 		}
 		//nolint:gocritic // Resolve the app session as the user authenticated by the one-time code.
 		ctx := dbauthz.As(r.Context(), actor)
-		s, err := c.load(ctx, org, user)
+		catalog, err := c.gatewayCatalog(ctx, org)
 		if err != nil {
 			return forkcompute.Grant{}, err
 		}
-		_, g, err := s.catalog.Authorize(c.adapters, org, binding, user, c.check(ctx, s))
+		_, g, err := catalog.Authorize(c.adapters, org, binding, user, c.check(ctx, &computeSession{org: org, user: user}))
 		return g, err
 	})
 }

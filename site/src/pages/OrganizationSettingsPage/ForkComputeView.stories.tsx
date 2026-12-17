@@ -13,6 +13,7 @@ const meta = {
 	args: {
 		inventory: {
 			can_manage: true,
+			workspace_count: 1,
 			instances: [MockComputeGit, MockComputeWorkspace, MockComputeApp],
 		},
 		pending: false,
@@ -35,12 +36,13 @@ export const ReadOnly: Story = {
 	args: {
 		inventory: {
 			can_manage: false,
+			workspace_count: 0,
 			instances: [mockReadOnlyGit],
 		},
 	},
 };
 export const Empty: Story = {
-	args: { inventory: { can_manage: true, instances: [] } },
+	args: { inventory: { can_manage: true, workspace_count: 0, instances: [] } },
 };
 export const Loading: Story = { args: { inventory: undefined } };
 export const ErrorState: Story = {
@@ -62,7 +64,13 @@ const mockLongScopeGit = {
 };
 
 export const RevokeBinding: Story = {
-	args: { inventory: { can_manage: true, instances: [mockLongScopeGit] } },
+	args: {
+		inventory: {
+			can_manage: true,
+			workspace_count: 0,
+			instances: [mockLongScopeGit],
+		},
+	},
 	play: async ({ canvasElement }) => {
 		await userEvent.click(
 			within(canvasElement).getByRole("button", { name: /Revoke/ }),

@@ -6,13 +6,29 @@ import {
 	revokeComputeBinding,
 } from "#/api/forkCompute";
 
+/** Maximum workspace page size supported by the inventory API. */
+export const computePageSize = 50;
+
+const inventoryKey = (organizationId: string) => [
+	"organization",
+	organizationId,
+	"compute",
+];
+
 /** Refresh server-assessed health as observations age. */
-export const computeInventory = (organizationId: string) =>
+export const computeInventory = (organizationId: string, page = 1) =>
 	queryOptions({
-		queryKey: ["organization", organizationId, "compute"],
+		queryKey: [...inventoryKey(organizationId), page],
+		// Never redisplay an inactive page after another page was denied.
+		gcTime: 0,
 		queryFn: async ({ signal }) => {
 			try {
-				return await getComputeInventory(organizationId, signal);
+				return await getComputeInventory(
+					organizationId,
+					(page - 1) * computePageSize,
+					computePageSize,
+					signal,
+				);
 			} catch (error) {
 				const status = isAxiosError(error) ? error.response?.status : undefined;
 				if (status === 401 || status === 403 || status === 404) {
@@ -37,6 +53,6 @@ export const updateComputeInventory = (
 				: revokeComputeBinding(organizationId, action.bindingId),
 		onSettled: () =>
 			client.invalidateQueries({
-				queryKey: computeInventory(organizationId).queryKey,
+				queryKey: inventoryKey(organizationId),
 			}),
 	});

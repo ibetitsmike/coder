@@ -52,6 +52,7 @@ A concurrent catalog edit returns `409`. Reload inventory before retrying.
    Coder resolves the task owner, worker and start time. A different token, a completed or restarted turn, or a changed membership cannot renew access.
    Keep the token in the runner, never in a shared workspace. Destroy it after the turn. A binding without these fields is an identity grant, not proof of task isolation.
 4. `GET` the base path to list authorized instances and operations. Workspace entries come from the existing workspace query.
+   `limit` controls workspace page size (default and maximum 50). Advance `offset` by the page size until you reach `workspace_count`. Only the first page includes external instances.
    `POST /probes/{id}` refreshes health. Observations older than five minutes are unknown. Missing usage or cost is unreported, not zero.
    `DELETE /bindings/{id}` stops renewal. Short-lived credentials already issued may remain valid until expiry.
 

@@ -56,11 +56,9 @@ func TestForkComputeAuthorization(t *testing.T) {
 		ID uuid.UUID `json:"id"`
 	}
 	call(admin, http.MethodPost, "/instances", forkcompute.Instance{Name: "modules", Profile: p.Name, Version: p.Version, Settings: json.RawMessage(`{}`)}, 201, &instance)
-	inventory := func(client *codersdk.Client) []forkcompute.Item {
+	inventory := func(client *codersdk.Client) []codersdk.ForkComputeInstance {
 		t.Helper()
-		var result struct {
-			Instances []forkcompute.Item `json:"instances"`
-		}
+		var result codersdk.ForkComputeInventory
 		call(client, http.MethodGet, "", nil, 200, &result)
 		return result.Instances
 	}
@@ -111,10 +109,21 @@ func TestForkComputeAuthorization(t *testing.T) {
 	template := coderdtest.CreateTemplate(t, admin, org, version.ID)
 	ws := coderdtest.CreateWorkspace(t, member, template.ID)
 	coderdtest.AwaitWorkspaceBuildJobCompleted(t, member, ws.LatestBuild.ID)
-	items := inventory(admin)
-	require.Len(t, items, 2)
-	require.Equal(t, ws.ID, items[1].ID)
-	require.Equal(t, "workspace/v1", items[1].Type)
+	second := coderdtest.CreateWorkspace(t, admin, template.ID)
+	coderdtest.AwaitWorkspaceBuildJobCompleted(t, admin, second.LatestBuild.ID)
+	var page codersdk.ForkComputeInventory
+	call(admin, http.MethodGet, "?limit=1", nil, 200, &page)
+	require.Len(t, page.Instances, 2)
+	require.Equal(t, int64(2), page.WorkspaceCount)
+	require.Equal(t, instance.ID, page.Instances[0].ID)
+	require.Equal(t, second.ID, page.Instances[1].ID)
+	call(admin, http.MethodGet, "?limit=1&offset=1", nil, 200, &page)
+	require.Len(t, page.Instances, 1)
+	require.Equal(t, int64(2), page.WorkspaceCount)
+	require.Equal(t, ws.ID, page.Instances[0].ID)
+	require.Equal(t, "workspace/v1", page.Instances[0].Type)
+	adminDeletion := coderdtest.CreateWorkspaceBuild(t, admin, second, database.WorkspaceTransitionDelete)
+	coderdtest.AwaitWorkspaceBuildJobCompleted(t, admin, adminDeletion.ID)
 	deletion := coderdtest.CreateWorkspaceBuild(t, member, ws, database.WorkspaceTransitionDelete)
 	coderdtest.AwaitWorkspaceBuildJobCompleted(t, member, deletion.ID)
 	remaining := inventory(member)
