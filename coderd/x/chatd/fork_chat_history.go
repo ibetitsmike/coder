@@ -180,7 +180,7 @@ func (p *Server) runChatHistory(ctx context.Context, chat database.Chat, args ch
 	case "list_items":
 		return p.listHistoryItems(ctx, chat, windows, args)
 	case "search":
-		return searchChatHistory(ctx, fdb, chat, windows, args)
+		return searchChatHistory(ctx, fdb, chat, windows, args, p.forkChildMemoryHistoryFilter(ctx, chat, chat))
 	default:
 		return p.readHistoryItem(ctx, chat, windows, args)
 	}
@@ -307,6 +307,7 @@ func (p *Server) listHistoryItems(ctx context.Context, chat database.Chat, windo
 		NextAfterID: max(args.AfterID, window.after),
 	}
 	usedBytes := 0
+	withholdMemory := p.forkChildMemoryHistoryFilter(ctx, chat, chat)
 	for scanned := 0; scanned < maxTranscriptScanRows; {
 		rows, err := p.db.GetChatMessagesByChatIDAscPaginated(ctx, database.GetChatMessagesByChatIDAscPaginatedParams{
 			ChatID:   chat.ID,
@@ -322,6 +323,7 @@ func (p *Server) listHistoryItems(ctx context.Context, chat database.Chat, windo
 			}
 			scanned++
 			if message, ok := historyMessage(row); ok {
+				message.Parts = withholdMemory(message.Parts)
 				item := chatHistoryItem{
 					ID:        message.ID,
 					Role:      message.Role,
@@ -391,7 +393,7 @@ func historyPreview(parts []codersdk.ChatMessagePart) string {
 	return strings.ToValidUTF8(preview[:historyPreviewBytes-3], "") + "..."
 }
 
-func searchChatHistory(ctx context.Context, fdb forkdb.Store, chat database.Chat, windows []chatHistoryWindow, args chatHistoryArgs) (chatHistorySearchResult, error) {
+func searchChatHistory(ctx context.Context, fdb forkdb.Store, chat database.Chat, windows []chatHistoryWindow, args chatHistoryArgs, withholdMemory func([]codersdk.ChatMessagePart) []codersdk.ChatMessagePart) (chatHistorySearchResult, error) {
 	if len(args.Query) < minHistoryQueryBytes || len(args.Query) > maxHistoryQueryBytes {
 		return chatHistorySearchResult{}, xerrors.Errorf("query must be %d to %d bytes", minHistoryQueryBytes, maxHistoryQueryBytes)
 	}
@@ -439,6 +441,7 @@ func searchChatHistory(ctx context.Context, fdb forkdb.Store, chat database.Chat
 		// The SQL match also hits JSON keys and parts the transcript
 		// drops, so a row counts only when a part it shows matches.
 		if ok {
+			message.Parts = withholdMemory(message.Parts)
 			if part, snippet, found := historyMatch(message.Parts, query, jsonQuery); found {
 				match := chatHistoryMatch{
 					ID:        message.ID,
@@ -547,6 +550,7 @@ func (p *Server) readHistoryItem(ctx context.Context, chat database.Chat, window
 	if !ok {
 		return nil, xerrors.Errorf("message %d has no readable content", args.ID)
 	}
+	message.Parts = p.forkChildMemoryHistoryFilter(ctx, chat, chat)(message.Parts)
 	window := historyWindowOf(windows, row.ID)
 	if window == "" {
 		return nil, xerrors.Errorf("message %d is from before the chat was cleared", args.ID)
