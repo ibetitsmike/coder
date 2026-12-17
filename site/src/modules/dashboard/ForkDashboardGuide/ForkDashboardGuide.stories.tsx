@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { Outlet } from "react-router";
 import { spyOn, userEvent, within } from "storybook/test";
 import { forkDashboardGuideApi } from "#/api/forkDashboardGuide";
 import {
@@ -11,15 +12,37 @@ import {
 	withDashboardProvider,
 } from "#/testHelpers/storybook";
 import { ForkDashboardGuide } from "./ForkDashboardGuide";
+import { forkDashboardGuides } from "./forkDashboardGuideCatalog";
 
 const meta: Meta<typeof ForkDashboardGuide> = {
 	title: "modules/dashboard/ForkDashboardGuide",
 	component: ForkDashboardGuide,
 	decorators: [withDashboardProvider, withAuthProvider],
+	render: () => (
+		<>
+			<ForkDashboardGuide />
+			<Outlet />
+		</>
+	),
 	parameters: {
 		experiments: ["fork-dashboard-guide"],
 		user: MockUserOwner,
 		permissions: { ...MockPermissions, viewDeploymentStats: false },
+		reactRouter: {
+			routing: [
+				{
+					path: "/",
+					useStoryElement: true,
+					children: [
+						{
+							path: "workspaces",
+							element: <button type="button">New workspace</button>,
+						},
+						{ path: "agents", element: <p>Agents page</p> },
+					],
+				},
+			],
+		},
 	},
 	beforeEach: () => {
 		spyOn(forkDashboardGuideApi, "ask").mockResolvedValue({
@@ -39,6 +62,13 @@ const ask = async (canvasElement: HTMLElement, question: string) => {
 	await userEvent.type(canvas.getByLabelText("How do I..."), question);
 	await userEvent.click(canvas.getByRole("button", { name: "Ask" }));
 	return canvas;
+};
+
+const answerWithGuide = (guide_id: "create_workspace" | "start_chat") => () => {
+	spyOn(forkDashboardGuideApi, "ask").mockResolvedValue({
+		answer: "Synthetic answer from the configured model.",
+		guide_id,
+	});
 };
 
 export const Closed: Story = {};
@@ -88,5 +118,55 @@ export const NoOrganization: Story = {
 			canvas.getByRole("button", { name: "Dashboard guide" }),
 		);
 		await canvas.findByText(/not a member of an organization/);
+	},
+};
+
+export const AnsweredWithGuide: Story = {
+	beforeEach: answerWithGuide("create_workspace"),
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I create a workspace?");
+		await canvas.findByRole("button", { name: "Show me" });
+	},
+};
+
+export const Found: Story = {
+	beforeEach: answerWithGuide("create_workspace"),
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I create a workspace?");
+		await userEvent.click(
+			await canvas.findByRole("button", { name: "Show me" }),
+		);
+		await canvas.findByText("The control is highlighted and focused.");
+	},
+};
+
+export const Missing: Story = {
+	beforeEach: answerWithGuide("start_chat"),
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I start a chat?");
+		await userEvent.click(
+			await canvas.findByRole("button", { name: "Show me" }),
+		);
+		await canvas.findByText(
+			forkDashboardGuides.start_chat.missingReason,
+			{},
+			{ timeout: 5000 },
+		);
+	},
+};
+
+export const Denied: Story = {
+	beforeEach: answerWithGuide("create_workspace"),
+	parameters: {
+		permissions: { createWorkspace: false },
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I create a workspace?");
+		await userEvent.click(
+			await canvas.findByRole("button", { name: "Show me" }),
+		);
+		await canvas.findByText(
+			forkDashboardGuides.create_workspace.denial?.reason ?? "",
+		);
 	},
 };

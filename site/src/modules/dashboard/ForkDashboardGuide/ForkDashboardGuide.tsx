@@ -1,9 +1,19 @@
 import { cn } from "cn";
 import { CompassIcon, XIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import {
+	useEffect,
+	useId,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import { useMutation } from "react-query";
+import { useLocation, useNavigate } from "react-router";
 import { askForkDashboardGuideMutation } from "#/api/queries/forkDashboardGuide";
-import { ForkDashboardGuideMaxQuestionRunes } from "#/api/typesGenerated";
+import {
+	type ForkDashboardGuideID,
+	ForkDashboardGuideMaxQuestionRunes,
+} from "#/api/typesGenerated";
 import { ErrorAlert } from "#/components/Alert/ErrorAlert";
 import { Button } from "#/components/Button/Button";
 import { Label } from "#/components/Label/Label";
@@ -14,6 +24,25 @@ import {
 	getMemberOrganizations,
 	useDashboard,
 } from "#/modules/dashboard/useDashboard";
+import { forkDashboardGuides } from "./forkDashboardGuideCatalog";
+
+/** How long "Show me" waits for the control to render on its page. */
+export const forkDashboardGuideControlTimeoutMs = 3000;
+
+type ShowMeRequest = {
+	guideId: ForkDashboardGuideID;
+	attempt: number;
+	denied: boolean;
+};
+
+// The control lives in another page's DOM, so the panel watches the
+// document while a request is active.
+const subscribeToDocument = (onChange: () => void) => {
+	const observer = new MutationObserver(onChange);
+	observer.observe(document.body, { childList: true, subtree: true });
+	return () => observer.disconnect();
+};
+const subscribeToNothing = () => () => {};
 
 /** The dashboard guide panel, shown only with the fork-dashboard-guide experiment. */
 export const ForkDashboardGuide: React.FC = () => {
@@ -31,18 +60,107 @@ const ForkDashboardGuidePanel: React.FC = () => {
 	const organization =
 		memberOrganizations.find((org) => org.is_default) ??
 		memberOrganizations.at(0);
+	const navigate = useNavigate();
+	const { pathname } = useLocation();
 	const [isOpen, setIsOpen] = useState(false);
 	const [question, setQuestion] = useState("");
+	const [showMe, setShowMe] = useState<ShowMeRequest>();
+	const [attempts, setAttempts] = useState(0);
+	const [timedOutAttempt, setTimedOutAttempt] = useState(0);
+	const [previousPathname, setPreviousPathname] = useState(pathname);
 	const ask = useMutation(askForkDashboardGuideMutation());
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const questionId = useId();
 	const titleId = useId();
 
+	// A request ends when the user leaves the page it pointed to.
+	if (pathname !== previousPathname) {
+		setPreviousPathname(pathname);
+		if (showMe && pathname !== forkDashboardGuides[showMe.guideId].route) {
+			setShowMe(undefined);
+		}
+	}
+
+	const guideId = ask.data?.guide_id;
+	const activeShowMe =
+		showMe &&
+		!showMe.denied &&
+		pathname === forkDashboardGuides[showMe.guideId].route
+			? showMe
+			: undefined;
+	const activeAttempt = activeShowMe?.attempt ?? 0;
+	const control = useSyncExternalStore(
+		activeShowMe ? subscribeToDocument : subscribeToNothing,
+		() =>
+			activeShowMe
+				? forkDashboardGuides[activeShowMe.guideId].findControl()
+				: null,
+	);
+
+	useEffect(() => {
+		if (!control || !activeAttempt) {
+			return;
+		}
+		const previousOutline = control.style.outline;
+		control.style.outline = "2px solid var(--color-content-link)";
+		control.scrollIntoView({ block: "center" });
+		control.focus();
+		return () => {
+			control.style.outline = previousOutline;
+		};
+	}, [control, activeAttempt]);
+
+	useEffect(() => {
+		if (!activeAttempt) {
+			return;
+		}
+		const timeout = setTimeout(
+			() => setTimedOutAttempt(activeAttempt),
+			forkDashboardGuideControlTimeoutMs,
+		);
+		return () => clearTimeout(timeout);
+	}, [activeAttempt]);
+
+	const showGuide = (id: ForkDashboardGuideID) => {
+		const guide = forkDashboardGuides[id];
+		const attempt = attempts + 1;
+		const denied = Boolean(
+			guide.denial && !guide.denial.isAllowed(permissions),
+		);
+		setAttempts(attempt);
+		setShowMe({ guideId: id, attempt, denied });
+		if (!denied) {
+			void navigate(guide.route);
+		}
+	};
+
+	const showMeStatus = (): string | undefined => {
+		if (!showMe) {
+			return undefined;
+		}
+		const guide = forkDashboardGuides[showMe.guideId];
+		if (showMe.denied) {
+			return guide.denial?.reason;
+		}
+		if (!activeShowMe) {
+			return undefined;
+		}
+		if (control) {
+			return "The control is highlighted and focused.";
+		}
+		if (timedOutAttempt === activeShowMe.attempt) {
+			return guide.missingReason;
+		}
+		return "Looking for the control on this page.";
+	};
+
 	const close = () => {
 		setIsOpen(false);
+		setShowMe(undefined);
 		triggerRef.current?.focus();
 	};
 	const trimmed = question.trim();
+	const answeredGuide = guideId ? forkDashboardGuides[guideId] : undefined;
 
 	return (
 		// The offset keeps the guide above the deployment banner, as
@@ -82,6 +200,7 @@ const ForkDashboardGuidePanel: React.FC = () => {
 						onSubmit={(event) => {
 							event.preventDefault();
 							if (organization) {
+								setShowMe(undefined);
 								ask.mutate({
 									organizationId: organization.id,
 									question: trimmed,
@@ -115,7 +234,28 @@ const ForkDashboardGuidePanel: React.FC = () => {
 					)}
 					{ask.isError && <ErrorAlert error={ask.error} />}
 					{ask.data && (
-						<p className="m-0 whitespace-pre-wrap text-sm">{ask.data.answer}</p>
+						<div className="flex flex-col gap-2 text-sm">
+							<p className="m-0 whitespace-pre-wrap">{ask.data.answer}</p>
+							{answeredGuide && guideId && (
+								<div className="flex flex-col gap-2 rounded border border-border p-3">
+									<p className="m-0 font-semibold">{answeredGuide.title}</p>
+									<p className="m-0 text-content-secondary">
+										{answeredGuide.explanation}
+									</p>
+									<Button
+										variant="outline"
+										size="sm"
+										className="self-start"
+										onClick={() => showGuide(guideId)}
+									>
+										Show me
+									</Button>
+								</div>
+							)}
+							<p role="status" className="m-0 text-content-secondary">
+								{showMeStatus()}
+							</p>
+						</div>
 					)}
 				</aside>
 			)}

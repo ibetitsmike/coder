@@ -27,3 +27,10 @@ With the experiment on, every dashboard page has a "Dashboard guide" button in t
 Open it, type a question and select "Ask".
 The panel asks your default organization, or your first organization when none is the default.
 Press Escape to close the panel, and focus returns to the "Dashboard guide" button.
+
+When the answer names a guide, the panel shows its steps and a "Show me" button.
+"Show me" opens the page that holds the control, then outlines and focuses that control.
+The guide can reach only the three controls in its catalog, and it never presses one for you.
+When you can't create workspaces, the workspace guide explains that and stays on the current page.
+When the control doesn't appear within 3 seconds, the panel says why it may be missing.
+Leaving that page or closing the panel removes the outline.
