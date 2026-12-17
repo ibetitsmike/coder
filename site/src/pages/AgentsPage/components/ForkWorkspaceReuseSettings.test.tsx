@@ -20,6 +20,7 @@ import {
 	MockOrganization,
 	MockOrganization2,
 	MockUserOwner,
+	mockApiError,
 } from "#/testHelpers/entities";
 import {
 	MockForkWorkspaceReuseConfirmation,
@@ -44,6 +45,7 @@ type RenderOptions = {
 	organizations?: Organization[];
 	memberOf?: string[];
 	confirmation?: ForkMemberWorkspaceReuseConfirmation;
+	firstLoadFails?: boolean;
 };
 
 const renderSettings = ({
@@ -51,6 +53,7 @@ const renderSettings = ({
 	organizations = [MockOrganization],
 	memberOf = [MockOrganization.id],
 	confirmation = MockForkWorkspaceReuseConfirmation,
+	firstLoadFails = false,
 }: RenderOptions = {}) => {
 	auth.user = { ...MockUserOwner, organization_ids: memberOf };
 	// The fake server keeps the saved preference so a refetch returns it.
@@ -58,6 +61,13 @@ const renderSettings = ({
 	const getConfirmation = vi
 		.spyOn(forkWorkspaceReuseApi, "getMyWorkspaceReuseConfirmation")
 		.mockImplementation(async () => stored);
+	if (firstLoadFails) {
+		getConfirmation.mockRejectedValueOnce(
+			mockApiError({
+				message: "Failed to load your workspace reuse preference.",
+			}),
+		);
+	}
 	const updatePreference = vi
 		.spyOn(forkWorkspaceReuseApi, "updateMyWorkspaceReusePreference")
 		.mockImplementation(async (_, req) => {
@@ -108,6 +118,27 @@ describe("ForkWorkspaceReuseSettings", () => {
 
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(getConfirmation).not.toHaveBeenCalled();
+	});
+
+	it("shows a load error and loads the preference again on retry", async () => {
+		const { getConfirmation, updatePreference } = renderSettings({
+			firstLoadFails: true,
+		});
+		const user = userEvent.setup();
+
+		await screen.findByText("Failed to load your workspace reuse preference.");
+		expect(
+			screen.queryByRole("switch", { name: "Ask before attaching workspaces" }),
+		).not.toBeInTheDocument();
+		await user.click(
+			screen.getByRole("button", {
+				name: "Retry loading your workspace reuse preference",
+			}),
+		);
+
+		expect(await preferenceSwitch()).toBeChecked();
+		expect(getConfirmation).toHaveBeenCalledTimes(2);
+		expect(updatePreference).not.toHaveBeenCalled();
 	});
 
 	it("asks by default and lets the member opt out", async () => {

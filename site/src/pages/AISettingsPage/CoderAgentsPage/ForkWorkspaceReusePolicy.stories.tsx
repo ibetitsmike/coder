@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { spyOn } from "storybook/test";
+import { API } from "#/api/api";
 import { organizationWorkspaceReusePolicyKey } from "#/api/queries/forkWorkspaceReuse";
-import { MockDefaultOrganization } from "#/testHelpers/entities";
+import { MockDefaultOrganization, mockApiError } from "#/testHelpers/entities";
 import {
 	MockForkWorkspaceReuseMandatedPolicy,
 	MockForkWorkspaceReusePolicy,
@@ -62,5 +64,19 @@ export const ExperimentOff: Story = {
 				data: MockForkWorkspaceReusePolicy,
 			},
 		],
+	},
+};
+
+export const Loading: Story = {
+	beforeEach: () => {
+		spyOn(API.getAxiosInstance(), "get").mockReturnValue(new Promise(() => {}));
+	},
+};
+
+export const LoadError: Story = {
+	beforeEach: () => {
+		spyOn(API.getAxiosInstance(), "get").mockRejectedValue(
+			mockApiError({ message: "Failed to load the workspace reuse policy." }),
+		);
 	},
 };
