@@ -708,7 +708,7 @@ func (p *Server) buildTurnEnvironment(
 	memoryStore, memoryProjectName, hasMemory := p.resolveProjectMemory(ctx, chat)
 	memoryIndex := ""
 	if hasMemory {
-		memoryIndex = chattool.FormatMemoryGuidance(memoryProjectName)
+		memoryIndex = forkMemoryGuidance(chat, memoryProjectName)
 	}
 
 	storeChatAttachment := p.newStoreChatAttachmentFunc(&workspaceCtx)
@@ -851,7 +851,7 @@ func (p *Server) buildTurnEnvironment(
 	}
 	tools, _ = appendCurrentSkillTools(tools)
 	if hasMemory {
-		tools = append(tools, chattool.ReadMemory(memoryStore), chattool.SaveMemory(memoryStore, memoryProjectName), chattool.DeleteMemory(memoryStore, memoryProjectName), chattool.ConsolidateMemory(memoryStore, memoryProjectName))
+		tools = append(tools, forkMemoryTools(chat, memoryStore, memoryProjectName)...)
 	}
 	if advisorRuntime != nil {
 		tools = append(tools, chatadvisor.Tool(chatadvisor.ToolOptions{
@@ -2138,7 +2138,8 @@ func toolAllowedForTurn(
 	if !mode.Valid || mode.ChatPlanMode != database.ChatPlanModePlan {
 		return true
 	}
-	if builtinPlanToolAllowed(tool.Info().Name, !parentChatID.Valid) {
+	// Fork: a child chat keeps read_memory in plan mode (fork-child-memory).
+	if builtinPlanToolAllowed(tool.Info().Name, !parentChatID.Valid) || tool.Info().Name == chattool.ReadMemoryToolName {
 		return true
 	}
 	mcpTool, ok := tool.(mcpclient.MCPToolIdentifier)
@@ -2185,7 +2186,7 @@ func activeToolNamesForTurn(
 
 func exploreToolAllowed(tool fantasy.AgentTool) bool {
 	switch tool.Info().Name {
-	case "read_file", "execute", "process_output", "read_skill", "read_skill_file", workflowReportToolName:
+	case "read_file", "execute", "process_output", "read_skill", "read_skill_file", workflowReportToolName, chattool.ReadMemoryToolName:
 		return true
 	}
 	// Org tools use the spawn-time snapshot; inline tools require

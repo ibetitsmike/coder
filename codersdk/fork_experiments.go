@@ -33,6 +33,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkChatScratch,
 	ExperimentForkSpawnFailures,
 	ExperimentForkChildDefaults,
+	ExperimentForkChildMemory,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -142,6 +143,11 @@ const ExperimentForkSpawnFailures Experiment = "fork-spawn-failures"
 // reasoning effort, so the child keeps an effort the user picked for the
 // parent instead of falling back to the model's default effort.
 const ExperimentForkChildDefaults Experiment = "fork-child-defaults"
+
+// ExperimentForkChildMemory gives a child chat read-only access to the root
+// chat's project memory: the memory index and read_memory, when the child's
+// owner can use the project and no spawn, agent type or ancestor opted out.
+const ExperimentForkChildMemory Experiment = "fork-child-memory"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".

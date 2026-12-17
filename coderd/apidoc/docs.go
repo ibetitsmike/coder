@@ -32849,7 +32849,8 @@ const docTemplate = `{
                 "fork-tool-ordering",
                 "fork-chat-scratch",
                 "fork-spawn-failures",
-                "fork-child-defaults"
+                "fork-child-defaults",
+                "fork-child-memory"
             ],
             "x-enum-comments": {
                 "ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
@@ -32894,6 +32895,7 @@ const docTemplate = `{
                 "Enables webhook and scheduled automations that deliver prompts to agent chats.",
                 "Enables skills and MCP servers from Agent Plugins (agent-plugins.org) in workspaces.",
                 "Enables workspace previews in Coder Agents.",
+                "",
                 "",
                 "",
                 "",
@@ -32961,7 +32963,8 @@ const docTemplate = `{
                 "ExperimentForkToolOrdering",
                 "ExperimentForkChatScratch",
                 "ExperimentForkSpawnFailures",
-                "ExperimentForkChildDefaults"
+                "ExperimentForkChildDefaults",
+                "ExperimentForkChildMemory"
             ]
         },
         "codersdk.ExperimentRule": {

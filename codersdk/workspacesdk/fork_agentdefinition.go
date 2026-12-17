@@ -27,6 +27,9 @@ type AgentDefinition struct {
 	Tools           []string
 	DisallowedTools []string
 	ReadOnly        bool
+	// NoProjectMemory is set by project_memory: false. A child of this type
+	// and its descendants get no project memory (fork-child-memory).
+	NoProjectMemory bool
 	MCPMode         AgentDefinitionMCPMode
 	// MCPServers names the allowed MCP servers when MCPMode is
 	// AgentDefinitionMCPNamed.
@@ -74,6 +77,7 @@ var agentDefinitionKnownKeys = map[string]struct{}{
 	"disallowed_tools": {},
 	"disallowedTools":  {},
 	"readonly":         {},
+	"project_memory":   {},
 	"mcp":              {},
 	"mcpServers":       {},
 	"base_type":        {},
@@ -171,6 +175,13 @@ func ParseAgentDefinition(content, fallbackName string) (AgentDefinition, error)
 			return AgentDefinition{}, xerrors.New(`front-matter field "readonly" must be a boolean`)
 		}
 		def.ReadOnly = readOnly
+	}
+	if v, ok := fm["project_memory"]; ok {
+		projectMemory, isBool := v.(bool)
+		if !isBool {
+			return AgentDefinition{}, xerrors.New(`front-matter field "project_memory" must be a boolean`)
+		}
+		def.NoProjectMemory = !projectMemory
 	}
 	mcpWarnings, err := parseAgentMCP(fm, &def)
 	if err != nil {

@@ -104,6 +104,7 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 		// an error.
 		tools = p.withForkSpawnModel(tools, chat)
 	}
+	tools = p.withForkChildMemorySpawn(tools)
 	tools = p.withForkReplaySafeSpawn(tools, chat)
 	if p.nestedSubagentsEnabled() {
 		tools = p.withForkArchiveAgent(tools, chat)

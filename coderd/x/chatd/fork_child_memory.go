@@ -1,0 +1,193 @@
+package chatd
+
+// This file is fork code: the fork-child-memory experiment. Upstream only a
+// root chat in a project has project memory. With the experiment a child chat
+// reads the memory of its root chat's project: it gets the memory index and
+// read_memory, never the tools that change memories. The child's owner must be
+// able to use the project on every turn, as for the root chat, so a revoked
+// share removes the index and read_memory at the child's next turn. A
+// spawn_agent call can set project_memory to false, and so can an agent
+// definition. Either labels the child, and a chat whose own label or an
+// ancestor's label opts out gets no memory.
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"reflect"
+
+	"charm.land/fantasy"
+	"charm.land/fantasy/schema"
+	"github.com/sqlc-dev/pqtype"
+	"golang.org/x/xerrors"
+
+	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
+	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/workspacesdk"
+)
+
+const (
+	// childMemoryLabel set to childMemoryOff opts a chat and its
+	// descendants out of project memory.
+	childMemoryLabel = "coder_project_memory"
+	childMemoryOff   = "off"
+)
+
+// childMemoryGuidance is the memory block of a child chat's system prompt. It
+// leaves out the root chat's guidance on saving, since a child cannot save.
+const childMemoryGuidance = "Memory is durable context shared by every chat in the project %q, including chats started by other users the project is shared with. " +
+	"This chat can read memories but cannot save, change, or delete them. If you learn something worth saving, say so in your report to the parent agent. " +
+	"The memory index is in the conversation: a <project-memory-index> message lists every saved memory, and <project-memory-index-update> messages at the start of later turns list what changed. " +
+	"When a question might be answered by a memory in the index, call read_memory before answering. " +
+	"Memories may be stale or wrong; verify before relying on one."
+
+func (p *Server) childMemoryEnabled() bool {
+	return p.experiments.Enabled(codersdk.ExperimentForkChildMemory)
+}
+
+// forkResolveChildMemory is resolveProjectMemory for a child chat: the store
+// of its root chat's project, checked against the child's owner. It reports
+// ok=false when the chat or an ancestor opted out, the root chat has no
+// project, the owner cannot use the project, or a lookup fails.
+func (p *Server) forkResolveChildMemory(ctx context.Context, chat database.Chat) (store chattool.MemoryStore, projectName string, ok bool) {
+	logger := p.logger.With(slog.F("chat_id", chat.ID), slog.F("owner_id", chat.OwnerID))
+	root := chat
+	for depth := 0; ; depth++ {
+		if root.Labels[childMemoryLabel] == childMemoryOff {
+			return nil, "", false
+		}
+		if !root.ParentChatID.Valid {
+			break
+		}
+		if depth == maxAncestorWalk {
+			return nil, "", false
+		}
+		parent, err := p.db.GetChatByID(ctx, root.ParentChatID.UUID)
+		if err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				logger.Warn(ctx, "failed to load ancestor chat for project memory", slog.F("ancestor_chat_id", root.ParentChatID.UUID), slog.Error(err))
+			}
+			return nil, "", false
+		}
+		root = parent
+	}
+	if !root.ProjectID.Valid {
+		return nil, "", false
+	}
+	project, ok := p.usableChatProject(ctx, logger, root.ProjectID.UUID, chat)
+	if !ok {
+		return nil, "", false
+	}
+	return chattool.NewProjectMemoryStore(p.db, root.ProjectID.UUID, chat.OrganizationID, chat.OwnerID, p.memoryAuditor(chat)), project.Name, true
+}
+
+// forkChildMemoryIndexStore returns the store memoryIndexMessage compares a
+// child chat's index with, and due=false when no index message can be due.
+// A child without memory compares with no memories at a turn start, so the
+// memories it saw before it lost access are removed from its view, as for a
+// root chat that left its project.
+func (p *Server) forkChildMemoryIndexStore(ctx context.Context, chat database.Chat, history []database.ChatMessage) (store chattool.MemoryStore, due bool) {
+	if !p.childMemoryEnabled() {
+		return nil, false
+	}
+	store, _, ok := p.resolveProjectMemory(ctx, chat)
+	if ok {
+		return store, true
+	}
+	return nil, currentTurnStepCount(history) == 0
+}
+
+// forkMemoryGuidance is the memory block of the system prompt. A child chat
+// gets the read-only guidance.
+func forkMemoryGuidance(chat database.Chat, projectName string) string {
+	if !chat.ParentChatID.Valid {
+		return chattool.FormatMemoryGuidance(projectName)
+	}
+	return "<memory>\n" + fmt.Sprintf(childMemoryGuidance, projectName) + "\n</memory>"
+}
+
+// forkMemoryTools returns the memory tools of a chat with memory. A child chat
+// gets only read_memory.
+func forkMemoryTools(chat database.Chat, store chattool.MemoryStore, projectName string) []fantasy.AgentTool {
+	if chat.ParentChatID.Valid {
+		return []fantasy.AgentTool{chattool.ReadMemory(store)}
+	}
+	return []fantasy.AgentTool{chattool.ReadMemory(store), chattool.SaveMemory(store, projectName), chattool.DeleteMemory(store, projectName), chattool.ConsolidateMemory(store, projectName)}
+}
+
+// forkChildMemoryArgs is the optional argument forkChildMemorySpawnTool adds
+// to spawn_agent.
+type forkChildMemoryArgs struct {
+	ProjectMemory *bool `json:"project_memory,omitempty" description:"Optional. false gives the child and every chat it spawns no project memory. By default a child can read this chat's project memory."`
+}
+
+type forkChildMemoryOptOutKey struct{}
+
+// forkChildMemorySpawnTool is spawn_agent with the project_memory option.
+type forkChildMemorySpawnTool struct {
+	fantasy.AgentTool
+}
+
+// withForkChildMemorySpawn replaces the spawn_agent tool in tools, if there
+// is one, with forkChildMemorySpawnTool.
+func (p *Server) withForkChildMemorySpawn(tools []fantasy.AgentTool) []fantasy.AgentTool {
+	if !p.childMemoryEnabled() {
+		return tools
+	}
+	for i, tool := range tools {
+		if tool.Info().Name == spawnAgentToolName {
+			tools[i] = forkChildMemorySpawnTool{AgentTool: tool}
+		}
+	}
+	return tools
+}
+
+func (t forkChildMemorySpawnTool) Info() fantasy.ToolInfo {
+	info := t.AgentTool.Info()
+	info.Description += " Set project_memory to false to give the child and every chat it spawns no project memory."
+	info.Parameters = maps.Clone(info.Parameters)
+	maps.Copy(info.Parameters, schema.ToParameters(schema.Generate(reflect.TypeFor[forkChildMemoryArgs]())))
+	return info
+}
+
+func (t forkChildMemorySpawnTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	var args forkChildMemoryArgs
+	// The wrapped tool reports malformed input.
+	if err := json.Unmarshal([]byte(call.Input), &args); err == nil && args.ProjectMemory != nil && !*args.ProjectMemory {
+		ctx = context.WithValue(ctx, forkChildMemoryOptOutKey{}, true)
+	}
+	return t.AgentTool.Run(ctx, call)
+}
+
+// forkChildMemoryLabels adds the opt-out label to a new child chat's labels
+// when its spawn_agent call or its agent definition sets project_memory to
+// false.
+func (p *Server) forkChildMemoryLabels(ctx context.Context, customAgent *workspacesdk.AgentDefinition, labels pqtype.NullRawMessage) (pqtype.NullRawMessage, error) {
+	if !p.childMemoryEnabled() {
+		return labels, nil
+	}
+	optOut, _ := ctx.Value(forkChildMemoryOptOutKey{}).(bool)
+	if !optOut && (customAgent == nil || !customAgent.NoProjectMemory) {
+		return labels, nil
+	}
+	var merged database.StringMap
+	if labels.Valid && len(labels.RawMessage) > 0 {
+		if err := json.Unmarshal(labels.RawMessage, &merged); err != nil {
+			return pqtype.NullRawMessage{}, xerrors.Errorf("unmarshal child labels: %w", err)
+		}
+	}
+	if merged == nil {
+		merged = database.StringMap{}
+	}
+	merged[childMemoryLabel] = childMemoryOff
+	raw, err := json.Marshal(merged)
+	if err != nil {
+		return pqtype.NullRawMessage{}, xerrors.Errorf("marshal child labels: %w", err)
+	}
+	return pqtype.NullRawMessage{RawMessage: raw, Valid: true}, nil
+}
