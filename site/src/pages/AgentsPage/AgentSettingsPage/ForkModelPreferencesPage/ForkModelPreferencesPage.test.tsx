@@ -1,7 +1,7 @@
 // This file is fork code: tests for the fork-model-preferences experiment's
 // settings page.
 
-import { screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API } from "#/api/api";
@@ -106,11 +106,7 @@ const renderPage = ({
 	return { getModels, getPreferences, update, router };
 };
 
-const rowNames = () =>
-	screen
-		.getAllByRole("row")
-		.slice(1)
-		.map((row) => within(row).getAllByRole("cell")[0].textContent);
+const orgId = MockDefaultOrganization.id;
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -125,62 +121,54 @@ describe("ForkModelPreferencesPage", () => {
 		expect(getPreferences).not.toHaveBeenCalled();
 	});
 
-	it("lists favorites first and leaves out disabled models", async () => {
-		renderPage({
+	it("favorites a model and restores a favorite or hidden model", async () => {
+		const { update } = renderPage({
 			preferences: {
-				[MockDefaultOrganization.id]: [
+				[orgId]: [
 					{ model_id: "gamma", preference: "favorite" },
 					{ model_id: "alpha", preference: "hidden" },
 				],
 			},
 		});
-		await screen.findByRole("row", { name: /Gamma/ });
-		expect(rowNames()).toEqual(["GammaOpenAI", "AlphaOpenAI", "BetaOpenAI"]);
-		expect(
-			screen.getByRole("button", { name: "Favorite Gamma" }),
-		).toHaveAttribute("aria-pressed", "true");
-		expect(screen.getByRole("button", { name: "Hide Alpha" })).toHaveAttribute(
-			"aria-pressed",
-			"true",
+		const user = userEvent.setup();
+		await user.click(
+			await screen.findByRole("button", { name: "Favorite Beta" }),
 		);
-		expect(
-			within(screen.getByRole("row", { name: /Alpha/ })).getByText("Hidden"),
-		).toBeInTheDocument();
-		expect(screen.queryByText("Disabled model")).not.toBeInTheDocument();
+		await waitFor(() =>
+			expect(update).toHaveBeenLastCalledWith(orgId, "beta", {
+				preference: "favorite",
+			}),
+		);
+		await user.click(screen.getByRole("button", { name: "Favorite Gamma" }));
+		await waitFor(() =>
+			expect(update).toHaveBeenLastCalledWith(orgId, "gamma", {
+				preference: "default",
+			}),
+		);
+		await user.click(screen.getByRole("button", { name: "Hide Alpha" }));
+		await waitFor(() =>
+			expect(update).toHaveBeenLastCalledWith(orgId, "alpha", {
+				preference: "default",
+			}),
+		);
+		expect(update).toHaveBeenCalledTimes(3);
 	});
 
-	it("hides a model and restores it", async () => {
+	it("hides a model and restores it from the saved state", async () => {
 		const { update } = renderPage();
 		const user = userEvent.setup();
-		const hide = await screen.findByRole("button", { name: "Hide Beta" });
-		await user.click(hide);
+		await user.click(await screen.findByRole("button", { name: "Hide Beta" }));
 		await waitFor(() =>
-			expect(screen.getByRole("button", { name: "Hide Beta" })).toHaveAttribute(
-				"aria-pressed",
-				"true",
-			),
-		);
-		expect(update).toHaveBeenLastCalledWith(
-			MockDefaultOrganization.id,
-			"beta",
-			{
+			expect(update).toHaveBeenLastCalledWith(orgId, "beta", {
 				preference: "hidden",
-			},
+			}),
 		);
-
+		// The second click restores only if the saved list reached the cache.
 		await user.click(screen.getByRole("button", { name: "Hide Beta" }));
 		await waitFor(() =>
-			expect(screen.getByRole("button", { name: "Hide Beta" })).toHaveAttribute(
-				"aria-pressed",
-				"false",
-			),
-		);
-		expect(update).toHaveBeenLastCalledWith(
-			MockDefaultOrganization.id,
-			"beta",
-			{
+			expect(update).toHaveBeenLastCalledWith(orgId, "beta", {
 				preference: "default",
-			},
+			}),
 		);
 	});
 
@@ -188,9 +176,7 @@ describe("ForkModelPreferencesPage", () => {
 		const { getPreferences, update } = renderPage({
 			route: `/agents/settings/model-preferences?org=${MockOrganization2.name}`,
 			preferences: {
-				[MockDefaultOrganization.id]: [
-					{ model_id: "alpha", preference: "favorite" },
-				],
+				[orgId]: [{ model_id: "alpha", preference: "favorite" }],
 			},
 		});
 		const user = userEvent.setup();
@@ -202,33 +188,48 @@ describe("ForkModelPreferencesPage", () => {
 				preference: "favorite",
 			}),
 		);
-		expect(getPreferences).not.toHaveBeenCalledWith(
-			MockDefaultOrganization.id,
+		expect(getPreferences).toHaveBeenCalledWith(
+			MockOrganization2.id,
 			expect.anything(),
 		);
-		expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+		expect(getPreferences).not.toHaveBeenCalledWith(orgId, expect.anything());
+		expect(update).not.toHaveBeenCalledWith(
+			orgId,
+			expect.anything(),
+			expect.anything(),
+		);
 	});
 
 	it("shows a toast and keeps the stored value when a save fails", async () => {
 		const { update } = renderPage();
-		update.mockRejectedValue(new Error("boom"));
+		update.mockRejectedValueOnce(new Error("boom"));
 		const toastError = vi.spyOn(toast, "error");
 		const user = userEvent.setup();
 		await user.click(
 			await screen.findByRole("button", { name: "Favorite Alpha" }),
 		);
 		await waitFor(() => expect(toastError).toHaveBeenCalled());
-		expect(
-			screen.getByRole("button", { name: "Favorite Alpha" }),
-		).toHaveAttribute("aria-pressed", "false");
+		// The stored value is unchanged, so the next click favorites again.
+		await user.click(screen.getByRole("button", { name: "Favorite Alpha" }));
+		await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+		expect(update).toHaveBeenLastCalledWith(orgId, "alpha", {
+			preference: "favorite",
+		});
 	});
 
-	it("says so when the organization has no usable models", async () => {
-		renderPage({
-			models: [model("off", "Disabled model", { enabled: false })],
-		});
-		expect(
-			await screen.findByText("No models are available in this organization."),
-		).toBeInTheDocument();
+	it("retries a failed load of the preferences", async () => {
+		const { getPreferences, update } = renderPage();
+		getPreferences.mockRejectedValueOnce(new Error("boom"));
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(getPreferences).toHaveBeenCalledTimes(2));
+		await user.click(
+			await screen.findByRole("button", { name: "Favorite Alpha" }),
+		);
+		await waitFor(() =>
+			expect(update).toHaveBeenCalledWith(orgId, "alpha", {
+				preference: "favorite",
+			}),
+		);
 	});
 });

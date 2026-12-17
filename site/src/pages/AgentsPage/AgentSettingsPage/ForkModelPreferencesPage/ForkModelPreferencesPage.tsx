@@ -11,6 +11,7 @@ import {
 	updateChatModelPreferenceMutation,
 } from "#/api/queries/forkChatModelPreferences";
 import { ErrorAlert } from "#/components/Alert/ErrorAlert";
+import { Button } from "#/components/Button/Button";
 import {
 	getOrganizationLabel,
 	OrganizationAutocomplete,
@@ -152,7 +153,28 @@ const ForkModelPreferencesPage: React.FC = () => {
 					}}
 				/>
 			)}
-			{Boolean(error) && <ErrorAlert error={error} />}
+			{Boolean(error) && (
+				<div className="flex flex-col gap-2">
+					<ErrorAlert error={error} />
+					<Button
+						disabled={modelsQuery.isFetching || preferencesQuery.isFetching}
+						onClick={() => {
+							if (modelsQuery.isError) {
+								void modelsQuery.refetch();
+							}
+							if (preferencesQuery.isError) {
+								void preferencesQuery.refetch();
+							}
+						}}
+						size="sm"
+						type="button"
+						variant="outline"
+						className="self-start"
+					>
+						Retry
+					</Button>
+				</div>
+			)}
 			{!modelsQuery.isLoadingError && !preferencesQuery.isLoadingError && (
 				<Table aria-label="Model preferences">
 					<TableHeader>
