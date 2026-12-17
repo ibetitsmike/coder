@@ -2,6 +2,8 @@ import type {
 	AuthorizationRequest,
 	Chat,
 	ForkChatWorkspaceAttachmentRequest,
+	ForkMemberWorkspaceReuseConfirmation,
+	ForkOrganizationWorkspaceReusePolicy,
 } from "#/api/typesGenerated";
 import { MockChat } from "./chatEntities";
 
@@ -54,3 +56,23 @@ export const MockForkWorkspaceAttachmentResult = {
 	},
 	next_step: "Wait for the user.",
 };
+
+/** An organization that leaves confirmation to each member. */
+export const MockForkWorkspaceReusePolicy: ForkOrganizationWorkspaceReusePolicy =
+	{ require_confirmation: false };
+
+/** An organization that mandates confirmation. */
+export const MockForkWorkspaceReuseMandatedPolicy: ForkOrganizationWorkspaceReusePolicy =
+	{ require_confirmation: true };
+
+/** A member who asks before attaching, the default. */
+export const MockForkWorkspaceReuseConfirmation: ForkMemberWorkspaceReuseConfirmation =
+	{ skip_requested: false, mandated: false, require_confirmation: true };
+
+/** A member who turned confirmation off. */
+export const MockForkWorkspaceReuseOptedOutConfirmation: ForkMemberWorkspaceReuseConfirmation =
+	{ skip_requested: true, mandated: false, require_confirmation: false };
+
+/** A member who turned confirmation off in an organization that mandates it. */
+export const MockForkWorkspaceReuseMandatedConfirmation: ForkMemberWorkspaceReuseConfirmation =
+	{ skip_requested: true, mandated: true, require_confirmation: true };

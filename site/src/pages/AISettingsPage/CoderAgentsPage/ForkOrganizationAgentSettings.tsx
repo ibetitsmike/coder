@@ -5,6 +5,7 @@
 import type { Organization } from "#/api/typesGenerated";
 import { ForkSubagentLimits } from "./ForkSubagentLimits";
 import { ForkTokenBudget } from "./ForkTokenBudget";
+import { ForkWorkspaceReusePolicy } from "./ForkWorkspaceReusePolicy";
 
 type ForkOrganizationAgentSettingsProps = {
 	organization: Organization;
@@ -21,5 +22,6 @@ export const ForkOrganizationAgentSettings: React.FC<
 	<>
 		<ForkSubagentLimits organization={organization} canEdit={canEdit} />
 		<ForkTokenBudget organization={organization} canEdit={canEdit} />
+		<ForkWorkspaceReusePolicy organization={organization} canEdit={canEdit} />
 	</>
 );
