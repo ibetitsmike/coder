@@ -15,22 +15,29 @@ import (
 const decideChatWorkspaceAttachmentRequest = `-- name: DecideChatWorkspaceAttachmentRequest :one
 UPDATE chat_workspace_attachment_requests
 SET status = $1, decided_at = now()
-WHERE chat_id = $2::uuid AND tool_call_id = $3::text AND status = 'pending'
-RETURNING chat_id, tool_call_id, workspace_id, workspace_owner_id, workspace_owner_username, workspace_name, template_name, confirmation_required, status, last_user_message_id, created_at, decided_at
+WHERE organization_id = $2::uuid AND chat_id = $3::uuid AND tool_call_id = $4::text AND status = 'pending'
+RETURNING chat_id, organization_id, tool_call_id, workspace_id, workspace_owner_id, workspace_owner_username, workspace_name, template_name, confirmation_required, status, last_user_message_id, created_at, decided_at
 `
 
 type DecideChatWorkspaceAttachmentRequestParams struct {
-	Status     ChatWorkspaceAttachmentStatus `db:"status" json:"status"`
-	ChatID     uuid.UUID                     `db:"chat_id" json:"chat_id"`
-	ToolCallID string                        `db:"tool_call_id" json:"tool_call_id"`
+	Status         ChatWorkspaceAttachmentStatus `db:"status" json:"status"`
+	OrganizationID uuid.UUID                     `db:"organization_id" json:"organization_id"`
+	ChatID         uuid.UUID                     `db:"chat_id" json:"chat_id"`
+	ToolCallID     string                        `db:"tool_call_id" json:"tool_call_id"`
 }
 
 // Only a pending request changes, so two answers cannot both win.
 func (q *Queries) DecideChatWorkspaceAttachmentRequest(ctx context.Context, arg DecideChatWorkspaceAttachmentRequestParams) (ChatWorkspaceAttachmentRequest, error) {
-	row := q.db.QueryRowContext(ctx, decideChatWorkspaceAttachmentRequest, arg.Status, arg.ChatID, arg.ToolCallID)
+	row := q.db.QueryRowContext(ctx, decideChatWorkspaceAttachmentRequest,
+		arg.Status,
+		arg.OrganizationID,
+		arg.ChatID,
+		arg.ToolCallID,
+	)
 	var i ChatWorkspaceAttachmentRequest
 	err := row.Scan(
 		&i.ChatID,
+		&i.OrganizationID,
 		&i.ToolCallID,
 		&i.WorkspaceID,
 		&i.WorkspaceOwnerID,
@@ -47,20 +54,22 @@ func (q *Queries) DecideChatWorkspaceAttachmentRequest(ctx context.Context, arg 
 }
 
 const getChatWorkspaceAttachmentRequest = `-- name: GetChatWorkspaceAttachmentRequest :one
-SELECT chat_id, tool_call_id, workspace_id, workspace_owner_id, workspace_owner_username, workspace_name, template_name, confirmation_required, status, last_user_message_id, created_at, decided_at FROM chat_workspace_attachment_requests
-WHERE chat_id = $1::uuid AND tool_call_id = $2::text
+SELECT chat_id, organization_id, tool_call_id, workspace_id, workspace_owner_id, workspace_owner_username, workspace_name, template_name, confirmation_required, status, last_user_message_id, created_at, decided_at FROM chat_workspace_attachment_requests
+WHERE organization_id = $1::uuid AND chat_id = $2::uuid AND tool_call_id = $3::text
 `
 
 type GetChatWorkspaceAttachmentRequestParams struct {
-	ChatID     uuid.UUID `db:"chat_id" json:"chat_id"`
-	ToolCallID string    `db:"tool_call_id" json:"tool_call_id"`
+	OrganizationID uuid.UUID `db:"organization_id" json:"organization_id"`
+	ChatID         uuid.UUID `db:"chat_id" json:"chat_id"`
+	ToolCallID     string    `db:"tool_call_id" json:"tool_call_id"`
 }
 
 func (q *Queries) GetChatWorkspaceAttachmentRequest(ctx context.Context, arg GetChatWorkspaceAttachmentRequestParams) (ChatWorkspaceAttachmentRequest, error) {
-	row := q.db.QueryRowContext(ctx, getChatWorkspaceAttachmentRequest, arg.ChatID, arg.ToolCallID)
+	row := q.db.QueryRowContext(ctx, getChatWorkspaceAttachmentRequest, arg.OrganizationID, arg.ChatID, arg.ToolCallID)
 	var i ChatWorkspaceAttachmentRequest
 	err := row.Scan(
 		&i.ChatID,
+		&i.OrganizationID,
 		&i.ToolCallID,
 		&i.WorkspaceID,
 		&i.WorkspaceOwnerID,
@@ -76,20 +85,36 @@ func (q *Queries) GetChatWorkspaceAttachmentRequest(ctx context.Context, arg Get
 	return i, err
 }
 
+const getLastAuthoredChatUserMessageID = `-- name: GetLastAuthoredChatUserMessageID :one
+SELECT COALESCE(MAX(id), 0)::bigint AS id FROM chat_messages
+WHERE chat_id = $1::uuid AND role = 'user' AND created_by IS NOT NULL AND deleted = false
+`
+
+// The newest user message a person wrote, or 0. Messages the system adds as
+// the user role, such as attachment outcomes and hook context, have no
+// author and do not count.
+func (q *Queries) GetLastAuthoredChatUserMessageID(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getLastAuthoredChatUserMessageID, chatID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertChatWorkspaceAttachmentRequest = `-- name: InsertChatWorkspaceAttachmentRequest :one
 INSERT INTO chat_workspace_attachment_requests (
-    chat_id, tool_call_id, workspace_id, workspace_owner_id, workspace_owner_username,
+    chat_id, organization_id, tool_call_id, workspace_id, workspace_owner_id, workspace_owner_username,
     workspace_name, template_name, confirmation_required, status, last_user_message_id, decided_at
 ) VALUES (
-    $1, $2, $3, $4, $5,
-    $6, $7, $8, $9, $10, $11
+    $1, $2, $3, $4, $5, $6,
+    $7, $8, $9, $10, $11, $12
 )
 ON CONFLICT (chat_id, tool_call_id) DO NOTHING
-RETURNING chat_id, tool_call_id, workspace_id, workspace_owner_id, workspace_owner_username, workspace_name, template_name, confirmation_required, status, last_user_message_id, created_at, decided_at
+RETURNING chat_id, organization_id, tool_call_id, workspace_id, workspace_owner_id, workspace_owner_username, workspace_name, template_name, confirmation_required, status, last_user_message_id, created_at, decided_at
 `
 
 type InsertChatWorkspaceAttachmentRequestParams struct {
 	ChatID                 uuid.UUID                     `db:"chat_id" json:"chat_id"`
+	OrganizationID         uuid.UUID                     `db:"organization_id" json:"organization_id"`
 	ToolCallID             string                        `db:"tool_call_id" json:"tool_call_id"`
 	WorkspaceID            uuid.UUID                     `db:"workspace_id" json:"workspace_id"`
 	WorkspaceOwnerID       uuid.UUID                     `db:"workspace_owner_id" json:"workspace_owner_id"`
@@ -107,6 +132,7 @@ type InsertChatWorkspaceAttachmentRequestParams struct {
 func (q *Queries) InsertChatWorkspaceAttachmentRequest(ctx context.Context, arg InsertChatWorkspaceAttachmentRequestParams) (ChatWorkspaceAttachmentRequest, error) {
 	row := q.db.QueryRowContext(ctx, insertChatWorkspaceAttachmentRequest,
 		arg.ChatID,
+		arg.OrganizationID,
 		arg.ToolCallID,
 		arg.WorkspaceID,
 		arg.WorkspaceOwnerID,
@@ -121,6 +147,7 @@ func (q *Queries) InsertChatWorkspaceAttachmentRequest(ctx context.Context, arg 
 	var i ChatWorkspaceAttachmentRequest
 	err := row.Scan(
 		&i.ChatID,
+		&i.OrganizationID,
 		&i.ToolCallID,
 		&i.WorkspaceID,
 		&i.WorkspaceOwnerID,
@@ -137,13 +164,18 @@ func (q *Queries) InsertChatWorkspaceAttachmentRequest(ctx context.Context, arg 
 }
 
 const listChatWorkspaceAttachmentRequests = `-- name: ListChatWorkspaceAttachmentRequests :many
-SELECT chat_id, tool_call_id, workspace_id, workspace_owner_id, workspace_owner_username, workspace_name, template_name, confirmation_required, status, last_user_message_id, created_at, decided_at FROM chat_workspace_attachment_requests
-WHERE chat_id = $1::uuid
+SELECT chat_id, organization_id, tool_call_id, workspace_id, workspace_owner_id, workspace_owner_username, workspace_name, template_name, confirmation_required, status, last_user_message_id, created_at, decided_at FROM chat_workspace_attachment_requests
+WHERE organization_id = $1::uuid AND chat_id = $2::uuid
 ORDER BY created_at, tool_call_id
 `
 
-func (q *Queries) ListChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) ([]ChatWorkspaceAttachmentRequest, error) {
-	rows, err := q.db.QueryContext(ctx, listChatWorkspaceAttachmentRequests, chatID)
+type ListChatWorkspaceAttachmentRequestsParams struct {
+	OrganizationID uuid.UUID `db:"organization_id" json:"organization_id"`
+	ChatID         uuid.UUID `db:"chat_id" json:"chat_id"`
+}
+
+func (q *Queries) ListChatWorkspaceAttachmentRequests(ctx context.Context, arg ListChatWorkspaceAttachmentRequestsParams) ([]ChatWorkspaceAttachmentRequest, error) {
+	rows, err := q.db.QueryContext(ctx, listChatWorkspaceAttachmentRequests, arg.OrganizationID, arg.ChatID)
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +185,7 @@ func (q *Queries) ListChatWorkspaceAttachmentRequests(ctx context.Context, chatI
 		var i ChatWorkspaceAttachmentRequest
 		if err := rows.Scan(
 			&i.ChatID,
+			&i.OrganizationID,
 			&i.ToolCallID,
 			&i.WorkspaceID,
 			&i.WorkspaceOwnerID,
@@ -181,10 +214,15 @@ func (q *Queries) ListChatWorkspaceAttachmentRequests(ctx context.Context, chatI
 const supersedePendingChatWorkspaceAttachmentRequests = `-- name: SupersedePendingChatWorkspaceAttachmentRequests :exec
 UPDATE chat_workspace_attachment_requests
 SET status = 'superseded', decided_at = now()
-WHERE chat_id = $1::uuid AND status = 'pending'
+WHERE organization_id = $1::uuid AND chat_id = $2::uuid AND status = 'pending'
 `
 
-func (q *Queries) SupersedePendingChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, supersedePendingChatWorkspaceAttachmentRequests, chatID)
+type SupersedePendingChatWorkspaceAttachmentRequestsParams struct {
+	OrganizationID uuid.UUID `db:"organization_id" json:"organization_id"`
+	ChatID         uuid.UUID `db:"chat_id" json:"chat_id"`
+}
+
+func (q *Queries) SupersedePendingChatWorkspaceAttachmentRequests(ctx context.Context, arg SupersedePendingChatWorkspaceAttachmentRequestsParams) error {
+	_, err := q.db.ExecContext(ctx, supersedePendingChatWorkspaceAttachmentRequests, arg.OrganizationID, arg.ChatID)
 	return err
 }

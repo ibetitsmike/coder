@@ -106,12 +106,16 @@ func (f workspaceReuseFixture) chat(t *testing.T, owner database.User, workspace
 }
 
 func (f workspaceReuseFixture) reuse(owner database.User, load chattool.TemplatePolicyFn) chattool.WorkspaceReuse {
+	var loader chattool.TemplatePolicyLoader
+	if load != nil {
+		loader = func(ctx context.Context, _ database.Store) (chattool.TemplatePolicy, error) { return load(ctx) }
+	}
 	return chattool.WorkspaceReuse{
 		DB:             f.authzDB,
 		Authorizer:     f.authz,
 		OrganizationID: f.org.ID,
 		OwnerID:        owner.ID,
-		TemplatePolicy: load,
+		TemplatePolicy: loader,
 	}
 }
 

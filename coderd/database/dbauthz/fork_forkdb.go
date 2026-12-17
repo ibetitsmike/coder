@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
@@ -334,35 +335,42 @@ func (f *forkQuerier) GetChatMemberWorkspaceReusePreference(ctx context.Context,
 // Workspace attachment requests authorize through the owning chat: reads
 // need read, and every write needs update.
 func (f *forkQuerier) GetChatWorkspaceAttachmentRequest(ctx context.Context, arg forkdb.GetChatWorkspaceAttachmentRequestParams) (forkdb.ChatWorkspaceAttachmentRequest, error) {
-	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+	if err := f.authorizeChatInOrg(ctx, policy.ActionRead, arg.ChatID, arg.OrganizationID); err != nil {
 		return forkdb.ChatWorkspaceAttachmentRequest{}, err
 	}
 	return f.db.GetChatWorkspaceAttachmentRequest(ctx, arg)
 }
 
-func (f *forkQuerier) ListChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) ([]forkdb.ChatWorkspaceAttachmentRequest, error) {
-	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {
+func (f *forkQuerier) ListChatWorkspaceAttachmentRequests(ctx context.Context, arg forkdb.ListChatWorkspaceAttachmentRequestsParams) ([]forkdb.ChatWorkspaceAttachmentRequest, error) {
+	if err := f.authorizeChatInOrg(ctx, policy.ActionRead, arg.ChatID, arg.OrganizationID); err != nil {
 		return nil, err
 	}
-	return f.db.ListChatWorkspaceAttachmentRequests(ctx, chatID)
+	return f.db.ListChatWorkspaceAttachmentRequests(ctx, arg)
 }
 
 func (f *forkQuerier) InsertChatWorkspaceAttachmentRequest(ctx context.Context, arg forkdb.InsertChatWorkspaceAttachmentRequestParams) (forkdb.ChatWorkspaceAttachmentRequest, error) {
-	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+	if err := f.authorizeChatInOrg(ctx, policy.ActionUpdate, arg.ChatID, arg.OrganizationID); err != nil {
 		return forkdb.ChatWorkspaceAttachmentRequest{}, err
 	}
 	return f.db.InsertChatWorkspaceAttachmentRequest(ctx, arg)
 }
 
-func (f *forkQuerier) SupersedePendingChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) error {
-	if err := f.authorizeChat(ctx, policy.ActionUpdate, chatID); err != nil {
+func (f *forkQuerier) SupersedePendingChatWorkspaceAttachmentRequests(ctx context.Context, arg forkdb.SupersedePendingChatWorkspaceAttachmentRequestsParams) error {
+	if err := f.authorizeChatInOrg(ctx, policy.ActionUpdate, arg.ChatID, arg.OrganizationID); err != nil {
 		return err
 	}
-	return f.db.SupersedePendingChatWorkspaceAttachmentRequests(ctx, chatID)
+	return f.db.SupersedePendingChatWorkspaceAttachmentRequests(ctx, arg)
+}
+
+func (f *forkQuerier) GetLastAuthoredChatUserMessageID(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {
+		return 0, err
+	}
+	return f.db.GetLastAuthoredChatUserMessageID(ctx, chatID)
 }
 
 func (f *forkQuerier) DecideChatWorkspaceAttachmentRequest(ctx context.Context, arg forkdb.DecideChatWorkspaceAttachmentRequestParams) (forkdb.ChatWorkspaceAttachmentRequest, error) {
-	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+	if err := f.authorizeChatInOrg(ctx, policy.ActionUpdate, arg.ChatID, arg.OrganizationID); err != nil {
 		return forkdb.ChatWorkspaceAttachmentRequest{}, err
 	}
 	return f.db.DecideChatWorkspaceAttachmentRequest(ctx, arg)
@@ -1527,6 +1535,24 @@ func (f *forkQuerier) authorizeChat(ctx context.Context, action policy.Action, c
 	chat, err := f.q.db.GetChatByID(ctx, chatID)
 	if err != nil {
 		return err
+	}
+	return f.q.authorizeContext(ctx, action, chat)
+}
+
+// authorizeChatInOrg authorizes action on chatID and refuses an
+// organizationID that is not the chat's, for rows that copy the chat's
+// organization. It reads the chat even for a caller that acts on all chats,
+// so no caller stores or reads such a row under another organization.
+func (f *forkQuerier) authorizeChatInOrg(ctx context.Context, action policy.Action, chatID, organizationID uuid.UUID) error {
+	chat, err := f.q.db.GetChatByID(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat.OrganizationID != organizationID {
+		return NotAuthorizedError{Err: xerrors.Errorf("chat %s is not in organization %s", chatID, organizationID)}
+	}
+	if f.actsOnAllChats(ctx) {
+		return nil
 	}
 	return f.q.authorizeContext(ctx, action, chat)
 }

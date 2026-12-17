@@ -562,6 +562,7 @@ type ChatWakeupWatch struct {
 // Requests of a chat to attach an existing workspace. Only a pending request can be approved or denied.
 type ChatWorkspaceAttachmentRequest struct {
 	ChatID                 uuid.UUID                     `db:"chat_id" json:"chat_id"`
+	OrganizationID         uuid.UUID                     `db:"organization_id" json:"organization_id"`
 	ToolCallID             string                        `db:"tool_call_id" json:"tool_call_id"`
 	WorkspaceID            uuid.UUID                     `db:"workspace_id" json:"workspace_id"`
 	WorkspaceOwnerID       uuid.UUID                     `db:"workspace_owner_id" json:"workspace_owner_id"`

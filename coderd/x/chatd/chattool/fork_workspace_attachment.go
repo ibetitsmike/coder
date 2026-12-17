@@ -42,6 +42,10 @@ var (
 	// ErrWorkspaceAttachmentNotPending is the error for answering a request
 	// that was answered another way, or replaced.
 	ErrWorkspaceAttachmentNotPending = xerrors.New("this attachment request was already answered or was replaced, so it can no longer be answered")
+	// ErrWorkspaceAttachmentMismatch is the error for an answer that names
+	// another workspace than the request it answers, such as an answer to a
+	// request the user was not shown.
+	ErrWorkspaceAttachmentMismatch = xerrors.New("the answer names another workspace than the attachment request")
 	// ErrWorkspaceAttachmentPending is the error create_workspace returns
 	// while an attachment request waits for the user's answer.
 	ErrWorkspaceAttachmentPending = xerrors.New("a " + RequestWorkspaceAttachmentToolName + " request is waiting for the user's answer. " +
@@ -148,19 +152,27 @@ func (r WorkspaceReuse) nameAmbiguous(ctx context.Context, w database.Workspace)
 	return false, nil
 }
 
-// lastUserMessageID returns the ID of the chat's newest user message, or 0.
-func lastUserMessageID(ctx context.Context, db database.Store, chatID uuid.UUID) (int64, error) {
-	msg, err := db.GetLastChatMessageByRole(ctx, database.GetLastChatMessageByRoleParams{
-		ChatID: chatID,
-		Role:   database.ChatMessageRoleUser,
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
+// lastUserMessageID returns the ID of the chat's newest message a person
+// wrote, or 0. An attachment outcome or other system input has no author,
+// so it does not make a request stale.
+func lastUserMessageID(ctx context.Context, fdb forkdb.Store, chatID uuid.UUID) (int64, error) {
+	id, err := fdb.GetLastAuthoredChatUserMessageID(ctx, chatID)
 	if err != nil {
 		return 0, xerrors.Errorf("get last user message: %w", err)
 	}
-	return msg.ID, nil
+	return id, nil
+}
+
+// supersedePending supersedes the pending request of chatID, if any.
+func supersedePending(ctx context.Context, fdb forkdb.Store, organizationID, chatID uuid.UUID) error {
+	err := fdb.SupersedePendingChatWorkspaceAttachmentRequests(ctx, forkdb.SupersedePendingChatWorkspaceAttachmentRequestsParams{
+		OrganizationID: organizationID,
+		ChatID:         chatID,
+	})
+	if err != nil {
+		return xerrors.Errorf("supersede attachment requests: %w", err)
+	}
+	return nil
 }
 
 // RequestWorkspaceAttachmentOptions configures the
@@ -209,7 +221,11 @@ func runRequestWorkspaceAttachment(ctx context.Context, options RequestWorkspace
 	if err != nil {
 		return nil, err
 	}
-	key := forkdb.GetChatWorkspaceAttachmentRequestParams{ChatID: options.ChatID, ToolCallID: toolCallID}
+	key := forkdb.GetChatWorkspaceAttachmentRequestParams{
+		OrganizationID: reuse.OrganizationID,
+		ChatID:         options.ChatID,
+		ToolCallID:     toolCallID,
+	}
 	// A replayed call returns what the first call stored.
 	if stored, err := fdb.GetChatWorkspaceAttachmentRequest(ownerCtx, key); err == nil {
 		return workspaceAttachmentResult(stored, ""), nil
@@ -268,12 +284,18 @@ func runRequestWorkspaceAttachment(ctx context.Context, options RequestWorkspace
 		if err != nil {
 			return err
 		}
-		lastUserID, err := lastUserMessageID(ownerCtx, tx, options.ChatID)
+		lastUserID, err := lastUserMessageID(ownerCtx, ftx, options.ChatID)
 		if err != nil {
+			return err
+		}
+		// One request waits at a time, so an older one cannot be answered
+		// after the chat asked again or attached a workspace itself.
+		if err := supersedePending(ownerCtx, ftx, reuse.OrganizationID, options.ChatID); err != nil {
 			return err
 		}
 		params := forkdb.InsertChatWorkspaceAttachmentRequestParams{
 			ChatID:                 options.ChatID,
+			OrganizationID:         chat.OrganizationID,
 			ToolCallID:             toolCallID,
 			WorkspaceID:            w.ID,
 			WorkspaceOwnerID:       w.OwnerID,
@@ -284,13 +306,7 @@ func runRequestWorkspaceAttachment(ctx context.Context, options RequestWorkspace
 			Status:                 forkdb.ChatWorkspaceAttachmentStatusPending,
 			LastUserMessageID:      lastUserID,
 		}
-		if params.ConfirmationRequired {
-			// One request waits at a time, so an older one cannot be
-			// answered after the chat asked again.
-			if err := ftx.SupersedePendingChatWorkspaceAttachmentRequests(ownerCtx, options.ChatID); err != nil {
-				return xerrors.Errorf("supersede attachment requests: %w", err)
-			}
-		} else {
+		if !params.ConfirmationRequired {
 			chat, err := txReuse.bind(ownerCtx, options.ChatID, w.ID)
 			if err != nil {
 				return err
@@ -364,6 +380,15 @@ func workspaceAttachmentResult(row forkdb.ChatWorkspaceAttachmentRequest, worksp
 	return result
 }
 
+// WorkspaceAttachmentAnswer is a user's answer to an attachment request.
+// WorkspaceID is the workspace the user was shown, so an answer cannot
+// approve a request for another workspace.
+type WorkspaceAttachmentAnswer struct {
+	ToolCallID  string
+	WorkspaceID uuid.UUID
+	Approve     bool
+}
+
 // WorkspaceAttachmentDecision is the outcome of a user's answer to an
 // attachment request.
 type WorkspaceAttachmentDecision struct {
@@ -375,15 +400,23 @@ type WorkspaceAttachmentDecision struct {
 	Changed bool
 }
 
+// DeliverWorkspaceAttachmentOutcome tells the chat a new answer. It runs in
+// the answer's transaction with tx the transaction store, so the answer,
+// the binding and the message commit together or not at all.
+type DeliverWorkspaceAttachmentOutcome func(tx database.Store, row forkdb.ChatWorkspaceAttachmentRequest) error
+
 // DecideWorkspaceAttachment answers a pending attachment request of chatID
-// as the chat owner. An approval attaches the workspace only when it is
-// still eligible and still matches the request, and when the chat has no
-// other workspace; otherwise the request is refused. A request the user
-// wrote a message after is superseded and cannot be answered. Repeating an
-// answer returns the stored outcome with Changed false.
-//
-//nolint:revive // approve is the user's answer, not a control flag.
-func DecideWorkspaceAttachment(ctx context.Context, reuse WorkspaceReuse, chatID uuid.UUID, toolCallID string, approve bool) (WorkspaceAttachmentDecision, error) {
+// as the chat owner. An answer that names another workspace than the request
+// returns ErrWorkspaceAttachmentMismatch and changes nothing. An approval
+// attaches the workspace only when it is still eligible and still matches
+// the request, and when the chat has no other workspace; otherwise the
+// request is refused. A request the user wrote a message after is
+// superseded and cannot be answered. Repeating an answer returns the stored
+// outcome with Changed false. deliver runs only for a new answer, and its
+// error undoes the answer.
+func DecideWorkspaceAttachment(ctx context.Context, reuse WorkspaceReuse, chatID uuid.UUID, answer WorkspaceAttachmentAnswer, deliver DeliverWorkspaceAttachmentOutcome) (WorkspaceAttachmentDecision, error) {
+	approve := answer.Approve
+	toolCallID := answer.ToolCallID
 	ownerCtx, err := asOwner(ctx, reuse.DB, reuse.OwnerID)
 	if err != nil {
 		return WorkspaceAttachmentDecision{}, xerrors.Errorf("authorize chat owner: %w", err)
@@ -401,11 +434,15 @@ func DecideWorkspaceAttachment(ctx context.Context, reuse WorkspaceReuse, chatID
 			return xerrors.Errorf("lock chat: %w", err)
 		}
 		row, err := ftx.GetChatWorkspaceAttachmentRequest(ownerCtx, forkdb.GetChatWorkspaceAttachmentRequestParams{
-			ChatID:     chatID,
-			ToolCallID: toolCallID,
+			OrganizationID: reuse.OrganizationID,
+			ChatID:         chatID,
+			ToolCallID:     toolCallID,
 		})
 		if err != nil {
 			return xerrors.Errorf("get attachment request: %w", err)
+		}
+		if answer.WorkspaceID != row.WorkspaceID {
+			return ErrWorkspaceAttachmentMismatch
 		}
 		if row.Status != forkdb.ChatWorkspaceAttachmentStatusPending {
 			if approve && (row.Status == forkdb.ChatWorkspaceAttachmentStatusAttached || row.Status == forkdb.ChatWorkspaceAttachmentStatusRefused) ||
@@ -415,13 +452,13 @@ func DecideWorkspaceAttachment(ctx context.Context, reuse WorkspaceReuse, chatID
 			}
 			return ErrWorkspaceAttachmentNotPending
 		}
-		lastUserID, err := lastUserMessageID(ownerCtx, tx, chatID)
+		lastUserID, err := lastUserMessageID(ownerCtx, ftx, chatID)
 		if err != nil {
 			return err
 		}
 		if lastUserID > row.LastUserMessageID {
-			if err := ftx.SupersedePendingChatWorkspaceAttachmentRequests(ownerCtx, chatID); err != nil {
-				return xerrors.Errorf("supersede attachment requests: %w", err)
+			if err := supersedePending(ownerCtx, ftx, reuse.OrganizationID, chatID); err != nil {
+				return err
 			}
 			stale = true
 			return nil
@@ -447,14 +484,20 @@ func DecideWorkspaceAttachment(ctx context.Context, reuse WorkspaceReuse, chatID
 			}
 		}
 		decision.Request, err = ftx.DecideChatWorkspaceAttachmentRequest(ownerCtx, forkdb.DecideChatWorkspaceAttachmentRequestParams{
-			Status:     status,
-			ChatID:     chatID,
-			ToolCallID: toolCallID,
+			Status:         status,
+			OrganizationID: reuse.OrganizationID,
+			ChatID:         chatID,
+			ToolCallID:     toolCallID,
 		})
 		if err != nil {
 			return xerrors.Errorf("decide attachment request: %w", err)
 		}
 		decision.Changed = true
+		if deliver != nil {
+			if err := deliver(tx, decision.Request); err != nil {
+				return err
+			}
+		}
 		return nil
 	}, nil)
 	if err != nil {
@@ -487,6 +530,23 @@ func WorkspaceAttachmentOutcome(row forkdb.ChatWorkspaceAttachmentRequest) strin
 		outcome + " " + nextStep
 }
 
+// WorkspaceAttachmentNotice is the notice that shows the user the answer
+// to a request in the chat. The model does not see it.
+func WorkspaceAttachmentNotice(row forkdb.ChatWorkspaceAttachmentRequest) string {
+	workspace := row.WorkspaceOwnerUsername + "/" + row.WorkspaceName
+	switch row.Status {
+	case forkdb.ChatWorkspaceAttachmentStatusAttached:
+		return "Workspace " + workspace + " is attached to this chat."
+	case forkdb.ChatWorkspaceAttachmentStatusDenied:
+		return "Workspace " + workspace + " was not attached: you declined."
+	case forkdb.ChatWorkspaceAttachmentStatusRefused:
+		return "Workspace " + workspace + " was not attached: it is no longer eligible for this chat, " +
+			"no longer matches the request, or the chat already has a workspace."
+	default:
+		return "The request to attach workspace " + workspace + " was replaced."
+	}
+}
+
 // WorkspaceAttachmentGuard holds create_workspace back while an attachment
 // request of the chat waits for the user, so the chat does not create a
 // workspace in place of the one it asked for.
@@ -514,7 +574,10 @@ func (g *WorkspaceAttachmentGuard) waiting(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	requests, err := fdb.ListChatWorkspaceAttachmentRequests(ownerCtx, g.ChatID)
+	requests, err := fdb.ListChatWorkspaceAttachmentRequests(ownerCtx, forkdb.ListChatWorkspaceAttachmentRequestsParams{
+		OrganizationID: g.Reuse.OrganizationID,
+		ChatID:         g.ChatID,
+	})
 	if err != nil {
 		return false, xerrors.Errorf("list attachment requests: %w", err)
 	}
@@ -527,15 +590,15 @@ func (g *WorkspaceAttachmentGuard) waiting(ctx context.Context) (bool, error) {
 	if pending == nil {
 		return false, nil
 	}
-	lastUserID, err := lastUserMessageID(ownerCtx, g.Reuse.DB, g.ChatID)
+	lastUserID, err := lastUserMessageID(ownerCtx, fdb, g.ChatID)
 	if err != nil {
 		return false, err
 	}
 	if lastUserID <= pending.LastUserMessageID {
 		return true, nil
 	}
-	if err := fdb.SupersedePendingChatWorkspaceAttachmentRequests(ownerCtx, g.ChatID); err != nil {
-		return false, xerrors.Errorf("supersede attachment requests: %w", err)
+	if err := supersedePending(ownerCtx, fdb, g.Reuse.OrganizationID, g.ChatID); err != nil {
+		return false, err
 	}
 	return false, nil
 }

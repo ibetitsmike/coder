@@ -422,9 +422,9 @@ func (f forkQueryMetricsStore) GetChatWorkspaceAttachmentRequest(ctx context.Con
 	return f.s.GetChatWorkspaceAttachmentRequest(ctx, arg)
 }
 
-func (f forkQueryMetricsStore) ListChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) ([]forkdb.ChatWorkspaceAttachmentRequest, error) {
+func (f forkQueryMetricsStore) ListChatWorkspaceAttachmentRequests(ctx context.Context, arg forkdb.ListChatWorkspaceAttachmentRequestsParams) ([]forkdb.ChatWorkspaceAttachmentRequest, error) {
 	defer f.observe(ctx, "ListChatWorkspaceAttachmentRequests", time.Now())
-	return f.s.ListChatWorkspaceAttachmentRequests(ctx, chatID)
+	return f.s.ListChatWorkspaceAttachmentRequests(ctx, arg)
 }
 
 func (f forkQueryMetricsStore) InsertChatWorkspaceAttachmentRequest(ctx context.Context, arg forkdb.InsertChatWorkspaceAttachmentRequestParams) (forkdb.ChatWorkspaceAttachmentRequest, error) {
@@ -432,9 +432,14 @@ func (f forkQueryMetricsStore) InsertChatWorkspaceAttachmentRequest(ctx context.
 	return f.s.InsertChatWorkspaceAttachmentRequest(ctx, arg)
 }
 
-func (f forkQueryMetricsStore) SupersedePendingChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) error {
+func (f forkQueryMetricsStore) GetLastAuthoredChatUserMessageID(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	defer f.observe(ctx, "GetLastAuthoredChatUserMessageID", time.Now())
+	return f.s.GetLastAuthoredChatUserMessageID(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) SupersedePendingChatWorkspaceAttachmentRequests(ctx context.Context, arg forkdb.SupersedePendingChatWorkspaceAttachmentRequestsParams) error {
 	defer f.observe(ctx, "SupersedePendingChatWorkspaceAttachmentRequests", time.Now())
-	return f.s.SupersedePendingChatWorkspaceAttachmentRequests(ctx, chatID)
+	return f.s.SupersedePendingChatWorkspaceAttachmentRequests(ctx, arg)
 }
 
 func (f forkQueryMetricsStore) DecideChatWorkspaceAttachmentRequest(ctx context.Context, arg forkdb.DecideChatWorkspaceAttachmentRequestParams) (forkdb.ChatWorkspaceAttachmentRequest, error) {

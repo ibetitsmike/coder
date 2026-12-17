@@ -203,6 +203,10 @@ type Querier interface {
 	// it if a cycle ever appears in the hierarchy.
 	GetDescendantChatsByRootIDs(ctx context.Context, arg GetDescendantChatsByRootIDsParams) ([]GetDescendantChatsByRootIDsRow, error)
 	GetExcludedPluginPacksByChatID(ctx context.Context, chatID uuid.UUID) ([]GetExcludedPluginPacksByChatIDRow, error)
+	// The newest user message a person wrote, or 0. Messages the system adds as
+	// the user role, such as attachment outcomes and hook context, have no
+	// author and do not count.
+	GetLastAuthoredChatUserMessageID(ctx context.Context, chatID uuid.UUID) (int64, error)
 	// The enabled plugins of the live organizations a user is a member of, with
 	// the organization name, for the list of plugins the user can link to. It
 	// leaves out the config, so no caller decrypts it.
@@ -349,7 +353,7 @@ type Querier interface {
 	// Lists the wake-ups of the chat whose status is in statuses, or every
 	// wake-up when statuses is empty.
 	ListChatWakeupsByChatID(ctx context.Context, arg ListChatWakeupsByChatIDParams) ([]ChatWakeup, error)
-	ListChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) ([]ChatWorkspaceAttachmentRequest, error)
+	ListChatWorkspaceAttachmentRequests(ctx context.Context, arg ListChatWorkspaceAttachmentRequestsParams) ([]ChatWorkspaceAttachmentRequest, error)
 	// Lists the children of @parent_chat_id that wait for events of their own:
 	// they have an open watch on an active wake-up. chat_wakeup_ready_watches
 	// uses the same rule.
@@ -500,7 +504,7 @@ type Querier interface {
 	// delivered wake-up run in an hour bucket from runs_since on, so chats that
 	// only humans drive do not count.
 	SumOrganizationWakeupChatCostMicrosSince(ctx context.Context, arg SumOrganizationWakeupChatCostMicrosSinceParams) (int64, error)
-	SupersedePendingChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) error
+	SupersedePendingChatWorkspaceAttachmentRequests(ctx context.Context, arg SupersedePendingChatWorkspaceAttachmentRequestsParams) error
 	// Supersedes the unfinished operations of older generations and returns them.
 	// They stay in the result until a newer generation completes as done.
 	SupersedeSandboxOperations(ctx context.Context, arg SupersedeSandboxOperationsParams) ([]SandboxOperation, error)

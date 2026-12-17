@@ -113,10 +113,15 @@ type WorkspaceReuse struct {
 	Authorizer     rbac.Authorizer
 	OrganizationID uuid.UUID
 	OwnerID        uuid.UUID
-	// TemplatePolicy loads the chat's project template policy. Nil applies
-	// none.
-	TemplatePolicy TemplatePolicyFn
+	// TemplatePolicy loads the chat's project template policy from DB. Nil
+	// applies none.
+	TemplatePolicy TemplatePolicyLoader
 }
+
+// TemplatePolicyLoader loads the template policy of one chat from db. A
+// WorkspaceReuse passes its DB, so a check that runs in a transaction reads
+// the policy on the transaction too.
+type TemplatePolicyLoader func(ctx context.Context, db database.Store) (TemplatePolicy, error)
 
 // WorkspaceCandidate is a workspace in the chat's organization owned by or
 // shared with the chat owner.
@@ -187,7 +192,7 @@ func (r WorkspaceReuse) readCandidates(ctx context.Context, filters ...workspace
 	}
 	var templatePolicy TemplatePolicy
 	if r.TemplatePolicy != nil {
-		templatePolicy, err = r.TemplatePolicy(ctx)
+		templatePolicy, err = r.TemplatePolicy(ctx, r.DB)
 		if err != nil {
 			return WorkspaceCandidates{}, xerrors.Errorf("load project template policy: %w", err)
 		}

@@ -24,20 +24,32 @@ import (
 // again on every call, so moving the chat to another project applies to the
 // next call. A subagent follows the project of its root chat.
 func (p *Server) forkProjectTemplatePolicy(chat database.Chat) chattool.TemplatePolicyFn {
-	if !p.experiments.Enabled(codersdk.ExperimentForkProjectTemplates) {
+	load := p.forkProjectTemplatePolicyLoader(chat)
+	if load == nil {
 		return nil
 	}
 	return func(ctx context.Context) (chattool.TemplatePolicy, error) {
+		return load(ctx, p.db)
+	}
+}
+
+// forkProjectTemplatePolicyLoader is forkProjectTemplatePolicy reading from
+// the store it is given, so a caller in a transaction reads on it.
+func (p *Server) forkProjectTemplatePolicyLoader(chat database.Chat) chattool.TemplatePolicyLoader {
+	if !p.experiments.Enabled(codersdk.ExperimentForkProjectTemplates) {
+		return nil
+	}
+	return func(ctx context.Context, db database.Store) (chattool.TemplatePolicy, error) {
 		// The chat and its project are read as chatd to find the policy only.
 		// Access checks run as the chat owner below.
 		chatdCtx := dbauthz.AsChatd(ctx) //nolint:gocritic // see above
-		current, err := p.db.GetChatByID(chatdCtx, chat.ID)
+		current, err := db.GetChatByID(chatdCtx, chat.ID)
 		if err != nil {
 			return chattool.TemplatePolicy{}, xerrors.Errorf("get chat: %w", err)
 		}
 		projectID := current.ProjectID
 		if !projectID.Valid && current.RootChatID.Valid && current.RootChatID.UUID != current.ID {
-			root, err := p.db.GetChatByID(chatdCtx, current.RootChatID.UUID)
+			root, err := db.GetChatByID(chatdCtx, current.RootChatID.UUID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return chattool.TemplatePolicy{}, nil
 			}
@@ -49,21 +61,21 @@ func (p *Server) forkProjectTemplatePolicy(chat database.Chat) chattool.Template
 		if !projectID.Valid {
 			return chattool.TemplatePolicy{}, nil
 		}
-		project, err := p.db.GetChatProjectByID(chatdCtx, projectID.UUID)
+		project, err := db.GetChatProjectByID(chatdCtx, projectID.UUID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return chattool.TemplatePolicy{}, nil
 		}
 		if err != nil {
 			return chattool.TemplatePolicy{}, xerrors.Errorf("get chat project: %w", err)
 		}
-		usable, err := ChatProjectUsableBy(ctx, p.db, project, current.OwnerID)
+		usable, err := ChatProjectUsableBy(ctx, db, project, current.OwnerID)
 		if err != nil {
 			return chattool.TemplatePolicy{}, err
 		}
 		if !usable {
 			return chattool.UnusableTemplatePolicy(project), nil
 		}
-		return chattool.LoadTemplatePolicy(ctx, p.db, project, current.OwnerID)
+		return chattool.LoadTemplatePolicy(ctx, db, project, current.OwnerID)
 	}
 }
 

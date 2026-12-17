@@ -13,8 +13,11 @@ CREATE TYPE chat_workspace_attachment_status AS ENUM (
 -- workspace the chat asked for by ID, owner and name, so an attachment only
 -- binds that exact workspace. workspace_id has no foreign key: a workspace
 -- that is gone refuses the request instead of removing it.
+-- organization_id is the chat's organization, so every read and answer is
+-- scoped to it.
 CREATE TABLE chat_workspace_attachment_requests (
     chat_id uuid NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     tool_call_id text NOT NULL,
     workspace_id uuid NOT NULL,
     workspace_owner_id uuid NOT NULL,

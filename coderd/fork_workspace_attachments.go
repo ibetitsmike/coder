@@ -8,9 +8,12 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/httpapi"
 	"github.com/coder/coder/v2/coderd/httpmw"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
 )
@@ -23,6 +26,9 @@ import (
 // @Param chat path string true "Chat ID" format(uuid)
 // @Success 200 {array} codersdk.ForkChatWorkspaceAttachmentRequest
 // @Router /api/v2/chats/fork/{chat}/workspace-attachments [get]
+// @Description Lists the workspace attachment requests of a chat, oldest
+// @Description first, with their status. Use it to show the user the
+// @Description workspace a pending request names before they answer it.
 func (api *API) forkChatWorkspaceAttachments(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	chat := httpmw.ChatParam(r)
@@ -31,7 +37,10 @@ func (api *API) forkChatWorkspaceAttachments(rw http.ResponseWriter, r *http.Req
 		httpapi.InternalServerError(rw, err)
 		return
 	}
-	rows, err := fdb.ListChatWorkspaceAttachmentRequests(ctx, chat.ID)
+	rows, err := fdb.ListChatWorkspaceAttachmentRequests(ctx, forkdb.ListChatWorkspaceAttachmentRequestsParams{
+		OrganizationID: chat.OrganizationID,
+		ChatID:         chat.ID,
+	})
 	if err != nil {
 		writeForkWorkspaceReuseError(rw, err)
 		return
@@ -53,11 +62,14 @@ func (api *API) forkChatWorkspaceAttachments(rw http.ResponseWriter, r *http.Req
 // @Param request body codersdk.ForkDecideWorkspaceAttachmentRequest true "Request body"
 // @Success 200 {object} codersdk.ForkChatWorkspaceAttachmentRequest
 // @Router /api/v2/chats/fork/{chat}/workspace-attachments [post]
-// @Description Approves or declines a pending request. An approval attaches
-// @Description the workspace only if it is still eligible and still matches
-// @Description the request; otherwise the status is refused. The chat is
-// @Description told the answer in a message. Repeating an answer returns
-// @Description the stored outcome and tells the chat nothing new.
+// @Description Approves or declines a pending request. workspace_id must be
+// @Description the workspace of the request. An approval attaches the
+// @Description workspace only if it is still eligible and still matches the
+// @Description request; otherwise the status is refused. The chat gets the
+// @Description answer as a system message with no author, and continues.
+// @Description An answer to a chat that is busy returns 409 and changes
+// @Description nothing. Repeating an answer returns the stored outcome and
+// @Description tells the chat nothing new.
 func (api *API) decideForkChatWorkspaceAttachment(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	chat := httpmw.ChatParam(r)
@@ -76,35 +88,37 @@ func (api *API) decideForkChatWorkspaceAttachment(rw http.ResponseWriter, r *htt
 		})
 		return
 	}
+	if req.WorkspaceID == uuid.Nil {
+		httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
+			Message: "workspace_id is required.",
+		})
+		return
+	}
 
-	decision, err := chattool.DecideWorkspaceAttachment(ctx, api.chatDaemon.ForkWorkspaceReuse(chat), chat.ID, req.ToolCallID, req.Approve)
+	decision, err := api.chatDaemon.ForkDecideWorkspaceAttachment(ctx, chat, chattool.WorkspaceAttachmentAnswer{
+		ToolCallID:  req.ToolCallID,
+		WorkspaceID: req.WorkspaceID,
+		Approve:     req.Approve,
+	})
 	switch {
 	case errors.Is(err, chattool.ErrWorkspaceAttachmentNotPending):
 		httpapi.Write(ctx, rw, http.StatusConflict, codersdk.Response{
 			Message: "This attachment request was already answered or was replaced.",
 		})
 		return
+	case errors.Is(err, chattool.ErrWorkspaceAttachmentMismatch):
+		httpapi.Write(ctx, rw, http.StatusConflict, codersdk.Response{
+			Message: "This answer names another workspace than the attachment request.",
+		})
+		return
+	case errors.Is(err, chatstate.ErrForkChatNotIdle):
+		httpapi.Write(ctx, rw, http.StatusConflict, codersdk.Response{
+			Message: "The chat is busy. Answer the attachment request when it stops.",
+		})
+		return
 	case err != nil:
 		writeForkWorkspaceReuseError(rw, err)
 		return
-	}
-	if decision.Chat != nil {
-		api.chatDaemon.ForkPublishChatUpdated(*decision.Chat)
-	}
-	if decision.Changed {
-		// The answer reaches the chat as a message that names the
-		// request, so the chat cannot take it for words the user typed.
-		_, err := api.sendChatMessage(ctx, apiKey.UserID, chat, codersdk.CreateChatMessageRequest{
-			Content: []codersdk.ChatInputPart{{
-				Type: codersdk.ChatInputPartTypeText,
-				Text: chattool.WorkspaceAttachmentOutcome(decision.Request),
-			}},
-			BusyBehavior: codersdk.ChatBusyBehaviorQueue,
-		})
-		if err != nil {
-			writeChatError(ctx, rw, err)
-			return
-		}
 	}
 	httpapi.Write(ctx, rw, http.StatusOK, forkWorkspaceAttachmentResponse(decision.Request))
 }
@@ -112,6 +126,7 @@ func (api *API) decideForkChatWorkspaceAttachment(rw http.ResponseWriter, r *htt
 func forkWorkspaceAttachmentResponse(row forkdb.ChatWorkspaceAttachmentRequest) codersdk.ForkChatWorkspaceAttachmentRequest {
 	out := codersdk.ForkChatWorkspaceAttachmentRequest{
 		ToolCallID:             row.ToolCallID,
+		OrganizationID:         row.OrganizationID,
 		WorkspaceID:            row.WorkspaceID,
 		WorkspaceOwnerUsername: row.WorkspaceOwnerUsername,
 		WorkspaceName:          row.WorkspaceName,

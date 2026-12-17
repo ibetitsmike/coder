@@ -9206,6 +9206,7 @@ const docTemplate = `{
         },
         "/api/v2/chats/fork/{chat}/workspace-attachments": {
             "get": {
+                "description": "Lists the workspace attachment requests of a chat, oldest\nfirst, with their status. Use it to show the user the\nworkspace a pending request names before they answer it.",
                 "produces": [
                     "application/json"
                 ],
@@ -9242,7 +9243,7 @@ const docTemplate = `{
                 ]
             },
             "post": {
-                "description": "Approves or declines a pending request. An approval attaches\nthe workspace only if it is still eligible and still matches\nthe request; otherwise the status is refused. The chat is\ntold the answer in a message. Repeating an answer returns\nthe stored outcome and tells the chat nothing new.",
+                "description": "Approves or declines a pending request. workspace_id must be\nthe workspace of the request. An approval attaches the\nworkspace only if it is still eligible and still matches the\nrequest; otherwise the status is refused. The chat gets the\nanswer as a system message with no author, and continues.\nAn answer to a chat that is busy returns 409 and changes\nnothing. Repeating an answer returns the stored outcome and\ntells the chat nothing new.",
                 "consumes": [
                     "application/json"
                 ],
@@ -33732,6 +33733,11 @@ const docTemplate = `{
                     "type": "string",
                     "format": "date-time"
                 },
+                "organization_id": {
+                    "description": "OrganizationID is the organization of the chat.",
+                    "type": "string",
+                    "format": "uuid"
+                },
                 "status": {
                     "enum": [
                         "pending",
@@ -33790,6 +33796,11 @@ const docTemplate = `{
                 },
                 "tool_call_id": {
                     "type": "string"
+                },
+                "workspace_id": {
+                    "description": "WorkspaceID is the workspace of the request the user was shown. An\nanswer that names another workspace is rejected.",
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         },

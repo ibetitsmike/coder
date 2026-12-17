@@ -7342,6 +7342,10 @@ export interface ForkChatFamilyCapacity {
  */
 export interface ForkChatWorkspaceAttachmentRequest {
 	readonly tool_call_id: string;
+	/**
+	 * OrganizationID is the organization of the chat.
+	 */
+	readonly organization_id: string;
 	readonly workspace_id: string;
 	readonly workspace_owner_username: string;
 	readonly workspace_name: string;
@@ -7369,6 +7373,11 @@ export const ForkChatWorkspaceAttachmentStatuses: ForkChatWorkspaceAttachmentSta
  */
 export interface ForkDecideWorkspaceAttachmentRequest {
 	readonly tool_call_id: string;
+	/**
+	 * WorkspaceID is the workspace of the request the user was shown. An
+	 * answer that names another workspace is rejected.
+	 */
+	readonly workspace_id: string;
 	/**
 	 * Approve attaches the workspace if it is still eligible and still
 	 * matches the request. False declines.

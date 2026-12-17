@@ -2301,6 +2301,10 @@ curl -X GET http://coder-server:8080/api/v2/chats/fork/{chat}/workspace-attachme
 
 `GET /api/v2/chats/fork/{chat}/workspace-attachments`
 
+Lists the workspace attachment requests of a chat, oldest
+first, with their status. Use it to show the user the
+workspace a pending request names before they answer it.
+
 ### Parameters
 
 | Name   | In   | Type         | Required | Description |
@@ -2317,6 +2321,7 @@ curl -X GET http://coder-server:8080/api/v2/chats/fork/{chat}/workspace-attachme
     "confirmation_required": true,
     "created_at": "2019-08-24T14:15:22Z",
     "decided_at": "2019-08-24T14:15:22Z",
+    "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
     "status": "pending",
     "template_name": "string",
     "tool_call_id": "string",
@@ -2337,18 +2342,19 @@ curl -X GET http://coder-server:8080/api/v2/chats/fork/{chat}/workspace-attachme
 
 Status Code **200**
 
-| Name                         | Type                                                                                               | Required | Restrictions | Description |
-|------------------------------|----------------------------------------------------------------------------------------------------|----------|--------------|-------------|
-| `[array item]`               | array                                                                                              | false    |              |             |
-| `» confirmation_required`    | boolean                                                                                            | false    |              |             |
-| `» created_at`               | string(date-time)                                                                                  | false    |              |             |
-| `» decided_at`               | string(date-time)                                                                                  | false    |              |             |
-| `» status`                   | [codersdk.ForkChatWorkspaceAttachmentStatus](schemas.md#codersdkforkchatworkspaceattachmentstatus) | false    |              |             |
-| `» template_name`            | string                                                                                             | false    |              |             |
-| `» tool_call_id`             | string                                                                                             | false    |              |             |
-| `» workspace_id`             | string(uuid)                                                                                       | false    |              |             |
-| `» workspace_name`           | string                                                                                             | false    |              |             |
-| `» workspace_owner_username` | string                                                                                             | false    |              |             |
+| Name                         | Type                                                                                               | Required | Restrictions | Description                                      |
+|------------------------------|----------------------------------------------------------------------------------------------------|----------|--------------|--------------------------------------------------|
+| `[array item]`               | array                                                                                              | false    |              |                                                  |
+| `» confirmation_required`    | boolean                                                                                            | false    |              |                                                  |
+| `» created_at`               | string(date-time)                                                                                  | false    |              |                                                  |
+| `» decided_at`               | string(date-time)                                                                                  | false    |              |                                                  |
+| `» organization_id`          | string(uuid)                                                                                       | false    |              | Organization ID is the organization of the chat. |
+| `» status`                   | [codersdk.ForkChatWorkspaceAttachmentStatus](schemas.md#codersdkforkchatworkspaceattachmentstatus) | false    |              |                                                  |
+| `» template_name`            | string                                                                                             | false    |              |                                                  |
+| `» tool_call_id`             | string                                                                                             | false    |              |                                                  |
+| `» workspace_id`             | string(uuid)                                                                                       | false    |              |                                                  |
+| `» workspace_name`           | string                                                                                             | false    |              |                                                  |
+| `» workspace_owner_username` | string                                                                                             | false    |              |                                                  |
 
 #### Enumerated Values
 
@@ -2372,18 +2378,22 @@ curl -X POST http://coder-server:8080/api/v2/chats/fork/{chat}/workspace-attachm
 
 `POST /api/v2/chats/fork/{chat}/workspace-attachments`
 
-Approves or declines a pending request. An approval attaches
-the workspace only if it is still eligible and still matches
-the request; otherwise the status is refused. The chat is
-told the answer in a message. Repeating an answer returns
-the stored outcome and tells the chat nothing new.
+Approves or declines a pending request. workspace_id must be
+the workspace of the request. An approval attaches the
+workspace only if it is still eligible and still matches the
+request; otherwise the status is refused. The chat gets the
+answer as a system message with no author, and continues.
+An answer to a chat that is busy returns 409 and changes
+nothing. Repeating an answer returns the stored outcome and
+tells the chat nothing new.
 
 > Body parameter
 
 ```json
 {
   "approve": true,
-  "tool_call_id": "string"
+  "tool_call_id": "string",
+  "workspace_id": "0967198e-ec7b-4c6b-b4d3-f71244cadbe9"
 }
 ```
 
@@ -2403,6 +2413,7 @@ the stored outcome and tells the chat nothing new.
   "confirmation_required": true,
   "created_at": "2019-08-24T14:15:22Z",
   "decided_at": "2019-08-24T14:15:22Z",
+  "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
   "status": "pending",
   "template_name": "string",
   "tool_call_id": "string",

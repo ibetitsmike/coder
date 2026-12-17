@@ -85,7 +85,9 @@ const (
 // ForkChatWorkspaceAttachmentRequest is a chat's request to attach an
 // existing workspace. It names the workspace as the chat listed it.
 type ForkChatWorkspaceAttachmentRequest struct {
-	ToolCallID             string                            `json:"tool_call_id"`
+	ToolCallID string `json:"tool_call_id"`
+	// OrganizationID is the organization of the chat.
+	OrganizationID         uuid.UUID                         `json:"organization_id" format:"uuid"`
 	WorkspaceID            uuid.UUID                         `json:"workspace_id" format:"uuid"`
 	WorkspaceOwnerUsername string                            `json:"workspace_owner_username"`
 	WorkspaceName          string                            `json:"workspace_name"`
@@ -99,6 +101,9 @@ type ForkChatWorkspaceAttachmentRequest struct {
 // ForkDecideWorkspaceAttachmentRequest answers a pending attachment request.
 type ForkDecideWorkspaceAttachmentRequest struct {
 	ToolCallID string `json:"tool_call_id"`
+	// WorkspaceID is the workspace of the request the user was shown. An
+	// answer that names another workspace is rejected.
+	WorkspaceID uuid.UUID `json:"workspace_id" format:"uuid"`
 	// Approve attaches the workspace if it is still eligible and still
 	// matches the request. False declines.
 	Approve bool `json:"approve"`

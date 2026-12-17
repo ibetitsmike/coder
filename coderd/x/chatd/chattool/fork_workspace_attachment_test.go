@@ -11,6 +11,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
@@ -43,6 +44,8 @@ type attachmentFixture struct {
 	chat    database.Chat
 	reuse   chattool.WorkspaceReuse
 	updated []database.Chat
+	// delivered holds each outcome the chat was told, in order.
+	delivered []forkdb.ChatWorkspaceAttachmentRequest
 }
 
 func newAttachmentFixture(t *testing.T, load chattool.TemplatePolicyFn) *attachmentFixture {
@@ -73,8 +76,26 @@ func (f *attachmentFixture) request(ctx context.Context, t *testing.T, callID st
 	return result
 }
 
+// decide answers callID for the workspace the request names, as the user
+// who was shown it would.
 func (f *attachmentFixture) decide(ctx context.Context, callID string, approve bool) (chattool.WorkspaceAttachmentDecision, error) {
-	return chattool.DecideWorkspaceAttachment(ctx, f.reuse, f.chat.ID, callID, approve)
+	workspaceID := uuid.New()
+	if fdb, err := forkdb.From(f.db); err == nil {
+		row, err := fdb.GetChatWorkspaceAttachmentRequest(ctx, forkdb.GetChatWorkspaceAttachmentRequestParams{
+			OrganizationID: f.org.ID, ChatID: f.chat.ID, ToolCallID: callID,
+		})
+		if err == nil {
+			workspaceID = row.WorkspaceID
+		}
+	}
+	return f.answer(ctx, chattool.WorkspaceAttachmentAnswer{ToolCallID: callID, WorkspaceID: workspaceID, Approve: approve})
+}
+
+func (f *attachmentFixture) answer(ctx context.Context, answer chattool.WorkspaceAttachmentAnswer) (chattool.WorkspaceAttachmentDecision, error) {
+	return chattool.DecideWorkspaceAttachment(ctx, f.reuse, f.chat.ID, answer, func(_ database.Store, row forkdb.ChatWorkspaceAttachmentRequest) error {
+		f.delivered = append(f.delivered, row)
+		return nil
+	})
 }
 
 func (f *attachmentFixture) fdb(t *testing.T) forkdb.Store {
@@ -86,7 +107,9 @@ func (f *attachmentFixture) fdb(t *testing.T) forkdb.Store {
 
 func (f *attachmentFixture) requests(ctx context.Context, t *testing.T) map[string]forkdb.ChatWorkspaceAttachmentStatus {
 	t.Helper()
-	rows, err := f.fdb(t).ListChatWorkspaceAttachmentRequests(ctx, f.chat.ID)
+	rows, err := f.fdb(t).ListChatWorkspaceAttachmentRequests(ctx, forkdb.ListChatWorkspaceAttachmentRequestsParams{
+		OrganizationID: f.org.ID, ChatID: f.chat.ID,
+	})
 	require.NoError(t, err)
 	out := map[string]forkdb.ChatWorkspaceAttachmentStatus{}
 	for _, row := range rows {
@@ -169,6 +192,8 @@ func TestRequestWorkspaceAttachmentConfirmed(t *testing.T) {
 	require.NotNil(t, decision.Chat)
 	require.Equal(t, api.ID, decision.Chat.WorkspaceID.UUID)
 	require.Equal(t, uuid.NullUUID{UUID: api.ID, Valid: true}, f.boundTo(ctx, t))
+	require.Len(t, f.delivered, 1)
+	require.Equal(t, forkdb.ChatWorkspaceAttachmentStatusAttached, f.delivered[0].Status)
 
 	outcome := chattool.WorkspaceAttachmentOutcome(decision.Request)
 	require.True(t, strings.HasPrefix(outcome, chattool.WorkspaceAttachmentResultPrefix+"call-1:\n"), outcome)
@@ -181,6 +206,7 @@ func TestRequestWorkspaceAttachmentConfirmed(t *testing.T) {
 	require.False(t, again.Changed)
 	require.Nil(t, again.Chat)
 	require.Equal(t, forkdb.ChatWorkspaceAttachmentStatusAttached, again.Request.Status)
+	require.Len(t, f.delivered, 1)
 	// Another answer is stale.
 	_, err = f.decide(ctx, "call-1", false)
 	require.ErrorIs(t, err, chattool.ErrWorkspaceAttachmentNotPending)
@@ -439,8 +465,8 @@ func TestRequestWorkspaceAttachmentSkipConfirmation(t *testing.T) {
 			DefaultTemplateID: uuid.NullUUID{UUID: f.base.ID, Valid: true},
 		})
 		dbgen.ChatProjectTemplate(t, f.db, database.ChatProjectTemplate{ProjectID: project.ID, TemplateID: f.base.ID, CreatedBy: f.owner.ID})
-		f.reuse.TemplatePolicy = func(ctx context.Context) (chattool.TemplatePolicy, error) {
-			return chattool.LoadTemplatePolicy(ctx, f.authzDB, project, f.owner.ID)
+		f.reuse.TemplatePolicy = func(ctx context.Context, db database.Store) (chattool.TemplatePolicy, error) {
+			return chattool.LoadTemplatePolicy(ctx, db, project, f.owner.ID)
 		}
 		api := f.workspace(t, f.owner, f.base, "api", database.WorkspaceTable{})
 
@@ -548,4 +574,105 @@ func TestWorkspaceAttachmentGuard(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, run().IsError)
 	require.Equal(t, int32(2), created.Load())
+}
+
+// TestDecideWorkspaceAttachmentMismatch covers an answer for another
+// workspace than the request names. It changes nothing.
+func TestDecideWorkspaceAttachmentMismatch(t *testing.T) {
+	t.Parallel()
+	f := newAttachmentFixture(t, nil)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	api := f.workspace(t, f.owner, f.base, "api", database.WorkspaceTable{})
+	other := f.workspace(t, f.owner, f.base, "other", database.WorkspaceTable{})
+
+	require.Equal(t, "pending", f.request(ctx, t, "call-1", api.ID, ownerName(f.owner, api)).Status)
+	for _, approve := range []bool{true, false} {
+		_, err := f.answer(ctx, chattool.WorkspaceAttachmentAnswer{ToolCallID: "call-1", WorkspaceID: other.ID, Approve: approve})
+		require.ErrorIs(t, err, chattool.ErrWorkspaceAttachmentMismatch)
+	}
+	require.Equal(t, map[string]forkdb.ChatWorkspaceAttachmentStatus{"call-1": forkdb.ChatWorkspaceAttachmentStatusPending}, f.requests(ctx, t))
+	require.False(t, f.boundTo(ctx, t).Valid)
+	require.Empty(t, f.delivered)
+
+	// The answer for the displayed workspace still works.
+	decision, err := f.decide(ctx, "call-1", true)
+	require.NoError(t, err)
+	require.Equal(t, api.ID, decision.Chat.WorkspaceID.UUID)
+}
+
+// TestDecideWorkspaceAttachmentDeliverFails covers a chat that cannot be
+// told the answer. The answer and the binding roll back with it.
+func TestDecideWorkspaceAttachmentDeliverFails(t *testing.T) {
+	t.Parallel()
+	f := newAttachmentFixture(t, nil)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	api := f.workspace(t, f.owner, f.base, "api", database.WorkspaceTable{})
+
+	require.Equal(t, "pending", f.request(ctx, t, "call-1", api.ID, ownerName(f.owner, api)).Status)
+	failed := xerrors.New("chat busy")
+	decision, err := chattool.DecideWorkspaceAttachment(ctx, f.reuse, f.chat.ID, chattool.WorkspaceAttachmentAnswer{
+		ToolCallID: "call-1", WorkspaceID: api.ID, Approve: true,
+	}, func(database.Store, forkdb.ChatWorkspaceAttachmentRequest) error { return failed })
+	require.ErrorIs(t, err, failed)
+	require.False(t, decision.Changed)
+	require.Nil(t, decision.Chat)
+	require.Equal(t, map[string]forkdb.ChatWorkspaceAttachmentStatus{"call-1": forkdb.ChatWorkspaceAttachmentStatusPending}, f.requests(ctx, t))
+	require.False(t, f.boundTo(ctx, t).Valid)
+
+	// The request can be answered once the chat can be told.
+	decision, err = f.decide(ctx, "call-1", true)
+	require.NoError(t, err)
+	require.True(t, decision.Changed)
+	require.Len(t, f.delivered, 1)
+}
+
+// TestDecideWorkspaceAttachmentUnauthoredMessage covers a user-role message
+// nobody typed, such as an earlier outcome. It does not make a request
+// stale.
+func TestDecideWorkspaceAttachmentUnauthoredMessage(t *testing.T) {
+	t.Parallel()
+	f := newAttachmentFixture(t, nil)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	api := f.workspace(t, f.owner, f.base, "api", database.WorkspaceTable{})
+	f.userMessage(t)
+
+	require.Equal(t, "pending", f.request(ctx, t, "call-1", api.ID, ownerName(f.owner, api)).Status)
+	msg := dbgen.ChatMessage(t, f.db, database.ChatMessage{ChatID: f.chat.ID, Role: database.ChatMessageRoleUser})
+	require.False(t, msg.CreatedBy.Valid)
+
+	decision, err := f.decide(ctx, "call-1", true)
+	require.NoError(t, err)
+	require.Equal(t, forkdb.ChatWorkspaceAttachmentStatusAttached, decision.Request.Status)
+}
+
+// TestRequestWorkspaceAttachmentAutoAttachSupersedes covers a user who
+// stops confirming while a request waits. The direct bind replaces the
+// waiting request, so it cannot be answered and does not block creation.
+func TestRequestWorkspaceAttachmentAutoAttachSupersedes(t *testing.T) {
+	t.Parallel()
+	f := newAttachmentFixture(t, nil)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	api := f.workspace(t, f.owner, f.base, "api", database.WorkspaceTable{})
+	other := f.workspace(t, f.owner, f.base, "other", database.WorkspaceTable{})
+
+	require.Equal(t, "pending", f.request(ctx, t, "call-1", api.ID, ownerName(f.owner, api)).Status)
+	f.skipConfirmation(ctx, t, true)
+	require.Equal(t, "attached", f.request(ctx, t, "call-2", other.ID, ownerName(f.owner, other)).Status)
+	require.Equal(t, uuid.NullUUID{UUID: other.ID, Valid: true}, f.boundTo(ctx, t))
+
+	rows := f.requests(ctx, t)
+	require.Equal(t, forkdb.ChatWorkspaceAttachmentStatusSuperseded, rows["call-1"])
+	_, err := f.decide(ctx, "call-1", true)
+	require.ErrorIs(t, err, chattool.ErrWorkspaceAttachmentNotPending)
+	require.Equal(t, uuid.NullUUID{UUID: other.ID, Valid: true}, f.boundTo(ctx, t))
+	require.Empty(t, f.delivered)
+
+	guard := &chattool.WorkspaceAttachmentGuard{ChatID: f.chat.ID, Reuse: f.reuse}
+	create := fantasy.NewAgentTool("create_workspace", "Create a workspace.",
+		func(context.Context, struct{}, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			return fantasy.NewTextResponse("created"), nil
+		})
+	resp, err := chattool.WithWorkspaceReuseHint(create, guard).Run(ctx, fantasy.ToolCall{ID: "create", Name: "create_workspace", Input: "{}"})
+	require.NoError(t, err)
+	require.NotContains(t, resp.Content, chattool.ErrWorkspaceAttachmentPending.Error())
 }

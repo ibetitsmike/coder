@@ -1060,6 +1060,21 @@ func (mr *MockStoreMockRecorder) GetExcludedPluginPacksByChatID(ctx, chatID any)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetExcludedPluginPacksByChatID", reflect.TypeOf((*MockStore)(nil).GetExcludedPluginPacksByChatID), ctx, chatID)
 }
 
+// GetLastAuthoredChatUserMessageID mocks base method.
+func (m *MockStore) GetLastAuthoredChatUserMessageID(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetLastAuthoredChatUserMessageID", ctx, chatID)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetLastAuthoredChatUserMessageID indicates an expected call of GetLastAuthoredChatUserMessageID.
+func (mr *MockStoreMockRecorder) GetLastAuthoredChatUserMessageID(ctx, chatID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetLastAuthoredChatUserMessageID", reflect.TypeOf((*MockStore)(nil).GetLastAuthoredChatUserMessageID), ctx, chatID)
+}
+
 // GetLinkablePluginsByUserID mocks base method.
 func (m *MockStore) GetLinkablePluginsByUserID(ctx context.Context, userID uuid.UUID) ([]forkdb.GetLinkablePluginsByUserIDRow, error) {
 	m.ctrl.T.Helper()
@@ -2028,18 +2043,18 @@ func (mr *MockStoreMockRecorder) ListChatWakeupsByChatID(ctx, arg any) *gomock.C
 }
 
 // ListChatWorkspaceAttachmentRequests mocks base method.
-func (m *MockStore) ListChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) ([]forkdb.ChatWorkspaceAttachmentRequest, error) {
+func (m *MockStore) ListChatWorkspaceAttachmentRequests(ctx context.Context, arg forkdb.ListChatWorkspaceAttachmentRequestsParams) ([]forkdb.ChatWorkspaceAttachmentRequest, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListChatWorkspaceAttachmentRequests", ctx, chatID)
+	ret := m.ctrl.Call(m, "ListChatWorkspaceAttachmentRequests", ctx, arg)
 	ret0, _ := ret[0].([]forkdb.ChatWorkspaceAttachmentRequest)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListChatWorkspaceAttachmentRequests indicates an expected call of ListChatWorkspaceAttachmentRequests.
-func (mr *MockStoreMockRecorder) ListChatWorkspaceAttachmentRequests(ctx, chatID any) *gomock.Call {
+func (mr *MockStoreMockRecorder) ListChatWorkspaceAttachmentRequests(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListChatWorkspaceAttachmentRequests", reflect.TypeOf((*MockStore)(nil).ListChatWorkspaceAttachmentRequests), ctx, chatID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListChatWorkspaceAttachmentRequests", reflect.TypeOf((*MockStore)(nil).ListChatWorkspaceAttachmentRequests), ctx, arg)
 }
 
 // ListChildChatIDsWithOpenWakeupWatches mocks base method.
@@ -2560,17 +2575,17 @@ func (mr *MockStoreMockRecorder) SumOrganizationWakeupChatCostMicrosSince(ctx, a
 }
 
 // SupersedePendingChatWorkspaceAttachmentRequests mocks base method.
-func (m *MockStore) SupersedePendingChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) error {
+func (m *MockStore) SupersedePendingChatWorkspaceAttachmentRequests(ctx context.Context, arg forkdb.SupersedePendingChatWorkspaceAttachmentRequestsParams) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SupersedePendingChatWorkspaceAttachmentRequests", ctx, chatID)
+	ret := m.ctrl.Call(m, "SupersedePendingChatWorkspaceAttachmentRequests", ctx, arg)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // SupersedePendingChatWorkspaceAttachmentRequests indicates an expected call of SupersedePendingChatWorkspaceAttachmentRequests.
-func (mr *MockStoreMockRecorder) SupersedePendingChatWorkspaceAttachmentRequests(ctx, chatID any) *gomock.Call {
+func (mr *MockStoreMockRecorder) SupersedePendingChatWorkspaceAttachmentRequests(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SupersedePendingChatWorkspaceAttachmentRequests", reflect.TypeOf((*MockStore)(nil).SupersedePendingChatWorkspaceAttachmentRequests), ctx, chatID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SupersedePendingChatWorkspaceAttachmentRequests", reflect.TypeOf((*MockStore)(nil).SupersedePendingChatWorkspaceAttachmentRequests), ctx, arg)
 }
 
 // SupersedeSandboxOperations mocks base method.

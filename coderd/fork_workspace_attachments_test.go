@@ -4,9 +4,11 @@ package coderd_test
 // fork-workspace-reuse experiment.
 
 import (
+	"cmp"
 	"encoding/json"
+	"maps"
 	"net/http"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -62,13 +64,10 @@ func TestForkChatWorkspaceAttachments(t *testing.T) {
 	request := func(callID string, target database.WorkspaceTable) {
 		t.Helper()
 		// The request records the newest user message, as the tool does.
-		var lastUserID int64
-		if last, err := db.GetLastChatMessageByRole(sysCtx, database.GetLastChatMessageByRoleParams{
-			ChatID: chat.ID, Role: database.ChatMessageRoleUser,
-		}); err == nil {
-			lastUserID = last.ID
-		}
-		_, err := fdb.InsertChatWorkspaceAttachmentRequest(sysCtx, forkdb.InsertChatWorkspaceAttachmentRequestParams{
+		lastUserID, err := fdb.GetLastAuthoredChatUserMessageID(sysCtx, chat.ID)
+		require.NoError(t, err)
+		_, err = fdb.InsertChatWorkspaceAttachmentRequest(sysCtx, forkdb.InsertChatWorkspaceAttachmentRequestParams{
+			OrganizationID:         admin.OrganizationID,
 			ChatID:                 chat.ID,
 			ToolCallID:             callID,
 			WorkspaceID:            target.ID,
@@ -82,28 +81,56 @@ func TestForkChatWorkspaceAttachments(t *testing.T) {
 		})
 		require.NoError(t, err)
 	}
+	// outcomes counts the answers the chat was told. Each one is a
+	// model-visible user message and a user-visible system notice, and
+	// neither names an author, so neither reads as words the owner typed.
 	outcomes := func() int {
 		t.Helper()
-		messages, err := db.GetChatMessagesByChatID(sysCtx, database.GetChatMessagesByChatIDParams{ChatID: chat.ID})
+		// The user's view and the model's view together hold every
+		// message.
+		shown, err := db.GetChatMessagesByChatID(sysCtx, database.GetChatMessagesByChatIDParams{ChatID: chat.ID})
 		require.NoError(t, err)
+		prompt, err := db.GetChatMessagesForPromptByChatID(sysCtx, chat.ID)
+		require.NoError(t, err)
+		byID := map[int64]database.ChatMessage{}
+		for _, msg := range append(shown, prompt...) {
+			byID[msg.ID] = msg
+		}
+		messages := slices.SortedFunc(maps.Values(byID), func(a, b database.ChatMessage) int { return cmp.Compare(a.ID, b.ID) })
 		queued, err := db.GetChatQueuedMessages(sysCtx, chat.ID)
 		require.NoError(t, err)
-		contents := make([]string, 0, len(messages)+len(queued))
+		require.Empty(t, queued, "the outcome is not queued as the owner")
+		var unauthored []database.ChatMessage
 		for _, msg := range messages {
-			require.Equal(t, database.ChatMessageRoleUser, msg.Role)
-			contents = append(contents, string(msg.Content.RawMessage))
-		}
-		for _, msg := range queued {
-			contents = append(contents, string(msg.Content))
-		}
-		n := 0
-		for _, content := range contents {
-			if strings.Contains(content, chattool.WorkspaceAttachmentResultPrefix) {
-				n++
+			if msg.CreatedBy.Valid {
+				require.NotContains(t, string(msg.Content.RawMessage), chattool.WorkspaceAttachmentResultPrefix)
+				continue
 			}
+			unauthored = append(unauthored, msg)
 		}
-		require.Len(t, contents, n, "every message is an outcome")
-		return n
+		require.Zero(t, len(unauthored)%2, "outcomes come in pairs")
+		for i := 0; i < len(unauthored); i += 2 {
+			result, notice := unauthored[i], unauthored[i+1]
+			require.Equal(t, database.ChatMessageRoleUser, result.Role)
+			require.Equal(t, database.ChatMessageVisibilityModel, result.Visibility)
+			require.Contains(t, string(result.Content.RawMessage), chattool.WorkspaceAttachmentResultPrefix)
+			require.Equal(t, database.ChatMessageRoleSystem, notice.Role)
+			require.Equal(t, database.ChatMessageVisibilityUser, notice.Visibility)
+			require.NotContains(t, string(notice.Content.RawMessage), chattool.WorkspaceAttachmentResultPrefix)
+		}
+		return len(unauthored) / 2
+	}
+	// idle ends the turn an outcome started, as a worker would.
+	idle := func() {
+		t.Helper()
+		_, err := db.UpdateChatStatus(sysCtx, database.UpdateChatStatusParams{ID: chat.ID, Status: database.ChatStatusWaiting})
+		require.NoError(t, err)
+	}
+	status := func() database.ChatStatus {
+		t.Helper()
+		got, err := db.GetChatByID(sysCtx, chat.ID)
+		require.NoError(t, err)
+		return got.Status
 	}
 	bound := func() database.Chat {
 		t.Helper()
@@ -111,7 +138,7 @@ func TestForkChatWorkspaceAttachments(t *testing.T) {
 		require.NoError(t, err)
 		return got
 	}
-	approve := codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: "call-1", Approve: true}
+	approve := codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: "call-1", WorkspaceID: workspace.ID, Approve: true}
 
 	request("call-1", workspace)
 	listed, err := owner.ForkChatWorkspaceAttachments(ctx, chat.ID)
@@ -125,12 +152,26 @@ func TestForkChatWorkspaceAttachments(t *testing.T) {
 	// Only the chat owner answers. An admin who can read the chat cannot.
 	_, err = client.DecideForkChatWorkspaceAttachment(ctx, chat.ID, approve)
 	_ = requireSDKError(t, err, http.StatusForbidden)
-	_, err = owner.DecideForkChatWorkspaceAttachment(ctx, chat.ID, codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: " ", Approve: true})
+	_, err = owner.DecideForkChatWorkspaceAttachment(ctx, chat.ID, codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: " ", WorkspaceID: workspace.ID, Approve: true})
 	_ = requireSDKError(t, err, http.StatusBadRequest)
-	_, err = owner.DecideForkChatWorkspaceAttachment(ctx, chat.ID, codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: "missing", Approve: true})
+	_, err = owner.DecideForkChatWorkspaceAttachment(ctx, chat.ID, codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: "call-1", Approve: true})
+	_ = requireSDKError(t, err, http.StatusBadRequest)
+	_, err = owner.DecideForkChatWorkspaceAttachment(ctx, chat.ID, codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: "missing", WorkspaceID: workspace.ID, Approve: true})
 	_ = requireSDKError(t, err, http.StatusNotFound)
+	// An answer for another workspace than the one shown changes nothing.
+	_, err = owner.DecideForkChatWorkspaceAttachment(ctx, chat.ID, codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: "call-1", WorkspaceID: other.ID, Approve: true})
+	_ = requireSDKError(t, err, http.StatusConflict)
+	// A busy chat cannot take the outcome, so the answer waits.
+	_, err = db.UpdateChatStatus(sysCtx, database.UpdateChatStatusParams{ID: chat.ID, Status: database.ChatStatusRunning})
+	require.NoError(t, err)
+	_, err = owner.DecideForkChatWorkspaceAttachment(ctx, chat.ID, approve)
+	_ = requireSDKError(t, err, http.StatusConflict)
+	idle()
 	require.False(t, bound().WorkspaceID.Valid)
 	require.Zero(t, outcomes())
+	listed, err = owner.ForkChatWorkspaceAttachments(ctx, chat.ID)
+	require.NoError(t, err)
+	require.Equal(t, codersdk.ForkChatWorkspaceAttachmentStatusPending, listed[0].Status)
 
 	got, err := owner.DecideForkChatWorkspaceAttachment(ctx, chat.ID, approve)
 	require.NoError(t, err)
@@ -138,6 +179,7 @@ func TestForkChatWorkspaceAttachments(t *testing.T) {
 	require.NotNil(t, got.DecidedAt)
 	require.Equal(t, workspace.ID, bound().WorkspaceID.UUID)
 	require.Equal(t, 1, outcomes(), "the chat is told the answer once")
+	require.Equal(t, database.ChatStatusRunning, status(), "the outcome starts a turn")
 
 	// A replayed answer returns the outcome and tells the chat nothing new.
 	got, err = owner.DecideForkChatWorkspaceAttachment(ctx, chat.ID, approve)
@@ -145,17 +187,19 @@ func TestForkChatWorkspaceAttachments(t *testing.T) {
 	require.Equal(t, codersdk.ForkChatWorkspaceAttachmentStatusAttached, got.Status)
 	require.Equal(t, 1, outcomes())
 	// Another answer is stale.
-	_, err = owner.DecideForkChatWorkspaceAttachment(ctx, chat.ID, codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: "call-1"})
+	_, err = owner.DecideForkChatWorkspaceAttachment(ctx, chat.ID, codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: "call-1", WorkspaceID: workspace.ID})
 	_ = requireSDKError(t, err, http.StatusConflict)
+	idle()
 
 	// A later request for another workspace on the bound chat is refused,
 	// and the binding stays.
 	request("call-2", other)
-	got, err = owner.DecideForkChatWorkspaceAttachment(ctx, chat.ID, codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: "call-2", Approve: true})
+	got, err = owner.DecideForkChatWorkspaceAttachment(ctx, chat.ID, codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: "call-2", WorkspaceID: other.ID, Approve: true})
 	require.NoError(t, err)
 	require.Equal(t, codersdk.ForkChatWorkspaceAttachmentStatusRefused, got.Status)
 	require.Equal(t, workspace.ID, bound().WorkspaceID.UUID)
 	require.Equal(t, 2, outcomes())
+	idle()
 
 	// A user message that reaches the chat while a request waits answers
 	// it in the user's own words, so the request can no longer be
@@ -170,12 +214,16 @@ func TestForkChatWorkspaceAttachments(t *testing.T) {
 			Valid:      true,
 		},
 	})
-	_, err = owner.DecideForkChatWorkspaceAttachment(ctx, chat.ID, codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: "call-3", Approve: true})
+	_, err = owner.DecideForkChatWorkspaceAttachment(ctx, chat.ID, codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: "call-3", WorkspaceID: other.ID, Approve: true})
 	_ = requireSDKError(t, err, http.StatusConflict)
 	listed, err = owner.ForkChatWorkspaceAttachments(ctx, chat.ID)
 	require.NoError(t, err)
 	require.Len(t, listed, 3)
 	require.Equal(t, codersdk.ForkChatWorkspaceAttachmentStatusSuperseded, listed[2].Status)
+	require.Equal(t, 2, outcomes())
+	for _, row := range listed {
+		require.Equal(t, admin.OrganizationID, row.OrganizationID)
+	}
 }
 
 func TestForkChatWorkspaceAttachmentsExperimentOff(t *testing.T) {
@@ -193,6 +241,6 @@ func TestForkChatWorkspaceAttachmentsExperimentOff(t *testing.T) {
 
 	_, err := client.ForkChatWorkspaceAttachments(ctx, chat.ID)
 	_ = requireSDKError(t, err, http.StatusForbidden)
-	_, err = client.DecideForkChatWorkspaceAttachment(ctx, chat.ID, codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: "call-1", Approve: true})
+	_, err = client.DecideForkChatWorkspaceAttachment(ctx, chat.ID, codersdk.ForkDecideWorkspaceAttachmentRequest{ToolCallID: "call-1", WorkspaceID: uuid.New(), Approve: true})
 	_ = requireSDKError(t, err, http.StatusForbidden)
 }
