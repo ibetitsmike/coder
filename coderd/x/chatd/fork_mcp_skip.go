@@ -98,8 +98,10 @@ func (p *Server) forkSkipParentTurnMCPServerConfigs(ctx context.Context, parentI
 
 // forkCarryMCPSkip keeps the current turn's skip through compaction.
 // Compaction hides the user message that holds the skip parts, so the
-// compaction rows get one model-only row with the same parts. The next user
-// message starts a new turn and makes that row stale.
+// compaction rows get one model-only row with the same parts. Compaction
+// also copies pending user messages with their own skip parts, so those
+// copies lose them and the carry row is the one note per server. The next
+// user message starts a new turn and makes that row stale.
 func (p *Server) forkCarryMCPSkip(ctx context.Context, prepared turnEnvironment, messages []chatstate.Message) ([]chatstate.Message, error) {
 	if !p.experiments.Enabled(codersdk.ExperimentForkMCPAvailability) {
 		return messages, nil
@@ -144,7 +146,33 @@ func (p *Server) forkCarryMCPSkip(ctx context.Context, prepared turnEnvironment,
 	if prepared.Compaction != nil {
 		at = max(0, len(messages)-len(prepared.Compaction.PendingUserRows))
 	}
-	return slices.Insert(slices.Clone(messages), at, carry), nil
+	out := slices.Insert(slices.Clone(messages), at, carry)
+	for i := at + 1; i < len(out); i++ {
+		if out[i], err = forkStripMCPSkipParts(out[i]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// forkStripMCPSkipParts drops the skip parts of msg. A message that holds
+// nothing else stays as it is.
+func forkStripMCPSkipParts(msg chatstate.Message) (chatstate.Message, error) {
+	parts, err := chatprompt.ParseContent(database.ChatMessage{Content: msg.Content, ContentVersion: msg.ContentVersion})
+	if err != nil {
+		return msg, xerrors.Errorf("parse pending row for MCP skip: %w", err)
+	}
+	kept := slices.DeleteFunc(parts, func(part codersdk.ChatMessagePart) bool {
+		return part.Type == codersdk.ChatMessagePartTypeHookContext && part.MCPServerConfigID.Valid
+	})
+	if len(kept) == len(parts) || len(kept) == 0 {
+		return msg, nil
+	}
+	if msg.Content, err = chatprompt.MarshalParts(kept); err != nil {
+		return msg, xerrors.Errorf("marshal pending row without MCP skip: %w", err)
+	}
+	msg.ContentVersion = chatprompt.CurrentContentVersion
+	return msg, nil
 }
 
 // forkSkippedMCPServerIDs returns the server IDs of the skip parts of the
