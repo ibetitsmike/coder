@@ -157,6 +157,17 @@ A long reply scrolls to the start of its row, not to the quote.
 A collapsed working block scrolls into view but doesn't open, so the quote stays hidden until the user opens it.
 With the experiment off, the timeline marks nothing and shows no button.
 
+#### Comment on a selection
+
+With the experiment on, selecting text inside one marked block of a reply, by pointer or touch, shows a Comment button under the selection, in `site/src/pages/AgentsPage/components/ChatConversation/ForkInlineCommentSelection.tsx`.
+The button doesn't change the selection, so copy works as before.
+The button opens a comment form, and the submit adds the comment to the composer as a chip, after the chips already there.
+The quote is the selected text without leading or trailing whitespace.
+The `occurrence` is counted as the jump counts it, run by run with overlapping matches, so the jump selects the same span.
+A selection that leaves the block, crosses two runs or two DOM roots, such as the edge of a code block, or holds only whitespace shows no button.
+A browser with `getComposedRanges` maps a selection inside a code block's shadow root to its text; without it the selection maps to the code block as a whole, which crosses runs and shows no button.
+A read-only chat, such as an archived chat or another user's chat, shows no button, and with the experiment off the page shows no button.
+
 #### Composer
 
 The composer holds each comment as a chip until the user sends the message, in `site/src/pages/AgentsPage/components/ChatMessageInput/ForkInlineCommentNode.tsx`.

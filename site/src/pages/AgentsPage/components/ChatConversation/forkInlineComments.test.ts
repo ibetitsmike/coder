@@ -3,6 +3,8 @@ import type { ChatMessage } from "#/api/typesGenerated";
 import { MockChatMessage } from "#/testHelpers/chatEntities";
 import {
 	findForkQuoteRange,
+	forkQuoteFromRange,
+	forkQuoteFromSelection,
 	getForkResponseSource,
 	isForkQuoteSourceLoaded,
 } from "./forkInlineComments";
@@ -167,5 +169,148 @@ describe("findForkQuoteRange", () => {
 		["an occurrence below one", "Use staging.", 0],
 	])("finds nothing for %s", (_, quote, occurrence) => {
 		expect(findForkQuoteRange(root(), quote, occurrence)).toBeUndefined();
+	});
+});
+
+describe("forkQuoteFromRange", () => {
+	const marked = (html: string) => {
+		const element = document.createElement("div");
+		element.dataset.forkSourceMessage = "7";
+		element.dataset.forkSourcePart = "2";
+		element.innerHTML = html;
+		return element;
+	};
+	const textOf = (element: Element, index: number) => {
+		const node = element.querySelectorAll("p")[index]?.firstChild;
+		if (!node) {
+			throw new Error(`no paragraph ${index}`);
+		}
+		return node;
+	};
+	const span = (
+		startContainer: Node,
+		startOffset: number,
+		endContainer: Node,
+		endOffset: number,
+	) =>
+		new StaticRange({ startContainer, startOffset, endContainer, endOffset });
+
+	it("tells a repeated span from the first one and finds it again", () => {
+		const element = marked("<p>Use staging. Then</p><p>Use staging. again</p>");
+		const second = textOf(element, 1);
+		const candidate = forkQuoteFromRange(span(second, 0, second, 12));
+		expect(candidate).toEqual({
+			source_message_id: 7,
+			source_part_index: 2,
+			quote: "Use staging.",
+			occurrence: 2,
+		});
+		const range = findForkQuoteRange(
+			element,
+			candidate?.quote ?? "",
+			candidate?.occurrence ?? 0,
+		);
+		expect(range?.startContainer).toBe(second);
+	});
+
+	it("quotes the rendered text of a Markdown selection, trimmed", () => {
+		const element = marked("<p>Use <strong>staging</strong>. </p><p>Next</p>");
+		const first = textOf(element, 0);
+		const last = textOf(element, 1);
+		expect(forkQuoteFromRange(span(first, 0, last, 0))).toMatchObject({
+			quote: "Use staging.",
+			occurrence: 1,
+		});
+	});
+
+	it("counts overlapping matches as findForkQuoteRange does", () => {
+		const element = marked("<p>aaa</p>");
+		const text = textOf(element, 0);
+		expect(forkQuoteFromRange(span(text, 1, text, 3))).toMatchObject({
+			quote: "aa",
+			occurrence: 2,
+		});
+	});
+
+	it("counts matches in a code block before the selection", () => {
+		const element = marked("<p>Run make.</p><div></div><p>Run make.</p>");
+		element
+			.querySelector("div")
+			?.attachShadow({ mode: "open" })
+			.append("Run make.");
+		const after = textOf(element, 1);
+		const candidate = forkQuoteFromRange(span(after, 0, after, 9));
+		expect(candidate?.occurrence).toBe(3);
+		expect(
+			findForkQuoteRange(element, "Run make.", candidate?.occurrence ?? 0)
+				?.startContainer,
+		).toBe(after);
+	});
+
+	it("quotes a selection inside a code block", () => {
+		const element = marked("<p>Run make.</p><div></div>");
+		const code = new Text("Run make. twice");
+		element.querySelector("div")?.attachShadow({ mode: "open" }).append(code);
+		expect(forkQuoteFromRange(span(code, 0, code, 9))).toMatchObject({
+			quote: "Run make.",
+			occurrence: 2,
+		});
+	});
+
+	it("quotes nothing across a code block's edge", () => {
+		const element = marked("<p>Run make.</p><div></div><p>Then</p>");
+		const code = new Text("make");
+		element.querySelector("div")?.attachShadow({ mode: "open" }).append(code);
+		const before = textOf(element, 0);
+		const after = textOf(element, 1);
+		expect(forkQuoteFromRange(span(before, 0, code, 2))).toBeUndefined();
+		expect(forkQuoteFromRange(span(before, 0, after, 4))).toBeUndefined();
+	});
+
+	it("quotes nothing outside one response block", () => {
+		const outer = document.createElement("div");
+		const first = marked("<p>One</p>");
+		const second = marked("<p>Two</p>");
+		const plain = document.createElement("p");
+		plain.textContent = "Plain";
+		outer.append(first, second, plain);
+		const one = textOf(first, 0);
+		const two = textOf(second, 0);
+		expect(forkQuoteFromRange(span(one, 0, two, 3))).toBeUndefined();
+		const plainText = textOf(outer, 2);
+		expect(
+			forkQuoteFromRange(span(plainText, 0, plainText, 5)),
+		).toBeUndefined();
+	});
+
+	it("quotes nothing for whitespace", () => {
+		const element = marked("<p>One  two</p>");
+		const text = textOf(element, 0);
+		expect(forkQuoteFromRange(span(text, 3, text, 5))).toBeUndefined();
+	});
+});
+
+describe("forkQuoteFromSelection", () => {
+	it("quotes the document selection in a response block", () => {
+		const element = document.createElement("div");
+		element.dataset.forkSourceMessage = "7";
+		element.dataset.forkSourcePart = "0";
+		element.innerHTML = "<p>Use staging.</p>";
+		document.body.append(element);
+		const selection = window.getSelection();
+		const text = element.querySelector("p")?.firstChild;
+		if (!selection || !text) {
+			throw new Error("no selection");
+		}
+		selection.setBaseAndExtent(text, 4, text, 11);
+		expect(forkQuoteFromSelection(selection)).toEqual({
+			source_message_id: 7,
+			source_part_index: 0,
+			quote: "staging",
+			occurrence: 1,
+		});
+		selection.collapse(text, 4);
+		expect(forkQuoteFromSelection(selection)).toBeUndefined();
+		element.remove();
 	});
 });
