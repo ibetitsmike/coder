@@ -1,8 +1,8 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { Outlet } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { ForkDashboardGuideID } from "#/api/typesGenerated";
 import {
 	MockDefaultOrganization,
@@ -10,11 +10,7 @@ import {
 } from "#/testHelpers/entities";
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
-import {
-	ForkDashboardGuide,
-	forkDashboardGuideControlTimeoutMs,
-} from "./ForkDashboardGuide";
-import { forkDashboardGuides } from "./forkDashboardGuideCatalog";
+import { ForkDashboardGuideTriggerSlot } from "./ForkDashboardGuide";
 
 const setup = ({ guideId }: { guideId?: ForkDashboardGuideID } = {}) => {
 	const requests: { organizationId: unknown; body: unknown }[] = [];
@@ -36,9 +32,11 @@ const setup = ({ guideId }: { guideId?: ForkDashboardGuideID } = {}) => {
 			},
 		),
 	);
+	// RequireAuth mounts the guide. The first route stands in for the
+	// dashboard layout, and Agents sits outside it, as in router.tsx.
 	const { router } = renderWithAuth(
 		<>
-			<ForkDashboardGuide />
+			<ForkDashboardGuideTriggerSlot />
 			<Outlet />
 		</>,
 		{
@@ -48,8 +46,8 @@ const setup = ({ guideId }: { guideId?: ForkDashboardGuideID } = {}) => {
 					path: "workspaces",
 					element: <button type="button">New workspace</button>,
 				},
-				{ path: "agents", element: <h1>Agents</h1> },
 			],
+			extraRoutes: [{ path: "/agents", element: <h1>Agents</h1> }],
 		},
 	);
 	return { requests, router };
@@ -65,10 +63,6 @@ const askQuestion = async (question: string, user = userEvent.setup()) => {
 };
 
 describe("ForkDashboardGuide", () => {
-	afterEach(() => {
-		vi.useRealTimers();
-	});
-
 	it("asks the default organization with the trimmed question", async () => {
 		const { requests } = setup();
 		await askQuestion("  How do I create a workspace?  ");
@@ -95,24 +89,13 @@ describe("ForkDashboardGuide", () => {
 		);
 	});
 
-	it("explains a control that is missing after navigation", async () => {
-		vi.useFakeTimers({ shouldAdvanceTime: true });
+	it("keeps the panel on a page outside the dashboard layout", async () => {
 		const { router } = setup({ guideId: "start_chat" });
-		const user = await askQuestion(
-			"How do I start a chat?",
-			userEvent.setup({ advanceTimers: vi.advanceTimersByTime }),
-		);
+		const user = await askQuestion("How do I start a chat?");
 		await user.click(await screen.findByRole("button", { name: "Show me" }));
-		await screen.findByText("Looking for the control on this page.");
-		act(() => {
-			vi.advanceTimersByTime(forkDashboardGuideControlTimeoutMs);
-		});
 
 		expect(router.state.location.pathname).toBe("/agents");
-		// The status is a live region, so screen readers announce the reason.
-		expect(screen.getByRole("status")).toHaveTextContent(
-			forkDashboardGuides.start_chat.missingReason,
-		);
+		expect(screen.getByRole("button", { name: "Show me" })).toHaveFocus();
 	});
 
 	it("stays on the page when the control is denied", async () => {

@@ -1,8 +1,11 @@
 import { cn } from "cn";
 import { CompassIcon, XIcon } from "lucide-react";
 import {
+	createContext,
+	useContext,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useRef,
 	useState,
 	useSyncExternalStore,
@@ -27,7 +30,7 @@ import {
 import { forkDashboardGuides } from "./forkDashboardGuideCatalog";
 
 /** How long "Show me" waits for the control to render on its page. */
-export const forkDashboardGuideControlTimeoutMs = 3000;
+const forkDashboardGuideControlTimeoutMs = 3000;
 
 type ShowMeRequest = {
 	guideId: ForkDashboardGuideID;
@@ -44,16 +47,46 @@ const subscribeToDocument = (onChange: () => void) => {
 };
 const subscribeToNothing = () => () => {};
 
-/** The dashboard guide panel, shown only with the fork-dashboard-guide experiment. */
-export const ForkDashboardGuide: React.FC = () => {
-	const { experiments } = useDashboard();
-	if (!experiments.includes("fork-dashboard-guide")) {
-		return null;
-	}
-	return <ForkDashboardGuidePanel />;
+const SetHasTriggerContext = createContext<(hasTrigger: boolean) => void>(
+	() => {},
+);
+
+/**
+ * Shows the guide trigger while the layout that renders this is mounted.
+ * The panel lives above the layouts, so an open panel and its "Show me"
+ * request survive a move to a page outside the dashboard layout, such as
+ * Agents.
+ */
+export const ForkDashboardGuideTriggerSlot: React.FC = () => {
+	const setHasTrigger = useContext(SetHasTriggerContext);
+	// A layout effect hides the trigger in the same commit that leaves the
+	// layout, so it never shows on a page without the layout.
+	useLayoutEffect(() => {
+		setHasTrigger(true);
+		return () => setHasTrigger(false);
+	}, [setHasTrigger]);
+	return null;
 };
 
-const ForkDashboardGuidePanel: React.FC = () => {
+/** Wraps the authenticated pages with the dashboard guide, shown only with the fork-dashboard-guide experiment. */
+export const ForkDashboardGuide: React.FC<React.PropsWithChildren> = ({
+	children,
+}) => {
+	const { experiments } = useDashboard();
+	const [hasTrigger, setHasTrigger] = useState(false);
+	return (
+		<SetHasTriggerContext value={setHasTrigger}>
+			{children}
+			{experiments.includes("fork-dashboard-guide") && (
+				<ForkDashboardGuidePanel hasTrigger={hasTrigger} />
+			)}
+		</SetHasTriggerContext>
+	);
+};
+
+const ForkDashboardGuidePanel: React.FC<{ hasTrigger: boolean }> = ({
+	hasTrigger,
+}) => {
 	const { user, permissions } = useAuthenticated();
 	const { organizations } = useDashboard();
 	const memberOrganizations = getMemberOrganizations(organizations, user);
@@ -162,13 +195,18 @@ const ForkDashboardGuidePanel: React.FC = () => {
 	const trimmed = question.trim();
 	const answeredGuide = guideId ? forkDashboardGuides[guideId] : undefined;
 
+	if (!hasTrigger && !isOpen) {
+		return null;
+	}
 	return (
 		// The offset keeps the guide above the deployment banner, as
-		// UpdateCheckNotice does.
+		// UpdateCheckNotice does. Only the dashboard layout has the banner.
 		<div
 			className={cn(
 				"fixed left-6 z-40 flex flex-col items-start gap-2",
-				permissions.viewDeploymentStats ? "bottom-15" : "bottom-6",
+				hasTrigger && permissions.viewDeploymentStats
+					? "bottom-15"
+					: "bottom-6",
 			)}
 		>
 			{isOpen && (
@@ -259,15 +297,17 @@ const ForkDashboardGuidePanel: React.FC = () => {
 					)}
 				</aside>
 			)}
-			<Button
-				ref={triggerRef}
-				variant="outline"
-				aria-expanded={isOpen}
-				onClick={() => (isOpen ? close() : setIsOpen(true))}
-			>
-				<CompassIcon />
-				Dashboard guide
-			</Button>
+			{hasTrigger && (
+				<Button
+					ref={triggerRef}
+					variant="outline"
+					aria-expanded={isOpen}
+					onClick={() => (isOpen ? close() : setIsOpen(true))}
+				>
+					<CompassIcon />
+					Dashboard guide
+				</Button>
+			)}
 		</div>
 	);
 };

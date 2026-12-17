@@ -11,7 +11,10 @@ import {
 	withAuthProvider,
 	withDashboardProvider,
 } from "#/testHelpers/storybook";
-import { ForkDashboardGuide } from "./ForkDashboardGuide";
+import {
+	ForkDashboardGuide,
+	ForkDashboardGuideTriggerSlot,
+} from "./ForkDashboardGuide";
 import { forkDashboardGuides } from "./forkDashboardGuideCatalog";
 
 const meta: Meta<typeof ForkDashboardGuide> = {
@@ -19,10 +22,9 @@ const meta: Meta<typeof ForkDashboardGuide> = {
 	component: ForkDashboardGuide,
 	decorators: [withDashboardProvider, withAuthProvider],
 	render: () => (
-		<>
-			<ForkDashboardGuide />
+		<ForkDashboardGuide>
 			<Outlet />
-		</>
+		</ForkDashboardGuide>
 	),
 	parameters: {
 		experiments: ["fork-dashboard-guide"],
@@ -34,9 +36,21 @@ const meta: Meta<typeof ForkDashboardGuide> = {
 					path: "/",
 					useStoryElement: true,
 					children: [
+						// Stands in for the dashboard layout. Agents sits outside it.
 						{
-							path: "workspaces",
-							element: <button type="button">New workspace</button>,
+							element: (
+								<>
+									<ForkDashboardGuideTriggerSlot />
+									<Outlet />
+								</>
+							),
+							children: [
+								{ index: true },
+								{
+									path: "workspaces",
+									element: <button type="button">New workspace</button>,
+								},
+							],
 						},
 						{ path: "agents", element: <p>Agents page</p> },
 					],

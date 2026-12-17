@@ -5,6 +5,7 @@ import { isApiError } from "#/api/errors";
 import { Loader } from "#/components/Loader/Loader";
 import { ProxyProvider as ProductionProxyProvider } from "#/contexts/ProxyContext";
 import { DashboardProvider as ProductionDashboardProvider } from "#/modules/dashboard/DashboardProvider";
+import { ForkDashboardGuide } from "#/modules/dashboard/ForkDashboardGuide/ForkDashboardGuide";
 import { embedRedirect } from "#/utils/redirect";
 import { useAuthContext } from "./AuthProvider";
 
@@ -76,7 +77,9 @@ export const RequireAuth: React.FC<RequireAuthProps> = ({
 	return (
 		<DashboardProvider>
 			<ProxyProvider>
-				<Outlet />
+				<ForkDashboardGuide>
+					<Outlet />
+				</ForkDashboardGuide>
 			</ProxyProvider>
 		</DashboardProvider>
 	);
