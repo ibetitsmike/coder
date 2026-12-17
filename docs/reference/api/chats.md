@@ -2326,7 +2326,8 @@ Lists the chat's staged attachments with their state, received bytes, any error 
     "name": "string",
     "received_bytes": 0,
     "size_bytes": 0,
-    "state": "uploading"
+    "state": "uploading",
+    "upload_id": "f2ef591b-135b-46fa-a604-3d4fda5bfbfb"
   }
 ]
 ```
@@ -2355,6 +2356,7 @@ Status Code **200**
 | `» received_bytes` | integer                                                                        | false    |              |                                                                      |
 | `» size_bytes`     | integer                                                                        | false    |              |                                                                      |
 | `» state`          | [codersdk.ForkChatStagedFileState](schemas.md#codersdkforkchatstagedfilestate) | false    |              |                                                                      |
+| `» upload_id`      | string(uuid)                                                                   | false    |              | Upload ID is the client upload ID that stored the file, if any.      |
 
 #### Enumerated Values
 
@@ -2374,25 +2376,27 @@ curl -X POST http://coder-server:8080/api/v2/chats/fork/{chat}/staged-files \
   -H 'Content-Type: */*' \
   -H 'Accept: application/json' \
   -H 'Content-Disposition: string' \
+  -H 'Coder-Fork-Upload-Id: 497f6eca-6276-4993-bfeb-53cbbbba6f08' \
   -H 'Coder-Session-Token: API_KEY' \
   --data-binary '@archive.zip'
 ```
 
 `POST /api/v2/chats/fork/{chat}/staged-files`
 
-Holds a file for the chat until the chat has a workspace. The organization staged file policy limits its size and media type, and the request must declare its Content-Length.
+Holds a file for the chat until the chat has a workspace. The organization staged file policy limits its size and media type, and the request must declare its Content-Length. A request with the Coder-Fork-Upload-Id of a stored file returns that file with 200 and ignores the body. It fails with 409 when the upload ID was canceled, belongs to another file, or another request still receives its bytes.
 
 ### Parameters
 
-| Name                  | In     | Type         | Required | Description                                     |
-|-----------------------|--------|--------------|----------|-------------------------------------------------|
-| `chat`                | path   | string(uuid) | true     | Chat ID                                         |
-| `Content-Disposition` | header | string       | true     | Filename of the file (attachment; filename=...) |
-| `body`                | body   | string       | true     | Raw file binary data                            |
+| Name                   | In     | Type         | Required | Description                                          |
+|------------------------|--------|--------------|----------|------------------------------------------------------|
+| `chat`                 | path   | string(uuid) | true     | Chat ID                                              |
+| `Content-Disposition`  | header | string       | true     | Filename of the file (attachment; filename=...)      |
+| `Coder-Fork-Upload-Id` | header | string(uuid) | false    | Client ID of the logical upload, kept across retries |
+| `body`                 | body   | string       | true     | Raw file binary data                                 |
 
 ### Example responses
 
-> 201 Response
+> 200 Response
 
 ```json
 {
@@ -2406,7 +2410,8 @@ Holds a file for the chat until the chat has a workspace. The organization stage
   "name": "string",
   "received_bytes": 0,
   "size_bytes": 0,
-  "state": "uploading"
+  "state": "uploading",
+  "upload_id": "f2ef591b-135b-46fa-a604-3d4fda5bfbfb"
 }
 ```
 
@@ -2414,6 +2419,7 @@ Holds a file for the chat until the chat has a workspace. The organization stage
 
 | Status | Meaning                                                                      | Description              | Schema                                                               |
 |--------|------------------------------------------------------------------------------|--------------------------|----------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)                      | OK                       | [codersdk.ForkChatStagedFile](schemas.md#codersdkforkchatstagedfile) |
 | 201    | [Created](https://tools.ietf.org/html/rfc7231#section-6.3.2)                 | Created                  | [codersdk.ForkChatStagedFile](schemas.md#codersdkforkchatstagedfile) |
 | 400    | [Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1)             | Bad Request              | [codersdk.Response](schemas.md#codersdkresponse)                     |
 | 403    | [Forbidden](https://tools.ietf.org/html/rfc7231#section-6.5.3)               | Forbidden                | [codersdk.Response](schemas.md#codersdkresponse)                     |
@@ -2421,6 +2427,43 @@ Holds a file for the chat until the chat has a workspace. The organization stage
 | 411    | [Length Required](https://tools.ietf.org/html/rfc7231#section-6.5.10)        | Length Required          | [codersdk.Response](schemas.md#codersdkresponse)                     |
 | 413    | [Payload Too Large](https://tools.ietf.org/html/rfc7231#section-6.5.11)      | Request Entity Too Large | [codersdk.Response](schemas.md#codersdkresponse)                     |
 | 415    | [Unsupported Media Type](https://tools.ietf.org/html/rfc7231#section-6.5.13) | Unsupported Media Type   | [codersdk.Response](schemas.md#codersdkresponse)                     |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Cancel a staged chat attachment upload
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X DELETE http://coder-server:8080/api/v2/chats/fork/{chat}/staged-files/uploads/{uploadID} \
+  -H 'Accept: */*' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`DELETE /api/v2/chats/fork/{chat}/staged-files/uploads/{uploadID}`
+
+Ends the upload with the client upload ID. It deletes the file that the upload stored and makes later requests with the ID fail, also when the cancel arrives first. A file that a message holds stays, with 409. A delete by file ID does not end the upload ID.
+
+### Parameters
+
+| Name       | In   | Type         | Required | Description |
+|------------|------|--------------|----------|-------------|
+| `chat`     | path | string(uuid) | true     | Chat ID     |
+| `uploadID` | path | string(uuid) | true     | Upload ID   |
+
+### Example responses
+
+> 400 Response
+
+### Responses
+
+| Status | Meaning                                                          | Description | Schema                                           |
+|--------|------------------------------------------------------------------|-------------|--------------------------------------------------|
+| 204    | [No Content](https://tools.ietf.org/html/rfc7231#section-6.3.5)  | No Content  |                                                  |
+| 400    | [Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1) | Bad Request | [codersdk.Response](schemas.md#codersdkresponse) |
+| 403    | [Forbidden](https://tools.ietf.org/html/rfc7231#section-6.5.3)   | Forbidden   | [codersdk.Response](schemas.md#codersdkresponse) |
+| 409    | [Conflict](https://tools.ietf.org/html/rfc7231#section-6.5.8)    | Conflict    | [codersdk.Response](schemas.md#codersdkresponse) |
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 

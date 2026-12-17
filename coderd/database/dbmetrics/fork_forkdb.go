@@ -462,6 +462,26 @@ func (f forkQueryMetricsStore) DeleteChatStagedFile(ctx context.Context, arg for
 	return f.s.DeleteChatStagedFile(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) LockChatStagedFileUpload(ctx context.Context, arg forkdb.LockChatStagedFileUploadParams) (bool, error) {
+	defer f.observe(ctx, "LockChatStagedFileUpload", time.Now())
+	return f.s.LockChatStagedFileUpload(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetChatStagedFileByUploadID(ctx context.Context, arg forkdb.GetChatStagedFileByUploadIDParams) (forkdb.ChatStagedFile, error) {
+	defer f.observe(ctx, "GetChatStagedFileByUploadID", time.Now())
+	return f.s.GetChatStagedFileByUploadID(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) CancelChatStagedFileUpload(ctx context.Context, arg forkdb.CancelChatStagedFileUploadParams) (int64, error) {
+	defer f.observe(ctx, "CancelChatStagedFileUpload", time.Now())
+	return f.s.CancelChatStagedFileUpload(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) DeleteOldChatStagedFileUploads(ctx context.Context, limitCount int32) (int64, error) {
+	defer f.observe(ctx, "DeleteOldChatStagedFileUploads", time.Now())
+	return f.s.DeleteOldChatStagedFileUploads(ctx, limitCount)
+}
+
 func (f forkQueryMetricsStore) DeleteExpiredChatStagedFiles(ctx context.Context, arg forkdb.DeleteExpiredChatStagedFilesParams) (int64, error) {
 	defer f.observe(ctx, "DeleteExpiredChatStagedFiles", time.Now())
 	return f.s.DeleteExpiredChatStagedFiles(ctx, arg)

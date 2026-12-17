@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/httpapi"
 	"github.com/coder/coder/v2/coderd/httpmw"
@@ -19,15 +21,17 @@ import (
 
 // @Summary Stage a chat attachment
 // @ID stage-a-chat-attachment
-// @Description Holds a file for the chat until the chat has a workspace. The organization staged file policy limits its size and media type, and the request must declare its Content-Length.
+// @Description Holds a file for the chat until the chat has a workspace. The organization staged file policy limits its size and media type, and the request must declare its Content-Length. A request with the Coder-Fork-Upload-Id of a stored file returns that file with 200 and ignores the body. It fails with 409 when the upload ID was canceled, belongs to another file, or another request still receives its bytes.
 // @Security CoderSessionToken
 // @Accept */*
 // @Tags Chats
 // @Produce json
 // @Param chat path string true "Chat ID" format(uuid)
 // @Param Content-Disposition header string true "Filename of the file (attachment; filename=...)"
+// @Param Coder-Fork-Upload-Id header string false "Client ID of the logical upload, kept across retries" format(uuid)
 // @Param request body string true "Raw file binary data"
 // @x-apidocgen {"rawBodyFile": "archive.zip"}
+// @Success 200 {object} codersdk.ForkChatStagedFile
 // @Success 201 {object} codersdk.ForkChatStagedFile
 // @Failure 400 {object} codersdk.Response
 // @Failure 403 {object} codersdk.Response
@@ -73,7 +77,27 @@ func (api *API) postForkChatStagedFile(rw http.ResponseWriter, r *http.Request) 
 		httpapi.InternalServerError(rw, err)
 		return
 	}
-	file, err := chatd.ReserveStagedFile(ctx, api.Database, chat.ID, name, contentType, r.ContentLength)
+	var (
+		file     forkdb.ChatStagedFile
+		existing bool
+	)
+	if raw := r.Header.Get(codersdk.ForkStagedFileUploadIDHeader); raw != "" {
+		uploadID, parseErr := uuid.Parse(raw)
+		if parseErr != nil {
+			httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
+				Message: "Invalid upload ID.",
+				Detail:  parseErr.Error(),
+			})
+			return
+		}
+		file, existing, err = chatd.ReserveStagedFileUpload(ctx, api.Database, chat.ID, uploadID, name, contentType, r.ContentLength)
+		if msg, ok := forkStagedFileUploadConflict(err); ok {
+			httpapi.Write(ctx, rw, http.StatusConflict, codersdk.Response{Message: msg})
+			return
+		}
+	} else {
+		file, err = chatd.ReserveStagedFile(ctx, api.Database, chat.ID, name, contentType, r.ContentLength)
+	}
 	if err != nil {
 		var policyErr *chatd.StagedFilePolicyError
 		if errors.As(err, &policyErr) {
@@ -87,6 +111,11 @@ func (api *API) postForkChatStagedFile(rw http.ResponseWriter, r *http.Request) 
 			Message: "Internal error reserving staged attachment.",
 			Detail:  err.Error(),
 		})
+		return
+	}
+	if existing {
+		// A retry of an upload that the first request stored.
+		httpapi.Write(ctx, rw, http.StatusOK, forkChatStagedFile(file))
 		return
 	}
 	staged, err := chatd.WriteStagedFile(ctx, fdb, file, r.Body)
@@ -216,10 +245,68 @@ func (api *API) deleteForkChatStagedFile(rw http.ResponseWriter, r *http.Request
 	})
 }
 
+func forkStagedFileUploadConflict(err error) (string, bool) {
+	switch {
+	case errors.Is(err, chatd.ErrStagedFileUploadCanceled):
+		return "The upload was canceled.", true
+	case errors.Is(err, chatd.ErrStagedFileUploadInProgress):
+		return "Another request is still uploading this file.", true
+	case errors.Is(err, chatd.ErrStagedFileUploadMismatch):
+		return "The upload ID belongs to another file.", true
+	case errors.Is(err, chatd.ErrStagedFileUploadSent):
+		return "The upload was already sent in a message.", true
+	default:
+		return "", false
+	}
+}
+
+// @Summary Cancel a staged chat attachment upload
+// @ID cancel-a-staged-chat-attachment-upload
+// @Description Ends the upload with the client upload ID. It deletes the file that the upload stored and makes later requests with the ID fail, also when the cancel arrives first. A file that a message holds stays, with 409. A delete by file ID does not end the upload ID.
+// @Security CoderSessionToken
+// @Tags Chats
+// @Param chat path string true "Chat ID" format(uuid)
+// @Param uploadID path string true "Upload ID" format(uuid)
+// @Success 204
+// @Failure 400 {object} codersdk.Response
+// @Failure 403 {object} codersdk.Response
+// @Failure 409 {object} codersdk.Response
+// @Router /api/v2/chats/fork/{chat}/staged-files/uploads/{uploadID} [delete]
+func (api *API) cancelForkChatStagedFileUpload(rw http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	chat := httpmw.ChatParam(r)
+	uploadID, ok := httpmw.ParseUUIDParam(rw, r, "uploadID")
+	if !ok {
+		return
+	}
+	err := chatd.CancelStagedFileUpload(ctx, api.Database, chat.ID, uploadID)
+	if msg, ok := forkStagedFileUploadConflict(err); ok {
+		httpapi.Write(ctx, rw, http.StatusConflict, codersdk.Response{Message: msg})
+		return
+	}
+	if err != nil {
+		if httpapi.Is404Error(err) {
+			httpapi.ResourceNotFound(rw)
+			return
+		}
+		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
+			Message: "Internal error canceling staged attachment upload.",
+			Detail:  err.Error(),
+		})
+		return
+	}
+	rw.WriteHeader(http.StatusNoContent)
+}
+
 func forkChatStagedFile(row forkdb.ChatStagedFile) codersdk.ForkChatStagedFile {
+	var uploadID *uuid.UUID
+	if row.UploadID.Valid {
+		uploadID = &row.UploadID.UUID
+	}
 	return codersdk.ForkChatStagedFile{
 		ID:            row.ID,
 		ChatID:        row.ChatID,
+		UploadID:      uploadID,
 		Name:          row.Name,
 		MediaType:     row.MediaType,
 		SizeBytes:     row.SizeBytes,

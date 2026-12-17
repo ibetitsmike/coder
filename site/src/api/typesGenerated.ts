@@ -7355,6 +7355,10 @@ export interface ForkChatFamilyCapacity {
 export interface ForkChatStagedFile {
 	readonly id: string;
 	readonly chat_id: string;
+	/**
+	 * UploadID is the client upload ID that stored the file, if any.
+	 */
+	readonly upload_id?: string;
 	readonly name: string;
 	readonly media_type: string;
 	readonly size_bytes: number;
@@ -7729,6 +7733,13 @@ export interface ForkStagedFilePolicyValues {
 	readonly allowed_media_types: readonly string[];
 	readonly blocked_media_types: readonly string[];
 }
+
+// From codersdk/fork_staged_files.go
+/**
+ * ForkStagedFileUploadIDHeader names the logical upload of a staged file
+ * request, so the server can tell a retry from a new file.
+ */
+export const ForkStagedFileUploadIDHeader = "Coder-Fork-Upload-Id";
 
 // From codersdk/fork_subagent_limits.go
 /**

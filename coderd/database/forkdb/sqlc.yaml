@@ -55,6 +55,7 @@ sql:
       - "../migrations/chatdmig/nodes/01a27e6f-89a0-7091-803e-d393fa5f8bfd_chat_user_notification_tool_calls.up.sql"
       - "../migrations/chatdmig/nodes/01a2822f-746e-78c4-9bda-52c66eef4501_chat_staged_files.up.sql"
       - "../migrations/chatdmig/nodes/01a28273-8d4e-7e50-889f-7aca3abce454_chat_staged_file_queue.up.sql"
+      - "../migrations/chatdmig/nodes/01a28398-e60a-7ab8-ab63-e1ad19eca558_chat_staged_file_uploads.up.sql"
     queries: "./queries"
     engine: "postgresql"
     gen:

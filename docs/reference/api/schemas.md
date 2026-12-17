@@ -11650,7 +11650,8 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
   "name": "string",
   "received_bytes": 0,
   "size_bytes": 0,
-  "state": "uploading"
+  "state": "uploading",
+  "upload_id": "f2ef591b-135b-46fa-a604-3d4fda5bfbfb"
 }
 ```
 
@@ -11669,6 +11670,7 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `received_bytes` | integer                                                              | false    |              |                                                                      |
 | `size_bytes`     | integer                                                              | false    |              |                                                                      |
 | `state`          | [codersdk.ForkChatStagedFileState](#codersdkforkchatstagedfilestate) | false    |              |                                                                      |
+| `upload_id`      | string                                                               | false    |              | Upload ID is the client upload ID that stored the file, if any.      |
 
 #### Enumerated Values
 

@@ -27,6 +27,26 @@ func (q *Queries) AcquireChatStagedFileQuotaLock(ctx context.Context, chatID uui
 	return err
 }
 
+const cancelChatStagedFileUpload = `-- name: CancelChatStagedFileUpload :execrows
+UPDATE chat_staged_file_uploads
+SET canceled = true
+WHERE chat_id = $1::uuid AND upload_id = $2::uuid
+`
+
+type CancelChatStagedFileUploadParams struct {
+	ChatID   uuid.UUID `db:"chat_id" json:"chat_id"`
+	UploadID uuid.UUID `db:"upload_id" json:"upload_id"`
+}
+
+// Marks a locked upload ID canceled. A later request with it stores nothing.
+func (q *Queries) CancelChatStagedFileUpload(ctx context.Context, arg CancelChatStagedFileUploadParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, cancelChatStagedFileUpload, arg.ChatID, arg.UploadID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const claimChatStagedFile = `-- name: ClaimChatStagedFile :one
 UPDATE chat_staged_files
 SET state = 'delivering',
@@ -48,7 +68,7 @@ WHERE id = (
     FOR UPDATE OF f
 )
     AND (state = 'pending' OR lease_expires_at <= clock_timestamp())
-RETURNING id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id
+RETURNING id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id, upload_id
 `
 
 type ClaimChatStagedFileParams struct {
@@ -94,6 +114,7 @@ func (q *Queries) ClaimChatStagedFile(ctx context.Context, arg ClaimChatStagedFi
 		&i.UpdatedAt,
 		&i.ExpiresAt,
 		&i.QueuedMessageID,
+		&i.UploadID,
 	)
 	return i, err
 }
@@ -168,6 +189,26 @@ type DeleteExpiredChatStagedFilesParams struct {
 // its new version, so a refreshed upload or lease stays.
 func (q *Queries) DeleteExpiredChatStagedFiles(ctx context.Context, arg DeleteExpiredChatStagedFilesParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteExpiredChatStagedFiles, arg.IdleSeconds, arg.LimitCount)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteOldChatStagedFileUploads = `-- name: DeleteOldChatStagedFileUploads :execrows
+DELETE FROM chat_staged_file_uploads
+WHERE (chat_id, upload_id) IN (
+    SELECT chat_id, upload_id
+    FROM chat_staged_file_uploads
+    WHERE created_at < now() - interval '8 days'
+    ORDER BY created_at
+    LIMIT $1::int
+)
+`
+
+// Deletes a batch of upload IDs older than any staged file can live.
+func (q *Queries) DeleteOldChatStagedFileUploads(ctx context.Context, limitCount int32) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteOldChatStagedFileUploads, limitCount)
 	if err != nil {
 		return 0, err
 	}
@@ -256,7 +297,7 @@ WHERE id = $2::uuid
     AND chat_id = $3::uuid
     AND state = 'uploading'
     AND received_bytes = size_bytes
-RETURNING id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id
+RETURNING id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id, upload_id
 `
 
 type FinishChatStagedFileUploadParams struct {
@@ -294,12 +335,13 @@ func (q *Queries) FinishChatStagedFileUpload(ctx context.Context, arg FinishChat
 		&i.UpdatedAt,
 		&i.ExpiresAt,
 		&i.QueuedMessageID,
+		&i.UploadID,
 	)
 	return i, err
 }
 
 const getChatStagedFile = `-- name: GetChatStagedFile :one
-SELECT id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id FROM chat_staged_files WHERE id = $1::uuid AND chat_id = $2::uuid
+SELECT id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id, upload_id FROM chat_staged_files WHERE id = $1::uuid AND chat_id = $2::uuid
 `
 
 type GetChatStagedFileParams struct {
@@ -334,6 +376,50 @@ func (q *Queries) GetChatStagedFile(ctx context.Context, arg GetChatStagedFilePa
 		&i.UpdatedAt,
 		&i.ExpiresAt,
 		&i.QueuedMessageID,
+		&i.UploadID,
+	)
+	return i, err
+}
+
+const getChatStagedFileByUploadID = `-- name: GetChatStagedFileByUploadID :one
+SELECT id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id, upload_id FROM chat_staged_files WHERE chat_id = $1::uuid AND upload_id = $2::uuid FOR UPDATE
+`
+
+type GetChatStagedFileByUploadIDParams struct {
+	ChatID   uuid.UUID `db:"chat_id" json:"chat_id"`
+	UploadID uuid.UUID `db:"upload_id" json:"upload_id"`
+}
+
+// Locks the file that an upload ID stored, so its state holds until the
+// transaction ends.
+func (q *Queries) GetChatStagedFileByUploadID(ctx context.Context, arg GetChatStagedFileByUploadIDParams) (ChatStagedFile, error) {
+	row := q.db.QueryRowContext(ctx, getChatStagedFileByUploadID, arg.ChatID, arg.UploadID)
+	var i ChatStagedFile
+	err := row.Scan(
+		&i.ID,
+		&i.ChatID,
+		&i.OwnerID,
+		&i.OrganizationID,
+		&i.Name,
+		&i.MediaType,
+		&i.SizeBytes,
+		&i.ReceivedBytes,
+		&i.Sha256,
+		&i.State,
+		&i.MessageID,
+		&i.TargetWorkspaceID,
+		&i.AttemptID,
+		&i.LeaseExpiresAt,
+		&i.Attempts,
+		&i.Error,
+		&i.DeliveredWorkspaceID,
+		&i.DeliveredAgentID,
+		&i.DeliveredPath,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExpiresAt,
+		&i.QueuedMessageID,
+		&i.UploadID,
 	)
 	return i, err
 }
@@ -390,21 +476,22 @@ func (q *Queries) GetChatStagedFileUsage(ctx context.Context, chatID uuid.UUID) 
 }
 
 const insertChatStagedFile = `-- name: InsertChatStagedFile :one
-INSERT INTO chat_staged_files (id, chat_id, owner_id, organization_id, name, media_type, size_bytes, expires_at)
-SELECT $1::uuid, c.id, c.owner_id, c.organization_id, $2::text, $3::text, $4::bigint,
-    now() + make_interval(secs => $5::integer)
+INSERT INTO chat_staged_files (id, chat_id, owner_id, organization_id, name, media_type, size_bytes, upload_id, expires_at)
+SELECT $1::uuid, c.id, c.owner_id, c.organization_id, $2::text, $3::text, $4::bigint, $5::uuid,
+    now() + make_interval(secs => $6::integer)
 FROM chats c
-WHERE c.id = $6::uuid
-RETURNING id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id
+WHERE c.id = $7::uuid
+RETURNING id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id, upload_id
 `
 
 type InsertChatStagedFileParams struct {
-	ID               uuid.UUID `db:"id" json:"id"`
-	Name             string    `db:"name" json:"name"`
-	MediaType        string    `db:"media_type" json:"media_type"`
-	SizeBytes        int64     `db:"size_bytes" json:"size_bytes"`
-	RetentionSeconds int32     `db:"retention_seconds" json:"retention_seconds"`
-	ChatID           uuid.UUID `db:"chat_id" json:"chat_id"`
+	ID               uuid.UUID     `db:"id" json:"id"`
+	Name             string        `db:"name" json:"name"`
+	MediaType        string        `db:"media_type" json:"media_type"`
+	SizeBytes        int64         `db:"size_bytes" json:"size_bytes"`
+	UploadID         uuid.NullUUID `db:"upload_id" json:"upload_id"`
+	RetentionSeconds int32         `db:"retention_seconds" json:"retention_seconds"`
+	ChatID           uuid.UUID     `db:"chat_id" json:"chat_id"`
 }
 
 // Reserves size_bytes for an upload. The owner and organization come from
@@ -415,6 +502,7 @@ func (q *Queries) InsertChatStagedFile(ctx context.Context, arg InsertChatStaged
 		arg.Name,
 		arg.MediaType,
 		arg.SizeBytes,
+		arg.UploadID,
 		arg.RetentionSeconds,
 		arg.ChatID,
 	)
@@ -443,6 +531,7 @@ func (q *Queries) InsertChatStagedFile(ctx context.Context, arg InsertChatStaged
 		&i.UpdatedAt,
 		&i.ExpiresAt,
 		&i.QueuedMessageID,
+		&i.UploadID,
 	)
 	return i, err
 }
@@ -479,7 +568,7 @@ func (q *Queries) InsertChatStagedFileChunk(ctx context.Context, arg InsertChatS
 }
 
 const listChatStagedFiles = `-- name: ListChatStagedFiles :many
-SELECT id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id FROM chat_staged_files WHERE chat_id = $1::uuid ORDER BY created_at, id
+SELECT id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id, upload_id FROM chat_staged_files WHERE chat_id = $1::uuid ORDER BY created_at, id
 `
 
 func (q *Queries) ListChatStagedFiles(ctx context.Context, chatID uuid.UUID) ([]ChatStagedFile, error) {
@@ -515,6 +604,7 @@ func (q *Queries) ListChatStagedFiles(ctx context.Context, chatID uuid.UUID) ([]
 			&i.UpdatedAt,
 			&i.ExpiresAt,
 			&i.QueuedMessageID,
+			&i.UploadID,
 		); err != nil {
 			return nil, err
 		}
@@ -572,6 +662,28 @@ func (q *Queries) ListChatsWithDeliverableStagedFiles(ctx context.Context, arg L
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockChatStagedFileUpload = `-- name: LockChatStagedFileUpload :one
+INSERT INTO chat_staged_file_uploads (chat_id, upload_id)
+VALUES ($1::uuid, $2::uuid)
+ON CONFLICT (chat_id, upload_id) DO UPDATE SET canceled = chat_staged_file_uploads.canceled
+RETURNING canceled
+`
+
+type LockChatStagedFileUploadParams struct {
+	ChatID   uuid.UUID `db:"chat_id" json:"chat_id"`
+	UploadID uuid.UUID `db:"upload_id" json:"upload_id"`
+}
+
+// Records the client upload ID of the chat and locks it until the
+// transaction ends, so the requests of one upload run one at a time. It
+// returns whether the upload was canceled.
+func (q *Queries) LockChatStagedFileUpload(ctx context.Context, arg LockChatStagedFileUploadParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, lockChatStagedFileUpload, arg.ChatID, arg.UploadID)
+	var canceled bool
+	err := row.Scan(&canceled)
+	return canceled, err
 }
 
 const promoteQueuedChatStagedFiles = `-- name: PromoteQueuedChatStagedFiles :many
@@ -633,7 +745,7 @@ WHERE f.id = $4::uuid
     AND f.lease_expires_at > clock_timestamp()
     AND f.target_workspace_id = $1::uuid
     AND EXISTS (SELECT 1 FROM chats c WHERE c.id = f.chat_id AND c.workspace_id = $1::uuid)
-RETURNING f.id, f.chat_id, f.owner_id, f.organization_id, f.name, f.media_type, f.size_bytes, f.received_bytes, f.sha256, f.state, f.message_id, f.target_workspace_id, f.attempt_id, f.lease_expires_at, f.attempts, f.error, f.delivered_workspace_id, f.delivered_agent_id, f.delivered_path, f.created_at, f.updated_at, f.expires_at, f.queued_message_id
+RETURNING f.id, f.chat_id, f.owner_id, f.organization_id, f.name, f.media_type, f.size_bytes, f.received_bytes, f.sha256, f.state, f.message_id, f.target_workspace_id, f.attempt_id, f.lease_expires_at, f.attempts, f.error, f.delivered_workspace_id, f.delivered_agent_id, f.delivered_path, f.created_at, f.updated_at, f.expires_at, f.queued_message_id, f.upload_id
 `
 
 type PublishChatStagedFileDeliveryParams struct {
@@ -684,6 +796,7 @@ func (q *Queries) PublishChatStagedFileDelivery(ctx context.Context, arg Publish
 		&i.UpdatedAt,
 		&i.ExpiresAt,
 		&i.QueuedMessageID,
+		&i.UploadID,
 	)
 	return i, err
 }
@@ -804,7 +917,7 @@ WHERE f.id = $1::uuid
         WHERE c.id = f.chat_id
             AND (f.target_workspace_id IS NULL OR c.workspace_id IS NULL OR c.workspace_id = f.target_workspace_id)
     )
-RETURNING id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id
+RETURNING id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id, upload_id
 `
 
 type RetryChatStagedFileParams struct {
@@ -841,6 +954,7 @@ func (q *Queries) RetryChatStagedFile(ctx context.Context, arg RetryChatStagedFi
 		&i.UpdatedAt,
 		&i.ExpiresAt,
 		&i.QueuedMessageID,
+		&i.UploadID,
 	)
 	return i, err
 }

@@ -396,6 +396,36 @@ func (f *forkQuerier) DeleteChatStagedFile(ctx context.Context, arg forkdb.Delet
 	return f.db.DeleteChatStagedFile(ctx, arg)
 }
 
+// LockChatStagedFileUpload is part of a reservation, so it authorizes as an
+// update of the chat like InsertChatStagedFile.
+func (f *forkQuerier) LockChatStagedFileUpload(ctx context.Context, arg forkdb.LockChatStagedFileUploadParams) (bool, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return false, err
+	}
+	return f.db.LockChatStagedFileUpload(ctx, arg)
+}
+
+func (f *forkQuerier) GetChatStagedFileByUploadID(ctx context.Context, arg forkdb.GetChatStagedFileByUploadIDParams) (forkdb.ChatStagedFile, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return forkdb.ChatStagedFile{}, err
+	}
+	return f.db.GetChatStagedFileByUploadID(ctx, arg)
+}
+
+func (f *forkQuerier) CancelChatStagedFileUpload(ctx context.Context, arg forkdb.CancelChatStagedFileUploadParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.CancelChatStagedFileUpload(ctx, arg)
+}
+
+func (f *forkQuerier) DeleteOldChatStagedFileUploads(ctx context.Context, limitCount int32) (int64, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionDelete, rbac.ResourceSystem); err != nil {
+		return 0, err
+	}
+	return f.db.DeleteOldChatStagedFileUploads(ctx, limitCount)
+}
+
 func (f *forkQuerier) DeleteExpiredChatStagedFiles(ctx context.Context, arg forkdb.DeleteExpiredChatStagedFilesParams) (int64, error) {
 	if err := f.q.authorizeContext(ctx, policy.ActionDelete, rbac.ResourceSystem); err != nil {
 		return 0, err

@@ -89,8 +89,10 @@ const (
 // ForkChatStagedFile is a chat attachment that the server holds until the
 // chat has a workspace. It never carries the bytes of the file.
 type ForkChatStagedFile struct {
-	ID            uuid.UUID               `json:"id" format:"uuid"`
-	ChatID        uuid.UUID               `json:"chat_id" format:"uuid"`
+	ID     uuid.UUID `json:"id" format:"uuid"`
+	ChatID uuid.UUID `json:"chat_id" format:"uuid"`
+	// UploadID is the client upload ID that stored the file, if any.
+	UploadID      *uuid.UUID              `json:"upload_id,omitempty" format:"uuid"`
 	Name          string                  `json:"name"`
 	MediaType     string                  `json:"media_type"`
 	SizeBytes     int64                   `json:"size_bytes"`
@@ -105,11 +107,46 @@ type ForkChatStagedFile struct {
 	ExpiresAt time.Time `json:"expires_at" format:"date-time"`
 }
 
+// ForkStagedFileUploadIDHeader names the logical upload of a staged file
+// request, so the server can tell a retry from a new file.
+const ForkStagedFileUploadIDHeader = "Coder-Fork-Upload-Id"
+
 // UploadForkChatStagedFile stages size bytes of rd for the chat. rd must
 // hold exactly size bytes.
 func (c *Client) UploadForkChatStagedFile(ctx context.Context, chatID uuid.UUID, contentType, filename string, size int64, rd io.Reader) (ForkChatStagedFile, error) {
 	path := fmt.Sprintf("/api/v2/chats/fork/%s/staged-files", chatID)
-	return requestJSON[ForkChatStagedFile](ctx, c, http.MethodPost, path, http.StatusCreated, rd, func(r *http.Request) {
+	return requestJSON[ForkChatStagedFile](ctx, c, http.MethodPost, path, http.StatusCreated, rd, stagedFileUploadRequest(contentType, filename, size))
+}
+
+// UploadForkChatStagedFileWithID stages size bytes of rd for the chat as the
+// logical upload uploadID. A retry with the same uploadID returns the file
+// that an earlier request stored and sends no new file.
+func (c *Client) UploadForkChatStagedFileWithID(ctx context.Context, chatID, uploadID uuid.UUID, contentType, filename string, size int64, rd io.Reader) (ForkChatStagedFile, error) {
+	path := fmt.Sprintf("/api/v2/chats/fork/%s/staged-files", chatID)
+	res, err := c.Request(ctx, http.MethodPost, path, rd, stagedFileUploadRequest(contentType, filename, size), func(r *http.Request) {
+		r.Header.Set(ForkStagedFileUploadIDHeader, uploadID.String())
+	})
+	if err != nil {
+		return ForkChatStagedFile{}, err
+	}
+	if res.StatusCode != http.StatusCreated && res.StatusCode != http.StatusOK {
+		// ReadBodyAsError closes the body.
+		return ForkChatStagedFile{}, ReadBodyAsError(res)
+	}
+	defer res.Body.Close()
+	var file ForkChatStagedFile
+	return file, ReadBodyAsJSON(res, &file)
+}
+
+// CancelForkChatStagedFileUpload ends the logical upload uploadID and
+// deletes the file that it stored. Later uploads with uploadID fail.
+func (c *Client) CancelForkChatStagedFileUpload(ctx context.Context, chatID, uploadID uuid.UUID) error {
+	path := fmt.Sprintf("/api/v2/chats/fork/%s/staged-files/uploads/%s", chatID, uploadID)
+	return requestNoContent(ctx, c, http.MethodDelete, path, nil)
+}
+
+func stagedFileUploadRequest(contentType, filename string, size int64) RequestOption {
+	return func(r *http.Request) {
 		r.ContentLength = size
 		if size == 0 {
 			r.Body = http.NoBody
@@ -122,7 +159,7 @@ func (c *Client) UploadForkChatStagedFile(ctx context.Context, chatID uuid.UUID,
 		if filename != "" {
 			r.Header.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 		}
-	})
+	}
 }
 
 // ForkChatStagedFiles lists the staged attachments of a chat.
