@@ -1,7 +1,7 @@
 // This file is fork code for the fork-staged-attachments experiment.
 
 import { cn } from "cn";
-import { ClockIcon, XIcon } from "lucide-react";
+import { ClockIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { MaxChatFileSizeBytes } from "#/api/typesGenerated";
 import { Button } from "#/components/Button/Button";
 import { Spinner } from "#/components/Spinner/Spinner";
@@ -15,6 +15,7 @@ export type ForkStagedFilesProps = {
 	entries: readonly ForkStagedFileEntry[];
 	// Present only while the chat has no workspace that takes uploads.
 	onStage?: (files: File[]) => void;
+	onRetry: (id: string) => void;
 	onRemove: (id: string) => void;
 };
 
@@ -39,10 +40,11 @@ const statusLabel = (entry: ForkStagedFileEntry): string => {
 };
 
 /** Composer chips for files staged until the chat has a workspace. */
-export const ForkStagedFilePreview: React.FC<{
-	entries: readonly ForkStagedFileEntry[];
-	onRemove: (id: string) => void;
-}> = ({ entries, onRemove }) => {
+export const ForkStagedFilePreview: React.FC<ForkStagedFilesProps> = ({
+	entries,
+	onRetry,
+	onRemove,
+}) => {
 	if (entries.length === 0) {
 		return null;
 	}
@@ -79,6 +81,18 @@ export const ForkStagedFilePreview: React.FC<{
 							{statusLabel(entry)}
 						</div>
 					</div>
+					{entry.status === "error" && (
+						<Button
+							type="button"
+							variant="subtle"
+							size="icon"
+							className="size-5 shrink-0 text-content-secondary hover:text-content-primary"
+							aria-label={`Retry ${entry.name}`}
+							onClick={() => onRetry(entry.id)}
+						>
+							<RotateCcwIcon className="size-3.5" />
+						</Button>
+					)}
 					<Button
 						type="button"
 						variant="subtle"

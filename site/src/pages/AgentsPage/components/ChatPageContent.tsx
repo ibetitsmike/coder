@@ -859,8 +859,7 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 							? pendingWorkspaceUploads
 							: undefined;
 					setSubmittedAttachments(isEditing ? null : attachments);
-					const forkStagedFileIds = forkStaged.sendableIds;
-					forkStaged.markSent(forkStagedFileIds);
+					const forkStagedFileIds = forkStaged.beginSend();
 					try {
 						await onSend({
 							message,
@@ -873,11 +872,11 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 					} catch {
 						// Attachments preserved for retry on failure.
 						setSubmittedAttachments(null);
-						forkStaged.refresh();
+						forkStaged.endSend(forkStagedFileIds);
 						return;
 					}
 					setSubmittedAttachments(null);
-					forkStaged.refresh();
+					forkStaged.endSend(forkStagedFileIds);
 					if (isEditing) {
 						editAttachments.resetAttachments();
 						resetEditWorkspaceUploads();
@@ -914,6 +913,7 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 								canUploadWorkspaceFiles || isInputDisabled
 									? undefined
 									: forkStaged.stage,
+							onRetry: forkStaged.retry,
 							onRemove: forkStaged.remove,
 						}
 					: undefined

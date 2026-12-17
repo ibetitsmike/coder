@@ -1182,12 +1182,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 						onRemove={workspaceUploads.onRemove}
 					/>
 				)}
-				{forkStagedFiles && (
-					<ForkStagedFilePreview
-						entries={forkStagedFiles.entries}
-						onRemove={forkStagedFiles.onRemove}
-					/>
-				)}
+				{forkStagedFiles && <ForkStagedFilePreview {...forkStagedFiles} />}
 				<ChatMessageInput
 					ref={internalRef}
 					isPlanMode={planModeEnabled}
