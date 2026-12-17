@@ -126,6 +126,7 @@ func (p *Server) readChatTranscript(ctx context.Context, chat database.Chat, arg
 		NextAfterID: args.AfterID,
 	}
 	usedBytes := 0
+	withholdMemory := p.forkChildMemoryHistoryFilter(ctx, chat, target)
 	for scanned := 0; scanned < maxTranscriptScanRows; {
 		rows, err := p.db.GetChatMessagesByChatIDAscPaginated(ownerCtx, database.GetChatMessagesByChatIDAscPaginatedParams{
 			ChatID:   target.ID,
@@ -139,6 +140,7 @@ func (p *Server) readChatTranscript(ctx context.Context, chat database.Chat, arg
 			scanned++
 			message, ok := transcriptMessage(row, roles, partTypes, min(maxTranscriptPartBytes, maxBytes), p.experiments.Enabled(codersdk.ExperimentForkTokenBudget))
 			if ok {
+				message.Parts = withholdMemory(message.Parts)
 				var size int
 				if len(result.Messages) == 0 {
 					// The first message always goes on the page so that

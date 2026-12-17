@@ -25,7 +25,8 @@ type Querier interface {
 	// ChatHadProjectMemoryBefore reports whether a chat was shown project memory
 	// before the message before_id and after the latest context clear before it:
 	// a model-only memory index message, or a read_memory call or result. Deleted
-	// rows count, since a compaction summary may predate the deletion. The
+	// rows count, since a compaction summary may predate the deletion. A deleted
+	// clear is no boundary, since an edit makes the rows before it active again. The
 	// fork-child-memory experiment uses it to tell whether a compaction summary
 	// may hold memory.
 	ChatHadProjectMemoryBefore(ctx context.Context, arg ChatHadProjectMemoryBeforeParams) (bool, error)

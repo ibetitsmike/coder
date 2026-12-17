@@ -163,21 +163,8 @@ func (p *Server) forkChildMemoryPromptRows(ctx context.Context, chat database.Ch
 				part.Type == codersdk.ChatMessagePartTypeText && chattool.IsMemoryIndexText(part.Text)
 		})
 		changed := len(kept) != len(parts)
-		for j, part := range kept {
-			if part.ToolName != chattool.ReadMemoryToolName {
-				continue
-			}
-			switch part.Type {
-			case codersdk.ChatMessagePartTypeToolCall:
-				kept[j].Args = json.RawMessage(`{}`)
-				kept[j].ArgsDelta = ""
-				changed = true
-			case codersdk.ChatMessagePartTypeToolResult:
-				kept[j].Result = forkChildMemoryWithheldResult
-				kept[j].ResultDelta = ""
-				kept[j].IsError = false
-				changed = true
-			}
+		if forkWithholdReadMemory(kept) {
+			changed = true
 		}
 		if changed {
 			rewritten[i] = kept
@@ -231,6 +218,64 @@ func (p *Server) forkChildMemoryBeforeRow(ctx context.Context, chat database.Cha
 	}
 	p.logger.Warn(ctx, "failed to check a child chat's summary for project memory", slog.F("chat_id", chat.ID), slog.Error(err))
 	return true
+}
+
+// forkWithholdReadMemory removes the arguments of the read_memory calls in
+// parts and replaces their results with ForkChildMemoryWithheld, in place. It
+// reports whether parts had any.
+func forkWithholdReadMemory(parts []codersdk.ChatMessagePart) bool {
+	changed := false
+	for i, part := range parts {
+		if part.ToolName != chattool.ReadMemoryToolName {
+			continue
+		}
+		switch part.Type {
+		case codersdk.ChatMessagePartTypeToolCall:
+			parts[i].Args = json.RawMessage(`{}`)
+			parts[i].ArgsDelta = ""
+			changed = true
+		case codersdk.ChatMessagePartTypeToolResult:
+			parts[i].Result = forkChildMemoryWithheldResult
+			parts[i].ResultDelta = ""
+			parts[i].IsError = false
+			changed = true
+		}
+	}
+	return changed
+}
+
+// forkChildMemoryHistoryFilter returns the filter that the history tools of
+// chat, read_chat_transcript and chat_history, apply to the parts of each
+// message of target they return. When both are child chats, the filter
+// withholds read_memory as the prompt does unless chat has project memory and
+// target is in its tree, so a child cannot read back memory it has no access
+// to. It checks access once, at the first message with a read_memory part.
+// The memory a root chat read is not child memory and is left as it is.
+func (p *Server) forkChildMemoryHistoryFilter(ctx context.Context, chat, target database.Chat) func([]codersdk.ChatMessagePart) []codersdk.ChatMessagePart {
+	if !chat.ParentChatID.Valid || !target.ParentChatID.Valid {
+		return func(parts []codersdk.ChatMessagePart) []codersdk.ChatMessagePart { return parts }
+	}
+	checked, withhold := false, true
+	return func(parts []codersdk.ChatMessagePart) []codersdk.ChatMessagePart {
+		if !slices.ContainsFunc(parts, func(part codersdk.ChatMessagePart) bool {
+			return part.ToolName == chattool.ReadMemoryToolName
+		}) {
+			return parts
+		}
+		if !checked {
+			checked = true
+			if chat.RootChatID.Valid && target.RootChatID == chat.RootChatID {
+				_, _, ok := p.resolveProjectMemory(ctx, chat)
+				withhold = !ok
+			}
+		}
+		if !withhold {
+			return parts
+		}
+		parts = slices.Clone(parts)
+		forkWithholdReadMemory(parts)
+		return parts
+	}
 }
 
 var forkChildMemoryWithheldResult = func() json.RawMessage {
