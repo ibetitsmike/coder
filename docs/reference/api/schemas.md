@@ -11654,6 +11654,38 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `id`         | string | false    |              |             |
 | `name`       | string | false    |              |             |
 
+## codersdk.ForkMemberWorkspaceReuseConfirmation
+
+```json
+{
+  "mandated": true,
+  "require_confirmation": true,
+  "skip_requested": true
+}
+```
+
+### Properties
+
+| Name                   | Type    | Required | Restrictions | Description                                                                                                                       |
+|------------------------|---------|----------|--------------|-----------------------------------------------------------------------------------------------------------------------------------|
+| `mandated`             | boolean | false    |              | Mandated is true when the organization requires confirmation.                                                                     |
+| `require_confirmation` | boolean | false    |              | Require confirmation is the policy in force: true unless the member opted out and the organization does not require confirmation. |
+| `skip_requested`       | boolean | false    |              | Skip requested is true when the member opted out of confirmation.                                                                 |
+
+## codersdk.ForkMemberWorkspaceReusePreference
+
+```json
+{
+  "skip_confirmation": true
+}
+```
+
+### Properties
+
+| Name                | Type    | Required | Restrictions | Description                                                                                                                                                   |
+|---------------------|---------|----------|--------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `skip_confirmation` | boolean | false    |              | Skip confirmation lets chats of the member attach an eligible workspace without asking. It applies only while the organization does not require confirmation. |
+
 ## codersdk.ForkOrganizationSubagentLimits
 
 ```json
@@ -11782,6 +11814,20 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `default`      | [codersdk.ForkWakeupCapValues](#codersdkforkwakeupcapvalues)               | false    |              | Default holds the built-in caps.                                     |
 | `effective`    | [codersdk.ForkWakeupCapValues](#codersdkforkwakeupcapvalues)               | false    |              | Effective holds the caps in force in the organization.               |
 | `organization` | [codersdk.ForkOrganizationWakeupCaps](#codersdkforkorganizationwakeupcaps) | false    |              | Organization holds the stored organization caps. A nil cap is unset. |
+
+## codersdk.ForkOrganizationWorkspaceReusePolicy
+
+```json
+{
+  "require_confirmation": true
+}
+```
+
+### Properties
+
+| Name                   | Type    | Required | Restrictions | Description                                                                                                                      |
+|------------------------|---------|----------|--------------|----------------------------------------------------------------------------------------------------------------------------------|
+| `require_confirmation` | boolean | false    |              | Require confirmation makes every member confirm each attachment of an existing workspace to a chat, whatever the member prefers. |
 
 ## codersdk.ForkPluginPack
 

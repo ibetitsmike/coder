@@ -715,6 +715,21 @@ func (mr *MockStoreMockRecorder) GetChatFamilyMessageRecipient(ctx, arg any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatFamilyMessageRecipient", reflect.TypeOf((*MockStore)(nil).GetChatFamilyMessageRecipient), ctx, arg)
 }
 
+// GetChatMemberWorkspaceReusePreference mocks base method.
+func (m *MockStore) GetChatMemberWorkspaceReusePreference(ctx context.Context, arg forkdb.GetChatMemberWorkspaceReusePreferenceParams) (forkdb.ChatMemberWorkspaceReusePreference, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatMemberWorkspaceReusePreference", ctx, arg)
+	ret0, _ := ret[0].(forkdb.ChatMemberWorkspaceReusePreference)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatMemberWorkspaceReusePreference indicates an expected call of GetChatMemberWorkspaceReusePreference.
+func (mr *MockStoreMockRecorder) GetChatMemberWorkspaceReusePreference(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatMemberWorkspaceReusePreference", reflect.TypeOf((*MockStore)(nil).GetChatMemberWorkspaceReusePreference), ctx, arg)
+}
+
 // GetChatNote mocks base method.
 func (m *MockStore) GetChatNote(ctx context.Context, arg forkdb.GetChatNoteParams) (forkdb.ChatNote, error) {
 	m.ctrl.T.Helper()
@@ -788,6 +803,21 @@ func (m *MockStore) GetChatOrganizationWakeupCaps(ctx context.Context, organizat
 func (mr *MockStoreMockRecorder) GetChatOrganizationWakeupCaps(ctx, organizationID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatOrganizationWakeupCaps", reflect.TypeOf((*MockStore)(nil).GetChatOrganizationWakeupCaps), ctx, organizationID)
+}
+
+// GetChatOrganizationWorkspaceReusePolicy mocks base method.
+func (m *MockStore) GetChatOrganizationWorkspaceReusePolicy(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatOrganizationWorkspaceReusePolicy, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatOrganizationWorkspaceReusePolicy", ctx, organizationID)
+	ret0, _ := ret[0].(forkdb.ChatOrganizationWorkspaceReusePolicy)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatOrganizationWorkspaceReusePolicy indicates an expected call of GetChatOrganizationWorkspaceReusePolicy.
+func (mr *MockStoreMockRecorder) GetChatOrganizationWorkspaceReusePolicy(ctx, organizationID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatOrganizationWorkspaceReusePolicy", reflect.TypeOf((*MockStore)(nil).GetChatOrganizationWorkspaceReusePolicy), ctx, organizationID)
 }
 
 // GetChatPinnedSkillsByChatID mocks base method.
@@ -2807,6 +2837,21 @@ func (mr *MockStoreMockRecorder) UpsertChatDescendantQuestion(ctx, arg any) *gom
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertChatDescendantQuestion", reflect.TypeOf((*MockStore)(nil).UpsertChatDescendantQuestion), ctx, arg)
 }
 
+// UpsertChatMemberWorkspaceReusePreference mocks base method.
+func (m *MockStore) UpsertChatMemberWorkspaceReusePreference(ctx context.Context, arg forkdb.UpsertChatMemberWorkspaceReusePreferenceParams) (forkdb.ChatMemberWorkspaceReusePreference, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpsertChatMemberWorkspaceReusePreference", ctx, arg)
+	ret0, _ := ret[0].(forkdb.ChatMemberWorkspaceReusePreference)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpsertChatMemberWorkspaceReusePreference indicates an expected call of UpsertChatMemberWorkspaceReusePreference.
+func (mr *MockStoreMockRecorder) UpsertChatMemberWorkspaceReusePreference(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertChatMemberWorkspaceReusePreference", reflect.TypeOf((*MockStore)(nil).UpsertChatMemberWorkspaceReusePreference), ctx, arg)
+}
+
 // UpsertChatOrganizationSubagentLimits mocks base method.
 func (m *MockStore) UpsertChatOrganizationSubagentLimits(ctx context.Context, arg forkdb.UpsertChatOrganizationSubagentLimitsParams) (forkdb.ChatOrganizationSubagentLimit, error) {
 	m.ctrl.T.Helper()
@@ -2850,6 +2895,21 @@ func (m *MockStore) UpsertChatOrganizationWakeupCaps(ctx context.Context, arg fo
 func (mr *MockStoreMockRecorder) UpsertChatOrganizationWakeupCaps(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertChatOrganizationWakeupCaps", reflect.TypeOf((*MockStore)(nil).UpsertChatOrganizationWakeupCaps), ctx, arg)
+}
+
+// UpsertChatOrganizationWorkspaceReusePolicy mocks base method.
+func (m *MockStore) UpsertChatOrganizationWorkspaceReusePolicy(ctx context.Context, arg forkdb.UpsertChatOrganizationWorkspaceReusePolicyParams) (forkdb.ChatOrganizationWorkspaceReusePolicy, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpsertChatOrganizationWorkspaceReusePolicy", ctx, arg)
+	ret0, _ := ret[0].(forkdb.ChatOrganizationWorkspaceReusePolicy)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpsertChatOrganizationWorkspaceReusePolicy indicates an expected call of UpsertChatOrganizationWorkspaceReusePolicy.
+func (mr *MockStoreMockRecorder) UpsertChatOrganizationWorkspaceReusePolicy(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertChatOrganizationWorkspaceReusePolicy", reflect.TypeOf((*MockStore)(nil).UpsertChatOrganizationWorkspaceReusePolicy), ctx, arg)
 }
 
 // UpsertChatTodos mocks base method.

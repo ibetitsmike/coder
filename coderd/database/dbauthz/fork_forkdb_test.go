@@ -111,6 +111,39 @@ func TestForkQuerier(t *testing.T) {
 				Asserts(rbac.ResourceChatModelConfig.InOrg(caps.OrganizationID), policy.ActionUpdate).
 				Returns(caps)
 		},
+		"GetChatOrganizationWorkspaceReusePolicy": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			p := testutil.Fake(t, faker, forkdb.ChatOrganizationWorkspaceReusePolicy{})
+			fdb.EXPECT().GetChatOrganizationWorkspaceReusePolicy(gomock.Any(), p.OrganizationID).Return(p, nil).AnyTimes()
+			check.Args(p.OrganizationID).
+				Asserts(rbac.ResourceOrganization.WithID(p.OrganizationID).InOrg(p.OrganizationID), policy.ActionRead).
+				Returns(p)
+		},
+		"UpsertChatOrganizationWorkspaceReusePolicy": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			p := testutil.Fake(t, faker, forkdb.ChatOrganizationWorkspaceReusePolicy{})
+			arg := forkdb.UpsertChatOrganizationWorkspaceReusePolicyParams{OrganizationID: p.OrganizationID, RequireConfirmation: p.RequireConfirmation}
+			fdb.EXPECT().UpsertChatOrganizationWorkspaceReusePolicy(gomock.Any(), arg).Return(p, nil).AnyTimes()
+			check.Args(arg).
+				Asserts(rbac.ResourceChatModelConfig.InOrg(p.OrganizationID), policy.ActionUpdate).
+				Returns(p)
+		},
+		"GetChatMemberWorkspaceReusePreference": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			p := testutil.Fake(t, faker, forkdb.ChatMemberWorkspaceReusePreference{})
+			arg := forkdb.GetChatMemberWorkspaceReusePreferenceParams{OrganizationID: p.OrganizationID, UserID: p.UserID}
+			fdb.EXPECT().GetChatMemberWorkspaceReusePreference(gomock.Any(), arg).Return(p, nil).AnyTimes()
+			check.Args(arg).Asserts(
+				rbac.ResourceOrganization.WithID(p.OrganizationID).InOrg(p.OrganizationID), policy.ActionRead,
+				rbac.ResourceUserObject(p.UserID), policy.ActionReadPersonal,
+			).Returns(p)
+		},
+		"UpsertChatMemberWorkspaceReusePreference": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			p := testutil.Fake(t, faker, forkdb.ChatMemberWorkspaceReusePreference{})
+			arg := forkdb.UpsertChatMemberWorkspaceReusePreferenceParams{OrganizationID: p.OrganizationID, UserID: p.UserID, SkipConfirmation: p.SkipConfirmation}
+			fdb.EXPECT().UpsertChatMemberWorkspaceReusePreference(gomock.Any(), arg).Return(p, nil).AnyTimes()
+			check.Args(arg).Asserts(
+				rbac.ResourceOrganization.WithID(p.OrganizationID).InOrg(p.OrganizationID), policy.ActionRead,
+				rbac.ResourceUserObject(p.UserID), policy.ActionUpdatePersonal,
+			).Returns(p)
+		},
 		"UpsertChatOrganizationSubagentLimits": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			limits := testutil.Fake(t, faker, forkdb.ChatOrganizationSubagentLimit{})
 			arg := forkdb.UpsertChatOrganizationSubagentLimitsParams{OrganizationID: limits.OrganizationID, MaxDepth: limits.MaxDepth}

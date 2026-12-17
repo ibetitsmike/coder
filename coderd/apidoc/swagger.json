@@ -5977,6 +5977,92 @@
 				}
 			}
 		},
+		"/api/v2/chats/fork/organizations/{organization}/members/{user}/workspace-reuse": {
+			"get": {
+				"description": "Returns the member's workspace reuse preference and whether confirmation is required for them, given the organization policy. Experimental: requires the fork-workspace-reuse experiment.",
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Get member workspace reuse confirmation",
+				"operationId": "get-member-workspace-reuse-confirmation",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Organization ID",
+						"name": "organization",
+						"in": "path",
+						"required": true
+					},
+					{
+						"type": "string",
+						"description": "User ID, username, or me",
+						"name": "user",
+						"in": "path",
+						"required": true
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"$ref": "#/definitions/codersdk.ForkMemberWorkspaceReuseConfirmation"
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
+			},
+			"put": {
+				"description": "Sets whether the member skips confirmation before a chat attaches an existing workspace. Only the member can set their own preference. When the organization requires confirmation, the opt-out has no effect. Experimental: requires the fork-workspace-reuse experiment.",
+				"consumes": ["application/json"],
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Update member workspace reuse preference",
+				"operationId": "update-member-workspace-reuse-preference",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Organization ID",
+						"name": "organization",
+						"in": "path",
+						"required": true
+					},
+					{
+						"type": "string",
+						"description": "User ID, username, or me",
+						"name": "user",
+						"in": "path",
+						"required": true
+					},
+					{
+						"description": "Request body",
+						"name": "request",
+						"in": "body",
+						"required": true,
+						"schema": {
+							"$ref": "#/definitions/codersdk.ForkMemberWorkspaceReusePreference"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"$ref": "#/definitions/codersdk.ForkMemberWorkspaceReuseConfirmation"
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
+			}
+		},
 		"/api/v2/chats/fork/organizations/{organization}/plugin-pack-sources": {
 			"get": {
 				"produces": ["application/json"],
@@ -7220,6 +7306,78 @@
 				"x-apidocgen": {
 					"skip": true
 				}
+			}
+		},
+		"/api/v2/chats/fork/organizations/{organization}/workspace-reuse-policy": {
+			"get": {
+				"description": "Returns whether the organization requires confirmation before a chat attaches an existing workspace. Any organization member can read it. Experimental: requires the fork-workspace-reuse experiment.",
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Get organization workspace reuse policy",
+				"operationId": "get-organization-workspace-reuse-policy",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Organization ID",
+						"name": "organization",
+						"in": "path",
+						"required": true
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"$ref": "#/definitions/codersdk.ForkOrganizationWorkspaceReusePolicy"
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
+			},
+			"put": {
+				"description": "Sets whether the organization requires confirmation before a chat attaches an existing workspace. Only users who can update chat model configs in the organization can change it. Experimental: requires the fork-workspace-reuse experiment.",
+				"consumes": ["application/json"],
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Update organization workspace reuse policy",
+				"operationId": "update-organization-workspace-reuse-policy",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Organization ID",
+						"name": "organization",
+						"in": "path",
+						"required": true
+					},
+					{
+						"description": "Request body",
+						"name": "request",
+						"in": "body",
+						"required": true,
+						"schema": {
+							"$ref": "#/definitions/codersdk.ForkOrganizationWorkspaceReusePolicy"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"$ref": "#/definitions/codersdk.ForkOrganizationWorkspaceReusePolicy"
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
 			}
 		},
 		"/api/v2/chats/fork/push/apns": {
@@ -30649,6 +30807,32 @@
 				}
 			}
 		},
+		"codersdk.ForkMemberWorkspaceReuseConfirmation": {
+			"type": "object",
+			"properties": {
+				"mandated": {
+					"description": "Mandated is true when the organization requires confirmation.",
+					"type": "boolean"
+				},
+				"require_confirmation": {
+					"description": "RequireConfirmation is the policy in force: true unless the member\nopted out and the organization does not require confirmation.",
+					"type": "boolean"
+				},
+				"skip_requested": {
+					"description": "SkipRequested is true when the member opted out of confirmation.",
+					"type": "boolean"
+				}
+			}
+		},
+		"codersdk.ForkMemberWorkspaceReusePreference": {
+			"type": "object",
+			"properties": {
+				"skip_confirmation": {
+					"description": "SkipConfirmation lets chats of the member attach an eligible\nworkspace without asking. It applies only while the organization does\nnot require confirmation.",
+					"type": "boolean"
+				}
+			}
+		},
 		"codersdk.ForkOrganizationSubagentLimits": {
 			"type": "object",
 			"properties": {
@@ -30777,6 +30961,15 @@
 							"$ref": "#/definitions/codersdk.ForkOrganizationWakeupCaps"
 						}
 					]
+				}
+			}
+		},
+		"codersdk.ForkOrganizationWorkspaceReusePolicy": {
+			"type": "object",
+			"properties": {
+				"require_confirmation": {
+					"description": "RequireConfirmation makes every member confirm each attachment of an\nexisting workspace to a chat, whatever the member prefers.",
+					"type": "boolean"
 				}
 			}
 		},

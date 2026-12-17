@@ -323,6 +323,14 @@ type ChatExcludedPluginPack struct {
 	CreatedAt      time.Time `db:"created_at" json:"created_at"`
 }
 
+// Workspace reuse preference of an organization member. skip_confirmation applies only while the organization does not require confirmation.
+type ChatMemberWorkspaceReusePreference struct {
+	OrganizationID   uuid.UUID `db:"organization_id" json:"organization_id"`
+	UserID           uuid.UUID `db:"user_id" json:"user_id"`
+	SkipConfirmation bool      `db:"skip_confirmation" json:"skip_confirmation"`
+	UpdatedAt        time.Time `db:"updated_at" json:"updated_at"`
+}
+
 // Notes that a chat keeps with the notes tool, such as the checkpoint.md of the fork-token-budget experiment. They outlast compaction and new context windows.
 type ChatNote struct {
 	ChatID    uuid.UUID `db:"chat_id" json:"chat_id"`
@@ -369,6 +377,13 @@ type ChatOrganizationWakeupCap struct {
 	MaxChatSpendMicrosPerDay         sql.NullInt64 `db:"max_chat_spend_micros_per_day" json:"max_chat_spend_micros_per_day"`
 	MaxOrganizationSpendMicrosPerDay sql.NullInt64 `db:"max_organization_spend_micros_per_day" json:"max_organization_spend_micros_per_day"`
 	UpdatedAt                        time.Time     `db:"updated_at" json:"updated_at"`
+}
+
+// Workspace reuse policy of an organization. require_confirmation makes the owner confirm every attachment, whatever members prefer.
+type ChatOrganizationWorkspaceReusePolicy struct {
+	OrganizationID      uuid.UUID `db:"organization_id" json:"organization_id"`
+	RequireConfirmation bool      `db:"require_confirmation" json:"require_confirmation"`
+	UpdatedAt           time.Time `db:"updated_at" json:"updated_at"`
 }
 
 // Skills pinned to a chat. chatd puts their bodies in the prompt of every turn until they are unpinned.
