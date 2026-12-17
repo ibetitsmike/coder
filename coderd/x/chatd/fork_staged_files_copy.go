@@ -4,10 +4,17 @@ package chatd
 // fork-staged-attachments experiment to a workspace agent, and keeps the
 // delivery lease of the file while it does.
 //
-// The path holds the ID of the file, so a later attempt after an attempt
-// whose result is unknown writes the same path again with the same bytes.
-// The agent writes a temporary file and renames it, so the path never holds
-// a partial file.
+// The copy goes through the chat upload endpoint of the agent. It writes a
+// temporary file and publishes it under a name that no file holds yet, with
+// a suffix when the name is taken, so a copy never replaces a file of the
+// workspace: not one the user edited, and not one of another attempt.
+//
+// The name holds the ID of the staged file. When an attempt ends without a
+// known result, the next attempt first reads that name. It adopts the file
+// there only when its size and SHA-256 equal the upload, and otherwise
+// copies again under a new name. An attempt that lost its lease and lands
+// late adds a second file, and only the attempt that holds the lease may
+// publish a path.
 
 import (
 	"bytes"
@@ -15,11 +22,14 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
-	"hash"
 	"io"
+	"net/http"
+	"path"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
@@ -27,6 +37,8 @@ import (
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/coderd/x/chatfiles"
+	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/workspacesdk"
 )
 
 const (
@@ -39,8 +51,9 @@ const (
 )
 
 var (
-	errStagedFileLeaseLost = xerrors.New("the delivery lease of the file ended")
-	errStagedFileCorrupt   = xerrors.New("the stored bytes of the file do not match the upload")
+	errStagedFileLeaseLost  = xerrors.New("the delivery lease of the file ended")
+	errStagedFileCorrupt    = xerrors.New("the stored bytes of the file do not match the upload")
+	errStagedFileIncomplete = xerrors.New("the workspace agent did not read the whole file")
 )
 
 // renewStagedFileLease extends the lease of file until the returned stop
@@ -81,8 +94,8 @@ func (p *Server) renewStagedFileLease(ctx context.Context, fdb forkdb.Store, fil
 	}
 }
 
-// copyStagedFile writes the bytes of file to its path in the workspace of
-// agentID and returns the path.
+// copyStagedFile copies the bytes of file to the workspace of agentID and
+// returns the path the agent kept them at.
 func (p *Server) copyStagedFile(ctx context.Context, fdb forkdb.Store, agentID uuid.UUID, file forkdb.ChatStagedFile) (string, error) {
 	if p.agentConnFn == nil {
 		return "", xerrors.New("workspace agent connections are not available")
@@ -95,80 +108,151 @@ func (p *Server) copyStagedFile(ctx context.Context, fdb forkdb.Store, agentID u
 		return "", xerrors.Errorf("connect to workspace agent: %w", err)
 	}
 	defer release()
-	home, err := chattool.ResolveWorkspaceHome(ctx, conn)
-	if err != nil {
-		return "", err
-	}
-	// The ID keeps the path apart from every other upload, so a retry
-	// replaces only what an earlier attempt of this file wrote.
-	name, err := chatfiles.SanitizeWorkspaceUploadName(file.ID.String() + "-" + file.Name)
+	name, err := stagedFileUploadName(file)
 	if err != nil {
 		return "", xerrors.Errorf("name the staged file: %w", err)
 	}
-	path := filepath.Join(chatfiles.WorkspaceUploadDir(home, file.ChatID.String()), name)
-	body := &stagedFileReader{ctx: ctx, fdb: fdb, file: file, hash: sha256.New()}
-	if err := conn.WriteFile(ctx, path, body); err != nil {
-		if body.err != nil {
-			return "", body.err
+	// Attempts counts claims, so a second claim follows an attempt whose
+	// copy may have landed.
+	if file.Attempts > 1 {
+		dest, found, err := findStagedFileCopy(ctx, conn, file, name)
+		if err != nil || found {
+			return dest, err
 		}
-		return "", xerrors.Errorf("write staged file to workspace: %w", err)
 	}
-	if !body.done {
-		return "", xerrors.New("the workspace agent did not read the whole file")
-	}
-	return path, nil
+	return uploadStagedFile(ctx, fdb, conn, file, name)
 }
 
-// stagedFileReader reads the stored chunks of file in order. It fails
-// instead of ending when a chunk is missing or the bytes do not match the
-// hash of the upload, so the agent never keeps a damaged file.
-type stagedFileReader struct {
-	ctx  context.Context
-	fdb  forkdb.Store
-	file forkdb.ChatStagedFile
-	hash hash.Hash
-	seq  int32
-	read int64
-	buf  []byte
-	err  error
-	done bool
+// stagedFileCollisionSuffixBytes is the longest suffix the agent adds to a
+// taken name: "_1000", after its last collision attempt.
+const stagedFileCollisionSuffixBytes = len("_1000")
+
+// stagedFileUploadName returns the name of the upload of file: its ID, a
+// dash and its name, shortened so that the agent never cuts the name to
+// fit a collision suffix within the limit of the file system. The ID comes
+// first, so every copy of the file keeps it. The agent shortens the name of
+// its temporary file on its own.
+func stagedFileUploadName(file forkdb.ChatStagedFile) (string, error) {
+	name, err := chatfiles.SanitizeWorkspaceUploadName(file.Name)
+	if err != nil {
+		return "", err
+	}
+	prefix := file.ID.String() + "-"
+	budget := chatfiles.MaxWorkspaceUploadFileNameBytes - stagedFileCollisionSuffixBytes - len(prefix)
+	if len(name) > budget {
+		ext := path.Ext(name)
+		if len(ext) > budget/2 {
+			ext = ""
+		}
+		stem := strings.TrimSuffix(name, ext)
+		cut := budget - len(ext)
+		for cut > 0 && !utf8.RuneStart(stem[cut]) {
+			cut--
+		}
+		name = stem[:cut] + ext
+	}
+	return chatfiles.SanitizeWorkspaceUploadName(prefix + name)
 }
 
-func (r *stagedFileReader) Read(p []byte) (int, error) {
-	if r.err != nil {
-		return 0, r.err
+// findStagedFileCopy reports the file at name in the upload directory of
+// the chat when it holds the exact bytes of file.
+func findStagedFileCopy(ctx context.Context, conn workspacesdk.AgentConn, file forkdb.ChatStagedFile, name string) (string, bool, error) {
+	home, err := chattool.ResolveWorkspaceHome(ctx, conn)
+	if err != nil {
+		return "", false, err
 	}
-	for len(r.buf) == 0 {
-		if r.read == r.file.SizeBytes {
-			if !bytes.Equal(r.hash.Sum(nil), r.file.Sha256) {
-				r.err = xerrors.Errorf("hash mismatch: %w", errStagedFileCorrupt)
-				return 0, r.err
-			}
-			r.done = true
-			return 0, io.EOF
+	dest := filepath.Join(chatfiles.WorkspaceUploadDir(home, file.ChatID.String()), name)
+	rc, _, err := conn.ReadFile(ctx, dest, 0, file.SizeBytes+1)
+	if err != nil {
+		// A missing name, a directory or a file the agent may not read
+		// holds no earlier copy.
+		var sdkErr *codersdk.Error
+		if errors.As(err, &sdkErr) && sdkErr.StatusCode() >= http.StatusBadRequest && sdkErr.StatusCode() < http.StatusInternalServerError {
+			return "", false, nil
 		}
-		chunk, err := r.fdb.GetChatStagedFileChunk(r.ctx, forkdb.GetChatStagedFileChunkParams{
-			StagedFileID: r.file.ID,
-			ChatID:       r.file.ChatID,
-			Seq:          r.seq,
+		return "", false, xerrors.Errorf("look for an earlier copy: %w", err)
+	}
+	defer rc.Close()
+	sum := sha256.New()
+	n, err := io.Copy(sum, rc)
+	if err != nil {
+		return "", false, xerrors.Errorf("read an earlier copy: %w", err)
+	}
+	if n != file.SizeBytes || !bytes.Equal(sum.Sum(nil), file.Sha256) {
+		return "", false, nil
+	}
+	return dest, true, nil
+}
+
+// uploadStagedFile streams the stored chunks of file to the agent through
+// a pipe. The transport may read the body after the upload returned, so
+// only the pipe is shared with it, and the result of the sender is read
+// after the sender ended.
+func uploadStagedFile(ctx context.Context, fdb forkdb.Store, conn workspacesdk.AgentConn, file forkdb.ChatStagedFile, name string) (string, error) {
+	pr, pw := io.Pipe()
+	var (
+		wg               sync.WaitGroup
+		srcErr, writeErr error
+	)
+	wg.Go(func() {
+		srcErr, writeErr = sendStagedFile(ctx, fdb, file, pw)
+		// The agent sees a failed body instead of an end, so it keeps
+		// no part of a damaged file.
+		_ = pw.CloseWithError(errors.Join(srcErr, writeErr))
+	})
+	resp, err := conn.UploadChatFile(ctx, workspacesdk.UploadChatFileRequest{
+		ChatID: file.ChatID.String(),
+		Name:   name,
+		Body:   pr,
+	})
+	_ = pr.CloseWithError(errStagedFileIncomplete)
+	wg.Wait()
+	switch {
+	case srcErr != nil:
+		return "", srcErr
+	case err != nil:
+		return "", xerrors.Errorf("upload staged file to workspace: %w", err)
+	case writeErr != nil:
+		return "", xerrors.Errorf("%w: %w", errStagedFileIncomplete, writeErr)
+	case resp.Size != file.SizeBytes:
+		return "", xerrors.Errorf("%w: it kept %d of %d bytes", errStagedFileIncomplete, resp.Size, file.SizeBytes)
+	case resp.Path == "":
+		return "", xerrors.New("the workspace agent returned no path")
+	}
+	return resp.Path, nil
+}
+
+// sendStagedFile writes the stored chunks of file to w in order. srcErr
+// reports a missing chunk, bytes that do not match the hash of the upload
+// or a failed read of the database. writeErr reports that the reader went
+// away.
+func sendStagedFile(ctx context.Context, fdb forkdb.Store, file forkdb.ChatStagedFile, w io.Writer) (srcErr, writeErr error) {
+	sum := sha256.New()
+	var read int64
+	for seq := int32(0); read < file.SizeBytes; seq++ {
+		chunk, err := fdb.GetChatStagedFileChunk(ctx, forkdb.GetChatStagedFileChunkParams{
+			StagedFileID: file.ID,
+			ChatID:       file.ChatID,
+			Seq:          seq,
 		})
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			r.err = xerrors.Errorf("chunk %d is missing: %w", r.seq, errStagedFileCorrupt)
+			return xerrors.Errorf("chunk %d is missing: %w", seq, errStagedFileCorrupt), nil
 		case err != nil:
-			r.err = xerrors.Errorf("read staged file chunk %d: %w", r.seq, err)
-		case len(chunk) == 0 || r.read+int64(len(chunk)) > r.file.SizeBytes:
-			r.err = xerrors.Errorf("chunk %d has the wrong size: %w", r.seq, errStagedFileCorrupt)
+			return xerrors.Errorf("read staged file chunk %d: %w", seq, err), nil
+		case len(chunk) == 0 || read+int64(len(chunk)) > file.SizeBytes:
+			return xerrors.Errorf("chunk %d has the wrong size: %w", seq, errStagedFileCorrupt), nil
 		}
-		if r.err != nil {
-			return 0, r.err
+		_, _ = sum.Write(chunk)
+		read += int64(len(chunk))
+		// The last chunk is held back until the hash matched, so the
+		// agent never receives the whole of a damaged file.
+		if read == file.SizeBytes && !bytes.Equal(sum.Sum(nil), file.Sha256) {
+			return xerrors.Errorf("hash mismatch: %w", errStagedFileCorrupt), nil
 		}
-		_, _ = r.hash.Write(chunk)
-		r.seq++
-		r.read += int64(len(chunk))
-		r.buf = chunk
+		if _, err := w.Write(chunk); err != nil {
+			return nil, err
+		}
 	}
-	n := copy(p, r.buf)
-	r.buf = r.buf[n:]
-	return n, nil
+	return nil, nil
 }
