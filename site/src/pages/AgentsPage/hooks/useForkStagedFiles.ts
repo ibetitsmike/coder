@@ -77,9 +77,12 @@ type UseForkStagedFilesReturn = {
 	endSend: (ids: readonly string[]) => void;
 };
 
-// Upstream stories and tests mount the chat page without a dashboard, so a
-// missing one counts as the experiment off.
-const useStagedAttachmentsExperiment = (): boolean =>
+/**
+ * Whether the fork-staged-attachments experiment is on. Upstream stories and
+ * tests mount the chat page without a dashboard, so a missing one counts as
+ * the experiment off.
+ */
+export const useStagedAttachmentsExperiment = (): boolean =>
 	useContext(DashboardContext)?.experiments.includes(
 		"fork-staged-attachments",
 	) ?? false;

@@ -3,6 +3,10 @@ import { getAttachmentHref } from "../../utils/chatAttachments";
 import { asRecord } from "../ChatElements/runtimeTypeUtils";
 import { parseFamilyMessage } from "../ChatElements/tools/forkFamilyMessage";
 import { shouldRenderTool } from "../ChatElements/tools/toolVisibility";
+import {
+	type ForkStagedMessageFilesState,
+	getForkStagedMessageFiles,
+} from "./forkStagedMessageFiles";
 import { parseAsyncAnswerContent } from "./messageParsing";
 import type {
 	MergedTool,
@@ -28,6 +32,8 @@ export type MessageDisplayState = {
 	userFileBlocks: FileRenderBlock[];
 	workspaceFileBlocks: WorkspaceFileReferenceBlock[];
 	workspaceFileReferenceCount: number;
+	/** The staged files of a user message (fork-staged-attachments). */
+	forkStagedFiles: ForkStagedMessageFilesState | undefined;
 	hasUserMessageBody: boolean;
 	hasFileBlocks: boolean;
 	hasWorkspaceFileReferences: boolean;
@@ -229,6 +235,7 @@ export const deriveMessageDisplayState = ({
 		userFileBlocks,
 		workspaceFileBlocks,
 		workspaceFileReferenceCount,
+		forkStagedFiles: getForkStagedMessageFiles(message),
 		hasUserMessageBody,
 		hasFileBlocks,
 		hasWorkspaceFileReferences,

@@ -382,7 +382,7 @@ export const parseMessageContent = (
 				break;
 			}
 			case "fork-staged-file": {
-				// Staged attachments are not rendered in the timeline yet.
+				// The message display state renders staged files with their status.
 				break;
 			}
 			default: {
