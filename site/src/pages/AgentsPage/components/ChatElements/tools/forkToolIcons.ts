@@ -5,6 +5,7 @@ import {
 	AlarmClockIcon,
 	BellIcon,
 	HourglassIcon,
+	LinkIcon,
 	ListTodoIcon,
 	type LucideIcon,
 	MessagesSquareIcon,
@@ -25,4 +26,5 @@ export const forkToolIcons: Record<string, LucideIcon> = {
 	fork_workflow: WorkflowIcon,
 	fork_family_message: SendIcon,
 	fork_family_chats: UsersIcon,
+	fork_workspace_attachment: LinkIcon,
 };
