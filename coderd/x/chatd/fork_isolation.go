@@ -271,7 +271,7 @@ func worktreeCreateError(err error) error {
 	if sdkErr.Detail != "" {
 		legacy = xerrors.Errorf("create worktree: %s: %s", message, sdkErr.Detail)
 	}
-	return forkWorktreeRefused("create worktree: "+message, legacy)
+	return forkWorktreeRefused(sdkErr.StatusCode(), "create worktree: "+message, legacy)
 }
 
 // forkWorktreeBranch returns the branch of the worktree of child chatID:

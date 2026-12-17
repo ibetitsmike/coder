@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"net/http"
 	"testing"
 
 	"charm.land/fantasy"
@@ -323,6 +324,34 @@ func TestForkSpawnFailuresClassify(t *testing.T) {
 		require.Equal(t, spawnFailureWorkspaceUnavailable, got["code"])
 		require.Equal(t, true, got["retryable"])
 		require.NotContains(t, server.classifySpawnFailure(ctx, err).json(), "credentials")
+	})
+
+	t.Run("WorktreeCreate", func(t *testing.T) {
+		t.Parallel()
+		// A 5xx from the workspace agent is a setup failure a later call
+		// can get past; a 4xx refuses the request.
+		setup := worktreeCreateError(codersdk.NewError(http.StatusInternalServerError, codersdk.Response{
+			Message: "Failed to create the worktree.", Detail: "fatal: git output",
+		}))
+		require.EqualError(t, setup, "create worktree: Failed to create the worktree: fatal: git output")
+		require.Equal(t, map[string]any{
+			"code":      spawnFailureWorkspaceUnavailable,
+			"error":     "create worktree: Failed to create the worktree",
+			"field":     "isolation",
+			"retryable": true,
+			"next_step": "Call spawn_agent again later, or spawn with isolation shared.",
+		}, classify(setup))
+
+		refused := worktreeCreateError(codersdk.NewError(http.StatusConflict, codersdk.Response{
+			Message: `branch "agent/x" already exists.`,
+		}))
+		got := classify(refused)
+		require.Equal(t, spawnFailureWorkspaceUnavailable, got["code"])
+		require.Equal(t, false, got["retryable"])
+		require.Equal(t, "Spawn with isolation shared, or do the work in this chat.", got["next_step"])
+
+		unsupported := classify(worktreeCreateError(codersdk.NewError(http.StatusNotFound, codersdk.Response{})))
+		require.Equal(t, false, unsupported["retryable"])
 	})
 
 	t.Run("Replay", func(t *testing.T) {

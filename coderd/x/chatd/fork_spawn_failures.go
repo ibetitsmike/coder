@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"sort"
 
@@ -175,10 +176,20 @@ func spawnWorkspaceRefused(field, message string) error {
 	}
 }
 
-// forkWorktreeRefused reports a worktree the workspace agent refused to
+// forkWorktreeRefused reports a worktree the workspace agent did not
 // create. The model sees the agent's message, not its detail, which carries
-// git output.
-func forkWorktreeRefused(message string, cause error) error {
+// git output. A 5xx status is a setup failure in the workspace, such as a
+// filesystem error, that a later call can get past; a 4xx status refuses
+// the request itself.
+func forkWorktreeRefused(status int, message string, cause error) error {
+	if status >= http.StatusInternalServerError {
+		return &forkSpawnError{
+			code: spawnFailureWorkspaceUnavailable, message: message, field: "isolation",
+			retryable: true,
+			nextStep:  "Call spawn_agent again later, or spawn with isolation shared.",
+			legacy:    cause.Error(), cause: cause,
+		}
+	}
 	return &forkSpawnError{
 		code: spawnFailureWorkspaceUnavailable, message: message, field: "isolation",
 		nextStep: "Spawn with isolation shared, or do the work in this chat.",
