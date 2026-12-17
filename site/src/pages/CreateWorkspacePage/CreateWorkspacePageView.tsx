@@ -575,6 +575,7 @@ export const CreateWorkspacePageView: React.FC<
 									<div className="flex flex-col">
 										<Input
 											id={`${id}-workspace-name`}
+											data-fork-dashboard-guide="workspace-name"
 											ref={workspaceNameInputRef}
 											value={form.values.name}
 											onChange={(e) => {

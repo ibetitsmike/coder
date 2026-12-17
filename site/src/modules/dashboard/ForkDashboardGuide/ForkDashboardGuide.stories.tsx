@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { Outlet } from "react-router";
+import { Link, Outlet } from "react-router";
 import { spyOn, userEvent, within } from "storybook/test";
 import { forkDashboardGuideApi } from "#/api/forkDashboardGuide";
+import type { ForkDashboardGuideID } from "#/api/typesGenerated";
 import {
 	MockPermissions,
 	MockUserOwner,
@@ -48,7 +49,47 @@ const meta: Meta<typeof ForkDashboardGuide> = {
 								{ index: true },
 								{
 									path: "workspaces",
-									element: <button type="button">New workspace</button>,
+									element: (
+										<>
+											<Link
+												to="/templates/synthetic/workspace"
+												data-fork-dashboard-guide="new-workspace"
+											>
+												New workspace
+											</Link>
+											<Link to="/">Home</Link>
+										</>
+									),
+								},
+								{
+									path: "templates/:template/workspace",
+									element: (
+										<label>
+											Workspace name
+											<input data-fork-dashboard-guide="workspace-name" />
+										</label>
+									),
+								},
+								{
+									path: "ai/settings/mcp-servers",
+									element: (
+										<button
+											type="button"
+											disabled
+											data-fork-dashboard-guide="add-mcp-server"
+										>
+											Add server
+										</button>
+									),
+								},
+								{
+									path: "ai/settings/mcp-servers/add",
+									element: (
+										<label>
+											Display name
+											<input data-fork-dashboard-guide="mcp-server-display-name" />
+										</label>
+									),
 								},
 							],
 						},
@@ -78,7 +119,7 @@ const ask = async (canvasElement: HTMLElement, question: string) => {
 	return canvas;
 };
 
-const answerWithGuide = (guide_id: "create_workspace" | "start_chat") => () => {
+const answerWithGuide = (guide_id: ForkDashboardGuideID) => () => {
 	spyOn(forkDashboardGuideApi, "ask").mockResolvedValue({
 		answer: "Synthetic answer from the configured model.",
 		guide_id,
@@ -166,7 +207,49 @@ export const Found: Story = {
 		await userEvent.click(
 			await canvas.findByRole("button", { name: "Show me" }),
 		);
-		await canvas.findByText("The control is highlighted and focused.");
+		await canvas.findByText(/New workspace" button is highlighted and focused/);
+	},
+};
+
+export const FoundNextStep: Story = {
+	beforeEach: answerWithGuide("create_workspace"),
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I create a workspace?");
+		await userEvent.click(
+			await canvas.findByRole("button", { name: "Show me" }),
+		);
+		await userEvent.click(
+			await canvas.findByRole("link", { name: "New workspace" }),
+		);
+		await canvas.findByText(/Workspace name" field is highlighted and focused/);
+	},
+};
+
+// The MCP list button is disabled in these stories, so this one starts on
+// the add form, where "Show me" highlights step 2 without moving.
+export const FoundOnMCPServerForm: Story = {
+	beforeEach: answerWithGuide("add_mcp_server"),
+	parameters: {
+		reactRouter: { location: { path: "/ai/settings/mcp-servers/add" } },
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I add an MCP server?");
+		await userEvent.click(
+			await canvas.findByRole("button", { name: "Show me" }),
+		);
+		await canvas.findByText(/Display name" field is highlighted and focused/);
+	},
+};
+
+export const OutsideGuide: Story = {
+	beforeEach: answerWithGuide("create_workspace"),
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I create a workspace?");
+		await userEvent.click(
+			await canvas.findByRole("button", { name: "Show me" }),
+		);
+		await userEvent.click(await canvas.findByRole("link", { name: "Home" }));
+		await canvas.findByText(/This page is not part of the guide/);
 	},
 };
 
@@ -178,10 +261,22 @@ export const Missing: Story = {
 			await canvas.findByRole("button", { name: "Show me" }),
 		);
 		await canvas.findByText(
-			forkDashboardGuides.start_chat.missingReason,
+			(content) =>
+				content.endsWith(forkDashboardGuides.start_chat.steps[0].missingReason),
 			{},
 			{ timeout: 5000 },
 		);
+	},
+};
+
+export const Disabled: Story = {
+	beforeEach: answerWithGuide("add_mcp_server"),
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I add an MCP server?");
+		await userEvent.click(
+			await canvas.findByRole("button", { name: "Show me" }),
+		);
+		await canvas.findByText(/is disabled, so the guide did not focus it/);
 	},
 };
 
