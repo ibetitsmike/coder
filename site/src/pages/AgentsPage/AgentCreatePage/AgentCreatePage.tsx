@@ -41,6 +41,7 @@ import {
 import { AgentCreateFormFrame } from "../components/AgentCreateFormFrame";
 import { AgentPageHeader } from "../components/AgentPageHeader";
 import { ChimeButton } from "../components/ChimeButton";
+import { forkSkipMCPServerIdsField } from "../components/ForkMCPAvailabilityNotice";
 import { ProjectPage } from "../components/ProjectPage/ProjectPage";
 import { WebPushButton } from "../components/WebPushButton";
 import { isAbortError } from "../utils/chatAttachments";
@@ -298,6 +299,7 @@ const AgentCreatePageContent: React.FC<AgentCreatePageContentProps> = ({
 		planMode,
 		agentType,
 		uploadWorkspaceFiles,
+		forkSkipMCPServerIds,
 	}: CreateChatOptions) => {
 		const content = buildChatInputContent({ message, composerParts }).content;
 		if (fileIDs) {
@@ -320,6 +322,7 @@ const AgentCreatePageContent: React.FC<AgentCreatePageContentProps> = ({
 			...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
 			...(formProjectId ? { project_id: formProjectId } : {}),
 			...(agentType ? { agent_type: agentType } : {}),
+			...forkSkipMCPServerIdsField(forkSkipMCPServerIds),
 		};
 		const createdChat = await createMutation.mutateAsync(createRequest);
 
@@ -374,6 +377,7 @@ const AgentCreatePageContent: React.FC<AgentCreatePageContentProps> = ({
 					plan_mode: planMode === "plan" ? "plan" : undefined,
 					...(model ? { model_config_id: model } : {}),
 					...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+					...forkSkipMCPServerIdsField(forkSkipMCPServerIds),
 				};
 				const firstMessage = {
 					chatId: createdChat.id,

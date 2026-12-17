@@ -18,6 +18,33 @@ import { getMCPMenuServers } from "./mcpMenuServers";
 
 type PendingSend = { busyBehavior?: TypesGen.ChatBusyBehavior };
 
+type ForkSend = (
+	busyBehavior?: TypesGen.ChatBusyBehavior,
+	forkSkipMCPServerIds?: readonly string[],
+) => void;
+
+/**
+ * Returns the request field that leaves these MCP servers out of one turn,
+ * or nothing when no server is skipped.
+ */
+export const forkSkipMCPServerIdsField = (
+	ids: readonly string[] | undefined,
+): { fork_skip_mcp_server_ids?: string[] } =>
+	ids && ids.length > 0 ? { fork_skip_mcp_server_ids: [...ids] } : {};
+
+/**
+ * Returns the send arguments after the message. The skip list is added only
+ * when servers are skipped, so other sends keep their upstream arguments.
+ */
+export const forkSendArgs = (
+	busyBehavior: TypesGen.ChatBusyBehavior | undefined,
+	forkSkipMCPServerIds: readonly string[] | undefined,
+): Parameters<ForkSend> =>
+	forkSkipMCPServerIds ? [busyBehavior, forkSkipMCPServerIds] : [busyBehavior];
+
+const isOptional = (server: TypesGen.MCPServerConfig) =>
+	server.availability !== "force_on";
+
 type ForkMCPSendHold = {
 	/** Selected or required servers whose sign-in expired or is missing. */
 	unavailable: readonly TypesGen.MCPServerConfig[];
@@ -28,7 +55,7 @@ type ForkMCPSendHold = {
 	 * after "Send without it" passes once.
 	 */
 	hold: (busyBehavior?: TypesGen.ChatBusyBehavior) => boolean;
-	confirm: (send: (busyBehavior?: TypesGen.ChatBusyBehavior) => void) => void;
+	confirm: (send: ForkSend) => void;
 	cancel: () => void;
 };
 
@@ -36,7 +63,9 @@ type ForkMCPSendHold = {
  * Holds a send while a selected or admin-required MCP server needs sign-in,
  * so the user chooses to reconnect, remove it, or send this turn without it.
  * The selection is never changed here: a held send that the user confirms
- * keeps the server selected, and the server tells the model it is missing.
+ * keeps the server selected, and passes the optional servers' IDs so the
+ * server leaves them out of that turn even if sign-in recovers first. An
+ * administrator-required server is never skipped.
  */
 export const useForkMCPSendHold = (
 	servers: readonly TypesGen.MCPServerConfig[],
@@ -79,7 +108,8 @@ export const useForkMCPSendHold = (
 			const busyBehavior = pending?.busyBehavior;
 			setPending(null);
 			passOnceRef.current = true;
-			send(busyBehavior);
+			const skipIds = unavailable.filter(isOptional).map(({ id }) => id);
+			send(busyBehavior, skipIds.length > 0 ? skipIds : undefined);
 			// The send can stop before it asks again, such as for an empty
 			// message; the pass must not carry over to a later send.
 			passOnceRef.current = false;
@@ -102,7 +132,7 @@ type ForkMCPAvailabilityNoticeProps = {
 	organizationId?: string;
 	isDisabled: boolean;
 	onSelectionChange?: (ids: string[]) => void;
-	onSend: (busyBehavior?: TypesGen.ChatBusyBehavior) => void;
+	onSend: ForkSend;
 	/** Runs after the user cancels a held send, to return focus. */
 	onCancel?: () => void;
 };
@@ -147,7 +177,9 @@ const AvailabilityNotice: React.FC<ForkMCPAvailabilityNoticeProps> = ({
 			? (id: string) =>
 					onSelectionChange(selectedIds.filter((selected) => selected !== id))
 			: undefined;
-	const isSingle = hold.unavailable.length === 1;
+	const optional = hold.unavailable.filter(isOptional);
+	const required = hold.unavailable.filter((server) => !isOptional(server));
+	const isSingle = optional.length === 1;
 
 	return (
 		<div className="flex flex-col gap-1 border-b border-border/70 px-3 py-1.5 text-xs text-content-warning">
@@ -199,8 +231,16 @@ const AvailabilityNotice: React.FC<ForkMCPAvailabilityNoticeProps> = ({
 			{hold.pending && (
 				<div className="flex flex-wrap items-center gap-1.5 pl-5">
 					<span role="alert" className="flex-1">
-						Send this message without {joinNames(hold.unavailable)}?{" "}
-						{isSingle ? "It stays" : "They stay"} selected for later messages.
+						{optional.length > 0 && (
+							<>
+								Send this message without {joinNames(optional)}?{" "}
+								{isSingle ? "It stays" : "They stay"} selected for later
+								messages.
+							</>
+						)}
+						{optional.length > 0 && required.length > 0 && " "}
+						{required.length > 0 &&
+							`Your administrator requires ${joinNames(required)}, so this message still tries ${required.length === 1 ? "it" : "them"}.`}
 					</span>
 					<Button
 						type="button"
@@ -209,7 +249,9 @@ const AvailabilityNotice: React.FC<ForkMCPAvailabilityNoticeProps> = ({
 						disabled={isDisabled}
 						onClick={() => hold.confirm(onSend)}
 					>
-						Send without {isSingle ? "it" : "them"}
+						{optional.length === 0
+							? "Send anyway"
+							: `Send without ${isSingle ? "it" : "them"}`}
 					</Button>
 					{/* Focus starts on Cancel, so a held or repeated Enter cannot
 					    confirm the send. */}

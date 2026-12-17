@@ -97,6 +97,7 @@ import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ForkComposerSlot } from "./ForkComposerSlot";
 import {
 	ForkMCPAvailabilityNotice,
+	forkSendArgs,
 	useForkMCPSendHold,
 } from "./ForkMCPAvailabilityNotice";
 import { ForkSharedWorkspaceWarning } from "./ForkSharedWorkspaceWarning";
@@ -141,7 +142,11 @@ const workspaceUploadPendingSendMessage =
 	"Wait for the current message to finish sending, then add the file again.";
 
 type AgentChatInputProps = {
-	onSend: (message: string, busyBehavior?: TypesGen.ChatBusyBehavior) => void;
+	onSend: (
+		message: string,
+		busyBehavior?: TypesGen.ChatBusyBehavior,
+		forkSkipMCPServerIds?: readonly string[],
+	) => void;
 	placeholder?: string;
 	isDisabled: boolean;
 	isReadOnly?: boolean;
@@ -826,7 +831,10 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		hasModelOptions &&
 		hasSendableContent &&
 		!hasActiveUploads;
-	const submit = (busyBehavior?: TypesGen.ChatBusyBehavior) => {
+	const submit = (
+		busyBehavior?: TypesGen.ChatBusyBehavior,
+		forkSkipMCPServerIds?: readonly string[],
+	) => {
 		const text = internalRef.current?.getValue()?.trim() ?? "";
 
 		if (
@@ -857,7 +865,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		}
 
 		if (forkMCPSendHold.hold(busyBehavior)) return;
-		onSend(text, busyBehavior);
+		onSend(text, ...forkSendArgs(busyBehavior, forkSkipMCPServerIds));
 		resetPromptCycle();
 		if (!isMobileViewport()) {
 			internalRef.current?.focus();

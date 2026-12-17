@@ -114,6 +114,8 @@ export type CreateChatOptions = {
 	projectId?: string;
 	planMode?: TypesGen.ChatPlanMode;
 	agentType?: string;
+	/** Fork #604: optional MCP servers to leave out of the first turn. */
+	forkSkipMCPServerIds?: readonly string[];
 	// When present, the submit carries files destined for the chat's
 	// workspace. The page creates the chat without content, runs this
 	// callback to upload against the new chat ID, then sends the first
@@ -809,6 +811,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 		message: string,
 		fileIDs?: string[],
 		uploadWorkspaceFiles?: CreateChatOptions["uploadWorkspaceFiles"],
+		forkSkipMCPServerIds?: readonly string[],
 	) => {
 		submitDraft();
 		await onCreateChat({
@@ -827,6 +830,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 			planMode: planModeEnabled ? "plan" : undefined,
 			agentType: forkAgentType.agentType,
 			uploadWorkspaceFiles,
+			forkSkipMCPServerIds,
 		}).catch((err) => {
 			resetDraft();
 			throw err;
@@ -894,7 +898,11 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 		handleAttach(files);
 	};
 
-	const handleSendWithAttachments = async (message: string) => {
+	const handleSendWithAttachments = async (
+		message: string,
+		_busyBehavior?: TypesGen.ChatBusyBehavior,
+		forkSkipMCPServerIds?: readonly string[],
+	) => {
 		if (submitInFlightRef.current) {
 			return;
 		}
@@ -930,7 +938,12 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 				? uploadQueuedWorkspaceFiles
 				: undefined;
 		try {
-			await handleSend(message, fileArg, uploadWorkspaceFiles);
+			await handleSend(
+				message,
+				fileArg,
+				uploadWorkspaceFiles,
+				forkSkipMCPServerIds,
+			);
 		} catch {
 			// Attachments and queued files preserved for retry.
 			submitInFlightRef.current = false;
