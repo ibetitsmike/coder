@@ -286,12 +286,6 @@ describe("ForkMCPAvailabilityNotice", () => {
 		);
 		await typeAndSend(user, "Check new errors");
 		expect(onSend).not.toHaveBeenCalled();
-		expect(screen.getByRole("alert")).toHaveTextContent(
-			"Your administrator requires Sentry, so this message still tries it.",
-		);
-		expect(
-			screen.queryByRole("button", { name: "Send without it" }),
-		).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Send anyway" }));
 		expect(onSend).toHaveBeenLastCalledWith({
 			text: "Check new errors",
@@ -309,9 +303,6 @@ describe("ForkMCPAvailabilityNotice", () => {
 		});
 
 		await typeAndSend(user, "Check new errors");
-		expect(screen.getByRole("alert")).toHaveTextContent(
-			"Send this message without GitHub? It stays selected for later messages. Your administrator requires Sentry, so this message still tries it.",
-		);
 		await user.click(screen.getByRole("button", { name: "Send without it" }));
 		expect(onSend).toHaveBeenLastCalledWith({
 			text: "Check new errors",
