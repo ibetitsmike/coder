@@ -8,7 +8,7 @@ import {
 	TriangleAlertIcon,
 } from "lucide-react";
 import { useState } from "react";
-import { useQuery, useQueryClient } from "react-query";
+import { useMutation, useQuery, useQueryClient } from "react-query";
 import { getErrorMessage } from "#/api/errors";
 import { retryForkChatStagedFile } from "#/api/forkStagedFiles";
 import {
@@ -131,7 +131,7 @@ export const useForkStagedFileRetries = (
 	chatId: string,
 ): {
 	retries: ReadonlyMap<string, ForkStagedFileRetry>;
-	retry: (fileId: string) => Promise<void>;
+	retry: (fileId: string) => void;
 } => {
 	const queryClient = useQueryClient();
 	const [retries, setRetries] = useState<
@@ -147,42 +147,42 @@ export const useForkStagedFileRetries = (
 			}
 			return updated;
 		});
-	const retry = async (fileId: string) => {
-		setRetry(fileId, { status: "pending" });
-		let retried: ForkChatStagedFile | undefined;
-		let error: string | undefined;
-		try {
-			retried = await retryForkChatStagedFile(chatId, fileId);
-		} catch (err) {
-			error = getErrorMessage(err, "The retry failed.");
-		}
-		const queryKey = forkChatStagedFilesKey(chatId);
-		try {
-			await queryClient.cancelQueries({ queryKey });
-			// The list may fail to load again, so the cache takes the retried
-			// file first and cannot keep showing it as failed.
-			if (retried) {
-				const file = retried;
-				queryClient.setQueryData<ForkChatStagedFilesList>(
-					queryKey,
-					(list) =>
-						list && {
-							...list,
-							files: list.files.map((item) =>
-								item.id === file.id ? file : item,
-							),
-						},
+	const retryMutation = useMutation({
+		mutationFn: (fileId: string) => retryForkChatStagedFile(chatId, fileId),
+		onMutate: (fileId) => setRetry(fileId, { status: "pending" }),
+		onSettled: async (retried, error, fileId) => {
+			const queryKey = forkChatStagedFilesKey(chatId);
+			try {
+				await queryClient.cancelQueries({ queryKey });
+				// The list may fail to load again, so the cache takes the retried
+				// file first and cannot keep showing it as failed.
+				if (retried) {
+					queryClient.setQueryData<ForkChatStagedFilesList>(
+						queryKey,
+						(list) =>
+							list && {
+								...list,
+								files: list.files.map((item) =>
+									item.id === retried.id ? retried : item,
+								),
+							},
+					);
+				}
+				await queryClient.invalidateQueries({ queryKey });
+			} finally {
+				setRetry(
+					fileId,
+					error
+						? {
+								status: "error",
+								error: getErrorMessage(error, "The retry failed."),
+							}
+						: undefined,
 				);
 			}
-			await queryClient.invalidateQueries({ queryKey });
-		} finally {
-			setRetry(
-				fileId,
-				error === undefined ? undefined : { status: "error", error },
-			);
-		}
-	};
-	return { retries, retry };
+		},
+	});
+	return { retries, retry: retryMutation.mutate };
 };
 
 /**
@@ -201,7 +201,7 @@ export const ForkStagedMessageFiles: React.FC<ForkStagedMessageFilesState> = ({
 			files={files}
 			listFailed={listState === "error"}
 			retries={retries}
-			onRetry={(fileId) => void retry(fileId)}
+			onRetry={retry}
 		/>
 	);
 };
