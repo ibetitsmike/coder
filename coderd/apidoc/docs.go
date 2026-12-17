@@ -6640,6 +6640,106 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v2/chats/fork/organizations/{organization}/model-preferences": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Get the caller's model preferences in an organization",
+                "operationId": "get-the-callers-model-preferences-in-an-organization",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization name or ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/codersdk.ChatModelPreference"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/chats/fork/organizations/{organization}/model-preferences/{model}": {
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Set the caller's preference for a model",
+                "operationId": "set-the-callers-preference-for-a-model",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization name or ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Model ID",
+                        "name": "model",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Request body",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.UpdateChatModelPreferenceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/codersdk.ChatModelPreference"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
         "/api/v2/chats/fork/organizations/{organization}/plugin-pack-sources": {
             "get": {
                 "produces": [
@@ -29181,6 +29281,39 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ChatModelPreference": {
+            "type": "object",
+            "properties": {
+                "model_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "preference": {
+                    "enum": [
+                        "favorite",
+                        "hidden"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatModelPreferenceValue"
+                        }
+                    ]
+                }
+            }
+        },
+        "codersdk.ChatModelPreferenceValue": {
+            "type": "string",
+            "enum": [
+                "default",
+                "favorite",
+                "hidden"
+            ],
+            "x-enum-varnames": [
+                "ChatModelPreferenceDefault",
+                "ChatModelPreferenceFavorite",
+                "ChatModelPreferenceHidden"
+            ]
+        },
         "codersdk.ChatModelProviderDescriptor": {
             "type": "object",
             "properties": {
@@ -32847,7 +32980,8 @@ const docTemplate = `{
                 "fork-compaction-recovery",
                 "fork-task-tool",
                 "fork-tool-ordering",
-                "fork-chat-scratch"
+                "fork-chat-scratch",
+                "fork-model-preferences"
             ],
             "x-enum-comments": {
                 "ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
@@ -32912,6 +33046,7 @@ const docTemplate = `{
                 "",
                 "",
                 "",
+                "",
                 ""
             ],
             "x-enum-varnames": [
@@ -32955,7 +33090,8 @@ const docTemplate = `{
                 "ExperimentForkCompactionRecovery",
                 "ExperimentForkTaskTool",
                 "ExperimentForkToolOrdering",
-                "ExperimentForkChatScratch"
+                "ExperimentForkChatScratch",
+                "ExperimentForkModelPreferences"
             ]
         },
         "codersdk.ExperimentRule": {
@@ -40501,6 +40637,23 @@ const docTemplate = `{
                 },
                 "reasoning_effort": {
                     "type": "string"
+                }
+            }
+        },
+        "codersdk.UpdateChatModelPreferenceRequest": {
+            "type": "object",
+            "properties": {
+                "preference": {
+                    "enum": [
+                        "default",
+                        "favorite",
+                        "hidden"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatModelPreferenceValue"
+                        }
+                    ]
                 }
             }
         },

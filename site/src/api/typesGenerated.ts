@@ -3826,6 +3826,24 @@ export interface ChatModelOverridesResponse {
 	readonly overrides: readonly ChatModelOverrideResponse[];
 }
 
+// From codersdk/fork_model_preferences.go
+/**
+ * ChatModelPreference is the stored preference of the caller for one model.
+ */
+export interface ChatModelPreference {
+	readonly model_id: string;
+	readonly preference: ChatModelPreferenceValue;
+}
+
+// From codersdk/fork_model_preferences.go
+export type ChatModelPreferenceValue = "default" | "favorite" | "hidden";
+
+export const ChatModelPreferenceValues: ChatModelPreferenceValue[] = [
+	"default",
+	"favorite",
+	"hidden",
+];
+
 // From codersdk/chats.go
 /**
  * ChatModelProviderDescriptor is the redacted view of an AI provider carried
@@ -6750,6 +6768,7 @@ export type Experiment =
 	| "fork-cursor-skills"
 	| "fork-family-messages"
 	| "fork-html-attachments"
+	| "fork-model-preferences"
 	| "fork-nested-subagents"
 	| "fork-pinned-skills"
 	| "fork-plugin-packs"
@@ -6853,6 +6872,7 @@ export const Experiments: Experiment[] = [
 	"fork-cursor-skills",
 	"fork-family-messages",
 	"fork-html-attachments",
+	"fork-model-preferences",
 	"fork-nested-subagents",
 	"fork-pinned-skills",
 	"fork-plugin-packs",
@@ -13004,6 +13024,15 @@ export interface UpdateChatModelACLRequest {
 export interface UpdateChatModelOverrideRequest {
 	readonly model_config_id: string;
 	readonly reasoning_effort?: string;
+}
+
+// From codersdk/fork_model_preferences.go
+/**
+ * UpdateChatModelPreferenceRequest sets the caller's preference for one
+ * model.
+ */
+export interface UpdateChatModelPreferenceRequest {
+	readonly preference: ChatModelPreferenceValue;
 }
 
 // From codersdk/chats.go
