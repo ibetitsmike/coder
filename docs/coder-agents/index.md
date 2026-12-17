@@ -374,6 +374,15 @@ When you pick a workspace that another active chat already uses, the composer sh
 The warning doesn't name the other chats, and you can close it or select **Don't show again**.
 The full page, [Chat scratch directories](https://github.com/ibetitsmike/coder/blob/main/docs/fork/chat-scratch.md), is in this fork's repository.
 
+## Command model environment
+
+With the `fork-command-model-env` experiment, each command that a chat runs with the `execute` tool gets `CODER_CHAT_MODEL`, `CODER_CHAT_MODEL_PROVIDER`, and `CODER_CHAT_REASONING_EFFORT`.
+They name the model ID, the provider family, and the reasoning effort of the turn that started the command, and the effort is empty when the turn uses none.
+A model switch, a fallback to the default model, or a child chat's own model applies to the next command, and a command that already runs keeps its values.
+The variables never hold credentials, headers, or endpoints.
+To turn it on, start the server with `--experiments=fork-command-model-env` or add `fork-command-model-env` to `CODER_EXPERIMENTS`.
+The full page, [Command model environment](https://github.com/ibetitsmike/coder/blob/main/docs/fork/command-model-env.md), has a Git hook that adds an `Assisted-by` commit trailer.
+
 ## Saved workflow administration
 
 Organization administrators save, share, and manage workflows for their members in **AI Settings** > **Workflows**.

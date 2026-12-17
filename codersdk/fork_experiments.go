@@ -34,6 +34,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkSpawnFailures,
 	ExperimentForkChildDefaults,
 	ExperimentForkChildMemory,
+	ExperimentForkCommandModelEnv,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -148,6 +149,11 @@ const ExperimentForkChildDefaults Experiment = "fork-child-defaults"
 // chat's project memory: the memory index and read_memory, when the child's
 // owner can use the project and no spawn, agent type or ancestor opted out.
 const ExperimentForkChildMemory Experiment = "fork-child-memory"
+
+// ExperimentForkCommandModelEnv sets the model name, provider and reasoning
+// effort of the turn in the environment of each command that the execute
+// tool starts, so a hook or script can attribute work to the model.
+const ExperimentForkCommandModelEnv Experiment = "fork-command-model-env"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".

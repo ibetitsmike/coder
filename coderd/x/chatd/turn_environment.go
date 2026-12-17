@@ -732,6 +732,7 @@ func (p *Server) buildTurnEnvironment(
 		chattool.Execute(chattool.ExecuteOptions{
 			GetWorkspaceConn:    workspaceCtx.getWorkspaceConn,
 			AgentBrowserSession: chat.ID.String(),
+			ForkModelEnv:        p.forkCommandModelEnv(resolved),
 		}),
 		chattool.ProcessOutput(chattool.ProcessToolOptions{GetWorkspaceConn: workspaceCtx.getWorkspaceConn}),
 		chattool.ProcessList(chattool.ProcessToolOptions{GetWorkspaceConn: workspaceCtx.getWorkspaceConn}),
