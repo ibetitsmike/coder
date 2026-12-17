@@ -794,6 +794,7 @@ func (p *Server) buildTurnEnvironment(
 		prompt = chatprompt.InsertSystem(prompt, chatadvisor.ParentGuidanceBlock)
 	}
 	prompt = renderPlanPathPrompt(prompt, planPathBlock)
+	prompt, forkAvailabilityNotice := p.forkMCPAvailability(ctx, logger, prompt, mcpConnectConfigs, mcpTokens, mcpSummaries)
 	compactionPromptMessages := prompt
 	pendingUserRows := promptRows[pendingRowsStart:]
 	if len(pendingUserRows) == 0 || len(pendingPrompt) == 0 {
@@ -875,7 +876,7 @@ func (p *Server) buildTurnEnvironment(
 	// Append sources in trust order so less trusted tools cannot replace
 	// trusted tools: built-in, internal, admin, workspace, then inline.
 	// Apply the plan-mode filter after all sources join.
-	forkSchemaNotice := p.forkAdaptMCPSchemas(ctx, logger, resolved, &mcpTools, &workspaceMCPTools, &inlineMCPTools)
+	forkSchemaNotice := forkJoinNotices(forkAvailabilityNotice, p.forkAdaptMCPSchemas(ctx, logger, resolved, &mcpTools, &workspaceMCPTools, &inlineMCPTools))
 	tools = mcpclient.AppendTools(ctx, logger, tools, internalMCPTools)
 	// Exclude rejected tools from deferral so a name collision cannot
 	// hide the winning tool through the rejected tool's deferral policy.

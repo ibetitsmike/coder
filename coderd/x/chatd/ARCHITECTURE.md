@@ -1353,6 +1353,7 @@ The generation goroutine supports:
 - chat compaction (automatic and manual, see [Manual compaction](#manual-compaction))
 - MCP tools
   - Plugin pack MCP servers (fork-plugin-packs): `pinnedWorkspaceMCPTools` applies `filterPackResources`, so a pack server's tools reach only chats that have the pack enabled, and no chat while the experiment is off. A pack server row's source is its declaring file and server name joined by `#`, and the gate checks that file against the pack's current commit.
+  - TODO(human): MCP availability notices (fork-mcp-availability, `fork_mcp_availability.go`): per-step user notice and model note for selected or required MCP servers that failed to connect, with fixed reasons only.
 - memory tools (`read_memory`, `save_memory`, `delete_memory`) for root chats in a project, see [Project memory](#project-memory)
   <!-- TODO(f0ssel): add `consolidate_memory` to this tool list. -->
 - TODO(human): `manage_automations` (`create`, `list`, `disable`, `delete`) in root chats that are not archived, that no automation created, and that are not in plan mode, while the chat-automations experiment is on for the owner. It acts as the chat owner and reaches only the schedules that target its chat; its changes are audited as the owner with the chat ID.
