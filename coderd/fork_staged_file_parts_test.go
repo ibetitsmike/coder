@@ -6,6 +6,7 @@ package coderd_test
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -224,11 +225,18 @@ func TestForkStagedFileParts(t *testing.T) {
 		require.Len(t, listed.QueuedMessages[0].Content, 2)
 		require.Equal(t, codersdk.ChatMessagePartTypeForkStagedFile, listed.QueuedMessages[0].Content[1].Type)
 
-		// Removing the last staged part releases the file.
+		// Removing the last staged part deletes the file, so it does not
+		// return to the composer and a later message cannot attach it.
 		require.NoError(t, client.EditChatQueuedMessage(ctx, chat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{
 			Content: []codersdk.ChatInputPart{text},
 		}))
-		require.Equal(t, codersdk.ForkChatStagedFileStateStaged, state(t, chat.ID, staged.ID))
+		files, err := client.ForkChatStagedFiles(ctx, chat.ID)
+		require.NoError(t, err)
+		require.Empty(t, files)
+		_, err = client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{
+			Content: []codersdk.ChatInputPart{text, stagedPart(staged.ID)},
+		})
+		requireSDKError(t, err, http.StatusBadRequest)
 	})
 }
 
@@ -326,22 +334,22 @@ func TestForkStagedFilePartsDisabled(t *testing.T) {
 	require.Equal(t, disabled, requireSDKError(t, err, http.StatusBadRequest).Message)
 	require.Equal(t, "queued", get(queuedChat.ID, queuedFile).State)
 
-	// An edit that removes it releases the file.
+	// An edit that removes it deletes the file.
 	require.NoError(t, client.EditChatQueuedMessage(ctx, queuedChat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{
 		Content: []codersdk.ChatInputPart{text},
 	}))
-	file := get(queuedChat.ID, queuedFile)
-	require.Equal(t, "staged", file.State)
-	require.False(t, file.QueuedMessageID.Valid)
+	_, err = fdb.GetChatStagedFile(sysCtx, forkdb.GetChatStagedFileParams{ID: queuedFile, ChatID: queuedChat.ID})
+	require.ErrorIs(t, err, sql.ErrNoRows)
 
 	// A promotion moves the file to its message and leaves it pending.
+	queuedFile = stage(queuedChat.ID)
 	queued = queue(queuedFile)
 	res, err := client.Request(ctx, http.MethodPost,
 		fmt.Sprintf("/api/v2/chats/%s/queue/%d/promote", queuedChat.ID, queued.ID), nil)
 	require.NoError(t, err)
 	defer res.Body.Close()
 	require.Equal(t, http.StatusAccepted, res.StatusCode)
-	file = get(queuedChat.ID, queuedFile)
+	file := get(queuedChat.ID, queuedFile)
 	require.Equal(t, "pending", file.State)
 	require.True(t, file.MessageID.Valid)
 	require.False(t, file.QueuedMessageID.Valid)

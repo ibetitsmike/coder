@@ -112,11 +112,12 @@ WHERE f.chat_id = @chat_id::uuid
     AND EXISTS (SELECT 1 FROM chat_queued_messages q WHERE q.id = @queued_message_id::bigint AND q.chat_id = f.chat_id)
 RETURNING f.id;
 
--- name: ReleaseChatStagedFilesFromQueuedMessage :execrows
--- Gives the files that a queued message holds back to the chat, except the
--- files in keep_ids, which keep their pin. A NULL keep_ids keeps none.
-UPDATE chat_staged_files
-SET state = 'staged', queued_message_id = NULL, target_workspace_id = NULL, updated_at = now()
+-- name: DeleteChatStagedFilesRemovedFromQueuedMessage :execrows
+-- Deletes the files that a queue edit removed from a queued message, with
+-- their bytes. The files in keep_ids keep their pin. A NULL keep_ids keeps
+-- none. A removed file does not return to the chat's staged files, so it
+-- cannot attach to a later message.
+DELETE FROM chat_staged_files
 WHERE chat_id = @chat_id::uuid
     AND queued_message_id = @queued_message_id::bigint
     AND state = 'queued'

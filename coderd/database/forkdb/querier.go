@@ -109,6 +109,11 @@ type Querier interface {
 	DeleteChatStagedFile(ctx context.Context, arg DeleteChatStagedFileParams) (int64, error)
 	// Drops the bytes of a delivered file.
 	DeleteChatStagedFileChunks(ctx context.Context, arg DeleteChatStagedFileChunksParams) (int64, error)
+	// Deletes the files that a queue edit removed from a queued message, with
+	// their bytes. The files in keep_ids keep their pin. A NULL keep_ids keeps
+	// none. A removed file does not return to the chat's staged files, so it
+	// cannot attach to a later message.
+	DeleteChatStagedFilesRemovedFromQueuedMessage(ctx context.Context, arg DeleteChatStagedFilesRemovedFromQueuedMessageParams) (int64, error)
 	DeleteChatSubagentMessagesBefore(ctx context.Context, arg DeleteChatSubagentMessagesBeforeParams) error
 	// Deletes a batch of staged files past their retention, and of uploads that
 	// received no chunk for idle_seconds. A delivery that holds a live lease
@@ -519,9 +524,6 @@ type Querier interface {
 	// ready (chat_wakeup_ready_watches), and a later one keeps that time and
 	// replaces the text. No row changes when the watch is delivered.
 	RecordPullRequestWatchPoll(ctx context.Context, arg RecordPullRequestWatchPollParams) (int64, error)
-	// Gives the files that a queued message holds back to the chat, except the
-	// files in keep_ids, which keep their pin. A NULL keep_ids keeps none.
-	ReleaseChatStagedFilesFromQueuedMessage(ctx context.Context, arg ReleaseChatStagedFilesFromQueuedMessageParams) (int64, error)
 	ReleasePluginLeases(ctx context.Context, runnerID uuid.UUID) error
 	// Ends the lease of an operation, whatever its status.
 	ReleaseSandboxOperationLease(ctx context.Context, arg ReleaseSandboxOperationLeaseParams) error

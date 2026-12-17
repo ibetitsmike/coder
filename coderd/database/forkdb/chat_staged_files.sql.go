@@ -159,6 +159,32 @@ func (q *Queries) DeleteChatStagedFileChunks(ctx context.Context, arg DeleteChat
 	return result.RowsAffected()
 }
 
+const deleteChatStagedFilesRemovedFromQueuedMessage = `-- name: DeleteChatStagedFilesRemovedFromQueuedMessage :execrows
+DELETE FROM chat_staged_files
+WHERE chat_id = $1::uuid
+    AND queued_message_id = $2::bigint
+    AND state = 'queued'
+    AND NOT (id = ANY(COALESCE($3::uuid[], '{}'::uuid[])))
+`
+
+type DeleteChatStagedFilesRemovedFromQueuedMessageParams struct {
+	ChatID          uuid.UUID   `db:"chat_id" json:"chat_id"`
+	QueuedMessageID int64       `db:"queued_message_id" json:"queued_message_id"`
+	KeepIds         []uuid.UUID `db:"keep_ids" json:"keep_ids"`
+}
+
+// Deletes the files that a queue edit removed from a queued message, with
+// their bytes. The files in keep_ids keep their pin. A NULL keep_ids keeps
+// none. A removed file does not return to the chat's staged files, so it
+// cannot attach to a later message.
+func (q *Queries) DeleteChatStagedFilesRemovedFromQueuedMessage(ctx context.Context, arg DeleteChatStagedFilesRemovedFromQueuedMessageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteChatStagedFilesRemovedFromQueuedMessage, arg.ChatID, arg.QueuedMessageID, pq.Array(arg.KeepIds))
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteExpiredChatStagedFiles = `-- name: DeleteExpiredChatStagedFiles :execrows
 WITH old AS (
     SELECT id
@@ -846,31 +872,6 @@ func (q *Queries) QueueChatStagedFiles(ctx context.Context, arg QueueChatStagedF
 		return nil, err
 	}
 	return items, nil
-}
-
-const releaseChatStagedFilesFromQueuedMessage = `-- name: ReleaseChatStagedFilesFromQueuedMessage :execrows
-UPDATE chat_staged_files
-SET state = 'staged', queued_message_id = NULL, target_workspace_id = NULL, updated_at = now()
-WHERE chat_id = $1::uuid
-    AND queued_message_id = $2::bigint
-    AND state = 'queued'
-    AND NOT (id = ANY(COALESCE($3::uuid[], '{}'::uuid[])))
-`
-
-type ReleaseChatStagedFilesFromQueuedMessageParams struct {
-	ChatID          uuid.UUID   `db:"chat_id" json:"chat_id"`
-	QueuedMessageID int64       `db:"queued_message_id" json:"queued_message_id"`
-	KeepIds         []uuid.UUID `db:"keep_ids" json:"keep_ids"`
-}
-
-// Gives the files that a queued message holds back to the chat, except the
-// files in keep_ids, which keep their pin. A NULL keep_ids keeps none.
-func (q *Queries) ReleaseChatStagedFilesFromQueuedMessage(ctx context.Context, arg ReleaseChatStagedFilesFromQueuedMessageParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, releaseChatStagedFilesFromQueuedMessage, arg.ChatID, arg.QueuedMessageID, pq.Array(arg.KeepIds))
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
 }
 
 const renewChatStagedFileLease = `-- name: RenewChatStagedFileLease :execrows

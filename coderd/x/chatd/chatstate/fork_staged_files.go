@@ -25,7 +25,7 @@ const forkStagedFilePartType = string(codersdk.ChatMessagePartTypeForkStagedFile
 
 // forkHoldsStagedFiles reports whether stored message content has a staged
 // attachment part. Content that does not parse counts as holding one, so
-// its files are still released or promoted.
+// its files are still removed or promoted.
 func forkHoldsStagedFiles(content []byte) bool {
 	if !bytes.Contains(content, []byte(forkStagedFilePartType)) {
 		return false
@@ -68,9 +68,10 @@ func (tx *Tx) forkQueueStagedFiles(queuedMessageID int64, ids []uuid.UUID) error
 }
 
 // forkEditQueuedStagedFiles makes the staged files of a queued message
-// match its new content. A file that stays keeps its pin. oldContent is
-// the stored content before the edit; only content that held a staged
-// part can hold files to release.
+// match its new content. A file that stays keeps its pin. A removed file
+// is deleted, so it cannot attach to a later message. oldContent is the
+// stored content before the edit; only content that held a staged part can
+// hold files to remove.
 func (tx *Tx) forkEditQueuedStagedFiles(queuedMessageID int64, oldContent []byte, ids []uuid.UUID) error {
 	if !forkHoldsStagedFiles(oldContent) {
 		return tx.forkQueueStagedFiles(queuedMessageID, ids)
@@ -79,12 +80,12 @@ func (tx *Tx) forkEditQueuedStagedFiles(queuedMessageID int64, oldContent []byte
 	if err != nil {
 		return xerrors.Errorf("fork queries: %w", err)
 	}
-	if _, err := fdb.ReleaseChatStagedFilesFromQueuedMessage(tx.ctx, forkdb.ReleaseChatStagedFilesFromQueuedMessageParams{
+	if _, err := fdb.DeleteChatStagedFilesRemovedFromQueuedMessage(tx.ctx, forkdb.DeleteChatStagedFilesRemovedFromQueuedMessageParams{
 		ChatID:          tx.chatID,
 		QueuedMessageID: queuedMessageID,
 		KeepIds:         ids,
 	}); err != nil {
-		return xerrors.Errorf("release staged files: %w", err)
+		return xerrors.Errorf("delete removed staged files: %w", err)
 	}
 	return tx.forkQueueStagedFiles(queuedMessageID, ids)
 }

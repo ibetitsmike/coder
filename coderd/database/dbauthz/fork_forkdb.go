@@ -443,11 +443,11 @@ func (f *forkQuerier) QueueChatStagedFiles(ctx context.Context, arg forkdb.Queue
 	return f.db.QueueChatStagedFiles(ctx, arg)
 }
 
-func (f *forkQuerier) ReleaseChatStagedFilesFromQueuedMessage(ctx context.Context, arg forkdb.ReleaseChatStagedFilesFromQueuedMessageParams) (int64, error) {
+func (f *forkQuerier) DeleteChatStagedFilesRemovedFromQueuedMessage(ctx context.Context, arg forkdb.DeleteChatStagedFilesRemovedFromQueuedMessageParams) (int64, error) {
 	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
 		return 0, err
 	}
-	return f.db.ReleaseChatStagedFilesFromQueuedMessage(ctx, arg)
+	return f.db.DeleteChatStagedFilesRemovedFromQueuedMessage(ctx, arg)
 }
 
 func (f *forkQuerier) SubmitChatStagedFiles(ctx context.Context, arg forkdb.SubmitChatStagedFilesParams) ([]uuid.UUID, error) {
