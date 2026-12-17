@@ -4,15 +4,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
@@ -109,6 +112,7 @@ func (f stagedChatFixture) bind(t *testing.T, workspaceID uuid.UUID) {
 func (f stagedChatFixture) send(t *testing.T, behavior chatstate.BusyBehavior, ids ...uuid.UUID) (chatstate.SendMessageResult, error) {
 	t.Helper()
 	msg := userTextMessage("see attached", f.User.ID, f.Model.ID)
+	msg.Content = stagedContent(t, "see attached", ids)
 	msg.ForkStagedFileIDs = ids
 	var res chatstate.SendMessageResult
 	_, err := f.m.Update(f.ctx, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
@@ -137,7 +141,7 @@ func (f stagedChatFixture) finishTurn(t *testing.T) chatstate.FinishTurnResult {
 
 func (f stagedChatFixture) editQueued(t *testing.T, queuedID int64, ids ...uuid.UUID) error {
 	t.Helper()
-	content := userTextMessage("edited", f.User.ID, f.Model.ID).Content.RawMessage
+	content := stagedContent(t, "edited", ids).RawMessage
 	_, err := f.m.Update(f.ctx, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
 		_, err := tx.EditQueuedMessage(chatstate.EditQueuedMessageInput{
 			QueuedMessageID:   queuedID,
@@ -155,6 +159,84 @@ func (f stagedChatFixture) queued(t *testing.T, ids ...uuid.UUID) int64 {
 	require.NoError(t, err)
 	require.NotNil(t, res.QueuedMessage)
 	return res.QueuedMessage.ID
+}
+
+// stagedContent is the stored content of a message with text and one
+// staged part per file, as the API builds it.
+func stagedContent(t *testing.T, text string, ids []uuid.UUID) pqtype.NullRawMessage {
+	t.Helper()
+	parts := []codersdk.ChatMessagePart{codersdk.ChatMessageText(text)}
+	for _, id := range ids {
+		parts = append(parts, codersdk.ChatMessagePart{
+			Type:   "fork-staged-file",
+			FileID: uuid.NullUUID{UUID: id, Valid: true},
+			Name:   "blob.bin",
+		})
+	}
+	raw, err := chatprompt.MarshalParts(parts)
+	require.NoError(t, err)
+	return raw
+}
+
+// stagedCallStore counts the staged file queries that run through it.
+type stagedCallStore struct {
+	database.Store
+	calls *atomic.Int64
+}
+
+func (s stagedCallStore) InTx(fn func(database.Store) error, opts *database.TxOptions) error {
+	return s.Store.InTx(func(tx database.Store) error {
+		return fn(stagedCallStore{Store: tx, calls: s.calls})
+	}, opts)
+}
+
+func (s stagedCallStore) ForkUnwrap() database.Store { return s.Store }
+
+func (s stagedCallStore) ForkWrap(inner forkdb.Store) forkdb.Store {
+	return stagedCallForkStore{Store: inner, calls: s.calls}
+}
+
+type stagedCallForkStore struct {
+	forkdb.Store
+	calls *atomic.Int64
+}
+
+func (s stagedCallForkStore) QueueChatStagedFiles(ctx context.Context, arg forkdb.QueueChatStagedFilesParams) ([]uuid.UUID, error) {
+	s.calls.Add(1)
+	return s.Store.QueueChatStagedFiles(ctx, arg)
+}
+
+func (s stagedCallForkStore) ReleaseChatStagedFilesFromQueuedMessage(ctx context.Context, arg forkdb.ReleaseChatStagedFilesFromQueuedMessageParams) (int64, error) {
+	s.calls.Add(1)
+	return s.Store.ReleaseChatStagedFilesFromQueuedMessage(ctx, arg)
+}
+
+func (s stagedCallForkStore) PromoteQueuedChatStagedFiles(ctx context.Context, arg forkdb.PromoteQueuedChatStagedFilesParams) ([]uuid.UUID, error) {
+	s.calls.Add(1)
+	return s.Store.PromoteQueuedChatStagedFiles(ctx, arg)
+}
+
+func (s stagedCallForkStore) SubmitChatStagedFiles(ctx context.Context, arg forkdb.SubmitChatStagedFilesParams) ([]uuid.UUID, error) {
+	s.calls.Add(1)
+	return s.Store.SubmitChatStagedFiles(ctx, arg)
+}
+
+// An ordinary message runs no staged file query when it is queued, edited
+// or promoted.
+func TestForkStagedFilesOrdinaryMessagesSkipStagedQueries(t *testing.T) {
+	t.Parallel()
+	f := newStagedChatFixture(t, chatstate.StateR0)
+	var calls atomic.Int64
+	f.m = chatstate.NewChatMachine(stagedCallStore{Store: f.DB, calls: &calls}, f.Pub, f.chatID)
+
+	queuedID := f.queued(t)
+	require.NoError(t, f.editQueued(t, queuedID))
+	res := f.finishTurn(t)
+	require.Len(t, res.PromotedMessages, 1)
+	require.Zero(t, calls.Load())
+
+	f.queued(t, f.upload(t))
+	require.NotZero(t, calls.Load())
 }
 
 func TestForkStagedFilesDirectSendSubmits(t *testing.T) {
@@ -313,6 +395,7 @@ func TestForkStagedFilesRolledBackSendLeavesStaged(t *testing.T) {
 	f := newStagedChatFixture(t, chatstate.StateW)
 	id := f.upload(t)
 	msg := userTextMessage("see attached", f.User.ID, f.Model.ID)
+	msg.Content = stagedContent(t, "see attached", []uuid.UUID{id})
 	msg.ForkStagedFileIDs = []uuid.UUID{id}
 	errAbort := xerrors.New("abort")
 	_, err := f.m.Update(f.ctx, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
