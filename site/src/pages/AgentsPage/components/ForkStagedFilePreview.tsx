@@ -32,11 +32,13 @@ export type ForkStagedFilesProps = {
 /**
  * Returns true for a file the chat cannot take inline: a type off the
  * attachment allowlist, or one over the inline size limit that the composer
- * cannot shrink. Raster images are resized, so they stay inline.
+ * cannot shrink. Raster images other than GIFs are resized, so they stay
+ * inline; a GIF keeps its animation and its size.
  */
 export const shouldForkStageFile = (file: File): boolean =>
 	shouldRouteFileToWorkspace(file) ||
-	(file.size > MaxChatFileSizeBytes && !isRasterImageMediaType(file.type));
+	(file.size > MaxChatFileSizeBytes &&
+		(!isRasterImageMediaType(file.type) || file.type === "image/gif"));
 
 const statusLabel = (entry: ForkStagedFileEntry): string => {
 	switch (entry.status) {

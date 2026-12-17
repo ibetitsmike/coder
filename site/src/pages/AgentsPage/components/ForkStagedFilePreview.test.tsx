@@ -118,9 +118,14 @@ describe("AgentChatInput with staged files", () => {
 			"image/png",
 			MaxChatFileSizeBytes + 1,
 		);
-		dropFiles([zip, largePdf, largePng]);
+		const largeGif = createMockFile(
+			"clip.gif",
+			"image/gif",
+			MaxChatFileSizeBytes + 1,
+		);
+		dropFiles([zip, largePdf, largePng, largeGif]);
 
-		expect(props.onStage).toHaveBeenCalledWith([zip, largePdf]);
+		expect(props.onStage).toHaveBeenCalledWith([zip, largePdf, largeGif]);
 		expect(onAttach).toHaveBeenCalledWith([largePng]);
 	});
 
@@ -155,9 +160,14 @@ describe("AgentChatInput with staged files", () => {
 			"image/png",
 			MaxChatFileSizeBytes + 1,
 		);
-		dropFiles([largeJson, smallJson, largePng]);
+		const largeGif = createMockFile(
+			"clip.gif",
+			"image/gif",
+			MaxChatFileSizeBytes + 1,
+		);
+		dropFiles([largeJson, smallJson, largePng, largeGif]);
 
-		expect(onWorkspaceAttach).toHaveBeenCalledWith([largeJson]);
+		expect(onWorkspaceAttach).toHaveBeenCalledWith([largeJson, largeGif]);
 		expect(onAttach).toHaveBeenCalledWith([smallJson, largePng]);
 	});
 
