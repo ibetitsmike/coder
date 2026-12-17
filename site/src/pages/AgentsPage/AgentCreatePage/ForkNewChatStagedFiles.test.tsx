@@ -1,6 +1,6 @@
 // This file is fork code for the fork-staged-attachments experiment.
 
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import {
@@ -349,6 +349,102 @@ describe("AgentCreatePage staged files", () => {
 				],
 			}),
 		);
+	});
+
+	it("waits for the cancel of a removed file before the archive of a failed submit", async () => {
+		const second = createDeferred<TypesGen.ForkChatStagedFile>();
+		const upload = vi
+			.spyOn(stagedApi, "uploadForkChatStagedFile")
+			.mockImplementation(async (chatId, file) =>
+				chatId === "chat-1" && file.name === "b.zip"
+					? second.promise
+					: stagedFile(chatId, file),
+			);
+		const aCancel = createDeferred<undefined>();
+		vi.mocked(stagedApi.cancelForkChatStagedFileUpload).mockImplementation(
+			async (chatId, uploadId) => {
+				events.push(`cancel:${chatId}:${uploadId}`);
+				if (uploadId === upload.mock.calls[0][2].uploadId) {
+					await aCancel.promise;
+					events.push("cancel-settled");
+				}
+			},
+		);
+
+		renderPage();
+		await attach(zip("a.zip"), zip("b.zip"));
+		await send("inspect these archives");
+		await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+		await user().click(
+			await screen.findByRole("button", { name: "Remove a.zip" }),
+		);
+		const [aUploadId, bUploadId] = upload.mock.calls.map(
+			(call) => call[2].uploadId,
+		);
+		await waitFor(() => expect(events).toContain(`cancel:chat-1:${aUploadId}`));
+		second.reject(mockApiError({ status: 500, message: "Upload failed." }));
+		await waitFor(() => expect(events).toContain(`cancel:chat-1:${bUploadId}`));
+		await screen.findByRole("button", { name: "Retry b.zip" });
+
+		expect(API.experimental.updateChat).not.toHaveBeenCalled();
+		aCancel.resolve(undefined);
+		await waitFor(() => expect(events).toContain("archive:chat-1"));
+		expect(events).toEqual([
+			"create:chat-1",
+			`cancel:chat-1:${aUploadId}`,
+			`cancel:chat-1:${bUploadId}`,
+			"cancel-settled",
+			"archive:chat-1",
+		]);
+
+		await user().click(
+			await screen.findByRole("button", { name: "Retry b.zip" }),
+		);
+		await clickSend();
+
+		await waitFor(() => expect(events).toContain("send:chat-2"));
+		expect(upload.mock.calls.map((call) => [call[0], call[1].name])).toEqual([
+			["chat-1", "a.zip"],
+			["chat-1", "b.zip"],
+			["chat-2", "b.zip"],
+		]);
+		expect(API.experimental.createChatMessage).toHaveBeenCalledOnce();
+		expect(
+			vi.mocked(API.experimental.createChatMessage).mock.calls[0][1].content,
+		).toEqual([
+			{ type: "text", text: "inspect these archives" },
+			stagedPart("chat-2:b.zip"),
+		]);
+	});
+
+	it("stops the staging when the user leaves the page and keeps them there", async () => {
+		const upload = vi
+			.spyOn(stagedApi, "uploadForkChatStagedFile")
+			.mockImplementation(
+				(_chatId, _file, { signal }) =>
+					new Promise((_resolve, reject) => {
+						signal?.addEventListener("abort", () =>
+							reject(new DOMException("Aborted", "AbortError")),
+						);
+					}),
+			);
+
+		const { router } = renderPage();
+		await attach(zip("a.zip"), zip("b.zip"));
+		await send("inspect these archives");
+		await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+		await act(() => router.navigate("/agents/elsewhere"));
+
+		await waitFor(() => expect(events).toContain("archive:chat-1"));
+		expect(events).toEqual([
+			"create:chat-1",
+			`cancel:chat-1:${upload.mock.calls[0][2].uploadId}`,
+			"archive:chat-1",
+		]);
+		expect(upload).toHaveBeenCalledOnce();
+		expect(API.experimental.createChatMessage).not.toHaveBeenCalled();
+		expect(router.state.location.pathname).toBe("/agents/elsewhere");
+		expect(toast.error).not.toHaveBeenCalled();
 	});
 
 	it("opens the chat when the server took a first message whose response was lost", async () => {

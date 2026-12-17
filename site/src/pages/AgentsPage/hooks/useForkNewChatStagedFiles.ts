@@ -1,6 +1,6 @@
 // This file is fork code for the fork-staged-attachments experiment.
 
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useMutation } from "react-query";
 import { isApiError } from "#/api/errors";
 import {
@@ -31,6 +31,13 @@ type Upload = {
 	controller: AbortController;
 	stagedId?: string;
 	canceled?: boolean;
+	cancelation?: Promise<unknown>;
+};
+
+const createStagingAbortError = (): Error => {
+	const error = new Error("Staging canceled.");
+	error.name = "AbortError";
+	return error;
 };
 
 /** The staging of the queued files for one submit of the new chat page. */
@@ -43,9 +50,9 @@ export type ForkNewChatStaging = {
 	 */
 	commit: () => readonly string[];
 	/**
-	 * Cancels every upload of the submit, so that no staged file outlives a
-	 * chat that the page archives. The server keeps a file that a sent
-	 * message holds.
+	 * Cancels every upload of the submit and waits for the cancels of
+	 * earlier removals, so that no staged file outlives a chat that the
+	 * page archives. The server keeps a file that a sent message holds.
 	 */
 	discard: () => Promise<void>;
 };
@@ -55,10 +62,14 @@ export type ForkNewChatStaging = {
  * exists yet to stage them for. The submit creates the chat, stages every
  * queued file for it, and sends the IDs that commit returns with the first
  * message. A failed submit discards its uploads and keeps every file, so the
- * next submit stages them again for the chat it creates. Returns no props
- * while the experiment is off.
+ * next submit stages them again for the chat it creates. A change of the
+ * organization drops the queue, and an unmount stops the staging with an
+ * AbortError. Returns no props while the experiment is off.
  */
-export function useForkNewChatStagedFiles(canStage: boolean): {
+export function useForkNewChatStagedFiles(
+	canStage: boolean,
+	organizationId: string,
+): {
 	props: ForkStagedFilesProps | undefined;
 	count: number;
 	staging: ForkNewChatStaging;
@@ -72,6 +83,8 @@ export function useForkNewChatStagedFiles(canStage: boolean): {
 	// finish so that a later removal or a failed submit can cancel them.
 	const uploadsRef = useRef(new Map<string, Upload>());
 	const removedRef = useRef(new Set<string>());
+	const activeRef = useRef(true);
+	const organizationRef = useRef(organizationId);
 
 	const uploadMutation = useMutation({
 		mutationFn: (args: {
@@ -109,10 +122,57 @@ export function useForkNewChatStagedFiles(canStage: boolean): {
 	};
 
 	const cancel = (upload: Upload) => {
-		upload.canceled = true;
-		upload.controller.abort();
-		return cancelMutation.mutateAsync(upload);
+		if (upload.cancelation === undefined) {
+			upload.canceled = true;
+			upload.controller.abort();
+			upload.cancelation = cancelMutation
+				.mutateAsync(upload)
+				.catch(() => undefined);
+		}
+		return upload.cancelation;
 	};
+
+	const throwIfInactive = () => {
+		if (!activeRef.current) {
+			throw createStagingAbortError();
+		}
+	};
+
+	const abortOnUnmount = useEffectEvent(() => {
+		activeRef.current = false;
+		for (const upload of uploadsRef.current.values()) {
+			upload.controller.abort();
+		}
+	});
+	useEffect(() => {
+		activeRef.current = true;
+		return () => abortOnUnmount();
+	}, []);
+
+	// The chat that a submit creates belongs to the organization, so the
+	// queue of another organization never follows the change. The uploads
+	// of a submit in flight stay with the chat it created.
+	const dropQueue = useEffectEvent(() => {
+		if (queued.length === 0) {
+			return;
+		}
+		setQueued([]);
+		toast.warning(
+			queued.length === 1
+				? "Removed 1 file that waits for a workspace"
+				: `Removed ${queued.length} files that wait for a workspace`,
+		);
+	});
+	useEffect(() => {
+		if (!organizationId) {
+			return;
+		}
+		const previous = organizationRef.current;
+		organizationRef.current = organizationId;
+		if (previous && previous !== organizationId) {
+			dropQueue();
+		}
+	}, [organizationId]);
 
 	const uploadOne = async (chatId: string, entry: QueuedFile) => {
 		const upload: Upload = {
@@ -132,6 +192,7 @@ export function useForkNewChatStagedFiles(canStage: boolean): {
 			upload.stagedId = staged.id;
 			update(entry.id, { status: "staged" });
 		} catch (error) {
+			throwIfInactive();
 			if (upload.canceled) {
 				return;
 			}
@@ -146,10 +207,12 @@ export function useForkNewChatStagedFiles(canStage: boolean): {
 	const stage = async (chatId: string) => {
 		uploadsRef.current = new Map();
 		for (const entry of queued) {
+			throwIfInactive();
 			if (!removedRef.current.has(entry.id)) {
 				await uploadOne(chatId, entry);
 			}
 		}
+		throwIfInactive();
 	};
 
 	const commit = () => {
@@ -164,9 +227,7 @@ export function useForkNewChatStagedFiles(canStage: boolean): {
 	};
 
 	const discard = async () => {
-		const uploads = [...uploadsRef.current.values()].filter(
-			(upload) => !upload.canceled,
-		);
+		const uploads = [...uploadsRef.current.values()];
 		uploadsRef.current = new Map();
 		await Promise.allSettled(uploads.map(cancel));
 		setLocked(false);
@@ -181,7 +242,7 @@ export function useForkNewChatStagedFiles(canStage: boolean): {
 		removedRef.current.add(id);
 		const upload = uploadsRef.current.get(id);
 		if (upload && !upload.canceled) {
-			void cancel(upload).catch(() => undefined);
+			void cancel(upload);
 		}
 		setQueued((current) => current.filter((entry) => entry.id !== id));
 	};

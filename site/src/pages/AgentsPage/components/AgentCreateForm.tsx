@@ -867,6 +867,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 	const isSubmitPending = isCreating || isSubmitSequencePending;
 	const forkStaged = useForkNewChatStagedFiles(
 		!canUploadWorkspaceFiles && !isSubmitPending,
+		organizationId,
 	);
 
 	// Workspace files can only upload into a workspace whose agent is
@@ -1070,7 +1071,9 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 									// same confirmation.
 									if (
 										orgChanged &&
-										(attachments.length > 0 || workspaceUploadCount > 0)
+										(attachments.length > 0 ||
+											workspaceUploadCount > 0 ||
+											forkStaged.count > 0)
 									) {
 										setPendingOrgChange(newOrg);
 										return;
@@ -1218,6 +1221,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 						return;
 					}
 					resetAttachments();
+					forkStaged.reset();
 					setSelectedWorkspaceId(null);
 					selectOrganization(pendingOrgChange);
 				}}
