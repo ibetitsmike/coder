@@ -13,6 +13,7 @@ import NotFoundPage from "#/pages/NotFoundPage/NotFoundPage";
 import { pageTitle } from "#/utils/page";
 import { ForkComputeView } from "./ForkComputeView";
 
+/** Loads the organization inventory only when the fork-compute experiment is enabled. */
 const ForkComputePage: React.FC = () => {
 	const { organization } = useOrganizationSettings();
 	const { experiments } = useDashboard();
@@ -34,20 +35,22 @@ const ForkComputePage: React.FC = () => {
 
 type InventoryProps = { organizationId: string };
 
+const mutationError = (error: unknown, fallback: string) =>
+	isAxiosError(error) && error.response?.status === 409
+		? "The compute catalog changed. Review the inventory and retry."
+		: getErrorMessage(error, fallback);
+
 const Inventory: React.FC<InventoryProps> = ({ organizationId }) => {
 	const queryClient = useQueryClient();
-	const inventory = useQuery(computeInventory(organizationId));
-	const status = isAxiosError(inventory.error)
-		? inventory.error.response?.status
-		: undefined;
-	const denied = status === 401 || status === 403 || status === 404;
+	const { data, error } = useQuery(computeInventory(organizationId));
+	const denied = data && "denied" in data;
 	const update = useMutation(
 		updateComputeInventory(queryClient, organizationId),
 	);
 	return (
 		<ForkComputeView
-			inventory={denied ? undefined : inventory.data}
-			error={inventory.error}
+			inventory={denied ? undefined : data}
+			error={denied ? data.denied : error}
 			pending={update.isPending}
 			onProbe={(instanceId) =>
 				update.mutate(
@@ -55,7 +58,7 @@ const Inventory: React.FC<InventoryProps> = ({ organizationId }) => {
 					{
 						onSuccess: () => toast.success("Probe complete."),
 						onError: (error) =>
-							toast.error(getErrorMessage(error, "Probe failed.")),
+							toast.error(mutationError(error, "Probe failed.")),
 					},
 				)
 			}
@@ -65,7 +68,7 @@ const Inventory: React.FC<InventoryProps> = ({ organizationId }) => {
 					{
 						onSuccess: () => toast.success("Binding revoked."),
 						onError: (error) =>
-							toast.error(getErrorMessage(error, "Failed to revoke binding.")),
+							toast.error(mutationError(error, "Failed to revoke binding.")),
 					},
 				)
 			}

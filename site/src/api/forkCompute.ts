@@ -25,6 +25,7 @@ export type ForkComputeInstance = {
 	readonly operations: readonly string[];
 	readonly bindings: readonly {
 		readonly id: string;
+		readonly instance_id: string;
 		readonly consumer: string;
 		readonly operation: string;
 		readonly scope: string;

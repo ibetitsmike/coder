@@ -98,11 +98,7 @@ const Instance: React.FC<InstanceProps> = ({
 	onProbe,
 	onRevoke,
 }) => {
-	const { name, health, observed_at, usage, cost, bindings, operations } =
-		instance;
-	const [selectedId, setSelectedId] = useState<string>();
-	const selected = bindings.find((binding) => binding.id === selectedId);
-	const trigger = useRef<HTMLButtonElement>(null);
+	const { name, health, operations } = instance;
 	const heading = useRef<HTMLHeadingElement>(null);
 	return (
 		<article className="rounded-lg border p-5 text-sm wrap-anywhere">
@@ -119,73 +115,114 @@ const Instance: React.FC<InstanceProps> = ({
 						variant="outline"
 						size="sm"
 						className="ml-auto"
-						disabled={pending || stale}
-						aria-label={`Probe ${name}`}
-						onClick={() => onProbe(instance.id)}
+						aria-disabled={pending || stale}
+						aria-busy={pending}
+						aria-label={`Probe ${name || instance.id}`}
+						onClick={() => {
+							if (!pending && !stale) onProbe(instance.id);
+						}}
 					>
 						Probe
 					</Button>
 				)}
 			</header>
-			<dl
-				className={cn(
-					"mb-0 mt-4 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4",
-					"[&_dt]:text-xs [&_dt]:text-content-secondary [&_dd]:m-0",
-				)}
-			>
-				<div>
-					<dt>Profile</dt>
-					<dd>
-						{instance.profile
-							? `${instance.profile} v${instance.version}`
-							: "N/A"}
-					</dd>
-				</div>
-				<div>
-					<dt>Owner</dt>
-					<dd>{instance.owner || "Unknown"}</dd>
-				</div>
-				<div>
-					<dt>Operator</dt>
-					<dd>{instance.operator || "Unknown"}</dd>
-				</div>
-				<div>
-					<dt>Last observed</dt>
-					<dd>{timestamp(observed_at)}</dd>
-				</div>
-				<div>
-					<dt>Management</dt>
-					<dd>{instance.management || "Unknown"}</dd>
-				</div>
-				<div>
-					<dt>Lifetime</dt>
-					<dd>{instance.lifetime || "Unknown"}</dd>
-				</div>
-				<div>
-					<dt>Usage</dt>
-					<dd>
-						{usage !== undefined && Number.isFinite(usage)
-							? prettyBytes(usage)
-							: "Not reported"}
-					</dd>
-				</div>
-				<div>
-					<dt>Cost (USD)</dt>
-					<dd>
-						{cost !== undefined && Number.isFinite(cost)
-							? usd.format(microsToDollars(cost))
-							: "Not reported"}
-					</dd>
-				</div>
-				<div>
-					<dt>Limits</dt>
-					<dd>{instance.limits || "Not reported"}</dd>
-				</div>
-				<div>
-					<dt>Operations</dt>
-					<dd>{operations.join(", ") || "None"}</dd>
-				</div>
-			</dl>
+			<InstanceMetadata instance={instance} />
+			<ConsumerBindings
+				instance={instance}
+				canManage={canManage}
+				pending={pending}
+				stale={stale}
+				onRevoke={onRevoke}
+				heading={heading}
+			/>
+		</article>
+	);
+};
+
+const InstanceMetadata: React.FC<Pick<InstanceProps, "instance">> = ({
+	instance,
+}) => {
+	const { observed_at, usage, cost, operations } = instance;
+	return (
+		<dl
+			className={cn(
+				"mt-4 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4",
+				"[&_dt]:text-xs [&_dt]:text-content-secondary",
+			)}
+		>
+			<div>
+				<dt>Profile</dt>
+				<dd>
+					{instance.profile
+						? `${instance.profile} v${instance.version}`
+						: "N/A"}
+				</dd>
+			</div>
+			<div>
+				<dt>Owner</dt>
+				<dd>{instance.owner || "Unknown"}</dd>
+			</div>
+			<div>
+				<dt>Operator</dt>
+				<dd>{instance.operator || "Unknown"}</dd>
+			</div>
+			<div>
+				<dt>Last observed</dt>
+				<dd>{timestamp(observed_at)}</dd>
+			</div>
+			<div>
+				<dt>Management</dt>
+				<dd>{instance.management || "Unknown"}</dd>
+			</div>
+			<div>
+				<dt>Lifetime</dt>
+				<dd>{instance.lifetime || "Unknown"}</dd>
+			</div>
+			<div>
+				<dt>Usage</dt>
+				<dd>
+					{usage !== undefined && Number.isFinite(usage)
+						? prettyBytes(usage)
+						: "Not reported"}
+				</dd>
+			</div>
+			<div>
+				<dt>Cost (USD)</dt>
+				<dd>
+					{cost !== undefined && Number.isFinite(cost)
+						? usd.format(microsToDollars(cost))
+						: "Not reported"}
+				</dd>
+			</div>
+			<div>
+				<dt>Limits</dt>
+				<dd>{instance.limits || "Not reported"}</dd>
+			</div>
+			<div>
+				<dt>Operations</dt>
+				<dd>{operations.join(", ") || "None"}</dd>
+			</div>
+		</dl>
+	);
+};
+
+type ConsumerBindingsProps = Omit<InstanceProps, "onProbe"> & {
+	heading: React.RefObject<HTMLHeadingElement | null>;
+};
+
+const ConsumerBindings: React.FC<ConsumerBindingsProps> = ({
+	instance: { bindings, name },
+	canManage,
+	pending,
+	stale,
+	onRevoke,
+	heading,
+}) => {
+	const [selectedId, setSelectedId] = useState<string>();
+	const selected = bindings.find((binding) => binding.id === selectedId);
+	const trigger = useRef<HTMLButtonElement>(null);
+	return (
+		<>
 			<h3 className="mt-4 mb-0 text-sm font-medium">
 				Consumer bindings ({bindings.length})
 			</h3>
@@ -223,11 +260,17 @@ const Instance: React.FC<InstanceProps> = ({
 					type="delete"
 					title="Revoke binding?"
 					description={
-						<>
+						<span className="wrap-anywhere">
 							Revoke <strong>{selected.operation}</strong> for{" "}
 							<strong>{selected.consumer}</strong> on {name} ({selected.scope})?
 							This prevents renewal but does not delete the instance.
-						</>
+							{stale && (
+								<span role="alert" className="mt-2 block">
+									The inventory is stale. You can revoke this binding once the
+									inventory refreshes successfully.
+								</span>
+							)}
+						</span>
 					}
 					confirmText="Revoke"
 					disabled={pending || stale}
@@ -244,6 +287,6 @@ const Instance: React.FC<InstanceProps> = ({
 					}}
 				/>
 			)}
-		</article>
+		</>
 	);
 };
