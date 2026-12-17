@@ -2,17 +2,26 @@
 // live here so api.ts, an upstream file, stays unchanged.
 
 import { API } from "./api";
-import type { ForkChatStagedFile } from "./typesGenerated";
+import {
+	type ForkChatStagedFile,
+	ForkStagedFileUploadIDHeader,
+} from "./typesGenerated";
 
 /**
  * Stages a file for a chat that has no usable workspace yet. The server
  * holds the bytes and copies them into the workspace once the chat has one.
- * onProgress gets the fraction of bytes sent, from 0 to 1.
+ * uploadId names the logical upload: a retry with the same ID returns the
+ * file the first request stored instead of a second one. onProgress gets the
+ * fraction of bytes sent, from 0 to 1.
  */
 export const uploadForkChatStagedFile = async (
 	chatId: string,
 	file: File,
-	options: { signal?: AbortSignal; onProgress?: (fraction: number) => void },
+	options: {
+		uploadId: string;
+		signal?: AbortSignal;
+		onProgress?: (fraction: number) => void;
+	},
 ): Promise<ForkChatStagedFile> => {
 	const response = await API.getAxiosInstance().post<ForkChatStagedFile>(
 		`/api/v2/chats/fork/${chatId}/staged-files`,
@@ -21,6 +30,7 @@ export const uploadForkChatStagedFile = async (
 			headers: {
 				"Content-Type": file.type || "application/octet-stream",
 				"Content-Disposition": `attachment; filename="file"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+				[ForkStagedFileUploadIDHeader]: options.uploadId,
 			},
 			signal: options.signal,
 			onUploadProgress: (event) => {
@@ -43,6 +53,19 @@ export const getForkChatStagedFiles = async (
 		{ signal },
 	);
 	return response.data;
+};
+
+/**
+ * Cancels a logical upload, whether or not its bytes reached the server. A
+ * request of that upload that arrives later is refused.
+ */
+export const cancelForkChatStagedFileUpload = async (
+	chatId: string,
+	uploadId: string,
+): Promise<void> => {
+	await API.getAxiosInstance().delete(
+		`/api/v2/chats/fork/${chatId}/staged-files/uploads/${uploadId}`,
+	);
 };
 
 /**
