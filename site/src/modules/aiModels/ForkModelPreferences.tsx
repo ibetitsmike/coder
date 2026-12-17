@@ -59,12 +59,18 @@ export const ForkModelOptionActions: React.FC<ForkModelOptionActionsProps> = ({
 	const isHidden = preference === "hidden";
 	const buttonClassName =
 		"inline-flex size-5 shrink-0 items-center justify-center rounded-sm border-none bg-transparent p-0 text-content-secondary hover:text-content-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-content-link";
-	// The row selects the model on click, so a toggle must not reach it.
+	// The row selects the model on click, and the list selects the active row
+	// on Enter, so neither event of a toggle may reach them.
 	const toggle =
 		(next: ChatModelPreferenceValue) => (event: React.MouseEvent) => {
 			event.stopPropagation();
 			onChange(next);
 		};
+	const stopEnter = (event: React.KeyboardEvent) => {
+		if (event.key === "Enter") {
+			event.stopPropagation();
+		}
+	};
 	return (
 		<span className="flex shrink-0 items-center gap-0.5">
 			{isHidden && (
@@ -78,6 +84,7 @@ export const ForkModelOptionActions: React.FC<ForkModelOptionActionsProps> = ({
 				aria-pressed={isFavorite}
 				className={buttonClassName}
 				onClick={toggle(isFavorite ? "default" : "favorite")}
+				onKeyDown={stopEnter}
 			>
 				<StarIcon
 					aria-hidden="true"
@@ -91,6 +98,7 @@ export const ForkModelOptionActions: React.FC<ForkModelOptionActionsProps> = ({
 				aria-pressed={isHidden}
 				className={buttonClassName}
 				onClick={toggle(isHidden ? "default" : "hidden")}
+				onKeyDown={stopEnter}
 			>
 				{isHidden ? (
 					<EyeIcon aria-hidden="true" className="size-3.5" />

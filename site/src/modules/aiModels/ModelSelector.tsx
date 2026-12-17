@@ -133,6 +133,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 	const handleOpenChange = (nextOpen: boolean) => {
 		if (!nextOpen) {
 			setSearch("");
+			setShowAllModels(false);
 		}
 		setOpen(nextOpen);
 	};
@@ -150,12 +151,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 			getProviderLabel(option, formatProviderLabel),
 		).includes(query);
 	const arranged = preferences
-		? arrangeForkModelOptions(
-				options,
-				preferences.values,
-				showAllModels,
-				value,
-			)
+		? arrangeForkModelOptions(options, preferences.values, showAllModels, value)
 		: undefined;
 	const favoriteOptions = (arranged?.favorites ?? []).filter(matchesQuery);
 	const optionsByProvider = (() => {
