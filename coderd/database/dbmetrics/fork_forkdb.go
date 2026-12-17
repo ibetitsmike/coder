@@ -497,6 +497,11 @@ func (f forkQueryMetricsStore) DeleteChatStagedFilesRemovedFromQueuedMessage(ctx
 	return f.s.DeleteChatStagedFilesRemovedFromQueuedMessage(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) CancelChatStagedFileUploadsRemovedFromQueuedMessage(ctx context.Context, arg forkdb.CancelChatStagedFileUploadsRemovedFromQueuedMessageParams) (int64, error) {
+	defer f.observe(ctx, "CancelChatStagedFileUploadsRemovedFromQueuedMessage", time.Now())
+	return f.s.CancelChatStagedFileUploadsRemovedFromQueuedMessage(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) SubmitChatStagedFiles(ctx context.Context, arg forkdb.SubmitChatStagedFilesParams) ([]uuid.UUID, error) {
 	defer f.observe(ctx, "SubmitChatStagedFiles", time.Now())
 	return f.s.SubmitChatStagedFiles(ctx, arg)

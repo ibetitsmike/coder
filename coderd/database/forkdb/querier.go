@@ -28,6 +28,12 @@ type Querier interface {
 	AcquireSharedLock(ctx context.Context, lockID int64) error
 	// Marks a locked upload ID canceled. A later request with it stores nothing.
 	CancelChatStagedFileUpload(ctx context.Context, arg CancelChatStagedFileUploadParams) (int64, error)
+	// Cancels the upload IDs of the files that
+	// DeleteChatStagedFilesRemovedFromQueuedMessage deletes, so a late retry
+	// of such an upload stores nothing. Run it first, in the same transaction:
+	// it locks the upload IDs before the files, as a reserve or cancel of an
+	// upload does.
+	CancelChatStagedFileUploadsRemovedFromQueuedMessage(ctx context.Context, arg CancelChatStagedFileUploadsRemovedFromQueuedMessageParams) (int64, error)
 	CancelChatWakeupsByChatID(ctx context.Context, arg CancelChatWakeupsByChatIDParams) ([]ChatWakeup, error)
 	// Reports whether an open process watch of an active or paused wake-up on
 	// process @process_id of chat @chat_id on agent @agent_id still takes output

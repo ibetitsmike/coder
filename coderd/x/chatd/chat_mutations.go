@@ -703,6 +703,7 @@ func (p *Server) EditQueuedMessage(
 		input.Content = content.RawMessage
 		input.FileIDs = chatprompt.FileIDs(contentParts)
 		input.ForkStagedFileIDs = opts.ForkStagedFileIDs
+		input.ForkStagedFilesDisabled = !p.experiments.Enabled(codersdk.ExperimentForkStagedAttachments)
 		if opts.ReasoningEffort != nil && *opts.ReasoningEffort != "" {
 			input.ReasoningEffortOverride = database.NullChatReasoningEffort{
 				ChatReasoningEffort: database.ChatReasoningEffort(*opts.ReasoningEffort),

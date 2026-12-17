@@ -422,6 +422,8 @@ type StagedFilePart = ChatForkStagedFilePart & { file_id: string };
  * deletes a removed file once the edit is saved, so it never returns to the
  * composer.
  * A new blocks array starts a new edit, so it forgets the removals.
+ * While the experiment is off it returns no files, and the server refuses to
+ * save new content for a message that holds staged files.
  */
 export function useForkEditStagedFiles(
 	blocks: readonly ChatMessagePart[],

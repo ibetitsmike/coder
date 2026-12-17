@@ -213,6 +213,11 @@ func (s stagedCallForkStore) QueueChatStagedFiles(ctx context.Context, arg forkd
 	return s.Store.QueueChatStagedFiles(ctx, arg)
 }
 
+func (s stagedCallForkStore) CancelChatStagedFileUploadsRemovedFromQueuedMessage(ctx context.Context, arg forkdb.CancelChatStagedFileUploadsRemovedFromQueuedMessageParams) (int64, error) {
+	s.calls.Add(1)
+	return s.Store.CancelChatStagedFileUploadsRemovedFromQueuedMessage(ctx, arg)
+}
+
 func (s stagedCallForkStore) DeleteChatStagedFilesRemovedFromQueuedMessage(ctx context.Context, arg forkdb.DeleteChatStagedFilesRemovedFromQueuedMessageParams) (int64, error) {
 	s.calls.Add(1)
 	return s.Store.DeleteChatStagedFilesRemovedFromQueuedMessage(ctx, arg)
@@ -335,6 +340,34 @@ func TestForkStagedFilesQueuedEdit(t *testing.T) {
 	res := f.finishTurn(t)
 	require.Len(t, res.PromotedMessages, 1)
 	require.Empty(t, f.listIDs(t))
+}
+
+// While the experiment is off, a content edit of a message that holds
+// staged files is refused before it changes anything.
+func TestForkStagedFilesQueuedEditDisabled(t *testing.T) {
+	t.Parallel()
+	f := newStagedChatFixture(t, chatstate.StateR0)
+	id := f.upload(t)
+	queuedID := f.queued(t, id)
+	queuedRow := func() database.ChatQueuedMessage {
+		row, err := f.DB.GetChatQueuedMessageByID(f.ctx, database.GetChatQueuedMessageByIDParams{ID: queuedID, ChatID: f.chatID})
+		require.NoError(t, err)
+		return row
+	}
+	before := queuedRow()
+
+	content := stagedContent(t, "edited", nil).RawMessage
+	_, err := f.m.Update(f.ctx, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
+		_, err := tx.EditQueuedMessage(chatstate.EditQueuedMessageInput{
+			QueuedMessageID:         queuedID,
+			Content:                 content,
+			ForkStagedFilesDisabled: true,
+		})
+		return err
+	})
+	require.ErrorIs(t, err, chatstate.ErrStagedFilesDisabled)
+	require.Equal(t, "queued", f.get(t, id).State)
+	require.Equal(t, before, queuedRow())
 }
 
 func TestForkStagedFilesQueuedDeleteReleases(t *testing.T) {

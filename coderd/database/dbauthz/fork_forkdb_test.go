@@ -230,6 +230,13 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().DeleteChatStagedFilesRemovedFromQueuedMessage(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
 		},
+		"CancelChatStagedFileUploadsRemovedFromQueuedMessage": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.CancelChatStagedFileUploadsRemovedFromQueuedMessageParams{ChatID: chat.ID, QueuedMessageID: 7, KeepIds: []uuid.UUID{uuid.New()}}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().CancelChatStagedFileUploadsRemovedFromQueuedMessage(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
+		},
 		"SubmitChatStagedFiles": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			id := uuid.New()

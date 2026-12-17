@@ -69,6 +69,39 @@ func ReserveStagedFileUpload(ctx context.Context, db database.Store, chatID, upl
 	return file, existing, err
 }
 
+// DeleteStagedFile is DeleteChatStagedFile that also cancels the upload ID
+// of the deleted file, so a late retry of that upload stores nothing. It
+// returns the rows deleted; a file that a delivery holds stays.
+func DeleteStagedFile(ctx context.Context, db database.Store, chatID, fileID uuid.UUID) (int64, error) {
+	var deleted int64
+	err := forkdb.InTx(db, func(_ database.Store, ftx forkdb.Store) error {
+		file, err := ftx.GetChatStagedFile(ctx, forkdb.GetChatStagedFileParams{ID: fileID, ChatID: chatID})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return xerrors.Errorf("get staged file: %w", err)
+		}
+		// The upload ID locks before the file, as in a reserve or cancel.
+		if file.UploadID.Valid {
+			if _, err := ftx.LockChatStagedFileUpload(ctx, forkdb.LockChatStagedFileUploadParams{ChatID: chatID, UploadID: file.UploadID.UUID}); err != nil {
+				return xerrors.Errorf("lock staged upload: %w", err)
+			}
+		}
+		deleted, err = ftx.DeleteChatStagedFile(ctx, forkdb.DeleteChatStagedFileParams{ID: fileID, ChatID: chatID})
+		if err != nil {
+			return xerrors.Errorf("delete staged file: %w", err)
+		}
+		if deleted > 0 && file.UploadID.Valid {
+			if _, err := ftx.CancelChatStagedFileUpload(ctx, forkdb.CancelChatStagedFileUploadParams{ChatID: chatID, UploadID: file.UploadID.UUID}); err != nil {
+				return xerrors.Errorf("cancel staged upload: %w", err)
+			}
+		}
+		return nil
+	}, nil)
+	return deleted, err
+}
+
 // CancelStagedFileUpload ends the upload that the client names with
 // uploadID. It deletes the file that the upload stored, unless a message
 // already holds it, and it makes every later request with uploadID fail. A

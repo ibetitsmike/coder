@@ -8219,6 +8219,8 @@ func (api *API) chatFileError(err error) error {
 			Message: "Staged attachment unavailable.",
 			Detail:  "A staged attachment is still uploading, expired, or attached to another message.",
 		}, err)
+	case errors.Is(err, chatstate.ErrStagedFilesDisabled):
+		return forkStagedFilesDisabledEditError(err)
 	default:
 		return nil
 	}

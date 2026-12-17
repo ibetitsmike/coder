@@ -209,7 +209,7 @@ func (api *API) deleteForkChatStagedFile(rw http.ResponseWriter, r *http.Request
 		httpapi.InternalServerError(rw, err)
 		return
 	}
-	deleted, err := fdb.DeleteChatStagedFile(ctx, forkdb.DeleteChatStagedFileParams{ID: fileID, ChatID: chat.ID})
+	deleted, err := chatd.DeleteStagedFile(ctx, api.Database, chat.ID, fileID)
 	if err != nil {
 		if httpapi.Is404Error(err) {
 			httpapi.ResourceNotFound(rw)

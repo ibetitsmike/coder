@@ -47,6 +47,38 @@ func (q *Queries) CancelChatStagedFileUpload(ctx context.Context, arg CancelChat
 	return result.RowsAffected()
 }
 
+const cancelChatStagedFileUploadsRemovedFromQueuedMessage = `-- name: CancelChatStagedFileUploadsRemovedFromQueuedMessage :execrows
+INSERT INTO chat_staged_file_uploads (chat_id, upload_id, canceled)
+SELECT f.chat_id, f.upload_id, true
+FROM chat_staged_files f
+WHERE f.chat_id = $1::uuid
+    AND f.queued_message_id = $2::bigint
+    AND f.state = 'queued'
+    AND f.upload_id IS NOT NULL
+    AND NOT (f.id = ANY(COALESCE($3::uuid[], '{}'::uuid[])))
+ORDER BY f.upload_id
+ON CONFLICT (chat_id, upload_id) DO UPDATE SET canceled = true
+`
+
+type CancelChatStagedFileUploadsRemovedFromQueuedMessageParams struct {
+	ChatID          uuid.UUID   `db:"chat_id" json:"chat_id"`
+	QueuedMessageID int64       `db:"queued_message_id" json:"queued_message_id"`
+	KeepIds         []uuid.UUID `db:"keep_ids" json:"keep_ids"`
+}
+
+// Cancels the upload IDs of the files that
+// DeleteChatStagedFilesRemovedFromQueuedMessage deletes, so a late retry
+// of such an upload stores nothing. Run it first, in the same transaction:
+// it locks the upload IDs before the files, as a reserve or cancel of an
+// upload does.
+func (q *Queries) CancelChatStagedFileUploadsRemovedFromQueuedMessage(ctx context.Context, arg CancelChatStagedFileUploadsRemovedFromQueuedMessageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, cancelChatStagedFileUploadsRemovedFromQueuedMessage, arg.ChatID, arg.QueuedMessageID, pq.Array(arg.KeepIds))
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const claimChatStagedFile = `-- name: ClaimChatStagedFile :one
 UPDATE chat_staged_files
 SET state = 'delivering',

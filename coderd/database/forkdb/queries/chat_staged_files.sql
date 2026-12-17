@@ -123,6 +123,23 @@ WHERE chat_id = @chat_id::uuid
     AND state = 'queued'
     AND NOT (id = ANY(COALESCE(@keep_ids::uuid[], '{}'::uuid[])));
 
+-- name: CancelChatStagedFileUploadsRemovedFromQueuedMessage :execrows
+-- Cancels the upload IDs of the files that
+-- DeleteChatStagedFilesRemovedFromQueuedMessage deletes, so a late retry
+-- of such an upload stores nothing. Run it first, in the same transaction:
+-- it locks the upload IDs before the files, as a reserve or cancel of an
+-- upload does.
+INSERT INTO chat_staged_file_uploads (chat_id, upload_id, canceled)
+SELECT f.chat_id, f.upload_id, true
+FROM chat_staged_files f
+WHERE f.chat_id = @chat_id::uuid
+    AND f.queued_message_id = @queued_message_id::bigint
+    AND f.state = 'queued'
+    AND f.upload_id IS NOT NULL
+    AND NOT (f.id = ANY(COALESCE(@keep_ids::uuid[], '{}'::uuid[])))
+ORDER BY f.upload_id
+ON CONFLICT (chat_id, upload_id) DO UPDATE SET canceled = true;
+
 -- name: SubmitChatStagedFiles :many
 -- Submits staged files of the chat with an owner message in the history and
 -- pins them to the binding of the chat. Run it under the chat row lock. A

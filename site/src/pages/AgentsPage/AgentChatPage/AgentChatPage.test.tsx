@@ -1175,6 +1175,38 @@ describe("AgentChatPage", () => {
 					}),
 				).not.toBeInTheDocument();
 			});
+
+			it("without the experiment, the server refuses the edit and the page reports it", async () => {
+				const message =
+					"This queued message holds staged attachments and cannot be edited while they are disabled.";
+				const toastError = vi.spyOn(toast, "error");
+				const page = renderQueuedChat({ queuedMessages: [stagedRow] });
+				page.editChatQueuedMessage.mockImplementation(
+					async (_chatId, _id, req) => {
+						if (req.content) {
+							throw { ...mockApiError({ message }), status: 409 };
+						}
+						return undefined;
+					},
+				);
+				await page.rowAction("Edit");
+				await waitFor(() =>
+					expect(page.composer().textContent).toBe("queued text"),
+				);
+				expect(
+					screen.queryByRole("button", { name: "Remove big.bin" }),
+				).not.toBeInTheDocument();
+				await page.type(" edit");
+				await page.user.click(
+					screen.getByRole("button", { name: "Save edit" }),
+				);
+
+				await waitFor(() => expect(toastError).toHaveBeenCalledWith(message));
+				const saved = page.editChatQueuedMessage.mock.calls.find(
+					([, , req]) => req.content !== undefined,
+				)?.[2].content;
+				expect(saved).toEqual([{ type: "text", text: "queued text edit" }]);
+			});
 		});
 
 		// react-query delivers the failed request's state to the page on a
