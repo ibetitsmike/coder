@@ -301,6 +301,30 @@ export const ActionOrganizationSwitched: Story = {
 	},
 };
 
+export const ActionTemplatesLoading: Story = {
+	beforeEach: () => {
+		answerWithGuide("create_workspace")();
+		spyOn(API, "getTemplates").mockReturnValue(new Promise(() => {}));
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I create a workspace?");
+		await canvas.findByText("Loading templates...");
+	},
+};
+
+export const ActionTemplatesError: Story = {
+	beforeEach: () => {
+		answerWithGuide("create_workspace")();
+		spyOn(API, "getTemplates").mockRejectedValue(
+			mockApiError({ message: "Templates could not be loaded." }),
+		);
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I create a workspace?");
+		await canvas.findByText("Templates could not be loaded.");
+	},
+};
+
 export const ActionNoTemplates: Story = {
 	beforeEach: () => {
 		answerWithGuide("create_workspace")();
