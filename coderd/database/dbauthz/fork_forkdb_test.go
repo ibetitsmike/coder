@@ -237,6 +237,28 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().CancelChatStagedFileUploadsRemovedFromQueuedMessage(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
 		},
+		"CancelChatStagedFileUploadsRemovedFromMessage": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.CancelChatStagedFileUploadsRemovedFromMessageParams{ChatID: chat.ID, MessageID: 9, KeepIds: []uuid.UUID{uuid.New()}}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().CancelChatStagedFileUploadsRemovedFromMessage(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
+		},
+		"DeleteChatStagedFilesRemovedFromMessage": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.DeleteChatStagedFilesRemovedFromMessageParams{ChatID: chat.ID, MessageID: 9, KeepIds: []uuid.UUID{uuid.New()}}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().DeleteChatStagedFilesRemovedFromMessage(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
+		},
+		"MoveChatStagedFilesToMessage": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			file := forkdb.ChatStagedFile{ID: uuid.New(), ChatID: chat.ID}
+			arg := forkdb.MoveChatStagedFilesToMessageParams{ChatID: chat.ID, FromMessageID: 9, ToMessageID: 10, Ids: []uuid.UUID{file.ID}}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().MoveChatStagedFilesToMessage(gomock.Any(), arg).Return([]forkdb.ChatStagedFile{file}, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns([]forkdb.ChatStagedFile{file})
+		},
 		"SubmitChatStagedFiles": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			id := uuid.New()

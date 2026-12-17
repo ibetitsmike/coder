@@ -140,6 +140,45 @@ WHERE f.chat_id = @chat_id::uuid
 ORDER BY f.upload_id
 ON CONFLICT (chat_id, upload_id) DO UPDATE SET canceled = true;
 
+-- name: CancelChatStagedFileUploadsRemovedFromMessage :execrows
+-- Cancels the upload IDs of the files that an edit of a message in the
+-- history removed, so a late retry of such an upload stores nothing. Run it
+-- before DeleteChatStagedFilesRemovedFromMessage, in the same transaction:
+-- it locks the upload IDs before the files, as a reserve or cancel of an
+-- upload does.
+INSERT INTO chat_staged_file_uploads (chat_id, upload_id, canceled)
+SELECT f.chat_id, f.upload_id, true
+FROM chat_staged_files f
+WHERE f.chat_id = @chat_id::uuid
+    AND f.message_id = @message_id::bigint
+    AND f.upload_id IS NOT NULL
+    AND NOT (f.id = ANY(COALESCE(@keep_ids::uuid[], '{}'::uuid[])))
+ORDER BY f.upload_id
+ON CONFLICT (chat_id, upload_id) DO UPDATE SET canceled = true;
+
+-- name: DeleteChatStagedFilesRemovedFromMessage :execrows
+-- Deletes the files that an edit of a message in the history removed, with
+-- their bytes. The files in keep_ids stay. A NULL keep_ids keeps none. A
+-- file that a delivery holds stays until the delivery ends, and then fails
+-- because its message was edited away.
+DELETE FROM chat_staged_files
+WHERE chat_id = @chat_id::uuid
+    AND message_id = @message_id::bigint
+    AND state <> 'delivering'
+    AND NOT (id = ANY(COALESCE(@keep_ids::uuid[], '{}'::uuid[])));
+
+-- name: MoveChatStagedFilesToMessage :many
+-- Moves the files in ids that an edited message held to the message that
+-- replaced it. They keep their state, pin and delivered location. Run it
+-- under the chat row lock.
+UPDATE chat_staged_files f
+SET message_id = @to_message_id::bigint, updated_at = now()
+WHERE f.chat_id = @chat_id::uuid
+    AND f.message_id = @from_message_id::bigint
+    AND f.id = ANY(@ids::uuid[])
+    AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.id = @to_message_id::bigint AND m.chat_id = f.chat_id)
+RETURNING f.*;
+
 -- name: SubmitChatStagedFiles :many
 -- Submits staged files of the chat with an owner message in the history and
 -- pins them to the binding of the chat. Run it under the chat row lock. A

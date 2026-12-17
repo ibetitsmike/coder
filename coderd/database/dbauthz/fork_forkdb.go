@@ -457,6 +457,27 @@ func (f *forkQuerier) CancelChatStagedFileUploadsRemovedFromQueuedMessage(ctx co
 	return f.db.CancelChatStagedFileUploadsRemovedFromQueuedMessage(ctx, arg)
 }
 
+func (f *forkQuerier) CancelChatStagedFileUploadsRemovedFromMessage(ctx context.Context, arg forkdb.CancelChatStagedFileUploadsRemovedFromMessageParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.CancelChatStagedFileUploadsRemovedFromMessage(ctx, arg)
+}
+
+func (f *forkQuerier) DeleteChatStagedFilesRemovedFromMessage(ctx context.Context, arg forkdb.DeleteChatStagedFilesRemovedFromMessageParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.DeleteChatStagedFilesRemovedFromMessage(ctx, arg)
+}
+
+func (f *forkQuerier) MoveChatStagedFilesToMessage(ctx context.Context, arg forkdb.MoveChatStagedFilesToMessageParams) ([]forkdb.ChatStagedFile, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return nil, err
+	}
+	return f.db.MoveChatStagedFilesToMessage(ctx, arg)
+}
+
 func (f *forkQuerier) SubmitChatStagedFiles(ctx context.Context, arg forkdb.SubmitChatStagedFilesParams) ([]uuid.UUID, error) {
 	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
 		return nil, err

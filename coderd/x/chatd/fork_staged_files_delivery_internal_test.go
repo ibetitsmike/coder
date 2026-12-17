@@ -74,7 +74,7 @@ func (h *stagedDeliveryHarness) deliveryMessages(t *testing.T) []database.ChatMe
 	for _, msg := range messages {
 		parts, err := chatprompt.ParseContent(msg)
 		require.NoError(t, err)
-		if len(parts) > 0 && parts[0].Text == stagedFileDeliveryText {
+		if len(parts) > 0 && parts[0].Text == chatprompt.ForkStagedFileDeliveryNote {
 			found = append(found, msg)
 		}
 	}
@@ -690,6 +690,103 @@ func TestDeliverStagedFiles(t *testing.T) {
 		require.Empty(t, h.get(t, file).DeliveredPath)
 	})
 
+	// An edit that keeps the file after the last check before the publish
+	// moves it to the replacement message. The check under the chat row
+	// lock follows the move, the reference waits for the turn of the edit
+	// and then follows the replacement with the copied bytes.
+	t.Run("MessageEditedKeepingFileAtPublish", func(t *testing.T) {
+		t.Parallel()
+		h := newStagedDeliveryHarness(t)
+		data := stagedTestBytes(size)
+		file := h.stage(t, "report.bin", data)
+		part := h.holdStagedFile(t, file)
+		agentID := h.agentID
+		var replacement int64
+		h.target = func(ctx context.Context, _ database.Chat) (uuid.UUID, error) {
+			if h.targets == 2 {
+				result, err := h.server.EditMessage(ctx, EditMessageOptions{
+					ChatID:            h.chat.ID,
+					CreatedBy:         h.chat.OwnerID,
+					EditedMessageID:   h.messageID,
+					Content:           []codersdk.ChatMessagePart{codersdk.ChatMessageText("edited"), part},
+					ForkStagedFileIDs: []uuid.UUID{file.ID},
+				})
+				require.NoError(t, err)
+				replacement = result.Message.ID
+			}
+			return agentID, nil
+		}
+
+		h.deliver(t)
+		h.requireWaitingForTurn(t, file)
+		require.Equal(t, replacement, h.get(t, file).MessageID.Int64)
+
+		h.setStatus(t, database.ChatStatusWaiting)
+		h.deliver(t)
+		h.requireDelivered(t, file, data, file.TargetWorkspaceID.UUID)
+		_, writes := h.conn.snapshot()
+		require.Equal(t, 1, writes, "the next attempt adopts the copy")
+		messages, err := h.f.db.GetChatMessagesByChatID(testutil.Context(t, testutil.WaitShort), database.GetChatMessagesByChatIDParams{ChatID: h.chat.ID})
+		require.NoError(t, err)
+		require.Equal(t, replacement, messages[len(messages)-2].ID)
+		require.Equal(t, h.deliveryMessages(t)[0].ID, messages[len(messages)-1].ID)
+	})
+
+	// An edit that keeps the file commits after the claim and before the
+	// first check of its message. The check follows the move instead of
+	// failing the file with the message that the claim read.
+	t.Run("MessageEditedKeepingFileAfterClaim", func(t *testing.T) {
+		t.Parallel()
+		h := newStagedDeliveryHarness(t)
+		file := h.stage(t, "report.bin", stagedTestBytes(size))
+		part := h.holdStagedFile(t, file)
+		ctx := testutil.Context(t, testutil.WaitShort)
+		claimed, err := h.fdb.ClaimChatStagedFile(ctx, forkdb.ClaimChatStagedFileParams{
+			ChatID:       h.chat.ID,
+			AttemptID:    uuid.New(),
+			LeaseSeconds: stagedFileLeaseSeconds,
+		})
+		require.NoError(t, err)
+		result, err := h.server.EditMessage(ctx, EditMessageOptions{
+			ChatID:            h.chat.ID,
+			CreatedBy:         h.chat.OwnerID,
+			EditedMessageID:   h.messageID,
+			Content:           []codersdk.ChatMessagePart{codersdk.ChatMessageText("edited"), part},
+			ForkStagedFileIDs: []uuid.UUID{file.ID},
+		})
+		require.NoError(t, err)
+
+		live, err := stagedFileClaimLive(ctx, h.server.db, h.fdb, claimed)
+		require.NoError(t, err)
+		require.Equal(t, result.Message.ID, live.MessageID.Int64)
+		require.Equal(t, claimed.AttemptID, live.AttemptID)
+	})
+
+	// An edit that removes the file while the bytes are copied leaves it
+	// with the discarded message, so it fails and is never referenced.
+	t.Run("MessageEditedRemovingFileDuringCopy", func(t *testing.T) {
+		t.Parallel()
+		h := newStagedDeliveryHarness(t)
+		file := h.stage(t, "report.bin", stagedTestBytes(size))
+		h.holdStagedFile(t, file)
+		h.conn.onWrite = func(ctx context.Context, _ string) error {
+			_, err := h.server.EditMessage(ctx, EditMessageOptions{
+				ChatID:          h.chat.ID,
+				CreatedBy:       h.chat.OwnerID,
+				EditedMessageID: h.messageID,
+				Content:         []codersdk.ChatMessagePart{codersdk.ChatMessageText("edited")},
+			})
+			require.NoError(t, err)
+			return nil
+		}
+
+		h.deliver(t)
+		h.setStatus(t, database.ChatStatusWaiting)
+		h.deliver(t)
+		h.requireFailed(t, file, "The message with the file was edited or removed.")
+		require.Empty(t, h.get(t, file).DeliveredPath)
+	})
+
 	// The agent kept the bytes but the reply was lost. The next pass finds
 	// them under the name of the file, adopts them without a second copy
 	// and publishes once.
@@ -939,6 +1036,17 @@ func TestDeliverStagedFiles(t *testing.T) {
 		h.requireReference(t, messages[0], first, workspaceID)
 		h.requireReference(t, messages[1], second, workspaceID)
 	})
+}
+
+// holdStagedFile gives the first message of the chat the part of file, as
+// a send with the file stores it, and returns the part.
+func (h *stagedDeliveryHarness) holdStagedFile(t *testing.T, file forkdb.ChatStagedFile) codersdk.ChatMessagePart {
+	t.Helper()
+	part := codersdk.ChatMessageForkStagedFile(file.ID, file.Name)
+	content, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{codersdk.ChatMessageText("report"), part})
+	require.NoError(t, err)
+	h.exec(t, "UPDATE chat_messages SET content = $1 WHERE id = $2", content.RawMessage, h.messageID)
+	return part
 }
 
 // requireWaitingForTurn checks that the copy of file waits for the turn of

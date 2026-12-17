@@ -447,6 +447,8 @@ func (p *Server) EditMessage(
 			ReasoningEffortOverride: reasoningEffortOverride,
 			FileIDs:                 chatprompt.FileIDs(contentParts),
 			MaxFileLinks:            p.chatLimits.MaxAttachmentsPerChat,
+			ForkStagedFileIDs:       opts.ForkStagedFileIDs,
+			ForkStagedFilesDisabled: !p.experiments.Enabled(codersdk.ExperimentForkStagedAttachments),
 		})
 		if err != nil {
 			if errors.Is(err, chatstate.ErrEditedMessageNotUser) {

@@ -502,6 +502,21 @@ func (f forkQueryMetricsStore) CancelChatStagedFileUploadsRemovedFromQueuedMessa
 	return f.s.CancelChatStagedFileUploadsRemovedFromQueuedMessage(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) CancelChatStagedFileUploadsRemovedFromMessage(ctx context.Context, arg forkdb.CancelChatStagedFileUploadsRemovedFromMessageParams) (int64, error) {
+	defer f.observe(ctx, "CancelChatStagedFileUploadsRemovedFromMessage", time.Now())
+	return f.s.CancelChatStagedFileUploadsRemovedFromMessage(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) DeleteChatStagedFilesRemovedFromMessage(ctx context.Context, arg forkdb.DeleteChatStagedFilesRemovedFromMessageParams) (int64, error) {
+	defer f.observe(ctx, "DeleteChatStagedFilesRemovedFromMessage", time.Now())
+	return f.s.DeleteChatStagedFilesRemovedFromMessage(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) MoveChatStagedFilesToMessage(ctx context.Context, arg forkdb.MoveChatStagedFilesToMessageParams) ([]forkdb.ChatStagedFile, error) {
+	defer f.observe(ctx, "MoveChatStagedFilesToMessage", time.Now())
+	return f.s.MoveChatStagedFilesToMessage(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) SubmitChatStagedFiles(ctx context.Context, arg forkdb.SubmitChatStagedFilesParams) ([]uuid.UUID, error) {
 	defer f.observe(ctx, "SubmitChatStagedFiles", time.Now())
 	return f.s.SubmitChatStagedFiles(ctx, arg)

@@ -139,7 +139,8 @@ func TestForkStagedFileParts(t *testing.T) {
 		require.NoError(t, err)
 		requireSDKError(t, send(stagedPart(uploading.ID)), http.StatusConflict)
 
-		// Creating a chat and editing a stored message cannot attach staged files.
+		// Creating a chat cannot attach staged files, and an edit cannot take
+		// a file of another chat.
 		_, err = client.CreateChat(ctx, codersdk.CreateChatRequest{
 			OrganizationID: user.OrganizationID,
 			Content:        []codersdk.ChatInputPart{stagedPart(staged.ID)},
@@ -151,10 +152,10 @@ func TestForkStagedFileParts(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, sent.Message)
 		_, err = client.EditChatMessage(ctx, chat.ID, sent.Message.ID, codersdk.EditChatMessageRequest{Content: []codersdk.ChatInputPart{
-			{Type: codersdk.ChatInputPartTypeText, Text: "hello"}, stagedPart(staged.ID),
+			{Type: codersdk.ChatInputPartTypeText, Text: "hello"}, stagedPart(elsewhere.ID),
 		}})
-		require.Equal(t, "An edited message cannot attach staged files. Send them in a new message.",
-			requireSDKError(t, err, http.StatusBadRequest).Detail)
+		requireSDKError(t, err, http.StatusBadRequest)
+		require.Equal(t, codersdk.ForkChatStagedFileStateStaged, state(t, elsewhere.ChatID, elsewhere.ID))
 
 		// None of the refused requests took the file.
 		require.Equal(t, codersdk.ForkChatStagedFileStateStaged, state(t, chat.ID, staged.ID))
@@ -183,9 +184,8 @@ func TestForkStagedFileParts(t *testing.T) {
 		_, err = client.EditChatMessage(ctx, chat.ID, sent.Message.ID, codersdk.EditChatMessageRequest{Content: []codersdk.ChatInputPart{
 			text, spelled(staged.ID),
 		}})
-		require.Equal(t, "An edited message cannot attach staged files. Send them in a new message.",
-			requireSDKError(t, err, http.StatusBadRequest).Detail)
-		require.Equal(t, codersdk.ForkChatStagedFileStateStaged, state(t, chat.ID, staged.ID))
+		require.NoError(t, err)
+		require.Equal(t, codersdk.ForkChatStagedFileStatePending, state(t, chat.ID, staged.ID))
 
 		sendChat := newChat(t, database.ChatStatusWaiting)
 		sendFile := upload(t, sendChat.ID)
@@ -290,6 +290,63 @@ func TestForkStagedFileParts(t *testing.T) {
 		require.Equal(t, kept.ID, retry.ID, "a discard does not cancel the upload")
 		require.Equal(t, []uuid.UUID{kept.ID}, listIDs())
 	})
+
+	// An edit of a sent message keeps the files it still names, takes new
+	// ones and retires the uploads of the files it drops.
+	t.Run("HistoryEdit", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		chat := newChat(t, database.ChatStatusWaiting)
+		data := []byte("synthetic staged bytes\x00\xff")
+		upload := func(uploadID uuid.UUID) (codersdk.ForkChatStagedFile, error) {
+			return client.UploadForkChatStagedFileWithID(ctx, chat.ID, uploadID, "application/x-tar", "logs.tar", int64(len(data)), bytes.NewReader(data))
+		}
+		keptUpload, removedUpload := uuid.New(), uuid.New()
+		kept, err := upload(keptUpload)
+		require.NoError(t, err)
+		removed, err := upload(removedUpload)
+		require.NoError(t, err)
+		text := codersdk.ChatInputPart{Type: codersdk.ChatInputPartTypeText, Text: "hello"}
+		sent, err := client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{Content: []codersdk.ChatInputPart{
+			text, stagedPart(kept.ID), stagedPart(removed.ID),
+		}})
+		require.NoError(t, err)
+		require.NotNil(t, sent.Message)
+		added, err := upload(uuid.New())
+		require.NoError(t, err)
+
+		edited, err := client.EditChatMessage(ctx, chat.ID, sent.Message.ID, codersdk.EditChatMessageRequest{Content: []codersdk.ChatInputPart{
+			text, stagedPart(added.ID), stagedPart(kept.ID),
+		}})
+		require.NoError(t, err)
+		var held []uuid.UUID
+		for _, part := range edited.Message.Content {
+			if part.Type == codersdk.ChatMessagePartTypeForkStagedFile {
+				held = append(held, part.FileID.UUID)
+			}
+		}
+		require.Equal(t, []uuid.UUID{added.ID, kept.ID}, held)
+
+		files, err := client.ForkChatStagedFiles(ctx, chat.ID)
+		require.NoError(t, err)
+		states := map[uuid.UUID]codersdk.ForkChatStagedFileState{}
+		for _, file := range files {
+			states[file.ID] = file.State
+		}
+		require.Equal(t, map[uuid.UUID]codersdk.ForkChatStagedFileState{
+			kept.ID:  codersdk.ForkChatStagedFileStatePending,
+			added.ID: codersdk.ForkChatStagedFileStatePending,
+		}, states)
+
+		_, err = upload(removedUpload)
+		require.Equal(t, "The upload was canceled.", requireSDKError(t, err, http.StatusConflict).Message)
+		retry, err := upload(keptUpload)
+		require.NoError(t, err)
+		require.Equal(t, kept.ID, retry.ID, "a retry of a kept upload finds the kept file")
+		files, err = client.ForkChatStagedFiles(ctx, chat.ID)
+		require.NoError(t, err)
+		require.Len(t, files, 2)
+	})
 }
 
 func TestForkStagedFilePartsDisabled(t *testing.T) {
@@ -391,7 +448,8 @@ func TestForkStagedFilePartsDisabled(t *testing.T) {
 	err = client.EditChatQueuedMessage(ctx, queuedChat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{
 		Content: []codersdk.ChatInputPart{{Type: codersdk.ChatInputPartTypeText, Text: "edited"}},
 	})
-	require.Equal(t, "This queued message holds staged attachments and cannot be edited while they are disabled.", requireSDKError(t, err, http.StatusConflict).Message)
+	const disabledEdit = "This message holds staged attachments and cannot be edited while they are disabled."
+	require.Equal(t, disabledEdit, requireSDKError(t, err, http.StatusConflict).Message)
 	require.Equal(t, "queued", get(queuedChat.ID, queuedFile).State)
 	chunk, err := fdb.GetChatStagedFileChunk(sysCtx, forkdb.GetChatStagedFileChunkParams{StagedFileID: queuedFile, ChatID: queuedChat.ID})
 	require.NoError(t, err)
@@ -421,4 +479,23 @@ func TestForkStagedFilePartsDisabled(t *testing.T) {
 	require.Equal(t, "pending", file.State)
 	require.True(t, file.MessageID.Valid)
 	require.False(t, file.QueuedMessageID.Valid)
+
+	// The same holds for an edit of the sent message.
+	before, err := client.GetChatMessages(ctx, queuedChat.ID, nil)
+	require.NoError(t, err)
+	var holder *codersdk.ChatMessage
+	for i := range before.Messages {
+		if before.Messages[i].ID == file.MessageID.Int64 {
+			holder = &before.Messages[i]
+		}
+	}
+	require.NotNil(t, holder)
+	_, err = client.EditChatMessage(ctx, queuedChat.ID, holder.ID, codersdk.EditChatMessageRequest{
+		Content: []codersdk.ChatInputPart{{Type: codersdk.ChatInputPartTypeText, Text: "edited"}},
+	})
+	require.Equal(t, disabledEdit, requireSDKError(t, err, http.StatusConflict).Message)
+	require.Equal(t, "pending", get(queuedChat.ID, queuedFile).State)
+	after, err := client.GetChatMessages(ctx, queuedChat.ID, nil)
+	require.NoError(t, err)
+	require.Equal(t, before.Messages, after.Messages)
 }

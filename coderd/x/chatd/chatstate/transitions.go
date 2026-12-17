@@ -823,6 +823,11 @@ type EditMessageInput struct {
 	// chat at MaxFileLinks files.
 	FileIDs      []uuid.UUID
 	MaxFileLinks int
+	// ForkStagedFileIDs are the staged files that Content holds.
+	ForkStagedFileIDs []uuid.UUID
+	// ForkStagedFilesDisabled refuses an edit of a message that holds
+	// staged files.
+	ForkStagedFilesDisabled bool
 }
 
 // EditMessageResult is returned by [Tx.EditMessage].
@@ -860,6 +865,9 @@ func (tx *Tx) EditMessage(input EditMessageInput) (EditMessageResult, error) {
 			ErrEditedMessageNotUser,
 			"only user messages can be edited",
 		)
+	}
+	if err := tx.forkEditRemoveStagedFiles(target, input); err != nil {
+		return EditMessageResult{}, err
 	}
 	if err := LinkFiles(tx.ctx, tx.store, tx.chatID, input.FileIDs, input.MaxFileLinks); err != nil {
 		return EditMessageResult{}, err
@@ -919,7 +927,11 @@ func (tx *Tx) EditMessage(input EditMessageInput) (EditMessageResult, error) {
 	if len(insertedReplacement) == 1 {
 		replacementRow = insertedReplacement[0]
 	}
-	insertedSuffix, err := tx.insertMessages(input.SuffixMessages)
+	stagedReferences, err := tx.forkEditKeepStagedFiles(target, replacementRow, input.ForkStagedFileIDs, suffix)
+	if err != nil {
+		return EditMessageResult{}, err
+	}
+	insertedSuffix, err := tx.insertMessages(slices.Concat(input.SuffixMessages, stagedReferences))
 	if err != nil {
 		return EditMessageResult{}, xerrors.Errorf("insert edit suffix messages: %w", err)
 	}

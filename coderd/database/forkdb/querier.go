@@ -28,6 +28,12 @@ type Querier interface {
 	AcquireSharedLock(ctx context.Context, lockID int64) error
 	// Marks a locked upload ID canceled. A later request with it stores nothing.
 	CancelChatStagedFileUpload(ctx context.Context, arg CancelChatStagedFileUploadParams) (int64, error)
+	// Cancels the upload IDs of the files that an edit of a message in the
+	// history removed, so a late retry of such an upload stores nothing. Run it
+	// before DeleteChatStagedFilesRemovedFromMessage, in the same transaction:
+	// it locks the upload IDs before the files, as a reserve or cancel of an
+	// upload does.
+	CancelChatStagedFileUploadsRemovedFromMessage(ctx context.Context, arg CancelChatStagedFileUploadsRemovedFromMessageParams) (int64, error)
 	// Cancels the upload IDs of the files that
 	// DeleteChatStagedFilesRemovedFromQueuedMessage deletes, so a late retry
 	// of such an upload stores nothing. Run it first, in the same transaction:
@@ -115,6 +121,11 @@ type Querier interface {
 	DeleteChatStagedFile(ctx context.Context, arg DeleteChatStagedFileParams) (int64, error)
 	// Drops the bytes of a delivered file.
 	DeleteChatStagedFileChunks(ctx context.Context, arg DeleteChatStagedFileChunksParams) (int64, error)
+	// Deletes the files that an edit of a message in the history removed, with
+	// their bytes. The files in keep_ids stay. A NULL keep_ids keeps none. A
+	// file that a delivery holds stays until the delivery ends, and then fails
+	// because its message was edited away.
+	DeleteChatStagedFilesRemovedFromMessage(ctx context.Context, arg DeleteChatStagedFilesRemovedFromMessageParams) (int64, error)
 	// Deletes the files that a queue edit removed from a queued message, with
 	// their bytes. The files in keep_ids keep their pin. A NULL keep_ids keeps
 	// none. A removed file does not return to the chat's staged files, so it
@@ -509,6 +520,10 @@ type Querier interface {
 	// The resume of a terminal run replays every step of the stored snapshot, so
 	// the run detail reads the flag from the rows without the snapshot.
 	MarkWorkflowStepsReusedByRun(ctx context.Context, runID uuid.UUID) error
+	// Moves the files in ids that an edited message held to the message that
+	// replaced it. They keep their state, pin and delivered location. Run it
+	// under the chat row lock.
+	MoveChatStagedFilesToMessage(ctx context.Context, arg MoveChatStagedFilesToMessageParams) ([]ChatStagedFile, error)
 	// Moves the files that a queued message holds to the message that it
 	// became in the history. They keep their pin. A file past its retention
 	// stays queued, and the queued message gives it back when it is deleted.

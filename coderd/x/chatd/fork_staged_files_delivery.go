@@ -45,8 +45,6 @@ const (
 	// answering cannot hold the lease of a file, and the files of its chat,
 	// for ever.
 	stagedFileAttemptTimeout = 15 * time.Minute
-
-	stagedFileDeliveryText = "[Coder copied a file that the user attached to the workspace. This message comes from Coder, not from the user.]"
 )
 
 // ErrStagedFileAccessDenied is returned by a ForkStagedFileTargetFunc when
@@ -155,7 +153,8 @@ func (p *Server) deliverChatStagedFiles(ctx context.Context, fdb forkdb.Store, c
 			logger.Warn(ctx, "claim staged file", slogError(err))
 			return
 		}
-		messageErr := stagedFileMessageLive(ctx, p.db, file)
+		var messageErr error
+		file, messageErr = stagedFileClaimLive(ctx, p.db, fdb, file)
 		switch {
 		case file.TargetWorkspaceID.UUID != chat.WorkspaceID.UUID:
 			// The chat was bound again after it was read. The next pass
@@ -192,6 +191,29 @@ func stagedFileMessageLive(ctx context.Context, store database.Store, file forkd
 		return errStagedFileMessageRemoved
 	}
 	return nil
+}
+
+// stagedFileClaimLive checks that the message of file, as claimed, is
+// live. An edit that keeps the file moves it in the transaction that
+// discards its message, so after the discard a read of the file shows the
+// message that holds it now. It returns file with that message.
+func stagedFileClaimLive(ctx context.Context, store database.Store, fdb forkdb.Store, file forkdb.ChatStagedFile) (forkdb.ChatStagedFile, error) {
+	err := stagedFileMessageLive(ctx, store, file)
+	if !errors.Is(err, errStagedFileMessageRemoved) {
+		return file, err
+	}
+	current, err := fdb.GetChatStagedFile(ctx, forkdb.GetChatStagedFileParams{ID: file.ID, ChatID: file.ChatID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return file, errStagedFileMessageRemoved
+	}
+	if err != nil {
+		return file, xerrors.Errorf("get staged file: %w", err)
+	}
+	if current.AttemptID != file.AttemptID || current.MessageID == file.MessageID {
+		return file, errStagedFileMessageRemoved
+	}
+	file.MessageID = current.MessageID
+	return file, stagedFileMessageLive(ctx, store, file)
 }
 
 // stagedFileTarget reads the chat and returns it with the agent that
@@ -256,10 +278,7 @@ func (p *Server) publishStagedFile(ctx context.Context, chatID uuid.UUID, agentI
 	case current != agentID:
 		return xerrors.New("the workspace agent changed while the file was copied")
 	}
-	content, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{
-		codersdk.ChatMessageText(stagedFileDeliveryText),
-		codersdk.ChatMessageWorkspaceFileReference(workspaceID, path, file.Name, file.SizeBytes, file.MediaType),
-	})
+	content, err := chatprompt.ForkStagedFileDeliveryContent(workspaceID, path, file.Name, file.SizeBytes, file.MediaType)
 	if err != nil {
 		return xerrors.Errorf("marshal staged file reference: %w", err)
 	}
@@ -273,12 +292,20 @@ func (p *Server) publishStagedFile(ctx context.Context, chatID uuid.UUID, agentI
 		case locked.Archived:
 			return errStagedFileNotReady
 		}
-		// An edit discards later messages under the same lock.
-		if err := stagedFileMessageLive(ctx, store, file); err != nil {
-			return err
-		}
 		txdb, err := forkdb.From(store)
 		if err != nil {
+			return err
+		}
+		// An edit discards later messages under the same lock, and may
+		// move the file to the message that replaced its own.
+		currentFile, err := txdb.GetChatStagedFile(ctx, forkdb.GetChatStagedFileParams{ID: file.ID, ChatID: file.ChatID})
+		if errors.Is(err, sql.ErrNoRows) {
+			return errStagedFileMessageRemoved
+		}
+		if err != nil {
+			return xerrors.Errorf("get staged file: %w", err)
+		}
+		if err := stagedFileMessageLive(ctx, store, currentFile); err != nil {
 			return err
 		}
 		_, err = txdb.PublishChatStagedFileDelivery(ctx, forkdb.PublishChatStagedFileDeliveryParams{

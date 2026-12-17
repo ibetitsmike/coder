@@ -3554,7 +3554,8 @@ func (api *API) patchChatMessage(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if maybeWriteChatError(ctx, rw, forkRejectStagedFileParts(req.Content)) {
+	stagedFileIDs, err := api.forkStagedFileIDs(req.Content)
+	if maybeWriteChatError(ctx, rw, err) {
 		return
 	}
 	contentBlocks, _, inputError := createChatInputFromParts(ctx, api.Database, chat.ID, chat.WorkspaceID, req.Content, "content")
@@ -3588,13 +3589,14 @@ func (api *API) patchChatMessage(rw http.ResponseWriter, r *http.Request) {
 	}
 
 	editResult, editErr := api.chatDaemon.EditMessage(ctx, chatd.EditMessageOptions{
-		ChatID:          chat.ID,
-		CreatedBy:       apiKey.UserID,
-		EditedMessageID: messageID,
-		Content:         contentBlocks,
-		ModelConfigID:   editModelConfigID,
-		ReasoningEffort: editReasoningEffort,
-		MCPServerIDs:    editMCPServerIDs,
+		ChatID:            chat.ID,
+		CreatedBy:         apiKey.UserID,
+		EditedMessageID:   messageID,
+		Content:           contentBlocks,
+		ModelConfigID:     editModelConfigID,
+		ReasoningEffort:   editReasoningEffort,
+		MCPServerIDs:      editMCPServerIDs,
+		ForkStagedFileIDs: stagedFileIDs,
 	})
 	if editErr != nil {
 		if writeChatHookErr(ctx, rw, editErr, "Chat message denied by lifecycle hook.") {

@@ -542,6 +542,8 @@ type EditMessageOptions struct {
 	// selection before the replacement turn runs. When nil the
 	// current selection is preserved.
 	MCPServerIDs *[]uuid.UUID
+	// ForkStagedFileIDs are the staged files that the new content holds.
+	ForkStagedFileIDs []uuid.UUID
 }
 
 // EditMessageResult contains the replacement user message and chat status.
