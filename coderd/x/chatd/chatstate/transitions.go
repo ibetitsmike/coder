@@ -292,6 +292,9 @@ func (tx *Tx) insertMessages(messages []Message) ([]database.ChatMessage, error)
 	if err := tx.forkRetireDescendantQuestion(messages); err != nil {
 		return nil, err
 	}
+	if err := tx.forkSubmitStagedFiles(messages, inserted); err != nil {
+		return nil, err
+	}
 	return fromInsertedRows(inserted), nil
 }
 
@@ -324,7 +327,7 @@ func (tx *Tx) insertQueuedMessage(ownerFallback uuid.UUID, m Message, busyBehavi
 	if !m.Content.Valid || len(rawContent) == 0 {
 		rawContent = json.RawMessage("null")
 	}
-	return tx.store.InsertChatQueuedMessageWithCreator(tx.ctx, database.InsertChatQueuedMessageWithCreatorParams{
+	row, err := tx.store.InsertChatQueuedMessageWithCreator(tx.ctx, database.InsertChatQueuedMessageWithCreatorParams{
 		ChatID:          tx.chatID,
 		Content:         rawContent,
 		ModelConfigID:   m.ModelConfigID,
@@ -332,6 +335,10 @@ func (tx *Tx) insertQueuedMessage(ownerFallback uuid.UUID, m Message, busyBehavi
 		CreatedBy:       createdBy,
 		BusyBehavior:    busyBehavior,
 	})
+	if err != nil {
+		return database.ChatQueuedMessage{}, err
+	}
+	return row, tx.forkQueueStagedFiles(row.ID, m.ForkStagedFileIDs)
 }
 
 // steerLane returns the steer rows that the next delivery moves into
@@ -1127,6 +1134,8 @@ type EditQueuedMessageInput struct {
 	ReasoningEffortOverride database.NullChatReasoningEffort
 	FileIDs                 []uuid.UUID
 	MaxFileLinks            int
+	// ForkStagedFileIDs are the staged files that Content holds.
+	ForkStagedFileIDs []uuid.UUID
 	// Editing begins (true) or ends (false) the row's edit.
 	Editing *bool
 }
@@ -1190,6 +1199,9 @@ func (tx *Tx) EditQueuedMessage(input EditQueuedMessageInput) (EditQueuedMessage
 			return EditQueuedMessageResult{}, xerrors.Errorf("update queued content: %w", err)
 		}
 		if err := LinkFiles(tx.ctx, tx.store, tx.chatID, input.FileIDs, input.MaxFileLinks); err != nil {
+			return EditQueuedMessageResult{}, err
+		}
+		if err := tx.forkEditQueuedStagedFiles(row.ID, input.ForkStagedFileIDs); err != nil {
 			return EditQueuedMessageResult{}, err
 		}
 	}

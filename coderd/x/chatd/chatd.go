@@ -498,6 +498,8 @@ type SendMessageOptions struct {
 	forkAdmit func(ctx context.Context, store database.Store, sent chatstate.SendMessageResult) error
 	// AutomationID is the chat automation whose run sends the message.
 	AutomationID uuid.NullUUID
+	// ForkStagedFileIDs are the staged files that the owner attached.
+	ForkStagedFileIDs []uuid.UUID
 	// BeforeSend, when set, runs first in the transaction that sends the
 	// message, under the chat row lock and after the prompt-submit hooks,
 	// with the locked chat. Its error is returned as is and sends nothing.

@@ -203,6 +203,7 @@ func (p *Server) SendMessage(
 		// wrapper only propagates the typed error.
 		message := userMessage(content, modelConfigID, messageCreatedBy, opts.ReasoningEffort)
 		message.AutomationID = opts.AutomationID
+		message.ForkStagedFileIDs = opts.ForkStagedFileIDs
 		sendResult, err := tx.SendMessage(chatstate.SendMessageInput{
 			// The writes above may have made the snapshot stale, so the
 			// transition reads the chat itself.
@@ -624,6 +625,8 @@ type EditQueuedMessageOptions struct {
 	ModelConfigID   uuid.UUID
 	ReasoningEffort *string
 	Editing         *bool
+	// ForkStagedFileIDs are the staged files that the new content holds.
+	ForkStagedFileIDs []uuid.UUID
 }
 
 // EditQueuedMessage changes a queued row's content, edit marker, or both
@@ -699,6 +702,7 @@ func (p *Server) EditQueuedMessage(
 		}
 		input.Content = content.RawMessage
 		input.FileIDs = chatprompt.FileIDs(contentParts)
+		input.ForkStagedFileIDs = opts.ForkStagedFileIDs
 		if opts.ReasoningEffort != nil && *opts.ReasoningEffort != "" {
 			input.ReasoningEffortOverride = database.NullChatReasoningEffort{
 				ChatReasoningEffort: database.ChatReasoningEffort(*opts.ReasoningEffort),

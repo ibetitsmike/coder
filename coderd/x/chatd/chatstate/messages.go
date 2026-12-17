@@ -40,6 +40,8 @@ type Message struct {
 	QueuedMessageID sql.NullInt64
 	// AutomationID is the chat automation whose run sent this message.
 	AutomationID uuid.NullUUID
+	// ForkStagedFileIDs are the staged files that the owner attached.
+	ForkStagedFileIDs []uuid.UUID
 }
 
 // toInsertParams converts a batch of Messages into the parallel-array
