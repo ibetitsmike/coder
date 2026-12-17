@@ -389,6 +389,10 @@ type Querier interface {
 	// Lists the wake-ups of the chat whose status is in statuses, or every
 	// wake-up when statuses is empty.
 	ListChatWakeupsByChatID(ctx context.Context, arg ListChatWakeupsByChatIDParams) ([]ChatWakeup, error)
+	// Lists a page of the bound, unarchived chats after after_id that have a
+	// pinned file to deliver: a pending file, or a delivery whose lease ended.
+	// It includes files pinned to another workspace, which the worker fails.
+	ListChatsWithDeliverableStagedFiles(ctx context.Context, arg ListChatsWithDeliverableStagedFilesParams) ([]uuid.UUID, error)
 	// Lists the children of @parent_chat_id that wait for events of their own:
 	// they have an open watch on an active wake-up. chat_wakeup_ready_watches
 	// uses the same rule.

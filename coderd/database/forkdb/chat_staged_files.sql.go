@@ -522,6 +522,51 @@ func (q *Queries) ListChatStagedFiles(ctx context.Context, chatID uuid.UUID) ([]
 	return items, nil
 }
 
+const listChatsWithDeliverableStagedFiles = `-- name: ListChatsWithDeliverableStagedFiles :many
+SELECT DISTINCT f.chat_id
+FROM chat_staged_files f
+JOIN chats c ON c.id = f.chat_id
+WHERE f.chat_id > $1::uuid
+    AND c.workspace_id IS NOT NULL
+    AND NOT c.archived
+    AND f.target_workspace_id IS NOT NULL
+    AND f.expires_at > now()
+    AND (f.state = 'pending' OR (f.state = 'delivering' AND f.lease_expires_at <= clock_timestamp()))
+ORDER BY f.chat_id
+LIMIT $2::int
+`
+
+type ListChatsWithDeliverableStagedFilesParams struct {
+	AfterID    uuid.UUID `db:"after_id" json:"after_id"`
+	LimitCount int32     `db:"limit_count" json:"limit_count"`
+}
+
+// Lists a page of the bound, unarchived chats after after_id that have a
+// pinned file to deliver: a pending file, or a delivery whose lease ended.
+// It includes files pinned to another workspace, which the worker fails.
+func (q *Queries) ListChatsWithDeliverableStagedFiles(ctx context.Context, arg ListChatsWithDeliverableStagedFilesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, listChatsWithDeliverableStagedFiles, arg.AfterID, arg.LimitCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var chat_id uuid.UUID
+		if err := rows.Scan(&chat_id); err != nil {
+			return nil, err
+		}
+		items = append(items, chat_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const promoteQueuedChatStagedFiles = `-- name: PromoteQueuedChatStagedFiles :many
 UPDATE chat_staged_files f
 SET state = 'pending', message_id = $1::bigint, queued_message_id = NULL, updated_at = now()

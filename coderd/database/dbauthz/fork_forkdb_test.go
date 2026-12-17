@@ -308,6 +308,12 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().GetChatSubagentTypesByChatIDs(gomock.Any(), ids).Return(rows, nil).AnyTimes()
 			check.Args(ids).Asserts(rbac.ResourceSystem, policy.ActionRead).Returns(rows)
 		},
+		"ListChatsWithDeliverableStagedFiles": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			arg := forkdb.ListChatsWithDeliverableStagedFilesParams{AfterID: uuid.New(), LimitCount: 10}
+			ids := []uuid.UUID{uuid.New()}
+			fdb.EXPECT().ListChatsWithDeliverableStagedFiles(gomock.Any(), arg).Return(ids, nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceSystem, policy.ActionRead).Returns(ids)
+		},
 		"GetChatSubagentsByParentChatID": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			subs := []forkdb.ChatSubagent{testutil.Fake(t, faker, forkdb.ChatSubagent{})}

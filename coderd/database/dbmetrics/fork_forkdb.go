@@ -492,6 +492,11 @@ func (f forkQueryMetricsStore) FailMismatchedChatStagedFiles(ctx context.Context
 	return f.s.FailMismatchedChatStagedFiles(ctx, chatID)
 }
 
+func (f forkQueryMetricsStore) ListChatsWithDeliverableStagedFiles(ctx context.Context, arg forkdb.ListChatsWithDeliverableStagedFilesParams) ([]uuid.UUID, error) {
+	defer f.observe(ctx, "ListChatsWithDeliverableStagedFiles", time.Now())
+	return f.s.ListChatsWithDeliverableStagedFiles(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) ClaimChatStagedFile(ctx context.Context, arg forkdb.ClaimChatStagedFileParams) (forkdb.ChatStagedFile, error) {
 	defer f.observe(ctx, "ClaimChatStagedFile", time.Now())
 	return f.s.ClaimChatStagedFile(ctx, arg)

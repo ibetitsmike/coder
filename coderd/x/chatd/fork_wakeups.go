@@ -37,6 +37,11 @@ const (
 
 // startForkLoops starts the worker loops of fork experiments.
 func (w *chatWorker) startForkLoops(ctx context.Context) {
+	if w.server.experiments.Enabled(codersdk.ExperimentForkStagedAttachments) {
+		w.wg.Go(func() {
+			w.server.runStagedFileDelivery(ctx, w.opts.Store, w.opts.Clock)
+		})
+	}
 	if !w.server.experiments.Enabled(codersdk.ExperimentForkChatWakeups) {
 		return
 	}

@@ -441,6 +441,15 @@ func (f *forkQuerier) FailMismatchedChatStagedFiles(ctx context.Context, chatID 
 	return f.db.FailMismatchedChatStagedFiles(ctx, chatID)
 }
 
+// ListChatsWithDeliverableStagedFiles is system-only: it lists the chats of
+// every owner for the delivery worker.
+func (f *forkQuerier) ListChatsWithDeliverableStagedFiles(ctx context.Context, arg forkdb.ListChatsWithDeliverableStagedFilesParams) ([]uuid.UUID, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceSystem); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatsWithDeliverableStagedFiles(ctx, arg)
+}
+
 func (f *forkQuerier) ClaimChatStagedFile(ctx context.Context, arg forkdb.ClaimChatStagedFileParams) (forkdb.ChatStagedFile, error) {
 	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
 		return forkdb.ChatStagedFile{}, err
