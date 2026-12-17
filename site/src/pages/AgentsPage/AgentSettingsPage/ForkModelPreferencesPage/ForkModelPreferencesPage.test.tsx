@@ -24,42 +24,60 @@ import {
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import ForkModelPreferencesPage from "./ForkModelPreferencesPage";
 
-const model = (
-	id: string,
-	displayName: string,
-	extra?: Partial<ChatModel>,
-) => ({
+const MockAlphaModel: ChatModel = {
 	...MockChatModel,
-	id,
-	display_name: displayName,
-	model: id,
-	...extra,
-});
+	id: "alpha",
+	organization_id: MockDefaultOrganization.id,
+	model: "alpha",
+	display_name: "Alpha",
+};
 
-const catalogFor = (organizationId: string, models: ChatModel[]) => ({
-	models: models.map((m) => ({ ...m, organization_id: organizationId })),
-	providers: [MockChatModelProviderDescriptor],
-	unsupported_providers: [],
-});
+const MockBetaModel: ChatModel = {
+	...MockAlphaModel,
+	id: "beta",
+	model: "beta",
+	display_name: "Beta",
+};
+
+const MockGammaModel: ChatModel = {
+	...MockAlphaModel,
+	id: "gamma",
+	model: "gamma",
+	display_name: "Gamma",
+};
+
+const MockDisabledModel: ChatModel = {
+	...MockAlphaModel,
+	id: "off",
+	model: "off",
+	display_name: "Disabled model",
+	enabled: false,
+};
+
+const MockOtherOrgModel: ChatModel = {
+	...MockChatModel,
+	id: "other",
+	organization_id: MockOrganization2.id,
+	model: "other",
+	display_name: "Other org model",
+};
 
 const defaultModels = [
-	model("alpha", "Alpha"),
-	model("beta", "Beta"),
-	model("gamma", "Gamma"),
-	model("off", "Disabled model", { enabled: false }),
+	MockAlphaModel,
+	MockBetaModel,
+	MockGammaModel,
+	MockDisabledModel,
 ];
 
 type RenderPageOptions = {
 	experiments?: Experiment[];
 	preferences?: Record<string, ChatModelPreference[]>;
-	models?: ChatModel[];
 	route?: string;
 };
 
 const renderPage = ({
 	experiments = ["fork-model-preferences"],
 	preferences = {},
-	models = defaultModels,
 	route = "/agents/settings/model-preferences",
 }: RenderPageOptions = {}) => {
 	vi.spyOn(API, "getExperiments").mockResolvedValue(experiments);
@@ -73,11 +91,14 @@ const renderPage = ({
 	]);
 	const getModels = vi
 		.spyOn(API.experimental, "getChatModels")
-		.mockImplementation(async (organizationId) =>
-			organizationId === MockOrganization2.id
-				? catalogFor(organizationId, [model("other", "Other org model")])
-				: catalogFor(organizationId, models),
-		);
+		.mockImplementation(async (organizationId) => ({
+			models:
+				organizationId === MockOrganization2.id
+					? [MockOtherOrgModel]
+					: defaultModels,
+			providers: [MockChatModelProviderDescriptor],
+			unsupported_providers: [],
+		}));
 	const stored = new Map(
 		Object.entries(preferences).map(([org, prefs]) => [org, [...prefs]]),
 	);
