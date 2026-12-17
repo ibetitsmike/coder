@@ -1185,6 +1185,7 @@ func (api *API) deleteMCPServerConfig(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	forkDeletion := api.forkMCPServerDeletion()
 	err := api.Database.InTx(func(tx database.Store) error {
 		// Re-fetch under a row lock so the audit record describes the
 		// row this request actually removes, not a middleware snapshot
@@ -1195,6 +1196,7 @@ func (api *API) deleteMCPServerConfig(rw http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		aReq.Old = current
+		forkDeletion.collect(ctx, tx, current.ID)
 		return tx.DeleteMCPServerConfigByID(ctx, current.ID)
 	}, nil)
 	if err != nil {
@@ -1209,6 +1211,7 @@ func (api *API) deleteMCPServerConfig(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	forkDeletion.notify(ctx, aReq.Old)
 	rw.WriteHeader(http.StatusNoContent)
 }
 

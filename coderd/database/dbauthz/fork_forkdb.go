@@ -508,6 +508,15 @@ func (f *forkQuerier) GetOrganizationAgentDefinitionByNameForUpdate(ctx context.
 	return fetch(f.q.log, f.q.auth, f.db.GetOrganizationAgentDefinitionByNameForUpdate)(ctx, arg)
 }
 
+// GetChatsByMCPServerConfigID is system-only: it reads the chats of every
+// user that selected the config.
+func (f *forkQuerier) GetChatsByMCPServerConfigID(ctx context.Context, mcpServerConfigID uuid.UUID) ([]forkdb.GetChatsByMCPServerConfigIDRow, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceSystem); err != nil {
+		return nil, err
+	}
+	return f.db.GetChatsByMCPServerConfigID(ctx, mcpServerConfigID)
+}
+
 func (f *forkQuerier) GetLinkablePluginsByUserID(ctx context.Context, userID uuid.UUID) ([]forkdb.GetLinkablePluginsByUserIDRow, error) {
 	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceSystem); err != nil {
 		return nil, err

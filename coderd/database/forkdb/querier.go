@@ -187,6 +187,10 @@ type Querier interface {
 	// Locks the wake-up until the transaction ends, so a delivery that starts in
 	// between skips it.
 	GetChatWakeupByIDForUpdate(ctx context.Context, id uuid.UUID) (ChatWakeup, error)
+	// GetChatsByMCPServerConfigID lists the unarchived chats that selected an MCP
+	// server config. Deleting the config removes its ID from these chats, so the
+	// caller reads them first, in the same transaction, to tell them afterwards.
+	GetChatsByMCPServerConfigID(ctx context.Context, mcpServerConfigID uuid.UUID) ([]GetChatsByMCPServerConfigIDRow, error)
 	// Returns the descendants of the given chats up to max_depth levels below
 	// them (at most 64) in one statement, with the row
 	// shape of upstream's GetChildChatsByParentIDs, optionally filtered by
