@@ -546,6 +546,104 @@ func TestListWorkspacesExactUnavailable(t *testing.T) {
 	requireHidden(t, result, api)
 }
 
+// TestListWorkspacesExactNameAcrossOwners covers a bare name that names an
+// eligible and an ineligible workspace of different owners. It is not a
+// unique preference: the result lists only the eligible one and asks for
+// owner/name, and only owner/name selects one.
+func TestListWorkspacesExactNameAcrossOwners(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		// ownEligible says which workspace the chat may use: the chat
+		// owner's own, or the one shared by another owner.
+		ownEligible bool
+	}{
+		{name: "OwnEligible", ownEligible: true},
+		{name: "SharedEligible", ownEligible: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newWorkspaceReuseFixture(t)
+			ctx := testutil.Context(t, testutil.WaitLong)
+
+			owner := f.user(t, f.org)
+			sharer := f.user(t, f.org)
+			ownSeed := database.WorkspaceTable{}
+			sharedACL := database.WorkspaceACL{owner.ID.String(): {Permissions: []policy.Action{policy.ActionRead}}}
+			if !tc.ownEligible {
+				ownSeed.DormantAt = sql.NullTime{Time: time.Now(), Valid: true}
+				sharedACL = database.WorkspaceACL{owner.ID.String(): useWorkspace}
+			}
+			own := f.workspace(t, owner, f.base, "api", ownSeed)
+			shared := f.workspace(t, sharer, f.base, "api", database.WorkspaceTable{UserACL: sharedACL})
+			eligible, ineligible := own, shared
+			eligibleOwner, ineligibleOwner := owner, sharer
+			if !tc.ownEligible {
+				eligible, ineligible = shared, own
+				eligibleOwner, ineligibleOwner = sharer, owner
+			}
+			reuse := f.reuse(owner, nil)
+			chat := f.chat(t, owner, uuid.NullUUID{})
+
+			for _, query := range []string{"api", "API"} {
+				result := runListWorkspaces(ctx, t, reuse, chat, query)
+				require.Equal(t, string(chattool.WorkspaceMatchNeedsOwner), result.Match, query)
+				require.Equal(t, chattool.NextStepReuseNeedsOwner, result.NextStep, query)
+				require.Equal(t, workspaceIDStrings(eligible), listedIDs(result.Workspaces), query)
+				require.Equal(t, eligibleOwner.Username, result.Workspaces[0].OwnerUsername, query)
+				require.True(t, *result.Complete, query)
+				requireHidden(t, result, ineligible)
+				if ineligibleOwner.ID != owner.ID {
+					require.NotContains(t, result.Raw, ineligibleOwner.Username, query)
+				}
+			}
+
+			// owner/name selects the eligible one.
+			result := runListWorkspaces(ctx, t, reuse, chat, eligibleOwner.Username+"/api")
+			require.Equal(t, string(chattool.WorkspaceMatchUnique), result.Match)
+			require.Equal(t, chattool.NextStepReuseUnique, result.NextStep)
+			require.Equal(t, workspaceIDStrings(eligible), listedIDs(result.Workspaces))
+			requireHidden(t, result, ineligible)
+			got, err := reuse.Eligible(ctx, eligible.ID)
+			require.NoError(t, err)
+			require.Equal(t, eligible.ID, got.ID)
+
+			// owner/name of the other one never falls back to the eligible one.
+			result = runListWorkspaces(ctx, t, reuse, chat, ineligibleOwner.Username+"/api")
+			require.Equal(t, string(chattool.WorkspaceMatchUnavailable), result.Match)
+			require.Equal(t, chattool.NextStepReuseNamedUnavailable, result.NextStep)
+			require.Empty(t, result.Workspaces)
+			requireHidden(t, result, eligible, ineligible)
+			_, err = reuse.Eligible(ctx, ineligible.ID)
+			require.ErrorIs(t, err, chattool.ErrWorkspaceNotEligible)
+		})
+	}
+
+	// Two eligible workspaces with the same name stay ambiguous.
+	t.Run("BothEligible", func(t *testing.T) {
+		t.Parallel()
+		f := newWorkspaceReuseFixture(t)
+		ctx := testutil.Context(t, testutil.WaitLong)
+
+		owner := f.user(t, f.org)
+		sharer := f.user(t, f.org)
+		own := f.workspace(t, owner, f.base, "api", database.WorkspaceTable{})
+		shared := f.workspace(t, sharer, f.base, "api", database.WorkspaceTable{
+			UserACL: database.WorkspaceACL{owner.ID.String(): useWorkspace},
+		})
+		reuse := f.reuse(owner, nil)
+		chat := f.chat(t, owner, uuid.NullUUID{})
+
+		result := runListWorkspaces(ctx, t, reuse, chat, "api")
+		require.Equal(t, string(chattool.WorkspaceMatchAmbiguous), result.Match)
+		require.ElementsMatch(t, workspaceIDStrings(own, shared), listedIDs(result.Workspaces))
+		result = runListWorkspaces(ctx, t, reuse, chat, sharer.Username+"/api")
+		require.Equal(t, string(chattool.WorkspaceMatchUnique), result.Match)
+		require.Equal(t, workspaceIDStrings(shared), listedIDs(result.Workspaces))
+	})
+}
+
 // TestListWorkspacesCap covers more workspaces than one read returns: the
 // result says it is incomplete, never picks one and never suggests creating
 // a workspace.

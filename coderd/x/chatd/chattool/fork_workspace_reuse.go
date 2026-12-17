@@ -45,6 +45,11 @@ const (
 	// but the chat cannot use it. Workspaces whose names only contain the
 	// query are not offered in its place.
 	WorkspaceMatchUnavailable WorkspaceMatch = "unavailable"
+	// WorkspaceMatchNeedsOwner is a bare name that names more than one
+	// workspace exactly, and the chat cannot use some of them. Only the
+	// eligible ones are listed, and none is the one meant until the user
+	// names its owner.
+	WorkspaceMatchNeedsOwner WorkspaceMatch = "needs_owner"
 )
 
 // WorkspaceUnavailableExplanation says why a workspace may be missing from
@@ -67,6 +72,9 @@ const (
 	NextStepReuseNamedUnavailable = "The workspace the query names cannot be used by this chat. Tell the user, " +
 		"explain with unavailable_explanation why, and ask whether they want another workspace before you list others or create one. " +
 		"Do not offer a workspace with a similar name as the one they named."
+	NextStepReuseNeedsOwner = "The name in the query names more than one workspace, and this chat cannot use all of them, " +
+		"so the listed workspace may not be the one meant. Ask the user which owner's workspace they mean and pass owner/name as query. " +
+		"Do not ask to attach a listed workspace until the user names its owner, and do not create a new workspace."
 	NextStepReuseIncompleteQuery = "More workspaces match the query than one list returns, so these results are incomplete. " +
 		"Ask the user for the exact workspace name or owner/name and pass it as query. " +
 		"Do not choose one yourself and do not create a new workspace."
@@ -338,6 +346,10 @@ func runListWorkspaces(ctx context.Context, options ListWorkspacesOptions, args 
 			match = WorkspaceMatchIncomplete
 		case exact && len(eligible) == 0:
 			match = WorkspaceMatchUnavailable
+		case exact && len(eligible) < len(named):
+			// An exact owner/name names one workspace, so this is a bare
+			// name shared across owners. It is not a unique preference.
+			match = WorkspaceMatchNeedsOwner
 		case len(eligible) == 0:
 			match = WorkspaceMatchNone
 		case len(eligible) == 1:
@@ -393,6 +405,8 @@ func runListWorkspaces(ctx context.Context, options ListWorkspacesOptions, args 
 		result[NextStepField] = NextStepReuseAmbiguous
 	case match == WorkspaceMatchUnavailable:
 		result[NextStepField] = NextStepReuseNamedUnavailable
+	case match == WorkspaceMatchNeedsOwner:
+		result[NextStepField] = NextStepReuseNeedsOwner
 	case match == WorkspaceMatchNone:
 		result[NextStepField] = NextStepReuseUnavailable
 	case len(listed) > 0:
