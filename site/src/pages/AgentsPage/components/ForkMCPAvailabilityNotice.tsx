@@ -169,7 +169,9 @@ const AvailabilityNotice: React.FC<ForkMCPAvailabilityNoticeProps> = ({
 									variant="subtle"
 									size="xs"
 									className="shrink-0"
-									disabled={isConnecting}
+									// The OAuth flow tracks one popup, so a second reconnect
+									// would close the first.
+									disabled={connectingServerId !== null}
 									aria-label={`Reconnect ${server.display_name}`}
 									onClick={() => connect(server)}
 								>
