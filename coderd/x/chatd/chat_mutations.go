@@ -127,6 +127,9 @@ func (p *Server) SendMessage(
 		}
 	}
 
+	if contentParts, err = p.forkAppendMCPSkipParts(ctx, opts.ChatID, contentParts, opts.ForkSkipMCPServerIDs); err != nil {
+		return SendMessageResult{}, err
+	}
 	content, err := chatprompt.MarshalParts(contentParts)
 	if err != nil {
 		return SendMessageResult{}, xerrors.Errorf("marshal message content: %w", err)
@@ -369,6 +372,9 @@ func (p *Server) EditMessage(
 		}
 	}
 
+	if contentParts, err = p.forkAppendMCPSkipParts(ctx, opts.ChatID, contentParts, opts.ForkSkipMCPServerIDs); err != nil {
+		return EditMessageResult{}, err
+	}
 	content, err := chatprompt.MarshalParts(contentParts)
 	if err != nil {
 		return EditMessageResult{}, xerrors.Errorf("marshal message content: %w", err)
@@ -624,6 +630,8 @@ type EditQueuedMessageOptions struct {
 	ModelConfigID   uuid.UUID
 	ReasoningEffort *string
 	Editing         *bool
+	// ForkSkipMCPServerIDs applies only with new Content.
+	ForkSkipMCPServerIDs []uuid.UUID
 }
 
 // EditQueuedMessage changes a queued row's content, edit marker, or both
@@ -692,6 +700,9 @@ func (p *Server) EditQueuedMessage(
 		}
 	}
 
+	if contentParts, err = p.forkAppendMCPSkipParts(ctx, opts.ChatID, contentParts, opts.ForkSkipMCPServerIDs); err != nil {
+		return err
+	}
 	if len(contentParts) > 0 {
 		content, err := chatprompt.MarshalParts(contentParts)
 		if err != nil {

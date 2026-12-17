@@ -459,6 +459,8 @@ type CreateOptions struct {
 	InlineMCPServers   []codersdk.InlineMCPServerRequest
 	Labels             database.StringMap
 	DynamicTools       json.RawMessage
+	// ForkSkipMCPServerIDs leaves optional servers out of the first turn.
+	ForkSkipMCPServerIDs []uuid.UUID
 	// RootAgent, from ResolveRootAgent, is the agent type the chat starts
 	// as. Fork: fork-agent-definitions.
 	RootAgent *RootAgent
@@ -491,6 +493,8 @@ type SendMessageOptions struct {
 	BusyBehavior    SendMessageBusyBehavior
 	PlanMode        *database.NullChatPlanMode
 	MCPServerIDs    *[]uuid.UUID
+	// ForkSkipMCPServerIDs leaves optional servers out of this message's turn.
+	ForkSkipMCPServerIDs []uuid.UUID
 	// InlineMCPServers replaces the inline MCP servers. nil: no change.
 	InlineMCPServers *[]codersdk.InlineMCPServerRequest
 	// forkAdmit runs in the send's transaction after chatstate admitted
@@ -539,6 +543,8 @@ type EditMessageOptions struct {
 	// selection before the replacement turn runs. When nil the
 	// current selection is preserved.
 	MCPServerIDs *[]uuid.UUID
+	// ForkSkipMCPServerIDs leaves optional servers out of the replacement turn.
+	ForkSkipMCPServerIDs []uuid.UUID
 }
 
 // EditMessageResult contains the replacement user message and chat status.
@@ -800,6 +806,9 @@ func (p *Server) CreateChat(ctx context.Context, opts CreateOptions) (database.C
 		initialMessages = append(initialMessages, systemMessage(userPromptContent, opts.ModelConfigID))
 	}
 	initialMessages = append(initialMessages, systemMessage(workspaceAwarenessContent, opts.ModelConfigID))
+	if contentParts, err = p.forkAppendMCPSkipPartsForOrg(ctx, opts.OrganizationID, contentParts, opts.ForkSkipMCPServerIDs); err != nil {
+		return database.Chat{}, err
+	}
 	if len(contentParts) > 0 {
 		userContent, marshalErr := chatprompt.MarshalParts(contentParts)
 		if marshalErr != nil {

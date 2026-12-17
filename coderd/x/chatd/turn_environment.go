@@ -222,6 +222,7 @@ func (p *Server) buildTurnEnvironment(
 	if err := g.Wait(); err != nil {
 		return turnEnvironment{}, err
 	}
+	mcpConfigs = p.forkSkipMCPServerConfigs(mcpConfigs, promptRows)
 
 	apiKeyID, err := p.ensureSyntheticAPIKeyID(ctx, chat.OwnerID)
 	if err != nil {

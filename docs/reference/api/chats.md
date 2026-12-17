@@ -543,6 +543,9 @@ Set `organization_id`, which is required, and optionally `workspace_id`, `model_
       "workspace_file_workspace_id": "74c05446-1c56-4543-82a9-03f2bf73b2ab"
     }
   ],
+  "fork_skip_mcp_server_ids": [
+    "497f6eca-6276-4993-bfeb-53cbbbba6f08"
+  ],
   "inline_mcp_servers": [
     {
       "allow_in_subagents": true,
@@ -3817,6 +3820,9 @@ Only the chat owner can send messages, and setting `inline_mcp_servers` requires
       "workspace_file_workspace_id": "74c05446-1c56-4543-82a9-03f2bf73b2ab"
     }
   ],
+  "fork_skip_mcp_server_ids": [
+    "497f6eca-6276-4993-bfeb-53cbbbba6f08"
+  ],
   "inline_mcp_servers": [
     {
       "allow_in_subagents": true,
@@ -4121,6 +4127,9 @@ Only the chat owner can edit messages, and only user messages can be edited. The
       "workspace_file_size": 0,
       "workspace_file_workspace_id": "74c05446-1c56-4543-82a9-03f2bf73b2ab"
     }
+  ],
+  "fork_skip_mcp_server_ids": [
+    "497f6eca-6276-4993-bfeb-53cbbbba6f08"
   ],
   "mcp_server_ids": [
     "497f6eca-6276-4993-bfeb-53cbbbba6f08"
@@ -4429,6 +4438,9 @@ Only the chat owner can edit queued messages.
     }
   ],
   "editing": true,
+  "fork_skip_mcp_server_ids": [
+    "497f6eca-6276-4993-bfeb-53cbbbba6f08"
+  ],
   "model_config_id": "f5fb4d91-62ca-4377-9ee6-5d43ba00d205",
   "reasoning_effort": "string"
 }

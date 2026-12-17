@@ -1592,6 +1592,8 @@ func (api *API) createChat(
 		RootAgent:          rootAgent,
 		// IMPORTANT: users can only create root chats at the time of writing.
 		ParentChatID: uuid.NullUUID{},
+		// Fork: fork-mcp-availability.
+		ForkSkipMCPServerIDs: req.ForkSkipMCPServerIDs,
 	})
 	if err != nil {
 		return database.Chat{}, codersdk.Chat{}, api.createChatError(err)
@@ -3381,6 +3383,8 @@ func (api *API) sendChatMessage(
 			PlanMode:         sendPlanMode,
 			MCPServerIDs:     req.MCPServerIDs,
 			InlineMCPServers: req.InlineMCPServers,
+			// Fork: fork-mcp-availability.
+			ForkSkipMCPServerIDs: req.ForkSkipMCPServerIDs,
 		},
 	)
 	if sendErr != nil {
@@ -3586,6 +3590,8 @@ func (api *API) patchChatMessage(rw http.ResponseWriter, r *http.Request) {
 		ModelConfigID:   editModelConfigID,
 		ReasoningEffort: editReasoningEffort,
 		MCPServerIDs:    editMCPServerIDs,
+		// Fork: fork-mcp-availability.
+		ForkSkipMCPServerIDs: req.ForkSkipMCPServerIDs,
 	})
 	if editErr != nil {
 		if writeChatHookErr(ctx, rw, editErr, "Chat message denied by lifecycle hook.") {
@@ -3918,6 +3924,7 @@ func (api *API) patchChatQueuedMessage(rw http.ResponseWriter, r *http.Request) 
 			return
 		}
 		opts.Content = contentBlocks
+		opts.ForkSkipMCPServerIDs = req.ForkSkipMCPServerIDs
 
 		if req.ModelConfigID != nil {
 			opts.ModelConfigID = *req.ModelConfigID

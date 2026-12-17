@@ -987,6 +987,8 @@ type CreateChatRequest struct {
 	ReasoningEffort *string           `json:"reasoning_effort,omitempty"`
 	MCPServerIDs    []uuid.UUID       `json:"mcp_server_ids,omitempty" format:"uuid"`
 	Labels          map[string]string `json:"labels,omitempty"`
+	// With fork-mcp-availability, leaves these optional MCP servers out of this message's turn only.
+	ForkSkipMCPServerIDs []uuid.UUID `json:"fork_skip_mcp_server_ids,omitempty" format:"uuid"`
 	// Declares client-executed tools that the LLM can invoke. This API is highly
 	// experimental and highly subject to change.
 	UnsafeDynamicTools []DynamicTool `json:"unsafe_dynamic_tools,omitempty"`
@@ -1097,6 +1099,8 @@ type CreateChatMessageRequest struct {
 	Content       []ChatInputPart `json:"content"`
 	ModelConfigID *uuid.UUID      `json:"model_config_id,omitempty" format:"uuid"`
 	MCPServerIDs  *[]uuid.UUID    `json:"mcp_server_ids,omitempty" format:"uuid"`
+	// With fork-mcp-availability, leaves these optional MCP servers out of this message's turn only.
+	ForkSkipMCPServerIDs []uuid.UUID `json:"fork_skip_mcp_server_ids,omitempty" format:"uuid"`
 	// Replaces the inline MCP servers. nil: no change, empty: remove all.
 	InlineMCPServers *[]InlineMCPServerRequest `json:"inline_mcp_servers,omitempty"`
 	// Controls when the message reaches the agent if the chat is busy. "steer",
@@ -1120,6 +1124,8 @@ type EditChatMessageRequest struct {
 	// When set, replaces the chat's MCP server selection before the replacement
 	// turn runs. When nil the current selection is preserved.
 	MCPServerIDs *[]uuid.UUID `json:"mcp_server_ids,omitempty" format:"uuid"`
+	// With fork-mcp-availability, leaves these optional MCP servers out of this message's turn only.
+	ForkSkipMCPServerIDs []uuid.UUID `json:"fork_skip_mcp_server_ids,omitempty" format:"uuid"`
 }
 
 // CreateChatMessageResponse is the response from adding a message to a chat.
@@ -2222,6 +2228,8 @@ type EditChatQueuedMessageRequest struct {
 	// message returns 409. Ending the edit of a paused chat's head sends
 	// it.
 	Editing *bool `json:"editing,omitempty"`
+	// With fork-mcp-availability, leaves these optional MCP servers out of this message's turn only.
+	ForkSkipMCPServerIDs []uuid.UUID `json:"fork_skip_mcp_server_ids,omitempty" format:"uuid"`
 }
 
 // ChatStreamMessagePart is a streamed message part update.

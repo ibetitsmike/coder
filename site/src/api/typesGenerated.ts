@@ -5261,6 +5261,10 @@ export interface CreateChatMessageRequest {
 	readonly model_config_id?: string;
 	readonly mcp_server_ids?: string[];
 	/**
+	 * With fork-mcp-availability, leaves these optional MCP servers out of this message's turn only.
+	 */
+	readonly fork_skip_mcp_server_ids?: readonly string[];
+	/**
 	 * Replaces the inline MCP servers. nil: no change, empty: remove all.
 	 */
 	readonly inline_mcp_servers?: InlineMCPServerRequest[];
@@ -5381,6 +5385,10 @@ export interface CreateChatRequest {
 	readonly reasoning_effort?: string;
 	readonly mcp_server_ids?: readonly string[];
 	readonly labels?: Record<string, string>;
+	/**
+	 * With fork-mcp-availability, leaves these optional MCP servers out of this message's turn only.
+	 */
+	readonly fork_skip_mcp_server_ids?: readonly string[];
 	/**
 	 * Declares client-executed tools that the LLM can invoke. This API is highly
 	 * experimental and highly subject to change.
@@ -6632,6 +6640,10 @@ export interface EditChatMessageRequest {
 	 * turn runs. When nil the current selection is preserved.
 	 */
 	readonly mcp_server_ids?: string[];
+	/**
+	 * With fork-mcp-availability, leaves these optional MCP servers out of this message's turn only.
+	 */
+	readonly fork_skip_mcp_server_ids?: readonly string[];
 }
 
 // From codersdk/chats.go
@@ -6679,6 +6691,10 @@ export interface EditChatQueuedMessageRequest {
 	 * it.
 	 */
 	readonly editing?: boolean;
+	/**
+	 * With fork-mcp-availability, leaves these optional MCP servers out of this message's turn only.
+	 */
+	readonly fork_skip_mcp_server_ids?: readonly string[];
 }
 
 // From codersdk/externalauth.go
