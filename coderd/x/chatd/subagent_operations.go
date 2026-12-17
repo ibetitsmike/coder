@@ -284,6 +284,9 @@ func (p *Server) resolveExploreToolSnapshot(
 			parent.PlanMode,
 			parent.ParentChatID,
 		)
+		if visibleConfigs, err = p.forkSkipParentTurnMCPServerConfigs(ctx, parent.ID, visibleConfigs); err != nil {
+			return nil, err
+		}
 		// Empty means the parent is not Explore, so all plan-filtered
 		// configs remain eligible. Populated means the parent is
 		// Explore, so only its persisted snapshot can pass.

@@ -30813,6 +30813,14 @@ const docTemplate = `{
                         "$ref": "#/definitions/codersdk.ChatInputPart"
                     }
                 },
+                "fork_skip_mcp_server_ids": {
+                    "description": "With fork-mcp-availability, leaves these optional MCP servers out of this message's turn only.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
                 "inline_mcp_servers": {
                     "description": "Replaces the inline MCP servers. nil: no change, empty: remove all.",
                     "type": "array",
@@ -30972,6 +30980,14 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/codersdk.ChatInputPart"
+                    }
+                },
+                "fork_skip_mcp_server_ids": {
+                    "description": "With fork-mcp-availability, leaves these optional MCP servers out of this message's turn only.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
                     }
                 },
                 "inline_mcp_servers": {
@@ -32685,6 +32701,14 @@ const docTemplate = `{
                         "$ref": "#/definitions/codersdk.ChatInputPart"
                     }
                 },
+                "fork_skip_mcp_server_ids": {
+                    "description": "With fork-mcp-availability, leaves these optional MCP servers out of this message's turn only.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
                 "mcp_server_ids": {
                     "description": "When set, replaces the chat's MCP server selection before the replacement\nturn runs. When nil the current selection is preserved.",
                     "type": "array",
@@ -32744,6 +32768,14 @@ const docTemplate = `{
                 "editing": {
                     "description": "Editing begins (true) or ends (false) an edit of the message. A\nchat has at most one message under edit; beginning another ends the\nfirst. While the chat is paused, beginning an edit on another\nmessage returns 409. Ending the edit of a paused chat's head sends\nit.",
                     "type": "boolean"
+                },
+                "fork_skip_mcp_server_ids": {
+                    "description": "With fork-mcp-availability, leaves these optional MCP servers out of this message's turn only.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
                 },
                 "model_config_id": {
                     "description": "ModelConfigID and ReasoningEffort require Content; sending either\nwithout it returns 400. Omitted values keep the stored ones.",
