@@ -31,6 +31,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkTaskTool,
 	ExperimentForkToolOrdering,
 	ExperimentForkChatScratch,
+	ExperimentForkDashboardGuide,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -129,6 +130,11 @@ const ExperimentForkToolOrdering Experiment = "fork-tool-ordering"
 // workspace and points TMPDIR of the commands that the chat runs at it, so
 // chats that share a workspace do not overwrite each other's temporary files.
 const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
+
+// ExperimentForkDashboardGuide adds the dashboard guide: a panel that answers
+// how-to questions about the dashboard with a configured chat model, points
+// at the real controls, and runs a flow only after the user confirms it.
+const ExperimentForkDashboardGuide Experiment = "fork-dashboard-guide"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".
