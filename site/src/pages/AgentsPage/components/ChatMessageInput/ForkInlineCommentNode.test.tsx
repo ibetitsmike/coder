@@ -26,36 +26,44 @@ import { ChatMessageInput, type ChatMessageInputRef } from "./ChatMessageInput";
 
 const renderInput = (
 	props: Partial<React.ComponentProps<typeof ChatMessageInput>> = {},
-	experiments: Experiment[] = ["fork-versioned-parts"],
+	experiments: Experiment[] | null = ["fork-versioned-parts"],
 ) => {
 	const inputRef = createRef<ChatMessageInputRef>();
 	const onChange = vi.fn();
+	const input = (
+		<ChatMessageInput
+			placeholder="Type a message..."
+			initialValue=""
+			onEnter={vi.fn()}
+			sendShortcut={DEFAULT_AGENT_CHAT_SEND_SHORTCUT}
+			disabled={false}
+			hasWorkspace={false}
+			aria-label="Chat message input"
+			{...props}
+			onChange={onChange}
+			ref={inputRef}
+		/>
+	);
+	// Null renders without a dashboard, so the experiment list is unknown.
 	render(
 		<QueryClientProvider client={createTestQueryClient()}>
-			<DashboardContext.Provider
-				value={{
-					entitlements: MockEntitlements,
-					experiments,
-					appearance: MockAppearanceConfig,
-					buildInfo: MockBuildInfo,
-					organizations: [MockDefaultOrganization],
-					showOrganizations: false,
-					canViewOrganizationSettings: false,
-				}}
-			>
-				<ChatMessageInput
-					placeholder="Type a message..."
-					initialValue=""
-					onEnter={vi.fn()}
-					sendShortcut={DEFAULT_AGENT_CHAT_SEND_SHORTCUT}
-					disabled={false}
-					hasWorkspace={false}
-					aria-label="Chat message input"
-					{...props}
-					onChange={onChange}
-					ref={inputRef}
-				/>
-			</DashboardContext.Provider>
+			{experiments ? (
+				<DashboardContext.Provider
+					value={{
+						entitlements: MockEntitlements,
+						experiments,
+						appearance: MockAppearanceConfig,
+						buildInfo: MockBuildInfo,
+						organizations: [MockDefaultOrganization],
+						showOrganizations: false,
+						canViewOrganizationSettings: false,
+					}}
+				>
+					{input}
+				</DashboardContext.Provider>
+			) : (
+				input
+			)}
 		</QueryClientProvider>,
 	);
 	return { inputRef, onChange };
@@ -196,6 +204,21 @@ describe("ForkInlineCommentNode", () => {
 		await waitFor(() => {
 			expect(requestContent(inputRef)).toEqual([{ type: "text", text }]);
 		});
+	});
+
+	it("keeps a saved draft's chips while the experiment list is unknown", async () => {
+		const draft = getEditableContentPayload(
+			MockInlineComments.content?.slice(0, 2) ?? [],
+			{ forkInlineComments: true },
+		);
+		renderInput(
+			{ initialValue: draft.text, initialEditorState: draft.editorState },
+			null,
+		);
+
+		expect(
+			await screen.findAllByRole("button", { name: "Remove comment" }),
+		).toHaveLength(2);
 	});
 
 	it("moves a comment that is not first ahead of the other parts", () => {

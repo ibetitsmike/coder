@@ -21,11 +21,12 @@ import {
 	type Spread,
 } from "lexical";
 import { MessageSquareQuoteIcon } from "lucide-react";
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
 import type {
 	ChatInlineCommentPayload,
 	ChatMessagePart,
 } from "#/api/typesGenerated";
+import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import { useForkExperiment } from "../ChatElements/tools/forkToolUtils";
 import { decodeForkInlineComment } from "../ChatElements/tools/forkVersionedParts";
 import {
@@ -168,13 +169,16 @@ export function $insertForkInlineComment(comment: ChatInlineCommentPayload) {
 /**
  * With the experiment off, turns each comment chip, such as one of a draft
  * saved while it was on, into plain text the user can see and send: the quote
- * as a Markdown block quote, then the comment.
+ * as a Markdown block quote, then the comment. DashboardProvider renders its
+ * children only once the experiment list has loaded, so without a dashboard
+ * the list is unknown and the chips stay.
  */
 export const ForkInlineCommentTextPlugin: React.FC = () => {
 	const [editor] = useLexicalComposerContext();
+	const hasExperiments = useContext(DashboardContext) !== undefined;
 	const enabled = useForkExperiment("fork-versioned-parts");
 	useEffect(() => {
-		if (enabled) {
+		if (enabled || !hasExperiments) {
 			return;
 		}
 		return editor.registerNodeTransform(ForkInlineCommentNode, (node) => {
@@ -194,7 +198,7 @@ export const ForkInlineCommentTextPlugin: React.FC = () => {
 			});
 			node.remove();
 		});
-	}, [editor, enabled]);
+	}, [editor, enabled, hasExperiments]);
 	return null;
 };
 

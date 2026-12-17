@@ -167,6 +167,7 @@ The pending message shows each comment from its payload until the server returns
 With the experiment on, an edit of a sent message restores each decodable comment as a chip and leaves its `text` out of the draft.
 With the experiment off, the edit keeps the `text` as plain text, so the server gets no `inline-comment` input part.
 With the experiment off, the composer turns each chip, such as one of a draft saved while the experiment was on, into plain text the user sees before sending: the quote as a Markdown block quote, a blank line, then the comment.
+It converts only once the experiment list is known: the dashboard renders the composer after the list loads, and a composer outside a dashboard keeps its chips.
 The draft keeps every comment and the send carries no `inline-comment` part, so the server does not reject it.
 
 ## Audience
