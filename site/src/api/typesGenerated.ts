@@ -6755,6 +6755,7 @@ export type Experiment =
 	| "fork-plugin-packs"
 	| "fork-sandbox-provisioner"
 	| "fork-secret-warnings"
+	| "fork-staged-attachments"
 	| "fork-subagent-isolation"
 	| "fork-task-tool"
 	| "fork-token-budget"
@@ -6859,6 +6860,7 @@ export const Experiments: Experiment[] = [
 	"fork-plugin-packs",
 	"fork-sandbox-provisioner",
 	"fork-secret-warnings",
+	"fork-staged-attachments",
 	"fork-subagent-isolation",
 	"fork-task-tool",
 	"fork-token-budget",
@@ -7598,6 +7600,20 @@ export interface ForkSavedWorkflowWriteParams {
 	 * has another ID. Nil leaves the write unconditional.
 	 */
 	readonly expect_id?: string;
+}
+
+// From codersdk/fork_staged_files.go
+/**
+ * ForkStagedFilePolicyValues are the staged file limits in force.
+ */
+export interface ForkStagedFilePolicyValues {
+	readonly max_file_bytes: number;
+	readonly max_chat_bytes: number;
+	readonly max_chat_files: number;
+	readonly max_organization_bytes: number;
+	readonly retention_seconds: number;
+	readonly allowed_media_types: readonly string[];
+	readonly blocked_media_types: readonly string[];
 }
 
 // From codersdk/fork_subagent_limits.go
