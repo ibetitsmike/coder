@@ -1798,6 +1798,8 @@ curl -X GET http://coder-server:8080/api/v2/chats/fork/organizations/{organizati
 
 `GET /api/v2/chats/fork/organizations/{organization}/members/{user}/workspace-reuse`
 
+Returns the member's workspace reuse preference and whether confirmation is required for them, given the organization policy. Experimental: requires the fork-workspace-reuse experiment.
+
 ### Parameters
 
 | Name           | In   | Type         | Required | Description              |
@@ -1838,6 +1840,8 @@ curl -X PUT http://coder-server:8080/api/v2/chats/fork/organizations/{organizati
 ```
 
 `PUT /api/v2/chats/fork/organizations/{organization}/members/{user}/workspace-reuse`
+
+Sets whether the member skips confirmation before a chat attaches an existing workspace. Only the member can set their own preference. When the organization requires confirmation, the opt-out has no effect. Experimental: requires the fork-workspace-reuse experiment.
 
 > Body parameter
 
@@ -2217,6 +2221,8 @@ curl -X GET http://coder-server:8080/api/v2/chats/fork/organizations/{organizati
 
 `GET /api/v2/chats/fork/organizations/{organization}/workspace-reuse-policy`
 
+Returns whether the organization requires confirmation before a chat attaches an existing workspace. Any organization member can read it. Experimental: requires the fork-workspace-reuse experiment.
+
 ### Parameters
 
 | Name           | In   | Type         | Required | Description     |
@@ -2254,6 +2260,8 @@ curl -X PUT http://coder-server:8080/api/v2/chats/fork/organizations/{organizati
 ```
 
 `PUT /api/v2/chats/fork/organizations/{organization}/workspace-reuse-policy`
+
+Sets whether the organization requires confirmation before a chat attaches an existing workspace. Only users who can update chat model configs in the organization can change it. Experimental: requires the fork-workspace-reuse experiment.
 
 > Body parameter
 
