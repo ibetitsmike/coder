@@ -379,6 +379,61 @@ describe("retrying a failed staged file", () => {
 		await userEvent.click(await screen.findByRole("button", retryButton));
 		await waitFor(() => expect(retry).toHaveBeenCalledTimes(2));
 	});
+
+	it("settles a retry on its own chat after the bubble switches chats", async () => {
+		const otherChatId = "chat-b";
+		const otherFile: ForkChatStagedFile = {
+			...MockForkChatStagedFileFailed,
+			id: "file-b",
+			chat_id: otherChatId,
+		};
+		const otherParts = [{ ...parts[0], file_id: otherFile.id }];
+		const list = vi
+			.spyOn(stagedApi, "getForkChatStagedFiles")
+			.mockResolvedValue([MockForkChatStagedFileFailed]);
+		const retried = createDeferred<ForkChatStagedFile>();
+		const retry = vi
+			.spyOn(stagedApi, "retryForkChatStagedFile")
+			.mockReturnValue(retried.promise);
+		const queryClient = createTestQueryClient();
+		const key = forkChatStagedFilesKey(chatId);
+		queryClient.setQueryDefaults(key, { gcTime: Number.POSITIVE_INFINITY });
+		const otherKey = forkChatStagedFilesKey(otherChatId);
+		const { rerender } = render(
+			<ForkStagedMessageFiles chatId={chatId} parts={parts} />,
+			{ wrapper: wrapper(queryClient, ["fork-staged-attachments"]) },
+		);
+
+		await userEvent.click(await screen.findByRole("button", retryButton));
+		await waitFor(() => expect(retry).toHaveBeenCalledWith(chatId, fileId));
+		list.mockResolvedValue([otherFile]);
+		rerender(
+			<ForkStagedMessageFiles chatId={otherChatId} parts={otherParts} />,
+		);
+		await waitFor(() =>
+			expect(queryClient.getQueryState(otherKey)?.status).toBe("success"),
+		);
+		const otherList = queryClient.getQueryData(otherKey);
+		const listCalls = list.mock.calls.length;
+		await act(async () => retried.resolve(MockForkChatStagedFilePending));
+
+		await waitFor(() =>
+			expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true),
+		);
+		expect(
+			queryClient
+				.getQueryData<ForkChatStagedFilesList>(key)
+				?.files.find((file) => file.id === fileId)?.state,
+		).toBe("pending");
+		expect(queryClient.getQueryData(otherKey)).toBe(otherList);
+		expect(queryClient.getQueryState(otherKey)?.isInvalidated).toBe(false);
+		expect(
+			list.mock.calls
+				.slice(listCalls)
+				.filter(([listedChatId]) => listedChatId === otherChatId),
+		).toEqual([]);
+		expect(retry).toHaveBeenCalledTimes(1);
+	});
 });
 
 const ComposerReader: React.FC<{ editing: boolean }> = ({ editing }) => {
