@@ -16,6 +16,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+
+	"github.com/coder/coder/v2/coderd/forkcompute/moduleref"
 )
 
 // ModulePool grants pool-only access. All admitted templates and their authors
@@ -29,12 +31,7 @@ type ModulePool struct {
 	imports   map[[sha256.Size]byte]bool
 }
 
-var (
-	moduleHost    = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
-	moduleAddress = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*/[a-zA-Z0-9][a-zA-Z0-9_-]*/[a-z0-9]+$`)
-	moduleVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
-	moduleToken   = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
-)
+var moduleToken = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 // ModulePoolFromEnv enables module policy only for an external daemon whose
 // authenticated provisioner key belongs to the configured organization.
@@ -70,7 +67,7 @@ func ModulePoolFromEnv(keyOrganization uuid.UUID, env []string) (*ModulePool, er
 		templates: make(map[string]bool),
 		imports:   make(map[[sha256.Size]byte]bool),
 	}
-	if !moduleHost.MatchString(pool.host) || len(pool.host) > 253 || pool.host == "registry.terraform.io" || !filepath.IsAbs(pool.tokenFile) {
+	if !moduleref.ValidHost(pool.host) || pool.host == "registry.terraform.io" || !filepath.IsAbs(pool.tokenFile) {
 		return nil, errors.New("Terraform module pool requires a private registry hostname and absolute token file path")
 	}
 	for _, raw := range strings.FieldsFunc(safeEnvironValue(env, prefix+"IMPORT_SHA256"), func(r rune) bool { return r == ',' }) {
@@ -197,7 +194,7 @@ func (p *ModulePool) scan(root string) ([]string, error) {
 			source := moduleLiteral(block.Body.Attributes["source"])
 			version := moduleLiteral(block.Body.Attributes["version"])
 			address, ok := strings.CutPrefix(source, p.host+"/")
-			if !ok || !moduleAddress.MatchString(address) || !moduleVersion.MatchString(version) {
+			if !ok || !moduleref.Valid(address, version) {
 				return fmt.Errorf("module.read requires source = %q and an exact x.y.z version", p.host+"/namespace/name/provider")
 			}
 			modules = append(modules, source+"@"+version)

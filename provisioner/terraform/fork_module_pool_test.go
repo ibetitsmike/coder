@@ -93,6 +93,8 @@ esac
 		{"OtherTemplate", uuid.NewString(), "main.tf", source, "not admitted"},
 		{"MissingTemplate", "", "main.tf", source, "not admitted"},
 		{"WrongHost", template, "main.tf", strings.ReplaceAll(source, "modules.example.test", "modules.example.test.attacker.test"), "module.read requires"},
+		{"OversizedVersion", template, "main.tf", strings.ReplaceAll(source, "1.2.0", "1000000000.0.0"), "module.read requires"},
+		{"OversizedName", template, "main.tf", strings.ReplaceAll(source, "/network/", "/"+strings.Repeat("n", 65)+"/"), "module.read requires"},
 		{"Unpinned", template, "main.tf", strings.ReplaceAll(source, "1.2.0", "~> 1.2"), "module.read requires"},
 		{"Local", template, "main.tf", `module "m" { source = "./local" }`, "module.read requires"},
 		{"Nested", template, "other/main.tf", source, "nested"},

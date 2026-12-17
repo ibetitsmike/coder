@@ -19,7 +19,12 @@ import (
 
 const moduleMaxArchive = 16 << 20
 
-var errModuleMissing = errors.New("module not published")
+var (
+	errModuleMissing   = errors.New("module not published")
+	errModuleRejected  = errors.New("module rejected: invalid archive, quota exceeded, or version pinned")
+	errModuleDigest    = errors.New("reviewed digest required")
+	errModuleIntegrity = errors.New("module integrity check failed")
+)
 
 type moduleRecord struct {
 	SHA256    string    `json:"sha256"`
@@ -40,7 +45,8 @@ type moduleStore struct {
 
 // A shared, private filesystem with advisory locks and atomic rename is
 // required. Serialize quota checks, cold misses and publication per profile,
-// including across coderd replicas. No credentials are kept in the manifest.
+// including across coderd replicas. Opening the store evicts expired
+// archives and updates the manifest, which holds no credentials.
 func (m *moduleRegistry) open(ctx context.Context, p Profile, cfg modulePolicy) (*moduleStore, error) {
 	policy, err := json.Marshal(cfg)
 	if err != nil {
@@ -58,14 +64,14 @@ func (m *moduleRegistry) open(ctx context.Context, p Profile, cfg modulePolicy) 
 	if err != nil || !ok {
 		return nil, errors.New("registry busy")
 	}
-	if err := s.load(); err != nil {
+	if err := s.loadAndEvictExpired(); err != nil {
 		_ = s.lock.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *moduleStore) load() error {
+func (s *moduleStore) loadAndEvictExpired() error {
 	data, err := os.ReadFile(filepath.Join(s.dir, "manifest.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -127,16 +133,16 @@ func (s *moduleStore) put(key string, data []byte, record moduleRecord) error {
 	record.StoredAt = time.Now().UTC()
 	old, exists := s.records[key]
 	if exists && record.SHA256 != old.SHA256 {
-		return errors.New("module version already pinned")
+		return errModuleRejected
 	}
 	if old.Size > 0 {
 		return nil
 	}
 	if record.Size > s.cfg.Quota-s.used || len(s.records) >= 10000 && !exists {
-		return errors.New("module quota exceeded")
+		return errModuleRejected
 	}
 	if err := validateModuleArchive(data); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errModuleRejected, err)
 	}
 	if err := s.write(s.file(key), data); err != nil {
 		return err
@@ -149,63 +155,32 @@ func (s *moduleStore) put(key string, data []byte, record moduleRecord) error {
 	return nil
 }
 
-func (s *moduleStore) serve(w http.ResponseWriter, key string) {
-	record := s.records[key]
+func (s *moduleStore) readArchive(key string) ([]byte, error) {
+	record, ok := s.records[key]
+	if !ok {
+		return nil, errModuleMissing
+	}
 	data, err := os.ReadFile(s.file(key))
 	if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != record.SHA256 {
-		http.Error(w, "module integrity check failed", http.StatusServiceUnavailable)
-		return
+		return nil, errModuleIntegrity
 	}
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("X-Module-SHA256", record.SHA256)
-	_, _ = w.Write(data)
+	return data, nil
 }
 
-func (s *moduleStore) manage(w http.ResponseWriter, r *http.Request, op, key string) {
-	record, exists := s.records[key]
-	if !exists && op != "upload" {
-		http.Error(w, "missing module "+key, http.StatusNotFound)
-		return
+func (s *moduleStore) publish(key string, data []byte) error {
+	record, ok := s.records[key]
+	if !ok {
+		return errModuleMissing
 	}
-	switch op {
-	case "upload":
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, moduleMaxArchive))
-		if err != nil {
-			http.Error(w, "invalid module body", http.StatusBadRequest)
-			return
-		}
-		if err = s.put(key, data, moduleRecord{}); err != nil {
-			if errors.Is(err, errModuleNested) {
-				http.Error(w, errModuleNested.Error(), http.StatusConflict)
-				return
-			}
-			http.Error(w, "module rejected: invalid archive, quota exceeded, or version pinned", http.StatusConflict)
-			return
-		}
-	case "review":
-		s.serve(w, key)
-		return
-	case "publish":
-		var input struct {
-			SHA256 string `json:"sha256"`
-		}
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
-		if err != nil || Decode(data, &input) != nil || input.SHA256 != record.SHA256 {
-			http.Error(w, "reviewed digest required", http.StatusConflict)
-			return
-		}
-		record.Published = true
-		s.records[key] = record
-		if err := s.save(); err != nil {
-			http.Error(w, "publish failed", http.StatusServiceUnavailable)
-			return
-		}
-	default:
-		http.NotFound(w, r)
-		return
+	var input struct {
+		SHA256 string `json:"sha256"`
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(s.records[key])
+	if Decode(data, &input) != nil || input.SHA256 != record.SHA256 {
+		return errModuleDigest
+	}
+	record.Published = true
+	s.records[key] = record
+	return s.save()
 }
 
 func (s *moduleStore) resolve(ctx context.Context, client *http.Client, address, version string) error {

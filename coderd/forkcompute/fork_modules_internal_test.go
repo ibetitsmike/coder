@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -128,6 +129,64 @@ func TestModulePrivatePublication(t *testing.T) {
 	require.Equal(t, 404, read("versions").Code)
 }
 
+func TestModuleUploadStorageFailure(t *testing.T) {
+	t.Parallel()
+	m, g := moduleFixture(t, testModulePrivatePolicy)
+	g.Admin, g.Binding = true, Binding{}
+	cfg, err := m.policy(g.Profile)
+	require.NoError(t, err)
+	store, err := m.open(t.Context(), g.Profile, cfg)
+	require.NoError(t, err)
+	require.NoError(t, store.lock.Close())
+	// A directory at the archive destination prevents atomic replacement,
+	// even when the test runs as root.
+	require.NoError(t, os.Mkdir(store.file(testModuleScope), 0o700))
+	resp := moduleRequest(m, g, http.MethodPost, "/upload/"+testModuleScope, moduleZip(t, `variable "cidr" {}`))
+	require.Equal(t, http.StatusServiceUnavailable, resp.Code, "archive persistence failure: %s", resp.Body)
+	require.NotContains(t, resp.Body.String(), m.dir)
+}
+
+type moduleClientWriter struct {
+	*httptest.ResponseRecorder
+	check func()
+}
+
+func (w moduleClientWriter) Write(data []byte) (int, error) {
+	w.check()
+	return w.ResponseRecorder.Write(data)
+}
+
+func TestModuleClientIOAllowsProbe(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m, g := moduleFixture(t, testModulePrivatePolicy)
+		admin := g
+		admin.Admin, admin.Binding = true, Binding{}
+		client := func(phase string) moduleClientWriter {
+			return moduleClientWriter{httptest.NewRecorder(), func() {
+				if _, err := m.Probe(t.Context(), g.Profile, g.Instance); err != nil {
+					t.Errorf("probe during %s: %v", phase, err)
+				}
+			}}
+		}
+		archive := moduleZip(t, `variable "cidr" {}`)
+		post := func(op string, body []byte) {
+			admin.Path = op + "/" + testModuleScope
+			req := httptest.NewRequest(http.MethodPost, "/"+admin.Path, io.TeeReader(bytes.NewReader(body), client(op)))
+			w := httptest.NewRecorder()
+			m.Execute(w, req, admin)
+			require.Equal(t, http.StatusOK, w.Code)
+		}
+		post("upload", archive)
+		post("publish", fmt.Appendf(nil, `{"sha256":"%x"}`, sha256.Sum256(archive)))
+		path := testModuleAddr + "1.2.0/module.zip"
+		g.Path = strings.TrimPrefix(path, "/")
+		w := client("download")
+		m.Execute(w, httptest.NewRequest(http.MethodGet, "https://"+testModuleHost+path, nil), g)
+		require.Equal(t, archive, w.Body.Bytes())
+	})
+}
+
 func TestModulePullThrough(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -237,8 +296,17 @@ func TestScanModuleSource(t *testing.T) {
 	suggested, err := ScanModuleSource("registry.terraform.io/ops/network/aws", "1.2.0", testModuleHost)
 	require.NoError(t, err)
 	require.Equal(t, "modules.example.org/ops/network/aws", suggested)
-	for _, source := range []string{"ops/network/aws//modules/helper", "git::https://other.example.org/network.git", "github.com/ops/network/aws", "../local"} {
+	for _, source := range []string{
+		"ops/network/AWS",
+		"registry-.example.org/ops/network/aws",
+		"ops/network/aws//modules/helper",
+		"git::https://other.example.org/network.git",
+		"github.com/ops/network/aws",
+		"../local",
+	} {
 		_, err = ScanModuleSource(source, "1.2.0", testModuleHost)
-		require.Error(t, err)
+		if err == nil {
+			t.Errorf("unexpectedly accepted %s", source)
+		}
 	}
 }
