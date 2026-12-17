@@ -169,6 +169,103 @@ func TestAgentConnRejectsCrossAgentRedirects(t *testing.T) {
 	}
 }
 
+// fallbackAcceptError marks an error reported when a fallback
+// listener's Accept itself fails, as opposed to an error from the
+// serve handler or from closing the accepted connection.
+type fallbackAcceptError struct{ err error }
+
+func (e fallbackAcceptError) Error() string {
+	return "fallback listener accept failed: " + e.err.Error()
+}
+
+func (e fallbackAcceptError) Unwrap() error { return e.err }
+
+// fallbackAcceptAndServe accepts one connection on ln and serves it in
+// a goroutine, mirroring the fallback listener goroutines in the SSH
+// and reconnecting PTY upgrade paths. A failed Accept is reported
+// wrapped and the handler is never invoked, so the handler cannot see
+// a nil connection. The accepted connection is closed before the
+// outcome is reported on the returned buffered channel.
+func fallbackAcceptAndServe(t *testing.T, ln net.Listener, serve func(net.Conn) error) <-chan error {
+	t.Helper()
+	acceptDone := make(chan error, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			acceptDone <- fallbackAcceptError{err: err}
+			return
+		}
+		servErr := serve(conn)
+		// Close the accepted connection before reporting completion so
+		// the report covers the connection's full lifetime.
+		acceptDone <- errors.Join(servErr, conn.Close())
+	}()
+	return acceptDone
+}
+
+// observeFallbackListener registers cleanup that closes the listener
+// and then observes the single reported result, so the goroutine's
+// outcome is checked even when the test returns early on a failed
+// assertion. Closing the listener unblocks a pending Accept, and the
+// net.ErrClosed error from that close is expected shutdown. Errors
+// from the handler's reads and writes are never swallowed, even when
+// they wrap net.ErrClosed.
+func observeFallbackListener(t *testing.T, ln net.Listener, acceptDone <-chan error) {
+	t.Helper()
+	t.Cleanup(func() {
+		require.NoError(t, ln.Close())
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), testutil.WaitShort)
+		defer cancel()
+		acceptErr := testutil.TryReceive(cleanupCtx, t, acceptDone)
+		var ae fallbackAcceptError
+		if errors.As(acceptErr, &ae) && errors.Is(ae.err, net.ErrClosed) {
+			return
+		}
+		require.NoError(t, acceptErr)
+	})
+}
+
+// TestFallbackListenerReportsFailedAccept is the failed-Accept
+// regression for the shared fallback listener goroutine used by the
+// SSH and reconnecting PTY upgrade tests. It closes a real listener
+// before Accept runs, so the goroutine must report a wrapped accept
+// error and never hand the nil connection to the handler.
+func TestFallbackListenerReportsFailedAccept(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitShort)
+
+	tailnetConn, err := tailnet.NewConn(&tailnet.Options{
+		Addresses: []netip.Prefix{tailnet.TailscaleServicePrefix.RandomPrefix()},
+		Logger:    testutil.Logger(t),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		assert.NoError(t, tailnetConn.Close())
+	})
+
+	ln, err := tailnetConn.Listen("tcp", fmt.Sprintf(":%d", workspacesdk.AgentStandardSSHPort))
+	require.NoError(t, err)
+
+	// Closing the listener before Accept runs is the failed accept the
+	// shared fallback goroutine must survive.
+	require.NoError(t, ln.Close())
+
+	var handlerRan atomic.Bool
+	acceptDone := fallbackAcceptAndServe(t, ln, func(conn net.Conn) error {
+		handlerRan.Store(true)
+		return nil
+	})
+
+	// The goroutine must report the failed accept, not invoke the
+	// handler with the nil connection Accept returned.
+	acceptErr := testutil.TryReceive(ctx, t, acceptDone)
+	require.Error(t, acceptErr)
+	var ae fallbackAcceptError
+	require.ErrorAs(t, acceptErr, &ae)
+	require.ErrorIs(t, acceptErr, net.ErrClosed)
+	require.False(t, handlerRan.Load(), "handler must not run after a failed accept")
+}
+
 // TestAgentConnAppHTTPClientRefusesRedirects verifies the app HTTP client does
 // not follow redirects.
 func TestAgentConnAppHTTPClientRefusesRedirects(t *testing.T) {
@@ -220,14 +317,11 @@ func TestAgent_SSHUpgrade_Fallback(t *testing.T) {
 
 	ln, err := agentConn.Listen("tcp", fmt.Sprintf(":%d", workspacesdk.AgentStandardSSHPort))
 	require.NoError(t, err)
-	defer ln.Close()
-	go func() {
-		conn, err := ln.Accept()
-		assert.NoError(t, err)
-		defer conn.Close()
-		_, err = conn.Write([]byte("hello world"))
-		assert.NoError(t, err)
-	}()
+	acceptDone := fallbackAcceptAndServe(t, ln, func(conn net.Conn) error {
+		_, err := conn.Write([]byte("hello world"))
+		return err
+	})
+	observeFallbackListener(t, ln, acceptDone)
 
 	conn := workspacesdk.NewAgentConn(clientConn, workspacesdk.AgentConnOptions{
 		AgentID: agentID,
@@ -271,21 +365,20 @@ func TestAgent_ReconnectingPTYUpgrade_Fallback(t *testing.T) {
 
 	ln, err := agentConn.Listen("tcp", fmt.Sprintf(":%d", workspacesdk.AgentReconnectingPTYPort))
 	require.NoError(t, err)
-	defer ln.Close()
-	go func() {
-		conn, err := ln.Accept()
-		assert.NoError(t, err)
-		defer conn.Close()
+	acceptDone := fallbackAcceptAndServe(t, ln, func(conn net.Conn) error {
 		// Read in the init message.
 		rawLen := make([]byte, 2)
-		_, err = io.ReadFull(conn, rawLen)
-		assert.NoError(t, err)
-		_, err = io.ReadFull(conn, make([]byte, binary.LittleEndian.Uint16(rawLen)))
-		assert.NoError(t, err)
+		if _, err := io.ReadFull(conn, rawLen); err != nil {
+			return fmt.Errorf("reconnecting PTY fallback listener read init length failed: %w", err)
+		}
+		if _, err := io.ReadFull(conn, make([]byte, binary.LittleEndian.Uint16(rawLen))); err != nil {
+			return fmt.Errorf("reconnecting PTY fallback listener read init message failed: %w", err)
+		}
 		// Reply with some bytes.
-		_, err = conn.Write([]byte("hello world"))
-		assert.NoError(t, err)
-	}()
+		_, err := conn.Write([]byte("hello world"))
+		return err
+	})
+	observeFallbackListener(t, ln, acceptDone)
 
 	conn := workspacesdk.NewAgentConn(clientConn, workspacesdk.AgentConnOptions{
 		AgentID: agentID,
