@@ -151,6 +151,37 @@ func TestForkDashboardGuideAsk(t *testing.T) {
 		require.NoError(t, ask())
 	})
 
+	t.Run("DeniedToNonMemberOwner", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, db, _, model := setup(t, enabled, chattest.OpenAINonStreamingResponse(`{"answer":"Open Agents and send a message.","guide_id":"start_chat"}`))
+		// The site owner may create chat objects in any organization, but
+		// createChat still requires membership. Give the other organization
+		// a default model, so only the membership check keeps the question
+		// from the model.
+		other := dbgen.Organization(t, db, database.Organization{})
+		providers, err := client.AIProviders(ctx, codersdk.AIProvidersFilter{})
+		require.NoError(t, err)
+		providerIndex := slices.IndexFunc(providers, func(p codersdk.AIProvider) bool {
+			return strings.HasPrefix(p.Name, "test-guide-")
+		})
+		require.GreaterOrEqual(t, providerIndex, 0)
+		_, err = client.CreateChatModel(ctx, other.ID, codersdk.CreateChatModelRequest{
+			AIProviderID: &providers[providerIndex].ID,
+			Model:        "gpt-4.1",
+			ContextLimit: ptr.Ref(int64(4096)),
+			IsDefault:    ptr.Ref(true),
+		})
+		require.NoError(t, err)
+
+		_, err = client.ForkDashboardGuideAsk(ctx, other.ID, codersdk.ForkDashboardGuideAskRequest{
+			Question: "How do I start a chat?",
+		})
+		sdkErr := requireSDKError(t, err, http.StatusForbidden)
+		require.Contains(t, sdkErr.Message, "not a member")
+		require.Empty(t, model(), "a non-member's question must not reach the model")
+	})
+
 	t.Run("FlagOff", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
