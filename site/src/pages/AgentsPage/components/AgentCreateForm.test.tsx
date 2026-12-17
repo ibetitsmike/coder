@@ -1261,3 +1261,123 @@ describe("AgentCreateForm with fork-secret-warnings", () => {
 		await waitFor(() => expect(composerText()).toBe(oneLineSecret));
 	});
 });
+
+describe("AgentCreateForm with fork-staged-attachments", () => {
+	const experiments: TypesGen.Experiment[] = ["fork-staged-attachments"];
+	const chatCreateKey = permittedOrganizationsKey({
+		object: { resource_type: "chat", owner_id: "me" },
+		action: "create",
+	});
+
+	const createStagingQueryClient = () => {
+		const queryClient = createQueryClient();
+		queryClient.setQueryData(organizationChatModelsKey(MockOrganization2.id), {
+			...mockModelCatalog,
+			models: mockModelCatalog.models.map((model) => ({
+				...model,
+				organization_id: MockOrganization2.id,
+			})),
+		});
+		queryClient.setQueryData(
+			userChatPersonalModelOverridesKey(MockOrganization2.id, "me"),
+			mockPersonalModelOverrides,
+		);
+		queryClient.setQueryData(mcpServerConfigsKey(MockOrganization2.id), []);
+		return queryClient;
+	};
+
+	const pickOrganization2 = async () => {
+		await user().click(screen.getByRole("button", { name: /^Organization:/ }));
+		await user().click(await screen.findByText("My Organization 2"));
+	};
+
+	beforeEach(() => {
+		localStorage.clear();
+		dashboard.showOrganizations = true;
+		vi.spyOn(toast, "warning");
+	});
+
+	it("drops the staged files when an organization change is confirmed", async () => {
+		const { onCreateChat } = renderForm(
+			{},
+			{ queryClient: createStagingQueryClient(), experiments },
+		);
+
+		await attachZipFile();
+		await pickOrganization2();
+		await user().click(await screen.findByRole("button", { name: "Continue" }));
+		await submitMessage("inspect this archive");
+
+		await waitFor(() => expect(onCreateChat).toHaveBeenCalledTimes(1));
+		const options = submittedOptions(onCreateChat);
+		expect(options.organizationId).toBe(MockOrganization2.id);
+		expect(options.forkStaging).toBeUndefined();
+	});
+
+	it("drops staged files and inline attachments together on a confirmed organization change", async () => {
+		const uploadChatFile = vi
+			.spyOn(API.experimental, "uploadChatFile")
+			.mockResolvedValue({ id: "inline-image" });
+		// The composer warms the browser cache with the uploaded file.
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+		const { onCreateChat } = renderForm(
+			{},
+			{ queryClient: createStagingQueryClient(), experiments },
+		);
+
+		await attachImageFile();
+		await attachZipFile();
+		await pickOrganization2();
+		await user().click(await screen.findByRole("button", { name: "Continue" }));
+		await submitMessage("inspect these files");
+
+		await waitFor(() => expect(onCreateChat).toHaveBeenCalledTimes(1));
+		expect(uploadChatFile).toHaveBeenCalledOnce();
+		const options = submittedOptions(onCreateChat);
+		expect(options.organizationId).toBe(MockOrganization2.id);
+		expect(options.forkStaging).toBeUndefined();
+		expect(options.fileIDs ?? []).toEqual([]);
+	});
+
+	it("keeps the staged files when an organization change is cancelled", async () => {
+		const { onCreateChat } = renderForm(
+			{},
+			{ queryClient: createStagingQueryClient(), experiments },
+		);
+
+		await attachZipFile();
+		await pickOrganization2();
+		await user().click(await screen.findByRole("button", { name: /cancel/i }));
+		await submitMessage("inspect this archive");
+
+		await waitFor(() => expect(onCreateChat).toHaveBeenCalledTimes(1));
+		const options = submittedOptions(onCreateChat);
+		expect(options.organizationId).toBe(MockDefaultOrganization.id);
+		expect(options.forkStaging).toEqual(expect.anything());
+	});
+
+	it("drops the staged files when the organization changes without a prompt", async () => {
+		localStorage.setItem(
+			selectedOrganizationIdStorageKey,
+			MockOrganization2.id,
+		);
+		const queryClient = createStagingQueryClient();
+		const { onCreateChat } = renderForm({}, { queryClient, experiments });
+
+		await attachZipFile();
+		act(() =>
+			queryClient.setQueryData(chatCreateKey, [MockDefaultOrganization]),
+		);
+		await waitFor(() =>
+			expect(toast.warning).toHaveBeenCalledWith(
+				"Removed 1 file that waits for a workspace",
+			),
+		);
+		await submitMessage("inspect this archive");
+
+		await waitFor(() => expect(onCreateChat).toHaveBeenCalledTimes(1));
+		const options = submittedOptions(onCreateChat);
+		expect(options.organizationId).toBe(MockDefaultOrganization.id);
+		expect(options.forkStaging).toBeUndefined();
+	});
+});

@@ -556,7 +556,7 @@ describe("useForkEditStagedFiles", () => {
 	it("drops a removed file until another edit starts", () => {
 		const { result, rerender } = renderEdit();
 
-		act(() => result.current.props?.onRemove("staged-1"));
+		act(() => result.current.props?.onRemove?.("staged-1"));
 		expect(result.current.ids).toEqual(["staged-2"]);
 		expect(result.current.props?.entries.map((entry) => entry.id)).toEqual([
 			"staged-2",

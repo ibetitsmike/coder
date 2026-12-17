@@ -43,6 +43,7 @@ import { AgentPageHeader } from "../components/AgentPageHeader";
 import { ChimeButton } from "../components/ChimeButton";
 import { ProjectPage } from "../components/ProjectPage/ProjectPage";
 import { WebPushButton } from "../components/WebPushButton";
+import type { WorkspaceFileUpload } from "../hooks/useWorkspaceFileUploads";
 import { isAbortError } from "../utils/chatAttachments";
 import {
 	buildChatInputContent,
@@ -298,6 +299,7 @@ const AgentCreatePageContent: React.FC<AgentCreatePageContentProps> = ({
 		planMode,
 		agentType,
 		uploadWorkspaceFiles,
+		forkStaging,
 	}: CreateChatOptions) => {
 		const content = buildChatInputContent({ message, composerParts }).content;
 		if (fileIDs) {
@@ -310,7 +312,7 @@ const AgentCreatePageContent: React.FC<AgentCreatePageContentProps> = ({
 			// Workspace files need the chat ID to upload, so the chat is
 			// created idle without content and the first message follows
 			// after the uploads land.
-			content: uploadWorkspaceFiles ? [] : content,
+			content: uploadWorkspaceFiles || forkStaging ? [] : content,
 			workspace_id: workspaceId,
 			mcp_server_ids:
 				mcpServerIds && mcpServerIds.length > 0 ? mcpServerIds : undefined,
@@ -323,25 +325,42 @@ const AgentCreatePageContent: React.FC<AgentCreatePageContentProps> = ({
 		};
 		const createdChat = await createMutation.mutateAsync(createRequest);
 
-		if (uploadWorkspaceFiles) {
-			let uploaded: Awaited<ReturnType<typeof uploadWorkspaceFiles>>;
+		if (uploadWorkspaceFiles || forkStaging) {
+			let uploaded: readonly WorkspaceFileUpload[] = [];
+			let uploadError: unknown;
+			let uploadFailed = false;
 			try {
-				uploaded = await uploadWorkspaceFiles(createdChat.id);
+				if (forkStaging) {
+					await forkStaging.stage(createdChat.id);
+				}
+				if (uploadWorkspaceFiles) {
+					uploaded = await uploadWorkspaceFiles(createdChat.id);
+				}
 			} catch (error) {
+				uploadFailed = true;
+				uploadError = error;
+			}
+			if (uploadFailed) {
 				// The empty chat never started generating, so archiving it
 				// right away is the cleanup path; retry creates a fresh one.
+				// An archived chat refuses the cancels, so they go first.
+				await forkStaging?.discard();
 				archiveUnusedChat(createdChat.id);
-				if (!isAbortError(error)) {
+				if (!isAbortError(uploadError)) {
 					toast.error(
-						getErrorMessage(error, "Failed to upload files to the workspace."),
+						getErrorMessage(
+							uploadError,
+							"Failed to upload files to the workspace.",
+						),
 					);
 				}
-				throw error;
+				throw uploadError;
 			}
 			const failedCount = uploaded.filter(
 				(upload) => upload.status !== "uploaded" || !upload.response,
 			).length;
 			if (failedCount > 0) {
+				await forkStaging?.discard();
 				archiveUnusedChat(createdChat.id);
 				toast.error(
 					`${failedCount} file${failedCount > 1 ? "s" : ""} failed to upload to the workspace. Remove or retry the failed files, then send again.`,
@@ -361,6 +380,9 @@ const AgentCreatePageContent: React.FC<AgentCreatePageContentProps> = ({
 						workspaceId: upload.response.workspace_id,
 					}),
 				);
+			}
+			for (const fileId of forkStaging?.commit() ?? []) {
+				content.push({ type: "fork-staged-file", file_id: fileId });
 			}
 			// All entries removed mid-upload leaves nothing to say; the
 			// idle chat behaves like a plain empty create.
@@ -389,7 +411,12 @@ const AgentCreatePageContent: React.FC<AgentCreatePageContentProps> = ({
 				}
 				// Without the message the fresh chat is an empty shell, so
 				// archive it and stay on the composer with the draft intact;
-				// a retry re-creates the chat and re-uploads.
+				// a retry re-creates the chat and re-uploads. The cancels of
+				// the staged files go first, and the server keeps the files
+				// of a message that it took.
+				if (sendFailed) {
+					await forkStaging?.discard();
+				}
 				if (sendFailed && !(await archiveChatAfterFailedSend(createdChat.id))) {
 					toast.error(
 						getErrorMessage(sendError, "Failed to send the message."),

@@ -24,6 +24,10 @@ import {
 	persistedAttachmentsStorageKey,
 	useFileAttachments,
 } from "../hooks/useFileAttachments";
+import {
+	type ForkNewChatStaging,
+	useForkNewChatStagedFiles,
+} from "../hooks/useForkNewChatStagedFiles";
 import { useForkSecretDraftGuard } from "../hooks/useForkSecretGuards";
 import {
 	useWorkspaceFileUploads,
@@ -122,6 +126,8 @@ export type CreateChatOptions = {
 	uploadWorkspaceFiles?: (
 		chatId: string,
 	) => Promise<readonly WorkspaceFileUpload[]>;
+	/** Stages files for the new chat, like uploadWorkspaceFiles. */
+	forkStaging?: ForkNewChatStaging;
 };
 
 /**
@@ -815,6 +821,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 		message: string,
 		fileIDs?: string[],
 		uploadWorkspaceFiles?: CreateChatOptions["uploadWorkspaceFiles"],
+		forkStaging?: ForkNewChatStaging,
 	) => {
 		submitDraft();
 		await onCreateChat({
@@ -833,6 +840,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 			planMode: planModeEnabled ? "plan" : undefined,
 			agentType: forkAgentType.agentType,
 			uploadWorkspaceFiles,
+			forkStaging,
 		}).catch((err) => {
 			resetDraft();
 			throw err;
@@ -857,6 +865,10 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 	const [isSubmitSequencePending, setIsSubmitSequencePending] = useState(false);
 	const submitInFlightRef = useRef(false);
 	const isSubmitPending = isCreating || isSubmitSequencePending;
+	const forkStaged = useForkNewChatStagedFiles(
+		!canUploadWorkspaceFiles && !isSubmitPending,
+		organizationId,
+	);
 
 	// Workspace files can only upload into a workspace whose agent is
 	// connected. An explicit scope change that loses that (deselecting,
@@ -936,7 +948,12 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 				? uploadQueuedWorkspaceFiles
 				: undefined;
 		try {
-			await handleSend(message, fileArg, uploadWorkspaceFiles);
+			await handleSend(
+				message,
+				fileArg,
+				uploadWorkspaceFiles,
+				forkStaged.count > 0 ? forkStaged.staging : undefined,
+			);
 		} catch {
 			// Attachments and queued files preserved for retry.
 			submitInFlightRef.current = false;
@@ -945,6 +962,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 		}
 		resetAttachments();
 		resetWorkspaceUploads();
+		forkStaged.reset();
 	};
 
 	const [prefillFile] = useState(() =>
@@ -1053,7 +1071,9 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 									// same confirmation.
 									if (
 										orgChanged &&
-										(attachments.length > 0 || workspaceUploadCount > 0)
+										(attachments.length > 0 ||
+											workspaceUploadCount > 0 ||
+											forkStaged.count > 0)
 									) {
 										setPendingOrgChange(newOrg);
 										return;
@@ -1150,6 +1170,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 						unavailableMessage: workspaceUploadUnavailableMessage,
 						deferred: true,
 					}}
+					forkStagedFiles={forkStaged.props}
 					mcpServers={mcpServers}
 					chatOrganizationId={organizationId}
 					chatProjectId={chatProjectId}
@@ -1200,6 +1221,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 						return;
 					}
 					resetAttachments();
+					forkStaged.reset();
 					setSelectedWorkspaceId(null);
 					selectOrganization(pendingOrgChange);
 				}}

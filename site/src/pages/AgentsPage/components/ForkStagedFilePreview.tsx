@@ -26,7 +26,8 @@ export type ForkStagedFilesProps = {
 	// Present only while the chat has no workspace that takes uploads.
 	onStage?: (files: File[]) => void;
 	onRetry: (id: string) => void;
-	onRemove: (id: string) => void;
+	// Absent while a message that holds the files is being sent.
+	onRemove?: (id: string) => void;
 };
 
 /**
@@ -96,12 +97,14 @@ export const ForkStagedFilePreview: React.FC<ForkStagedFilesProps> = ({
 							<RotateCcwIcon className="size-3.5" />
 						</ComposerFileChipAction>
 					)}
-					<ComposerFileChipAction
-						aria-label={`Remove ${entry.name}`}
-						onClick={() => onRemove(entry.id)}
-					>
-						<XIcon className="size-3.5" />
-					</ComposerFileChipAction>
+					{onRemove && (
+						<ComposerFileChipAction
+							aria-label={`Remove ${entry.name}`}
+							onClick={() => onRemove(entry.id)}
+						>
+							<XIcon className="size-3.5" />
+						</ComposerFileChipAction>
+					)}
 				</ComposerFileChip>
 			))}
 		</div>
