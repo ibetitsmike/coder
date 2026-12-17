@@ -201,6 +201,61 @@ describe("useForkStagedFiles", () => {
 		expect(result.current.entries).toEqual([]);
 	});
 
+	it("drops a removed file whose canceled retry still succeeds", async () => {
+		const retried = createDeferred<ForkChatStagedFile>();
+		const upload = vi
+			.spyOn(stagedApi, "uploadForkChatStagedFile")
+			.mockRejectedValueOnce(new Error("Network Error"))
+			.mockImplementationOnce(() => retried.promise);
+		const cancel = vi
+			.spyOn(stagedApi, "cancelForkChatStagedFileUpload")
+			.mockResolvedValue(undefined);
+		const { list, result } = renderStaged();
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+		const afterFailure = createDeferred<ForkChatStagedFile[]>();
+		list.mockImplementation(() => afterFailure.promise);
+		const expectNothingSendable = () => {
+			expect(result.current.entries).toEqual([]);
+			expect(result.current.sendableIds).toEqual([]);
+		};
+
+		// The server stored the file, but the response was lost, and the list
+		// that would show the file is still on its way.
+		act(() => result.current.stage([zip("a.zip")]));
+		await waitFor(() =>
+			expect(result.current.entries).toMatchObject([{ status: "error" }]),
+		);
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		const uploadId = upload.mock.calls[0][2].uploadId;
+
+		act(() => result.current.retry(uploadId));
+		await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+		expect(upload.mock.calls[1][2].uploadId).toBe(uploadId);
+
+		await act(async () =>
+			afterFailure.resolve([stagedFile("a", "staged", uploadId)]),
+		);
+		await waitFor(() => expect(result.current.sendableIds).toEqual(["a"]));
+		expect(result.current.entries).toMatchObject([{ id: "a" }]);
+
+		list.mockResolvedValue([]);
+		act(() => result.current.remove("a"));
+		expectNothingSendable();
+		await waitFor(() => expect(cancel).toHaveBeenCalledWith(chatId, uploadId));
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+		await act(async () => {});
+		expectNothingSendable();
+
+		// The aborted retry still reports success while the next list runs.
+		const afterRetry = createDeferred<ForkChatStagedFile[]>();
+		list.mockImplementation(() => afterRetry.promise);
+		await act(async () => retried.resolve(stagedFile("a", "staged", uploadId)));
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(4));
+		expectNothingSendable();
+		await act(async () => afterRetry.resolve([]));
+		expectNothingSendable();
+	});
+
 	it("keeps a failed upload apart from another file of the same name", async () => {
 		vi.spyOn(stagedApi, "uploadForkChatStagedFile").mockRejectedValue(
 			new Error("Network Error"),

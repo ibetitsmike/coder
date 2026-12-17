@@ -222,6 +222,11 @@ export function useForkStagedFiles(
 				signal: controller.signal,
 				onProgress: (progress) => updateLocal(id, { progress }),
 			});
+			// A removal canceled the upload by its ID, so the stored row only
+			// waits for the server to drop it.
+			if (controller.signal.aborted) {
+				return;
+			}
 			const seq = nextForkStagedFilesSeq();
 			setUploaded((current) =>
 				new Map(current).set(staged.id, { file: staged, seq }),
