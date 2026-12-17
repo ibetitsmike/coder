@@ -403,6 +403,37 @@ func (f *forkQuerier) DeleteExpiredChatStagedFiles(ctx context.Context, arg fork
 	return f.db.DeleteExpiredChatStagedFiles(ctx, arg)
 }
 
+// The queue and submission of staged files change the chat, so they
+// authorize as an update of it.
+
+func (f *forkQuerier) QueueChatStagedFiles(ctx context.Context, arg forkdb.QueueChatStagedFilesParams) ([]uuid.UUID, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return nil, err
+	}
+	return f.db.QueueChatStagedFiles(ctx, arg)
+}
+
+func (f *forkQuerier) ReleaseChatStagedFilesFromQueuedMessage(ctx context.Context, arg forkdb.ReleaseChatStagedFilesFromQueuedMessageParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.ReleaseChatStagedFilesFromQueuedMessage(ctx, arg)
+}
+
+func (f *forkQuerier) SubmitChatStagedFiles(ctx context.Context, arg forkdb.SubmitChatStagedFilesParams) ([]uuid.UUID, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return nil, err
+	}
+	return f.db.SubmitChatStagedFiles(ctx, arg)
+}
+
+func (f *forkQuerier) PromoteQueuedChatStagedFiles(ctx context.Context, arg forkdb.PromoteQueuedChatStagedFilesParams) ([]uuid.UUID, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return nil, err
+	}
+	return f.db.PromoteQueuedChatStagedFiles(ctx, arg)
+}
+
 // GetChatSubagentByChatID authorizes through the owning chat.
 func (f *forkQuerier) GetChatSubagentByChatID(ctx context.Context, chatID uuid.UUID) (forkdb.ChatSubagent, error) {
 	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {

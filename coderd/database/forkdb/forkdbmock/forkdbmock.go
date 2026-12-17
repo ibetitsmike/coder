@@ -2427,6 +2427,36 @@ func (mr *MockStoreMockRecorder) MarkWorkflowStepsReusedByRun(ctx, runID any) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkWorkflowStepsReusedByRun", reflect.TypeOf((*MockStore)(nil).MarkWorkflowStepsReusedByRun), ctx, runID)
 }
 
+// PromoteQueuedChatStagedFiles mocks base method.
+func (m *MockStore) PromoteQueuedChatStagedFiles(ctx context.Context, arg forkdb.PromoteQueuedChatStagedFilesParams) ([]uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PromoteQueuedChatStagedFiles", ctx, arg)
+	ret0, _ := ret[0].([]uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PromoteQueuedChatStagedFiles indicates an expected call of PromoteQueuedChatStagedFiles.
+func (mr *MockStoreMockRecorder) PromoteQueuedChatStagedFiles(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PromoteQueuedChatStagedFiles", reflect.TypeOf((*MockStore)(nil).PromoteQueuedChatStagedFiles), ctx, arg)
+}
+
+// QueueChatStagedFiles mocks base method.
+func (m *MockStore) QueueChatStagedFiles(ctx context.Context, arg forkdb.QueueChatStagedFilesParams) ([]uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "QueueChatStagedFiles", ctx, arg)
+	ret0, _ := ret[0].([]uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// QueueChatStagedFiles indicates an expected call of QueueChatStagedFiles.
+func (mr *MockStoreMockRecorder) QueueChatStagedFiles(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "QueueChatStagedFiles", reflect.TypeOf((*MockStore)(nil).QueueChatStagedFiles), ctx, arg)
+}
+
 // RecordPullRequestWatchPoll mocks base method.
 func (m *MockStore) RecordPullRequestWatchPoll(ctx context.Context, arg forkdb.RecordPullRequestWatchPollParams) (int64, error) {
 	m.ctrl.T.Helper()
@@ -2440,6 +2470,21 @@ func (m *MockStore) RecordPullRequestWatchPoll(ctx context.Context, arg forkdb.R
 func (mr *MockStoreMockRecorder) RecordPullRequestWatchPoll(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordPullRequestWatchPoll", reflect.TypeOf((*MockStore)(nil).RecordPullRequestWatchPoll), ctx, arg)
+}
+
+// ReleaseChatStagedFilesFromQueuedMessage mocks base method.
+func (m *MockStore) ReleaseChatStagedFilesFromQueuedMessage(ctx context.Context, arg forkdb.ReleaseChatStagedFilesFromQueuedMessageParams) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReleaseChatStagedFilesFromQueuedMessage", ctx, arg)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReleaseChatStagedFilesFromQueuedMessage indicates an expected call of ReleaseChatStagedFilesFromQueuedMessage.
+func (mr *MockStoreMockRecorder) ReleaseChatStagedFilesFromQueuedMessage(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReleaseChatStagedFilesFromQueuedMessage", reflect.TypeOf((*MockStore)(nil).ReleaseChatStagedFilesFromQueuedMessage), ctx, arg)
 }
 
 // ReleasePluginLeases mocks base method.
@@ -2586,6 +2631,21 @@ func (m *MockStore) ShareUserSavedWorkflowByName(ctx context.Context, arg forkdb
 func (mr *MockStoreMockRecorder) ShareUserSavedWorkflowByName(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ShareUserSavedWorkflowByName", reflect.TypeOf((*MockStore)(nil).ShareUserSavedWorkflowByName), ctx, arg)
+}
+
+// SubmitChatStagedFiles mocks base method.
+func (m *MockStore) SubmitChatStagedFiles(ctx context.Context, arg forkdb.SubmitChatStagedFilesParams) ([]uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SubmitChatStagedFiles", ctx, arg)
+	ret0, _ := ret[0].([]uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SubmitChatStagedFiles indicates an expected call of SubmitChatStagedFiles.
+func (mr *MockStoreMockRecorder) SubmitChatStagedFiles(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SubmitChatStagedFiles", reflect.TypeOf((*MockStore)(nil).SubmitChatStagedFiles), ctx, arg)
 }
 
 // SumChatCostMicrosSince mocks base method.

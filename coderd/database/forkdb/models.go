@@ -412,17 +412,18 @@ type ChatSecretAnswer struct {
 
 // Chat attachments held by the server until the chat has a workspace. size_bytes is reserved against the quota from the start of the upload. Every state but delivered holds its bytes.
 type ChatStagedFile struct {
-	ID                   uuid.UUID     `db:"id" json:"id"`
-	ChatID               uuid.UUID     `db:"chat_id" json:"chat_id"`
-	OwnerID              uuid.UUID     `db:"owner_id" json:"owner_id"`
-	OrganizationID       uuid.UUID     `db:"organization_id" json:"organization_id"`
-	Name                 string        `db:"name" json:"name"`
-	MediaType            string        `db:"media_type" json:"media_type"`
-	SizeBytes            int64         `db:"size_bytes" json:"size_bytes"`
-	ReceivedBytes        int64         `db:"received_bytes" json:"received_bytes"`
-	Sha256               []byte        `db:"sha256" json:"sha256"`
-	State                string        `db:"state" json:"state"`
-	MessageID            sql.NullInt64 `db:"message_id" json:"message_id"`
+	ID             uuid.UUID     `db:"id" json:"id"`
+	ChatID         uuid.UUID     `db:"chat_id" json:"chat_id"`
+	OwnerID        uuid.UUID     `db:"owner_id" json:"owner_id"`
+	OrganizationID uuid.UUID     `db:"organization_id" json:"organization_id"`
+	Name           string        `db:"name" json:"name"`
+	MediaType      string        `db:"media_type" json:"media_type"`
+	SizeBytes      int64         `db:"size_bytes" json:"size_bytes"`
+	ReceivedBytes  int64         `db:"received_bytes" json:"received_bytes"`
+	Sha256         []byte        `db:"sha256" json:"sha256"`
+	State          string        `db:"state" json:"state"`
+	MessageID      sql.NullInt64 `db:"message_id" json:"message_id"`
+	// The workspace that the file may be delivered to. It is the binding of the chat when the owner sent the file, or the first binding after that. A file is never delivered to another workspace.
 	TargetWorkspaceID    uuid.NullUUID `db:"target_workspace_id" json:"target_workspace_id"`
 	AttemptID            uuid.NullUUID `db:"attempt_id" json:"attempt_id"`
 	LeaseExpiresAt       sql.NullTime  `db:"lease_expires_at" json:"lease_expires_at"`
@@ -434,6 +435,8 @@ type ChatStagedFile struct {
 	CreatedAt            time.Time     `db:"created_at" json:"created_at"`
 	UpdatedAt            time.Time     `db:"updated_at" json:"updated_at"`
 	ExpiresAt            time.Time     `db:"expires_at" json:"expires_at"`
+	// The queued owner message that holds the file while it is queued.
+	QueuedMessageID sql.NullInt64 `db:"queued_message_id" json:"queued_message_id"`
 }
 
 type ChatSubagent struct {

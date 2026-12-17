@@ -467,6 +467,26 @@ func (f forkQueryMetricsStore) DeleteExpiredChatStagedFiles(ctx context.Context,
 	return f.s.DeleteExpiredChatStagedFiles(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) QueueChatStagedFiles(ctx context.Context, arg forkdb.QueueChatStagedFilesParams) ([]uuid.UUID, error) {
+	defer f.observe(ctx, "QueueChatStagedFiles", time.Now())
+	return f.s.QueueChatStagedFiles(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ReleaseChatStagedFilesFromQueuedMessage(ctx context.Context, arg forkdb.ReleaseChatStagedFilesFromQueuedMessageParams) (int64, error) {
+	defer f.observe(ctx, "ReleaseChatStagedFilesFromQueuedMessage", time.Now())
+	return f.s.ReleaseChatStagedFilesFromQueuedMessage(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) SubmitChatStagedFiles(ctx context.Context, arg forkdb.SubmitChatStagedFilesParams) ([]uuid.UUID, error) {
+	defer f.observe(ctx, "SubmitChatStagedFiles", time.Now())
+	return f.s.SubmitChatStagedFiles(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) PromoteQueuedChatStagedFiles(ctx context.Context, arg forkdb.PromoteQueuedChatStagedFilesParams) ([]uuid.UUID, error) {
+	defer f.observe(ctx, "PromoteQueuedChatStagedFiles", time.Now())
+	return f.s.PromoteQueuedChatStagedFiles(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) GetChatSubagentByChatID(ctx context.Context, chatID uuid.UUID) (forkdb.ChatSubagent, error) {
 	defer f.observe(ctx, "GetChatSubagentByChatID", time.Now())
 	return f.s.GetChatSubagentByChatID(ctx, chatID)
