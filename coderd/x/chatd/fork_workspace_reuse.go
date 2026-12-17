@@ -165,6 +165,7 @@ func (p *Server) withForkWorkspaceReuse(tools []fantasy.AgentTool, chat database
 			ChatID:      chat.ID,
 			Reuse:       reuse,
 			WorkspaceMu: mu,
+			Guard:       guard,
 			OnChatUpdated: func(updated database.Chat) {
 				if selectWorkspace != nil {
 					selectWorkspace(updated)

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
@@ -50,6 +51,10 @@ var (
 	// while an attachment request waits for the user's answer.
 	ErrWorkspaceAttachmentPending = xerrors.New("a " + RequestWorkspaceAttachmentToolName + " request is waiting for the user's answer. " +
 		"Do not create a workspace now. End your turn and wait for the answer, or for the user to ask for a new workspace")
+	// ErrWorkspaceCreationInProgress is the error for a request made while
+	// create_workspace runs in the same turn.
+	ErrWorkspaceCreationInProgress = xerrors.New("create_workspace is running for this chat. " +
+		"Wait for its result, and do not ask to attach a workspace while one is being created")
 )
 
 // Next steps of a request_workspace_attachment result.
@@ -182,6 +187,9 @@ type RequestWorkspaceAttachmentOptions struct {
 	Reuse  WorkspaceReuse
 	// WorkspaceMu serializes the request with create_workspace in a turn.
 	WorkspaceMu *sync.Mutex
+	// Guard is the guard of the turn's create_workspace. The request fails
+	// while the guard lets a creation run.
+	Guard *WorkspaceAttachmentGuard
 	// OnChatUpdated runs after the tool binds the workspace.
 	OnChatUpdated func(database.Chat)
 }
@@ -245,6 +253,9 @@ func runRequestWorkspaceAttachment(ctx context.Context, options RequestWorkspace
 	if options.WorkspaceMu != nil {
 		options.WorkspaceMu.Lock()
 		defer options.WorkspaceMu.Unlock()
+	}
+	if options.Guard != nil && options.Guard.creating.Load() > 0 {
+		return nil, ErrWorkspaceCreationInProgress
 	}
 	var (
 		stored  forkdb.ChatWorkspaceAttachmentRequest
@@ -338,6 +349,7 @@ func workspaceAttachmentErrorText(err error) string {
 		ErrChatWorkspaceBound,
 		ErrWorkspaceNotEligible,
 		ErrWorkspaceAttachmentTargetChanged,
+		ErrWorkspaceCreationInProgress,
 	} {
 		if errors.Is(err, known) {
 			return known.Error()
@@ -549,23 +561,39 @@ func WorkspaceAttachmentNotice(row forkdb.ChatWorkspaceAttachmentRequest) string
 
 // WorkspaceAttachmentGuard holds create_workspace back while an attachment
 // request of the chat waits for the user, so the chat does not create a
-// workspace in place of the one it asked for.
+// workspace in place of the one it asked for. Pass the same guard to
+// request_workspace_attachment, which fails while a creation it let through
+// runs.
 type WorkspaceAttachmentGuard struct {
 	ChatID uuid.UUID
 	Reuse  WorkspaceReuse
 	// WorkspaceMu is the turn's workspace mutex. The guard releases it
 	// before create_workspace locks it.
 	WorkspaceMu *sync.Mutex
+	// creating counts the creations the guard let through that have not
+	// finished. It changes and is read under WorkspaceMu, so no request
+	// can be stored between the check and the creation.
+	creating atomic.Int32
 }
 
-// waiting reports whether a request waits for the user. A request the user
+// begin reports whether a request waits for the user. A request the user
 // wrote a message after is superseded instead: the user answered in their
-// own words, so create_workspace may follow them.
-func (g *WorkspaceAttachmentGuard) waiting(ctx context.Context) (bool, error) {
+// own words, so create_workspace may follow them. When nothing waits, the
+// caller must call done after the creation finishes.
+func (g *WorkspaceAttachmentGuard) begin(ctx context.Context) (waiting bool, done func(), err error) {
 	if g.WorkspaceMu != nil {
 		g.WorkspaceMu.Lock()
 		defer g.WorkspaceMu.Unlock()
 	}
+	waiting, err = g.waiting(ctx)
+	if err != nil || waiting {
+		return waiting, nil, err
+	}
+	g.creating.Add(1)
+	return false, func() { g.creating.Add(-1) }, nil
+}
+
+func (g *WorkspaceAttachmentGuard) waiting(ctx context.Context) (bool, error) {
 	ownerCtx, err := asOwner(ctx, g.Reuse.DB, g.Reuse.OwnerID)
 	if err != nil {
 		return false, err

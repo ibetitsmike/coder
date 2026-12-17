@@ -484,13 +484,14 @@ func (t workspaceReuseHintTool) Info() fantasy.ToolInfo {
 
 func (t workspaceReuseHintTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	if t.guard != nil {
-		waiting, err := t.guard.waiting(ctx)
+		waiting, done, err := t.guard.begin(ctx)
 		if err != nil {
 			return fantasy.NewTextErrorResponse(xerrors.Errorf("check workspace attachment requests: %w", err).Error()), nil
 		}
 		if waiting {
 			return fantasy.NewTextErrorResponse(ErrWorkspaceAttachmentPending.Error()), nil
 		}
+		defer done()
 	}
 	return t.AgentTool.Run(ctx, call)
 }

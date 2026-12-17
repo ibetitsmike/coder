@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -40,9 +41,11 @@ type attachmentResult struct {
 // attachmentFixture is one chat that may request workspace attachments.
 type attachmentFixture struct {
 	workspaceReuseFixture
-	owner   database.User
-	chat    database.Chat
-	reuse   chattool.WorkspaceReuse
+	owner database.User
+	chat  database.Chat
+	reuse chattool.WorkspaceReuse
+	// guard, when set, is the create_workspace guard request passes on.
+	guard   *chattool.WorkspaceAttachmentGuard
 	updated []database.Chat
 	// delivered holds each outcome the chat was told, in order.
 	delivered []forkdb.ChatWorkspaceAttachmentRequest
@@ -59,11 +62,16 @@ func newAttachmentFixture(t *testing.T, load chattool.TemplatePolicyFn) *attachm
 
 func (f *attachmentFixture) request(ctx context.Context, t *testing.T, callID string, workspaceID uuid.UUID, workspace string) attachmentResult {
 	t.Helper()
-	tool := chattool.RequestWorkspaceAttachment(chattool.RequestWorkspaceAttachmentOptions{
+	options := chattool.RequestWorkspaceAttachmentOptions{
 		ChatID:        f.chat.ID,
 		Reuse:         f.reuse,
+		Guard:         f.guard,
 		OnChatUpdated: func(chat database.Chat) { f.updated = append(f.updated, chat) },
-	})
+	}
+	if f.guard != nil {
+		options.WorkspaceMu = f.guard.WorkspaceMu
+	}
+	tool := chattool.RequestWorkspaceAttachment(options)
 	input, err := json.Marshal(map[string]string{"workspace_id": workspaceID.String(), "workspace": workspace})
 	require.NoError(t, err)
 	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: callID, Name: chattool.RequestWorkspaceAttachmentToolName, Input: string(input)})
@@ -574,6 +582,46 @@ func TestWorkspaceAttachmentGuard(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, run().IsError)
 	require.Equal(t, int32(2), created.Load())
+}
+
+// TestWorkspaceAttachmentGuardCreationRunning covers a request made in the
+// same tool batch as create_workspace, after the guard let the creation
+// through. The request fails instead of waiting next to a new workspace.
+func TestWorkspaceAttachmentGuardCreationRunning(t *testing.T) {
+	t.Parallel()
+	f := newAttachmentFixture(t, nil)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	api := f.workspace(t, f.owner, f.base, "api", database.WorkspaceTable{})
+	f.guard = &chattool.WorkspaceAttachmentGuard{ChatID: f.chat.ID, Reuse: f.reuse, WorkspaceMu: &sync.Mutex{}}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	create := fantasy.NewAgentTool("create_workspace", "Create a workspace.",
+		func(context.Context, struct{}, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return fantasy.NewTextResponse("created"), nil
+		})
+	created := make(chan fantasy.ToolResponse, 1)
+	go func() {
+		resp, _ := chattool.WithWorkspaceReuseHint(create, f.guard).Run(ctx, fantasy.ToolCall{ID: "create", Name: "create_workspace", Input: "{}"})
+		created <- resp
+	}()
+	testutil.TryReceive(ctx, t, started)
+
+	result := f.request(ctx, t, "call-1", api.ID, ownerName(f.owner, api))
+	require.Equal(t, chattool.ErrWorkspaceCreationInProgress.Error(), result.Error)
+	require.Empty(t, f.requests(ctx, t))
+	require.False(t, f.boundTo(ctx, t).Valid)
+
+	close(release)
+	require.False(t, testutil.TryReceive(ctx, t, created).IsError)
+
+	// Once the creation ends, the chat may ask again.
+	require.Equal(t, "pending", f.request(ctx, t, "call-2", api.ID, ownerName(f.owner, api)).Status)
 }
 
 // TestDecideWorkspaceAttachmentMismatch covers an answer for another
