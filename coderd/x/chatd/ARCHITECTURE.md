@@ -77,6 +77,10 @@ Project skills are the project's enabled skills, which every chat in the project
 
 TODO(human): describe the fork-project-templates limits and default template (`chattool.TemplatePolicy`) for `list_templates`, `read_template`, `create_workspace` and workspace-mode spawn.
 
+TODO(human): describe fork-workspace-reuse eligibility (`chattool.WorkspaceReuse`) and the `list_workspaces`, `request_workspace_attachment` and `create_workspace` guard flow.
+
+TODO(human): describe how an attachment answer (`ForkDecideWorkspaceAttachment`) rechecks the target and binds the workspace in one chat transition, and the tables `chat_workspace_attachment_requests`, `chat_member_workspace_reuse_preferences` and `chat_organization_workspace_reuse_policies`.
+
 If the distinction isn't completely clear to you at this point, don't worry. It should become clearer as you learn more about the core state machine.
 
 ## Execution states
