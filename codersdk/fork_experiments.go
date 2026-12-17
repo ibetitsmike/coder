@@ -32,6 +32,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkToolOrdering,
 	ExperimentForkChatScratch,
 	ExperimentForkProjectTemplates,
+	ExperimentForkWorkspaceReuse,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -136,6 +137,11 @@ const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
 // unless the chat states why another fits better, and a project that limits
 // its templates allows only those in discovery and creation.
 const ExperimentForkProjectTemplates Experiment = "fork-project-templates"
+
+// ExperimentForkWorkspaceReuse lets a chat list the existing workspaces its
+// owner may attach to it and ask to attach one, instead of creating a new
+// workspace.
+const ExperimentForkWorkspaceReuse Experiment = "fork-workspace-reuse"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".

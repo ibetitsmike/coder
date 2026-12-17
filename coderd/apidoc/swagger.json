@@ -30027,7 +30027,8 @@
 				"fork-task-tool",
 				"fork-tool-ordering",
 				"fork-chat-scratch",
-				"fork-project-templates"
+				"fork-project-templates",
+				"fork-workspace-reuse"
 			],
 			"x-enum-comments": {
 				"ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
@@ -30093,6 +30094,7 @@
 				"",
 				"",
 				"",
+				"",
 				""
 			],
 			"x-enum-varnames": [
@@ -30137,7 +30139,8 @@
 				"ExperimentForkTaskTool",
 				"ExperimentForkToolOrdering",
 				"ExperimentForkChatScratch",
-				"ExperimentForkProjectTemplates"
+				"ExperimentForkProjectTemplates",
+				"ExperimentForkWorkspaceReuse"
 			]
 		},
 		"codersdk.ExperimentRule": {
