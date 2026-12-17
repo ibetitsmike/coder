@@ -36,13 +36,13 @@ type subagentWorkspaceSource struct {
 // of parent's workspace.
 func (p *Server) subagentWorkspaceSourceOf(ctx context.Context, parent database.Chat, input chatstate.CreateChatInput) (subagentWorkspaceSource, error) {
 	if input.Mode.Valid && input.Mode.ChatMode == database.ChatModeComputerUse {
-		return subagentWorkspaceSource{}, xerrors.New("isolation workspace is not supported for computer use agents")
+		return subagentWorkspaceSource{}, spawnInvalidArgument("isolation", nil, "isolation workspace is not supported for computer use agents")
 	}
 	if !parent.WorkspaceID.Valid {
-		return subagentWorkspaceSource{}, xerrors.New("isolation workspace copies this chat's workspace, and this chat has none")
+		return subagentWorkspaceSource{}, spawnWorkspaceRefused("isolation", "isolation workspace copies this chat's workspace, and this chat has none")
 	}
 	if p.createWorkspaceFn == nil {
-		return subagentWorkspaceSource{}, xerrors.New("isolation workspace needs workspace creation, which is not configured")
+		return subagentWorkspaceSource{}, spawnWorkspaceRefused("isolation", "isolation workspace needs workspace creation, which is not configured")
 	}
 	owner, err := p.chatOwnerSubject(ctx, parent.OwnerID)
 	if err != nil {

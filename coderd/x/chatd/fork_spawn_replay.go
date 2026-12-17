@@ -90,13 +90,15 @@ func (t forkReplaySafeSpawnTool) Run(ctx context.Context, call fantasy.ToolCall)
 	for range maxSpawnReplayAttempts {
 		child, state, err := t.spawnedChild(ctx, childID)
 		if err != nil {
-			return fantasy.NewTextErrorResponse(err.Error()), nil
+			return t.server.forkSpawnErrorResponse(ctx, err), nil
 		}
 		switch state {
 		case spawnedChildReady:
 			return toolJSONResponse(subagentChatResult(child)), nil
 		case spawnedChildTaken:
-			return fantasy.NewTextErrorResponse("spawn_agent: the child chat ID of this call is taken by another chat"), nil
+			return t.server.forkSpawnErrorResponse(ctx, spawnReplayConflict(
+				"spawn_agent: the child chat ID of this call is taken by another chat", true, "Call spawn_agent again.",
+			)), nil
 		case spawnedChildRetired:
 			if !child.Archived {
 				// The run that spawned it stopped, so the child would wait
@@ -105,7 +107,7 @@ func (t forkReplaySafeSpawnTool) Run(ctx context.Context, call fantasy.ToolCall)
 				// child is started and the replay returns it.
 				kept, err := t.server.discardSubagentUnless(ctx, child.ID, forkSubagentStarted(child.ID))
 				if err != nil {
-					return fantasy.NewTextErrorResponse("spawn_agent: retire the unstarted child: " + err.Error()), nil
+					return t.server.forkSpawnErrorResponse(ctx, xerrors.Errorf("spawn_agent: retire the unstarted child: %w", err)), nil
 				}
 				if kept {
 					continue
@@ -137,7 +139,9 @@ func (t forkReplaySafeSpawnTool) Run(ctx context.Context, call fantasy.ToolCall)
 		// its own.
 		childID = uuid.NewSHA1(childID, []byte(spawnAgentToolName))
 	}
-	return fantasy.NewTextErrorResponse("spawn_agent: earlier runs of this call left no usable child; call spawn_agent again"), nil
+	return t.server.forkSpawnErrorResponse(ctx, spawnReplayConflict(
+		"spawn_agent: earlier runs of this call left no usable child; call spawn_agent again", true, "Call spawn_agent again.",
+	)), nil
 }
 
 // spawnedChild returns the chat at childID and what state it is in for the
@@ -223,7 +227,10 @@ func forkCheckSpawnOwner(ctx context.Context, tx database.Store, parent database
 		return xerrors.Errorf("lock parent chat: %w", err)
 	}
 	if current.WorkerID != owner.WorkerID || current.RunnerID != owner.RunnerID {
-		return xerrors.New("spawn_agent: another run took over this chat, so this run creates no child")
+		return spawnReplayConflict(
+			"spawn_agent: another run took over this chat, so this run creates no child", false,
+			"Stop; another run of this turn creates the child.",
+		)
 	}
 	return nil
 }

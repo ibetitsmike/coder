@@ -24,6 +24,10 @@ func partitionInvalidToolCalls(
 	toolCalls []fantasy.ToolCallContent,
 ) (allowed []fantasy.ToolCallContent, allowedIndexes []int, rejected []fantasy.ToolResultContent) {
 	for i, toolCall := range toolCalls {
+		if result, ok := forkSpawnInputFailure(prepared, toolCall); ok {
+			rejected = append(rejected, result)
+			continue
+		}
 		if !json.Valid([]byte(toolCall.Input)) {
 			rejected = append(rejected, malformedToolResult(toolCall))
 			continue

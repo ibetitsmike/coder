@@ -9,6 +9,7 @@ package chatd
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -338,14 +339,14 @@ func (p *Server) storedAgentTypes(ctx context.Context, chat database.Chat) []tie
 // built-in types.
 func parseStoredAgentDefinition(row forkdb.AgentDefinition) (workspacesdk.AgentDefinition, error) {
 	if !row.Enabled {
-		return workspacesdk.AgentDefinition{}, xerrors.Errorf("agent %q is disabled", row.Name)
+		return workspacesdk.AgentDefinition{}, spawnTypeUnavailable(fmt.Sprintf("agent %q is disabled", row.Name))
 	}
 	def, err := workspacesdk.ParseAgentDefinition(row.Content, row.Name)
 	if err != nil {
-		return workspacesdk.AgentDefinition{}, xerrors.Errorf("parse agent %q: %w", row.Name, err)
+		return workspacesdk.AgentDefinition{}, spawnTypeUnavailable(fmt.Sprintf("parse agent %q: %s", row.Name, err))
 	}
 	if def.Name != row.Name {
-		return workspacesdk.AgentDefinition{}, xerrors.Errorf("agent %q content names %q", row.Name, def.Name)
+		return workspacesdk.AgentDefinition{}, spawnTypeUnavailable(fmt.Sprintf("agent %q content names %q", row.Name, def.Name))
 	}
 	return def, nil
 }
@@ -391,7 +392,7 @@ func customSubagentDefinition(agentType customAgentType, description string) sub
 			}
 			base, ok := lookupSubagentDefinition(def.BaseType)
 			if !ok {
-				return childSubagentChatOptions{}, xerrors.Errorf("agent %q has unknown base type %q", def.Name, def.BaseType)
+				return childSubagentChatOptions{}, spawnTypeUnavailable(fmt.Sprintf("agent %q has unknown base type %q", def.Name, def.BaseType))
 			}
 			// A definition without a model inherits the parent's model
 			// rather than the base type's subagent model override.
@@ -430,11 +431,11 @@ func customSubagentDefinition(agentType customAgentType, description string) sub
 func customAgentReasoningEffort(def workspacesdk.AgentDefinition) (string, error) {
 	effort := strings.ToLower(def.ReasoningEffort)
 	if effort != "" && !chatprovider.IsValidReasoningEffort(effort) {
-		return "", xerrors.Errorf(
+		return "", spawnTypeUnavailable(fmt.Sprintf(
 			"agent %q sets reasoning_effort %q, which is not one of %s",
 			def.Name, def.ReasoningEffort,
 			strings.Join(codersdk.ChatModelReasoningEffortValues(), ", "),
-		)
+		))
 	}
 	return effort, nil
 }
