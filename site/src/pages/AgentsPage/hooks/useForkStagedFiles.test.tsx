@@ -407,6 +407,39 @@ describe("useForkStagedFiles", () => {
 		await waitFor(() => expect(result.current.sendableIds).toEqual(["b"]));
 	});
 
+	it("holds back a file restored after a failed send while its upload is canceled", async () => {
+		const canceled = createDeferred<undefined>();
+		const cancel = vi
+			.spyOn(stagedApi, "cancelForkChatStagedFileUpload")
+			.mockImplementation(() => canceled.promise);
+		const toastError = vi.spyOn(toast, "error");
+		const { list, result } = renderStaged({
+			listed: [stagedFile("a", "staged", "upload-a")],
+		});
+		await waitFor(() => expect(result.current.sendableIds).toEqual(["a"]));
+
+		let sent: readonly string[] = [];
+		act(() => {
+			sent = result.current.beginSend();
+		});
+		act(() => result.current.endSend(sent));
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(result.current.sendableIds).toEqual(["a"]));
+
+		act(() => result.current.remove("a"));
+		expect(result.current.entries).toEqual([]);
+		expect(result.current.sendableIds).toEqual([]);
+		await waitFor(() =>
+			expect(cancel).toHaveBeenCalledWith(chatId, "upload-a"),
+		);
+		expect(result.current.entries).toEqual([]);
+		expect(result.current.sendableIds).toEqual([]);
+
+		await act(async () => canceled.reject(new Error("Cancel failed")));
+		await waitFor(() => expect(result.current.sendableIds).toEqual(["a"]));
+		expect(toastError).toHaveBeenCalledTimes(1);
+	});
+
 	it("keeps a sent file held back while an older list lands", async () => {
 		const poll = createDeferred<ForkChatStagedFile[]>();
 		const { list, queryClient, result } = renderStaged({
