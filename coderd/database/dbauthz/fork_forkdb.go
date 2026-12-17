@@ -1671,27 +1671,38 @@ func (f *forkQuerier) UpdateChatAPNsDeviceEnvironment(ctx context.Context, arg f
 }
 
 // The model preference queries authorize like upstream's personal model
-// overrides: a preference is personal data of its user.
+// overrides: a preference is personal data of its user. A preference also
+// belongs to one organization, so each query also needs read access to that
+// organization.
 
 func (f *forkQuerier) GetChatUserModelPreferences(ctx context.Context, arg forkdb.GetChatUserModelPreferencesParams) ([]forkdb.ChatUserModelPreference, error) {
-	if err := f.authorizeUserID(ctx, policy.ActionReadPersonal, arg.UserID); err != nil {
+	if err := f.authorizeUserInOrganization(ctx, policy.ActionReadPersonal, arg.UserID, arg.OrganizationID); err != nil {
 		return nil, err
 	}
 	return f.db.GetChatUserModelPreferences(ctx, arg)
 }
 
 func (f *forkQuerier) UpsertChatUserModelPreference(ctx context.Context, arg forkdb.UpsertChatUserModelPreferenceParams) (forkdb.ChatUserModelPreference, error) {
-	if err := f.authorizeUserID(ctx, policy.ActionUpdatePersonal, arg.UserID); err != nil {
+	if err := f.authorizeUserInOrganization(ctx, policy.ActionUpdatePersonal, arg.UserID, arg.OrganizationID); err != nil {
 		return forkdb.ChatUserModelPreference{}, err
 	}
 	return f.db.UpsertChatUserModelPreference(ctx, arg)
 }
 
 func (f *forkQuerier) DeleteChatUserModelPreference(ctx context.Context, arg forkdb.DeleteChatUserModelPreferenceParams) error {
-	if err := f.authorizeUserID(ctx, policy.ActionUpdatePersonal, arg.UserID); err != nil {
+	if err := f.authorizeUserInOrganization(ctx, policy.ActionUpdatePersonal, arg.UserID, arg.OrganizationID); err != nil {
 		return err
 	}
 	return f.db.DeleteChatUserModelPreference(ctx, arg)
+}
+
+// authorizeUserInOrganization authorizes action on a user by ID and read on
+// the organization that the data of that user belongs to.
+func (f *forkQuerier) authorizeUserInOrganization(ctx context.Context, action policy.Action, userID, organizationID uuid.UUID) error {
+	if err := f.authorizeUserID(ctx, action, userID); err != nil {
+		return err
+	}
+	return f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceOrganization.WithID(organizationID).InOrg(organizationID))
 }
 
 // authorizeUserID authorizes action on a user by ID.

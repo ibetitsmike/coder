@@ -27,14 +27,25 @@ func TestChatUserModelPreferences(t *testing.T) {
 	modelA := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{OrganizationID: orgA.ID})
 	modelB := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{OrganizationID: orgB.ID})
 
-	set := func(who database.User, model database.ChatModelConfig, value string) error {
+	setIn := func(org database.Organization, who database.User, model database.ChatModelConfig, value string) error {
 		_, err := fdb.UpsertChatUserModelPreference(ctx, forkdb.UpsertChatUserModelPreferenceParams{
-			UserID:        who.ID,
-			ModelConfigID: model.ID,
-			Preference:    value,
-			UpdatedAt:     dbtime.Now(),
+			OrganizationID: org.ID,
+			UserID:         who.ID,
+			ModelConfigID:  model.ID,
+			Preference:     value,
+			UpdatedAt:      dbtime.Now(),
 		})
 		return err
+	}
+	set := func(who database.User, model database.ChatModelConfig, value string) error {
+		return setIn(database.Organization{ID: model.OrganizationID}, who, model, value)
+	}
+	remove := func(org database.Organization, who database.User, model database.ChatModelConfig) {
+		require.NoError(t, fdb.DeleteChatUserModelPreference(ctx, forkdb.DeleteChatUserModelPreferenceParams{
+			OrganizationID: org.ID,
+			UserID:         who.ID,
+			ModelConfigID:  model.ID,
+		}))
 	}
 	list := func(who database.User, org database.Organization) []string {
 		rows, err := fdb.GetChatUserModelPreferences(ctx, forkdb.GetChatUserModelPreferencesParams{
@@ -62,10 +73,16 @@ func TestChatUserModelPreferences(t *testing.T) {
 	require.NoError(t, set(user, modelA, "hidden"), "an upsert replaces the preference")
 	require.Equal(t, []string{modelA.ID.String() + "=hidden"}, list(user, orgA))
 
-	require.NoError(t, fdb.DeleteChatUserModelPreference(ctx, forkdb.DeleteChatUserModelPreferenceParams{
-		UserID:        user.ID,
-		ModelConfigID: modelA.ID,
-	}))
+	// A model is stored and deleted only under its own organization.
+	require.Error(t, setIn(orgA, user, modelB, "favorite"), "a model of another organization is rejected")
+	require.Error(t, setIn(orgB, other, modelA, "favorite"), "a model of another organization is rejected")
+	remove(orgA, user, modelB)
+	require.Equal(t, []string{modelB.ID.String() + "=hidden"}, list(user, orgB), "a delete under another organization deletes nothing")
+	require.Equal(t, []string{modelA.ID.String() + "=hidden"}, list(user, orgA))
+	require.Empty(t, list(other, orgB))
+
+	remove(orgA, user, modelA)
 	require.Empty(t, list(user, orgA))
 	require.Equal(t, []string{modelA.ID.String() + "=hidden"}, list(other, orgA), "a delete touches one user")
+	require.Equal(t, []string{modelB.ID.String() + "=hidden"}, list(user, orgB), "a delete touches one organization")
 }
