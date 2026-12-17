@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { Outlet } from "react-router";
+import { Link, Outlet } from "react-router";
 import { screen, spyOn, userEvent, within } from "storybook/test";
 import { API } from "#/api/api";
 import { forkDashboardGuideApi } from "#/api/forkDashboardGuide";
@@ -55,12 +55,24 @@ const meta: Meta<typeof ForkDashboardGuide> = {
 								{
 									path: "workspaces",
 									element: (
-										<button
-											type="button"
-											data-fork-dashboard-guide="new-workspace"
-										>
-											New workspace
-										</button>
+										<>
+											<Link
+												to="/templates/synthetic/workspace"
+												data-fork-dashboard-guide="new-workspace"
+											>
+												New workspace
+											</Link>
+											<Link to="/">Home</Link>
+										</>
+									),
+								},
+								{
+									path: "templates/:template/workspace",
+									element: (
+										<label>
+											Workspace name
+											<input data-fork-dashboard-guide="workspace-name" />
+										</label>
 									),
 								},
 								{
@@ -73,6 +85,15 @@ const meta: Meta<typeof ForkDashboardGuide> = {
 										>
 											Add server
 										</button>
+									),
+								},
+								{
+									path: "ai/settings/mcp-servers/add",
+									element: (
+										<label>
+											Display name
+											<input data-fork-dashboard-guide="mcp-server-display-name" />
+										</label>
 									),
 								},
 							],
@@ -193,6 +214,48 @@ export const Found: Story = {
 			await canvas.findByRole("button", { name: "Show me" }),
 		);
 		await canvas.findByText(/New workspace" button is highlighted/);
+	},
+};
+
+export const FoundNextStep: Story = {
+	beforeEach: answerWithGuide("create_workspace"),
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I create a workspace?");
+		await userEvent.click(
+			await canvas.findByRole("button", { name: "Show me" }),
+		);
+		await userEvent.click(
+			await canvas.findByRole("link", { name: "New workspace" }),
+		);
+		await canvas.findByText(/Workspace name" field is highlighted/);
+	},
+};
+
+// The MCP list button is disabled in these stories, so this one starts on
+// the add form, where "Show me" highlights step 2 without moving.
+export const FoundOnMCPServerForm: Story = {
+	beforeEach: answerWithGuide("add_mcp_server"),
+	parameters: {
+		reactRouter: { location: { path: "/ai/settings/mcp-servers/add" } },
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I add an MCP server?");
+		await userEvent.click(
+			await canvas.findByRole("button", { name: "Show me" }),
+		);
+		await canvas.findByText(/Display name" field is highlighted/);
+	},
+};
+
+export const OutsideGuide: Story = {
+	beforeEach: answerWithGuide("create_workspace"),
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I create a workspace?");
+		await userEvent.click(
+			await canvas.findByRole("button", { name: "Show me" }),
+		);
+		await userEvent.click(await canvas.findByRole("link", { name: "Home" }));
+		await canvas.findByText(/This page is not part of the guide/);
 	},
 };
 
