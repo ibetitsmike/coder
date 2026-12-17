@@ -1,5 +1,6 @@
 import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type React from "react";
 import { QueryClientProvider } from "react-query";
 import { defaultUrlTransform } from "streamdown";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -61,10 +62,10 @@ const sourceText = sourcePart?.type === "text" ? sourcePart.text : "";
 // Renders the source reply's tagged block the way MessageBlocks does, then the
 // user message of comments, so a jump can find the quote.
 const renderTimeline = ({
-	renderedSource = sourceText,
+	renderedSource = <p>{sourceText}</p>,
 	isSourceRendered = true,
 }: {
-	renderedSource?: string;
+	renderedSource?: React.ReactNode;
 	isSourceRendered?: boolean;
 } = {}) => {
 	const scrollToMessage = vi.fn(() => true);
@@ -80,7 +81,7 @@ const renderTimeline = ({
 				{isSourceRendered && (
 					<div data-message-id="message:7:1">
 						<ForkResponseSource block={block}>
-							<p>{renderedSource}</p>
+							{renderedSource}
 						</ForkResponseSource>
 					</div>
 				)}
@@ -128,7 +129,7 @@ describe("ForkInlineCommentList", () => {
 
 	it("clears the last quote when the next occurrence is gone", async () => {
 		const { scrollToMessage } = renderTimeline({
-			renderedSource: "Use staging. Only once now.",
+			renderedSource: <p>Use staging. Only once now.</p>,
 		});
 
 		const [first, second] = screen.getAllByRole("button", {
@@ -144,6 +145,38 @@ describe("ForkInlineCommentList", () => {
 			expect.anything(),
 		);
 		expect(window.getSelection()?.toString()).toBe("");
+	});
+
+	it("counts no match that crosses into code", async () => {
+		// The text after the first "Use " renders in a code viewer's shadow
+		// root, where a range from the prose can't reach.
+		const attachCode = (host: HTMLDivElement | null) => {
+			if (host && !host.shadowRoot) {
+				host.attachShadow({ mode: "open" }).textContent = "staging.";
+			}
+		};
+		const { scrollToMessage } = renderTimeline({
+			renderedSource: (
+				<>
+					<p>Use </p>
+					<div ref={attachCode} />
+					<p>Use staging.</p>
+				</>
+			),
+		});
+
+		const [first, second] = screen.getAllByRole("button", {
+			name: "Go to quote",
+		});
+		await userEvent.click(first);
+		expect(window.getSelection()?.toString()).toBe("Use staging.");
+		fireEvent.click(second);
+
+		expect(scrollToMessage).toHaveBeenLastCalledWith(
+			"message:7:1",
+			expect.anything(),
+		);
+		expect(window.getSelection()?.rangeCount).toBe(0);
 	});
 
 	it("scrolls to the message when its reply is not rendered", async () => {
@@ -229,8 +262,7 @@ describe("ForkInlineCommentList in the timeline", () => {
 			</DashboardContext.Provider>,
 		);
 		await flushLayout();
-		const summary = screen.getByRole("button", { name: /^Worked for/ });
-		expect(summary).toHaveAttribute("aria-expanded", "false");
+		screen.getByRole("button", { name: /^Worked for/, expanded: false });
 		const scrollTo = vi.mocked(Element.prototype.scrollTo);
 		scrollTo.mockClear();
 
