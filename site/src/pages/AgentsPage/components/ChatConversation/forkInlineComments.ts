@@ -176,6 +176,37 @@ const sourceMarker = (node: Node): HTMLElement | undefined => {
 	return undefined;
 };
 
+/** Returns node, or its ancestor across shadow roots, that lies in root. */
+const nodeInRoot = (node: Node, root: Node): Node | undefined => {
+	for (let n: Node | null = node; n; n = parentInComposedTree(n)) {
+		if (n.getRootNode() === root) {
+			return n;
+		}
+	}
+	return undefined;
+};
+
+/**
+ * Returns whether range holds some of a text node's characters, or all of
+ * an element such as a code block's shadow host. A triple click ends its
+ * range at the start of the next block, which holds none of it.
+ */
+const rangeHolds = (range: Range, node: Node) => {
+	const span = document.createRange();
+	if (node instanceof Text) {
+		span.selectNodeContents(node);
+		return (
+			range.compareBoundaryPoints(Range.END_TO_START, span) < 0 &&
+			range.compareBoundaryPoints(Range.START_TO_END, span) > 0
+		);
+	}
+	span.selectNode(node);
+	return (
+		range.compareBoundaryPoints(Range.START_TO_START, span) <= 0 &&
+		range.compareBoundaryPoints(Range.END_TO_END, span) >= 0
+	);
+};
+
 /**
  * Returns where a boundary point falls in the joined text of a run, or
  * undefined when the point is in another DOM root.
@@ -203,20 +234,115 @@ const offsetInRun = (
 	return before;
 };
 
+type BoundaryPoint = { container: Node; offset: number };
+
+/** Reports whether a text node shows, such as not a hidden line number. */
+const isDisplayed = (node: Text) => {
+	for (let el = node.parentElement; el; el = el.parentElement) {
+		if (getComputedStyle(el).display === "none") {
+			return false;
+		}
+	}
+	return true;
+};
+
+/**
+ * Moves a boundary point in a code block's shadow root to the edge of its
+ * host in base, when the range holds none of the block's shown text on that
+ * point's side. A triple click before a code block ends at the start of
+ * the block's first line, after its hidden line number. It returns
+ * undefined when the range holds some of the block's text there.
+ */
+const pointInBase = (
+	point: BoundaryPoint,
+	side: "start" | "end",
+	base: Node,
+	runs: readonly (readonly Text[])[],
+): BoundaryPoint | undefined => {
+	const root = point.container.getRootNode();
+	if (root === base) {
+		return point;
+	}
+	if (!(root instanceof ShadowRoot) || root.host.getRootNode() !== base) {
+		return undefined;
+	}
+	const part = document.createRange();
+	if (side === "start") {
+		part.setStart(point.container, point.offset);
+		part.setEnd(root, root.childNodes.length);
+	} else {
+		part.setStart(root, 0);
+		part.setEnd(point.container, point.offset);
+	}
+	const holdsText = runs.some((run) =>
+		run.some((node) => {
+			const inRoot = nodeInRoot(node, root);
+			return (
+				inRoot !== undefined && rangeHolds(part, inRoot) && isDisplayed(node)
+			);
+		}),
+	);
+	const parent = root.host.parentNode;
+	if (holdsText || !parent) {
+		return undefined;
+	}
+	const index = Array.from(parent.childNodes).indexOf(root.host);
+	return { container: parent, offset: side === "start" ? index + 1 : index };
+};
+
+/**
+ * Returns the range's points in one DOM root. Points in different roots
+ * move to base when they hold no text of their code block.
+ */
+const pointsInOneRoot = (
+	range: AbstractRange,
+	base: Node,
+	runs: readonly (readonly Text[])[],
+): AbstractRange | undefined => {
+	if (range.startContainer.getRootNode() === range.endContainer.getRootNode()) {
+		return range;
+	}
+	const start = pointInBase(
+		{ container: range.startContainer, offset: range.startOffset },
+		"start",
+		base,
+		runs,
+	);
+	const end = pointInBase(
+		{ container: range.endContainer, offset: range.endOffset },
+		"end",
+		base,
+		runs,
+	);
+	if (!start || !end) {
+		return undefined;
+	}
+	return new StaticRange({
+		startContainer: start.container,
+		startOffset: start.offset,
+		endContainer: end.container,
+		endOffset: end.offset,
+	});
+};
+
 /**
  * Returns the quote that range selects in a reply's response block, with
  * the occurrence that findForkQuoteRange counts for it. It returns
- * undefined when the range leaves the block, crosses into another DOM root
- * such as a code block, or selects only whitespace.
+ * undefined when the range leaves the block, crosses into or passes through
+ * another DOM root such as a code block, or selects only whitespace.
  */
 export const forkQuoteFromRange = (
-	range: AbstractRange,
+	source: AbstractRange,
 ): ForkQuoteCandidate | undefined => {
-	const marker = sourceMarker(range.startContainer);
-	if (!marker || sourceMarker(range.endContainer) !== marker) {
+	const marker = sourceMarker(source.startContainer);
+	if (!marker || sourceMarker(source.endContainer) !== marker) {
 		return undefined;
 	}
 	const runs = collectRenderedRuns(marker);
+	const range = pointsInOneRoot(source, marker.getRootNode(), runs);
+	if (!range) {
+		return undefined;
+	}
 	const runIndex = runs.findIndex((nodes) => {
 		const start = offsetInRun(nodes, range.startContainer, range.startOffset);
 		return start !== undefined && start < runText(nodes).length;
@@ -231,16 +357,24 @@ export const forkQuoteFromRange = (
 	if (start === undefined || end === undefined) {
 		return undefined;
 	}
+	// Both points are in the run's root, so a live range can hold them. A
+	// selection that holds text of another run, or a whole code block
+	// between its points, reaches past this run.
+	const root = range.startContainer.getRootNode();
+	const live = document.createRange();
+	live.setStart(range.startContainer, range.startOffset);
+	live.setEnd(range.endContainer, range.endOffset);
+	const reachesPastRun = runs.some(
+		(run, index) =>
+			index !== runIndex &&
+			run.some((node) => {
+				const inRoot = nodeInRoot(node, root);
+				return inRoot !== undefined && rangeHolds(live, inRoot);
+			}),
+	);
 	const selected = text.slice(start, end);
-	// A selection that ends past this run reaches into the next one.
-	const endsInRun = runs
-		.slice(runIndex + 1)
-		.every(
-			(next) =>
-				(offsetInRun(next, range.endContainer, range.endOffset) ?? 0) === 0,
-		);
 	const quote = selected.trim();
-	if (!quote || !endsInRun) {
+	if (!quote || reachesPastRun) {
 		return undefined;
 	}
 	const quoteStart = start + selected.indexOf(quote);

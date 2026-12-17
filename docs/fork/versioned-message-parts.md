@@ -12,7 +12,7 @@ Status: the part fields, kinds, builders and decoders in `codersdk` are in place
 The experiment is in place, the server stamps `origin` on the paths that [Origin assignment](#origin-assignment) lists, and it writes question answers as `question-answer` parts.
 The web UI renders both kinds and the origin of a message, as [Web UI](#web-ui) describes.
 The server writes `inline-comment` parts from the `inline-comment` input part that #598 adds, as [Kinds](#kinds) describes.
-The selection UI of #598 that sends them is not in place yet.
+The selection UI of #598 that sends them is in place, as [Comment on a selection](#comment-on-a-selection) describes.
 
 ## The part
 
@@ -165,6 +165,8 @@ The button opens a comment form, and the submit adds the comment to the composer
 The quote is the selected text without leading or trailing whitespace.
 The `occurrence` is counted as the jump counts it, run by run with overlapping matches, so the jump selects the same span.
 A selection that leaves the block, crosses two runs or two DOM roots, such as the edge of a code block, or holds only whitespace shows no button.
+A selection that holds a whole code block also shows no button.
+An end in a code block's shadow root that holds none of the block's shown text counts as the block's edge, so a triple click on the paragraph before a code block quotes that paragraph.
 A browser with `getComposedRanges` maps a selection inside a code block's shadow root to its text; without it the selection maps to the code block as a whole, which crosses runs and shows no button.
 A read-only chat, such as an archived chat or another user's chat, shows no button, and with the experiment off the page shows no button.
 
