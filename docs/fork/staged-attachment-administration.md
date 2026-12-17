@@ -17,7 +17,11 @@ When the chat's workspace runs and its agent connects, Coder copies the file to 
 Coder then deletes its stored copy.
 
 A chat with a running workspace keeps the direct upload to the workspace, and small files the model can read keep going inline with the message.
-Neither path counts against the limits on this page.
+
+With the experiment on, the policy's media type rules and `max_file_bytes` also apply to a direct upload.
+A direct upload that the policy refuses returns status 415 for its media type or status 413 for its size.
+A direct upload doesn't count against `max_chat_bytes`, `max_chat_files`, or `max_organization_bytes`.
+Inline attachments don't use the policy.
 
 ## Defaults
 
@@ -116,7 +120,7 @@ When the organization's total is full, the error asks the user to try again afte
 
 ## Delivery checks
 
-Each Coder replica looks for files to deliver every 10&nbsp;seconds.
+Each Coder replica polls for files to deliver every 10&nbsp;seconds.
 It copies the files of a chat one at a time, oldest first.
 
 Before each copy, Coder checks again, as the chat owner, that:
@@ -153,4 +157,4 @@ When Coder deletes a file that a sent message holds, that message's chip shows *
 - The policy has no web UI.
 - Coder stores staged files in its database until delivery or expiry, so the organization limit also bounds the database space they use.
 - A user who isn't the chat owner sees the retry button on a failed file, but the retry returns status 403.
-- A delivery can start up to 10&nbsp;seconds after the workspace is ready.
+- Nothing wakes the deliverer when a workspace becomes ready, so a delivery starts at a later poll.

@@ -20,6 +20,7 @@ Two kinds of files can't go with the message:
 - A file larger than 10&nbsp;MiB that Coder can't resize, such as a large PDF or a GIF.
 
 When the chat has a running workspace with a connected agent, the composer uploads such a file straight to the workspace, as before.
+Your organization's limits on file type and file size also apply to that direct upload.
 When it doesn't, Coder stages the file.
 It stores the file on the server and copies it to the workspace once the chat has one.
 
@@ -38,7 +39,8 @@ The chip shows one of these statuses:
 | An error message                                  | The upload failed or the server refused it.     |
 
 When the upload fails, the chip offers a retry button and a remove button.
-The retry sends the file again under the same upload ID, so the server never stores it twice.
+In an existing chat, the retry sends the file again under the same upload ID, so the server never stores it twice.
+In a new chat, the retry clears the error, and the next send uploads the file again with a new chat and a new upload ID.
 Select the remove button to drop the file and free its space.
 
 An existing chat keeps its staged files on the server, so they're still there after you reload the page.
@@ -67,7 +69,7 @@ Coder never copies the file to another workspace.
 
 Coder waits until that workspace runs and its agent connects.
 A stopped workspace doesn't use up an attempt, so the file waits until the workspace starts or the file expires.
-Coder checks for files to copy every 10&nbsp;seconds, so a copy can start a few seconds after the workspace is ready.
+Coder polls for files to copy every 10&nbsp;seconds, so a copy starts at a later poll, not right when the workspace is ready.
 
 Before each copy, Coder checks again that the chat owner is active, can still read the workspace, and has SSH access to it.
 When one of these checks fails, the file fails with **The chat owner can no longer use the workspace of the chat.**
@@ -99,8 +101,10 @@ A queued message keeps its staged files.
 When you delete a queued message, its files go back to the composer's staged list.
 When you edit a queued message and remove a file, Coder deletes that file.
 
-When you edit a sent message and remove a file, the file fails with **The message with the file was edited or removed.**
-An edit that keeps the file keeps it waiting for the workspace.
+When you edit a sent message and remove a file, Coder deletes the file and cancels its upload ID.
+A copy that is already in the workspace stays there.
+When Coder is copying that file at that moment, the file stays until the copy ends, and then fails with **The message with the file was edited or removed.**
+An edit that keeps the file keeps its state, so a waiting file still waits and a delivered file stays delivered.
 
 ## Retry a failed copy
 
