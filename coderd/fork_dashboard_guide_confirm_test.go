@@ -160,6 +160,27 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		}, statuses)
 	})
 
+	t.Run("DeniesChatToNonMemberOwner", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, db, auditor, _ := setup(t, codersdk.ExperimentForkDashboardGuide)
+		// The site owner can create a chat object in any organization, but
+		// createChat still requires membership.
+		other := dbgen.Organization(t, db, database.Organization{})
+
+		err := client.ForkDashboardGuideConfirm(ctx, other.ID, codersdk.ForkDashboardGuideConfirmRequest{
+			GuideID: codersdk.ForkDashboardGuideStartChat,
+		})
+		sdkErr := requireSDKError(t, err, http.StatusForbidden)
+		require.Contains(t, sdkErr.Message, "not a member")
+
+		entries := forkAuditEntries(t, auditor, other.ID, "dashboard_guide_confirmation")
+		require.Len(t, entries, 1)
+		require.Equal(t, string(codersdk.ForkDashboardGuideStartChat), entries[0].Operation)
+		require.Equal(t, int32(http.StatusForbidden), entries[0].Log.StatusCode)
+		require.Equal(t, "false", entries[0].Details["executed"])
+	})
+
 	t.Run("RejectsInvalidTargets", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)

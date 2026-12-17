@@ -30,11 +30,12 @@ It answers 204 when the user may take the action now, and 403 when the user may 
 | `guide_id`         | Target                                          | Permission checked                                      |
 |--------------------|-------------------------------------------------|---------------------------------------------------------|
 | `create_workspace` | `template_id` and the workspace `name`          | The same checks as workspace creation, before any build |
-| `start_chat`       | The organization                                | Create a chat in the organization                       |
+| `start_chat`       | The organization                                | Membership of the organization and create a chat in it  |
 | `add_mcp_server`   | The server display `name` and its http(s) `url` | Create an MCP server configuration in the organization  |
 
 The server checks the permission on every request, so a role removed after the page loaded denies the action.
 A template of another organization gives 400.
+As in chat creation, a site owner who is not a member of the organization gets 403 for `start_chat`.
 Each confirmation of a catalog guide, allowed, denied or invalid, writes an audit entry for the organization.
 Its additional fields hold `fork_resource` `dashboard_guide_confirmation`, the guide ID as `operation`, the target name as `resource_name` and, in `details`, `executed` `false` and the template or the server URL origin.
 The entry never means the action ran. Look for the action's own audit entry, such as the workspace build or the MCP server configuration, to see whether it ran.

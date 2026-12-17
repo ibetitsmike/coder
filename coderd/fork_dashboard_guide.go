@@ -12,8 +12,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/httpapi"
 	"github.com/coder/coder/v2/coderd/httpapi/httperror"
 	"github.com/coder/coder/v2/coderd/httpmw"
@@ -151,6 +153,24 @@ func (api *API) postForkDashboardGuideConfirm(rw http.ResponseWriter, r *http.Re
 		}
 	case codersdk.ForkDashboardGuideStartChat:
 		fa.target(org, uuid.Nil, "")
+		// createChat requires membership even of a site-wide role, so the
+		// confirmation does too.
+		actor, ok := dbauthz.ActorFromContext(ctx)
+		if !ok {
+			httpapi.InternalServerError(rw, xerrors.New("no authorization actor in context"))
+			return
+		}
+		isMember, err := actor.HasOrganizationMembership(org.ID)
+		if err != nil {
+			httpapi.InternalServerError(rw, xerrors.Errorf("check organization membership: %w", err))
+			return
+		}
+		if !isMember {
+			httpapi.Write(ctx, rw, http.StatusForbidden, codersdk.Response{
+				Message: "You are not a member of the specified organization.",
+			})
+			return
+		}
 		if !api.Authorize(r, policy.ActionCreate, rbac.ResourceChat.WithOwner(apiKey.UserID.String()).InOrg(org.ID)) {
 			httpapi.Forbidden(rw)
 			return
