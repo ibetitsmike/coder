@@ -57,6 +57,7 @@ export const organizationWorkspaceReusePolicyKey = (organizationId: string) =>
 export const myWorkspaceReuseConfirmationKey = (organizationId: string) =>
 	[...organizationWorkspaceReuseKey(organizationId), "members", "me"] as const;
 
+/** Query options for whether an organization mandates reuse confirmation. */
 export const organizationWorkspaceReusePolicy = (organizationId: string) =>
 	queryOptions({
 		queryKey: organizationWorkspaceReusePolicyKey(organizationId),
@@ -88,6 +89,10 @@ export const updateOrganizationWorkspaceReusePolicyMutation = (
 		},
 	});
 
+/**
+ * Query options for the current user's confirmation in an organization: their
+ * own preference, the organization's mandate and the policy in force.
+ */
 export const myWorkspaceReuseConfirmation = (organizationId: string) =>
 	queryOptions({
 		queryKey: myWorkspaceReuseConfirmationKey(organizationId),
@@ -95,6 +100,10 @@ export const myWorkspaceReuseConfirmation = (organizationId: string) =>
 			getMyWorkspaceReuseConfirmation(organizationId, signal),
 	});
 
+/**
+ * Saves the current user's preference, stores the returned policy in force,
+ * then reloads it in case the organization changed its mandate meanwhile.
+ */
 export const updateMyWorkspaceReusePreferenceMutation = (
 	queryClient: QueryClient,
 	organizationId: string,
