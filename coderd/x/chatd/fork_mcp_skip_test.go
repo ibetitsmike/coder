@@ -5,18 +5,26 @@ package chatd_test
 // fork-mcp-availability. Every MCP server and token here is synthetic.
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/db2sdk"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/x/chatd"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
@@ -250,6 +258,132 @@ func TestForkMCPSkip(t *testing.T) {
 		require.Contains(t, requests[1].Offered, "policy__ping")
 		require.NotContains(t, requests[1].Offered, "gh__ping")
 		require.False(t, openAIMessagesContain(requests[1].Messages, "`Policy`"))
+	})
+
+	// Automatic compaction in the middle of the skipping turn folds the
+	// message that left Docs out into the summary. The steps after it still
+	// run without Docs, and the next message gets it back.
+	t.Run("KeepsSkipThroughCompaction", func(t *testing.T) {
+		t.Parallel()
+
+		const (
+			carryNote        = "This turn continues without the MCP server `Docs`"
+			compactionPrompt = "You are performing a context compaction"
+			oneServer        = "1 deferred tools across 1 servers"
+		)
+		ctx := testutil.Context(t, testutil.WaitLong)
+		db, ps := dbtestutil.NewDB(t)
+		var (
+			mu          sync.Mutex
+			bodies      []string
+			steps       int
+			compactions int
+		)
+		anthropicURL := chattest.NewAnthropic(t, func(req *chattest.AnthropicRequest) chattest.AnthropicResponse {
+			if strings.Contains(anthropicRequestBody(t, *req), compactionPrompt) {
+				mu.Lock()
+				compactions++
+				mu.Unlock()
+				return anthropicCompactionResponse(t, req, "summary of the docs turn")
+			}
+			if !req.Stream {
+				return chattest.AnthropicNonStreamingResponse("title")
+			}
+			mu.Lock()
+			steps++
+			n := steps
+			mu.Unlock()
+			if n == 1 {
+				chunks := chattest.AnthropicToolCallChunks(chattool.FindToolsName, `{"names":["healthy__ping"]}`)
+				for i := range chunks {
+					if chunks[i].Type == "message_start" {
+						chunks[i].Message.Usage = map[string]int{"input_tokens": 80}
+					}
+					if chunks[i].Type == "message_delta" {
+						chunks[i].UsageMap = map[string]int{"output_tokens": 5}
+					}
+				}
+				return chattest.AnthropicStreamingResponse(chunks...)
+			}
+			return chattest.AnthropicStreamingResponse(chattest.AnthropicTextChunksWithCacheUsage(chattest.AnthropicUsage{
+				InputTokens:  20,
+				OutputTokens: 5,
+			}, "done")...)
+		})
+		// The typed Anthropic request drops tool descriptions, which carry the
+		// find_tools catalog, so a proxy keeps the raw body of each step.
+		target, err := url.Parse(anthropicURL)
+		require.NoError(t, err)
+		proxy := httputil.NewSingleHostReverseProxy(target)
+		recorder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if !assert.NoError(t, err) {
+				return
+			}
+			if text := string(body); strings.Contains(text, `"stream":true`) && !strings.Contains(text, compactionPrompt) {
+				mu.Lock()
+				bodies = append(bodies, text)
+				mu.Unlock()
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			proxy.ServeHTTP(w, r)
+		}))
+		t.Cleanup(recorder.Close)
+		user, org, model := seedAnthropicChatDependencies(t, db, recorder.URL)
+		model = updateChatModelCompressionThreshold(t, db, model, 100, 70)
+		newConfig := func(slug, display string) database.MCPServerConfig {
+			return dbgen.MCPServerConfig(t, db, database.MCPServerConfig{
+				OrganizationID: org.ID,
+				DisplayName:    display,
+				Slug:           slug,
+				Url:            forkAvailabilityMCPURL(t, slug, func(*http.Request) bool { return true }),
+				AuthType:       "none",
+				CreatedBy:      uuid.NullUUID{UUID: user.ID, Valid: true},
+				UpdatedBy:      uuid.NullUUID{UUID: user.ID, Valid: true},
+			})
+		}
+		healthy := newConfig("healthy", "Healthy")
+		docs := newConfig("docs", "Docs")
+		server := newActiveTestServer(t, db, ps, func(cfg *chatd.Config) {
+			cfg.AIBridgeTransportFactory = chatAIGatewayTransportFactoryPointer(chattest.NewMockAIBridgeTransport(t, recorder.URL, chattest.WithPreservePath()))
+		})
+		chat, err := server.CreateChat(ctx, chatd.CreateOptions{
+			OrganizationID:       org.ID,
+			OwnerID:              user.ID,
+			Title:                "skip through compaction",
+			ModelConfigID:        model.ID,
+			MCPServerIDs:         []uuid.UUID{healthy.ID, docs.ID},
+			InitialUserContent:   []codersdk.ChatMessagePart{codersdk.ChatMessageText("ping without docs")},
+			ForkSkipMCPServerIDs: []uuid.UUID{docs.ID},
+		})
+		require.NoError(t, err)
+		waitForChatStatus(ctx, t, db, chat.ID, database.ChatStatusWaiting)
+
+		mu.Lock()
+		require.Equal(t, 1, compactions, "the first step crossed the threshold")
+		require.Len(t, bodies, 2)
+		// The tiny context limit shrinks the find_tools catalog to its
+		// counts-only form, so the counts show which servers are present.
+		require.Contains(t, bodies[0], oneServer, "the skipped server is out before compaction")
+		require.Contains(t, bodies[1], "summary of the docs turn", "the second step runs after compaction")
+		require.Contains(t, bodies[1], oneServer, "compaction does not bring the skipped server back")
+		require.Contains(t, bodies[1], carryNote)
+		mu.Unlock()
+
+		_, err = server.SendMessage(ctx, chatd.SendMessageOptions{
+			ChatID:        chat.ID,
+			CreatedBy:     user.ID,
+			ModelConfigID: model.ID,
+			Content:       []codersdk.ChatMessagePart{codersdk.ChatMessageText("ping with docs")},
+			BusyBehavior:  chatd.SendMessageBusyBehaviorQueue,
+		})
+		require.NoError(t, err)
+		waitForChatStatus(ctx, t, db, chat.ID, database.ChatStatusWaiting)
+
+		mu.Lock()
+		defer mu.Unlock()
+		require.Len(t, bodies, 3)
+		require.Contains(t, bodies[2], "2 deferred tools across 2 servers", "the next message gets the server back")
 	})
 
 	t.Run("ExperimentOff", func(t *testing.T) {

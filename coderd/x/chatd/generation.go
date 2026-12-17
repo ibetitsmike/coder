@@ -1393,6 +1393,9 @@ func (s *taskStarter) generateCompaction(
 		contentVersion:      chatprompt.CurrentContentVersion,
 		pendingUserMessages: prepared.Compaction.PendingUserRows,
 	})
+	if err == nil {
+		messages.Messages, err = s.server.forkCarryMCPSkip(ctx, prepared, messages.Messages)
+	}
 	if err != nil {
 		s.server.metrics.RecordCompaction(metricProvider, metricModel, false, err)
 		return s.finishGenerationError(ctx, machine, input, err, requireGenerationAttempt(attempt.number))
