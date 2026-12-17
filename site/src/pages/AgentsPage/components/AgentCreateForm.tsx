@@ -24,7 +24,10 @@ import {
 	persistedAttachmentsStorageKey,
 	useFileAttachments,
 } from "../hooks/useFileAttachments";
-import { useForkNewChatStagedFiles } from "../hooks/useForkNewChatStagedFiles";
+import {
+	type ForkNewChatStaging,
+	useForkNewChatStagedFiles,
+} from "../hooks/useForkNewChatStagedFiles";
 import { useForkSecretDraftGuard } from "../hooks/useForkSecretGuards";
 import {
 	useWorkspaceFileUploads,
@@ -124,7 +127,7 @@ export type CreateChatOptions = {
 		chatId: string,
 	) => Promise<readonly WorkspaceFileUpload[]>;
 	/** Stages files for the new chat, like uploadWorkspaceFiles. */
-	forkStageFiles?: (chatId: string) => Promise<readonly string[]>;
+	forkStaging?: ForkNewChatStaging;
 };
 
 /**
@@ -818,7 +821,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 		message: string,
 		fileIDs?: string[],
 		uploadWorkspaceFiles?: CreateChatOptions["uploadWorkspaceFiles"],
-		forkStageFiles?: CreateChatOptions["forkStageFiles"],
+		forkStaging?: ForkNewChatStaging,
 	) => {
 		submitDraft();
 		await onCreateChat({
@@ -837,7 +840,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 			planMode: planModeEnabled ? "plan" : undefined,
 			agentType: forkAgentType.agentType,
 			uploadWorkspaceFiles,
-			forkStageFiles,
+			forkStaging,
 		}).catch((err) => {
 			resetDraft();
 			throw err;
@@ -948,7 +951,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 				message,
 				fileArg,
 				uploadWorkspaceFiles,
-				forkStaged.count > 0 ? forkStaged.stageForChat : undefined,
+				forkStaged.count > 0 ? forkStaged.staging : undefined,
 			);
 		} catch {
 			// Attachments and queued files preserved for retry.
