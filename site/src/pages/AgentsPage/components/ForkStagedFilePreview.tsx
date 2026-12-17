@@ -1,15 +1,17 @@
 // This file is fork code for the fork-staged-attachments experiment.
 
-import { cn } from "cn";
 import { ClockIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { MaxChatFileSizeBytes } from "#/api/typesGenerated";
 import { Button } from "#/components/Button/Button";
-import { Spinner } from "#/components/Spinner/Spinner";
 import type { ForkStagedFileEntry } from "../hooks/useForkStagedFiles";
 import {
 	isRasterImageMediaType,
 	shouldRouteFileToWorkspace,
 } from "../utils/chatAttachments";
+import {
+	ComposerFileChip,
+	ComposerFileChipAction,
+} from "./ForkComposerFileChip";
 
 /**
  * The staged files of a chat, for the composer. The composer gets them only
@@ -76,59 +78,29 @@ export const ForkStagedFilePreview: React.FC<ForkStagedFilesProps> = ({
 				</div>
 			)}
 			{entries.map((entry) => (
-				<div
+				<ComposerFileChip
 					key={entry.id}
-					className="flex max-w-64 items-center gap-2 rounded-md border bg-surface-tertiary px-2.5 py-1.5 text-xs"
+					name={entry.name}
+					status={statusLabel(entry)}
+					isError={entry.status === "error"}
+					isBusy={entry.status === "uploading"}
+					icon={ClockIcon}
 				>
-					{entry.status === "uploading" ? (
-						<Spinner
-							className="size-3.5 shrink-0 text-content-secondary"
-							loading
-						/>
-					) : (
-						<ClockIcon
-							aria-hidden="true"
-							className="size-3.5 shrink-0 text-content-secondary"
-						/>
-					)}
-					<div className="min-w-0 flex-1">
-						<div className="truncate font-medium text-content-primary">
-							{entry.name}
-						</div>
-						<div
-							className={cn(
-								"truncate text-2xs",
-								entry.status === "error"
-									? "text-content-destructive"
-									: "text-content-secondary",
-							)}
-						>
-							{statusLabel(entry)}
-						</div>
-					</div>
 					{entry.status === "error" && (
-						<Button
-							type="button"
-							variant="subtle"
-							size="icon"
-							className="size-5 shrink-0 text-content-secondary hover:text-content-primary"
+						<ComposerFileChipAction
 							aria-label={`Retry ${entry.name}`}
 							onClick={() => onRetry(entry.id)}
 						>
 							<RotateCcwIcon className="size-3.5" />
-						</Button>
+						</ComposerFileChipAction>
 					)}
-					<Button
-						type="button"
-						variant="subtle"
-						size="icon"
-						className="size-5 shrink-0 text-content-secondary hover:text-content-primary"
+					<ComposerFileChipAction
 						aria-label={`Remove ${entry.name}`}
 						onClick={() => onRemove(entry.id)}
 					>
 						<XIcon className="size-3.5" />
-					</Button>
-				</div>
+					</ComposerFileChipAction>
+				</ComposerFileChip>
 			))}
 		</div>
 	);

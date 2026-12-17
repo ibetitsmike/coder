@@ -1,8 +1,5 @@
-import { cn } from "cn";
 import { HardDriveUploadIcon, XIcon } from "lucide-react";
 import prettyBytes from "pretty-bytes";
-import { Button } from "#/components/Button/Button";
-import { Spinner } from "#/components/Spinner/Spinner";
 import {
 	Tooltip,
 	TooltipContent,
@@ -12,6 +9,10 @@ import {
 	isWorkspaceUploadInProgress,
 	type WorkspaceFileUpload,
 } from "../hooks/useWorkspaceFileUploads";
+import {
+	ComposerFileChip,
+	ComposerFileChipAction,
+} from "./ForkComposerFileChip";
 
 const uploadStatusLabel = (upload: WorkspaceFileUpload): string => {
 	switch (upload.status) {
@@ -48,48 +49,22 @@ export const WorkspaceUploadPreview: React.FC<{
 			{uploads.map((upload) => {
 				const name = upload.response?.name ?? upload.file.name;
 				return (
-					<div
+					<ComposerFileChip
 						key={upload.id}
-						className="flex max-w-64 items-center gap-2 rounded-md border bg-surface-tertiary px-2.5 py-1.5 text-xs"
+						name={name}
+						status={uploadStatusLabel(upload)}
+						isError={upload.status === "error"}
+						isBusy={upload.status === "uploading"}
+						icon={HardDriveUploadIcon}
 					>
-						{upload.status === "uploading" ? (
-							<Spinner
-								className="size-3.5 shrink-0 text-content-secondary"
-								loading
-							/>
-						) : (
-							<HardDriveUploadIcon
-								aria-hidden="true"
-								className="size-3.5 shrink-0 text-content-secondary"
-							/>
-						)}
-						<div className="min-w-0 flex-1">
-							<div className="truncate font-medium text-content-primary">
-								{name}
-							</div>
-							<div
-								className={cn(
-									"truncate text-2xs",
-									upload.status === "error"
-										? "text-content-destructive"
-										: "text-content-secondary",
-								)}
-							>
-								{uploadStatusLabel(upload)}
-							</div>
-						</div>
 						<Tooltip>
 							<TooltipTrigger asChild>
-								<Button
-									type="button"
-									variant="subtle"
-									size="icon"
-									className="size-5 shrink-0 text-content-secondary hover:text-content-primary"
+								<ComposerFileChipAction
 									aria-label={`Remove ${name}`}
 									onClick={() => onRemove(upload.id)}
 								>
 									<XIcon className="size-3.5" />
-								</Button>
+								</ComposerFileChipAction>
 							</TooltipTrigger>
 							<TooltipContent side="top">
 								{upload.status === "uploaded"
@@ -99,7 +74,7 @@ export const WorkspaceUploadPreview: React.FC<{
 										: "Remove this file"}
 							</TooltipContent>
 						</Tooltip>
-					</div>
+					</ComposerFileChip>
 				);
 			})}
 		</div>
