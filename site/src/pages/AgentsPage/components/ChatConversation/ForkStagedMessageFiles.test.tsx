@@ -1,6 +1,13 @@
 // This file is fork code for the fork-staged-attachments experiment.
 
-import { act, render, renderHook, waitFor } from "@testing-library/react";
+import {
+	act,
+	render,
+	renderHook,
+	screen,
+	waitFor,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { type QueryClient, QueryClientProvider } from "react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as stagedApi from "#/api/forkStagedFiles";
@@ -11,11 +18,13 @@ import type {
 	ForkChatStagedFile,
 } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
+import { createDeferred } from "#/testHelpers/deferred";
 import {
 	MockAppearanceConfig,
 	MockBuildInfo,
 	MockDefaultOrganization,
 	MockEntitlements,
+	mockAxiosError,
 } from "#/testHelpers/entities";
 import {
 	MockForkChatStagedFile,
@@ -26,7 +35,11 @@ import {
 } from "#/testHelpers/forkStagedFiles";
 import { createTestQueryClient } from "#/testHelpers/renderHelpers";
 import { useForkStagedFiles } from "../../hooks/useForkStagedFiles";
-import { useForkStagedMessageFilesList } from "./ForkStagedMessageFiles";
+import {
+	ForkStagedMessageFiles,
+	useForkStagedFileRetries,
+	useForkStagedMessageFilesList,
+} from "./ForkStagedMessageFiles";
 import {
 	getForkStagedMessageFiles,
 	getForkStagedMessageFileViews,
@@ -175,10 +188,51 @@ describe("getForkStagedMessageFileViews", () => {
 		"gives %s a status and no path",
 		(_, files, listState, status, tone) => {
 			expect(getForkStagedMessageFileViews(parts, files, listState)).toEqual([
-				{ kind: "status", id: fileId, name, status, tone },
+				{
+					kind: "status",
+					id: fileId,
+					name,
+					status,
+					tone,
+					canRetry: tone === "error",
+				},
 			]);
 		},
 	);
+
+	it.each([
+		[
+			"a failed file with a retry in flight",
+			MockForkChatStagedFileFailed,
+			{ status: "pending" },
+			{ status: "Retrying", tone: "busy", canRetry: false },
+		],
+		[
+			"a failed file whose retry was refused",
+			MockForkChatStagedFileFailed,
+			{ status: "error", error: "The staged attachment expired." },
+			{
+				status: "The staged attachment expired.",
+				tone: "error",
+				canRetry: true,
+			},
+		],
+		[
+			"a file that waits again after a refused retry",
+			MockForkChatStagedFilePending,
+			{ status: "error", error: "The staged attachment expired." },
+			{ status: "Waiting for a workspace", tone: "waiting", canRetry: false },
+		],
+	] as const)("gives %s its retry status", (_, file, retry, status) => {
+		expect(
+			getForkStagedMessageFileViews(
+				parts,
+				filesById(file),
+				"loaded",
+				new Map([[fileId, retry]]),
+			),
+		).toEqual([{ kind: "status", id: fileId, name, ...status }]);
+	});
 
 	it("names a part without a name after its file", () => {
 		const [view] = getForkStagedMessageFileViews(
@@ -217,6 +271,7 @@ describe("useForkStagedMessageFilesList", () => {
 				name,
 				status: "Status unavailable",
 				tone: "waiting",
+				canRetry: false,
 			},
 		]);
 		await act(() => Promise.resolve());
@@ -247,6 +302,97 @@ describe("useForkStagedMessageFilesList", () => {
 		});
 		await waitFor(() => expect(result.current.listState).toBe("error"));
 		expect(result.current.files).toBeUndefined();
+	});
+});
+
+const useBubbleViews = () => {
+	const { files, listState } = useForkStagedMessageFilesList(chatId);
+	const { retries, retry } = useForkStagedFileRetries(chatId);
+	return {
+		view: getForkStagedMessageFileViews(parts, files, listState, retries)[0],
+		retry,
+	};
+};
+
+describe("retrying a failed staged file", () => {
+	const renderBubble = async () => {
+		const rendered = renderHook(useBubbleViews, {
+			wrapper: wrapper(createTestQueryClient(), ["fork-staged-attachments"]),
+		});
+		await waitFor(() =>
+			expect(rendered.result.current.view).toMatchObject({ tone: "error" }),
+		);
+		return rendered;
+	};
+
+	it("shows the retry until the list shows the file waiting again", async () => {
+		const list = vi
+			.spyOn(stagedApi, "getForkChatStagedFiles")
+			.mockResolvedValueOnce([MockForkChatStagedFileFailed])
+			.mockResolvedValue([MockForkChatStagedFilePending]);
+		const retried = createDeferred<ForkChatStagedFile>();
+		const retry = vi
+			.spyOn(stagedApi, "retryForkChatStagedFile")
+			.mockReturnValue(retried.promise);
+		const { result } = await renderBubble();
+
+		let done: Promise<void> = Promise.resolve();
+		act(() => {
+			done = result.current.retry(fileId);
+		});
+		expect(result.current.view).toMatchObject({
+			status: "Retrying",
+			canRetry: false,
+		});
+		await act(async () => {
+			retried.resolve(MockForkChatStagedFilePending);
+			await done;
+		});
+
+		expect(retry).toHaveBeenCalledWith(chatId, fileId);
+		expect(list).toHaveBeenCalledTimes(2);
+		expect(result.current.view).toMatchObject({
+			status: "Waiting for a workspace",
+			canRetry: false,
+		});
+	});
+
+	it("shows the error of a refused retry and allows another", async () => {
+		const message = "The staged attachment expired. Upload the file again.";
+		const list = vi
+			.spyOn(stagedApi, "getForkChatStagedFiles")
+			.mockResolvedValue([MockForkChatStagedFileFailed]);
+		vi.spyOn(stagedApi, "retryForkChatStagedFile").mockRejectedValue(
+			mockAxiosError({ status: 409, message }),
+		);
+		const { result } = await renderBubble();
+
+		await act(() => result.current.retry(fileId));
+
+		expect(list).toHaveBeenCalledTimes(2);
+		expect(result.current.view).toMatchObject({
+			status: message,
+			tone: "error",
+			canRetry: true,
+		});
+	});
+
+	it("sends the retry when the chip's retry button is clicked", async () => {
+		vi.spyOn(stagedApi, "getForkChatStagedFiles").mockResolvedValue([
+			MockForkChatStagedFileFailed,
+		]);
+		const retry = vi
+			.spyOn(stagedApi, "retryForkChatStagedFile")
+			.mockResolvedValue(MockForkChatStagedFilePending);
+		render(<ForkStagedMessageFiles chatId={chatId} parts={parts} />, {
+			wrapper: wrapper(createTestQueryClient(), ["fork-staged-attachments"]),
+		});
+
+		await userEvent.click(
+			await screen.findByRole("button", { name: `Retry copying ${name}` }),
+		);
+
+		await waitFor(() => expect(retry).toHaveBeenCalledWith(chatId, fileId));
 	});
 });
 
