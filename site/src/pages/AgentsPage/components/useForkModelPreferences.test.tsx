@@ -148,6 +148,43 @@ describe("useForkModelPreferences", () => {
 		expect(result.current?.values.get("beta")).toBe("favorite");
 	});
 
+	it("saves changes one at a time in click order", async () => {
+		vi.spyOn(preferencesApi, "getChatModelPreferences").mockResolvedValue([]);
+		const saves: Array<() => void> = [];
+		const update = vi
+			.spyOn(preferencesApi, "updateChatModelPreference")
+			.mockImplementation(
+				(_, modelId, req) =>
+					new Promise((resolve) => {
+						saves.push(() =>
+							resolve([{ model_id: modelId, preference: req.preference }]),
+						);
+					}),
+			);
+		const { result, rerender } = renderPreferences(
+			["fork-model-preferences"],
+			orgId,
+		);
+		await waitFor(() => expect(result.current).toBeDefined());
+
+		act(() => result.current?.onChange("alpha", "favorite"));
+		act(() => result.current?.onChange("alpha", "hidden"));
+		await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+		await act(async () => {});
+		expect(update).toHaveBeenCalledTimes(1);
+		expect(update).toHaveBeenLastCalledWith(orgId, "alpha", {
+			preference: "favorite",
+		});
+
+		// The queued save keeps its organization after a switch.
+		rerender(MockOrganization2.id);
+		await act(async () => saves[0]());
+		await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+		expect(update).toHaveBeenLastCalledWith(orgId, "alpha", {
+			preference: "hidden",
+		});
+	});
+
 	it("shows a toast when a change fails", async () => {
 		vi.spyOn(preferencesApi, "getChatModelPreferences").mockResolvedValue([]);
 		vi.spyOn(preferencesApi, "updateChatModelPreference").mockRejectedValue(

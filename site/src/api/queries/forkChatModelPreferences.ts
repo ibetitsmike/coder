@@ -27,9 +27,12 @@ type UpdateChatModelPreferenceVariables = {
  * into the cache at once, before the refetch that every outcome runs.
  * The organization travels in the variables: a pending save keeps its own
  * organization even when the caller rerenders with another one.
+ * All saves share one scope, so they run one at a time in click order and
+ * the last click is the one that is stored.
  */
 export const updateChatModelPreferenceMutation = (queryClient: QueryClient) =>
 	mutationOptions({
+		scope: { id: "fork-model-preferences" },
 		mutationFn: ({
 			organizationId,
 			modelId,
