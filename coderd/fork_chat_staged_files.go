@@ -20,12 +20,22 @@ import (
 // forkChatStagedFileTarget returns the agent that receives the staged files
 // of chat. It applies the checks of postChatWorkspaceFile as the chat owner:
 // the owner must have SSH on the workspace, the latest build must be running
-// and the chat agent must be connected. Only a lost permission, a suspended
-// owner or a deleted workspace returns chatd.ErrStagedFileAccessDenied. Every
+// and the chat agent must be connected. Only a lost permission, a suspended or
+// deleted owner or a deleted workspace returns chatd.ErrStagedFileAccessDenied. Every
 // other failure leaves the files for a later pass.
 func (api *API) forkChatStagedFileTarget(ctx context.Context, chat database.Chat) (uuid.UUID, error) {
 	if !chat.WorkspaceID.Valid {
 		return uuid.Nil, xerrors.New("the chat has no workspace")
+	}
+	// The roles of a deleted user stay in place, so its subject alone could
+	// still pass the checks below.
+	//nolint:gocritic // The deliverer reads the chat owner to act as it.
+	ownerRow, err := api.Database.GetUserByID(dbauthz.AsSystemRestricted(ctx), chat.OwnerID)
+	if err != nil {
+		return uuid.Nil, xerrors.Errorf("read chat owner: %w", err)
+	}
+	if ownerRow.Deleted {
+		return uuid.Nil, xerrors.Errorf("chat owner was deleted: %w", chatd.ErrStagedFileAccessDenied)
 	}
 	owner, status, err := httpmw.UserRBACSubject(ctx, api.Database, chat.OwnerID, rbac.ScopeAll)
 	if err != nil {

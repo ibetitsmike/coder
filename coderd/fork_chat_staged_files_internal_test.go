@@ -114,6 +114,27 @@ func TestForkChatStagedFileTarget(t *testing.T) {
 			denied: true,
 		},
 		{
+			// A deleted site owner keeps its roles, which would pass the
+			// read and SSH checks on the workspace of another user.
+			name: "DeletedActiveOwner",
+			setup: func(t *testing.T, f fixture) (database.Chat, uuid.UUID) {
+				other := user(t, f, database.User{})
+				ws := dbfake.WorkspaceBuild(t, f.db, database.WorkspaceTable{OrganizationID: f.org.ID, OwnerID: other.ID}).WithAgent().Do()
+				connect(t, f.db, ws.Agents[0], dbtime.Now())
+				deleted := user(t, f, database.User{RBACRoles: []string{rbac.RoleOwner().String()}})
+				//nolint:gocritic // Test fixture.
+				ctx := dbauthz.AsSystemRestricted(testutil.Context(t, testutil.WaitShort))
+				require.NoError(t, f.db.UpdateUserDeletedByID(ctx, deleted.ID))
+				row, err := f.db.GetUserByID(ctx, deleted.ID)
+				require.NoError(t, err)
+				require.True(t, row.Deleted)
+				require.Equal(t, database.UserStatusActive, row.Status)
+				return database.Chat{OwnerID: deleted.ID, WorkspaceID: uuid.NullUUID{UUID: ws.Workspace.ID, Valid: true}}, uuid.Nil
+			},
+			denied: true,
+			errMsg: "chat owner was deleted",
+		},
+		{
 			name: "WorkspaceDeleted",
 			setup: func(t *testing.T, f fixture) (database.Chat, uuid.UUID) {
 				ws := dbfake.WorkspaceBuild(t, f.db, database.WorkspaceTable{OrganizationID: f.org.ID, OwnerID: f.owner.ID}).WithAgent().Do()
