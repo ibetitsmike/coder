@@ -85,6 +85,21 @@ func (mr *MockStoreMockRecorder) AcquireSharedLock(ctx, lockID any) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AcquireSharedLock", reflect.TypeOf((*MockStore)(nil).AcquireSharedLock), ctx, lockID)
 }
 
+// CancelChatStagedFileUpload mocks base method.
+func (m *MockStore) CancelChatStagedFileUpload(ctx context.Context, arg forkdb.CancelChatStagedFileUploadParams) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CancelChatStagedFileUpload", ctx, arg)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CancelChatStagedFileUpload indicates an expected call of CancelChatStagedFileUpload.
+func (mr *MockStoreMockRecorder) CancelChatStagedFileUpload(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CancelChatStagedFileUpload", reflect.TypeOf((*MockStore)(nil).CancelChatStagedFileUpload), ctx, arg)
+}
+
 // CancelChatWakeupsByChatID mocks base method.
 func (m *MockStore) CancelChatWakeupsByChatID(ctx context.Context, arg forkdb.CancelChatWakeupsByChatIDParams) ([]forkdb.ChatWakeup, error) {
 	m.ctrl.T.Helper()
@@ -465,6 +480,21 @@ func (m *MockStore) DeleteOldChatSecretAnswers(ctx context.Context, limitCount i
 func (mr *MockStoreMockRecorder) DeleteOldChatSecretAnswers(ctx, limitCount any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteOldChatSecretAnswers", reflect.TypeOf((*MockStore)(nil).DeleteOldChatSecretAnswers), ctx, limitCount)
+}
+
+// DeleteOldChatStagedFileUploads mocks base method.
+func (m *MockStore) DeleteOldChatStagedFileUploads(ctx context.Context, limitCount int32) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteOldChatStagedFileUploads", ctx, limitCount)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteOldChatStagedFileUploads indicates an expected call of DeleteOldChatStagedFileUploads.
+func (mr *MockStoreMockRecorder) DeleteOldChatStagedFileUploads(ctx, limitCount any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteOldChatStagedFileUploads", reflect.TypeOf((*MockStore)(nil).DeleteOldChatStagedFileUploads), ctx, limitCount)
 }
 
 // DeleteOldChatUserNotifications mocks base method.
@@ -982,6 +1012,21 @@ func (m *MockStore) GetChatStagedFile(ctx context.Context, arg forkdb.GetChatSta
 func (mr *MockStoreMockRecorder) GetChatStagedFile(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatStagedFile", reflect.TypeOf((*MockStore)(nil).GetChatStagedFile), ctx, arg)
+}
+
+// GetChatStagedFileByUploadID mocks base method.
+func (m *MockStore) GetChatStagedFileByUploadID(ctx context.Context, arg forkdb.GetChatStagedFileByUploadIDParams) (forkdb.ChatStagedFile, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatStagedFileByUploadID", ctx, arg)
+	ret0, _ := ret[0].(forkdb.ChatStagedFile)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatStagedFileByUploadID indicates an expected call of GetChatStagedFileByUploadID.
+func (mr *MockStoreMockRecorder) GetChatStagedFileByUploadID(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatStagedFileByUploadID", reflect.TypeOf((*MockStore)(nil).GetChatStagedFileByUploadID), ctx, arg)
 }
 
 // GetChatStagedFileChunk mocks base method.
@@ -2384,6 +2429,21 @@ func (m *MockStore) LockChatForNoKeyUpdate(ctx context.Context, id uuid.UUID) (u
 func (mr *MockStoreMockRecorder) LockChatForNoKeyUpdate(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockChatForNoKeyUpdate", reflect.TypeOf((*MockStore)(nil).LockChatForNoKeyUpdate), ctx, id)
+}
+
+// LockChatStagedFileUpload mocks base method.
+func (m *MockStore) LockChatStagedFileUpload(ctx context.Context, arg forkdb.LockChatStagedFileUploadParams) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LockChatStagedFileUpload", ctx, arg)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// LockChatStagedFileUpload indicates an expected call of LockChatStagedFileUpload.
+func (mr *MockStoreMockRecorder) LockChatStagedFileUpload(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockChatStagedFileUpload", reflect.TypeOf((*MockStore)(nil).LockChatStagedFileUpload), ctx, arg)
 }
 
 // MarkChatProcessWatchesReported mocks base method.

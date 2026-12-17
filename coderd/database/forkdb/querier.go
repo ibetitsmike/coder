@@ -26,6 +26,8 @@ type Querier interface {
 	// and AcquireLock blocks while it is held, but shared holders do not block
 	// each other.
 	AcquireSharedLock(ctx context.Context, lockID int64) error
+	// Marks a locked upload ID canceled. A later request with it stores nothing.
+	CancelChatStagedFileUpload(ctx context.Context, arg CancelChatStagedFileUploadParams) (int64, error)
 	CancelChatWakeupsByChatID(ctx context.Context, arg CancelChatWakeupsByChatIDParams) ([]ChatWakeup, error)
 	// Reports whether an open process watch of an active or paused wake-up on
 	// process @process_id of chat @chat_id on agent @agent_id still takes output
@@ -124,6 +126,8 @@ type Querier interface {
 	// Deletes a batch of answers past the 24 hour TTL of
 	// GetChatSecretAnswersByChatID, on the same clock.
 	DeleteOldChatSecretAnswers(ctx context.Context, limitCount int32) (int64, error)
+	// Deletes a batch of upload IDs older than any staged file can live.
+	DeleteOldChatStagedFileUploads(ctx context.Context, limitCount int32) (int64, error)
 	// Deletes at most @limit_count rows older than a day, on the database clock.
 	// The hourly limit never reads them. A row of a notify_user call stays until
 	// its chat is deleted, because the call can replay for as long as the chat
@@ -210,6 +214,9 @@ type Querier interface {
 	// Answers expire after 24 hours; dbpurge deletes them with the same TTL.
 	GetChatSecretAnswersByChatID(ctx context.Context, chatID uuid.UUID) ([]ChatSecretAnswer, error)
 	GetChatStagedFile(ctx context.Context, arg GetChatStagedFileParams) (ChatStagedFile, error)
+	// Locks the file that an upload ID stored, so its state holds until the
+	// transaction ends.
+	GetChatStagedFileByUploadID(ctx context.Context, arg GetChatStagedFileByUploadIDParams) (ChatStagedFile, error)
 	GetChatStagedFileChunk(ctx context.Context, arg GetChatStagedFileChunkParams) ([]byte, error)
 	// Returns the bytes and files that the chat holds and the bytes that its
 	// organization holds. Every state but delivered holds its reserved size.
@@ -446,6 +453,10 @@ type Querier interface {
 	// conflict with the FOR KEY SHARE locks that foreign key checks of child chat
 	// rows take, so a child transaction can commit while the lock is held.
 	LockChatForNoKeyUpdate(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// Records the client upload ID of the chat and locks it until the
+	// transaction ends, so the requests of one upload run one at a time. It
+	// returns whether the upload was canceled.
+	LockChatStagedFileUpload(ctx context.Context, arg LockChatStagedFileUploadParams) (bool, error)
 	// Records that agent @agent_id held no event at @reported_at that coderd
 	// did not ack: sets reported_at in the spec of its open process
 	// watches of active or paused wake-ups that have not ended. The final poll

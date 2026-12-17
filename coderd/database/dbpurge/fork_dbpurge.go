@@ -79,6 +79,9 @@ func (i *instance) purgeForkInTx(ctx context.Context, tx database.Store) (int64,
 				LimitCount:  chatStagedFilesBatchSize,
 			})
 		}},
+		{"chat staged file uploads", func(ctx context.Context) (int64, error) {
+			return ftx.DeleteOldChatStagedFileUploads(ctx, chatStagedFilesBatchSize)
+		}},
 	} {
 		count, err := purge.run(ctx)
 		if err != nil {

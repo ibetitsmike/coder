@@ -437,6 +437,8 @@ type ChatStagedFile struct {
 	ExpiresAt            time.Time     `db:"expires_at" json:"expires_at"`
 	// The queued owner message that holds the file while it is queued.
 	QueuedMessageID sql.NullInt64 `db:"queued_message_id" json:"queued_message_id"`
+	// The client upload ID that stored the file, if any.
+	UploadID uuid.NullUUID `db:"upload_id" json:"upload_id"`
 }
 
 type ChatSubagent struct {
