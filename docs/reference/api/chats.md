@@ -1785,6 +1785,180 @@ You can read a file you uploaded, or a file attached to a chat you can read.
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 
+## Get organization staged file policy
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/staged-file-policy \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/organizations/{organization}/staged-file-policy`
+
+Returns the limits and media types that apply to chat attachments the server holds until the chat has a workspace.
+
+### Parameters
+
+| Name           | In   | Type         | Required | Description     |
+|----------------|------|--------------|----------|-----------------|
+| `organization` | path | string(uuid) | true     | Organization ID |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "default": {
+    "allowed_media_types": [
+      "string"
+    ],
+    "blocked_media_types": [
+      "string"
+    ],
+    "max_chat_bytes": 104857600,
+    "max_chat_files": 20,
+    "max_file_bytes": 26214400,
+    "max_organization_bytes": 524288000,
+    "retention_seconds": 86400
+  },
+  "effective": {
+    "allowed_media_types": [
+      "string"
+    ],
+    "blocked_media_types": [
+      "string"
+    ],
+    "max_chat_bytes": 104857600,
+    "max_chat_files": 20,
+    "max_file_bytes": 26214400,
+    "max_organization_bytes": 524288000,
+    "retention_seconds": 86400
+  },
+  "organization": {
+    "allowed_media_types": [
+      "string"
+    ],
+    "blocked_media_types": [
+      "string"
+    ],
+    "max_chat_bytes": 104857600,
+    "max_chat_files": 20,
+    "max_file_bytes": 26214400,
+    "max_organization_bytes": 524288000,
+    "retention_seconds": 86400
+  }
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                                                           |
+|--------|---------------------------------------------------------|-------------|------------------------------------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkOrganizationStagedFilePolicyResponse](schemas.md#codersdkforkorganizationstagedfilepolicyresponse) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Update organization staged file policy
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X PUT http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/staged-file-policy \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`PUT /api/v2/chats/fork/organizations/{organization}/staged-file-policy`
+
+Replaces the limits and media types that apply to chat attachments the server holds until the chat has a workspace. An omitted limit uses the built-in default.
+
+> Body parameter
+
+```json
+{
+  "allowed_media_types": [
+    "string"
+  ],
+  "blocked_media_types": [
+    "string"
+  ],
+  "max_chat_bytes": 104857600,
+  "max_chat_files": 20,
+  "max_file_bytes": 26214400,
+  "max_organization_bytes": 524288000,
+  "retention_seconds": 86400
+}
+```
+
+### Parameters
+
+| Name           | In   | Type                                                                                             | Required | Description     |
+|----------------|------|--------------------------------------------------------------------------------------------------|----------|-----------------|
+| `organization` | path | string(uuid)                                                                                     | true     | Organization ID |
+| `body`         | body | [codersdk.ForkOrganizationStagedFilePolicy](schemas.md#codersdkforkorganizationstagedfilepolicy) | true     | Request body    |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "default": {
+    "allowed_media_types": [
+      "string"
+    ],
+    "blocked_media_types": [
+      "string"
+    ],
+    "max_chat_bytes": 104857600,
+    "max_chat_files": 20,
+    "max_file_bytes": 26214400,
+    "max_organization_bytes": 524288000,
+    "retention_seconds": 86400
+  },
+  "effective": {
+    "allowed_media_types": [
+      "string"
+    ],
+    "blocked_media_types": [
+      "string"
+    ],
+    "max_chat_bytes": 104857600,
+    "max_chat_files": 20,
+    "max_file_bytes": 26214400,
+    "max_organization_bytes": 524288000,
+    "retention_seconds": 86400
+  },
+  "organization": {
+    "allowed_media_types": [
+      "string"
+    ],
+    "blocked_media_types": [
+      "string"
+    ],
+    "max_chat_bytes": 104857600,
+    "max_chat_files": 20,
+    "max_file_bytes": 26214400,
+    "max_organization_bytes": 524288000,
+    "retention_seconds": 86400
+  }
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                                                           |
+|--------|---------------------------------------------------------|-------------|------------------------------------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkOrganizationStagedFilePolicyResponse](schemas.md#codersdkforkorganizationstagedfilepolicyresponse) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
 ## Get organization subagent limits
 
 ### Code samples

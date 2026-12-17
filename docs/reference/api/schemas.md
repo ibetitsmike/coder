@@ -11654,6 +11654,90 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `id`         | string | false    |              |             |
 | `name`       | string | false    |              |             |
 
+## codersdk.ForkOrganizationStagedFilePolicy
+
+```json
+{
+  "allowed_media_types": [
+    "string"
+  ],
+  "blocked_media_types": [
+    "string"
+  ],
+  "max_chat_bytes": 104857600,
+  "max_chat_files": 20,
+  "max_file_bytes": 26214400,
+  "max_organization_bytes": 524288000,
+  "retention_seconds": 86400
+}
+```
+
+### Properties
+
+| Name                     | Type            | Required | Restrictions | Description                                                                              |
+|--------------------------|-----------------|----------|--------------|------------------------------------------------------------------------------------------|
+| `allowed_media_types`    | array of string | false    |              |                                                                                          |
+| `blocked_media_types`    | array of string | false    |              |                                                                                          |
+| `max_chat_bytes`         | integer         | false    |              | Max chat bytes is the most bytes that one chat holds staged.                             |
+| `max_chat_files`         | integer         | false    |              | Max chat files is the most files that one chat holds staged.                             |
+| `max_file_bytes`         | integer         | false    |              | Max file bytes is the largest staged file, at most 100 MiB.                              |
+| `max_organization_bytes` | integer         | false    |              | Max organization bytes is the most bytes that all chats of the organization hold staged. |
+| `retention_seconds`      | integer         | false    |              | Retention seconds is how long an undelivered file stays, from 1 hour to 7 days.          |
+
+## codersdk.ForkOrganizationStagedFilePolicyResponse
+
+```json
+{
+  "default": {
+    "allowed_media_types": [
+      "string"
+    ],
+    "blocked_media_types": [
+      "string"
+    ],
+    "max_chat_bytes": 104857600,
+    "max_chat_files": 20,
+    "max_file_bytes": 26214400,
+    "max_organization_bytes": 524288000,
+    "retention_seconds": 86400
+  },
+  "effective": {
+    "allowed_media_types": [
+      "string"
+    ],
+    "blocked_media_types": [
+      "string"
+    ],
+    "max_chat_bytes": 104857600,
+    "max_chat_files": 20,
+    "max_file_bytes": 26214400,
+    "max_organization_bytes": 524288000,
+    "retention_seconds": 86400
+  },
+  "organization": {
+    "allowed_media_types": [
+      "string"
+    ],
+    "blocked_media_types": [
+      "string"
+    ],
+    "max_chat_bytes": 104857600,
+    "max_chat_files": 20,
+    "max_file_bytes": 26214400,
+    "max_organization_bytes": 524288000,
+    "retention_seconds": 86400
+  }
+}
+```
+
+### Properties
+
+| Name           | Type                                                                                   | Required | Restrictions | Description                                                 |
+|----------------|----------------------------------------------------------------------------------------|----------|--------------|-------------------------------------------------------------|
+| `default`      | [codersdk.ForkStagedFilePolicyValues](#codersdkforkstagedfilepolicyvalues)             | false    |              | Default holds the built-in limits.                          |
+| `effective`    | [codersdk.ForkStagedFilePolicyValues](#codersdkforkstagedfilepolicyvalues)             | false    |              | Effective holds the limits in force in the organization.    |
+| `organization` | [codersdk.ForkOrganizationStagedFilePolicy](#codersdkforkorganizationstagedfilepolicy) | false    |              | Organization holds the stored policy. A nil limit is unset. |
+
 ## codersdk.ForkOrganizationSubagentLimits
 
 ```json
@@ -11972,6 +12056,36 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `delete` | boolean | false    |              |             |
 | `share`  | boolean | false    |              |             |
 | `update` | boolean | false    |              |             |
+
+## codersdk.ForkStagedFilePolicyValues
+
+```json
+{
+  "allowed_media_types": [
+    "string"
+  ],
+  "blocked_media_types": [
+    "string"
+  ],
+  "max_chat_bytes": 104857600,
+  "max_chat_files": 20,
+  "max_file_bytes": 26214400,
+  "max_organization_bytes": 524288000,
+  "retention_seconds": 86400
+}
+```
+
+### Properties
+
+| Name                     | Type            | Required | Restrictions | Description |
+|--------------------------|-----------------|----------|--------------|-------------|
+| `allowed_media_types`    | array of string | false    |              |             |
+| `blocked_media_types`    | array of string | false    |              |             |
+| `max_chat_bytes`         | integer         | false    |              |             |
+| `max_chat_files`         | integer         | false    |              |             |
+| `max_file_bytes`         | integer         | false    |              |             |
+| `max_organization_bytes` | integer         | false    |              |             |
+| `retention_seconds`      | integer         | false    |              |             |
 
 ## codersdk.ForkSubagentLimitValues
 
