@@ -566,7 +566,7 @@ describe("useForkEditStagedFiles", () => {
 		expect(result.current.ids).toEqual(["staged-1", "staged-2"]);
 	});
 
-	it("keeps nothing while the experiment is off or no queued edit runs", () => {
+	it("keeps nothing while the experiment is off or no edit runs", () => {
 		expect(renderEdit([]).result.current).toEqual({
 			ids: [],
 			props: undefined,

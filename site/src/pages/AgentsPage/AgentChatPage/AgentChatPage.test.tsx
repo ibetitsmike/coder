@@ -1214,7 +1214,7 @@ describe("AgentChatPage", () => {
 
 			it("without the experiment, the server refuses the edit and the page reports it", async () => {
 				const message =
-					"This queued message holds staged attachments and cannot be edited while they are disabled.";
+					"This message holds staged attachments and cannot be edited while they are disabled.";
 				const toastError = vi.spyOn(toast, "error");
 				const page = renderQueuedChat({ queuedMessages: [stagedRow] });
 				page.editChatQueuedMessage.mockImplementation(
@@ -1483,6 +1483,78 @@ describe("AgentChatPage", () => {
 				skill_name: "triage",
 			},
 		]);
+	});
+
+	describe("editing a sent message with staged files", () => {
+		const stagedIds = (content: readonly TypesGen.ChatInputPart[]) =>
+			content.flatMap((part) =>
+				part.type === "fork-staged-file" ? [part.file_id] : [],
+			);
+
+		const openEdit = async () => {
+			mockChatPageAPI([
+				{
+					...MockChatMessage,
+					id: 5,
+					chat_id: mockProjectChat.id,
+					content: [
+						{ type: "text", text: "sent text" },
+						{ type: "fork-staged-file", file_id: "staged-1", name: "big.bin" },
+						{ type: "fork-staged-file", file_id: "staged-2", name: "huge.tar" },
+					],
+				},
+			]);
+			const editChatMessage = vi
+				.spyOn(API.experimental, "editChatMessage")
+				.mockResolvedValue({ message: { ...MockChatMessage, id: 5 } });
+			const user = userEvent.setup();
+			renderChatPageWithMessages();
+			await user.click(
+				await screen.findByRole("button", { name: "Edit message" }),
+			);
+			return { editChatMessage, user };
+		};
+
+		it.each([
+			["keeps every file it does not remove", [], ["staged-1", "staged-2"]],
+			["drops a file whose chip is removed", ["big.bin"], ["staged-2"]],
+		])("saving the edit %s", async (_name, remove, want) => {
+			vi.spyOn(API, "getExperiments").mockResolvedValue([
+				"fork-staged-attachments",
+			]);
+			const { editChatMessage, user } = await openEdit();
+			await screen.findByRole("button", { name: "Remove huge.tar" });
+			for (const name of remove) {
+				await user.click(
+					screen.getByRole("button", { name: `Remove ${name}` }),
+				);
+			}
+			await user.click(screen.getByRole("button", { name: "Save edit" }));
+
+			await waitFor(() => expect(editChatMessage).toHaveBeenCalledTimes(1));
+			const content = editChatMessage.mock.calls[0][2].content;
+			expect(content).toContainEqual({ type: "text", text: "sent text" });
+			expect(stagedIds(content)).toEqual(want);
+		});
+
+		it("without the experiment, the server refuses the edit and the page reports it", async () => {
+			const message =
+				"This message holds staged attachments and cannot be edited while they are disabled.";
+			const { editChatMessage, user } = await openEdit();
+			editChatMessage.mockRejectedValue({
+				...mockApiError({ message }),
+				status: 409,
+			});
+			await user.click(screen.getByRole("button", { name: "Save edit" }));
+
+			await screen.findByText(message);
+			expect(
+				screen.queryByRole("button", { name: "Remove big.bin" }),
+			).not.toBeInTheDocument();
+			expect(editChatMessage.mock.calls[0][2].content).toEqual([
+				{ type: "text", text: "sent text" },
+			]);
+		});
 	});
 
 	it("sends a subagent's answer while the root chat runs", async () => {

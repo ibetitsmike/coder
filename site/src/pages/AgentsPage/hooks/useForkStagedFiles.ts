@@ -420,7 +420,8 @@ export function useForkStagedFiles(
 type StagedFilePart = ChatForkStagedFilePart & { file_id: string };
 
 /**
- * The staged files that a queued message holds while the composer edits it.
+ * The staged files that a queued or sent message holds while the composer
+ * edits it.
  * The edit keeps each file unless the user removes its chip. The server
  * deletes a removed file once the edit is saved, so it never returns to the
  * composer.
@@ -434,7 +435,7 @@ export function useForkEditStagedFiles(
 ): {
 	/** The staged files the edited message keeps. */
 	ids: readonly string[];
-	/** Unset while the experiment is off or no queued message is edited. */
+	/** Unset while the experiment is off or no message is edited. */
 	props: ForkStagedFilesProps | undefined;
 } {
 	const experimentEnabled = useStagedAttachmentsExperiment();

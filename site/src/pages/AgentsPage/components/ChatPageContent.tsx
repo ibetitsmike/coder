@@ -746,10 +746,7 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 		? editWorkspaceUploads
 		: composeWorkspaceUploads;
 	const forkStaged = useForkStagedFiles(chatId, !isEditing);
-	const forkEditStaged = useForkEditStagedFiles(
-		editingFileBlocks,
-		editingTarget?.kind === "queued",
-	);
+	const forkEditStaged = useForkEditStagedFiles(editingFileBlocks, isEditing);
 	// The attachments of a send in flight. Until the send settles, the composer
 	// hides them and all workspace uploads, and shows attachments added since.
 	// An edit sets none, because the composer shows the compose draft during it.
