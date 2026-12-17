@@ -17,6 +17,7 @@ export const chatModelPreferences = (organizationId: string) =>
 	});
 
 type UpdateChatModelPreferenceVariables = {
+	organizationId: string;
 	modelId: string;
 	preference: ChatModelPreferenceValue;
 };
@@ -24,21 +25,24 @@ type UpdateChatModelPreferenceVariables = {
 /**
  * Sets one model's preference. The response is the stored list, so it goes
  * into the cache at once, before the refetch that every outcome runs.
+ * The organization travels in the variables: a pending save keeps its own
+ * organization even when the caller rerenders with another one.
  */
-export const updateChatModelPreferenceMutation = (
-	queryClient: QueryClient,
-	organizationId: string,
-) =>
+export const updateChatModelPreferenceMutation = (queryClient: QueryClient) =>
 	mutationOptions({
-		mutationFn: ({ modelId, preference }: UpdateChatModelPreferenceVariables) =>
+		mutationFn: ({
+			organizationId,
+			modelId,
+			preference,
+		}: UpdateChatModelPreferenceVariables) =>
 			updateChatModelPreference(organizationId, modelId, { preference }),
-		onSuccess: (preferences) => {
+		onSuccess: (preferences, { organizationId }) => {
 			queryClient.setQueryData(
 				chatModelPreferencesKey(organizationId),
 				preferences,
 			);
 		},
-		onSettled: () =>
+		onSettled: (_data, _error, { organizationId }) =>
 			queryClient.invalidateQueries({
 				queryKey: chatModelPreferencesKey(organizationId),
 			}),

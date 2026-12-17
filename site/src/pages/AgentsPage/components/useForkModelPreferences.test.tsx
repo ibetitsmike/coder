@@ -5,6 +5,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as preferencesApi from "#/api/forkChatModelPreferences";
+import { chatModelPreferences } from "#/api/queries/forkChatModelPreferences";
 import type { ChatModelPreference, Experiment } from "#/api/typesGenerated";
 import { toast } from "#/components/Toaster/toast";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
@@ -13,6 +14,7 @@ import {
 	MockBuildInfo,
 	MockDefaultOrganization,
 	MockEntitlements,
+	MockOrganization2,
 } from "#/testHelpers/entities";
 import { createTestQueryClient } from "#/testHelpers/renderHelpers";
 import { useForkModelPreferences } from "./useForkModelPreferences";
@@ -24,7 +26,8 @@ const renderPreferences = (
 	organizationId: string | undefined,
 ) => {
 	const queryClient = createTestQueryClient();
-	return renderHook(() => useForkModelPreferences(organizationId), {
+	const hook = renderHook((id) => useForkModelPreferences(id), {
+		initialProps: organizationId,
 		wrapper: ({ children }: React.PropsWithChildren) => (
 			<QueryClientProvider client={queryClient}>
 				<DashboardContext.Provider
@@ -43,6 +46,7 @@ const renderPreferences = (
 			</QueryClientProvider>
 		),
 	});
+	return { ...hook, queryClient };
 };
 
 afterEach(() => {
@@ -91,6 +95,57 @@ describe("useForkModelPreferences", () => {
 		expect(update).toHaveBeenCalledWith(orgId, "beta", {
 			preference: "hidden",
 		});
+	});
+
+	it("keeps a pending save in its organization after a switch", async () => {
+		const otherId = MockOrganization2.id;
+		const storedB: ChatModelPreference[] = [
+			{ model_id: "beta", preference: "favorite" },
+		];
+		const get = vi
+			.spyOn(preferencesApi, "getChatModelPreferences")
+			.mockImplementation(async (id) => (id === otherId ? [...storedB] : []));
+		const savedA: ChatModelPreference[] = [
+			{ model_id: "alpha", preference: "hidden" },
+		];
+		let resolveSave: (value: ChatModelPreference[]) => void = () => {};
+		const update = vi
+			.spyOn(preferencesApi, "updateChatModelPreference")
+			.mockImplementation(
+				() =>
+					new Promise((resolve) => {
+						resolveSave = resolve;
+					}),
+			);
+		const { result, rerender, queryClient } = renderPreferences(
+			["fork-model-preferences"],
+			orgId,
+		);
+		await waitFor(() => expect(result.current).toBeDefined());
+		act(() => result.current?.onChange("alpha", "hidden"));
+		await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+
+		rerender(otherId);
+		await waitFor(() =>
+			expect(result.current?.values.get("beta")).toBe("favorite"),
+		);
+		const otherFetches = get.mock.calls.filter(([id]) => id === otherId);
+		await act(async () => resolveSave(savedA));
+
+		const keyA = chatModelPreferences(orgId).queryKey;
+		const keyB = chatModelPreferences(otherId).queryKey;
+		expect(update).toHaveBeenCalledWith(orgId, "alpha", {
+			preference: "hidden",
+		});
+		expect(queryClient.getQueryData(keyA)).toEqual(savedA);
+		expect(queryClient.getQueryState(keyA)?.isInvalidated).toBe(true);
+		expect(queryClient.getQueryData(keyB)).toEqual(storedB);
+		expect(queryClient.getQueryState(keyB)?.isInvalidated).toBe(false);
+		expect(get.mock.calls.filter(([id]) => id === otherId)).toHaveLength(
+			otherFetches.length,
+		);
+		expect(result.current?.values.get("alpha")).toBeUndefined();
+		expect(result.current?.values.get("beta")).toBe("favorite");
 	});
 
 	it("shows a toast when a change fails", async () => {

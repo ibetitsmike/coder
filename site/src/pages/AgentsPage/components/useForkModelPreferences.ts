@@ -30,19 +30,19 @@ export const useForkModelPreferences = (
 		enabled: isEnabled,
 	});
 	const mutation = useMutation({
-		...updateChatModelPreferenceMutation(queryClient, organizationId ?? ""),
+		...updateChatModelPreferenceMutation(queryClient),
 		onError: (error) => {
 			toast.error(
 				getErrorMessage(error, "Failed to save the model preference."),
 			);
 		},
 	});
-	if (!isEnabled || !query.data) {
+	if (!isEnabled || !organizationId || !query.data) {
 		return undefined;
 	}
 	return {
 		values: new Map(query.data.map((pref) => [pref.model_id, pref.preference])),
 		onChange: (modelId: string, preference: ChatModelPreferenceValue) =>
-			mutation.mutate({ modelId, preference }),
+			mutation.mutate({ organizationId, modelId, preference }),
 	};
 };
