@@ -7354,6 +7354,28 @@ export interface ForkDashboardGuideAskResponse {
 }
 
 // From codersdk/fork_dashboard_guide.go
+/**
+ * ForkDashboardGuideConfirmRequest names a guide action the user confirmed and
+ * its exact target. It holds no secret form values.
+ */
+export interface ForkDashboardGuideConfirmRequest {
+	readonly guide_id: ForkDashboardGuideID;
+	/**
+	 * TemplateID is the template of a create_workspace action.
+	 */
+	readonly template_id?: string;
+	/**
+	 * Name is the workspace name of create_workspace, or the display name of
+	 * the server of add_mcp_server.
+	 */
+	readonly name?: string;
+	/**
+	 * URL is the server URL of add_mcp_server.
+	 */
+	readonly url?: string;
+}
+
+// From codersdk/fork_dashboard_guide.go
 export type ForkDashboardGuideID =
 	| "add_mcp_server"
 	| "create_workspace"
