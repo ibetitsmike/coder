@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -67,6 +68,13 @@ func forkStagedFileInputPart(
 	return codersdk.ChatMessageForkStagedFile(file.ID, file.Name), nil
 }
 
+// forkIsStagedFilePart reports whether createChatInputFromParts converts the
+// part into a staged file. It matches the type the same way, trimmed and in
+// any case, so no staged part gets past the checks below.
+func forkIsStagedFilePart(part codersdk.ChatInputPart) bool {
+	return strings.ToLower(strings.TrimSpace(string(part.Type))) == string(codersdk.ChatInputPartTypeForkStagedFile)
+}
+
 // forkStagedFileIDs returns the staged files that the input parts attach.
 // It runs before the parts are converted, so it rejects them while the
 // experiment is off before any staged file is read. It rejects a file
@@ -75,7 +83,7 @@ func (api *API) forkStagedFileIDs(content []codersdk.ChatInputPart) ([]uuid.UUID
 	var ids []uuid.UUID
 	seen := make(map[uuid.UUID]struct{})
 	for _, part := range content {
-		if part.Type != codersdk.ChatInputPartTypeForkStagedFile {
+		if !forkIsStagedFilePart(part) {
 			continue
 		}
 		if !api.Experiments.Enabled(codersdk.ExperimentForkStagedAttachments) {
@@ -100,7 +108,7 @@ func (api *API) forkStagedFileIDs(content []codersdk.ChatInputPart) ([]uuid.UUID
 // message, which cannot take new attachments.
 func forkRejectStagedFileParts(content []codersdk.ChatInputPart) error {
 	for _, part := range content {
-		if part.Type == codersdk.ChatInputPartTypeForkStagedFile {
+		if forkIsStagedFilePart(part) {
 			return httperror.NewResponseError(http.StatusBadRequest, codersdk.Response{
 				Message: "Invalid input part.",
 				Detail:  "An edited message cannot attach staged files. Send them in a new message.",

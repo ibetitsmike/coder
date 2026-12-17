@@ -160,6 +160,52 @@ func TestForkStagedFileParts(t *testing.T) {
 		require.Equal(t, codersdk.ForkChatStagedFileStateStaged, state(t, chat.ID, staged.ID))
 	})
 
+	// The API accepts part types trimmed and in any case, so every check
+	// sees such a staged part too.
+	t.Run("TypeSpelling", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		spelled := func(id uuid.UUID) codersdk.ChatInputPart {
+			return codersdk.ChatInputPart{Type: " Fork-Staged-FILE\t", FileID: id}
+		}
+		text := codersdk.ChatInputPart{Type: codersdk.ChatInputPartTypeText, Text: "hello"}
+
+		chat := newChat(t, database.ChatStatusWaiting)
+		staged := upload(t, chat.ID)
+		_, err := client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{Content: []codersdk.ChatInputPart{
+			stagedPart(staged.ID), spelled(staged.ID),
+		}})
+		require.Equal(t, "A staged file can be attached only once.", requireSDKError(t, err, http.StatusBadRequest).Detail)
+
+		sent, err := client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{Content: []codersdk.ChatInputPart{text}})
+		require.NoError(t, err)
+		require.NotNil(t, sent.Message)
+		_, err = client.EditChatMessage(ctx, chat.ID, sent.Message.ID, codersdk.EditChatMessageRequest{Content: []codersdk.ChatInputPart{
+			text, spelled(staged.ID),
+		}})
+		require.Equal(t, "An edited message cannot attach staged files. Send them in a new message.",
+			requireSDKError(t, err, http.StatusBadRequest).Detail)
+		require.Equal(t, codersdk.ForkChatStagedFileStateStaged, state(t, chat.ID, staged.ID))
+
+		sendChat := newChat(t, database.ChatStatusWaiting)
+		sendFile := upload(t, sendChat.ID)
+		resp, err := client.CreateChatMessage(ctx, sendChat.ID, codersdk.CreateChatMessageRequest{Content: []codersdk.ChatInputPart{spelled(sendFile.ID)}})
+		require.NoError(t, err)
+		require.NotNil(t, resp.Message)
+		require.Equal(t, codersdk.ChatMessagePartTypeForkStagedFile, resp.Message.Content[0].Type)
+		require.Equal(t, codersdk.ForkChatStagedFileStatePending, state(t, sendChat.ID, sendFile.ID))
+
+		queuedChat := newChat(t, database.ChatStatusRunning)
+		queuedFile := upload(t, queuedChat.ID)
+		queuedResp, err := client.CreateChatMessage(ctx, queuedChat.ID, codersdk.CreateChatMessageRequest{
+			Content:      []codersdk.ChatInputPart{text, spelled(queuedFile.ID)},
+			BusyBehavior: codersdk.ChatBusyBehaviorQueue,
+		})
+		require.NoError(t, err)
+		require.True(t, queuedResp.Queued)
+		require.Equal(t, codersdk.ForkChatStagedFileStateQueued, state(t, queuedChat.ID, queuedFile.ID))
+	})
+
 	t.Run("QueuedEdit", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
@@ -240,6 +286,15 @@ func TestForkStagedFilePartsDisabled(t *testing.T) {
 	_, err = client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{Content: []codersdk.ChatInputPart{stagedPart(uuid.New())}})
 	require.Equal(t, disabled, requireSDKError(t, err, http.StatusBadRequest).Message)
 
+	// The API accepts part types trimmed and in any case; so does the check.
+	for _, id := range []uuid.UUID{fileID, uuid.New()} {
+		_, err = client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{Content: []codersdk.ChatInputPart{
+			{Type: " Fork-Staged-FILE\t", FileID: id},
+		}})
+		require.Equal(t, disabled, requireSDKError(t, err, http.StatusBadRequest).Message)
+	}
+	require.Equal(t, "staged", get(chat.ID, fileID).State)
+
 	// A message queued while the experiment was on keeps working after it
 	// is turned off.
 	queuedChat := newChat(database.ChatStatusError)
@@ -263,6 +318,10 @@ func TestForkStagedFilePartsDisabled(t *testing.T) {
 	// An edit that keeps the staged part is refused and the file stays.
 	err = client.EditChatQueuedMessage(ctx, queuedChat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{
 		Content: []codersdk.ChatInputPart{text, stagedPart(queuedFile)},
+	})
+	require.Equal(t, disabled, requireSDKError(t, err, http.StatusBadRequest).Message)
+	err = client.EditChatQueuedMessage(ctx, queuedChat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{
+		Content: []codersdk.ChatInputPart{text, {Type: "FORK-STAGED-FILE ", FileID: queuedFile}},
 	})
 	require.Equal(t, disabled, requireSDKError(t, err, http.StatusBadRequest).Message)
 	require.Equal(t, "queued", get(queuedChat.ID, queuedFile).State)
