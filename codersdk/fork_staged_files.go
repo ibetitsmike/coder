@@ -7,7 +7,10 @@ package codersdk
 import (
 	"context"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -68,4 +71,68 @@ func (c *Client) ForkOrganizationStagedFilePolicy(ctx context.Context, organizat
 func (c *Client) UpdateForkOrganizationStagedFilePolicy(ctx context.Context, organizationID uuid.UUID, req ForkOrganizationStagedFilePolicy) (ForkOrganizationStagedFilePolicyResponse, error) {
 	path := fmt.Sprintf("/api/v2/chats/fork/organizations/%s/staged-file-policy", organizationID)
 	return requestJSON[ForkOrganizationStagedFilePolicyResponse](ctx, c, http.MethodPut, path, http.StatusOK, req)
+}
+
+// ForkChatStagedFileState is the state of a staged chat attachment.
+type ForkChatStagedFileState string
+
+const (
+	ForkChatStagedFileStateUploading  ForkChatStagedFileState = "uploading"
+	ForkChatStagedFileStateStaged     ForkChatStagedFileState = "staged"
+	ForkChatStagedFileStatePending    ForkChatStagedFileState = "pending"
+	ForkChatStagedFileStateDelivering ForkChatStagedFileState = "delivering"
+	ForkChatStagedFileStateDelivered  ForkChatStagedFileState = "delivered"
+	ForkChatStagedFileStateFailed     ForkChatStagedFileState = "failed"
+)
+
+// ForkChatStagedFile is a chat attachment that the server holds until the
+// chat has a workspace. It never carries the bytes of the file.
+type ForkChatStagedFile struct {
+	ID            uuid.UUID               `json:"id" format:"uuid"`
+	ChatID        uuid.UUID               `json:"chat_id" format:"uuid"`
+	Name          string                  `json:"name"`
+	MediaType     string                  `json:"media_type"`
+	SizeBytes     int64                   `json:"size_bytes"`
+	ReceivedBytes int64                   `json:"received_bytes"`
+	State         ForkChatStagedFileState `json:"state" enums:"uploading,staged,pending,delivering,delivered,failed"`
+	// Error is why the last delivery failed.
+	Error string `json:"error,omitempty"`
+	// DeliveredPath is where the file is in the workspace once delivered.
+	DeliveredPath string    `json:"delivered_path,omitempty"`
+	CreatedAt     time.Time `json:"created_at" format:"date-time"`
+	// ExpiresAt is when an undelivered file is deleted.
+	ExpiresAt time.Time `json:"expires_at" format:"date-time"`
+}
+
+// UploadForkChatStagedFile stages size bytes of rd for the chat. rd must
+// hold exactly size bytes.
+func (c *Client) UploadForkChatStagedFile(ctx context.Context, chatID uuid.UUID, contentType, filename string, size int64, rd io.Reader) (ForkChatStagedFile, error) {
+	path := fmt.Sprintf("/api/v2/chats/fork/%s/staged-files", chatID)
+	return requestJSON[ForkChatStagedFile](ctx, c, http.MethodPost, path, http.StatusCreated, rd, func(r *http.Request) {
+		r.ContentLength = size
+		if size == 0 {
+			r.Body = http.NoBody
+		}
+		if contentType != "" {
+			r.Header.Set("Content-Type", contentType)
+		} else {
+			r.Header.Del("Content-Type")
+		}
+		if filename != "" {
+			r.Header.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
+		}
+	})
+}
+
+// ForkChatStagedFiles lists the staged attachments of a chat.
+func (c *Client) ForkChatStagedFiles(ctx context.Context, chatID uuid.UUID) ([]ForkChatStagedFile, error) {
+	path := fmt.Sprintf("/api/v2/chats/fork/%s/staged-files", chatID)
+	return requestJSON[[]ForkChatStagedFile](ctx, c, http.MethodGet, path, http.StatusOK, nil)
+}
+
+// DeleteForkChatStagedFile cancels a staged attachment and releases its
+// bytes.
+func (c *Client) DeleteForkChatStagedFile(ctx context.Context, chatID, stagedFileID uuid.UUID) error {
+	path := fmt.Sprintf("/api/v2/chats/fork/%s/staged-files/%s", chatID, stagedFileID)
+	return requestNoContent(ctx, c, http.MethodDelete, path, nil)
 }

@@ -11636,6 +11636,60 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `max_live_subagents`   | integer         | false    |              | Max live subagents is the family's live subagent limit in force. 0 means no limit. A spawn, or a message_agent that resumes a finished subagent, fails while LiveSubagents is at the limit.                                                                                                                       |
 | `waiting_for_capacity` | array of string | false    |              | Waiting for capacity lists the running subagents that no worker owns because a deployment, organization or family concurrency limit is full.                                                                                                                                                                      |
 
+## codersdk.ForkChatStagedFile
+
+```json
+{
+  "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86",
+  "created_at": "2019-08-24T14:15:22Z",
+  "delivered_path": "string",
+  "error": "string",
+  "expires_at": "2019-08-24T14:15:22Z",
+  "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+  "media_type": "string",
+  "name": "string",
+  "received_bytes": 0,
+  "size_bytes": 0,
+  "state": "uploading"
+}
+```
+
+### Properties
+
+| Name             | Type                                                                 | Required | Restrictions | Description                                                          |
+|------------------|----------------------------------------------------------------------|----------|--------------|----------------------------------------------------------------------|
+| `chat_id`        | string                                                               | false    |              |                                                                      |
+| `created_at`     | string                                                               | false    |              |                                                                      |
+| `delivered_path` | string                                                               | false    |              | Delivered path is where the file is in the workspace once delivered. |
+| `error`          | string                                                               | false    |              | Error is why the last delivery failed.                               |
+| `expires_at`     | string                                                               | false    |              | Expires at is when an undelivered file is deleted.                   |
+| `id`             | string                                                               | false    |              |                                                                      |
+| `media_type`     | string                                                               | false    |              |                                                                      |
+| `name`           | string                                                               | false    |              |                                                                      |
+| `received_bytes` | integer                                                              | false    |              |                                                                      |
+| `size_bytes`     | integer                                                              | false    |              |                                                                      |
+| `state`          | [codersdk.ForkChatStagedFileState](#codersdkforkchatstagedfilestate) | false    |              |                                                                      |
+
+#### Enumerated Values
+
+| Property | Value(s)                                                              |
+|----------|-----------------------------------------------------------------------|
+| `state`  | `delivered`, `delivering`, `failed`, `pending`, `staged`, `uploading` |
+
+## codersdk.ForkChatStagedFileState
+
+```json
+"uploading"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                                                              |
+|-----------------------------------------------------------------------|
+| `delivered`, `delivering`, `failed`, `pending`, `staged`, `uploading` |
+
 ## codersdk.ForkEnabledPluginPack
 
 ```json

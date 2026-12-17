@@ -7335,6 +7335,52 @@ export interface ForkChatFamilyCapacity {
 	readonly waiting_for_capacity: readonly string[];
 }
 
+// From codersdk/fork_staged_files.go
+/**
+ * ForkChatStagedFile is a chat attachment that the server holds until the
+ * chat has a workspace. It never carries the bytes of the file.
+ */
+export interface ForkChatStagedFile {
+	readonly id: string;
+	readonly chat_id: string;
+	readonly name: string;
+	readonly media_type: string;
+	readonly size_bytes: number;
+	readonly received_bytes: number;
+	readonly state: ForkChatStagedFileState;
+	/**
+	 * Error is why the last delivery failed.
+	 */
+	readonly error?: string;
+	/**
+	 * DeliveredPath is where the file is in the workspace once delivered.
+	 */
+	readonly delivered_path?: string;
+	readonly created_at: string;
+	/**
+	 * ExpiresAt is when an undelivered file is deleted.
+	 */
+	readonly expires_at: string;
+}
+
+// From codersdk/fork_staged_files.go
+export type ForkChatStagedFileState =
+	| "delivered"
+	| "delivering"
+	| "failed"
+	| "pending"
+	| "staged"
+	| "uploading";
+
+export const ForkChatStagedFileStates: ForkChatStagedFileState[] = [
+	"delivered",
+	"delivering",
+	"failed",
+	"pending",
+	"staged",
+	"uploading",
+];
+
 // From codersdk/fork_plugin_pack_enablement.go
 /**
  * ForkEnabledPluginPack is the member-visible view of a plugin pack. It lists
