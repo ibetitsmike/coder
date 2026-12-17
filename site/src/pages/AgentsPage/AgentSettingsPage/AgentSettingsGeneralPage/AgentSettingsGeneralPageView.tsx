@@ -8,6 +8,7 @@ import {
 	ShellToolDisplaySettings,
 	ThinkingDisplaySettings,
 } from "../../components/DisplayModeSettings";
+import { ForkWorkspaceReuseSettings } from "../../components/ForkWorkspaceReuseSettings";
 import { PersonalInstructionsSettings } from "../../components/PersonalInstructionsSettings";
 import { SectionHeader } from "../../components/SectionHeader";
 import { UserChatDebugLoggingSettings } from "../../components/UserChatDebugLoggingSettings";
@@ -76,6 +77,7 @@ export const AgentSettingsGeneralPageView: React.FC<
 				isSavingUserSetting={isSavingUserDebugLogging}
 				isSaveUserSettingError={isSaveUserDebugLoggingError}
 			/>
+			<ForkWorkspaceReuseSettings />
 		</div>
 	);
 };
