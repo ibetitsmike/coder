@@ -6,8 +6,8 @@ import {
 	useQueryClient,
 } from "react-query";
 import { Link } from "react-router";
-import { forkDashboardGuideApi } from "#/api/forkDashboardGuide";
 import { createChat, createMCPServerConfig } from "#/api/queries/chats";
+import { confirmForkDashboardGuideMutation } from "#/api/queries/forkDashboardGuide";
 import { templates as templatesQuery } from "#/api/queries/templates";
 import { createWorkspace } from "#/api/queries/workspaces";
 import type {
@@ -29,6 +29,7 @@ import {
 	buildInitialMCPServerFormValues,
 	slugify,
 } from "#/pages/AISettingsPage/MCPServersPage/components/mcpServerFormLogic";
+import { mcpServersPath } from "#/pages/AISettingsPage/MCPServersPage/organizationParam";
 
 /** The server paths the guide adds, with their transport. The server accepts only these. */
 const serverPaths = { "/mcp": "streamable_http", "/sse": "sse" } as const;
@@ -75,7 +76,7 @@ export const forkDashboardGuideServerURL = (
 };
 
 /** The organization is part of every target, so a confirmation never goes to an organization the user did not review. */
-type Target = { organizationId: string; organizationName: string } & (
+type Target = { organization: Organization } & (
 	| {
 			guideId: "create_workspace";
 			templateId: string;
@@ -137,7 +138,7 @@ const takeAction = async (
 		case "start_chat": {
 			const mutation = createChat(queryClient);
 			const chat = await mutation.mutationFn({
-				organization_id: target.organizationId,
+				organization_id: target.organization.id,
 				content: [{ type: "text", text: target.message }],
 			});
 			mutation.onSuccess();
@@ -146,7 +147,7 @@ const takeAction = async (
 		case "add_mcp_server": {
 			const mutation = createMCPServerConfig(
 				queryClient,
-				target.organizationId,
+				target.organization.id,
 			);
 			await mutation.mutationFn(
 				buildCreateMCPServerConfigRequest({
@@ -160,7 +161,10 @@ const takeAction = async (
 				}),
 			);
 			await mutation.onSuccess();
-			return { href: "/ai/settings/mcp-servers", label: "Open MCP servers" };
+			return {
+				href: mcpServersPath(target.organization),
+				label: "Open MCP servers",
+			};
 		}
 	}
 };
@@ -168,7 +172,7 @@ const takeAction = async (
 const describeTarget = (target: Target): [string, [string, string][]] => {
 	const organization: [string, string] = [
 		"Organization",
-		target.organizationName,
+		uniqueLabel(target.organization),
 	];
 	switch (target.guideId) {
 		case "create_workspace":
@@ -237,10 +241,10 @@ export const ForkDashboardGuideAction: React.FC<
 	});
 	const action = useMutation({
 		mutationFn: async (target: Target) => {
-			await forkDashboardGuideApi.confirm(
-				target.organizationId,
-				confirmRequest(target),
-			);
+			await confirmForkDashboardGuideMutation().mutationFn({
+				organizationId: target.organization.id,
+				request: confirmRequest(target),
+			});
 			return takeAction(queryClient, target);
 		},
 		onSettled: () => setIsReviewing(false),
@@ -256,10 +260,7 @@ export const ForkDashboardGuideAction: React.FC<
 		if (!organization) {
 			return undefined;
 		}
-		const scope = {
-			organizationId: organization.id,
-			organizationName: uniqueLabel(organization),
-		};
+		const scope = { organization };
 		switch (guideId) {
 			case "create_workspace":
 				return template && trimmedName
@@ -292,7 +293,7 @@ export const ForkDashboardGuideAction: React.FC<
 	// and the user is still a member of it.
 	const isReviewCurrent =
 		pending !== undefined &&
-		pending.organizationId === organizationId &&
+		pending.organization.id === organizationId &&
 		organization !== undefined;
 	const [title, rows] = pending ? describeTarget(pending) : ["", []];
 

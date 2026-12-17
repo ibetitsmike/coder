@@ -265,12 +265,13 @@ export const ActionNoTemplates: Story = {
 	},
 };
 
-const fillServer = async (canvasElement: HTMLElement, origin: string) => {
+const fillServer = async (
+	canvasElement: HTMLElement,
+	origin: string,
+	name = "Synthetic MCP",
+) => {
 	const canvas = await ask(canvasElement, "How do I add an MCP server?");
-	await userEvent.type(
-		await canvas.findByLabelText("Server name"),
-		"Synthetic MCP",
-	);
+	await userEvent.type(await canvas.findByLabelText("Server name"), name);
 	await userEvent.type(canvas.getByLabelText("Server origin"), origin);
 	return canvas;
 };
@@ -288,6 +289,20 @@ export const ActionServerReview: Story = {
 		const canvas = await fillServer(canvasElement, "https://mcp.example.com");
 		await userEvent.click(canvas.getByRole("button", { name: "Review" }));
 		await screen.findByText(/users must opt in/);
+	},
+};
+
+/** A name with no ASCII letters or digits takes its slug from the host. */
+export const ActionServerReviewHostSlug: Story = {
+	beforeEach: answerWithGuide("add_mcp_server"),
+	play: async ({ canvasElement }) => {
+		const canvas = await fillServer(
+			canvasElement,
+			"https://mcp.example.com",
+			"工具",
+		);
+		await userEvent.click(canvas.getByRole("button", { name: "Review" }));
+		await screen.findByText("mcp-example-com");
 	},
 };
 

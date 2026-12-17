@@ -168,6 +168,20 @@ const setup = ({
 	return { requests, actions, router };
 };
 
+/** Makes the user a member of a second organization. */
+const withTwoOrganizations = () =>
+	server.use(
+		http.get("/api/v2/organizations", () =>
+			HttpResponse.json([MockDefaultOrganization, MockOrganization2]),
+		),
+		http.get("/api/v2/users/me", () =>
+			HttpResponse.json({
+				...MockUserOwner,
+				organization_ids: [MockDefaultOrganization.id, MockOrganization2.id],
+			}),
+		),
+	);
+
 const askQuestion = async (question: string, user = userEvent.setup()) => {
 	await user.click(
 		await screen.findByRole("button", { name: "Dashboard guide" }),
@@ -197,7 +211,7 @@ describe("ForkDashboardGuide", () => {
 		await user.click(await screen.findByRole("button", { name: "Show me" }));
 
 		expect(router.state.location.pathname).toBe("/workspaces");
-		const target = screen.getByRole("link", { name: "New workspace" });
+		const target = await screen.findByRole("link", { name: "New workspace" });
 		await waitFor(() => expect(target).toHaveFocus());
 
 		await user.click(target);
@@ -472,16 +486,8 @@ describe("ForkDashboardGuide", () => {
 			name: "other-template",
 			organization_id: MockOrganization2.id,
 		};
+		withTwoOrganizations();
 		server.use(
-			http.get("/api/v2/organizations", () =>
-				HttpResponse.json([MockDefaultOrganization, MockOrganization2]),
-			),
-			http.get("/api/v2/users/me", () =>
-				HttpResponse.json({
-					...MockUserOwner,
-					organization_ids: [MockDefaultOrganization.id, MockOrganization2.id],
-				}),
-			),
 			http.get("/api/v2/templates", ({ request }) =>
 				HttpResponse.json(
 					new URL(request.url).searchParams
@@ -596,11 +602,7 @@ describe("ForkDashboardGuide", () => {
 		);
 		const review = screen.getByRole("button", { name: "Review" });
 		await user.click(review);
-		const dialog = await screen.findByRole("dialog", {
-			name: "Add this MCP server?",
-		});
-		expect(dialog).toHaveTextContent("Slugmcp-example-com");
-		await user.click(screen.getByRole("button", { name: "Confirm" }));
+		await user.click(await screen.findByRole("button", { name: "Confirm" }));
 
 		await waitFor(() => expect(review).toHaveFocus());
 		expect(actions[1].body).toEqual(
@@ -609,6 +611,36 @@ describe("ForkDashboardGuide", () => {
 				slug: "mcp-example-com",
 			}),
 		);
+	});
+
+	it("opens the MCP servers of the organization it added the server to", async () => {
+		withTwoOrganizations();
+		const { actions, router } = setup({ guideId: "add_mcp_server" });
+		const user = await askQuestion("How do I add an MCP server?");
+		await user.click(
+			await screen.findByRole("radio", {
+				name: "My Organization 2 (my-organization-2)",
+			}),
+		);
+		await user.type(screen.getByLabelText("Server name"), "Synthetic MCP");
+		await user.type(
+			screen.getByLabelText("Server origin"),
+			"https://mcp.example.com",
+		);
+		await user.click(screen.getByRole("button", { name: "Review" }));
+		await user.click(await screen.findByRole("button", { name: "Confirm" }));
+		await user.click(
+			await screen.findByRole("link", { name: "Open MCP servers" }),
+		);
+
+		await waitFor(() =>
+			expect(router.state.location.pathname).toBe("/ai/settings/mcp-servers"),
+		);
+		expect(router.state.location.search).toBe(`?org=${MockOrganization2.name}`);
+		expect(actions.map((a) => a.path)).toEqual([
+			`/api/v2/chats/fork/organizations/${MockOrganization2.id}/dashboard-guide/confirm`,
+			`/api/v2/organizations/${MockOrganization2.id}/mcp-servers`,
+		]);
 	});
 });
 

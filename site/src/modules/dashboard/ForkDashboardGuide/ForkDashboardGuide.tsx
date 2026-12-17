@@ -248,7 +248,8 @@ const ForkDashboardGuidePanel: React.FC<{ hasTrigger: boolean }> = ({
 						// events still bubble here. Its Escape closes only the dialog.
 						if (
 							event.key === "Escape" &&
-							event.currentTarget.contains(event.target as Node)
+							event.target instanceof Node &&
+							event.currentTarget.contains(event.target)
 						) {
 							close();
 						}

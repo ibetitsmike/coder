@@ -66,7 +66,7 @@ Switching the organization drops the template you picked and closes the review, 
 Only when that answers 204 does the panel take the action, with the same target, through the endpoint the dashboard uses for it:
 `POST /api/v2/users/me/workspaces`, `POST /api/v2/chats` or `POST /api/v2/organizations/{organization}/mcp-servers`.
 When the confirmation or the action fails, the panel shows the error, and a failed confirmation sends no action.
-After the action, the panel refreshes the workspace, chat or MCP server lists, as the dashboard's own forms do, and links to the new workspace, the new chat or the MCP servers page.
+After the action, the panel refreshes the workspace, chat or MCP server lists, as the dashboard's own forms do, and links to the new workspace, the new chat or the MCP servers page of the organization the server went to.
 
 The panel adds an MCP server as the add form does by default: enabled, with no authentication, and "Default off", so each user turns it on.
 The dialog shows the server's slug, URL, transport, authentication, enabled state and availability.
