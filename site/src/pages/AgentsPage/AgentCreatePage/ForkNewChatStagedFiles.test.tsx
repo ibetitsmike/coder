@@ -447,6 +447,55 @@ describe("AgentCreatePage staged files", () => {
 		expect(toast.error).not.toHaveBeenCalled();
 	});
 
+	it("cancels a file whose upload finished after the user left the page", async () => {
+		const first = createDeferred<TypesGen.ForkChatStagedFile>();
+		const upload = vi
+			.spyOn(stagedApi, "uploadForkChatStagedFile")
+			.mockImplementation(() => first.promise);
+
+		const { router } = renderPage();
+		await attach(zip("a.zip"), zip("b.zip"));
+		await send("inspect these archives");
+		await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+		await act(() => router.navigate("/agents/elsewhere"));
+		expect(upload.mock.calls[0][2].signal?.aborted).toBe(true);
+		first.resolve(stagedFile("chat-1", zip("a.zip")));
+
+		await waitFor(() => expect(events).toContain("archive:chat-1"));
+		expect(events).toEqual([
+			"create:chat-1",
+			`cancel:chat-1:${upload.mock.calls[0][2].uploadId}`,
+			"archive:chat-1",
+		]);
+		expect(upload).toHaveBeenCalledOnce();
+		expect(API.experimental.createChatMessage).not.toHaveBeenCalled();
+		expect(router.state.location.pathname).toBe("/agents/elsewhere");
+		expect(toast.error).not.toHaveBeenCalled();
+	});
+
+	it("archives a chat created after the user left the page without staging", async () => {
+		const created = createDeferred<TypesGen.Chat>();
+		vi.mocked(API.experimental.createChat).mockImplementation(() => {
+			events.push("create:chat-1");
+			return created.promise;
+		});
+		const upload = vi.spyOn(stagedApi, "uploadForkChatStagedFile");
+
+		const { router } = renderPage();
+		await attach(zip("a.zip"));
+		await send("inspect this archive");
+		await waitFor(() => expect(events).toEqual(["create:chat-1"]));
+		await act(() => router.navigate("/agents/elsewhere"));
+		created.resolve({ ...MockChat, id: "chat-1" });
+
+		await waitFor(() => expect(events).toContain("archive:chat-1"));
+		expect(events).toEqual(["create:chat-1", "archive:chat-1"]);
+		expect(upload).not.toHaveBeenCalled();
+		expect(API.experimental.createChatMessage).not.toHaveBeenCalled();
+		expect(router.state.location.pathname).toBe("/agents/elsewhere");
+		expect(toast.error).not.toHaveBeenCalled();
+	});
+
 	it("opens the chat when the server took a first message whose response was lost", async () => {
 		const upload = vi
 			.spyOn(stagedApi, "uploadForkChatStagedFile")
