@@ -1,9 +1,9 @@
 package coderd
 
 // This file is fork code: it accepts the fork-staged-file message parts of
-// the fork-staged-attachments experiment. The send and queued-edit paths
-// hand the staged files to chatd, which ties them to the owner message in
-// the transaction that stores it.
+// the fork-staged-attachments experiment. The send, edit and queued-edit
+// paths hand the staged files to chatd, which ties them to the owner
+// message in the transaction that stores it.
 
 import (
 	"context"
@@ -104,28 +104,14 @@ func (api *API) forkStagedFileIDs(content []codersdk.ChatInputPart) ([]uuid.UUID
 	return ids, nil
 }
 
-// forkStagedFilesDisabledEditError explains a queued message edit that
-// chatd refused because the message holds staged files while the
+// forkStagedFilesDisabledEditError explains a message edit that chatd
+// refused because the queued or sent message holds staged files while the
 // experiment is off. The message, its files and their bytes stay as they
 // were.
 func forkStagedFilesDisabledEditError(err error) error {
 	return httperror.WrapResponseError(http.StatusConflict, codersdk.Response{
-		Message: "This queued message holds staged attachments and cannot be edited while they are disabled.",
+		Message: "This message holds staged attachments and cannot be edited while they are disabled.",
 		Detail: fmt.Sprintf("This client cannot show the attachments, so an edit could remove them unseen. "+
-			"The message is unchanged. Enable the %q experiment to edit it, or remove it from the queue.", codersdk.ExperimentForkStagedAttachments),
+			"The message is unchanged. Enable the %q experiment to edit it.", codersdk.ExperimentForkStagedAttachments),
 	}, err)
-}
-
-// forkRejectStagedFileParts rejects staged files in an edit of a stored
-// message, which cannot take new attachments.
-func forkRejectStagedFileParts(content []codersdk.ChatInputPart) error {
-	for _, part := range content {
-		if forkIsStagedFilePart(part) {
-			return httperror.NewResponseError(http.StatusBadRequest, codersdk.Response{
-				Message: "Invalid input part.",
-				Detail:  "An edited message cannot attach staged files. Send them in a new message.",
-			})
-		}
-	}
-	return nil
 }

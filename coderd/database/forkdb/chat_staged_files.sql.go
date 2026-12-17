@@ -47,6 +47,37 @@ func (q *Queries) CancelChatStagedFileUpload(ctx context.Context, arg CancelChat
 	return result.RowsAffected()
 }
 
+const cancelChatStagedFileUploadsRemovedFromMessage = `-- name: CancelChatStagedFileUploadsRemovedFromMessage :execrows
+INSERT INTO chat_staged_file_uploads (chat_id, upload_id, canceled)
+SELECT f.chat_id, f.upload_id, true
+FROM chat_staged_files f
+WHERE f.chat_id = $1::uuid
+    AND f.message_id = $2::bigint
+    AND f.upload_id IS NOT NULL
+    AND NOT (f.id = ANY(COALESCE($3::uuid[], '{}'::uuid[])))
+ORDER BY f.upload_id
+ON CONFLICT (chat_id, upload_id) DO UPDATE SET canceled = true
+`
+
+type CancelChatStagedFileUploadsRemovedFromMessageParams struct {
+	ChatID    uuid.UUID   `db:"chat_id" json:"chat_id"`
+	MessageID int64       `db:"message_id" json:"message_id"`
+	KeepIds   []uuid.UUID `db:"keep_ids" json:"keep_ids"`
+}
+
+// Cancels the upload IDs of the files that an edit of a message in the
+// history removed, so a late retry of such an upload stores nothing. Run it
+// before DeleteChatStagedFilesRemovedFromMessage, in the same transaction:
+// it locks the upload IDs before the files, as a reserve or cancel of an
+// upload does.
+func (q *Queries) CancelChatStagedFileUploadsRemovedFromMessage(ctx context.Context, arg CancelChatStagedFileUploadsRemovedFromMessageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, cancelChatStagedFileUploadsRemovedFromMessage, arg.ChatID, arg.MessageID, pq.Array(arg.KeepIds))
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const cancelChatStagedFileUploadsRemovedFromQueuedMessage = `-- name: CancelChatStagedFileUploadsRemovedFromQueuedMessage :execrows
 INSERT INTO chat_staged_file_uploads (chat_id, upload_id, canceled)
 SELECT f.chat_id, f.upload_id, true
@@ -185,6 +216,32 @@ type DeleteChatStagedFileChunksParams struct {
 // Drops the bytes of a delivered file.
 func (q *Queries) DeleteChatStagedFileChunks(ctx context.Context, arg DeleteChatStagedFileChunksParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteChatStagedFileChunks, arg.ID, arg.ChatID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteChatStagedFilesRemovedFromMessage = `-- name: DeleteChatStagedFilesRemovedFromMessage :execrows
+DELETE FROM chat_staged_files
+WHERE chat_id = $1::uuid
+    AND message_id = $2::bigint
+    AND state <> 'delivering'
+    AND NOT (id = ANY(COALESCE($3::uuid[], '{}'::uuid[])))
+`
+
+type DeleteChatStagedFilesRemovedFromMessageParams struct {
+	ChatID    uuid.UUID   `db:"chat_id" json:"chat_id"`
+	MessageID int64       `db:"message_id" json:"message_id"`
+	KeepIds   []uuid.UUID `db:"keep_ids" json:"keep_ids"`
+}
+
+// Deletes the files that an edit of a message in the history removed, with
+// their bytes. The files in keep_ids stay. A NULL keep_ids keeps none. A
+// file that a delivery holds stays until the delivery ends, and then fails
+// because its message was edited away.
+func (q *Queries) DeleteChatStagedFilesRemovedFromMessage(ctx context.Context, arg DeleteChatStagedFilesRemovedFromMessageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteChatStagedFilesRemovedFromMessage, arg.ChatID, arg.MessageID, pq.Array(arg.KeepIds))
 	if err != nil {
 		return 0, err
 	}
@@ -742,6 +799,79 @@ func (q *Queries) LockChatStagedFileUpload(ctx context.Context, arg LockChatStag
 	var canceled bool
 	err := row.Scan(&canceled)
 	return canceled, err
+}
+
+const moveChatStagedFilesToMessage = `-- name: MoveChatStagedFilesToMessage :many
+UPDATE chat_staged_files f
+SET message_id = $1::bigint, updated_at = now()
+WHERE f.chat_id = $2::uuid
+    AND f.message_id = $3::bigint
+    AND f.id = ANY($4::uuid[])
+    AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.id = $1::bigint AND m.chat_id = f.chat_id)
+RETURNING f.id, f.chat_id, f.owner_id, f.organization_id, f.name, f.media_type, f.size_bytes, f.received_bytes, f.sha256, f.state, f.message_id, f.target_workspace_id, f.attempt_id, f.lease_expires_at, f.attempts, f.error, f.delivered_workspace_id, f.delivered_agent_id, f.delivered_path, f.created_at, f.updated_at, f.expires_at, f.queued_message_id, f.upload_id
+`
+
+type MoveChatStagedFilesToMessageParams struct {
+	ToMessageID   int64       `db:"to_message_id" json:"to_message_id"`
+	ChatID        uuid.UUID   `db:"chat_id" json:"chat_id"`
+	FromMessageID int64       `db:"from_message_id" json:"from_message_id"`
+	Ids           []uuid.UUID `db:"ids" json:"ids"`
+}
+
+// Moves the files in ids that an edited message held to the message that
+// replaced it. They keep their state, pin and delivered location. Run it
+// under the chat row lock.
+func (q *Queries) MoveChatStagedFilesToMessage(ctx context.Context, arg MoveChatStagedFilesToMessageParams) ([]ChatStagedFile, error) {
+	rows, err := q.db.QueryContext(ctx, moveChatStagedFilesToMessage,
+		arg.ToMessageID,
+		arg.ChatID,
+		arg.FromMessageID,
+		pq.Array(arg.Ids),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChatStagedFile
+	for rows.Next() {
+		var i ChatStagedFile
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChatID,
+			&i.OwnerID,
+			&i.OrganizationID,
+			&i.Name,
+			&i.MediaType,
+			&i.SizeBytes,
+			&i.ReceivedBytes,
+			&i.Sha256,
+			&i.State,
+			&i.MessageID,
+			&i.TargetWorkspaceID,
+			&i.AttemptID,
+			&i.LeaseExpiresAt,
+			&i.Attempts,
+			&i.Error,
+			&i.DeliveredWorkspaceID,
+			&i.DeliveredAgentID,
+			&i.DeliveredPath,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ExpiresAt,
+			&i.QueuedMessageID,
+			&i.UploadID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const promoteQueuedChatStagedFiles = `-- name: PromoteQueuedChatStagedFiles :many

@@ -164,6 +164,37 @@ func (f stagedChatFixture) editQueued(t *testing.T, queuedID int64, ids ...uuid.
 	return err
 }
 
+func (f stagedChatFixture) edit(t *testing.T, messageID int64, disabled bool, ids ...uuid.UUID) (chatstate.EditMessageResult, error) {
+	t.Helper()
+	var res chatstate.EditMessageResult
+	_, err := f.m.Update(f.ctx, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
+		var err error
+		res, err = tx.EditMessage(chatstate.EditMessageInput{
+			MessageID:               messageID,
+			CreatedBy:               f.User.ID,
+			Content:                 stagedContent(t, "edited", ids),
+			ForkStagedFileIDs:       ids,
+			ForkStagedFilesDisabled: disabled,
+		})
+		return err
+	})
+	return res, err
+}
+
+// deliver records a delivery of the oldest deliverable file of the chat,
+// as the deliverer does once it copied the file.
+func (f stagedChatFixture) deliver(t *testing.T, workspaceID uuid.UUID, path string) uuid.UUID {
+	t.Helper()
+	attempt := uuid.New()
+	file, err := f.fdb.ClaimChatStagedFile(f.ctx, forkdb.ClaimChatStagedFileParams{AttemptID: attempt, LeaseSeconds: 60, ChatID: f.chatID})
+	require.NoError(t, err)
+	_, err = f.fdb.PublishChatStagedFileDelivery(f.ctx, forkdb.PublishChatStagedFileDeliveryParams{
+		WorkspaceID: workspaceID, AgentID: uuid.New(), Path: path, ID: file.ID, ChatID: f.chatID, AttemptID: attempt,
+	})
+	require.NoError(t, err)
+	return file.ID
+}
+
 func (f stagedChatFixture) queued(t *testing.T, ids ...uuid.UUID) int64 {
 	t.Helper()
 	res, err := f.send(t, chatstate.BusyBehaviorQueue, ids...)
@@ -233,6 +264,21 @@ func (s stagedCallForkStore) SubmitChatStagedFiles(ctx context.Context, arg fork
 	return s.Store.SubmitChatStagedFiles(ctx, arg)
 }
 
+func (s stagedCallForkStore) CancelChatStagedFileUploadsRemovedFromMessage(ctx context.Context, arg forkdb.CancelChatStagedFileUploadsRemovedFromMessageParams) (int64, error) {
+	s.calls.Add(1)
+	return s.Store.CancelChatStagedFileUploadsRemovedFromMessage(ctx, arg)
+}
+
+func (s stagedCallForkStore) DeleteChatStagedFilesRemovedFromMessage(ctx context.Context, arg forkdb.DeleteChatStagedFilesRemovedFromMessageParams) (int64, error) {
+	s.calls.Add(1)
+	return s.Store.DeleteChatStagedFilesRemovedFromMessage(ctx, arg)
+}
+
+func (s stagedCallForkStore) MoveChatStagedFilesToMessage(ctx context.Context, arg forkdb.MoveChatStagedFilesToMessageParams) ([]forkdb.ChatStagedFile, error) {
+	s.calls.Add(1)
+	return s.Store.MoveChatStagedFilesToMessage(ctx, arg)
+}
+
 // An ordinary message runs no staged file query when it is queued, edited
 // or promoted.
 func TestForkStagedFilesOrdinaryMessagesSkipStagedQueries(t *testing.T) {
@@ -245,6 +291,9 @@ func TestForkStagedFilesOrdinaryMessagesSkipStagedQueries(t *testing.T) {
 	require.NoError(t, f.editQueued(t, queuedID))
 	res := f.finishTurn(t)
 	require.Len(t, res.PromotedMessages, 1)
+	f.finishTurn(t)
+	_, err := f.edit(t, res.PromotedMessages[0].ID, true)
+	require.NoError(t, err)
 	require.Zero(t, calls.Load())
 
 	f.queued(t, f.upload(t))
@@ -368,6 +417,94 @@ func TestForkStagedFilesQueuedEditDisabled(t *testing.T) {
 	require.ErrorIs(t, err, chatstate.ErrStagedFilesDisabled)
 	require.Equal(t, "queued", f.get(t, id).State)
 	require.Equal(t, before, queuedRow())
+}
+
+// An edit of a sent message keeps the staged files that the new content
+// holds and removes the others. A kept delivered file keeps its location,
+// and its path reaches the model again after the replacement.
+func TestForkStagedFilesHistoryEdit(t *testing.T) {
+	t.Parallel()
+	f := newStagedChatFixture(t, chatstate.StateW)
+	ws := f.workspace(t)
+	f.bind(t, ws)
+	kept := f.upload(t)
+	removed := f.upload(t)
+	sent, err := f.send(t, chatstate.BusyBehaviorQueue, kept, removed)
+	require.NoError(t, err)
+	messageID := sent.InsertedMessages[0].ID
+	f.finishTurn(t)
+	require.Equal(t, kept, f.deliver(t, ws, "/home/coder/blob.bin"))
+	added := f.upload(t)
+
+	res, err := f.edit(t, messageID, false, kept, added)
+	require.NoError(t, err)
+	replacement := sql.NullInt64{Int64: res.ReplacementMessage.ID, Valid: true}
+	require.ElementsMatch(t, []uuid.UUID{kept, added}, f.listIDs(t), "a removed file is gone")
+
+	file := f.get(t, kept)
+	require.Equal(t, "delivered", file.State)
+	require.Equal(t, replacement, file.MessageID)
+	require.Equal(t, uuid.NullUUID{UUID: ws, Valid: true}, file.TargetWorkspaceID)
+	require.Equal(t, "/home/coder/blob.bin", file.DeliveredPath)
+	file = f.get(t, added)
+	require.Equal(t, "pending", file.State)
+	require.Equal(t, replacement, file.MessageID)
+	require.Equal(t, uuid.NullUUID{UUID: ws, Valid: true}, file.TargetWorkspaceID)
+
+	// The edit discarded the message that gave the path, so a new one
+	// follows the replacement in the same turn.
+	require.Len(t, res.SuffixMessages, 1)
+	reference := res.SuffixMessages[0]
+	require.Greater(t, reference.ID, res.ReplacementMessage.ID)
+	require.Equal(t, database.ChatMessageRoleUser, reference.Role)
+	require.False(t, reference.CreatedBy.Valid)
+	want, err := chatprompt.ForkStagedFileDeliveryContent(ws, "/home/coder/blob.bin", "blob.bin", int64(len(stagedTestBytes)), "application/octet-stream")
+	require.NoError(t, err)
+	require.JSONEq(t, string(want.RawMessage), string(reference.Content.RawMessage))
+	chat, err := f.DB.GetChatByID(f.ctx, f.chatID)
+	require.NoError(t, err)
+	require.Equal(t, database.ChatStatusRunning, chat.Status)
+
+	// An edit that drops every file removes them all.
+	f.finishTurn(t)
+	_, err = f.edit(t, res.ReplacementMessage.ID, false)
+	require.NoError(t, err)
+	require.Empty(t, f.listIDs(t))
+}
+
+// A file of another message cannot be kept by an edit.
+func TestForkStagedFilesHistoryEditTakesNoOtherFile(t *testing.T) {
+	t.Parallel()
+	f := newStagedChatFixture(t, chatstate.StateW)
+	other := f.upload(t)
+	_, err := f.send(t, chatstate.BusyBehaviorQueue, other)
+	require.NoError(t, err)
+	f.finishTurn(t)
+	plain, err := f.send(t, chatstate.BusyBehaviorQueue)
+	require.NoError(t, err)
+	f.finishTurn(t)
+
+	_, err = f.edit(t, plain.InsertedMessages[0].ID, false, other)
+	require.ErrorIs(t, err, chatstate.ErrStagedFilesUnavailable)
+}
+
+// While the experiment is off, an edit of a sent message that holds
+// staged files is refused before it changes anything.
+func TestForkStagedFilesHistoryEditDisabled(t *testing.T) {
+	t.Parallel()
+	f := newStagedChatFixture(t, chatstate.StateW)
+	id := f.upload(t)
+	sent, err := f.send(t, chatstate.BusyBehaviorQueue, id)
+	require.NoError(t, err)
+	f.finishTurn(t)
+	before := f.get(t, id)
+
+	_, err = f.edit(t, sent.InsertedMessages[0].ID, true)
+	require.ErrorIs(t, err, chatstate.ErrStagedFilesDisabled)
+	require.Equal(t, before, f.get(t, id))
+	msg, err := f.DB.GetChatMessageByID(f.ctx, sent.InsertedMessages[0].ID)
+	require.NoError(t, err)
+	require.False(t, msg.Deleted)
 }
 
 func TestForkStagedFilesQueuedDeleteReleases(t *testing.T) {
