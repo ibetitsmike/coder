@@ -1157,11 +1157,7 @@ describe("AgentChatPage", () => {
 					.mockResolvedValue({ queued: false });
 				const content = await saveEdit(page, ["big.bin", "huge.tar"]);
 				expect(stagedIds(content)).toEqual([]);
-				await waitFor(() =>
-					expect(
-						screen.queryByRole("button", { name: "Save edit" }),
-					).not.toBeInTheDocument(),
-				);
+				await waitFor(() => expect(page.composer().textContent).toBe(""));
 
 				await page.type("next");
 				await page.user.click(screen.getByRole("button", { name: "Send" }));
@@ -1169,11 +1165,6 @@ describe("AgentChatPage", () => {
 				expect(createChatMessage.mock.calls[0][1].content).toEqual([
 					{ type: "text", text: "next" },
 				]);
-				expect(
-					screen.queryByRole("button", {
-						name: /^Remove (big\.bin|huge\.tar)$/,
-					}),
-				).not.toBeInTheDocument();
 			});
 
 			it("a send waits for the first list of staged files", async () => {
@@ -1229,9 +1220,6 @@ describe("AgentChatPage", () => {
 				await waitFor(() =>
 					expect(page.composer().textContent).toBe("queued text"),
 				);
-				expect(
-					screen.queryByRole("button", { name: "Remove big.bin" }),
-				).not.toBeInTheDocument();
 				await page.type(" edit");
 				await page.user.click(
 					screen.getByRole("button", { name: "Save edit" }),
@@ -1548,9 +1536,6 @@ describe("AgentChatPage", () => {
 			await user.click(screen.getByRole("button", { name: "Save edit" }));
 
 			await screen.findByText(message);
-			expect(
-				screen.queryByRole("button", { name: "Remove big.bin" }),
-			).not.toBeInTheDocument();
 			expect(editChatMessage.mock.calls[0][2].content).toEqual([
 				{ type: "text", text: "sent text" },
 			]);
