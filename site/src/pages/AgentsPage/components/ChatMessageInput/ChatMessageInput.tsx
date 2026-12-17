@@ -72,6 +72,7 @@ import { ForkAgentMentionPlugin } from "./ForkAgentMentionPlugin";
 import {
 	$insertForkInlineComment,
 	ForkInlineCommentNode,
+	ForkInlineCommentTextPlugin,
 } from "./ForkInlineCommentNode";
 import { IOSBackspacePlugin } from "./iosBackspace";
 import {
@@ -1413,6 +1414,7 @@ const ChatMessageInput = ({
 				/>
 				<IOSBackspacePlugin />
 				<ContentChangePlugin onChange={onChange} />
+				<ForkInlineCommentTextPlugin />
 				<ValueSyncPlugin
 					initialValue={initialValue}
 					initialEditorState={initialEditorState}

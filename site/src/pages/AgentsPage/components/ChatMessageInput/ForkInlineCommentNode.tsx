@@ -3,10 +3,13 @@
 // docs/fork/versioned-message-parts.md describes. Upstream files only call
 // into it.
 
+import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { useLexicalNodeSelection } from "@lexical/react/useLexicalNodeSelection";
 import { cn } from "cn";
 import {
+	$createLineBreakNode,
 	$createParagraphNode,
+	$createTextNode,
 	$getNodeByKey,
 	$getRoot,
 	$isParagraphNode,
@@ -18,10 +21,12 @@ import {
 	type Spread,
 } from "lexical";
 import { MessageSquareQuoteIcon } from "lucide-react";
+import { useEffect } from "react";
 import type {
 	ChatInlineCommentPayload,
 	ChatMessagePart,
 } from "#/api/typesGenerated";
+import { useForkExperiment } from "../ChatElements/tools/forkToolUtils";
 import { decodeForkInlineComment } from "../ChatElements/tools/forkVersionedParts";
 import {
 	ChipRemoveButton,
@@ -159,6 +164,39 @@ export function $insertForkInlineComment(comment: ChatInlineCommentPayload) {
 		paragraph.append(chip);
 	}
 }
+
+/**
+ * With the experiment off, turns each comment chip, such as one of a draft
+ * saved while it was on, into plain text the user can see and send: the quote
+ * as a Markdown block quote, then the comment.
+ */
+export const ForkInlineCommentTextPlugin: React.FC = () => {
+	const [editor] = useLexicalComposerContext();
+	const enabled = useForkExperiment("fork-versioned-parts");
+	useEffect(() => {
+		if (enabled) {
+			return;
+		}
+		return editor.registerNodeTransform(ForkInlineCommentNode, (node) => {
+			const { quote, comment } = node.__comment;
+			const lines = [...quote.split("\n").map((line) => `> ${line}`), ""];
+			lines.push(...comment.split("\n"));
+			if (node.getNextSibling()) {
+				lines.push("", "");
+			}
+			lines.forEach((line, index) => {
+				if (index > 0) {
+					node.insertBefore($createLineBreakNode());
+				}
+				if (line) {
+					node.insertBefore($createTextNode(line));
+				}
+			});
+			node.remove();
+		});
+	}, [editor, enabled]);
+	return null;
+};
 
 /** Returns a chip for a sent inline-comment part, so an edit keeps it. */
 export const $forkInlineCommentNodeFromPart = (
