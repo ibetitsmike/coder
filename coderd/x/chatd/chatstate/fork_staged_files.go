@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/codersdk"
 )
 
 // ErrStagedFilesUnavailable reports a staged attachment that is missing,
@@ -20,7 +21,7 @@ import (
 var ErrStagedFilesUnavailable = xerrors.New("staged attachment unavailable")
 
 // forkStagedFilePartType is the message part type of a staged attachment.
-const forkStagedFilePartType = "fork-staged-file"
+const forkStagedFilePartType = string(codersdk.ChatMessagePartTypeForkStagedFile)
 
 // forkHoldsStagedFiles reports whether stored message content has a staged
 // attachment part. Content that does not parse counts as holding one, so

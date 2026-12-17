@@ -6,6 +6,8 @@ package coderd_test
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -191,32 +193,97 @@ func TestForkStagedFilePartsDisabled(t *testing.T) {
 	client, db := newChatClientWithDatabase(t, withChatWorkerDisabled)
 	user := coderdtest.CreateFirstUser(t, client.Client)
 	modelConfig := createChatModel(t, client)
-	chat := dbgen.Chat(t, db, database.Chat{
-		OrganizationID: user.OrganizationID, OwnerID: user.UserID,
-		LastModelConfigID: modelConfig.ID, Status: database.ChatStatusWaiting,
-	})
+	newChat := func(status database.ChatStatus) database.Chat {
+		return dbgen.Chat(t, db, database.Chat{
+			OrganizationID: user.OrganizationID, OwnerID: user.UserID,
+			LastModelConfigID: modelConfig.ID, Status: status,
+		})
+	}
+	chat := newChat(database.ChatStatusWaiting)
 
-	// A file staged while the experiment was on cannot be sent once it is off.
+	// Files staged while the experiment was on.
 	sysCtx := dbauthz.AsSystemRestricted(ctx)
 	fdb, err := forkdb.From(db)
 	require.NoError(t, err)
-	data := []byte{0x00, 0xff}
-	file, err := fdb.InsertChatStagedFile(sysCtx, forkdb.InsertChatStagedFileParams{
-		ID: uuid.New(), Name: "blob.bin", MediaType: "application/octet-stream",
-		SizeBytes: int64(len(data)), RetentionSeconds: 3600, ChatID: chat.ID,
-	})
-	require.NoError(t, err)
-	_, err = fdb.InsertChatStagedFileChunk(sysCtx, forkdb.InsertChatStagedFileChunkParams{Data: data, StagedFileID: file.ID, ChatID: chat.ID})
-	require.NoError(t, err)
-	sum := sha256.Sum256(data)
-	_, err = fdb.FinishChatStagedFileUpload(sysCtx, forkdb.FinishChatStagedFileUploadParams{Sha256: sum[:], ID: file.ID, ChatID: chat.ID})
-	require.NoError(t, err)
+	stage := func(chatID uuid.UUID) uuid.UUID {
+		data := []byte{0x00, 0xff}
+		file, err := fdb.InsertChatStagedFile(sysCtx, forkdb.InsertChatStagedFileParams{
+			ID: uuid.New(), Name: "blob.bin", MediaType: "application/octet-stream",
+			SizeBytes: int64(len(data)), RetentionSeconds: 3600, ChatID: chatID,
+		})
+		require.NoError(t, err)
+		_, err = fdb.InsertChatStagedFileChunk(sysCtx, forkdb.InsertChatStagedFileChunkParams{Data: data, StagedFileID: file.ID, ChatID: chatID})
+		require.NoError(t, err)
+		sum := sha256.Sum256(data)
+		_, err = fdb.FinishChatStagedFileUpload(sysCtx, forkdb.FinishChatStagedFileUploadParams{Sha256: sum[:], ID: file.ID, ChatID: chatID})
+		require.NoError(t, err)
+		return file.ID
+	}
+	get := func(chatID, id uuid.UUID) forkdb.ChatStagedFile {
+		row, err := fdb.GetChatStagedFile(sysCtx, forkdb.GetChatStagedFileParams{ID: id, ChatID: chatID})
+		require.NoError(t, err)
+		return row
+	}
+	stagedPart := func(id uuid.UUID) codersdk.ChatInputPart {
+		return codersdk.ChatInputPart{Type: codersdk.ChatInputPartTypeForkStagedFile, FileID: id}
+	}
+	const disabled = "Staged attachments are disabled."
 
-	_, err = client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{Content: []codersdk.ChatInputPart{
-		{Type: codersdk.ChatInputPartTypeForkStagedFile, FileID: file.ID},
-	}})
-	require.Equal(t, "Staged attachments are disabled.", requireSDKError(t, err, http.StatusBadRequest).Message)
-	row, err := fdb.GetChatStagedFile(sysCtx, forkdb.GetChatStagedFileParams{ID: file.ID, ChatID: chat.ID})
+	// A staged file cannot be sent once the experiment is off.
+	fileID := stage(chat.ID)
+	_, err = client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{Content: []codersdk.ChatInputPart{stagedPart(fileID)}})
+	require.Equal(t, disabled, requireSDKError(t, err, http.StatusBadRequest).Message)
+	require.Equal(t, "staged", get(chat.ID, fileID).State)
+
+	// The flag check comes before the staged file lookup, so an unknown
+	// file gets the same answer.
+	_, err = client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{Content: []codersdk.ChatInputPart{stagedPart(uuid.New())}})
+	require.Equal(t, disabled, requireSDKError(t, err, http.StatusBadRequest).Message)
+
+	// A message queued while the experiment was on keeps working after it
+	// is turned off.
+	queuedChat := newChat(database.ChatStatusError)
+	queue := func(id uuid.UUID) database.ChatQueuedMessage {
+		content, err := json.Marshal([]codersdk.ChatMessagePart{
+			codersdk.ChatMessageText("queued"), codersdk.ChatMessageForkStagedFile(id, "blob.bin"),
+		})
+		require.NoError(t, err)
+		queued := insertTestChatQueuedMessage(ctx, t, db, queuedChat.ID, content, modelConfig.ID)
+		pinned, err := fdb.QueueChatStagedFiles(sysCtx, forkdb.QueueChatStagedFilesParams{
+			QueuedMessageID: queued.ID, ChatID: queuedChat.ID, Ids: []uuid.UUID{id},
+		})
+		require.NoError(t, err)
+		require.Len(t, pinned, 1)
+		return queued
+	}
+	text := codersdk.ChatInputPart{Type: codersdk.ChatInputPartTypeText, Text: "queued"}
+	queuedFile := stage(queuedChat.ID)
+	queued := queue(queuedFile)
+
+	// An edit that keeps the staged part is refused and the file stays.
+	err = client.EditChatQueuedMessage(ctx, queuedChat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{
+		Content: []codersdk.ChatInputPart{text, stagedPart(queuedFile)},
+	})
+	require.Equal(t, disabled, requireSDKError(t, err, http.StatusBadRequest).Message)
+	require.Equal(t, "queued", get(queuedChat.ID, queuedFile).State)
+
+	// An edit that removes it releases the file.
+	require.NoError(t, client.EditChatQueuedMessage(ctx, queuedChat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{
+		Content: []codersdk.ChatInputPart{text},
+	}))
+	file := get(queuedChat.ID, queuedFile)
+	require.Equal(t, "staged", file.State)
+	require.False(t, file.QueuedMessageID.Valid)
+
+	// A promotion moves the file to its message and leaves it pending.
+	queued = queue(queuedFile)
+	res, err := client.Request(ctx, http.MethodPost,
+		fmt.Sprintf("/api/v2/chats/%s/queue/%d/promote", queuedChat.ID, queued.ID), nil)
 	require.NoError(t, err)
-	require.Equal(t, "staged", row.State)
+	defer res.Body.Close()
+	require.Equal(t, http.StatusAccepted, res.StatusCode)
+	file = get(queuedChat.ID, queuedFile)
+	require.Equal(t, "pending", file.State)
+	require.True(t, file.MessageID.Valid)
+	require.False(t, file.QueuedMessageID.Valid)
 }

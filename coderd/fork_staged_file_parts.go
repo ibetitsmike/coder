@@ -67,14 +67,15 @@ func forkStagedFileInputPart(
 	return codersdk.ChatMessageForkStagedFile(file.ID, file.Name), nil
 }
 
-// forkStagedFileIDs returns the staged files that content attaches. It
-// rejects them while the experiment is off and rejects a file attached
-// twice.
-func (api *API) forkStagedFileIDs(content []codersdk.ChatMessagePart) ([]uuid.UUID, error) {
+// forkStagedFileIDs returns the staged files that the input parts attach.
+// It runs before the parts are converted, so it rejects them while the
+// experiment is off before any staged file is read. It rejects a file
+// attached twice.
+func (api *API) forkStagedFileIDs(content []codersdk.ChatInputPart) ([]uuid.UUID, error) {
 	var ids []uuid.UUID
 	seen := make(map[uuid.UUID]struct{})
 	for _, part := range content {
-		if part.Type != codersdk.ChatMessagePartTypeForkStagedFile {
+		if part.Type != codersdk.ChatInputPartTypeForkStagedFile {
 			continue
 		}
 		if !api.Experiments.Enabled(codersdk.ExperimentForkStagedAttachments) {
@@ -83,23 +84,23 @@ func (api *API) forkStagedFileIDs(content []codersdk.ChatMessagePart) ([]uuid.UU
 				Detail:  fmt.Sprintf("The %q experiment is not enabled.", codersdk.ExperimentForkStagedAttachments),
 			})
 		}
-		if _, ok := seen[part.FileID.UUID]; ok {
+		if _, ok := seen[part.FileID]; ok {
 			return nil, httperror.NewResponseError(http.StatusBadRequest, codersdk.Response{
 				Message: "Invalid input part.",
 				Detail:  "A staged file can be attached only once.",
 			})
 		}
-		seen[part.FileID.UUID] = struct{}{}
-		ids = append(ids, part.FileID.UUID)
+		seen[part.FileID] = struct{}{}
+		ids = append(ids, part.FileID)
 	}
 	return ids, nil
 }
 
 // forkRejectStagedFileParts rejects staged files in an edit of a stored
 // message, which cannot take new attachments.
-func forkRejectStagedFileParts(content []codersdk.ChatMessagePart) error {
+func forkRejectStagedFileParts(content []codersdk.ChatInputPart) error {
 	for _, part := range content {
-		if part.Type == codersdk.ChatMessagePartTypeForkStagedFile {
+		if part.Type == codersdk.ChatInputPartTypeForkStagedFile {
 			return httperror.NewResponseError(http.StatusBadRequest, codersdk.Response{
 				Message: "Invalid input part.",
 				Detail:  "An edited message cannot attach staged files. Send them in a new message.",

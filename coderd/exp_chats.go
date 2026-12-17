@@ -3268,16 +3268,16 @@ func (api *API) sendChatMessage(
 		})
 	}
 
+	forkStagedFileIDs, err := api.forkStagedFileIDs(req.Content)
+	if err != nil {
+		return codersdk.CreateChatMessageResponse{}, err
+	}
 	contentBlocks, _, inputError := createChatInputFromParts(ctx, api.Database, chat.ID, chat.WorkspaceID, req.Content, "content")
 	if inputError != nil {
 		return codersdk.CreateChatMessageResponse{}, httperror.NewResponseError(http.StatusBadRequest, codersdk.Response{
 			Message: inputError.Message,
 			Detail:  inputError.Detail,
 		})
-	}
-	forkStagedFileIDs, err := api.forkStagedFileIDs(contentBlocks)
-	if err != nil {
-		return codersdk.CreateChatMessageResponse{}, err
 	}
 
 	normalizedMCPServerIDs, status, mcpResp := api.normalizeRequestedChatMCPServerIDs(ctx, chat, req.MCPServerIDs)
@@ -3554,15 +3554,15 @@ func (api *API) patchChatMessage(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if maybeWriteChatError(ctx, rw, forkRejectStagedFileParts(req.Content)) {
+		return
+	}
 	contentBlocks, _, inputError := createChatInputFromParts(ctx, api.Database, chat.ID, chat.WorkspaceID, req.Content, "content")
 	if inputError != nil {
 		httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
 			Message: inputError.Message,
 			Detail:  inputError.Detail,
 		})
-		return
-	}
-	if maybeWriteChatError(ctx, rw, forkRejectStagedFileParts(contentBlocks)) {
 		return
 	}
 
@@ -3918,6 +3918,11 @@ func (api *API) patchChatQueuedMessage(rw http.ResponseWriter, r *http.Request) 
 		Editing:         req.Editing,
 	}
 	if req.Content != nil {
+		stagedFileIDs, err := api.forkStagedFileIDs(req.Content)
+		if maybeWriteChatError(ctx, rw, err) {
+			return
+		}
+		opts.ForkStagedFileIDs = stagedFileIDs
 		contentBlocks, _, inputError := createChatInputFromParts(ctx, api.Database, chat.ID, chat.WorkspaceID, req.Content, "content")
 		if inputError != nil {
 			httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
@@ -3927,11 +3932,6 @@ func (api *API) patchChatQueuedMessage(rw http.ResponseWriter, r *http.Request) 
 			return
 		}
 		opts.Content = contentBlocks
-		stagedFileIDs, err := api.forkStagedFileIDs(contentBlocks)
-		if maybeWriteChatError(ctx, rw, err) {
-			return
-		}
-		opts.ForkStagedFileIDs = stagedFileIDs
 
 		if req.ModelConfigID != nil {
 			opts.ModelConfigID = *req.ModelConfigID
