@@ -11,6 +11,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"maps"
 	"strings"
 
@@ -59,7 +60,8 @@ func (p *Server) requireComputerUseModel(ctx context.Context, modelConfigID uuid
 	chatdCtx := dbauthz.AsChatd(ctx)
 	config, err := p.db.GetChatModelConfigByID(chatdCtx, modelConfigID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return xerrors.New("model_config_id not found or is disabled; use " + listSubagentModelsToolName + " to see available models")
+		message := "model_config_id not found or is disabled; use " + listSubagentModelsToolName + " to see available models"
+		return spawnModelUnavailable("model_config_id", message, xerrors.New(message))
 	}
 	if err != nil {
 		return xerrors.Errorf("get model config %s: %w", modelConfigID, err)
@@ -70,9 +72,15 @@ func (p *Server) requireComputerUseModel(ctx context.Context, modelConfigID uuid
 	}
 	provider, ok := chatprovider.ComputerUseProvider(aiProvider.Type, config.Model)
 	if !ok {
-		return xerrors.Errorf(
-			`model_config_id model %s uses AI provider %q of type %q, which cannot run type %q; computer use requires %s`,
-			computerUseModelLabel(config), aiProvider.Name, aiProvider.Type, subagentTypeComputerUse, chatprovider.ComputerUseModelRequirement,
+		return spawnModelUnavailable("model_config_id",
+			fmt.Sprintf(
+				`model_config_id model %s uses an AI provider of type %q, which cannot run type %q; computer use requires %s`,
+				computerUseModelLabel(config), aiProvider.Type, subagentTypeComputerUse, chatprovider.ComputerUseModelRequirement,
+			),
+			xerrors.Errorf(
+				`model_config_id model %s uses AI provider %q of type %q, which cannot run type %q; computer use requires %s`,
+				computerUseModelLabel(config), aiProvider.Name, aiProvider.Type, subagentTypeComputerUse, chatprovider.ComputerUseModelRequirement,
+			),
 		)
 	}
 	if provider == codersdk.ChatComputerUseProviderOpenAI {
@@ -82,7 +90,8 @@ func (p *Server) requireComputerUseModel(ctx context.Context, modelConfigID uuid
 			return xerrors.Errorf("parse options for model %s: %w", config.ID, err)
 		}
 		if _, err := requireResponsesAPI(callConfig.OpenAIConfig, config.Model); err != nil {
-			return xerrors.Errorf("model_config_id: %w", err)
+			cause := xerrors.Errorf("model_config_id: %w", err)
+			return spawnModelUnavailable("model_config_id", cause.Error(), cause)
 		}
 	}
 	return nil

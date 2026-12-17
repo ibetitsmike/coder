@@ -31,6 +31,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkTaskTool,
 	ExperimentForkToolOrdering,
 	ExperimentForkChatScratch,
+	ExperimentForkSpawnFailures,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -129,6 +130,11 @@ const ExperimentForkToolOrdering Experiment = "fork-tool-ordering"
 // workspace and points TMPDIR of the commands that the chat runs at it, so
 // chats that share a workspace do not overwrite each other's temporary files.
 const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
+
+// ExperimentForkSpawnFailures makes a failed builtin spawn_agent call return a
+// structured JSON error to the model: a stable code, a safe message, whether a
+// retry can succeed, the field or limit at fault and a next step.
+const ExperimentForkSpawnFailures Experiment = "fork-spawn-failures"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".

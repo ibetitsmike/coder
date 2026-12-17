@@ -78,6 +78,8 @@ type turnEnvironment struct {
 	StopAfterTools     map[string]struct{}
 	ExclusiveToolNames map[string]bool
 	BuiltinToolNames   map[string]bool
+	// ForkSpawnFailures is the fork-spawn-failures experiment for this turn.
+	ForkSpawnFailures  bool
 	ToolNameToConfigID map[string]uuid.UUID
 
 	MaxSteps   int
@@ -1122,6 +1124,7 @@ func (p *Server) buildTurnEnvironment(
 		StopAfterTools:       p.forkStopAfterTools(stopAfterBehaviorTools(currentPlanMode, chat.Mode, chat.ParentChatID), chat),
 		ExclusiveToolNames:   exclusiveToolNames,
 		BuiltinToolNames:     builtinToolNames,
+		ForkSpawnFailures:    p.experiments.Enabled(codersdk.ExperimentForkSpawnFailures),
 		ToolNameToConfigID:   toolNameToConfigID,
 		MaxSteps:             p.chatLimits.MaxStepsPerTurn,
 		Compaction: &generationCompaction{

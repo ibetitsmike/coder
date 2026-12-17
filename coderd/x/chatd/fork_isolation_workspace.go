@@ -9,6 +9,8 @@ package chatd
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"slices"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
@@ -18,6 +20,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/httpapi/httperror"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
@@ -36,13 +39,13 @@ type subagentWorkspaceSource struct {
 // of parent's workspace.
 func (p *Server) subagentWorkspaceSourceOf(ctx context.Context, parent database.Chat, input chatstate.CreateChatInput) (subagentWorkspaceSource, error) {
 	if input.Mode.Valid && input.Mode.ChatMode == database.ChatModeComputerUse {
-		return subagentWorkspaceSource{}, xerrors.New("isolation workspace is not supported for computer use agents")
+		return subagentWorkspaceSource{}, spawnInvalidArgument("isolation", nil, "isolation workspace is not supported for computer use agents")
 	}
 	if !parent.WorkspaceID.Valid {
-		return subagentWorkspaceSource{}, xerrors.New("isolation workspace copies this chat's workspace, and this chat has none")
+		return subagentWorkspaceSource{}, spawnWorkspaceRefused("isolation", "isolation workspace copies this chat's workspace, and this chat has none")
 	}
 	if p.createWorkspaceFn == nil {
-		return subagentWorkspaceSource{}, xerrors.New("isolation workspace needs workspace creation, which is not configured")
+		return subagentWorkspaceSource{}, spawnWorkspaceRefused("isolation", "isolation workspace needs workspace creation, which is not configured")
 	}
 	owner, err := p.chatOwnerSubject(ctx, parent.OwnerID)
 	if err != nil {
@@ -104,9 +107,18 @@ func (p *Server) createSubagentWorkspace(ctx context.Context, child database.Cha
 	if err != nil {
 		return database.Chat{}, xerrors.Errorf("marshal workspace request: %w", err)
 	}
+	// create_workspace reduces a refused request to its message, so the
+	// refusal's status is kept here to classify the failure.
+	var refusal forkWorkspaceRefusal
+	createFn := func(ctx context.Context, ownerID, chatID uuid.UUID, req codersdk.CreateWorkspaceRequest) (codersdk.Workspace, database.Chat, error) {
+		workspace, chat, err := p.createWorkspaceFn(ctx, ownerID, chatID, req)
+		refusal = forkWorkspaceRefusalOf(err)
+		refusal.called = true
+		return workspace, chat, err
+	}
 	tool := chattool.CreateWorkspace(p.db, child.OrganizationID, child.ID, chattool.CreateWorkspaceOptions{
 		OwnerID:                        child.OwnerID,
-		CreateFn:                       p.createWorkspaceFn,
+		CreateFn:                       createFn,
 		AgentConnFn:                    chattool.AgentConnFunc(p.agentConnFn),
 		AgentInactiveDisconnectTimeout: p.agentInactiveDisconnectTimeout,
 		Logger:                         p.logger,
@@ -119,14 +131,15 @@ func (p *Server) createSubagentWorkspace(ctx context.Context, child database.Cha
 	// error response. It also reports a created workspace whose agent is
 	// missing or not ready, or whose startup scripts did not finish, which
 	// the child could not use.
-	var result struct {
-		Created        bool   `json:"created"`
-		AgentStatus    string `json:"agent_status"`
-		StartupScripts string `json:"startup_scripts"`
-	}
+	var result forkWorkspaceCreateResult
 	if resp.IsError || json.Unmarshal([]byte(resp.Content), &result) != nil ||
 		!result.Created || result.AgentStatus != "" || result.StartupScripts != "" {
-		return database.Chat{}, xerrors.Errorf("create the child's workspace: %s", resp.Content)
+		cause := xerrors.Errorf("create the child's workspace: %s", resp.Content)
+		if !p.forkSpawnFailuresActive(ctx) {
+			return database.Chat{}, cause
+		}
+		result.ToolError = resp.IsError
+		return database.Chat{}, p.forkWorkspaceCreateFailure(ctx, child, source, refusal, result, cause)
 	}
 
 	var started database.Chat
@@ -169,6 +182,121 @@ func (p *Server) createSubagentWorkspace(ctx context.Context, child database.Cha
 		return database.Chat{}, err
 	}
 	return started, nil
+}
+
+// forkWorkspaceRefusal is what create_workspace drops from a refused
+// request: whether it was sent, and the status and validation fields of
+// the refusal.
+type forkWorkspaceRefusal struct {
+	called       bool
+	status       int
+	externalAuth bool
+}
+
+func forkWorkspaceRefusalOf(err error) forkWorkspaceRefusal {
+	responder, ok := httperror.IsResponder(err)
+	if !ok {
+		return forkWorkspaceRefusal{}
+	}
+	status, resp := responder.Response()
+	return forkWorkspaceRefusal{
+		status: status,
+		externalAuth: slices.ContainsFunc(resp.Validations, func(v codersdk.ValidationError) bool {
+			return v.Field == "external_auth"
+		}),
+	}
+}
+
+// forkWorkspaceCreateResult holds the fields of a create_workspace result
+// that classify a failure, and whether the result was a text error.
+type forkWorkspaceCreateResult struct {
+	ToolError      bool                  `json:"-"`
+	Created        bool                  `json:"created"`
+	AgentStatus    string                `json:"agent_status"`
+	StartupScripts string                `json:"startup_scripts"`
+	ErrorCode      codersdk.JobErrorCode `json:"error_code"`
+	Quota          *struct {
+		Budget int64 `json:"budget"`
+	} `json:"quota"`
+}
+
+// forkWorkspaceCreateFailure classifies a child's workspace that
+// create_workspace did not deliver. Only typed evidence sets a class: the
+// build's job error code, the status of a refused request, the template
+// flags create_workspace checks before it sends one, and its agent status.
+// Everything else is masked and retryable, because its text can carry
+// provisioner or agent output.
+func (p *Server) forkWorkspaceCreateFailure(ctx context.Context, child database.Chat, source subagentWorkspaceSource,
+	refusal forkWorkspaceRefusal, result forkWorkspaceCreateResult, cause error,
+) error {
+	if codersdk.JobIsInsufficientQuotaErrorCode(result.ErrorCode) {
+		var budget *int
+		if result.Quota != nil {
+			value := int(result.Quota.Budget)
+			budget = &value
+		}
+		return spawnQuotaExceeded(budget, cause)
+	}
+	switch status := refusal.status; {
+	case status == http.StatusForbidden && refusal.externalAuth:
+		return spawnWorkspaceCreateRefused(spawnFailureWorkspaceUnavailable,
+			"the child's workspace needs external auth that the chat owner has not linked",
+			"Ask the user to link the external auth the template needs, or spawn with isolation shared or worktree.", cause)
+	case status == http.StatusForbidden:
+		return spawnWorkspaceCreateRefused(spawnFailurePolicyDenied,
+			"Coder does not permit the chat owner to build a workspace from this chat's template",
+			"Spawn with isolation shared or worktree, or do the work in this chat.", cause)
+	case status == http.StatusConflict, status == http.StatusRequestTimeout,
+		status == http.StatusTooManyRequests, status >= http.StatusInternalServerError:
+		return spawnWorkspaceUnavailable(cause)
+	case status >= http.StatusBadRequest:
+		return spawnWorkspaceCreateRefused(spawnFailureWorkspaceUnavailable,
+			"Coder refused the request to create the child's workspace",
+			"Spawn with isolation shared or worktree, or do the work in this chat.", cause)
+	}
+	if result.ToolError && !refusal.called {
+		if failure := p.forkWorkspaceTemplateRefusal(ctx, child, source, cause); failure != nil {
+			return failure
+		}
+	}
+	if result.Created && result.AgentStatus == "no_agent" {
+		return spawnWorkspaceCreateRefused(spawnFailureWorkspaceUnavailable,
+			"the child's workspace was built without a workspace agent, so the child could not use it",
+			"Spawn with isolation shared or worktree, or do the work in this chat.", cause)
+	}
+	return spawnWorkspaceUnavailable(cause)
+}
+
+// forkWorkspaceTemplateRefusal returns the refusal of create_workspace
+// before it sends a request, which it reports only as text: a template not
+// allowed for chat workspaces, or one with an external agent. It returns
+// nil when the template allows the child's workspace or cannot be read.
+func (p *Server) forkWorkspaceTemplateRefusal(ctx context.Context, child database.Chat, source subagentWorkspaceSource, cause error) error {
+	owner, err := p.chatOwnerSubject(ctx, child.OwnerID)
+	if err != nil {
+		return nil
+	}
+	//nolint:gocritic // create_workspace reads the template as the chat owner.
+	ownerCtx := dbauthz.As(ctx, owner)
+	template, err := p.db.GetTemplateByID(ownerCtx, source.TemplateID)
+	if err != nil {
+		return nil
+	}
+	if !template.AgentsAllowed {
+		return spawnWorkspaceCreateRefused(spawnFailurePolicyDenied,
+			"this chat's template is not available for chat workspaces",
+			"Spawn with isolation shared or worktree, or do the work in this chat.", cause)
+	}
+	version, err := p.db.GetTemplateVersionByID(ownerCtx, template.ActiveVersionID)
+	if err != nil {
+		return nil
+	}
+	if version.HasExternalAgent.Valid && version.HasExternalAgent.Bool {
+		return spawnWorkspaceCreateRefused(spawnFailureWorkspaceUnavailable,
+			"this chat's template has an externally managed agent, so Coder cannot build a workspace from it for the child",
+			"Spawn with isolation shared or worktree, or do the work in this chat.", cause)
+	}
+	return nil
 }
 
 // discardSubagent archives the child chatID whose workspace failed and stops

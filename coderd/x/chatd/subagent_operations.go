@@ -314,12 +314,12 @@ func (p *Server) createChildSubagentChatWithOptions(
 	opts childSubagentChatOptions,
 ) (database.Chat, error) {
 	if parent.ParentChatID.Valid && !p.nestedSubagentsEnabled() {
-		return database.Chat{}, xerrors.New("delegated chats cannot create child subagents")
+		return database.Chat{}, spawnPolicyDenied("delegated chats cannot create child subagents")
 	}
 
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
-		return database.Chat{}, xerrors.New("prompt is required")
+		return database.Chat{}, spawnInvalidArgument("prompt", nil, "prompt is required")
 	}
 
 	title = strings.TrimSpace(title)
@@ -334,7 +334,7 @@ func (p *Server) createChildSubagentChatWithOptions(
 		modelConfigID = *opts.modelConfigIDOverride
 	}
 	if modelConfigID == uuid.Nil {
-		return database.Chat{}, xerrors.New("model config is required")
+		return database.Chat{}, spawnModelUnavailable("model_config_id", "model config is required", xerrors.New("model config is required"))
 	}
 	childPlanMode := parent.PlanMode
 	if opts.planModeOverride != nil {
@@ -393,7 +393,7 @@ func (p *Server) createChildSubagentChatWithOptions(
 		}
 		override, overridden, overrideErr := chathooks.UserPromptOverride(promptResult)
 		if overrideErr != nil {
-			return database.Chat{}, overrideErr
+			return database.Chat{}, spawnHookFailed(overrideErr)
 		}
 		if overridden {
 			// The overridden prompt also feeds the fallback title below.

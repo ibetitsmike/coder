@@ -3,6 +3,7 @@ package chatd
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -95,6 +96,23 @@ func TestChatTodoTools(t *testing.T) {
 		runChatTodoTool(ctx, t, tools, "todo_write", args, true)
 		require.JSONEq(t, second, runChatTodoTool(ctx, t, tools, "todo_read", struct{}{}, false), "%s must not change the stored list", name)
 	}
+}
+
+// TestChatTodoStatusWire pins the stored and model-visible status values,
+// so a spelling linter cannot rewrite them.
+func TestChatTodoStatusWire(t *testing.T) {
+	t.Parallel()
+
+	want := []codersdk.ChatTodoStatus{"pending", "in_progress", "done", "cancelled"} //nolint:misspell // Wire value.
+	require.Equal(t, want, codersdk.ChatTodoStatuses)
+
+	field, ok := reflect.TypeFor[todoWriteItem]().FieldByName("Status")
+	require.True(t, ok)
+	names := make([]string, 0, len(want))
+	for _, status := range want {
+		names = append(names, string(status))
+	}
+	require.Equal(t, strings.Join(names, ","), field.Tag.Get("enum"))
 }
 
 func TestForkListAgents(t *testing.T) {

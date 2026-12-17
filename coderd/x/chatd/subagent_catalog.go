@@ -6,7 +6,6 @@ import (
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
-	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/codersdk"
@@ -144,7 +143,7 @@ func allSubagentDefinitions() []subagentDefinition {
 					return childSubagentChatOptions{}, err
 				}
 				if reason != "" {
-					return childSubagentChatOptions{}, xerrors.New(reason)
+					return childSubagentChatOptions{}, spawnTypeUnavailable(reason)
 				}
 				return childSubagentChatOptions{
 					chatMode: database.NullChatMode{
@@ -238,9 +237,8 @@ func resolveSubagentDefinition(
 		if err != nil {
 			return subagentDefinition{}, err
 		}
-		return subagentDefinition{}, xerrors.Errorf(
-			"type must be one of: %s",
-			strings.Join(ids, ", "),
+		return subagentDefinition{}, spawnInvalidArgument("type", ids,
+			"type must be one of: "+strings.Join(ids, ", "),
 		)
 	}
 	reason, err := def.unavailableReasonText(ctx, p, currentChat)
@@ -248,17 +246,17 @@ func resolveSubagentDefinition(
 		return subagentDefinition{}, err
 	}
 	if reason != "" {
-		return subagentDefinition{}, xerrors.New(reason)
+		return subagentDefinition{}, spawnTypeUnavailable(reason)
 	}
 	return def, nil
 }
 
 func validateSubagentSpawnParent(currentChat database.Chat) error {
 	if currentChat.ParentChatID.Valid {
-		return xerrors.New("delegated chats cannot create child subagents")
+		return spawnPolicyDenied("delegated chats cannot create child subagents")
 	}
 	if isExploreSubagentMode(currentChat.Mode) {
-		return xerrors.New("explore chats cannot create child subagents")
+		return spawnPolicyDenied("explore chats cannot create child subagents")
 	}
 	return nil
 }

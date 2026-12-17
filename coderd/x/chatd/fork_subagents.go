@@ -55,17 +55,17 @@ func subagentDepth(ctx context.Context, fdb forkdb.Store, chat database.Chat) (i
 // parent cannot spawn a child within maxDepth.
 func validateNestedSpawnParent(ctx context.Context, fdb forkdb.Store, parent database.Chat, maxDepth int) (int32, error) {
 	if isExploreSubagentMode(parent.Mode) {
-		return 0, xerrors.New("explore chats cannot create child subagents")
+		return 0, spawnPolicyDenied("explore chats cannot create child subagents")
 	}
 	if parent.Mode.Valid && parent.Mode.ChatMode == database.ChatModeComputerUse {
-		return 0, xerrors.New("computer use chats cannot create child subagents")
+		return 0, spawnPolicyDenied("computer use chats cannot create child subagents")
 	}
 	depth, err := subagentDepth(ctx, fdb, parent)
 	if err != nil {
 		return 0, err
 	}
 	if int(depth)+1 > maxDepth {
-		return 0, xerrors.Errorf("cannot create a child agent: this chat is at subagent depth %d and the maximum subagent depth is %d", depth, maxDepth)
+		return 0, spawnDepthExceeded(fmt.Sprintf("cannot create a child agent: this chat is at subagent depth %d and the maximum subagent depth is %d", depth, maxDepth), maxDepth)
 	}
 	return depth, nil
 }
@@ -280,7 +280,7 @@ func validateFamilyLiveSubagents(ctx context.Context, fdb forkdb.Store, rootChat
 		return xerrors.Errorf("count live subagents of chat family %s: %w", rootChatID, err)
 	}
 	if live >= int64(maxLive) {
-		return xerrors.Errorf("cannot %s: this chat family has %d live subagents and the maximum is %d", action, live, maxLive)
+		return spawnCapacityExceeded(fmt.Sprintf("cannot %s: this chat family has %d live subagents and the maximum is %d", action, live, maxLive), maxLive)
 	}
 	return nil
 }
@@ -309,7 +309,7 @@ func (p *Server) createSubagentChatWithID(
 	if !isolated && p.experiments.Enabled(codersdk.ExperimentForkSubagentIsolation) {
 		worktree, bound, err := p.chatWorktree(ctx, parent)
 		if err != nil {
-			return chatstate.CreateChatResult{}, xerrors.Errorf("resolve parent worktree: %w", err)
+			return chatstate.CreateChatResult{}, spawnWorkspaceUnavailable(xerrors.Errorf("resolve parent worktree: %w", err))
 		}
 		if bound {
 			if input.InitialMessages, err = withSubagentWorktreePrompt(input, worktree, true); err != nil {
@@ -336,7 +336,7 @@ func (p *Server) createSubagentChatWithID(
 	case isolated && isolation.isolation == subagentIsolationWorkspace:
 		workspaceSource, err = p.subagentWorkspaceSourceOf(ctx, parent, input)
 		if err != nil {
-			return chatstate.CreateChatResult{}, err
+			return chatstate.CreateChatResult{}, spawnWorkspaceUnavailable(err)
 		}
 		input, workspacePrompt, err = withDeferredSubagentPrompt(input)
 		if err != nil {
@@ -346,7 +346,7 @@ func (p *Server) createSubagentChatWithID(
 	case isolated:
 		worktree, done, err := p.createSubagentWorktree(ctx, chatID, parent, input, isolation)
 		if err != nil {
-			return chatstate.CreateChatResult{}, err
+			return chatstate.CreateChatResult{}, spawnWorkspaceUnavailable(err)
 		}
 		defer func() { done(committed) }()
 		subagent.Isolation = subagentIsolationWorktree
@@ -427,7 +427,7 @@ func (p *Server) createSubagentChatWithID(
 	if subagent.Isolation == subagentIsolationWorkspace {
 		result.Chat, err = p.startSubagentWorkspace(ctx, result.Chat, workspaceSource, workspacePrompt)
 		if err != nil {
-			return chatstate.CreateChatResult{}, err
+			return chatstate.CreateChatResult{}, spawnWorkspaceUnavailable(err)
 		}
 	}
 	return result, nil

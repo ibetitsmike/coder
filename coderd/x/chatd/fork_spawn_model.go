@@ -123,10 +123,10 @@ func (t forkSpawnModelTool) Run(ctx context.Context, call fantasy.ToolCall) (fan
 		forkSpawnModelArgs
 	}
 	if err := json.Unmarshal([]byte(call.Input), &args); err != nil {
-		return fantasy.NewTextErrorResponse(fmt.Sprintf("invalid parameters: %s", err)), nil
+		return t.server.forkSpawnErrorResponse(ctx, spawnInvalidParameters(err)), nil
 	}
 	if args.ModelConfigID != "" && strings.TrimSpace(args.Model) != "" {
-		return fantasy.NewTextErrorResponse("model and model_config_id conflict; set only one"), nil
+		return t.server.forkSpawnErrorResponse(ctx, spawnInvalidArgument("model", nil, "model and model_config_id conflict; set only one")), nil
 	}
 	model := strings.TrimSpace(args.Model)
 	if model == "" || strings.EqualFold(model, "auto") {
@@ -138,10 +138,11 @@ func (t forkSpawnModelTool) Run(ctx context.Context, call fantasy.ToolCall) (fan
 		// so a subagent model setting cannot replace it.
 		parent, err := t.server.loadSubagentSpawnParentChat(ctx, func() database.Chat { return t.chat })
 		if err != nil {
-			return fantasy.NewTextErrorResponse(err.Error()), nil
+			return t.server.forkSpawnErrorResponse(ctx, err), nil
 		}
 		if parent.LastModelConfigID == uuid.Nil {
-			return fantasy.NewTextErrorResponse("inherit has no model: this chat has no model config"), nil
+			const message = "inherit has no model: this chat has no model config"
+			return t.server.forkSpawnErrorResponse(ctx, spawnModelUnavailable("model", message, xerrors.New(message))), nil
 		}
 		override := spawnModelOverride{modelConfigID: parent.LastModelConfigID}
 		if parent.LastReasoningEffort.Valid {
@@ -155,6 +156,11 @@ func (t forkSpawnModelTool) Run(ctx context.Context, call fantasy.ToolCall) (fan
 		return t.AgentTool.Run(withSpawnModelOverride(ctx, override), call)
 	}
 	override, err := t.server.resolveSpawnModel(ctx, t.chat, model, strings.TrimSpace(args.ReasoningEffort))
+	if err != nil && t.server.forkSpawnFailuresActive(ctx) {
+		// Fork: resolveSpawnModel types its actionable errors, and
+		// classifySpawnFailure masks the rest.
+		return t.server.forkSpawnErrorResponse(ctx, err), nil
+	}
 	if err != nil {
 		// A resolver failure can carry wrapped database error text, which
 		// list_subagent_models masks. Unknown-model and effort errors stay
@@ -199,9 +205,9 @@ func (p *Server) resolveSpawnModel(
 		// An explicit reasoning_effort argument wins over a value suffix,
 		// even when the suffix is invalid for the matched model.
 		if !chatprovider.IsValidReasoningEffort(strings.ToLower(rawEffort)) {
-			return spawnModelOverride{}, xerrors.Errorf(
-				"invalid reasoning_effort: must be one of %s",
-				strings.Join(codersdk.ChatModelReasoningEffortValues(), ", "),
+			return spawnModelOverride{}, spawnInvalidArgument("reasoning_effort", codersdk.ChatModelReasoningEffortValues(),
+				"invalid reasoning_effort: must be one of "+
+					strings.Join(codersdk.ChatModelReasoningEffortValues(), ", "),
 			)
 		}
 		if !hasEffort {
@@ -246,16 +252,17 @@ func (p *Server) resolveSpawnModel(
 		}
 	}
 	if len(ambiguous) > 0 {
-		return spawnModelOverride{}, xerrors.Errorf(
+		return spawnModelOverride{}, spawnInvalidArgument("model", nil, fmt.Sprintf(
 			"model %q matches several models: %s; pass model_config_id from %s instead",
 			value, strings.Join(ambiguous, ", "), listSubagentModelsToolName,
-		)
+		))
 	}
 	if match == nil {
-		return spawnModelOverride{}, xerrors.Errorf(
+		message := fmt.Sprintf(
 			"unknown model %q; pass a slug, a display name or an alias from %s",
 			value, listSubagentModelsToolName,
 		)
+		return spawnModelOverride{}, spawnModelUnavailable("model", message, xerrors.New(message))
 	}
 	if effort == "" {
 		if hasEffort && matchedValue == value {
@@ -266,10 +273,10 @@ func (p *Server) resolveSpawnModel(
 		}
 	}
 	if effort != "" && !chatprovider.IsValidReasoningEffort(effort) {
-		return spawnModelOverride{}, xerrors.Errorf(
+		return spawnModelOverride{}, spawnInvalidArgument("reasoning_effort", codersdk.ChatModelReasoningEffortValues(), fmt.Sprintf(
 			"invalid reasoning effort %q: must be one of %s",
 			effort, strings.Join(codersdk.ChatModelReasoningEffortValues(), ", "),
-		)
+		))
 	}
 	override := spawnModelOverride{modelConfigID: match.ID}
 	if effort != "" {
@@ -427,10 +434,10 @@ func (p *Server) resolveSpawnModelAliases(
 		}
 		labels = append(labels, fmt.Sprintf("%s (%s)", match.Model, match.ID))
 	}
-	return database.ChatModelConfig{}, xerrors.Errorf(
+	return database.ChatModelConfig{}, spawnInvalidArgument("model", nil, fmt.Sprintf(
 		"model %q, an alias of several models, none on the parent chat's AI provider: %s; pass model_config_id from %s instead",
 		value, strings.Join(labels, ", "), listSubagentModelsToolName,
-	)
+	))
 }
 
 // spawnModelEffortOf returns the effort a value without an :effort suffix
