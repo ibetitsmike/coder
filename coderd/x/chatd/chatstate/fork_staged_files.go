@@ -246,7 +246,7 @@ func (tx *Tx) forkEditKeepStagedFiles(target database.ChatMessage, replacement d
 	if err != nil {
 		return nil, xerrors.Errorf("fork queries: %w", err)
 	}
-	references, err := tx.forkKeptDeliveryNotices(fdb, target, notices)
+	references, err := tx.forkKeptDeliveryNotices(fdb, target, replacement, notices)
 	if err != nil {
 		return nil, err
 	}
@@ -315,7 +315,9 @@ func (tx *Tx) forkEditKeepStagedFiles(target database.ChatMessage, replacement d
 
 // forkKeptDeliveryNotices returns a copy of each discarded delivery notice
 // whose file is delivered and held by a live message before the edited one.
-func (tx *Tx) forkKeptDeliveryNotices(fdb forkdb.Store, target database.ChatMessage, notices map[forkDeliveryKey]database.ChatMessage) ([]Message, error) {
+// A copy takes the model of replacement, because the insert of the history
+// sets the model of the chat from its last message.
+func (tx *Tx) forkKeptDeliveryNotices(fdb forkdb.Store, target, replacement database.ChatMessage, notices map[forkDeliveryKey]database.ChatMessage) ([]Message, error) {
 	if len(notices) == 0 {
 		return nil, nil
 	}
@@ -357,7 +359,7 @@ func (tx *Tx) forkKeptDeliveryNotices(fdb forkdb.Store, target database.ChatMess
 			Role:           database.ChatMessageRoleUser,
 			Content:        notice.Content,
 			Visibility:     database.ChatMessageVisibilityBoth,
-			ModelConfigID:  notice.ModelConfigID,
+			ModelConfigID:  replacement.ModelConfigID,
 			ContentVersion: notice.ContentVersion,
 		})
 	}

@@ -209,6 +209,7 @@ func (f stagedChatFixture) deliverWithNotice(t *testing.T, workspaceID uuid.UUID
 			Role:           database.ChatMessageRoleUser,
 			Content:        content,
 			Visibility:     database.ChatMessageVisibilityBoth,
+			ModelConfigID:  uuid.NullUUID{UUID: f.Model.ID, Valid: true},
 			ContentVersion: chatprompt.CurrentContentVersion,
 		})
 	})
@@ -579,6 +580,36 @@ func TestForkStagedFilesHistoryEditKeepsEarlierDeliveries(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, res.SuffixMessages)
 		require.Equal(t, 1, f.liveCopies(t, notice))
+	})
+
+	// The edit selects another model. The restored notice follows the
+	// replacement, so it keeps the model that the edit selected.
+	t.Run("EditSelectsModel", func(t *testing.T) {
+		t.Parallel()
+		f, ws := setup(t)
+		sendTurn(t, f, f.upload(t))
+		later := sendTurn(t, f)
+		notice := f.deliverWithNotice(t, ws, "/home/coder/blob.bin")
+		selected := dbgen.ChatModelConfig(t, f.DB, database.ChatModelConfig{OrganizationID: f.Org.ID})
+
+		var res chatstate.EditMessageResult
+		_, err := f.m.Update(f.ctx, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
+			var err error
+			res, err = tx.EditMessage(chatstate.EditMessageInput{
+				MessageID:             later,
+				CreatedBy:             f.User.ID,
+				Content:               stagedContent(t, "edited", nil),
+				ModelConfigIDOverride: uuid.NullUUID{UUID: selected.ID, Valid: true},
+			})
+			return err
+		})
+		require.NoError(t, err)
+		require.Len(t, res.SuffixMessages, 1)
+		require.Equal(t, 1, f.liveCopies(t, notice))
+		require.Equal(t, selected.ID, res.SuffixMessages[0].ModelConfigID.UUID)
+		chat, err := f.DB.GetChatByID(f.ctx, f.chatID)
+		require.NoError(t, err)
+		require.Equal(t, selected.ID, chat.LastModelConfigID)
 	})
 
 	t.Run("OwnerDiscarded", func(t *testing.T) {
