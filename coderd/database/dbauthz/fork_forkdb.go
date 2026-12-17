@@ -816,6 +816,15 @@ func (f *forkQuerier) ListChatFamilyMembers(ctx context.Context, arg forkdb.List
 	return f.db.ListChatFamilyMembers(ctx, arg)
 }
 
+// ChatHadProjectMemoryBefore authorizes through the chat, like
+// GetChatMessagesByChatID.
+func (f *forkQuerier) ChatHadProjectMemoryBefore(ctx context.Context, arg forkdb.ChatHadProjectMemoryBeforeParams) (bool, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return false, err
+	}
+	return f.db.ChatHadProjectMemoryBefore(ctx, arg)
+}
+
 // ListChatHistoryRows authorizes through the chat, like
 // GetChatMessagesByChatID.
 func (f *forkQuerier) ListChatHistoryRows(ctx context.Context, chatID uuid.UUID) ([]forkdb.ListChatHistoryRowsRow, error) {

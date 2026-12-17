@@ -42,7 +42,12 @@ func TestForkChildMemory(t *testing.T) {
 		memoryDescription = "Alice owns releases"
 		readOnlyGuidance  = "cannot save, change, or delete them"
 		indexTag          = "<project-memory-index"
+		summaryMarker     = "SUMMARY-MARKER"
+		compactionPrompt  = "You are performing a context compaction"
+		withAccessText    = "with access?"
 	)
+	// leafTexts are the messages sent to the leaf chat after its first turn.
+	leafTexts := []string{withAccessText, "anything new?", "and now?"}
 	withMemory := []codersdk.Experiment{codersdk.ExperimentForkChildMemory}
 
 	cases := []struct {
@@ -63,6 +68,14 @@ func TestForkChildMemory(t *testing.T) {
 		// more turns of the leaf chat, the grandchild when childSpawns
 		// is set and else the child.
 		revoke bool
+		// compact compacts the leaf chat after its first turn, whose summary
+		// holds the memory body when the leaf read it, and runs one more
+		// leaf turn.
+		compact bool
+		// disableAfter restarts the server without the fork-child-memory
+		// experiment after the leaf's turns with memory, and then runs two
+		// more leaf turns.
+		disableAfter bool
 		// planMode starts the root chat, and so its children, in plan mode.
 		planMode bool
 		// want maps a prompt to whether its first model request has
@@ -152,6 +165,49 @@ func TestForkChildMemory(t *testing.T) {
 			revoke:      true,
 			want:        map[string]bool{rootPrompt: true, childPrompt: true, grandchildPrompt: true},
 		},
+		{
+			name:        "revoked share withholds the summary of a compacted child",
+			experiments: withMemory,
+			spawnArgs:   `"type":"general"`,
+			shared:      true,
+			revoke:      true,
+			compact:     true,
+			want:        map[string]bool{rootPrompt: true, childPrompt: true},
+		},
+		{
+			name:        "compacted child without memory keeps its summary",
+			experiments: withMemory,
+			spawnArgs:   `"type":"general","project_memory":false`,
+			compact:     true,
+			want:        map[string]bool{rootPrompt: true, childPrompt: false},
+		},
+		{
+			name:         "revoked child stays without memory after the experiment is off",
+			experiments:  withMemory,
+			spawnArgs:    `"type":"general"`,
+			shared:       true,
+			revoke:       true,
+			disableAfter: true,
+			want:         map[string]bool{rootPrompt: true, childPrompt: true},
+		},
+		{
+			name:         "experiment off after use withholds child memory",
+			experiments:  withMemory,
+			spawnArgs:    `"type":"general"`,
+			disableAfter: true,
+			want:         map[string]bool{rootPrompt: true, childPrompt: true},
+		},
+		{
+			name:         "compacted grandchild stays without memory after revocation and the experiment is off",
+			experiments:  append(slices.Clone(withMemory), codersdk.ExperimentForkNestedSubagents),
+			spawnArgs:    `"type":"general"`,
+			childSpawns:  true,
+			shared:       true,
+			revoke:       true,
+			compact:      true,
+			disableAfter: true,
+			want:         map[string]bool{rootPrompt: true, childPrompt: true, grandchildPrompt: true},
+		},
 	}
 
 	for _, tc := range cases {
@@ -166,29 +222,53 @@ func TestForkChildMemory(t *testing.T) {
 				requests = map[string][]*chattest.OpenAIRequest{}
 				// spawned maps a prompt to the chat its spawn created.
 				spawned = map[string]uuid.UUID{}
+				// compactions counts the compaction requests.
+				compactions int
 			)
+			leafPrompt := childPrompt
+			if tc.childSpawns {
+				leafPrompt = grandchildPrompt
+			}
 			openAIURL := chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
+				if strings.Contains(string(req.RawBody), compactionPrompt) {
+					mu.Lock()
+					compactions++
+					mu.Unlock()
+					// The summary repeats the memory the leaf read, as a
+					// model summary may.
+					summary := summaryMarker
+					if strings.Contains(string(req.RawBody), memoryBody) {
+						summary += " " + memoryBody
+					}
+					return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks(summary)...)
+				}
 				if !req.Stream {
 					return chattest.OpenAINonStreamingResponse("title")
 				}
-				var userText string
+				var userTexts []string
 				var toolResults []string
 				for _, message := range req.Messages {
 					switch message.Role {
 					case "user":
-						if userText == "" {
-							userText = message.Content
-						}
+						userTexts = append(userTexts, message.Content)
 					case "tool":
 						toolResults = append(toolResults, message.Content)
 					}
 				}
+				hasUserText := func(texts ...string) bool {
+					return slices.ContainsFunc(userTexts, func(userText string) bool {
+						return slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(userText, text) })
+					})
+				}
 				prompt := rootPrompt
 				switch {
-				case strings.Contains(userText, grandchildPrompt):
+				case hasUserText(grandchildPrompt):
 					prompt = grandchildPrompt
-				case strings.Contains(userText, childPrompt):
+				case hasUserText(childPrompt):
 					prompt = childPrompt
+				case hasUserText(leafTexts...):
+					// A compacted leaf no longer replays its task.
+					prompt = leafPrompt
 				}
 				mu.Lock()
 				requests[prompt] = append(requests[prompt], req)
@@ -262,10 +342,13 @@ func TestForkChildMemory(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			server := newActiveTestServer(t, db, ps, func(cfg *chatd.Config) {
-				cfg.AIBridgeTransportFactory = chatAIGatewayTransportFactoryPointer(chattest.NewMockAIBridgeTransport(t, openAIURL))
-				cfg.Experiments = tc.experiments
-			})
+			startServer := func(experiments codersdk.Experiments) *chatd.Server {
+				return newActiveTestServer(t, db, ps, func(cfg *chatd.Config) {
+					cfg.AIBridgeTransportFactory = chatAIGatewayTransportFactoryPointer(chattest.NewMockAIBridgeTransport(t, openAIURL))
+					cfg.Experiments = experiments
+				})
+			}
+			server := startServer(tc.experiments)
 
 			var planMode database.NullChatPlanMode
 			if tc.planMode {
@@ -308,46 +391,90 @@ func TestForkChildMemory(t *testing.T) {
 					// A child without memory, nested opt-outs included, never
 					// sees any of it in any request.
 					for _, req := range reqs {
-						requireNoChildMemory(t, req, prompt, memoryName, memoryDescription, indexTag)
+						requireNoChildMemory(t, req, prompt, memoryName, memoryDescription, memoryBody, indexTag)
 					}
 				}
 				got[prompt] = hasIndex
 			}
-			leaf, leafPrompt := spawned[rootPrompt], childPrompt
+			leaf := spawned[rootPrompt]
 			if tc.childSpawns {
-				leaf, leafPrompt = spawned[childPrompt], grandchildPrompt
+				leaf = spawned[childPrompt]
 			}
 			mu.Unlock()
 			require.Equal(t, tc.want, got)
 
-			if !tc.revoke {
+			if !tc.revoke && !tc.disableAfter && !tc.compact {
 				return
 			}
-			share(database.ChatACL{})
-			// The first turn after the revocation stores the removal update,
-			// and the second is a fresh request with no update due. Neither
-			// sends the memory the leaf saw before.
-			for _, text := range []string{"anything new?", "and now?"} {
+			leafTurn := func(text string) []*chattest.OpenAIRequest {
 				mu.Lock()
 				before := len(requests[leafPrompt])
 				mu.Unlock()
-				_, err = server.SendMessage(ctx, chatd.SendMessageOptions{
+				_, err := server.SendMessage(ctx, chatd.SendMessageOptions{
 					ChatID:    leaf,
 					CreatedBy: user.ID,
 					Content:   []codersdk.ChatMessagePart{codersdk.ChatMessageText(text)},
 				})
 				require.NoError(t, err)
 				waitForChatStatus(ctx, t, db, leaf, database.ChatStatusWaiting)
-
 				mu.Lock()
+				defer mu.Unlock()
 				reqs := requests[leafPrompt][before:]
+				require.NotEmpty(t, reqs, "%s: no leaf request", text)
+				return reqs
+			}
+			if tc.compact {
+				leafChat, err := db.GetChatByID(ctx, leaf)
+				require.NoError(t, err)
+				_, err = server.CompactChat(ctx, leafChat)
+				require.NoError(t, err)
+				waitForChatStatus(ctx, t, db, leaf, database.ChatStatusWaiting)
+				mu.Lock()
+				require.Equal(t, 1, compactions, "one compaction request")
 				mu.Unlock()
-				require.NotEmpty(t, reqs, "%s: no request after the revocation", text)
+				if !got[leafPrompt] {
+					// A leaf that never had memory keeps its summary.
+					for _, req := range leafTurn(withAccessText) {
+						require.Equal(t, 1, requestContentCount(req, summaryMarker), "leaf without memory loses its summary")
+						require.Zero(t, requestContentCount(req, chatd.ForkChildMemorySummaryWithheld), "leaf without memory has a withheld summary")
+						requireNoChildMemory(t, req, withAccessText, memoryName, memoryDescription, memoryBody, indexTag)
+					}
+					return
+				}
+				// A leaf that keeps memory gets its summary and reads the
+				// memory again.
+				reqs := leafTurn(withAccessText)
 				for _, req := range reqs {
-					require.False(t, requestHasTool(req, chattool.ReadMemoryToolName), "%s: revoked leaf keeps read_memory", text)
-					require.Zero(t, requestContentCount(req, readOnlyGuidance), "%s: revoked leaf keeps the memory guidance", text)
-					requireNoChildMemory(t, req, text, memoryName, memoryDescription, indexTag)
+					require.Equal(t, 1, requestContentCount(req, summaryMarker), "leaf with memory loses its summary")
+					require.Zero(t, requestContentCount(req, chatd.ForkChildMemorySummaryWithheld), "leaf with memory has a withheld summary")
+					require.Equal(t, 1, requestContentCount(req, snapshot), "leaf with memory gets the index after compaction")
+				}
+				require.Equal(t, 2, requestContentCount(reqs[len(reqs)-1], memoryBody), "the summary and the read_memory result after compaction hold the body")
+			}
+			if tc.revoke {
+				share(database.ChatACL{})
+			}
+			if tc.disableAfter {
+				require.NoError(t, server.Close())
+				server = startServer(slices.DeleteFunc(slices.Clone(tc.experiments), func(e codersdk.Experiment) bool {
+					return e == codersdk.ExperimentForkChildMemory
+				}))
+			}
+			// The first turn after the change stores the removal update when
+			// the experiment is on, and the second is a fresh request with
+			// no update due. Neither sends the memory the leaf saw before.
+			for _, text := range leafTexts[1:] {
+				for _, req := range leafTurn(text) {
+					require.False(t, requestHasTool(req, chattool.ReadMemoryToolName), "%s: leaf without memory keeps read_memory", text)
+					require.Zero(t, requestContentCount(req, readOnlyGuidance), "%s: leaf without memory keeps the memory guidance", text)
+					requireNoChildMemory(t, req, text, memoryName, memoryDescription, memoryBody, indexTag, summaryMarker)
+					require.Equal(t, 1, requireWithheldReadMemoryPairs(t, req, text), "%s: one read_memory call and result", text)
 					require.Equal(t, 1, requestContentCount(req, chatd.ForkChildMemoryWithheld), "%s: the old read_memory result is withheld", text)
+					wantSummaryWithheld := 0
+					if tc.compact {
+						wantSummaryWithheld = 1
+					}
+					require.Equal(t, wantSummaryWithheld, requestContentCount(req, chatd.ForkChildMemorySummaryWithheld), "%s: the summary is withheld", text)
 					require.Equal(t, 1, requestContentCount(req, text), "%s: the new message is sent", text)
 				}
 			}
@@ -371,6 +498,7 @@ func TestForkChildMemory(t *testing.T) {
 			for _, req := range rootReqs {
 				require.Equal(t, 1, requestContentCount(req, snapshot), "root replays its index")
 				require.Zero(t, requestContentCount(req, chatd.ForkChildMemoryWithheld), "root has a withheld notice")
+				require.Zero(t, requestContentCount(req, chatd.ForkChildMemorySummaryWithheld), "root has a withheld summary")
 			}
 
 			// The stored history keeps what the leaf saw, model-only rows
@@ -383,18 +511,81 @@ func TestForkChildMemory(t *testing.T) {
 			}
 			require.Contains(t, stored.String(), memoryBody, "stored read_memory result")
 			require.Contains(t, stored.String(), memoryDescription+`\n`, "stored memory index")
-			require.Contains(t, stored.String(), `Removed:\n- `+memoryName, "stored removal update")
+			if tc.compact {
+				require.Contains(t, stored.String(), summaryMarker, "stored summary")
+			}
+			if !tc.disableAfter {
+				require.Contains(t, stored.String(), `Removed:\n- `+memoryName, "stored removal update")
+			}
 		})
 	}
 }
 
-// requireNoChildMemory checks that req carries no memory index message and
-// no memory name, description or body.
+// requireNoChildMemory checks that the whole request body of req, messages,
+// tool calls and tools included, holds none of texts.
 func requireNoChildMemory(t *testing.T, req *chattest.OpenAIRequest, label string, texts ...string) {
 	t.Helper()
+	payload := requestPayload(t, req)
 	for _, text := range texts {
-		require.Zero(t, requestContentCount(req, text), "%s: request has %q", label, text)
+		require.NotContains(t, payload, text, "%s: request has %q", label, text)
 	}
+}
+
+// requestPayload returns the request body of req encoded without HTML
+// escapes, so text such as "<project-memory-index" matches.
+func requestPayload(t *testing.T, req *chattest.OpenAIRequest) string {
+	t.Helper()
+	var body any
+	require.NoError(t, json.Unmarshal(req.RawBody, &body))
+	var out strings.Builder
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	require.NoError(t, enc.Encode(body))
+	return out.String()
+}
+
+// requireWithheldReadMemoryPairs checks that every read_memory call in the
+// chat completions body of req has no arguments and a tool message with its
+// ID that holds the withheld notice, and returns the number of calls.
+func requireWithheldReadMemoryPairs(t *testing.T, req *chattest.OpenAIRequest, label string) int {
+	t.Helper()
+	var body struct {
+		Messages []struct {
+			Role       string          `json:"role"`
+			Content    json.RawMessage `json:"content"`
+			ToolCallID string          `json:"tool_call_id"`
+			ToolCalls  []struct {
+				ID       string `json:"id"`
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		} `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(req.RawBody, &body))
+	require.NotEmpty(t, body.Messages, "%s: not a chat completions request", label)
+	calls := 0
+	for _, msg := range body.Messages {
+		for _, call := range msg.ToolCalls {
+			if call.Function.Name != chattool.ReadMemoryToolName {
+				continue
+			}
+			calls++
+			require.Equal(t, "assistant", msg.Role, "%s: read_memory call role", label)
+			require.NotEmpty(t, call.ID, "%s: read_memory call has no ID", label)
+			require.JSONEq(t, `{}`, call.Function.Arguments, "%s: read_memory call keeps its arguments", label)
+			results := 0
+			for _, result := range body.Messages {
+				if result.Role == "tool" && result.ToolCallID == call.ID {
+					results++
+					require.Contains(t, string(result.Content), chatd.ForkChildMemoryWithheld, "%s: read_memory result is not withheld", label)
+				}
+			}
+			require.Equal(t, 1, results, "%s: read_memory call %s has no single result", label, call.ID)
+		}
+	}
+	return calls
 }
 
 func requestHasTool(req *chattest.OpenAIRequest, name string) bool {

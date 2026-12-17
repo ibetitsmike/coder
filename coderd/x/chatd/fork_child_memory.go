@@ -6,13 +6,15 @@ package chatd
 // read_memory, never the tools that change memories. The child's owner must be
 // able to use the project on every turn, as for the root chat, so a revoked
 // share removes the index and read_memory at the child's next turn, and its
-// prompts from then on leave out the index and the read_memory results it got
-// before. A
-// spawn_agent call can set project_memory to false, and so can an agent
-// definition. Either labels the child, and a chat whose own label or an
-// ancestor's label opts out gets no memory.
+// prompts from then on leave out the index, the read_memory calls and results
+// and any compaction summary made after them. Turning the experiment off
+// removes child memory the same way. A spawn_agent call can set
+// project_memory to false, and so can an agent definition. Either labels the
+// child, and a chat whose own label or an ancestor's label opts out gets no
+// memory.
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -29,6 +31,7 @@ import (
 
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
@@ -53,6 +56,11 @@ const childMemoryGuidance = "Memory is durable context shared by every chat in t
 // ForkChildMemoryWithheld replaces a read_memory result in the prompt of a
 // child chat that lost access to project memory.
 const ForkChildMemoryWithheld = "Project memory is no longer available to this chat, so this read_memory result was withheld."
+
+// ForkChildMemorySummaryWithheld replaces the compaction summary in the prompt
+// of a child chat that lost access to project memory, when the chat was shown
+// memory before the summary.
+const ForkChildMemorySummaryWithheld = "Project memory is no longer available to this chat, so the summary of the earlier conversation was withheld because it may contain project memory."
 
 func (p *Server) childMemoryEnabled() bool {
 	return p.experiments.Enabled(codersdk.ExperimentForkChildMemory)
@@ -112,19 +120,36 @@ func (p *Server) forkChildMemoryIndexStore(ctx context.Context, chat database.Ch
 
 // forkChildMemoryPromptRows returns the prompt rows of a child chat that has
 // no project memory without the memory it saw before: memory index messages
-// are left out and read_memory results are replaced with
-// ForkChildMemoryWithheld. The stored history is unchanged, so the index
-// message sync still sees what the chat was shown. pendingStart moves back by
-// the rows left out before it. rows is never modified.
+// are left out, read_memory calls lose their arguments, read_memory results
+// are replaced with ForkChildMemoryWithheld, and a compaction summary of a
+// chat that was shown memory before it is replaced with
+// ForkChildMemorySummaryWithheld. Tool call IDs and names stay, so every call
+// keeps its result. It runs with the experiment off too, since a child whose
+// memory went away with the experiment has no memory either. The stored
+// history is unchanged, so the index message sync still sees what the chat
+// was shown. pendingStart moves back by the rows left out before it. rows is
+// never modified.
 func (p *Server) forkChildMemoryPromptRows(ctx context.Context, chat database.Chat, rows []database.ChatMessage, pendingStart int) ([]database.ChatMessage, int) {
-	if !chat.ParentChatID.Valid || !p.childMemoryEnabled() {
+	if !chat.ParentChatID.Valid {
 		return rows, pendingStart
 	}
 	// rewritten maps the index of a row with memory to its parts without
 	// the memory.
 	rewritten := map[int][]codersdk.ChatMessagePart{}
+	summary := -1
 	for i, row := range rows {
-		if row.Deleted || row.Compressed {
+		if row.Deleted {
+			continue
+		}
+		if row.Compressed {
+			if row.Role == database.ChatMessageRoleUser && row.Visibility == database.ChatMessageVisibilityModel {
+				summary = i
+			}
+			continue
+		}
+		// Skip parsing rows that cannot hold memory, which is every row of
+		// a child that never had any.
+		if !bytes.Contains(row.Content.RawMessage, []byte(chattool.ReadMemoryToolName)) && !bytes.Contains(row.Content.RawMessage, []byte("project-memory-index")) {
 			continue
 		}
 		parts, err := chatprompt.ParseContent(row)
@@ -139,8 +164,17 @@ func (p *Server) forkChildMemoryPromptRows(ctx context.Context, chat database.Ch
 		})
 		changed := len(kept) != len(parts)
 		for j, part := range kept {
-			if part.Type == codersdk.ChatMessagePartTypeToolResult && part.ToolName == chattool.ReadMemoryToolName {
+			if part.ToolName != chattool.ReadMemoryToolName {
+				continue
+			}
+			switch part.Type {
+			case codersdk.ChatMessagePartTypeToolCall:
+				kept[j].Args = json.RawMessage(`{}`)
+				kept[j].ArgsDelta = ""
+				changed = true
+			case codersdk.ChatMessagePartTypeToolResult:
 				kept[j].Result = forkChildMemoryWithheldResult
+				kept[j].ResultDelta = ""
 				kept[j].IsError = false
 				changed = true
 			}
@@ -149,11 +183,14 @@ func (p *Server) forkChildMemoryPromptRows(ctx context.Context, chat database.Ch
 			rewritten[i] = kept
 		}
 	}
-	if len(rewritten) == 0 {
+	if len(rewritten) == 0 && summary < 0 {
 		return rows, pendingStart
 	}
 	if _, _, ok := p.resolveProjectMemory(ctx, chat); ok {
 		return rows, pendingStart
+	}
+	if summary >= 0 && p.forkChildMemoryBeforeRow(ctx, chat, rows[summary].ID) {
+		rewritten[summary] = []codersdk.ChatMessagePart{codersdk.ChatMessageText(ForkChildMemorySummaryWithheld)}
 	}
 	out := make([]database.ChatMessage, 0, len(rows))
 	start := pendingStart
@@ -178,6 +215,22 @@ func (p *Server) forkChildMemoryPromptRows(ctx context.Context, chat database.Ch
 		}
 	}
 	return out, start
+}
+
+// forkChildMemoryBeforeRow reports whether chat was shown project memory
+// before the message id, and true when the lookup fails, so a summary that
+// may hold memory is not sent.
+func (p *Server) forkChildMemoryBeforeRow(ctx context.Context, chat database.Chat, id int64) bool {
+	fdb, err := forkdb.From(p.db)
+	if err == nil {
+		var had bool
+		had, err = fdb.ChatHadProjectMemoryBefore(ctx, forkdb.ChatHadProjectMemoryBeforeParams{ChatID: chat.ID, BeforeID: id})
+		if err == nil {
+			return had
+		}
+	}
+	p.logger.Warn(ctx, "failed to check a child chat's summary for project memory", slog.F("chat_id", chat.ID), slog.Error(err))
+	return true
 }
 
 var forkChildMemoryWithheldResult = func() json.RawMessage {

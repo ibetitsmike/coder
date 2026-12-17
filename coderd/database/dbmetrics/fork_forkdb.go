@@ -462,6 +462,11 @@ func (f forkQueryMetricsStore) GetChatNoteCall(ctx context.Context, arg forkdb.G
 	return f.s.GetChatNoteCall(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) ChatHadProjectMemoryBefore(ctx context.Context, arg forkdb.ChatHadProjectMemoryBeforeParams) (bool, error) {
+	defer f.observe(ctx, "ChatHadProjectMemoryBefore", time.Now())
+	return f.s.ChatHadProjectMemoryBefore(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) ListChatHistoryRows(ctx context.Context, chatID uuid.UUID) ([]forkdb.ListChatHistoryRowsRow, error) {
 	defer f.observe(ctx, "ListChatHistoryRows", time.Now())
 	return f.s.ListChatHistoryRows(ctx, chatID)
