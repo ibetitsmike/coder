@@ -20,6 +20,7 @@ import {
 	MockBuildInfo,
 	MockDefaultOrganization,
 	MockEntitlements,
+	mockApiError,
 } from "#/testHelpers/entities";
 import {
 	MockForkWorkspaceReuseMandatedPolicy,
@@ -38,18 +39,25 @@ type RenderOptions = {
 	experiments?: Experiment[];
 	canEdit?: boolean;
 	policy?: ForkOrganizationWorkspaceReusePolicy;
+	firstLoadFails?: boolean;
 };
 
 const renderPolicy = ({
 	experiments = ["fork-workspace-reuse"],
 	canEdit = true,
 	policy = MockForkWorkspaceReusePolicy,
+	firstLoadFails = false,
 }: RenderOptions = {}) => {
 	// The fake server keeps the saved policy so a refetch returns it.
 	let stored = policy;
 	const getPolicy = vi
 		.spyOn(forkWorkspaceReuseApi, "getOrganizationWorkspaceReusePolicy")
 		.mockImplementation(async () => stored);
+	if (firstLoadFails) {
+		getPolicy.mockRejectedValueOnce(
+			mockApiError({ message: "Failed to load the workspace reuse policy." }),
+		);
+	}
 	const updatePolicy = vi
 		.spyOn(forkWorkspaceReuseApi, "updateOrganizationWorkspaceReusePolicy")
 		.mockImplementation(async (_, req) => {
@@ -95,6 +103,27 @@ describe("ForkWorkspaceReusePolicy", () => {
 
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(getPolicy).not.toHaveBeenCalled();
+	});
+
+	it("shows a load error and loads the policy again on retry", async () => {
+		const { getPolicy, updatePolicy } = renderPolicy({ firstLoadFails: true });
+		const user = userEvent.setup();
+
+		await screen.findByText("Failed to load the workspace reuse policy.");
+		await user.click(
+			screen.getByRole("button", {
+				name: "Retry loading the workspace reuse policy",
+			}),
+		);
+
+		await waitFor(() => expect(getPolicy).toHaveBeenCalledTimes(2));
+		await waitFor(() =>
+			expect(
+				screen.queryByText("Failed to load the workspace reuse policy."),
+			).not.toBeInTheDocument(),
+		);
+		expect(await policySwitch()).not.toBeChecked();
+		expect(updatePolicy).not.toHaveBeenCalled();
 	});
 
 	it("lets an editor mandate confirmation", async () => {

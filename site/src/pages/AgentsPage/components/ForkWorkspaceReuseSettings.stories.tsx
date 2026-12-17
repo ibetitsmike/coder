@@ -1,9 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { spyOn } from "storybook/test";
+import { API } from "#/api/api";
 import { myWorkspaceReuseConfirmationKey } from "#/api/queries/forkWorkspaceReuse";
 import {
 	MockDefaultOrganization,
 	MockOrganization2,
 	MockUserOwner,
+	mockApiError,
 } from "#/testHelpers/entities";
 import {
 	MockForkWorkspaceReuseConfirmation,
@@ -91,5 +94,21 @@ export const ExperimentOff: Story = {
 				data: MockForkWorkspaceReuseConfirmation,
 			},
 		],
+	},
+};
+
+export const Loading: Story = {
+	beforeEach: () => {
+		spyOn(API.getAxiosInstance(), "get").mockReturnValue(new Promise(() => {}));
+	},
+};
+
+export const LoadError: Story = {
+	beforeEach: () => {
+		spyOn(API.getAxiosInstance(), "get").mockRejectedValue(
+			mockApiError({
+				message: "Failed to load your workspace reuse preference.",
+			}),
+		);
 	},
 };
