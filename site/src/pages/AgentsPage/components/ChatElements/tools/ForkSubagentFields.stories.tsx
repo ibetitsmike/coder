@@ -28,6 +28,7 @@ const meta: Meta<typeof Tool> = {
 			"fork-agent-definitions",
 			"fork-subagent-isolation",
 			"fork-spawn-failures",
+			"fork-child-defaults",
 		],
 		reactRouter: reactRouterParameters({
 			routing: { path: "/" },
@@ -95,6 +96,41 @@ export const SpawnCustomType: Story = {
 			type: "reviewer",
 		},
 	},
+};
+
+// The child runs on the parent turn's model and effort.
+export const SpawnChildModel: Story = {
+	args: {
+		name: "spawn_agent",
+		args: { type: "general", title: "Fix the flaky test", prompt: "Fix it." },
+		result: {
+			chat_id: reviewerChatId,
+			status: "pending",
+			title: "Fix the flaky test",
+			type: "general",
+			model: "Claude Opus",
+			reasoning_effort: "high",
+		},
+	},
+};
+
+// A model without reasoning reports no effort.
+export const SpawnChildModelNoEffort: Story = {
+	args: {
+		...SpawnChildModel.args,
+		result: {
+			chat_id: reviewerChatId,
+			status: "pending",
+			title: "Fix the flaky test",
+			type: "general",
+			model: "GPT-4o mini",
+		},
+	},
+};
+
+export const SpawnChildModelExperimentsOff: Story = {
+	...SpawnChildModel,
+	parameters: { experiments: [] },
 };
 
 export const SpawnWorktree: Story = {

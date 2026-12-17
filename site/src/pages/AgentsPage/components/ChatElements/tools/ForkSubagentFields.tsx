@@ -192,6 +192,7 @@ export const ForkSubagentFields: React.FC<{
 	const chatTodos = useForkExperiment("fork-chat-todos");
 	const subagentIsolation = useForkExperiment("fork-subagent-isolation");
 	const spawnFailures = useForkExperiment("fork-spawn-failures");
+	const childDefaults = useForkExperiment("fork-child-defaults");
 	const result = parseArgs(call.result);
 
 	if (descriptor.action === "spawn") {
@@ -206,11 +207,21 @@ export const ForkSubagentFields: React.FC<{
 			nestedSubagents && isError && !failure
 				? forkToolErrorMessage(call.result).trim()
 				: "";
+		const model = childDefaults ? asString(result?.model).trim() : "";
+		const effort = childDefaults
+			? asString(result?.reasoning_effort).trim()
+			: "";
 		return (
 			<>
 				{customType && (
 					<div className="mt-1.5 text-[13px] text-content-secondary">
 						Agent type: {customType}
+					</div>
+				)}
+				{model && (
+					<div className="mt-1.5 text-[13px] text-content-secondary">
+						Model: {model}
+						{effort && <> · Effort: {effort}</>}
 					</div>
 				)}
 				{subagentIsolation && result && <IsolationFields result={result} />}
