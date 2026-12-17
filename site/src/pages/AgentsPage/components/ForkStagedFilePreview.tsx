@@ -11,6 +11,11 @@ import {
 	shouldRouteFileToWorkspace,
 } from "../utils/chatAttachments";
 
+/**
+ * The staged files of a chat, for the composer. The composer gets them only
+ * while the fork-staged-attachments experiment serves the chat, and then
+ * sends every file it cannot take inline to the workspace or to staging.
+ */
 export type ForkStagedFilesProps = {
 	entries: readonly ForkStagedFileEntry[];
 	// Why the staged files of the chat could not load, if they did not.
