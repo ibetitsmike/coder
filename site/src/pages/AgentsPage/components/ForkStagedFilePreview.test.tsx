@@ -213,6 +213,37 @@ describe("AgentChatInput with staged files", () => {
 });
 
 describe("ForkStagedFilePreview", () => {
+	it("labels each file with its staging status", () => {
+		render(
+			<ForkStagedFilePreview
+				{...stagedFilesProps({
+					entries: [
+						{
+							id: "upload-2",
+							name: "dataset.zip",
+							status: "uploading",
+							progress: 0.42,
+						},
+						stagedEntry,
+						failedEntry,
+					],
+				})}
+			/>,
+		);
+
+		expect(screen.getByText("Staging 42%")).toBeInTheDocument();
+		expect(
+			screen.getByText("Copied to the workspace once the chat has one"),
+		).toBeInTheDocument();
+		expect(screen.getByText(failedEntry.error ?? "")).toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: `Retry ${stagedEntry.name}` }),
+		).not.toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: `Remove ${stagedEntry.name}` }),
+		).toBeInTheDocument();
+	});
+
 	it("retries and removes a failed file", async () => {
 		const user = userEvent.setup();
 		const props = stagedFilesProps({ entries: [failedEntry] });
@@ -234,6 +265,9 @@ describe("ForkStagedFilePreview", () => {
 			/>,
 		);
 
+		expect(screen.getByRole("alert")).toHaveTextContent(
+			"Staged files could not load: Network error",
+		);
 		await user.click(
 			screen.getByRole("button", { name: "Reload staged files" }),
 		);

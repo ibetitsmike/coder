@@ -1,7 +1,7 @@
 // This file is fork code for the fork-staged-attachments experiment.
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent, within } from "storybook/test";
+import { fn } from "storybook/test";
 import { MockForkChatStagedFile } from "#/testHelpers/forkStagedFiles";
 import { ForkStagedFilePreview } from "./ForkStagedFilePreview";
 
@@ -29,10 +29,6 @@ export const Uploading: Story = {
 			},
 		],
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await expect(canvas.getByText("Staging 42%")).toBeVisible();
-	},
 };
 
 export const Staged: Story = {
@@ -44,17 +40,6 @@ export const Staged: Story = {
 				status: "staged",
 			},
 		],
-	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await expect(
-			canvas.getByText("Copied to the workspace once the chat has one"),
-		).toBeVisible();
-		await expect(
-			canvas.queryByRole("button", {
-				name: `Retry ${MockForkChatStagedFile.name}`,
-			}),
-		).toBeNull();
 	},
 };
 
@@ -69,32 +54,12 @@ export const UploadError: Story = {
 			},
 		],
 	},
-	play: async ({ canvasElement, args }) => {
-		const canvas = within(canvasElement);
-		await expect(
-			canvas.getByText("File is larger than the staged file limit."),
-		).toBeVisible();
-		await userEvent.click(
-			canvas.getByRole("button", { name: "Retry report.pdf" }),
-		);
-		await expect(args.onRetry).toHaveBeenCalledWith("upload-1");
-	},
 };
 
 export const ListError: Story = {
 	args: {
 		listError: "Network error",
 		onReload: fn(),
-	},
-	play: async ({ canvasElement, args }) => {
-		const canvas = within(canvasElement);
-		await expect(canvas.getByRole("alert")).toHaveTextContent(
-			"Staged files could not load: Network error",
-		);
-		await userEvent.click(
-			canvas.getByRole("button", { name: "Reload staged files" }),
-		);
-		await expect(args.onReload).toHaveBeenCalledOnce();
 	},
 };
 
