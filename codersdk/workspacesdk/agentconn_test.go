@@ -221,12 +221,16 @@ func TestAgent_SSHUpgrade_Fallback(t *testing.T) {
 	ln, err := agentConn.Listen("tcp", fmt.Sprintf(":%d", workspacesdk.AgentStandardSSHPort))
 	require.NoError(t, err)
 	defer ln.Close()
+	acceptDone := make(chan error, 1)
 	go func() {
 		conn, err := ln.Accept()
-		assert.NoError(t, err)
+		if err != nil {
+			acceptDone <- fmt.Errorf("SSH fallback listener accept failed: %w", err)
+			return
+		}
 		defer conn.Close()
 		_, err = conn.Write([]byte("hello world"))
-		assert.NoError(t, err)
+		acceptDone <- err
 	}()
 
 	conn := workspacesdk.NewAgentConn(clientConn, workspacesdk.AgentConnOptions{
@@ -243,6 +247,10 @@ func TestAgent_SSHUpgrade_Fallback(t *testing.T) {
 
 	require.True(t, upgradeHit.Load(), "should hit upgrade")
 	require.Equal(t, "hello world", string(b))
+	// The fallback listener goroutine must exit without an error, and
+	// its channel send proves it stopped before the test ends. The
+	// send is the goroutine's last action, so this covers shutdown.
+	require.NoError(t, testutil.TryReceive(ctx, t, acceptDone))
 }
 
 func TestAgent_ReconnectingPTYUpgrade_Fallback(t *testing.T) {
@@ -272,19 +280,29 @@ func TestAgent_ReconnectingPTYUpgrade_Fallback(t *testing.T) {
 	ln, err := agentConn.Listen("tcp", fmt.Sprintf(":%d", workspacesdk.AgentReconnectingPTYPort))
 	require.NoError(t, err)
 	defer ln.Close()
+	acceptDone := make(chan error, 1)
 	go func() {
 		conn, err := ln.Accept()
-		assert.NoError(t, err)
+		if err != nil {
+			acceptDone <- fmt.Errorf("reconnecting PTY fallback listener accept failed: %w", err)
+			return
+		}
 		defer conn.Close()
 		// Read in the init message.
 		rawLen := make([]byte, 2)
 		_, err = io.ReadFull(conn, rawLen)
-		assert.NoError(t, err)
+		if err != nil {
+			acceptDone <- fmt.Errorf("reconnecting PTY fallback listener read init length failed: %w", err)
+			return
+		}
 		_, err = io.ReadFull(conn, make([]byte, binary.LittleEndian.Uint16(rawLen)))
-		assert.NoError(t, err)
+		if err != nil {
+			acceptDone <- fmt.Errorf("reconnecting PTY fallback listener read init message failed: %w", err)
+			return
+		}
 		// Reply with some bytes.
 		_, err = conn.Write([]byte("hello world"))
-		assert.NoError(t, err)
+		acceptDone <- err
 	}()
 
 	conn := workspacesdk.NewAgentConn(clientConn, workspacesdk.AgentConnOptions{
@@ -301,6 +319,8 @@ func TestAgent_ReconnectingPTYUpgrade_Fallback(t *testing.T) {
 
 	require.True(t, upgradeHit.Load(), "should hit upgrade")
 	require.Equal(t, "hello world", string(b))
+	// Same shutdown proof as the SSH fallback above.
+	require.NoError(t, testutil.TryReceive(ctx, t, acceptDone))
 }
 
 // TestAgentConnReadFileInRoot verifies that ReadFileInRoot sends root
