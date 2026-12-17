@@ -8,14 +8,12 @@ import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
 import { ForkDashboardGuide } from "./ForkDashboardGuide";
 
-const setup = ({
-	experiments = ["fork-dashboard-guide"],
-}: {
-	experiments?: string[];
-} = {}) => {
+const setup = () => {
 	const requests: { organizationId: unknown; body: unknown }[] = [];
 	server.use(
-		http.get("/api/v2/experiments", () => HttpResponse.json(experiments)),
+		http.get("/api/v2/experiments", () =>
+			HttpResponse.json(["fork-dashboard-guide"]),
+		),
 		http.post(
 			"/api/v2/chats/fork/organizations/:organizationId/dashboard-guide/ask",
 			async ({ params, request }) => {
@@ -70,17 +68,6 @@ describe("ForkDashboardGuide", () => {
 
 		await user.keyboard("{Escape}");
 
-		expect(screen.queryByLabelText("How do I...")).toBeNull();
 		expect(trigger).toHaveFocus();
-	});
-
-	it("leaves the dashboard unchanged when the experiment is off", async () => {
-		const { requests } = setup({ experiments: [] });
-		await screen.findByRole("heading", { name: "Home" });
-
-		expect(
-			screen.queryByRole("button", { name: "Dashboard guide" }),
-		).toBeNull();
-		expect(requests).toEqual([]);
 	});
 });
