@@ -74,7 +74,8 @@ func forkPartOriginRank(origin codersdk.ChatPartOrigin) int {
 // Only the server builds versioned parts: forkPlainParts turns incoming ones
 // into text and, with the experiment on and origin user,
 // forkBuildQuestionAnswers also writes the user's answers to ask_user_question calls as question-answer
-// parts.
+// parts, and forkRestoreInlineComments keeps the inline comments that coderd
+// built from the user's input.
 func (p *Server) forkStampOrigins(origin codersdk.ChatPartOrigin, submitted, parts []codersdk.ChatMessagePart) []codersdk.ChatMessagePart {
 	out := make([]codersdk.ChatMessagePart, len(parts))
 	copy(out, parts)
@@ -86,7 +87,9 @@ func (p *Server) forkStampOrigins(origin codersdk.ChatPartOrigin, submitted, par
 		return out
 	}
 	if origin == "" || origin == codersdk.ChatPartOriginUser {
+		comments := forkInlineComments(out)
 		forkBuildQuestionAnswers(out)
+		forkRestoreInlineComments(out, comments)
 		codersdk.StampChatPartOrigin(out, codersdk.ChatPartOriginUser)
 		return out
 	}

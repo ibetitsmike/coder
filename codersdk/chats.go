@@ -958,6 +958,8 @@ type ChatInputPart struct {
 	// as the chat owner when the message is sent.
 	SkillSource ChatSkillSource `json:"skill_source,omitempty"`
 	SkillName   string          `json:"skill_name,omitempty"`
+	// Fork: set only when Type is ChatInputPartTypeInlineComment.
+	InlineComment *ChatInlineCommentPayload `json:"inline_comment,omitempty"`
 }
 
 // SubmitToolResultsRequest is the body for POST /chats/{id}/tool-results.
