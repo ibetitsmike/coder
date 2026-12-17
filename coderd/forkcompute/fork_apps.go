@@ -154,7 +154,7 @@ func (a *appsAdapter) ValidateInstance(p Profile, i Instance) error {
 	return a.ValidateProfile(p)
 }
 
-func (a *appsAdapter) ValidateBinding(p Profile, i Instance, b Binding) error {
+func (a *appsAdapter) ValidateBinding(p Profile, i Instance, b Delegation) error {
 	t, err := a.target(p)
 	if err != nil || i.OrganizationID != p.OrganizationID || b.Scope != t.Site {
 		return xerrors.New("binding must name this site")
@@ -163,7 +163,7 @@ func (a *appsAdapter) ValidateBinding(p Profile, i Instance, b Binding) error {
 	case "app.publish", "app.rollback":
 		return nil
 	case "app.view":
-		if u, err := uuid.Parse(b.Consumer); err == nil && u != uuid.Nil && u.String() == b.Consumer {
+		if u, err := uuid.Parse(b.Consumer); b.TaskID == uuid.Nil && err == nil && u != uuid.Nil && u.String() == b.Consumer {
 			return nil
 		}
 	}
@@ -292,7 +292,7 @@ func (a *appsAdapter) Execute(w http.ResponseWriter, r *http.Request, g Grant) {
 	w.Header().Set("Cache-Control", "no-store")
 	t, err := a.target(g.Profile)
 	if err != nil || g.Instance.OrganizationID != t.OrganizationID || g.Instance.ID == uuid.Nil ||
-		(!g.Admin && (g.Binding.InstanceID != g.Instance.ID || a.ValidateBinding(g.Profile, g.Instance, g.Binding) != nil)) {
+		(!g.Admin && (g.Binding.InstanceID != g.Instance.ID || a.ValidateBinding(g.Profile, g.Instance, Delegation{Binding: g.Binding}) != nil)) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}

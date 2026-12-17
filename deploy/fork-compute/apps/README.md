@@ -96,6 +96,7 @@ Keep the deployment and builder credentials off the gateway.
 Run the binary behind a TLS terminator on the same host forwarding to `127.0.0.1:8090` with the original Host header.
 Only the gateway may reach the private origin. Disable caching and redact query strings, credentials and request bodies from logs.
 
+Browser viewing requires an identity grant, without `task_id` or `runner_key_id`.
 Give each viewer an `app.view` binding for their user UUID and the link `https://handbook.example.org/_coder/login/{binding}`.
 The binding ID identifies the grant but does not authorize access.
 The browser signs in on Coder. The gateway exchanges a single-use code within one minute, then checks the viewer's authorization on every request.

@@ -157,12 +157,12 @@ func (a *gitAdapter) ValidateInstance(p Profile, i Instance) error {
 	return err
 }
 
-func (a *gitAdapter) ValidateBinding(p Profile, i Instance, b Binding) error {
+func (a *gitAdapter) ValidateBinding(p Profile, i Instance, b Delegation) error {
 	repos, err := a.repositories(p, i)
 	if err != nil {
 		return err
 	}
-	return repos.validate(b)
+	return repos.validate(b.Binding)
 }
 
 func (repos gitRepositories) validate(b Binding) error {

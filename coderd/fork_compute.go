@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -374,6 +375,7 @@ func (c computeAPI) turn(ctx context.Context, org, task uuid.UUID) string {
 
 func (c computeAPI) check(ctx context.Context, s *computeSession) func(forkcompute.Delegation) bool {
 	stamp, runner := c.membership(ctx, s.org, s.user)
+	turns := make(map[uuid.UUID]string)
 	return func(d forkcompute.Delegation) bool {
 		if stamp == "" || stamp != d.Membership {
 			return false
@@ -381,7 +383,15 @@ func (c computeAPI) check(ctx context.Context, s *computeSession) func(forkcompu
 		if d.TaskID == uuid.Nil {
 			return d.RunnerKeyID == ""
 		}
-		return runner && s.key != "" && s.key == d.RunnerKeyID && d.Turn != "" && c.turn(ctx, s.org, d.TaskID) == d.Turn
+		if !runner || s.key == "" || s.key != d.RunnerKeyID || d.Turn == "" {
+			return false
+		}
+		turn, ok := turns[d.TaskID]
+		if !ok {
+			turn = c.turn(ctx, s.org, d.TaskID)
+			turns[d.TaskID] = turn
+		}
+		return turn == d.Turn
 	}
 }
 
@@ -418,7 +428,7 @@ func (c computeAPI) bind(w http.ResponseWriter, r *http.Request, s *computeSessi
 		}
 		//nolint:gocritic // Verify only the public key ID for the selected organization service account.
 		key, err := c.Database.GetAPIKeyByID(dbauthz.AsSystemRestricted(r.Context()), d.RunnerKeyID)
-		if err != nil || key.UserID != user || key.LoginType != database.LoginTypeToken || key.ExpiresAt.Before(d.ExpiresAt) {
+		if err != nil || key.UserID != user || key.LoginType != database.LoginTypeToken || !computeExecutionKey(key) || key.ExpiresAt.Before(d.ExpiresAt) {
 			httpapi.Forbidden(w)
 			return
 		}
@@ -432,6 +442,12 @@ func (c computeAPI) bind(w http.ResponseWriter, r *http.Request, s *computeSessi
 		return
 	}
 	c.save(w, r, s, d.Binding)
+}
+
+// Until compute has its own API key scope, organization read permission
+// must not turn a restricted token into an external credential.
+func computeExecutionKey(key database.APIKey) bool {
+	return key.Scopes.Has(database.ApiKeyScopeCoderAll) && slices.Contains(key.AllowList, rbac.AllowListAll())
 }
 
 // @Summary Execute compute operation
@@ -448,6 +464,10 @@ func (c computeAPI) bind(w http.ResponseWriter, r *http.Request, s *computeSessi
 // @Router /api/v2/organizations/{organization}/compute/execute/{binding} [post]
 // @x-apidocgen {"skip": true}
 func (c computeAPI) execute(w http.ResponseWriter, r *http.Request, s *computeSession) {
+	if !computeExecutionKey(httpmw.APIKey(r)) {
+		httpapi.Forbidden(w)
+		return
+	}
 	a, g, err := s.catalog.Authorize(c.adapters, s.org, computeID(r, "binding"), s.user, c.check(r.Context(), s))
 	if err != nil {
 		httpapi.Forbidden(w)

@@ -69,6 +69,42 @@ func TestForkComputeAuthorization(t *testing.T) {
 	var access forkcompute.Binding
 	call(admin, http.MethodPost, "/bindings", bind, 201, &access)
 	require.Len(t, inventory(member), 1)
+	requestVersions := func(t *testing.T, client *codersdk.Client, chatID uuid.UUID, expected int) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, admin.URL.String()+"/v1/modules/ops/network/aws/versions?chat_id="+chatID.String(), nil)
+		require.NoError(t, err)
+		req.Host = "modules.example.org"
+		req.Header.Set("Authorization", "Bearer "+org.String()+":"+access.ID.String()+":"+client.SessionToken())
+		res, err := admin.HTTPClient.Do(req)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		data, err := io.ReadAll(res.Body)
+		require.NoError(t, err)
+		require.Equal(t, expected, res.StatusCode, "%s", data)
+		if expected == http.StatusNotFound {
+			require.Contains(t, string(data), "missing module ops/network/aws@1.2.0")
+		}
+	}
+	requestVersions(t, member, uuid.Nil, http.StatusNotFound)
+	for name, restricted := range map[string]database.APIKey{
+		"ReadOnly":    {Scopes: database.APIKeyScopes{"organization:read", "organization_member:read"}},
+		"Allowlisted": {AllowList: database.AllowList{{Type: "organization", ID: "*"}, {Type: "organization_member", ID: "*"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			restricted.UserID = user.ID
+			restricted.LoginType = database.LoginTypeToken
+			restricted.TokenName = testutil.GetRandomName(t)
+			_, token := dbgen.APIKey(t, db, restricted)
+			client := codersdk.New(admin.URL)
+			client.SetSessionToken(token)
+			requestVersions(t, client, uuid.Nil, http.StatusForbidden)
+		})
+	}
+	call(admin, http.MethodPost, "/probes/"+instance.ID.String(), nil, 204, nil)
+	probed := inventory(member)
+	require.Len(t, probed, 1)
+	require.Equal(t, "healthy", probed[0].Health)
+	require.False(t, probed[0].ObservedAt.IsZero())
 	call(member, http.MethodDelete, "/bindings/"+access.ID.String(), nil, 403, nil)
 	version := coderdtest.CreateTemplateVersion(t, admin, org, nil)
 	coderdtest.AwaitTemplateVersionJobCompleted(t, admin, version.ID)
@@ -110,24 +146,8 @@ func TestForkComputeAuthorization(t *testing.T) {
 	bind["runner_key_id"] = key
 	call(admin, http.MethodPost, "/bindings", bind, 201, &access)
 	require.Len(t, inventory(isolated), 1)
-	requestVersions := func(client *codersdk.Client, expected int) {
-		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, admin.URL.String()+"/v1/modules/ops/network/aws/versions?chat_id="+chat.ID.String(), nil)
-		require.NoError(t, err)
-		req.Host = "modules.example.org"
-		req.Header.Set("Authorization", "Bearer "+org.String()+":"+access.ID.String()+":"+client.SessionToken())
-		res, err := admin.HTTPClient.Do(req)
-		require.NoError(t, err)
-		defer res.Body.Close()
-		data, err := io.ReadAll(res.Body)
-		require.NoError(t, err)
-		require.Equal(t, expected, res.StatusCode, "%s", data)
-		if expected == http.StatusNotFound {
-			require.Contains(t, string(data), "missing module ops/network/aws@1.2.0")
-		}
-	}
-	requestVersions(isolated, http.StatusNotFound)
-	requestVersions(forged, http.StatusForbidden)
+	requestVersions(t, isolated, chat.ID, http.StatusNotFound)
+	requestVersions(t, forged, chat.ID, http.StatusForbidden)
 	_, err = db.UpdateChatStatus(ctx, database.UpdateChatStatusParams{ID: chat.ID, Status: database.ChatStatusWaiting})
 	require.NoError(t, err)
 	require.Empty(t, inventory(isolated))

@@ -17,7 +17,7 @@ type Adapter interface {
 	Operations() []string
 	ValidateProfile(Profile) error
 	ValidateInstance(Profile, Instance) error
-	ValidateBinding(Profile, Instance, Binding) error
+	ValidateBinding(Profile, Instance, Delegation) error
 	Probe(context.Context, Profile, Instance) (Observation, error)
 	Execute(http.ResponseWriter, *http.Request, Grant)
 }

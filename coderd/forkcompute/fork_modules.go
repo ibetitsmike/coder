@@ -147,12 +147,12 @@ func (cfg modulePolicy) validRef(address, version string) bool {
 	return err == nil && source == cfg.Host+"/"+address
 }
 
-func (m *moduleRegistry) ValidateBinding(p Profile, _ Instance, b Binding) error {
+func (m *moduleRegistry) ValidateBinding(p Profile, _ Instance, b Delegation) error {
 	cfg, err := m.policy(p)
 	if err != nil {
 		return err
 	}
-	return cfg.validateRead(b)
+	return cfg.validateRead(b.Binding)
 }
 
 func (cfg modulePolicy) validateRead(b Binding) error {

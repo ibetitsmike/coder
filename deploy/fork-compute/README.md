@@ -15,6 +15,7 @@ Back up each target and the Coder database separately. A registry backup must in
 
 Use a Coder session over HTTPS. The paths below are relative to `/api/v2/organizations/{organization}/compute`.
 Management requires current membership and organization update permission.
+Execution requires an unrestricted session or API token (`coder:all` and `*:*`), including for isolated runners. A binding does not extend a restricted token.
 A concurrent catalog edit returns `409`. Reload inventory before retrying.
 
 1. `POST /profiles` approves a new version. For example:

@@ -84,13 +84,20 @@ func (c Catalog) resolve(r Registry, i Instance) (Adapter, Profile, error) {
 		if p.OrganizationID != i.OrganizationID || p.Name != i.Profile || p.Version != i.Version {
 			continue
 		}
-		a := r[p.Type]
-		if a == nil || a.ValidateProfile(p) != nil || a.ValidateInstance(p, i) != nil {
-			break
+		if a := p.adapter(r, i); a != nil {
+			return a, p, nil
 		}
-		return a, p, nil
+		break
 	}
 	return nil, Profile{}, ErrInvalid
+}
+
+func (p Profile) adapter(r Registry, i Instance) Adapter {
+	a := r[p.Type]
+	if a == nil || a.ValidateProfile(p) != nil || a.ValidateInstance(p, i) != nil {
+		return nil
+	}
+	return a
 }
 
 // Connect attaches an external instance or completes a frozen handover. The
@@ -164,7 +171,7 @@ func (c *Catalog) Bind(r Registry, org uuid.UUID, d Delegation) error {
 		return ErrInvalid
 	}
 	a, g, err := c.Target(r, org, d.InstanceID)
-	if err != nil || !slices.Contains(a.Operations(), d.Operation) || a.ValidateBinding(g.Profile, g.Instance, d.Binding) != nil {
+	if err != nil || !slices.Contains(a.Operations(), d.Operation) || a.ValidateBinding(g.Profile, g.Instance, d) != nil {
 		return ErrInvalid
 	}
 	c.Bindings = append(c.Bindings, d)
@@ -184,11 +191,11 @@ func (c *Catalog) Revoke(id uuid.UUID) error {
 // Authorize resolves identity and policy again for every use, including renewal.
 func (c Catalog) Authorize(r Registry, org, id, user uuid.UUID, check func(Delegation) bool) (Adapter, Grant, error) {
 	for _, d := range c.Bindings {
-		if d.ID != id || d.Consumer != user.String() || !d.ExpiresAt.After(time.Now()) {
+		if d.ID != id {
 			continue
 		}
 		a, g, err := c.Target(r, org, d.InstanceID)
-		if err != nil || !slices.Contains(a.Operations(), d.Operation) || a.ValidateBinding(g.Profile, g.Instance, d.Binding) != nil || !check(d) {
+		if err != nil || !d.authorized(a, g.Profile, g.Instance, user, check) {
 			break
 		}
 		g.Binding = d.Binding
@@ -196,6 +203,11 @@ func (c Catalog) Authorize(r Registry, org, id, user uuid.UUID, check func(Deleg
 		return a, g, nil
 	}
 	return nil, Grant{}, ErrInvalid
+}
+
+func (d Delegation) authorized(a Adapter, p Profile, i Instance, user uuid.UUID, check func(Delegation) bool) bool {
+	return d.Consumer == user.String() && d.ExpiresAt.After(time.Now()) &&
+		slices.Contains(a.Operations(), d.Operation) && a.ValidateBinding(p, i, d) == nil && check(d)
 }
 
 // Item is the safe inventory projection. Never serialize adapter settings,
@@ -216,51 +228,57 @@ type Item struct {
 	Bindings   []Binding `json:"bindings"`
 }
 
-// Inventory lists active permissions only. An admin can still see broken
-// connections and revoke previously granted access after a failed probe.
+// Inventory shows members their currently authorized grants. Administrators
+// see all stored bindings so they can revoke even expired or broken grants.
 func (c Catalog) Inventory(r Registry, org, user uuid.UUID, admin bool, check func(Delegation) bool) []Item {
+	type revision struct {
+		name    string
+		version int64
+	}
+	profiles := make(map[revision]Profile)
+	for _, p := range c.Profiles {
+		if p.OrganizationID == org {
+			profiles[revision{p.Name, p.Version}] = p
+		}
+	}
+	bindings := make(map[uuid.UUID][]Delegation)
+	for _, d := range c.Bindings {
+		if admin || d.Consumer == user.String() {
+			bindings[d.InstanceID] = append(bindings[d.InstanceID], d)
+		}
+	}
 	items := []Item{}
 	for _, i := range c.Instances {
-		if i.OrganizationID != org {
+		if i.OrganizationID != org || (!admin && len(bindings[i.ID]) == 0) {
 			continue
 		}
-		a, g, err := c.Target(r, org, i.ID)
+		p, found := profiles[revision{i.Profile, i.Version}]
+		var a Adapter
+		if found && !c.Frozen[i.ID] {
+			a = p.adapter(r, i)
+		}
 		item := Item{
 			ID: i.ID, Name: i.Name, Owner: org.String(), Profile: i.Profile, Version: i.Version,
 			Type: "unknown", Management: "external", Lifetime: "until retirement",
 			Observation: c.Observations[i.ID], Operations: []string{}, Bindings: []Binding{},
 		}
-		if err != nil || item.Health == "" || item.ObservedAt.After(time.Now()) || time.Since(item.ObservedAt) > 5*time.Minute {
+		if a == nil || item.Health == "" || item.ObservedAt.After(time.Now()) || time.Since(item.ObservedAt) > 5*time.Minute {
 			item.Health = "unknown"
 		}
 		if c.Frozen[i.ID] {
 			item.Health = "disconnected"
-			for _, p := range c.Profiles {
-				if p.OrganizationID == org && p.Name == i.Profile && p.Version == i.Version {
-					item.Type = p.Type
-					item.Operator = p.Operator
-					item.Limits = p.Limits
-					break
-				}
-			}
 		}
-		if err == nil {
-			item.Type = g.Profile.Type
-			item.Operator = g.Profile.Operator
-			item.Limits = g.Profile.Limits
-			if admin {
+		if a != nil || (found && c.Frozen[i.ID]) {
+			item.Type = p.Type
+			item.Operator = p.Operator
+			item.Limits = p.Limits
+			if admin && a != nil {
 				item.Operations = a.Operations()
 			}
 		}
-		for _, d := range c.Bindings {
-			if d.InstanceID != i.ID {
-				continue
-			}
+		for _, d := range bindings[i.ID] {
 			if !admin {
-				if d.Consumer != user.String() {
-					continue
-				}
-				if _, _, err := c.Authorize(r, org, d.ID, user, check); err != nil {
+				if a == nil || !d.authorized(a, p, i, user, check) {
 					continue
 				}
 				if !slices.Contains(item.Operations, d.Operation) {

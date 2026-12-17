@@ -12,8 +12,9 @@ compute feature to be enabled. It does not install, upgrade or remove OpenStorag
    `OPENSTORAGE_ORG` issuer such as `team`.
 2. Serve the API and Git smart HTTP on the same HTTPS origin with no redirects.
    Both Coder and your runners must trust the certificate. For a single-node
-   trial, the adjacent `compose.yaml` pins the image and binds a loopback port
-   for your HTTPS reverse proxy. It requires registry access. Set these values
+   trial, the adjacent `compose.yaml` serves organization-owned Git repositories
+   without GitHub. The digest pins the exact server build. The trial binds a
+   loopback port for your HTTPS reverse proxy. It requires registry access. Set these values
    in the operator's shell, not on runners:
 
    ```sh

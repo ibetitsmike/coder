@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -173,6 +174,19 @@ func TestAppServerBuild(t *testing.T) {
 	forged = false
 	require.Equal(t, http.StatusOK, postApp(a, g, body).Code)
 	require.Equal(t, []string{"stage", "probe", "promote"}, called)
+}
+
+func TestAppViewerIdentity(t *testing.T) {
+	t.Parallel()
+	a, g := appFixture(staticSite)
+	g.Binding.Operation = "app.view"
+	g.Binding.ExpiresAt = time.Now().Add(time.Minute)
+	registry := NewRegistry(a)
+	catalog := Catalog{Profiles: []Profile{g.Profile}, Instances: []Instance{g.Instance}}
+	d := Delegation{Binding: g.Binding, Membership: "active"}
+	require.NoError(t, catalog.Bind(registry, g.Profile.OrganizationID, d))
+	d.ID, d.TaskID, d.RunnerKeyID, d.Turn = uuid.New(), uuid.New(), "runner", "active"
+	require.ErrorIs(t, catalog.Bind(registry, g.Profile.OrganizationID, d), ErrInvalid)
 }
 
 func TestAppGateway(t *testing.T) {

@@ -15,6 +15,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/forkcompute"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -37,7 +38,7 @@ func (postgres) ValidateInstance(_ forkcompute.Profile, i forkcompute.Instance) 
 	return nil
 }
 
-func (postgres) ValidateBinding(_ forkcompute.Profile, _ forkcompute.Instance, b forkcompute.Binding) error {
+func (postgres) ValidateBinding(_ forkcompute.Profile, _ forkcompute.Instance, b forkcompute.Delegation) error {
 	if b.Scope != "orders" {
 		return forkcompute.ErrInvalid
 	}
@@ -92,10 +93,16 @@ func TestPostgresWorkloadLifetime(t *testing.T) {
 	catalog.Observations = map[uuid.UUID]forkcompute.Observation{instance.ID: observation}
 	data, err := json.Marshal(catalog)
 	require.NoError(t, err)
+	catalogs, err := forkdb.From(store)
+	require.NoError(t, err)
+	_, err = catalogs.CompareAndSwapComputeCatalog(ctx, forkdb.CompareAndSwapComputeCatalogParams{OrganizationID: org.ID, Catalog: data})
+	require.NoError(t, err)
 	require.NoError(t, store.UpdateWorkspaceDeletedByID(ctx, database.UpdateWorkspaceDeletedByIDParams{ID: source.ID, Deleted: true}))
 	require.NoError(t, store.DeleteOrganizationMember(ctx, database.DeleteOrganizationMemberParams{OrganizationID: org.ID, UserID: publisher.ID}))
+	row, err := catalogs.GetComputeCatalog(ctx, org.ID)
+	require.NoError(t, err)
 	var restored forkcompute.Catalog
-	require.NoError(t, forkcompute.Decode(data, &restored))
+	require.NoError(t, forkcompute.Decode(row.Catalog, &restored))
 	member := func(d forkcompute.Delegation) bool {
 		rows, err := store.OrganizationMembers(ctx, database.OrganizationMembersParams{OrganizationID: org.ID, UserID: uuid.MustParse(d.Consumer)})
 		return err == nil && len(rows) == 1
@@ -116,6 +123,11 @@ func TestPostgresWorkloadLifetime(t *testing.T) {
 	response := httptest.NewRecorder()
 	a.Execute(response, httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil), g)
 	require.Equal(t, "retained", response.Body.String())
+	restored.Bindings[0].ExpiresAt = time.Now().Add(-time.Minute)
+	_, _, err = restored.Authorize(registry, org.ID, binding.ID, workload.ID, member)
+	require.Error(t, err)
+	require.Empty(t, restored.Inventory(registry, org.ID, workload.ID, false, member))
+	restored.Bindings[0].ExpiresAt = binding.ExpiresAt
 	require.NoError(t, restored.Revoke(binding.ID))
 	_, _, err = restored.Authorize(registry, org.ID, binding.ID, workload.ID, member)
 	require.Error(t, err)
