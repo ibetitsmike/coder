@@ -153,7 +153,8 @@ func (p *Server) deliverChatStagedFiles(ctx context.Context, fdb forkdb.Store, c
 			logger.Warn(ctx, "claim staged file", slogError(err))
 			return
 		}
-		messageErr := stagedFileMessageLive(ctx, p.db, file)
+		var messageErr error
+		file, messageErr = stagedFileClaimLive(ctx, p.db, fdb, file)
 		switch {
 		case file.TargetWorkspaceID.UUID != chat.WorkspaceID.UUID:
 			// The chat was bound again after it was read. The next pass
@@ -190,6 +191,29 @@ func stagedFileMessageLive(ctx context.Context, store database.Store, file forkd
 		return errStagedFileMessageRemoved
 	}
 	return nil
+}
+
+// stagedFileClaimLive checks that the message of file, as claimed, is
+// live. An edit that keeps the file moves it in the transaction that
+// discards its message, so after the discard a read of the file shows the
+// message that holds it now. It returns file with that message.
+func stagedFileClaimLive(ctx context.Context, store database.Store, fdb forkdb.Store, file forkdb.ChatStagedFile) (forkdb.ChatStagedFile, error) {
+	err := stagedFileMessageLive(ctx, store, file)
+	if !errors.Is(err, errStagedFileMessageRemoved) {
+		return file, err
+	}
+	current, err := fdb.GetChatStagedFile(ctx, forkdb.GetChatStagedFileParams{ID: file.ID, ChatID: file.ChatID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return file, errStagedFileMessageRemoved
+	}
+	if err != nil {
+		return file, xerrors.Errorf("get staged file: %w", err)
+	}
+	if current.AttemptID != file.AttemptID || current.MessageID == file.MessageID {
+		return file, errStagedFileMessageRemoved
+	}
+	file.MessageID = current.MessageID
+	return file, stagedFileMessageLive(ctx, store, file)
 }
 
 // stagedFileTarget reads the chat and returns it with the agent that
