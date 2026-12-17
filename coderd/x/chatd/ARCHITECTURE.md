@@ -1011,6 +1011,8 @@ TODO(human): describe the MCP event work kinds of the automation loop. `event_po
 
 TODO(human): describe webhook delivery. `webhook_renew` leases webhook subscriptions whose `renew_at` has passed and calls `events/subscribe` again with the stored cursor and secret before the server's grant ends. The receiver at `/api/experimental/chats/automations/{automation}/mcp-events` verifies the Standard Webhooks signature with the subscription's secret and appends events, gaps and terminations through the same `appendInbox`, so `event_drain` sends them as it sends polled events. A change of an MCP server config's server, credentials or enabled state resets its subscriptions: each resumes from now in a new generation, which scopes event ID deduplication, a poll in flight changes nothing, and an enabled poll subscription that had a cursor gets a gap row.
 
+TODO(human): describe staged attachment delivery (`fork-staged-attachments`, #608). Every 10 seconds each worker leases the oldest staged file of a bound chat, copies it to the agent that `forkChatStagedFileTarget` picks as the chat owner, and appends one Coder message with the workspace path under the chat row lock.
+
 ## Organization-local model selection and fallback
 
 A chat may use model configs only from its own organization. Chat creation, message sends, and message edits reject an explicit config that is disabled, unavailable to the caller, or belongs to another organization.

@@ -441,10 +441,11 @@ func (f *forkQuerier) FailMismatchedChatStagedFiles(ctx context.Context, chatID 
 	return f.db.FailMismatchedChatStagedFiles(ctx, chatID)
 }
 
-// ListChatsWithDeliverableStagedFiles is system-only: it lists the chats of
-// every owner for the delivery worker.
+// ListChatsWithDeliverableStagedFiles lists the chats of every owner for the
+// chatd delivery worker, so it needs site-wide chat read like
+// GetSubagentCapacityCounts.
 func (f *forkQuerier) ListChatsWithDeliverableStagedFiles(ctx context.Context, arg forkdb.ListChatsWithDeliverableStagedFilesParams) ([]uuid.UUID, error) {
-	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceSystem); err != nil {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChat); err != nil {
 		return nil, err
 	}
 	return f.db.ListChatsWithDeliverableStagedFiles(ctx, arg)
