@@ -1,10 +1,4 @@
-import {
-	act,
-	render,
-	renderHook,
-	screen,
-	waitFor,
-} from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { useQuery } from "react-query";
@@ -24,7 +18,6 @@ import {
 } from "#/testHelpers/entities";
 import { createTestQueryClient } from "#/testHelpers/renderHelpers";
 import { AgentChatInput } from "./AgentChatInput";
-import { useForkMCPSendHold } from "./ForkMCPAvailabilityNotice";
 
 const organizationId = "org-1";
 
@@ -51,6 +44,15 @@ const mockSentry: TypesGen.MCPServerConfig = {
 	id: "mcp-sentry",
 	display_name: "Sentry",
 	availability: "force_on",
+	auth_type: "oauth2",
+	auth_connected: false,
+};
+
+const mockJira: TypesGen.MCPServerConfig = {
+	...MockMCPServerConfig,
+	id: "mcp-jira",
+	display_name: "Jira",
+	availability: "default_on",
 	auth_type: "oauth2",
 	auth_connected: false,
 };
@@ -145,6 +147,43 @@ const typeAndSend = async (
 	await user.paste(text);
 	await user.click(screen.getByRole("button", { name: "Send" }));
 };
+
+const connectPath = (server: TypesGen.MCPServerConfig) =>
+	`/api/v2/organizations/${organizationId}/mcp-servers/${server.id}/oauth2/connect`;
+
+// Stands in for the OAuth popup: the completion message must come from
+// the window that window.open returned.
+const mockPopup = () => {
+	const iframe = document.createElement("iframe");
+	document.body.appendChild(iframe);
+	const popup = iframe.contentWindow;
+	if (!popup) {
+		throw new Error("iframe contentWindow unavailable");
+	}
+	const open = vi.spyOn(window, "open").mockReturnValue(popup);
+	return { popup, open };
+};
+
+const postSignInComplete = (popup: Window, server: TypesGen.MCPServerConfig) =>
+	act(() => {
+		window.dispatchEvent(
+			new MessageEvent("message", {
+				data: { type: "mcp-oauth2-complete", serverID: server.id },
+				origin: location.origin,
+				source: popup,
+			}),
+		);
+	});
+
+const waitForServers = (
+	queryClient: ReturnType<typeof createTestQueryClient>,
+	servers: TypesGen.MCPServerConfig[],
+) =>
+	waitFor(() =>
+		expect(
+			queryClient.getQueryData(mcpServerConfigs(organizationId).queryKey),
+		).toEqual(servers),
+	);
 
 const dashboardValue = (experiments: TypesGen.Experiment[]) => ({
 	entitlements: MockEntitlements,
@@ -278,49 +317,88 @@ describe("ForkMCPAvailabilityNotice", () => {
 		expect(editor).toHaveFocus();
 	});
 
-	it("stops holding sends after a reconnect", async () => {
+	it("drops a held send after a reconnect and asks again after a sign-out", async () => {
 		const user = userEvent.setup();
 		const { onSend, getServers, queryClient } = renderComposer({
 			servers: [mockGitHub],
 			initialSelected: [mockGitHub.id],
 		});
-		const iframe = document.createElement("iframe");
-		document.body.appendChild(iframe);
-		const popup = iframe.contentWindow;
-		if (!popup) {
-			throw new Error("iframe contentWindow unavailable");
-		}
-		const open = vi.spyOn(window, "open").mockReturnValue(popup);
+		const { popup, open } = mockPopup();
+		const connected = { ...mockGitHub, auth_connected: true };
+
+		await typeAndSend(user, "Summarize my open PRs");
+		expect(onSend).not.toHaveBeenCalled();
 
 		await user.click(screen.getByRole("button", { name: "Reconnect GitHub" }));
 		expect(open).toHaveBeenCalledWith(
-			`/api/v2/organizations/${organizationId}/mcp-servers/${mockGitHub.id}/oauth2/connect`,
+			connectPath(mockGitHub),
 			"_blank",
 			"width=900,height=600",
 		);
+		getServers.mockResolvedValue([connected]);
+		postSignInComplete(popup, mockGitHub);
+		await waitForServers(queryClient, [connected]);
 
-		getServers.mockResolvedValue([{ ...mockGitHub, auth_connected: true }]);
-		act(() => {
-			window.dispatchEvent(
-				new MessageEvent("message", {
-					data: { type: "mcp-oauth2-complete", serverID: mockGitHub.id },
-					origin: location.origin,
-					source: popup,
-				}),
-			);
-		});
-		await waitFor(() =>
-			expect(
-				queryClient.getQueryData(mcpServerConfigs(organizationId).queryKey),
-			).toEqual([{ ...mockGitHub, auth_connected: true }]),
-		);
-
-		await typeAndSend(user, "Summarize my open PRs");
+		// Signing in does not send the held message by itself; the next
+		// send goes out without asking.
+		expect(onSend).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Send" }));
+		expect(onSend).toHaveBeenCalledTimes(1);
 		expect(onSend).toHaveBeenLastCalledWith({
 			text: "Summarize my open PRs",
 			busyBehavior: undefined,
 			mcpServerIds: [mockGitHub.id],
 		});
+
+		// The sign-in expires while the user writes the next message. The
+		// old held send must not come back: if it did, its prompt would take
+		// focus and the Enter below would cancel instead of send.
+		await user.click(screen.getByRole("textbox", { name: "Chat message" }));
+		getServers.mockResolvedValue([mockGitHub]);
+		await act(() => queryClient.invalidateQueries());
+		await waitForServers(queryClient, [mockGitHub]);
+		await user.keyboard(" again{Enter}");
+		expect(onSend).toHaveBeenCalledTimes(1);
+		await user.click(screen.getByRole("button", { name: "Send without it" }));
+		expect(onSend).toHaveBeenCalledTimes(2);
+		expect(onSend).toHaveBeenLastCalledWith({
+			text: "Summarize my open PRs again",
+			busyBehavior: undefined,
+			mcpServerIds: [mockGitHub.id],
+		});
+	});
+
+	it("runs one reconnect at a time across servers", async () => {
+		const user = userEvent.setup();
+		const { getServers, queryClient } = renderComposer({
+			servers: [mockGitHub, mockJira],
+			initialSelected: [mockGitHub.id, mockJira.id],
+		});
+		const { popup, open } = mockPopup();
+		const close = vi.spyOn(popup, "close");
+
+		await user.click(screen.getByRole("button", { name: "Reconnect GitHub" }));
+		await user.click(screen.getByRole("button", { name: "Reconnect Jira" }));
+		expect(open).toHaveBeenCalledTimes(1);
+		expect(open).toHaveBeenLastCalledWith(
+			connectPath(mockGitHub),
+			"_blank",
+			"width=900,height=600",
+		);
+		expect(close).not.toHaveBeenCalled();
+
+		const githubConnected = [{ ...mockGitHub, auth_connected: true }, mockJira];
+		getServers.mockResolvedValue(githubConnected);
+		postSignInComplete(popup, mockGitHub);
+		await waitForServers(queryClient, githubConnected);
+
+		await user.click(screen.getByRole("button", { name: "Reconnect Jira" }));
+		expect(open).toHaveBeenCalledTimes(2);
+		expect(open).toHaveBeenLastCalledWith(
+			connectPath(mockJira),
+			"_blank",
+			"width=900,height=600",
+		);
 	});
 
 	it("changes nothing while fork-mcp-availability is off", async () => {
@@ -337,33 +415,5 @@ describe("ForkMCPAvailabilityNotice", () => {
 			busyBehavior: undefined,
 			mcpServerIds: [mockGitHub.id],
 		});
-	});
-
-	it("drops a held send once the server signs in again", () => {
-		const { result, rerender } = renderHook(
-			({ servers }) => useForkMCPSendHold(servers, [mockGitHub.id]),
-			{
-				initialProps: { servers: [mockGitHub] },
-				wrapper: ({ children }) => (
-					<DashboardContext.Provider
-						value={dashboardValue(["fork-mcp-availability"])}
-					>
-						{children}
-					</DashboardContext.Provider>
-				),
-			},
-		);
-
-		act(() => {
-			expect(result.current.hold("queue")).toBe(true);
-		});
-		expect(result.current.pending).toEqual({ busyBehavior: "queue" });
-
-		rerender({ servers: [{ ...mockGitHub, auth_connected: true }] });
-		expect(result.current.pending).toBe(null);
-
-		// A later sign-out must not bring back the old prompt.
-		rerender({ servers: [mockGitHub] });
-		expect(result.current.pending).toBe(null);
 	});
 });
