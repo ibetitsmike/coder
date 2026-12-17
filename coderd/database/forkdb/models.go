@@ -416,10 +416,11 @@ type ChatTodo struct {
 }
 
 type ChatUserModelPreference struct {
-	UserID        uuid.UUID `db:"user_id" json:"user_id"`
-	ModelConfigID uuid.UUID `db:"model_config_id" json:"model_config_id"`
-	Preference    string    `db:"preference" json:"preference"`
-	UpdatedAt     time.Time `db:"updated_at" json:"updated_at"`
+	OrganizationID uuid.UUID `db:"organization_id" json:"organization_id"`
+	UserID         uuid.UUID `db:"user_id" json:"user_id"`
+	ModelConfigID  uuid.UUID `db:"model_config_id" json:"model_config_id"`
+	Preference     string    `db:"preference" json:"preference"`
+	UpdatedAt      time.Time `db:"updated_at" json:"updated_at"`
 }
 
 type ChatUserNotification struct {
