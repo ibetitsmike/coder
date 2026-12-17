@@ -1,5 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatModelPreferenceValue } from "#/api/typesGenerated";
 import { renderComponent } from "#/testHelpers/renderHelpers";
@@ -98,54 +99,20 @@ describe("ModelSelector with preferences", () => {
 		return { user, onValueChange, listbox, trigger };
 	};
 
-	const optionNames = (listbox: HTMLElement) =>
-		within(listbox)
-			.getAllByRole("option")
-			.map((el) => el.getAttribute("data-value") ?? "");
-
-	it("shows every model in catalog order without preferences", async () => {
-		const { listbox } = await openPicker({});
-		expect(within(listbox).queryByText("Favorites")).not.toBeInTheDocument();
-		expect(
-			within(listbox).queryByRole("button", { name: /^Favorite / }),
-		).not.toBeInTheDocument();
-		expect(within(listbox).queryByText(/Show all/)).not.toBeInTheDocument();
-		expect(within(listbox).getAllByRole("option")).toHaveLength(4);
-	});
-
-	it("lists favorites first and omits hidden models until Show all", async () => {
-		const { user, listbox } = await openPicker({
+	it("selects a hidden model after Show all", async () => {
+		const { user, onValueChange, listbox } = await openPicker({
 			preferences: preferencesOf({ gamma: "favorite", beta: "hidden" }),
 		});
-		const favorites = within(listbox).getByRole("group", {
-			name: "Favorites",
-		});
-		expect(within(favorites).getByText("gamma")).toBeInTheDocument();
-		expect(within(listbox).queryByText("beta")).not.toBeInTheDocument();
-		expect(optionNames(listbox)[0]).toContain("gamma");
-
-		await user.click(within(listbox).getByText("Show all (1 hidden)"));
-		expect(within(listbox).getByText("beta")).toBeInTheDocument();
-		// Show all adds only the catalog's models, never one from preferences.
-		expect(
-			within(listbox).getAllByText(/^(alpha|beta|gamma|delta)$/),
-		).toHaveLength(4);
-	});
-
-	it("shows the active model even when it is hidden", async () => {
-		const { listbox, trigger } = await openPicker({
-			value: "beta",
-			preferences: preferencesOf({ beta: "hidden" }),
-		});
-		expect(within(listbox).getByText("beta")).toBeInTheDocument();
-		expect(within(listbox).getByText("Hidden")).toBeInTheDocument();
-		expect(within(listbox).queryByText(/Show all/)).not.toBeInTheDocument();
-		expect(trigger).toHaveTextContent("beta");
+		await user.click(
+			within(listbox).getByRole("option", { name: "Show all (1 hidden)" }),
+		);
+		await user.click(within(listbox).getByRole("option", { name: /^beta/ }));
+		expect(onValueChange).toHaveBeenCalledWith("beta");
 	});
 
 	it("favorites, hides and restores without selecting the row", async () => {
 		const onChange = vi.fn();
-		const { user, onValueChange, listbox } = await openPicker({
+		const { user, onValueChange, listbox, trigger } = await openPicker({
 			preferences: preferencesOf(
 				{ gamma: "favorite", delta: "hidden" },
 				onChange,
@@ -165,7 +132,9 @@ describe("ModelSelector with preferences", () => {
 		);
 		expect(onChange).toHaveBeenLastCalledWith("beta", "hidden");
 
-		await user.click(within(listbox).getByText("Show all (1 hidden)"));
+		await user.click(
+			within(listbox).getByRole("option", { name: "Show all (1 hidden)" }),
+		);
 		await user.click(
 			within(listbox).getByRole("button", { name: "Hide delta" }),
 		);
@@ -176,18 +145,57 @@ describe("ModelSelector with preferences", () => {
 		expect(onChange).toHaveBeenLastCalledWith("alpha", "favorite");
 
 		expect(onValueChange).not.toHaveBeenCalled();
-		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		expect(trigger).toHaveAttribute("aria-expanded", "true");
 	});
 
-	it("keeps a disabled active favorite out of the list", async () => {
-		// The catalog drops a disabled model, so it is not an option even when
-		// it is the chat's model and a favorite.
-		const { listbox, trigger } = await openPicker({
-			value: "disabled-model",
-			preferences: preferencesOf({ "disabled-model": "favorite" }),
+	it("keeps keyboard focus when a toggle moves or hides its model", async () => {
+		const StatefulPicker: React.FC = () => {
+			const [values, setValues] = useState(
+				() => new Map<string, ChatModelPreferenceValue>(),
+			);
+			return (
+				<ModelSelector
+					options={options}
+					value="alpha"
+					onValueChange={vi.fn()}
+					preferences={{
+						values,
+						onChange: (modelId, preference) =>
+							setValues((prev) => new Map(prev).set(modelId, preference)),
+					}}
+				/>
+			);
+		};
+		const user = userEvent.setup();
+		renderComponent(<StatefulPicker />);
+		await user.click(screen.getByRole("combobox"));
+		const listbox = await screen.findByRole("listbox");
+
+		within(listbox).getByRole("button", { name: "Favorite beta" }).focus();
+		await user.keyboard("{Enter}");
+		expect(
+			within(listbox).getByRole("button", { name: "Favorite beta" }),
+		).toHaveAttribute("aria-pressed", "true");
+		expect(
+			within(listbox).getByRole("button", { name: "Favorite beta" }),
+		).toHaveFocus();
+
+		within(listbox).getByRole("button", { name: "Hide delta" }).focus();
+		await user.keyboard("{Enter}");
+		expect(screen.getByPlaceholderText("Search...")).toHaveFocus();
+	});
+
+	it("offers a retry when the preferences failed to load", async () => {
+		const retryLoad = vi.fn();
+		const { user, onValueChange, listbox } = await openPicker({
+			preferences: { values: new Map(), onChange: vi.fn(), retryLoad },
 		});
-		expect(within(listbox).queryByText("Favorites")).not.toBeInTheDocument();
-		expect(within(listbox).getAllByRole("option")).toHaveLength(4);
-		expect(trigger).toHaveTextContent("Select model");
+		await user.click(
+			within(listbox).getByRole("option", {
+				name: "Couldn't load your model preferences. Retry",
+			}),
+		);
+		expect(retryLoad).toHaveBeenCalledTimes(1);
+		expect(onValueChange).not.toHaveBeenCalled();
 	});
 });

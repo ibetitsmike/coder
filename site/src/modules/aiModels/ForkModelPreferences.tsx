@@ -3,12 +3,18 @@
 // passes them, so admin pickers keep showing every model.
 
 import { EyeIcon, EyeOffIcon, StarIcon } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
 import type { ChatModelPreferenceValue } from "#/api/typesGenerated";
 
 export type ForkModelPreferences = {
 	/** The stored preference per model ID. A model without one shows as usual. */
 	values: ReadonlyMap<string, ChatModelPreferenceValue>;
 	onChange: (modelId: string, preference: ChatModelPreferenceValue) => void;
+	/**
+	 * Set when the preferences failed to load and no earlier copy is cached.
+	 * The picker then shows every model in catalog order and offers a retry.
+	 */
+	retryLoad?: () => void;
 };
 
 /**
@@ -41,6 +47,43 @@ export const arrangeForkModelOptions = <T extends { id: string }>(
 		others.push(option);
 	}
 	return { favorites, others, hiddenCount };
+};
+
+/**
+ * Keeps keyboard focus in the picker when a saved preference moves a model
+ * to another group or out of the list, which unmounts the focused toggle.
+ * Call remember before a change. After the render that dropped the focus,
+ * it moves to the toggle with the same name, or else to the search input.
+ */
+export const useForkToggleFocus = (open: boolean) => {
+	const containerRef = useRef<HTMLDivElement>(null);
+	const labelRef = useRef<string | null>(null);
+	useLayoutEffect(() => {
+		const container = containerRef.current;
+		const label = labelRef.current;
+		if (!open) {
+			labelRef.current = null;
+			return;
+		}
+		const active = document.activeElement;
+		if (!container || !label || (active && active !== document.body)) {
+			return;
+		}
+		labelRef.current = null;
+		const toggle = Array.from(container.querySelectorAll("button")).find(
+			(button) => button.getAttribute("aria-label") === label,
+		);
+		(toggle ?? container.querySelector<HTMLElement>("[cmdk-input]"))?.focus();
+	});
+	const remember = () => {
+		const active = document.activeElement;
+		labelRef.current =
+			active instanceof HTMLButtonElement &&
+			containerRef.current?.contains(active)
+				? active.getAttribute("aria-label")
+				: null;
+	};
+	return { containerRef, remember };
 };
 
 type ForkModelOptionActionsProps = {
