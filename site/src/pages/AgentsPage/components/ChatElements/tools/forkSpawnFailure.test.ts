@@ -33,7 +33,7 @@ describe("parseForkSpawnFailure", () => {
 		const failure = parseForkSpawnFailure(
 			JSON.stringify({
 				code: "invalid_argument",
-				error: 'isolation is invalid: value "branch" is not one of the enum',
+				error: "isolation is not one of the expected values",
 				field: "isolation",
 				expected: ["shared", "worktree", "workspace"],
 				next_step: "Set isolation to one of the expected values.",
@@ -43,6 +43,23 @@ describe("parseForkSpawnFailure", () => {
 		expect(failure?.field).toBe("isolation");
 		expect(failure?.expected).toEqual(["shared", "worktree", "workspace"]);
 		expect(failure?.limit).toBeNull();
+		expect(failure?.retryable).toBe(false);
+	});
+
+	it("parses a permanent quota failure with its limit", () => {
+		const failure = parseForkSpawnFailure({
+			code: "quota_exceeded",
+			error:
+				"the chat owner's workspace quota is used up, so the child's workspace could not be built",
+			field: "isolation",
+			limit: 10,
+			next_step:
+				"Spawn with isolation shared or worktree, or ask the user to free workspace quota.",
+			retryable: false,
+		});
+		expect(failure?.code).toBe("quota_exceeded");
+		expect(failure?.field).toBe("isolation");
+		expect(failure?.limit).toBe(10);
 		expect(failure?.retryable).toBe(false);
 	});
 

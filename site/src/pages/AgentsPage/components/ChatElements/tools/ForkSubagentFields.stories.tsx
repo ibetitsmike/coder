@@ -204,12 +204,37 @@ export const SpawnInvalidArgumentFailure: Story = {
 		},
 		result: {
 			code: "invalid_argument",
-			error: 'isolation is invalid: value "branch" is not one of the enum',
+			error: "isolation is not one of the expected values",
 			field: "isolation",
 			expected: ["shared", "worktree", "workspace"],
 			schema: { type: "string", enum: ["shared", "worktree", "workspace"] },
 			next_step:
 				"Set isolation to one of the expected values and call spawn_agent again.",
+			retryable: false,
+		},
+	},
+};
+
+// Quota does not free up as children finish, so the failure is permanent.
+export const SpawnQuotaFailure: Story = {
+	args: {
+		name: "spawn_agent",
+		status: "error",
+		isError: true,
+		args: {
+			type: "general",
+			title: "Run the e2e suite",
+			prompt: "Run it.",
+			isolation: "workspace",
+		},
+		result: {
+			code: "quota_exceeded",
+			error:
+				"the chat owner's workspace quota is used up, so the child's workspace could not be built",
+			field: "isolation",
+			limit: 10,
+			next_step:
+				"Spawn with isolation shared or worktree, or ask the user to free workspace quota.",
 			retryable: false,
 		},
 	},
