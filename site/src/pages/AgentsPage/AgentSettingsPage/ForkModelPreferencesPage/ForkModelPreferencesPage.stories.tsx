@@ -6,7 +6,7 @@ import { spyOn } from "storybook/test";
 import { reactRouterParameters } from "storybook-addon-remix-react-router";
 import { API } from "#/api/api";
 import { organizationChatModelsKey } from "#/api/queries/chats";
-import { chatModelPreferences } from "#/api/queries/forkChatModelPreferences";
+import { chatModelPreferencesKey } from "#/api/queries/forkChatModelPreferences";
 import type { ChatModel } from "#/api/typesGenerated";
 import {
 	MockChatModel,
@@ -91,7 +91,7 @@ export const FavoritesAndHidden: Story = {
 				},
 			},
 			{
-				key: chatModelPreferences(orgId).queryKey,
+				key: chatModelPreferencesKey(orgId),
 				data: [
 					{ model_id: MockGammaModel.id, preference: "favorite" },
 					{ model_id: MockAlphaModel.id, preference: "hidden" },
@@ -112,7 +112,7 @@ export const NoModels: Story = {
 					unsupported_providers: [],
 				},
 			},
-			{ key: chatModelPreferences(orgId).queryKey, data: [] },
+			{ key: chatModelPreferencesKey(orgId), data: [] },
 		],
 	},
 };
@@ -134,7 +134,7 @@ export const MultipleOrganizations: Story = {
 				},
 			},
 			{
-				key: chatModelPreferences(orgId).queryKey,
+				key: chatModelPreferencesKey(orgId),
 				data: [{ model_id: MockBetaModel.id, preference: "favorite" }],
 			},
 		],
