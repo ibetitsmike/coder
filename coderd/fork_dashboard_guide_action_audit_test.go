@@ -6,6 +6,7 @@ package coderd_test
 // confirmation.
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -23,7 +24,15 @@ func TestForkDashboardGuideActionAudit(t *testing.T) {
 	t.Parallel()
 
 	ctx := testutil.Context(t, testutil.WaitLong)
-	auditor := audit.NewMock()
+	// The diff function records the url that the MCP server audit entry
+	// tracks, so the test can show which url the action logged.
+	auditor := audit.NewMockWithDiffFn(func(_, newVal any) audit.Map {
+		cfg, ok := newVal.(database.MCPServerConfig)
+		if !ok {
+			return audit.Map{}
+		}
+		return audit.Map{"url": {New: cfg.Url}}
+	})
 	client, _, _ := newChatClientWithAPIAndDatabase(t, withChatWorkerDisabled, func(o *coderdtest.Options) {
 		o.Auditor = auditor
 		o.IncludeProvisionerDaemon = true
@@ -75,13 +84,13 @@ func TestForkDashboardGuideActionAudit(t *testing.T) {
 	require.NoError(t, client.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
 		GuideID: codersdk.ForkDashboardGuideAddMCPServer,
 		Name:    "Docs",
-		URL:     "https://mcp.example.com/docs",
+		URL:     forkGuideServerURL,
 	}))
 	server, err := client.CreateMCPServerConfig(ctx, owner.OrganizationID, codersdk.CreateMCPServerConfigRequest{
 		DisplayName:   "Docs",
 		Slug:          "docs",
 		Transport:     "streamable_http",
-		URL:           "https://mcp.example.com/docs",
+		URL:           forkGuideServerURL,
 		AuthType:      "none",
 		Availability:  "default_on",
 		Enabled:       true,
@@ -113,7 +122,11 @@ func TestForkDashboardGuideActionAudit(t *testing.T) {
 	serverLog := actionEntry(t, database.ResourceTypeMCPServerConfig, server.ID)
 	require.Equal(t, string(codersdk.ForkDashboardGuideAddMCPServer), confirmations[2].Operation)
 	require.Equal(t, server.DisplayName, confirmations[2].ResourceName)
-	require.Equal(t, "https://mcp.example.com", confirmations[2].Details["url_origin"])
+	require.Equal(t, "https://mcp.example.com:8443", confirmations[2].Details["url_origin"])
+	require.Equal(t, forkGuideServerURL, server.URL)
 	require.Equal(t, int32(http.StatusCreated), serverLog.StatusCode)
+	var serverDiff audit.Map
+	require.NoError(t, json.Unmarshal(serverLog.Diff, &serverDiff))
+	require.Equal(t, audit.Map{"url": {New: forkGuideServerURL}}, serverDiff, "the action logs only the confirmed url")
 	require.False(t, confirmations[2].Log.Time.After(serverLog.Time))
 }

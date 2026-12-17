@@ -60,6 +60,11 @@ It answers 204 when the user may take the action now, and 403 when the user may 
 | `start_chat`       | The organization                                | Membership of the organization and create a chat in it  |
 | `add_mcp_server`   | The server display `name` and its http(s) `url` | Create an MCP server configuration in the organization  |
 
+The guide adds only an MCP server whose `url` is an http(s) origin followed by `/mcp` or `/sse`.
+A `url` with credentials, a query, a fragment, an encoded path or another path gives 400.
+The dashboard adds such a server with no authentication.
+Add other servers, and servers that need authentication, on the MCP servers page.
+
 The server checks the permission on every request, so a role removed after the page loaded denies the action.
 A template of another organization gives 400.
 As in chat creation, a site owner who is not a member of the organization gets 403 for `start_chat`.
@@ -68,3 +73,10 @@ Its additional fields hold `fork_resource` `dashboard_guide_confirmation`, the g
 The entry never means the action ran. Look for the action's own audit entry, such as the workspace build or the MCP server configuration, to see whether it ran.
 The request takes no form values such as parameters, headers or tokens.
 The path, query and fragment of a server URL can carry a secret, so the audit keeps only its scheme, host and port.
+The MCP server endpoint audits the whole URL it adds. The URL rule above keeps secrets out of that entry.
+
+Limits of the prototype:
+
+- The host is still logged, in both entries.
+- The guide does not block private or local hosts.
+- The action endpoint does not check that the server it adds matches the confirmation. The dashboard sends the confirmed target to both requests, but a client that skips the guide can add any server through the usual endpoint, as it can today.

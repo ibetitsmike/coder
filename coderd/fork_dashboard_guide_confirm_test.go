@@ -22,10 +22,14 @@ import (
 
 // forkGuideSecretURL marks every part of an MCP server URL after the host
 // as a synthetic secret, so a test can tell that the audit kept only the
-// origin.
+// origin and the guide refused the URL.
 //
 //nolint:gosec // The credentials are synthetic markers.
 const forkGuideSecretURL = "https://synthetic-user:synthetic-password@mcp.example.com:8443/synthetic-path-secret/sse?token=synthetic-token#synthetic-fragment"
+
+// forkGuideServerURL is an origin and a fixed path, the only URL form the
+// guide adds.
+const forkGuideServerURL = "https://mcp.example.com:8443/mcp"
 
 func TestForkDashboardGuideConfirm(t *testing.T) {
 	t.Parallel()
@@ -65,7 +69,7 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		require.NoError(t, client.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
 			GuideID: codersdk.ForkDashboardGuideAddMCPServer,
 			Name:    "Docs",
-			URL:     forkGuideSecretURL,
+			URL:     forkGuideServerURL,
 		}))
 
 		entries := forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_confirmation")
@@ -80,7 +84,6 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		require.Equal(t, map[string]string{"executed": "false", "url_origin": "https://mcp.example.com:8443"}, entries[2].Details)
 		for _, entry := range entries {
 			require.Equal(t, int32(http.StatusNoContent), entry.Log.StatusCode)
-			require.NotContains(t, string(entry.Log.AdditionalFields), "synthetic", "the audit must keep only the URL origin")
 		}
 
 		// A confirmation takes no action.
@@ -124,7 +127,7 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		err = memberClient.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
 			GuideID: codersdk.ForkDashboardGuideAddMCPServer,
 			Name:    "Docs",
-			URL:     forkGuideSecretURL,
+			URL:     forkGuideServerURL,
 		})
 		requireSDKError(t, err, http.StatusForbidden)
 
@@ -150,7 +153,6 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		for _, entry := range entries {
 			require.Equal(t, member.ID, entry.Log.UserID)
 			require.Equal(t, "false", entry.Details["executed"])
-			require.NotContains(t, string(entry.Log.AdditionalFields), "synthetic", "a denied confirmation must keep only the URL origin")
 			statuses = append(statuses, entry.Log.StatusCode)
 		}
 		require.Equal(t, "https://mcp.example.com:8443", entries[1].Details["url_origin"])
@@ -202,6 +204,49 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		}
 		// Only a catalog guide reaches the audit log.
 		require.Len(t, forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_confirmation"), 4)
+	})
+
+	t.Run("RejectsSecretBearingServerURLs", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, _, auditor, owner := setup(t, codersdk.ExperimentForkDashboardGuide)
+
+		// The MCP server endpoint audits the whole URL, so the guide refuses
+		// every part that can carry a secret.
+		rejected := []string{
+			forkGuideSecretURL,
+			"https://synthetic-user:synthetic-password@mcp.example.com/mcp",
+			"https://mcp.example.com/mcp?token=synthetic-token",
+			"https://mcp.example.com/mcp?",
+			"https://mcp.example.com/mcp#synthetic-fragment",
+			"https://mcp.example.com/synthetic-path-secret",
+			"https://mcp.example.com/mcp/synthetic-path-secret",
+			"https://mcp.example.com/%6Dcp",
+			"https://mcp.example.com",
+			"https://mcp.example.com/",
+		}
+		for _, serverURL := range rejected {
+			sdkErr := requireSDKError(t, client.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+				GuideID: codersdk.ForkDashboardGuideAddMCPServer,
+				Name:    "Docs",
+				URL:     serverURL,
+			}), http.StatusBadRequest)
+			require.Len(t, sdkErr.Validations, 1, serverURL)
+			require.Equal(t, "url", sdkErr.Validations[0].Field, serverURL)
+		}
+		for _, serverURL := range []string{"https://mcp.example.com/mcp", "http://127.0.0.1:8080/sse"} {
+			require.NoError(t, client.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+				GuideID: codersdk.ForkDashboardGuideAddMCPServer,
+				Name:    "Docs",
+				URL:     serverURL,
+			}), serverURL)
+		}
+
+		entries := forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_confirmation")
+		require.Len(t, entries, len(rejected)+2)
+		for _, entry := range entries {
+			require.NotContains(t, string(entry.Log.AdditionalFields), "synthetic", "the audit must keep only the URL origin")
+		}
 	})
 
 	t.Run("FlagOff", func(t *testing.T) {

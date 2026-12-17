@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -119,6 +120,10 @@ func forkDashboardGuideRequireMember(ctx context.Context, rw http.ResponseWriter
 // confirmation records.
 const forkDashboardGuideMaxServerNameRunes = 256
 
+// forkDashboardGuideMCPPaths are the only URL paths of a server that the
+// guide adds: the usual Streamable HTTP and SSE endpoints.
+var forkDashboardGuideMCPPaths = []string{"/mcp", "/sse"}
+
 // @Summary Confirm a dashboard guide action
 // @ID confirm-a-dashboard-guide-action
 // @Description Checks the user's current permissions for a guide action the user confirmed, and audits the confirmation. It takes no action: the dashboard then takes it through the action's own endpoint.
@@ -201,6 +206,13 @@ func (api *API) postForkDashboardGuideConfirm(rw http.ResponseWriter, r *http.Re
 		// Any part of the URL after the host may carry a secret, so the audit
 		// keeps only the origin.
 		fa.detail("url_origin", (&url.URL{Scheme: serverURL.Scheme, Host: serverURL.Host}).String())
+		// The MCP server endpoint audits the whole URL, so the guide takes
+		// only an origin and a fixed path, which carry no secret.
+		if serverURL.User != nil || serverURL.Opaque != "" || strings.ContainsAny(req.URL, "?#") ||
+			serverURL.RawPath != "" || !slices.Contains(forkDashboardGuideMCPPaths, serverURL.Path) {
+			writeForkDashboardGuideInvalid(ctx, rw, "url", "The guide adds only an origin followed by /mcp or /sse, without credentials, query or fragment. Add other servers on the MCP servers page.")
+			return
+		}
 		if !api.Authorize(r, policy.ActionCreate, rbac.ResourceMCPServerConfig.InOrg(org.ID)) {
 			httpapi.Forbidden(rw)
 			return
