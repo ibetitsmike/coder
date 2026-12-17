@@ -765,7 +765,7 @@ func (p *Server) buildTurnEnvironment(
 	}
 	// The viewed-image bound needs the policy, so it loads before the fork
 	// hook. The tools the policy filters are built later.
-	if tools, err = p.appendForkTools(ctx, tools, chat, modelConfig.ID, forkToolsWithWorkspaceConn(workspaceCtx.getWorkspaceConn), forkToolsWithModel(model, &prompt, pendingPrompt), forkToolsWithCustomAgentPolicy(customAgentPolicy)); err != nil {
+	if tools, err = p.appendForkTools(ctx, tools, chat, modelConfig.ID, forkToolsWithWorkspaceConn(workspaceCtx.getWorkspaceConn), forkToolsWithModel(model, &prompt, pendingPrompt), forkToolsWithCustomAgentPolicy(customAgentPolicy), forkToolsWithWorkspace(&workspaceMu, workspaceCtx.selectWorkspace)); err != nil {
 		return turnEnvironment{}, err
 	}
 	acpSubagentsAvailable := !isExploreSubagent && customAgentPolicy.keepsACPTools(tools)
@@ -2116,7 +2116,7 @@ func builtinPlanToolAllowed(name string, isRootChat bool) bool {
 		"create_workspace", "start_workspace", "stop_workspace", "propose_plan", "spawn_agent",
 		"spawn_explore_agent", "wait_agent", "list_agents", "list_subagent_models",
 		"ask_user_question", "attach_file",
-		chattool.ListWorkspacesToolName,
+		chattool.ListWorkspacesToolName, chattool.RequestWorkspaceAttachmentToolName,
 		chattool.ReadMemoryToolName, chattool.SaveMemoryToolName, chattool.DeleteMemoryToolName, chattool.ConsolidateMemoryToolName:
 		return isRootChat
 	case "process_list", "process_signal", "message_agent", "interrupt_agent",

@@ -7335,6 +7335,56 @@ export interface ForkChatFamilyCapacity {
 	readonly waiting_for_capacity: readonly string[];
 }
 
+// From codersdk/fork_workspace_reuse.go
+/**
+ * ForkChatWorkspaceAttachmentRequest is a chat's request to attach an
+ * existing workspace. It names the workspace as the chat listed it.
+ */
+export interface ForkChatWorkspaceAttachmentRequest {
+	readonly tool_call_id: string;
+	/**
+	 * OrganizationID is the organization of the chat.
+	 */
+	readonly organization_id: string;
+	readonly workspace_id: string;
+	readonly workspace_owner_username: string;
+	readonly workspace_name: string;
+	readonly template_name: string;
+	readonly confirmation_required: boolean;
+	readonly status: ForkChatWorkspaceAttachmentStatus;
+	readonly created_at: string;
+	readonly decided_at?: string;
+}
+
+// From codersdk/fork_workspace_reuse.go
+export type ForkChatWorkspaceAttachmentStatus =
+	| "attached"
+	| "denied"
+	| "pending"
+	| "refused"
+	| "superseded";
+
+export const ForkChatWorkspaceAttachmentStatuses: ForkChatWorkspaceAttachmentStatus[] =
+	["attached", "denied", "pending", "refused", "superseded"];
+
+// From codersdk/fork_workspace_reuse.go
+/**
+ * ForkDecideWorkspaceAttachmentRequest answers a pending attachment request.
+ */
+export interface ForkDecideWorkspaceAttachmentRequest {
+	readonly tool_call_id: string;
+	/**
+	 * WorkspaceID is the workspace of the request the user was shown. An
+	 * answer that names another workspace is rejected.
+	 */
+	readonly workspace_id: string;
+	/**
+	 * Approve attaches the workspace if it is still eligible and still
+	 * matches the request. False declines.
+	 */
+	readonly approve: boolean;
+}
+
 // From codersdk/fork_plugin_pack_enablement.go
 /**
  * ForkEnabledPluginPack is the member-visible view of a plugin pack. It lists

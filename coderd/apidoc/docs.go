@@ -9208,6 +9208,91 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v2/chats/fork/{chat}/workspace-attachments": {
+            "get": {
+                "description": "Lists the workspace attachment requests of a chat, oldest\nfirst, with their status. Use it to show the user the\nworkspace a pending request names before they answer it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "List chat workspace attachment requests",
+                "operationId": "list-chat-workspace-attachment-requests",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat ID",
+                        "name": "chat",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/codersdk.ForkChatWorkspaceAttachmentRequest"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            },
+            "post": {
+                "description": "Approves or declines a pending request. workspace_id must be\nthe workspace of the request. An approval attaches the\nworkspace only if it is still eligible and still matches the\nrequest; otherwise the status is refused. The chat gets the\nanswer as a system message with no author, and continues.\nAn answer to a chat that is busy returns 409 and changes\nnothing. Repeating an answer returns the stored outcome and\ntells the chat nothing new.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Answer chat workspace attachment request",
+                "operationId": "answer-chat-workspace-attachment-request",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat ID",
+                        "name": "chat",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Request body",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkDecideWorkspaceAttachmentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkChatWorkspaceAttachmentRequest"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            }
+        },
         "/api/v2/chats/watch": {
             "get": {
                 "description": "Upgrades to a WebSocket and sends one event per message. The server closes the connection if you send a message.",
@@ -33635,6 +33720,91 @@ const docTemplate = `{
                         "type": "string",
                         "format": "uuid"
                     }
+                }
+            }
+        },
+        "codersdk.ForkChatWorkspaceAttachmentRequest": {
+            "type": "object",
+            "properties": {
+                "confirmation_required": {
+                    "type": "boolean"
+                },
+                "created_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "decided_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "organization_id": {
+                    "description": "OrganizationID is the organization of the chat.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "enum": [
+                        "pending",
+                        "attached",
+                        "denied",
+                        "refused",
+                        "superseded"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkChatWorkspaceAttachmentStatus"
+                        }
+                    ]
+                },
+                "template_name": {
+                    "type": "string"
+                },
+                "tool_call_id": {
+                    "type": "string"
+                },
+                "workspace_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "workspace_name": {
+                    "type": "string"
+                },
+                "workspace_owner_username": {
+                    "type": "string"
+                }
+            }
+        },
+        "codersdk.ForkChatWorkspaceAttachmentStatus": {
+            "type": "string",
+            "enum": [
+                "pending",
+                "attached",
+                "denied",
+                "refused",
+                "superseded"
+            ],
+            "x-enum-varnames": [
+                "ForkChatWorkspaceAttachmentStatusPending",
+                "ForkChatWorkspaceAttachmentStatusAttached",
+                "ForkChatWorkspaceAttachmentStatusDenied",
+                "ForkChatWorkspaceAttachmentStatusRefused",
+                "ForkChatWorkspaceAttachmentStatusSuperseded"
+            ]
+        },
+        "codersdk.ForkDecideWorkspaceAttachmentRequest": {
+            "type": "object",
+            "properties": {
+                "approve": {
+                    "description": "Approve attaches the workspace if it is still eligible and still\nmatches the request. False declines.",
+                    "type": "boolean"
+                },
+                "tool_call_id": {
+                    "type": "string"
+                },
+                "workspace_id": {
+                    "description": "WorkspaceID is the workspace of the request the user was shown. An\nanswer that names another workspace is rejected.",
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         },

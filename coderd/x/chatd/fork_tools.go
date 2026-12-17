@@ -7,6 +7,7 @@ package chatd
 import (
 	"context"
 	"slices"
+	"sync"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
@@ -26,6 +27,8 @@ type forkToolsOption struct {
 	prompt            *[]fantasy.Message
 	pending           []fantasy.Message
 	customAgentPolicy *customAgentToolPolicy
+	workspaceMu       *sync.Mutex
+	selectWorkspace   func(database.Chat)
 }
 
 // forkToolsWithWorkspaceConn hands the turn's workspace connection getter to
@@ -50,6 +53,14 @@ func forkToolsWithCustomAgentPolicy(policy *customAgentToolPolicy) forkToolsOpti
 	return forkToolsOption{customAgentPolicy: policy}
 }
 
+// forkToolsWithWorkspace hands the turn's workspace mutex and the function
+// that switches the turn to a newly bound workspace to the fork tools that
+// bind one, so they serialize with create_workspace and the rest of the turn
+// sees the binding.
+func forkToolsWithWorkspace(mu *sync.Mutex, selectWorkspace func(database.Chat)) forkToolsOption {
+	return forkToolsOption{workspaceMu: mu, selectWorkspace: selectWorkspace}
+}
+
 // appendForkTools returns the turn tool list plus the tools of the fork
 // features enabled for this deployment. A fork feature gates on its own
 // experiment with Server.experiments and a codersdk.ExperimentFork* constant,
@@ -70,6 +81,10 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 		}
 		if o.customAgentPolicy != nil {
 			opt.customAgentPolicy = o.customAgentPolicy
+		}
+		if o.workspaceMu != nil {
+			opt.workspaceMu = o.workspaceMu
+			opt.selectWorkspace = o.selectWorkspace
 		}
 	}
 	// The replay-safe spawn and message wrappers decide their own gate:
@@ -145,7 +160,7 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 		tools = p.withForkProjectTemplates(tools, chat)
 	}
 	if p.experiments.Enabled(codersdk.ExperimentForkWorkspaceReuse) {
-		tools = p.withForkWorkspaceReuse(tools, chat)
+		tools = p.withForkWorkspaceReuse(tools, chat, opt.workspaceMu, opt.selectWorkspace)
 	}
 	if p.experiments.Enabled(codersdk.ExperimentForkTokenBudget) {
 		tokenBudgetTools, err := p.tokenBudgetTools(ctx, chat)

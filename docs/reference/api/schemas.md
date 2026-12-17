@@ -11636,6 +11636,76 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `max_live_subagents`   | integer         | false    |              | Max live subagents is the family's live subagent limit in force. 0 means no limit. A spawn, or a message_agent that resumes a finished subagent, fails while LiveSubagents is at the limit.                                                                                                                       |
 | `waiting_for_capacity` | array of string | false    |              | Waiting for capacity lists the running subagents that no worker owns because a deployment, organization or family concurrency limit is full.                                                                                                                                                                      |
 
+## codersdk.ForkChatWorkspaceAttachmentRequest
+
+```json
+{
+  "confirmation_required": true,
+  "created_at": "2019-08-24T14:15:22Z",
+  "decided_at": "2019-08-24T14:15:22Z",
+  "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+  "status": "pending",
+  "template_name": "string",
+  "tool_call_id": "string",
+  "workspace_id": "0967198e-ec7b-4c6b-b4d3-f71244cadbe9",
+  "workspace_name": "string",
+  "workspace_owner_username": "string"
+}
+```
+
+### Properties
+
+| Name                       | Type                                                                                     | Required | Restrictions | Description                                      |
+|----------------------------|------------------------------------------------------------------------------------------|----------|--------------|--------------------------------------------------|
+| `confirmation_required`    | boolean                                                                                  | false    |              |                                                  |
+| `created_at`               | string                                                                                   | false    |              |                                                  |
+| `decided_at`               | string                                                                                   | false    |              |                                                  |
+| `organization_id`          | string                                                                                   | false    |              | Organization ID is the organization of the chat. |
+| `status`                   | [codersdk.ForkChatWorkspaceAttachmentStatus](#codersdkforkchatworkspaceattachmentstatus) | false    |              |                                                  |
+| `template_name`            | string                                                                                   | false    |              |                                                  |
+| `tool_call_id`             | string                                                                                   | false    |              |                                                  |
+| `workspace_id`             | string                                                                                   | false    |              |                                                  |
+| `workspace_name`           | string                                                                                   | false    |              |                                                  |
+| `workspace_owner_username` | string                                                                                   | false    |              |                                                  |
+
+#### Enumerated Values
+
+| Property | Value(s)                                                 |
+|----------|----------------------------------------------------------|
+| `status` | `attached`, `denied`, `pending`, `refused`, `superseded` |
+
+## codersdk.ForkChatWorkspaceAttachmentStatus
+
+```json
+"pending"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                                                 |
+|----------------------------------------------------------|
+| `attached`, `denied`, `pending`, `refused`, `superseded` |
+
+## codersdk.ForkDecideWorkspaceAttachmentRequest
+
+```json
+{
+  "approve": true,
+  "tool_call_id": "string",
+  "workspace_id": "0967198e-ec7b-4c6b-b4d3-f71244cadbe9"
+}
+```
+
+### Properties
+
+| Name           | Type    | Required | Restrictions | Description                                                                                                          |
+|----------------|---------|----------|--------------|----------------------------------------------------------------------------------------------------------------------|
+| `approve`      | boolean | false    |              | Approve attaches the workspace if it is still eligible and still matches the request. False declines.                |
+| `tool_call_id` | string  | false    |              |                                                                                                                      |
+| `workspace_id` | string  | false    |              | Workspace ID is the workspace of the request the user was shown. An answer that names another workspace is rejected. |
+
 ## codersdk.ForkEnabledPluginPack
 
 ```json
