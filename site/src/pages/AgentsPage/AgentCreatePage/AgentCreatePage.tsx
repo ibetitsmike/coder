@@ -43,6 +43,7 @@ import { AgentPageHeader } from "../components/AgentPageHeader";
 import { ChimeButton } from "../components/ChimeButton";
 import { ProjectPage } from "../components/ProjectPage/ProjectPage";
 import { WebPushButton } from "../components/WebPushButton";
+import type { WorkspaceFileUpload } from "../hooks/useWorkspaceFileUploads";
 import { isAbortError } from "../utils/chatAttachments";
 import {
 	buildChatInputContent,
@@ -298,6 +299,7 @@ const AgentCreatePageContent: React.FC<AgentCreatePageContentProps> = ({
 		planMode,
 		agentType,
 		uploadWorkspaceFiles,
+		forkStageFiles,
 	}: CreateChatOptions) => {
 		const content = buildChatInputContent({ message, composerParts }).content;
 		if (fileIDs) {
@@ -310,7 +312,7 @@ const AgentCreatePageContent: React.FC<AgentCreatePageContentProps> = ({
 			// Workspace files need the chat ID to upload, so the chat is
 			// created idle without content and the first message follows
 			// after the uploads land.
-			content: uploadWorkspaceFiles ? [] : content,
+			content: uploadWorkspaceFiles || forkStageFiles ? [] : content,
 			workspace_id: workspaceId,
 			mcp_server_ids:
 				mcpServerIds && mcpServerIds.length > 0 ? mcpServerIds : undefined,
@@ -323,10 +325,16 @@ const AgentCreatePageContent: React.FC<AgentCreatePageContentProps> = ({
 		};
 		const createdChat = await createMutation.mutateAsync(createRequest);
 
-		if (uploadWorkspaceFiles) {
-			let uploaded: Awaited<ReturnType<typeof uploadWorkspaceFiles>>;
+		if (uploadWorkspaceFiles || forkStageFiles) {
+			let uploaded: readonly WorkspaceFileUpload[] = [];
+			let forkStagedIds: readonly string[] = [];
 			try {
-				uploaded = await uploadWorkspaceFiles(createdChat.id);
+				if (forkStageFiles) {
+					forkStagedIds = await forkStageFiles(createdChat.id);
+				}
+				if (uploadWorkspaceFiles) {
+					uploaded = await uploadWorkspaceFiles(createdChat.id);
+				}
 			} catch (error) {
 				// The empty chat never started generating, so archiving it
 				// right away is the cleanup path; retry creates a fresh one.
@@ -361,6 +369,9 @@ const AgentCreatePageContent: React.FC<AgentCreatePageContentProps> = ({
 						workspaceId: upload.response.workspace_id,
 					}),
 				);
+			}
+			for (const fileId of forkStagedIds) {
+				content.push({ type: "fork-staged-file", file_id: fileId });
 			}
 			// All entries removed mid-upload leaves nothing to say; the
 			// idle chat behaves like a plain empty create.
