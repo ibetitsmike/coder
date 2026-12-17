@@ -83,6 +83,7 @@ func TestForkWorkspaceReuseTools(t *testing.T) {
 		require.Contains(t, names(tools), chattool.ListWorkspacesToolName)
 		require.Contains(t, names(tools), chattool.RequestWorkspaceAttachmentToolName)
 		require.Contains(t, description(tools, "create_workspace"), "Call "+chattool.ListWorkspacesToolName+" first")
+		require.Contains(t, description(tools, chattool.ListWorkspacesToolName), "including project instructions, are hints: pass the name as query to check it")
 
 		i := slices.Index(names(tools), chattool.ListWorkspacesToolName)
 		resp, err := tools[i].Run(ctx, fantasy.ToolCall{ID: "call", Name: chattool.ListWorkspacesToolName, Input: `{}`})
