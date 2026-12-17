@@ -982,6 +982,21 @@ func (f forkQueryMetricsStore) UpdateChatAPNsDeviceEnvironment(ctx context.Conte
 	return f.s.UpdateChatAPNsDeviceEnvironment(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetChatUserModelPreferences(ctx context.Context, arg forkdb.GetChatUserModelPreferencesParams) ([]forkdb.ChatUserModelPreference, error) {
+	defer f.observe(ctx, "GetChatUserModelPreferences", time.Now())
+	return f.s.GetChatUserModelPreferences(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) UpsertChatUserModelPreference(ctx context.Context, arg forkdb.UpsertChatUserModelPreferenceParams) (forkdb.ChatUserModelPreference, error) {
+	defer f.observe(ctx, "UpsertChatUserModelPreference", time.Now())
+	return f.s.UpsertChatUserModelPreference(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) DeleteChatUserModelPreference(ctx context.Context, arg forkdb.DeleteChatUserModelPreferenceParams) error {
+	defer f.observe(ctx, "DeleteChatUserModelPreference", time.Now())
+	return f.s.DeleteChatUserModelPreference(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) InsertSandboxOperation(ctx context.Context, arg forkdb.InsertSandboxOperationParams) (forkdb.SandboxOperation, error) {
 	defer f.observe(ctx, "InsertSandboxOperation", time.Now())
 	return f.s.InsertSandboxOperation(ctx, arg)
