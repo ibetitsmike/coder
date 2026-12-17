@@ -245,7 +245,6 @@ describe("ForkModelPreferencesPage", () => {
 		await user.click(screen.getByRole("button", { name: "Hide Beta" }));
 		expect(update).toHaveBeenCalledTimes(1);
 
-		// Switch the organization while both saves are pending.
 		await user.click(
 			screen.getByRole("combobox", {
 				name: `Organization: ${MockDefaultOrganization.display_name}`,

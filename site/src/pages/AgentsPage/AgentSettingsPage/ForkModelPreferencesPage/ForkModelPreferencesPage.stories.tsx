@@ -7,7 +7,7 @@ import { reactRouterParameters } from "storybook-addon-remix-react-router";
 import { API } from "#/api/api";
 import { organizationChatModelsKey } from "#/api/queries/chats";
 import { chatModelPreferences } from "#/api/queries/forkChatModelPreferences";
-import type { ChatModel, ChatModelPreference } from "#/api/typesGenerated";
+import type { ChatModel } from "#/api/typesGenerated";
 import {
 	MockChatModel,
 	MockChatModelProviderDescriptor,
@@ -26,32 +26,35 @@ import ForkModelPreferencesPage from "./ForkModelPreferencesPage";
 
 const orgId = MockDefaultOrganization.id;
 
-const model = (
-	id: string,
-	displayName: string,
-	extra?: Partial<ChatModel>,
-): ChatModel => ({
+const MockAlphaModel: ChatModel = {
 	...MockChatModel,
-	id,
+	id: "alpha",
 	organization_id: orgId,
-	model: id,
-	display_name: displayName,
-	...extra,
-});
+	model: "alpha",
+	display_name: "Alpha",
+};
 
-const catalog = (models: ChatModel[]) => ({
-	key: organizationChatModelsKey(orgId),
-	data: {
-		models,
-		providers: [MockChatModelProviderDescriptor],
-		unsupported_providers: [],
-	},
-});
+const MockBetaModel: ChatModel = {
+	...MockAlphaModel,
+	id: "beta",
+	model: "beta",
+	display_name: "Beta",
+};
 
-const preferences = (data: ChatModelPreference[]) => ({
-	key: chatModelPreferences(orgId).queryKey,
-	data,
-});
+const MockGammaModel: ChatModel = {
+	...MockAlphaModel,
+	id: "gamma",
+	model: "gamma",
+	display_name: "Gamma",
+};
+
+const MockDisabledModel: ChatModel = {
+	...MockAlphaModel,
+	id: "off",
+	model: "off",
+	display_name: "Disabled model",
+	enabled: false,
+};
 
 const meta = {
 	title: "pages/AgentsPage/ForkModelPreferencesPage",
@@ -71,21 +74,29 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-// Gamma is a favorite and listed first. Alpha is hidden. The disabled model
-// is left out.
 export const FavoritesAndHidden: Story = {
 	parameters: {
 		queries: [
-			catalog([
-				model("alpha", "Alpha"),
-				model("beta", "Beta"),
-				model("gamma", "Gamma"),
-				model("off", "Disabled model", { enabled: false }),
-			]),
-			preferences([
-				{ model_id: "gamma", preference: "favorite" },
-				{ model_id: "alpha", preference: "hidden" },
-			]),
+			{
+				key: organizationChatModelsKey(orgId),
+				data: {
+					models: [
+						MockAlphaModel,
+						MockBetaModel,
+						MockGammaModel,
+						MockDisabledModel,
+					],
+					providers: [MockChatModelProviderDescriptor],
+					unsupported_providers: [],
+				},
+			},
+			{
+				key: chatModelPreferences(orgId).queryKey,
+				data: [
+					{ model_id: MockGammaModel.id, preference: "favorite" },
+					{ model_id: MockAlphaModel.id, preference: "hidden" },
+				],
+			},
 		],
 	},
 };
@@ -93,14 +104,19 @@ export const FavoritesAndHidden: Story = {
 export const NoModels: Story = {
 	parameters: {
 		queries: [
-			catalog([model("off", "Disabled model", { enabled: false })]),
-			preferences([]),
+			{
+				key: organizationChatModelsKey(orgId),
+				data: {
+					models: [MockDisabledModel],
+					providers: [MockChatModelProviderDescriptor],
+					unsupported_providers: [],
+				},
+			},
+			{ key: chatModelPreferences(orgId).queryKey, data: [] },
 		],
 	},
 };
 
-// With more than one organization, the page shows the labeled Organization
-// control.
 export const MultipleOrganizations: Story = {
 	parameters: {
 		user: {
@@ -109,8 +125,18 @@ export const MultipleOrganizations: Story = {
 		},
 		organizations: [MockDefaultOrganization, MockOrganization2],
 		queries: [
-			catalog([model("alpha", "Alpha"), model("beta", "Beta")]),
-			preferences([{ model_id: "beta", preference: "favorite" }]),
+			{
+				key: organizationChatModelsKey(orgId),
+				data: {
+					models: [MockAlphaModel, MockBetaModel],
+					providers: [MockChatModelProviderDescriptor],
+					unsupported_providers: [],
+				},
+			},
+			{
+				key: chatModelPreferences(orgId).queryKey,
+				data: [{ model_id: MockBetaModel.id, preference: "favorite" }],
+			},
 		],
 	},
 };
@@ -123,7 +149,16 @@ export const Loading: Story = {
 
 export const LoadError: Story = {
 	parameters: {
-		queries: [catalog([model("alpha", "Alpha")])],
+		queries: [
+			{
+				key: organizationChatModelsKey(orgId),
+				data: {
+					models: [MockAlphaModel],
+					providers: [MockChatModelProviderDescriptor],
+					unsupported_providers: [],
+				},
+			},
+		],
 	},
 	beforeEach: () => {
 		spyOn(API.getAxiosInstance(), "get").mockRejectedValue(
