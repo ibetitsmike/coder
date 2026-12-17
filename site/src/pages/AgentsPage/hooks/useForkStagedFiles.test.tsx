@@ -1,11 +1,15 @@
 // This file is fork code: tests for the fork-staged-attachments composer hook.
 
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClientProvider } from "react-query";
+import { type QueryClient, QueryClientProvider } from "react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as stagedApi from "#/api/forkStagedFiles";
 import { forkChatStagedFilesKey } from "#/api/queries/forkStagedFiles";
-import type { Experiment, ForkChatStagedFile } from "#/api/typesGenerated";
+import type {
+	ChatMessagePart,
+	Experiment,
+	ForkChatStagedFile,
+} from "#/api/typesGenerated";
 import { toast } from "#/components/Toaster/toast";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import { createDeferred } from "#/testHelpers/deferred";
@@ -17,7 +21,10 @@ import {
 } from "#/testHelpers/entities";
 import { MockForkChatStagedFile } from "#/testHelpers/forkStagedFiles";
 import { createTestQueryClient } from "#/testHelpers/renderHelpers";
-import { useForkStagedFiles } from "./useForkStagedFiles";
+import {
+	useForkEditStagedFiles,
+	useForkStagedFiles,
+} from "./useForkStagedFiles";
 
 const chatId = "chat-1";
 
@@ -34,6 +41,26 @@ const stagedFile = (
 	state,
 });
 
+const dashboardWrapper =
+	(queryClient: QueryClient, experiments: Experiment[]) =>
+	({ children }: React.PropsWithChildren) => (
+		<QueryClientProvider client={queryClient}>
+			<DashboardContext.Provider
+				value={{
+					entitlements: MockEntitlements,
+					experiments,
+					appearance: MockAppearanceConfig,
+					buildInfo: MockBuildInfo,
+					organizations: [MockDefaultOrganization],
+					showOrganizations: false,
+					canViewOrganizationSettings: false,
+				}}
+			>
+				{children}
+			</DashboardContext.Provider>
+		</QueryClientProvider>
+	);
+
 const renderStaged = ({
 	experiments = ["fork-staged-attachments"],
 	listed = [],
@@ -46,23 +73,7 @@ const renderStaged = ({
 		.mockResolvedValue(listed);
 	const queryClient = createTestQueryClient();
 	const hook = renderHook(() => useForkStagedFiles(chatId, true), {
-		wrapper: ({ children }: React.PropsWithChildren) => (
-			<QueryClientProvider client={queryClient}>
-				<DashboardContext.Provider
-					value={{
-						entitlements: MockEntitlements,
-						experiments,
-						appearance: MockAppearanceConfig,
-						buildInfo: MockBuildInfo,
-						organizations: [MockDefaultOrganization],
-						showOrganizations: false,
-						canViewOrganizationSettings: false,
-					}}
-				>
-					{children}
-				</DashboardContext.Provider>
-			</QueryClientProvider>
-		),
+		wrapper: dashboardWrapper(queryClient, experiments),
 	});
 	return { list, queryClient, ...hook };
 };
@@ -510,5 +521,59 @@ describe("useForkStagedFiles", () => {
 
 		await waitFor(() => expect(result.current.sendableIds).toEqual(["a"]));
 		expect(result.current.listError).toBeUndefined();
+	});
+});
+
+describe("useForkEditStagedFiles", () => {
+	const blocks: readonly ChatMessagePart[] = [
+		{ type: "file", media_type: "image/png", file_id: "inline-1" },
+		{ type: "fork-staged-file", file_id: "staged-1", name: "a.zip" },
+		{ type: "fork-staged-file", file_id: "staged-2" },
+	];
+	const renderEdit = (
+		experiments: Experiment[] = ["fork-staged-attachments"],
+		enabled = true,
+	) =>
+		renderHook(
+			(props: { blocks: readonly ChatMessagePart[] }) =>
+				useForkEditStagedFiles(props.blocks, enabled),
+			{
+				initialProps: { blocks },
+				wrapper: dashboardWrapper(createTestQueryClient(), experiments),
+			},
+		);
+
+	it("keeps the staged files of the edited message", () => {
+		const { result } = renderEdit();
+
+		expect(result.current.ids).toEqual(["staged-1", "staged-2"]);
+		expect(result.current.props?.entries).toEqual([
+			{ id: "staged-1", name: "a.zip", status: "staged" },
+			{ id: "staged-2", name: "Staged file", status: "staged" },
+		]);
+	});
+
+	it("drops a removed file until another edit starts", () => {
+		const { result, rerender } = renderEdit();
+
+		act(() => result.current.props?.onRemove("staged-1"));
+		expect(result.current.ids).toEqual(["staged-2"]);
+		expect(result.current.props?.entries.map((entry) => entry.id)).toEqual([
+			"staged-2",
+		]);
+
+		rerender({ blocks: [...blocks] });
+		expect(result.current.ids).toEqual(["staged-1", "staged-2"]);
+	});
+
+	it("keeps nothing while the experiment is off or no queued edit runs", () => {
+		expect(renderEdit([]).result.current).toEqual({
+			ids: [],
+			props: undefined,
+		});
+		expect(renderEdit(undefined, false).result.current).toEqual({
+			ids: [],
+			props: undefined,
+		});
 	});
 });

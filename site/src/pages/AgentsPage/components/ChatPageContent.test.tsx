@@ -980,6 +980,44 @@ describe("ChatPageInput", () => {
 		).toEqual(["first.csv", "second.csv"]);
 	});
 
+	it("keeps the staged files of a queued message it edits unless removed", async () => {
+		const user = userEvent.setup();
+		vi.spyOn(API, "getExperiments").mockResolvedValue([
+			"fork-staged-attachments",
+		]);
+		const onSend = vi
+			.fn<React.ComponentProps<typeof ChatPageInput>["onSend"]>()
+			.mockResolvedValue(undefined);
+		const editingFileBlocks: TypesGen.ChatMessagePart[] = [
+			{ type: "fork-staged-file", file_id: "staged-1", name: "big.bin" },
+			{ type: "fork-staged-file", file_id: "staged-2", name: "huge.tar" },
+		];
+		const { update } = renderChatPageInput(createChatStore(), {
+			onSend,
+			editingTarget: { kind: "queued", id: 7 },
+			initialValue: "edited",
+			editingFileBlocks,
+		});
+
+		await user.click(await screen.findByRole("button", { name: "Save edit" }));
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSend.mock.calls[0][0].forkStagedFileIds).toEqual([
+			"staged-1",
+			"staged-2",
+		]);
+
+		await update({
+			editingTarget: { kind: "queued", id: 8 },
+			editingFileBlocks: [...editingFileBlocks],
+		});
+		await user.click(
+			await screen.findByRole("button", { name: "Remove big.bin" }),
+		);
+		await user.click(screen.getByRole("button", { name: "Save edit" }));
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+		expect(onSend.mock.calls[1][0].forkStagedFileIds).toEqual(["staged-2"]);
+	});
+
 	it("sends the attachments of a failed send again", async () => {
 		const user = userEvent.setup();
 		vi.spyOn(API.experimental, "uploadChatFile").mockResolvedValue({

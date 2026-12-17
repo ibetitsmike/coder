@@ -35,6 +35,7 @@ export type SubmitChatTurnParams = {
 	message: string;
 	attachments?: readonly PendingAttachment[];
 	workspaceUploads?: readonly PendingWorkspaceUpload[];
+	forkStagedFileIds?: readonly string[];
 	editingTarget?: EditingTarget;
 	composerParts?: readonly ChatComposerContentPart[];
 	clearPlanMode?: boolean;
@@ -198,6 +199,7 @@ export async function submitChatTurn(
 		message,
 		attachments,
 		workspaceUploads,
+		forkStagedFileIds,
 		editingTarget,
 		composerParts,
 		clearPlanMode = false,
@@ -250,6 +252,7 @@ export async function submitChatTurn(
 		message,
 		attachments,
 		workspaceUploads,
+		forkStagedFileIds,
 		composerParts,
 	});
 	if (!hasContent || isSubmissionPending || !hasModelOptions) {

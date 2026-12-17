@@ -67,6 +67,15 @@ func (f stagedQueueFixture) get(t *testing.T, id uuid.UUID) forkdb.ChatStagedFil
 	return file
 }
 
+func (f stagedQueueFixture) requireGone(t *testing.T, id uuid.UUID) {
+	t.Helper()
+	_, err := f.fdb.GetChatStagedFile(f.ctx, forkdb.GetChatStagedFileParams{ID: id, ChatID: f.chat.ID})
+	require.ErrorIs(t, err, sql.ErrNoRows, "the file is deleted")
+	var chunks int
+	require.NoError(t, f.sqlDB.QueryRowContext(f.ctx, `SELECT count(*) FROM chat_staged_file_chunks WHERE staged_file_id = $1`, id).Scan(&chunks))
+	require.Zero(t, chunks, "the bytes go with the file")
+}
+
 func (f stagedQueueFixture) workspace(t *testing.T) uuid.UUID {
 	t.Helper()
 	tv := dbgen.TemplateVersion(t, f.db, database.TemplateVersion{
@@ -165,18 +174,15 @@ func TestChatStagedFileQueueRelease(t *testing.T) {
 	require.Empty(t, f.queue(t, q2.ID, a.ID), "another queued message cannot take a queued file")
 	require.Empty(t, f.submit(t, f.message(t), a.ID), "a history message cannot take a queued file")
 
-	// A queue edit keeps a and gives b back. The other queued message keeps c.
-	n, err := f.fdb.ReleaseChatStagedFilesFromQueuedMessage(f.ctx, forkdb.ReleaseChatStagedFilesFromQueuedMessageParams{
+	// A queue edit keeps a and deletes b. The other queued message keeps c.
+	n, err := f.fdb.DeleteChatStagedFilesRemovedFromQueuedMessage(f.ctx, forkdb.DeleteChatStagedFilesRemovedFromQueuedMessageParams{
 		ChatID: f.chat.ID, QueuedMessageID: q1.ID, KeepIds: []uuid.UUID{a.ID},
 	})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
 	require.Equal(t, "queued", f.get(t, a.ID).State)
 	require.Equal(t, ws, f.get(t, a.ID).TargetWorkspaceID.UUID, "a kept file keeps its pin")
-	got = f.get(t, b.ID)
-	require.Equal(t, "staged", got.State)
-	require.False(t, got.QueuedMessageID.Valid)
-	require.False(t, got.TargetWorkspaceID.Valid, "a released file loses its pin")
+	f.requireGone(t, b.ID)
 	require.Equal(t, q2.ID, f.get(t, c.ID).QueuedMessageID.Int64, "another queued message keeps its files")
 
 	// Discarding a queued message gives its files back.
@@ -198,7 +204,7 @@ func TestChatStagedFileQueueRelease(t *testing.T) {
 }
 
 // A queue edit that removes every file can pass a nil or an empty keep
-// list. Both must release every file of that queued message.
+// list. Both must delete every file of that queued message.
 func TestChatStagedFileQueueReleaseAll(t *testing.T) {
 	t.Parallel()
 
@@ -218,21 +224,14 @@ func TestChatStagedFileQueueReleaseAll(t *testing.T) {
 			require.Empty(t, f.queue(t, q2.ID), "a nil ID list queues nothing")
 			require.Empty(t, f.submit(t, f.message(t)), "a nil ID list submits nothing")
 
-			n, err := f.fdb.ReleaseChatStagedFilesFromQueuedMessage(f.ctx, forkdb.ReleaseChatStagedFilesFromQueuedMessageParams{
+			n, err := f.fdb.DeleteChatStagedFilesRemovedFromQueuedMessage(f.ctx, forkdb.DeleteChatStagedFilesRemovedFromQueuedMessageParams{
 				ChatID: f.chat.ID, QueuedMessageID: q1.ID, KeepIds: keep,
 			})
 			require.NoError(t, err)
 			require.EqualValues(t, 2, n)
-			for _, id := range []uuid.UUID{a.ID, b.ID} {
-				got := f.get(t, id)
-				require.Equal(t, "staged", got.State)
-				require.False(t, got.QueuedMessageID.Valid)
-				require.False(t, got.TargetWorkspaceID.Valid)
-			}
+			f.requireGone(t, a.ID)
+			f.requireGone(t, b.ID)
 			require.Empty(t, f.promote(t, q1.ID, f.message(t)), "no removed file submits on promotion")
-			for _, id := range []uuid.UUID{a.ID, b.ID} {
-				require.Equal(t, "staged", f.get(t, id).State)
-			}
 			require.Equal(t, before, f.get(t, c.ID), "another queued message keeps its files")
 		})
 	}

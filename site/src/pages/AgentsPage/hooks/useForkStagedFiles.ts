@@ -13,10 +13,15 @@ import {
 	forkChatStagedFilesKey,
 	nextForkStagedFilesSeq,
 } from "#/api/queries/forkStagedFiles";
-import type { ForkChatStagedFile } from "#/api/typesGenerated";
+import type {
+	ChatForkStagedFilePart,
+	ChatMessagePart,
+	ForkChatStagedFile,
+} from "#/api/typesGenerated";
 import { toast } from "#/components/Toaster/toast";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import { generateUUID } from "#/utils/random";
+import type { ForkStagedFilesProps } from "../components/ForkStagedFilePreview";
 import { renameChatFileForUpload } from "../utils/chatAttachments";
 import { formatAgentAttachmentUploadError } from "../utils/fileAttachmentLimits";
 
@@ -54,6 +59,8 @@ type UseForkStagedFilesReturn = {
 	/** Why the list of staged files could not load, if it failed. */
 	listError: string | undefined;
 	reloadList: () => void;
+	/** Whether the first list is still loading, so the staged files are unknown. */
+	isLoadingList: boolean;
 	isUploading: boolean;
 	stage: (files: File[]) => void;
 	/** Uploads a failed file again. */
@@ -62,12 +69,20 @@ type UseForkStagedFilesReturn = {
 	/** Holds back the files a send attaches and returns their IDs. */
 	beginSend: () => readonly string[];
 	/**
-	 * Ends a send, whatever its outcome. Its files stay held back until a
-	 * list requested after it, so a failed send restores only the files the
-	 * server still holds as staged.
+	 * Ends a send or an edit, whatever its outcome. Its files stay held back
+	 * until a list requested after it, so a failed send restores only the
+	 * files the server still holds as staged. The new list also shows the
+	 * files that an edit returned to staging.
 	 */
 	endSend: (ids: readonly string[]) => void;
 };
+
+// Upstream stories and tests mount the chat page without a dashboard, so a
+// missing one counts as the experiment off.
+const useStagedAttachmentsExperiment = (): boolean =>
+	useContext(DashboardContext)?.experiments.includes(
+		"fork-staged-attachments",
+	) ?? false;
 
 /**
  * Stages files that need a workspace while the chat has none it can use. The
@@ -84,12 +99,7 @@ export function useForkStagedFiles(
 	enabled: boolean,
 ): UseForkStagedFilesReturn {
 	const queryClient = useQueryClient();
-	// Upstream stories and tests mount the chat page without a dashboard, so
-	// a missing one counts as the experiment off.
-	const experimentEnabled =
-		useContext(DashboardContext)?.experiments.includes(
-			"fork-staged-attachments",
-		) ?? false;
+	const experimentEnabled = useStagedAttachmentsExperiment();
 	const active = experimentEnabled && enabled && chatId !== undefined;
 	const listQuery = useQuery({
 		...forkChatStagedFiles(chatId ?? ""),
@@ -361,10 +371,12 @@ export function useForkStagedFiles(
 		return sendableIds;
 	};
 	const endSend = (ids: readonly string[]) => {
-		if (ids.length === 0 || !chatId) {
+		if (!chatId) {
 			return;
 		}
-		settleWithheld(ids);
+		if (ids.length > 0) {
+			settleWithheld(ids);
+		}
 		refetchList(chatId);
 	};
 
@@ -395,11 +407,63 @@ export function useForkStagedFiles(
 				refetchList(chatId);
 			}
 		},
+		isLoadingList: active && listQuery.isPending,
 		isUploading: local.some((upload) => upload.status === "uploading"),
 		stage,
 		retry,
 		remove,
 		beginSend,
 		endSend,
+	};
+}
+
+type StagedFilePart = ChatForkStagedFilePart & { file_id: string };
+
+/**
+ * The staged files that a queued message holds while the composer edits it.
+ * The edit keeps each file unless the user removes its chip. The server
+ * deletes a removed file once the edit is saved, so it never returns to the
+ * composer.
+ * A new blocks array starts a new edit, so it forgets the removals.
+ * While the experiment is off it returns no files, and the server refuses to
+ * save new content for a message that holds staged files.
+ */
+export function useForkEditStagedFiles(
+	blocks: readonly ChatMessagePart[],
+	enabled: boolean,
+): {
+	/** The staged files the edited message keeps. */
+	ids: readonly string[];
+	/** Unset while the experiment is off or no queued message is edited. */
+	props: ForkStagedFilesProps | undefined;
+} {
+	const experimentEnabled = useStagedAttachmentsExperiment();
+	const [removed, setRemoved] = useState<{
+		blocks: readonly ChatMessagePart[];
+		ids: readonly string[];
+	} | null>(null);
+	if (!experimentEnabled || !enabled) {
+		return { ids: [], props: undefined };
+	}
+	const removedIds = removed?.blocks === blocks ? removed.ids : [];
+	const kept = blocks.filter(
+		(block): block is StagedFilePart =>
+			block.type === "fork-staged-file" &&
+			block.file_id !== undefined &&
+			block.file_id !== "" &&
+			!removedIds.includes(block.file_id),
+	);
+	return {
+		ids: kept.map((part) => part.file_id),
+		props: {
+			entries: kept.map((part) => ({
+				id: part.file_id,
+				name: part.name || "Staged file",
+				status: "staged",
+			})),
+			// A staged chip offers no retry.
+			onRetry: () => {},
+			onRemove: (id) => setRemoved({ blocks, ids: [...removedIds, id] }),
+		},
 	};
 }

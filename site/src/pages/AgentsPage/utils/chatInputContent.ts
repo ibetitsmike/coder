@@ -53,11 +53,13 @@ export const buildChatInputContent = ({
 	message,
 	attachments,
 	workspaceUploads,
+	forkStagedFileIds,
 	composerParts,
 }: {
 	message: string;
 	attachments?: readonly PendingAttachment[];
 	workspaceUploads?: readonly PendingWorkspaceUpload[];
+	forkStagedFileIds?: readonly string[];
 	composerParts?: readonly ChatComposerContentPart[];
 }): { content: TypesGen.ChatInputPart[]; hasContent: boolean } => {
 	const content: TypesGen.ChatInputPart[] = [];
@@ -103,6 +105,10 @@ export const buildChatInputContent = ({
 		for (const upload of workspaceUploads) {
 			content.push(toWorkspaceFileReferencePart(upload));
 		}
+	}
+
+	for (const fileId of forkStagedFileIds ?? []) {
+		content.push({ type: "fork-staged-file", file_id: fileId });
 	}
 
 	return { content, hasContent: content.length > 0 };

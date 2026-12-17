@@ -112,15 +112,33 @@ WHERE f.chat_id = @chat_id::uuid
     AND EXISTS (SELECT 1 FROM chat_queued_messages q WHERE q.id = @queued_message_id::bigint AND q.chat_id = f.chat_id)
 RETURNING f.id;
 
--- name: ReleaseChatStagedFilesFromQueuedMessage :execrows
--- Gives the files that a queued message holds back to the chat, except the
--- files in keep_ids, which keep their pin. A NULL keep_ids keeps none.
-UPDATE chat_staged_files
-SET state = 'staged', queued_message_id = NULL, target_workspace_id = NULL, updated_at = now()
+-- name: DeleteChatStagedFilesRemovedFromQueuedMessage :execrows
+-- Deletes the files that a queue edit removed from a queued message, with
+-- their bytes. The files in keep_ids keep their pin. A NULL keep_ids keeps
+-- none. A removed file does not return to the chat's staged files, so it
+-- cannot attach to a later message.
+DELETE FROM chat_staged_files
 WHERE chat_id = @chat_id::uuid
     AND queued_message_id = @queued_message_id::bigint
     AND state = 'queued'
     AND NOT (id = ANY(COALESCE(@keep_ids::uuid[], '{}'::uuid[])));
+
+-- name: CancelChatStagedFileUploadsRemovedFromQueuedMessage :execrows
+-- Cancels the upload IDs of the files that
+-- DeleteChatStagedFilesRemovedFromQueuedMessage deletes, so a late retry
+-- of such an upload stores nothing. Run it first, in the same transaction:
+-- it locks the upload IDs before the files, as a reserve or cancel of an
+-- upload does.
+INSERT INTO chat_staged_file_uploads (chat_id, upload_id, canceled)
+SELECT f.chat_id, f.upload_id, true
+FROM chat_staged_files f
+WHERE f.chat_id = @chat_id::uuid
+    AND f.queued_message_id = @queued_message_id::bigint
+    AND f.state = 'queued'
+    AND f.upload_id IS NOT NULL
+    AND NOT (f.id = ANY(COALESCE(@keep_ids::uuid[], '{}'::uuid[])))
+ORDER BY f.upload_id
+ON CONFLICT (chat_id, upload_id) DO UPDATE SET canceled = true;
 
 -- name: SubmitChatStagedFiles :many
 -- Submits staged files of the chat with an owner message in the history and

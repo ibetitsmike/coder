@@ -224,11 +224,71 @@ func TestForkStagedFileParts(t *testing.T) {
 		require.Len(t, listed.QueuedMessages[0].Content, 2)
 		require.Equal(t, codersdk.ChatMessagePartTypeForkStagedFile, listed.QueuedMessages[0].Content[1].Type)
 
-		// Removing the last staged part releases the file.
+		// Removing the last staged part deletes the file, so it does not
+		// return to the composer and a later message cannot attach it.
 		require.NoError(t, client.EditChatQueuedMessage(ctx, chat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{
 			Content: []codersdk.ChatInputPart{text},
 		}))
-		require.Equal(t, codersdk.ForkChatStagedFileStateStaged, state(t, chat.ID, staged.ID))
+		files, err := client.ForkChatStagedFiles(ctx, chat.ID)
+		require.NoError(t, err)
+		require.Empty(t, files)
+		_, err = client.CreateChatMessage(ctx, chat.ID, codersdk.CreateChatMessageRequest{
+			Content: []codersdk.ChatInputPart{text, stagedPart(staged.ID)},
+		})
+		requireSDKError(t, err, http.StatusBadRequest)
+	})
+
+	// A late retry of an upload that a queue edit removed must not store the
+	// file again. Discarding the whole queued message is another path: it
+	// returns the files to the composer and leaves their uploads alone.
+	t.Run("QueuedEditRetiresUploadIDs", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		chat := newChat(t, database.ChatStatusError)
+		data := []byte("synthetic staged bytes\x00\xff")
+		upload := func(uploadID uuid.UUID) (codersdk.ForkChatStagedFile, error) {
+			return client.UploadForkChatStagedFileWithID(ctx, chat.ID, uploadID, "application/x-tar", "logs.tar", int64(len(data)), bytes.NewReader(data))
+		}
+		keptUpload, removedUpload := uuid.New(), uuid.New()
+		kept, err := upload(keptUpload)
+		require.NoError(t, err)
+		removed, err := upload(removedUpload)
+		require.NoError(t, err)
+		queued := insertTestChatQueuedMessage(ctx, t, db, chat.ID, queuedTextContent(t, "queued"), modelConfig.ID)
+		text := codersdk.ChatInputPart{Type: codersdk.ChatInputPartTypeText, Text: "queued"}
+		require.NoError(t, client.EditChatQueuedMessage(ctx, chat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{
+			Content: []codersdk.ChatInputPart{text, stagedPart(kept.ID), stagedPart(removed.ID)},
+		}))
+		require.NoError(t, client.EditChatQueuedMessage(ctx, chat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{
+			Content: []codersdk.ChatInputPart{text, stagedPart(kept.ID)},
+		}))
+		listIDs := func() []uuid.UUID {
+			files, err := client.ForkChatStagedFiles(ctx, chat.ID)
+			require.NoError(t, err)
+			ids := make([]uuid.UUID, 0, len(files))
+			for _, file := range files {
+				ids = append(ids, file.ID)
+			}
+			return ids
+		}
+
+		_, err = upload(removedUpload)
+		require.Equal(t, "The upload was canceled.", requireSDKError(t, err, http.StatusConflict).Message)
+		require.Equal(t, []uuid.UUID{kept.ID}, listIDs(), "the replay stores no new file")
+		retry, err := upload(keptUpload)
+		require.NoError(t, err)
+		require.Equal(t, kept.ID, retry.ID, "a retry of a kept upload finds the kept file")
+		require.Equal(t, codersdk.ForkChatStagedFileStateQueued, retry.State)
+
+		res, err := client.Request(ctx, http.MethodDelete, fmt.Sprintf("/api/v2/chats/%s/queue/%d", chat.ID, queued.ID), nil)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		require.Equal(t, http.StatusNoContent, res.StatusCode)
+		require.Equal(t, codersdk.ForkChatStagedFileStateStaged, state(t, chat.ID, kept.ID))
+		retry, err = upload(keptUpload)
+		require.NoError(t, err)
+		require.Equal(t, kept.ID, retry.ID, "a discard does not cancel the upload")
+		require.Equal(t, []uuid.UUID{kept.ID}, listIDs())
 	})
 }
 
@@ -326,22 +386,38 @@ func TestForkStagedFilePartsDisabled(t *testing.T) {
 	require.Equal(t, disabled, requireSDKError(t, err, http.StatusBadRequest).Message)
 	require.Equal(t, "queued", get(queuedChat.ID, queuedFile).State)
 
-	// An edit that removes it releases the file.
-	require.NoError(t, client.EditChatQueuedMessage(ctx, queuedChat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{
-		Content: []codersdk.ChatInputPart{text},
-	}))
-	file := get(queuedChat.ID, queuedFile)
-	require.Equal(t, "staged", file.State)
-	require.False(t, file.QueuedMessageID.Valid)
+	// A client without the experiment cannot see the file, so an edit
+	// that drops it is refused and the message, file and bytes stay.
+	err = client.EditChatQueuedMessage(ctx, queuedChat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{
+		Content: []codersdk.ChatInputPart{{Type: codersdk.ChatInputPartTypeText, Text: "edited"}},
+	})
+	require.Equal(t, "This queued message holds staged attachments and cannot be edited while they are disabled.", requireSDKError(t, err, http.StatusConflict).Message)
+	require.Equal(t, "queued", get(queuedChat.ID, queuedFile).State)
+	chunk, err := fdb.GetChatStagedFileChunk(sysCtx, forkdb.GetChatStagedFileChunkParams{StagedFileID: queuedFile, ChatID: queuedChat.ID})
+	require.NoError(t, err)
+	require.Equal(t, []byte{0x00, 0xff}, chunk)
+	messages, err := client.GetChatMessages(ctx, queuedChat.ID, nil)
+	require.NoError(t, err)
+	require.Len(t, messages.QueuedMessages, 1)
+	require.Equal(t, queued.ID, messages.QueuedMessages[0].ID)
+	require.Len(t, messages.QueuedMessages[0].Content, 2)
+	require.Equal(t, "queued", messages.QueuedMessages[0].Content[0].Text)
+	require.Equal(t, uuid.NullUUID{UUID: queuedFile, Valid: true}, messages.QueuedMessages[0].Content[1].FileID)
 
-	// A promotion moves the file to its message and leaves it pending.
-	queued = queue(queuedFile)
+	// Marking the edit needs no content, so it still works.
+	editing := true
+	require.NoError(t, client.EditChatQueuedMessage(ctx, queuedChat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{Editing: &editing}))
+	editing = false
+	require.NoError(t, client.EditChatQueuedMessage(ctx, queuedChat.ID, queued.ID, codersdk.EditChatQueuedMessageRequest{Editing: &editing}))
+
+	// A promotion moves the refused message's file to its message and
+	// leaves it pending.
 	res, err := client.Request(ctx, http.MethodPost,
 		fmt.Sprintf("/api/v2/chats/%s/queue/%d/promote", queuedChat.ID, queued.ID), nil)
 	require.NoError(t, err)
 	defer res.Body.Close()
 	require.Equal(t, http.StatusAccepted, res.StatusCode)
-	file = get(queuedChat.ID, queuedFile)
+	file := get(queuedChat.ID, queuedFile)
 	require.Equal(t, "pending", file.State)
 	require.True(t, file.MessageID.Valid)
 	require.False(t, file.QueuedMessageID.Valid)

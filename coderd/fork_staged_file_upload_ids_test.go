@@ -135,6 +135,26 @@ func TestForkChatStagedFileUploadIDs(t *testing.T) {
 		require.NoError(t, client.CancelForkChatStagedFileUpload(ctx, chat.ID, uploadID), "a cancel is idempotent")
 	})
 
+	t.Run("DeleteRetiresUploadID", func(t *testing.T) {
+		t.Parallel()
+		chat := newChat(owner.UserID)
+		removedID, keptID := uuid.New(), uuid.New()
+		removed, err := upload(chat.ID, removedID, "abc")
+		require.NoError(t, err)
+		kept, err := upload(chat.ID, keptID, "def")
+		require.NoError(t, err)
+		require.NoError(t, client.DeleteForkChatStagedFile(ctx, chat.ID, removed.ID))
+
+		// A late retry of the removed upload stores nothing, and the other
+		// upload still finds its file.
+		_, err = upload(chat.ID, removedID, "abc")
+		require.Equal(t, "The upload was canceled.", requireSDKError(t, err, http.StatusConflict).Message)
+		retry, err := upload(chat.ID, keptID, "def")
+		require.NoError(t, err)
+		require.Equal(t, kept, retry)
+		require.Equal(t, []uuid.UUID{kept.ID}, listIDs(chat.ID))
+	})
+
 	t.Run("CancelDuringUpload", func(t *testing.T) {
 		t.Parallel()
 		chat := newChat(owner.UserID)

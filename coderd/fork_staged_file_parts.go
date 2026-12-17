@@ -104,6 +104,18 @@ func (api *API) forkStagedFileIDs(content []codersdk.ChatInputPart) ([]uuid.UUID
 	return ids, nil
 }
 
+// forkStagedFilesDisabledEditError explains a queued message edit that
+// chatd refused because the message holds staged files while the
+// experiment is off. The message, its files and their bytes stay as they
+// were.
+func forkStagedFilesDisabledEditError(err error) error {
+	return httperror.WrapResponseError(http.StatusConflict, codersdk.Response{
+		Message: "This queued message holds staged attachments and cannot be edited while they are disabled.",
+		Detail: fmt.Sprintf("This client cannot show the attachments, so an edit could remove them unseen. "+
+			"The message is unchanged. Enable the %q experiment to edit it, or remove it from the queue.", codersdk.ExperimentForkStagedAttachments),
+	}, err)
+}
+
 // forkRejectStagedFileParts rejects staged files in an edit of a stored
 // message, which cannot take new attachments.
 func forkRejectStagedFileParts(content []codersdk.ChatInputPart) error {

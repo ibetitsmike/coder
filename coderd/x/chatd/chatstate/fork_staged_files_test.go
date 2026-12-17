@@ -83,6 +83,17 @@ func (f stagedChatFixture) get(t *testing.T, id uuid.UUID) forkdb.ChatStagedFile
 	return file
 }
 
+func (f stagedChatFixture) listIDs(t *testing.T) []uuid.UUID {
+	t.Helper()
+	files, err := f.fdb.ListChatStagedFiles(f.ctx, f.chatID)
+	require.NoError(t, err)
+	ids := make([]uuid.UUID, 0, len(files))
+	for _, file := range files {
+		ids = append(ids, file.ID)
+	}
+	return ids
+}
+
 func (f stagedChatFixture) workspace(t *testing.T) uuid.UUID {
 	t.Helper()
 	tv := dbgen.TemplateVersion(t, f.DB, database.TemplateVersion{
@@ -202,9 +213,14 @@ func (s stagedCallForkStore) QueueChatStagedFiles(ctx context.Context, arg forkd
 	return s.Store.QueueChatStagedFiles(ctx, arg)
 }
 
-func (s stagedCallForkStore) ReleaseChatStagedFilesFromQueuedMessage(ctx context.Context, arg forkdb.ReleaseChatStagedFilesFromQueuedMessageParams) (int64, error) {
+func (s stagedCallForkStore) CancelChatStagedFileUploadsRemovedFromQueuedMessage(ctx context.Context, arg forkdb.CancelChatStagedFileUploadsRemovedFromQueuedMessageParams) (int64, error) {
 	s.calls.Add(1)
-	return s.Store.ReleaseChatStagedFilesFromQueuedMessage(ctx, arg)
+	return s.Store.CancelChatStagedFileUploadsRemovedFromQueuedMessage(ctx, arg)
+}
+
+func (s stagedCallForkStore) DeleteChatStagedFilesRemovedFromQueuedMessage(ctx context.Context, arg forkdb.DeleteChatStagedFilesRemovedFromQueuedMessageParams) (int64, error) {
+	s.calls.Add(1)
+	return s.Store.DeleteChatStagedFilesRemovedFromQueuedMessage(ctx, arg)
 }
 
 func (s stagedCallForkStore) PromoteQueuedChatStagedFiles(ctx context.Context, arg forkdb.PromoteQueuedChatStagedFilesParams) ([]uuid.UUID, error) {
@@ -311,21 +327,47 @@ func TestForkStagedFilesQueuedEdit(t *testing.T) {
 	file := f.get(t, kept)
 	require.Equal(t, "queued", file.State)
 	require.Equal(t, uuid.NullUUID{UUID: ws, Valid: true}, file.TargetWorkspaceID)
-	file = f.get(t, removed)
-	require.Equal(t, "staged", file.State)
-	require.False(t, file.QueuedMessageID.Valid)
-	require.False(t, file.TargetWorkspaceID.Valid)
+	require.Equal(t, []uuid.UUID{kept}, f.listIDs(t), "a removed file is gone")
 
-	// Remove the last file.
+	// Remove the last file. It does not return to the composer, so a later
+	// message cannot attach it.
 	require.NoError(t, f.editQueued(t, queuedID))
-	file = f.get(t, kept)
-	require.Equal(t, "staged", file.State)
-	require.False(t, file.QueuedMessageID.Valid)
-
-	// The released file can go to another message.
+	require.Empty(t, f.listIDs(t))
 	_, err := f.send(t, chatstate.BusyBehaviorQueue, kept)
-	require.NoError(t, err)
-	require.Equal(t, "queued", f.get(t, kept).State)
+	require.ErrorIs(t, err, chatstate.ErrStagedFilesUnavailable)
+
+	// A promotion of the edited message submits nothing.
+	res := f.finishTurn(t)
+	require.Len(t, res.PromotedMessages, 1)
+	require.Empty(t, f.listIDs(t))
+}
+
+// While the experiment is off, a content edit of a message that holds
+// staged files is refused before it changes anything.
+func TestForkStagedFilesQueuedEditDisabled(t *testing.T) {
+	t.Parallel()
+	f := newStagedChatFixture(t, chatstate.StateR0)
+	id := f.upload(t)
+	queuedID := f.queued(t, id)
+	queuedRow := func() database.ChatQueuedMessage {
+		row, err := f.DB.GetChatQueuedMessageByID(f.ctx, database.GetChatQueuedMessageByIDParams{ID: queuedID, ChatID: f.chatID})
+		require.NoError(t, err)
+		return row
+	}
+	before := queuedRow()
+
+	content := stagedContent(t, "edited", nil).RawMessage
+	_, err := f.m.Update(f.ctx, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
+		_, err := tx.EditQueuedMessage(chatstate.EditQueuedMessageInput{
+			QueuedMessageID:         queuedID,
+			Content:                 content,
+			ForkStagedFilesDisabled: true,
+		})
+		return err
+	})
+	require.ErrorIs(t, err, chatstate.ErrStagedFilesDisabled)
+	require.Equal(t, "queued", f.get(t, id).State)
+	require.Equal(t, before, queuedRow())
 }
 
 func TestForkStagedFilesQueuedDeleteReleases(t *testing.T) {

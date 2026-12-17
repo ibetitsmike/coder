@@ -498,6 +498,7 @@ export function useConversationEditingState(deps: {
 		message,
 		attachments,
 		workspaceUploads,
+		forkStagedFileIds,
 		busyBehavior,
 	}: SendChatMessageOptions) => {
 		const sendTarget = target ?? undefined;
@@ -510,6 +511,7 @@ export function useConversationEditingState(deps: {
 			message: answerPrefix + message,
 			attachments,
 			workspaceUploads,
+			forkStagedFileIds,
 			busyBehavior,
 			editingTarget: sendTarget,
 			composerParts: answerPrefix

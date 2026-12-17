@@ -481,7 +481,10 @@ export const getEditableContentPayload = (
 		parseAsyncAnswerContent(content)?.text ??
 		getMessageText(content);
 	const parsed = parseMessageContent(content);
-	const fileBlocks = parsed.blocks.filter(isEditableUserMessageFileBlock);
+	const fileBlocks: TypesGen.ChatMessagePart[] = [
+		...parsed.blocks.filter(isEditableUserMessageFileBlock),
+		...(content ?? []).filter((part) => part.type === "fork-staged-file"),
+	];
 	return {
 		text,
 		fileBlocks: fileBlocks.length > 0 ? fileBlocks : undefined,

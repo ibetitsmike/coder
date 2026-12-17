@@ -21,6 +21,10 @@ import { useChatDraftAttachments } from "../hooks/useChatDraftAttachments";
 import { chatWidthClass, useChatFullWidth } from "../hooks/useChatFullWidth";
 import { useFileAttachments } from "../hooks/useFileAttachments";
 import {
+	useForkEditStagedFiles,
+	useForkStagedFiles,
+} from "../hooks/useForkStagedFiles";
+import {
 	isWorkspaceUploadInProgress,
 	useWorkspaceFileUploads,
 	type WorkspaceFileUpload,
@@ -342,6 +346,8 @@ export type SendChatMessageOptions = {
 	message: string;
 	attachments?: readonly PendingAttachment[];
 	workspaceUploads?: readonly PendingWorkspaceUpload[];
+	// Files staged until the chat has a workspace (fork-staged-attachments).
+	forkStagedFileIds?: readonly string[];
 	busyBehavior?: TypesGen.ChatBusyBehavior;
 };
 
@@ -739,6 +745,11 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 	const modeWorkspaceUploads = isEditing
 		? editWorkspaceUploads
 		: composeWorkspaceUploads;
+	const forkStaged = useForkStagedFiles(chatId, !isEditing);
+	const forkEditStaged = useForkEditStagedFiles(
+		editingFileBlocks,
+		editingTarget?.kind === "queued",
+	);
 	// The attachments of a send in flight. Until the send settles, the composer
 	// hides them and all workspace uploads, and shows attachments added since.
 	// An edit sets none, because the composer shows the compose draft during it.
@@ -796,9 +807,15 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 					const hasActiveUploads =
 						attachments.some((file) =>
 							isUploadInProgress(uploadStates.get(file)),
-						) || visibleWorkspaceUploads.some(isWorkspaceUploadInProgress);
+						) ||
+						visibleWorkspaceUploads.some(isWorkspaceUploadInProgress) ||
+						forkStaged.isUploading;
 					if (hasActiveUploads) {
 						toast.warning("Wait for file uploads to finish before sending.");
+						return;
+					}
+					if (forkStaged.isLoadingList) {
+						toast.warning("Wait for staged files to load before sending.");
 						return;
 					}
 					// Collect uploaded attachment metadata for the optimistic
@@ -853,19 +870,26 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 							? pendingWorkspaceUploads
 							: undefined;
 					setSubmittedAttachments(isEditing ? null : attachments);
+					const forkStagedFileIds = isEditing
+						? forkEditStaged.ids
+						: forkStaged.beginSend();
 					try {
 						await onSend({
 							message,
 							attachments: attachmentsArg,
 							workspaceUploads: workspaceUploadsArg,
+							forkStagedFileIds:
+								forkStagedFileIds.length > 0 ? forkStagedFileIds : undefined,
 							busyBehavior,
 						});
 					} catch {
 						// Attachments preserved for retry on failure.
 						setSubmittedAttachments(null);
+						forkStaged.endSend(forkStagedFileIds);
 						return;
 					}
 					setSubmittedAttachments(null);
+					forkStaged.endSend(forkStagedFileIds);
 					if (isEditing) {
 						editAttachments.resetAttachments();
 						resetEditWorkspaceUploads();
@@ -894,6 +918,21 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 					: undefined,
 				onRemove: handleRemoveWorkspaceUpload,
 			}}
+			forkStagedFiles={
+				forkStaged.isActive
+					? {
+							entries: forkStaged.entries,
+							listError: forkStaged.listError,
+							onReload: forkStaged.reloadList,
+							onStage:
+								canUploadWorkspaceFiles || isInputDisabled
+									? undefined
+									: forkStaged.stage,
+							onRetry: forkStaged.retry,
+							onRemove: forkStaged.remove,
+						}
+					: forkEditStaged.props
+			}
 			inputRef={inputRef}
 			initialValue={initialValue}
 			initialEditorState={initialEditorState}

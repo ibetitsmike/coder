@@ -20,12 +20,17 @@ import (
 // expired, still uploading or held by another message.
 var ErrStagedFilesUnavailable = xerrors.New("staged attachment unavailable")
 
+// ErrStagedFilesDisabled reports a content edit of a queued message that
+// holds staged attachments while the experiment is off. The client cannot
+// show those files then, so the edit would remove them unseen.
+var ErrStagedFilesDisabled = xerrors.New("staged attachments are disabled")
+
 // forkStagedFilePartType is the message part type of a staged attachment.
 const forkStagedFilePartType = string(codersdk.ChatMessagePartTypeForkStagedFile)
 
 // forkHoldsStagedFiles reports whether stored message content has a staged
 // attachment part. Content that does not parse counts as holding one, so
-// its files are still released or promoted.
+// its files are still removed or promoted.
 func forkHoldsStagedFiles(content []byte) bool {
 	if !bytes.Contains(content, []byte(forkStagedFilePartType)) {
 		return false
@@ -67,24 +72,39 @@ func (tx *Tx) forkQueueStagedFiles(queuedMessageID int64, ids []uuid.UUID) error
 	return nil
 }
 
-// forkEditQueuedStagedFiles makes the staged files of a queued message
-// match its new content. A file that stays keeps its pin. oldContent is
-// the stored content before the edit; only content that held a staged
-// part can hold files to release.
-func (tx *Tx) forkEditQueuedStagedFiles(queuedMessageID int64, oldContent []byte, ids []uuid.UUID) error {
-	if !forkHoldsStagedFiles(oldContent) {
+// forkEditQueuedStagedFiles makes the staged files of a queued row match
+// the edit's new content. A file that stays keeps its pin. A removed file
+// is deleted and its upload ID is canceled, so neither the file nor a late
+// retry of its upload can attach to a later message. Only a row whose
+// stored content held a staged part can hold files to remove. While staged
+// files are disabled, such a row cannot be edited.
+func (tx *Tx) forkEditQueuedStagedFiles(row database.ChatQueuedMessage, input EditQueuedMessageInput) error {
+	queuedMessageID, ids := row.ID, input.ForkStagedFileIDs
+	if !forkHoldsStagedFiles(row.Content) {
 		return tx.forkQueueStagedFiles(queuedMessageID, ids)
+	}
+	if input.ForkStagedFilesDisabled {
+		return ErrStagedFilesDisabled
 	}
 	fdb, err := forkdb.From(tx.store)
 	if err != nil {
 		return xerrors.Errorf("fork queries: %w", err)
 	}
-	if _, err := fdb.ReleaseChatStagedFilesFromQueuedMessage(tx.ctx, forkdb.ReleaseChatStagedFilesFromQueuedMessageParams{
+	// The upload IDs lock before the files, in the order that a reserve
+	// or cancel of an upload takes them.
+	if _, err := fdb.CancelChatStagedFileUploadsRemovedFromQueuedMessage(tx.ctx, forkdb.CancelChatStagedFileUploadsRemovedFromQueuedMessageParams{
 		ChatID:          tx.chatID,
 		QueuedMessageID: queuedMessageID,
 		KeepIds:         ids,
 	}); err != nil {
-		return xerrors.Errorf("release staged files: %w", err)
+		return xerrors.Errorf("cancel removed staged uploads: %w", err)
+	}
+	if _, err := fdb.DeleteChatStagedFilesRemovedFromQueuedMessage(tx.ctx, forkdb.DeleteChatStagedFilesRemovedFromQueuedMessageParams{
+		ChatID:          tx.chatID,
+		QueuedMessageID: queuedMessageID,
+		KeepIds:         ids,
+	}); err != nil {
+		return xerrors.Errorf("delete removed staged files: %w", err)
 	}
 	return tx.forkQueueStagedFiles(queuedMessageID, ids)
 }

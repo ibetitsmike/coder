@@ -50,6 +50,9 @@ export const buildPendingContent = ({
 				workspace_file_workspace_id: part.workspace_file_workspace_id ?? "",
 			};
 		}
+		if (part.type === "fork-staged-file") {
+			return { type: "fork-staged-file", file_id: part.file_id };
+		}
 		const fileId = part.file_id ?? "";
 		return (
 			existingFilePartsByID.get(fileId) ?? {

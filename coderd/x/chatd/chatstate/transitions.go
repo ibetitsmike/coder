@@ -1136,6 +1136,9 @@ type EditQueuedMessageInput struct {
 	MaxFileLinks            int
 	// ForkStagedFileIDs are the staged files that Content holds.
 	ForkStagedFileIDs []uuid.UUID
+	// ForkStagedFilesDisabled refuses a content edit of a row that holds
+	// staged files.
+	ForkStagedFilesDisabled bool
 	// Editing begins (true) or ends (false) the row's edit.
 	Editing *bool
 }
@@ -1180,7 +1183,7 @@ func (tx *Tx) EditQueuedMessage(input EditQueuedMessageInput) (EditQueuedMessage
 	}
 	var result EditQueuedMessageResult
 	if input.Content != nil {
-		if err := tx.forkEditQueuedStagedFiles(row.ID, row.Content, input.ForkStagedFileIDs); err != nil {
+		if err := tx.forkEditQueuedStagedFiles(row, input); err != nil {
 			return EditQueuedMessageResult{}, err
 		}
 		modelConfig := row.ModelConfigID
