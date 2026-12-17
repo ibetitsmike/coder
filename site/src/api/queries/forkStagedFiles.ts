@@ -9,6 +9,20 @@ import type {
 export const forkChatStagedFilesKey = (chatId: string) =>
 	["chats", "fork-staged-files", chatId] as const;
 
+let stagedFilesSequence = 0;
+
+/**
+ * Returns a number larger than any earlier one. A list whose requestSeq is
+ * larger than the number taken when a change settled was requested after
+ * it, so the list already shows the change.
+ */
+export const nextForkStagedFilesSeq = (): number => ++stagedFilesSequence;
+
+export type ForkChatStagedFilesList = {
+	files: readonly ForkChatStagedFile[];
+	requestSeq: number;
+};
+
 // A file in one of these states waits for a workspace and changes without
 // any action of the user. An uploading row is left out: the browser that
 // streams it already knows its progress, and an interrupted one only waits
@@ -32,6 +46,10 @@ const pollInterval = (files: readonly ForkChatStagedFile[] | undefined) => {
 export const forkChatStagedFiles = (chatId: string) =>
 	queryOptions({
 		queryKey: forkChatStagedFilesKey(chatId),
-		queryFn: ({ signal }) => getForkChatStagedFiles(chatId, signal),
-		refetchInterval: ({ state }) => pollInterval(state.data),
+		queryFn: async ({ signal }): Promise<ForkChatStagedFilesList> => {
+			const requestSeq = nextForkStagedFilesSeq();
+			const files = await getForkChatStagedFiles(chatId, signal);
+			return { files, requestSeq };
+		},
+		refetchInterval: ({ state }) => pollInterval(state.data?.files),
 	});
