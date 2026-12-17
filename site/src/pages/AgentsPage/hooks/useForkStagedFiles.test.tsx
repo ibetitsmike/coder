@@ -24,10 +24,12 @@ const chatId = "chat-1";
 const stagedFile = (
 	id: string,
 	state: ForkChatStagedFile["state"] = "staged",
+	uploadId?: string,
 ): ForkChatStagedFile => ({
 	...MockForkChatStagedFile,
 	id,
 	chat_id: chatId,
+	upload_id: uploadId,
 	name: `${id}.zip`,
 	state,
 });
@@ -160,16 +162,47 @@ describe("useForkStagedFiles", () => {
 
 		await waitFor(() => expect(result.current.sendableIds).toEqual(["a"]));
 		expect(upload).toHaveBeenCalledTimes(2);
+		const [first, second] = upload.mock.calls.map(([, , options]) => options);
+		expect(second.uploadId).toBe(first.uploadId);
 		expect(result.current.entries).toMatchObject([{ id: "a" }]);
 	});
 
-	it("shows a file stored by an upload whose response was lost", async () => {
+	it("shows one chip for an upload whose response was lost", async () => {
+		const upload = vi
+			.spyOn(stagedApi, "uploadForkChatStagedFile")
+			.mockRejectedValue(new Error("Network Error"));
+		const { list, result } = renderStaged();
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+		list.mockImplementation(async () => [
+			stagedFile("a", "staged", upload.mock.calls[0][2].uploadId),
+		]);
+
+		act(() => result.current.stage([zip("a.zip")]));
+
+		await waitFor(() => expect(result.current.sendableIds).toEqual(["a"]));
+		expect(result.current.entries).toMatchObject([
+			{ id: "a", status: "staged" },
+		]);
+		expect(result.current.entries).toHaveLength(1);
+
+		// Removing the stored file must not bring the failed chip back.
+		const remove = vi
+			.spyOn(stagedApi, "deleteForkChatStagedFile")
+			.mockResolvedValue(undefined);
+		list.mockResolvedValue([]);
+		act(() => result.current.remove("a"));
+		await waitFor(() => expect(remove).toHaveBeenCalledWith(chatId, "a"));
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+		expect(result.current.entries).toEqual([]);
+	});
+
+	it("keeps a failed upload apart from another file of the same name", async () => {
 		vi.spyOn(stagedApi, "uploadForkChatStagedFile").mockRejectedValue(
 			new Error("Network Error"),
 		);
 		const { list, result } = renderStaged();
 		await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
-		list.mockResolvedValue([stagedFile("a")]);
+		list.mockResolvedValue([stagedFile("a", "staged", "other-upload")]);
 
 		act(() => result.current.stage([zip("a.zip")]));
 
@@ -193,24 +226,75 @@ describe("useForkStagedFiles", () => {
 		expect(result.current.entries).toMatchObject([{ id: "a" }]);
 	});
 
-	it("aborts an upload in flight when its chip is removed", async () => {
-		let signal: AbortSignal | undefined;
+	it("cancels an upload in flight when its chip is removed", async () => {
+		let options: { uploadId: string; signal?: AbortSignal } | undefined;
 		vi.spyOn(stagedApi, "uploadForkChatStagedFile").mockImplementation(
-			(_, __, options) => {
-				signal = options.signal;
+			(_, __, uploadOptions) => {
+				options = uploadOptions;
 				return new Promise(() => {});
 			},
 		);
+		const cancelUpload = createDeferred<undefined>();
+		const cancel = vi
+			.spyOn(stagedApi, "cancelForkChatStagedFileUpload")
+			.mockImplementation(() => cancelUpload.promise);
 		const remove = vi.spyOn(stagedApi, "deleteForkChatStagedFile");
-		const { result } = renderStaged();
+		const { list, queryClient, result } = renderStaged();
 
 		act(() => result.current.stage([zip("a.zip")]));
-		await waitFor(() => expect(signal).toBeDefined());
+		await waitFor(() => expect(options).toBeDefined());
+		const uploadId = options?.uploadId ?? "";
 		act(() => result.current.remove(result.current.entries[0].id));
 
-		expect(signal?.aborted).toBe(true);
+		expect(options?.signal?.aborted).toBe(true);
 		expect(result.current.entries).toEqual([]);
+		await waitFor(() => expect(cancel).toHaveBeenCalledWith(chatId, uploadId));
 		expect(remove).not.toHaveBeenCalled();
+
+		// The server stored the file before the cancel reached it. A list
+		// in the meantime must not offer it for sending.
+		list.mockResolvedValue([stagedFile("a", "staged", uploadId)]);
+		act(() => {
+			void queryClient.invalidateQueries({
+				queryKey: forkChatStagedFilesKey(chatId),
+			});
+		});
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		expect(result.current.sendableIds).toEqual([]);
+		expect(result.current.entries).toEqual([]);
+
+		const calls = list.mock.calls.length;
+		list.mockResolvedValue([]);
+		await act(async () => cancelUpload.resolve(undefined));
+		await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(calls));
+		expect(result.current.entries).toEqual([]);
+	});
+
+	it("shows a removed upload again when its cancel fails", async () => {
+		let uploadId = "";
+		vi.spyOn(stagedApi, "uploadForkChatStagedFile").mockImplementation(
+			(_, __, options) => {
+				uploadId = options.uploadId;
+				return new Promise(() => {});
+			},
+		);
+		vi.spyOn(stagedApi, "cancelForkChatStagedFileUpload").mockRejectedValue(
+			new Error("Cancel failed"),
+		);
+		const toastError = vi.spyOn(toast, "error");
+		const { list, result } = renderStaged();
+
+		act(() => result.current.stage([zip("a.zip")]));
+		await waitFor(() => expect(uploadId).not.toBe(""));
+		list.mockResolvedValue([stagedFile("a", "staged", uploadId)]);
+		act(() => result.current.remove(result.current.entries[0].id));
+
+		await waitFor(() =>
+			expect(result.current.entries).toMatchObject([
+				{ id: "a", status: "staged" },
+			]),
+		);
+		expect(toastError).toHaveBeenCalledTimes(1);
 	});
 
 	it("holds back overlapping removals and restores the one that fails", async () => {
