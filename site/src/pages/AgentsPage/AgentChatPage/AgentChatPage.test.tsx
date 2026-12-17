@@ -1,4 +1,10 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { defaultScheduler, notifyManager } from "react-query";
@@ -40,6 +46,10 @@ import {
 	mockApiError,
 } from "#/testHelpers/entities";
 import { MockChatDescendantQuestion } from "#/testHelpers/forkChatQuestions";
+import {
+	MockInlineCommentPayload,
+	MockInlineCommentSource,
+} from "#/testHelpers/forkVersionedParts";
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { MockResizeObserver } from "#/testHelpers/resizeObserver";
 import { server } from "#/testHelpers/server";
@@ -1336,6 +1346,89 @@ describe("AgentChatPage", () => {
 				},
 			),
 		);
+	});
+
+	describe("comments on a selected reply", () => {
+		const otherChat: Chat = { ...MockChat, id: "other-chat" };
+		const renderCommentChat = () => {
+			vi.spyOn(API, "getExperiments").mockResolvedValue([
+				"fork-versioned-parts",
+			]);
+			mockChatPageApi(MockChat);
+			vi.spyOn(API.experimental, "getChat").mockImplementation(async (id) =>
+				id === otherChat.id ? otherChat : MockChat,
+			);
+			vi.spyOn(API.experimental, "getChatMessages").mockImplementation(
+				async (id) => ({
+					messages:
+						id === MockChat.id
+							? [{ ...MockInlineCommentSource, chat_id: MockChat.id }]
+							: [],
+					queued_messages: [],
+					has_more: false,
+					snapshot_version: 1,
+				}),
+			);
+			const createChatMessage = vi
+				.spyOn(API.experimental, "createChatMessage")
+				.mockResolvedValue({ queued: false });
+			const { router } = renderChatPage(MockChat);
+			return { router, createChatMessage, user: userEvent.setup() };
+		};
+		const openComment = async (user: ReturnType<typeof userEvent.setup>) => {
+			const text = "Use staging. The fallback is prod.";
+			const node = (await screen.findByText(text)).firstChild;
+			if (!node) {
+				throw new Error("no reply text");
+			}
+			act(() => {
+				document.getSelection()?.setBaseAndExtent(node, 0, node, 12);
+				document.dispatchEvent(new Event("selectionchange"));
+			});
+			// A click keeps the selection that userEvent's pointer would clear.
+			fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
+			await user.type(screen.getByPlaceholderText("Add a comment..."), "Why?");
+		};
+		const send = async (user: ReturnType<typeof userEvent.setup>) => {
+			// Lexical does not handle userEvent keystrokes in jsdom; a paste goes
+			// through its input path.
+			await user.click(screen.getByRole("textbox", { name: "Chat message" }));
+			await user.paste("hello");
+			await user.click(screen.getByRole("button", { name: "Send" }));
+		};
+
+		it("sends the comment with the message", async () => {
+			const { createChatMessage, user } = renderCommentChat();
+			await openComment(user);
+			await user.keyboard("{Enter}");
+			await send(user);
+
+			await waitFor(() => expect(createChatMessage).toHaveBeenCalledTimes(1));
+			expect(createChatMessage.mock.calls[0]?.[1].content).toEqual([
+				{
+					type: "inline-comment",
+					inline_comment: { ...MockInlineCommentPayload, comment: "Why?" },
+				},
+				{ type: "text", text: "hello" },
+			]);
+		});
+
+		it("drops an open comment when the user switches chats", async () => {
+			const { router, createChatMessage, user } = renderCommentChat();
+			await openComment(user);
+			await act(() => router.navigate(`/agents/${otherChat.id}`));
+			await waitForLoadedChat();
+			// Submit the form if it survived the switch.
+			act(() => screen.queryByPlaceholderText("Add a comment...")?.focus());
+			await user.keyboard("{Enter}");
+			await send(user);
+
+			await waitFor(() => expect(createChatMessage).toHaveBeenCalledTimes(1));
+			expect(createChatMessage.mock.calls[0]?.[0]).toBe(otherChat.id);
+			expect(createChatMessage.mock.calls[0]?.[1].content).toEqual([
+				{ type: "text", text: "hello" },
+			]);
+		});
 	});
 
 	describe("open_preview results", () => {
