@@ -99,6 +99,11 @@ type Querier interface {
 	// received no chunk for idle_seconds. A delivery that holds a live lease
 	// stays. The chunks go with their file. It runs on the database clock that
 	// stamps expires_at and updated_at.
+	//
+	// The batch locks its rows and skips the rows that another transaction
+	// holds, such as a chunk append or a lease renewal in progress. A row that
+	// such a transaction changed before the lock is granted is checked again on
+	// its new version, so a refreshed upload or lease stays.
 	DeleteExpiredChatStagedFiles(ctx context.Context, arg DeleteExpiredChatStagedFilesParams) (int64, error)
 	// Deletes a batch of the link codes past their expiry, on the database clock
 	// that ConsumePluginLinkCode checks. A code nobody entered stays until then.

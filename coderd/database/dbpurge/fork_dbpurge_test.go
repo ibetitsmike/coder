@@ -398,7 +398,8 @@ func TestDeleteExpiredChatStagedFiles(t *testing.T) {
 		_, err = sqlDB.ExecContext(ctx, `UPDATE chat_staged_files SET state = $2,
 			expires_at = now() + make_interval(secs => $3::integer),
 			updated_at = now() + make_interval(secs => $4::integer),
-			lease_expires_at = now() + make_interval(secs => $5::integer)
+			lease_expires_at = now() + make_interval(secs => $5::integer),
+			attempt_id = CASE WHEN $2 = 'delivering' THEN gen_random_uuid() END
 			WHERE id = $1`, file.ID, c.state, c.expires, c.updated, c.lease)
 		require.NoError(t, err)
 	}

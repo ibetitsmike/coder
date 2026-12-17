@@ -37,7 +37,8 @@ CREATE TABLE chat_staged_files (
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
-    CHECK (received_bytes BETWEEN 0 AND size_bytes)
+    CHECK (received_bytes BETWEEN 0 AND size_bytes),
+    CHECK (state <> 'delivering' OR (attempt_id IS NOT NULL AND lease_expires_at IS NOT NULL))
 );
 
 COMMENT ON TABLE chat_staged_files IS 'Chat attachments held by the server until the chat has a workspace. size_bytes is reserved against the quota from the start of the upload. Every state but delivered holds its bytes.';

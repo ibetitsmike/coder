@@ -2,12 +2,14 @@ package forkdb_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
@@ -157,6 +159,129 @@ func TestChatStagedFileQuotaLock(t *testing.T) {
 	require.NoError(t, testutil.RequireReceive(ctx, t, secondDone))
 	require.EqualValues(t, 1000, usage.ChatBytes, "the second reservation waits and sees the first one")
 	require.EqualValues(t, 1000, usage.OrganizationBytes)
+}
+
+// TestDeleteExpiredChatStagedFilesSkipsLockedRows holds a refresh of a stale
+// file open in one transaction while the purge runs in another. The purge
+// must skip the row instead of waiting and then deleting the refreshed file.
+func TestDeleteExpiredChatStagedFilesSkipsLockedRows(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		// stale makes the file eligible for the purge.
+		stale string
+		// refresh keeps the file in the open transaction.
+		refresh func(ctx context.Context, tx *sql.Tx, file forkdb.ChatStagedFile) error
+	}{
+		{
+			name:  "UploadChunk",
+			stale: `UPDATE chat_staged_files SET updated_at = now() - interval '1 hour' WHERE id = $1`,
+			refresh: func(ctx context.Context, tx *sql.Tx, file forkdb.ChatStagedFile) error {
+				n, err := forkdb.New(tx).InsertChatStagedFileChunk(ctx, forkdb.InsertChatStagedFileChunkParams{
+					Data: []byte{0x00, 0xff}, StagedFileID: file.ID, ChatID: file.ChatID,
+				})
+				if err == nil && n != 1 {
+					err = xerrors.Errorf("chunk wrote %d rows", n)
+				}
+				return err
+			},
+		},
+		{
+			name: "LeaseRenewal",
+			stale: `UPDATE chat_staged_files SET state = 'delivering', attempt_id = gen_random_uuid(),
+				lease_expires_at = now() - interval '1 minute', expires_at = now() - interval '1 minute' WHERE id = $1`,
+			refresh: func(ctx context.Context, tx *sql.Tx, file forkdb.ChatStagedFile) error {
+				_, err := tx.ExecContext(ctx, `UPDATE chat_staged_files
+					SET lease_expires_at = now() + interval '1 hour' WHERE id = $1`, file.ID)
+				return err
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			db, _, sqlDB := dbtestutil.NewDBWithSQLDB(t)
+			fdb := mustFrom(t, db)
+			ctx := testutil.Context(t, testutil.WaitLong)
+			chat := wakeupTestChat(t, db)
+			purge := forkdb.DeleteExpiredChatStagedFilesParams{IdleSeconds: 60, LimitCount: 100}
+
+			file, err := fdb.InsertChatStagedFile(ctx, forkdb.InsertChatStagedFileParams{
+				ID: uuid.New(), Name: "blob.bin", MediaType: "application/octet-stream",
+				SizeBytes: 1000, RetentionSeconds: 3600, ChatID: chat.ID,
+			})
+			require.NoError(t, err)
+			_, err = sqlDB.ExecContext(ctx, tc.stale, file.ID)
+			require.NoError(t, err)
+
+			tx, err := sqlDB.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback() }()
+			require.NoError(t, tc.refresh(ctx, tx, file))
+
+			type result struct {
+				n   int64
+				err error
+			}
+			purged := make(chan result, 1)
+			go func() {
+				n, err := fdb.DeleteExpiredChatStagedFiles(ctx, purge)
+				purged <- result{n, err}
+			}()
+			waitCtx, cancel := context.WithTimeout(ctx, testutil.WaitShort)
+			defer cancel()
+			select {
+			case r := <-purged:
+				require.NoError(t, r.err)
+				require.Zero(t, r.n, "the purge skips the row that the open transaction holds")
+			case <-waitCtx.Done():
+				require.NoError(t, tx.Commit())
+				r := testutil.RequireReceive(ctx, t, purged)
+				t.Fatalf("the purge waited for the open transaction and then deleted %d rows (err %v)", r.n, r.err)
+			}
+			require.NoError(t, tx.Commit())
+
+			n, err := fdb.DeleteExpiredChatStagedFiles(ctx, purge)
+			require.NoError(t, err)
+			require.Zero(t, n, "the refreshed file stays")
+			_, err = fdb.GetChatStagedFile(ctx, forkdb.GetChatStagedFileParams{ID: file.ID, ChatID: chat.ID})
+			require.NoError(t, err)
+
+			// Once the file goes stale again, the purge reclaims it.
+			_, err = sqlDB.ExecContext(ctx, tc.stale, file.ID)
+			require.NoError(t, err)
+			n, err = fdb.DeleteExpiredChatStagedFiles(ctx, purge)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, n)
+			var chunks int
+			require.NoError(t, sqlDB.QueryRowContext(ctx,
+				`SELECT count(*) FROM chat_staged_file_chunks WHERE staged_file_id = $1`, file.ID).Scan(&chunks))
+			require.Zero(t, chunks, "the chunks go with the file")
+		})
+	}
+}
+
+func TestChatStagedFileDeliveringNeedsLease(t *testing.T) {
+	t.Parallel()
+
+	db, _, sqlDB := dbtestutil.NewDBWithSQLDB(t)
+	fdb := mustFrom(t, db)
+	ctx := testutil.Context(t, testutil.WaitShort)
+	chat := wakeupTestChat(t, db)
+	file, err := fdb.InsertChatStagedFile(ctx, forkdb.InsertChatStagedFileParams{
+		ID: uuid.New(), Name: "blob.bin", MediaType: "application/octet-stream",
+		SizeBytes: 1000, RetentionSeconds: 3600, ChatID: chat.ID,
+	})
+	require.NoError(t, err)
+
+	for _, update := range []string{
+		`UPDATE chat_staged_files SET state = 'delivering', attempt_id = gen_random_uuid() WHERE id = $1`,
+		`UPDATE chat_staged_files SET state = 'delivering', lease_expires_at = now() + interval '1 minute' WHERE id = $1`,
+	} {
+		_, err = sqlDB.ExecContext(ctx, update, file.ID)
+		require.True(t, database.IsCheckViolation(err), "a delivery needs an attempt and a lease: %v", err)
+	}
 }
 
 func TestUpsertChatOrganizationStagedFilePolicy(t *testing.T) {

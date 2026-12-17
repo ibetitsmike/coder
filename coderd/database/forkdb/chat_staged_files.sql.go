@@ -51,9 +51,10 @@ WITH old AS (
     SELECT id
     FROM chat_staged_files
     WHERE (expires_at < now() OR (state = 'uploading' AND updated_at < now() - make_interval(secs => $1::integer)))
-        AND NOT (state = 'delivering' AND lease_expires_at > now())
+        AND NOT (state = 'delivering' AND COALESCE(lease_expires_at > now(), false))
     ORDER BY expires_at
     LIMIT $2::int
+    FOR UPDATE SKIP LOCKED
 )
 DELETE FROM chat_staged_files
 WHERE id IN (SELECT id FROM old)
@@ -68,6 +69,11 @@ type DeleteExpiredChatStagedFilesParams struct {
 // received no chunk for idle_seconds. A delivery that holds a live lease
 // stays. The chunks go with their file. It runs on the database clock that
 // stamps expires_at and updated_at.
+//
+// The batch locks its rows and skips the rows that another transaction
+// holds, such as a chunk append or a lease renewal in progress. A row that
+// such a transaction changed before the lock is granted is checked again on
+// its new version, so a refreshed upload or lease stays.
 func (q *Queries) DeleteExpiredChatStagedFiles(ctx context.Context, arg DeleteExpiredChatStagedFilesParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteExpiredChatStagedFiles, arg.IdleSeconds, arg.LimitCount)
 	if err != nil {
