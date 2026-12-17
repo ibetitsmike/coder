@@ -35,7 +35,6 @@ export const ForkStagedMessageFileChips: React.FC<{
 	parts: readonly ForkStagedMessageFilePart[];
 	/** The chat's staged files by ID, once the list loaded. */
 	files: ReadonlyMap<string, ForkChatStagedFile> | undefined;
-	/** Whether the list could not load. */
 	listFailed?: boolean;
 }> = ({ parts, files, listFailed }) => {
 	const listState = files ? "loaded" : listFailed ? "error" : "loading";
