@@ -59,6 +59,8 @@ type UseForkStagedFilesReturn = {
 	/** Why the list of staged files could not load, if it failed. */
 	listError: string | undefined;
 	reloadList: () => void;
+	/** Whether the first list is still loading, so the staged files are unknown. */
+	isLoadingList: boolean;
 	isUploading: boolean;
 	stage: (files: File[]) => void;
 	/** Uploads a failed file again. */
@@ -405,6 +407,7 @@ export function useForkStagedFiles(
 				refetchList(chatId);
 			}
 		},
+		isLoadingList: active && listQuery.isPending,
 		isUploading: local.some((upload) => upload.status === "uploading"),
 		stage,
 		retry,

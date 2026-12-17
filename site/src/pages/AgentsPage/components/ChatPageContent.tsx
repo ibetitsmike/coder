@@ -814,6 +814,10 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 						toast.warning("Wait for file uploads to finish before sending.");
 						return;
 					}
+					if (forkStaged.isLoadingList) {
+						toast.warning("Wait for staged files to load before sending.");
+						return;
+					}
 					// Collect uploaded attachment metadata for the optimistic
 					// transcript builder while keeping the server payload
 					// shape unchanged downstream.

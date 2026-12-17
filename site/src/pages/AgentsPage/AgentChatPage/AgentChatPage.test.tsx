@@ -1176,6 +1176,42 @@ describe("AgentChatPage", () => {
 				).not.toBeInTheDocument();
 			});
 
+			it("a send waits for the first list of staged files", async () => {
+				vi.spyOn(API, "getExperiments").mockResolvedValue([
+					"fork-staged-attachments",
+				]);
+				const list = Promise.withResolvers<undefined>();
+				server.use(
+					http.get("/api/v2/chats/fork/:chatId/staged-files", async () => {
+						await list.promise;
+						return HttpResponse.json([
+							{ ...heldFiles[0], state: "staged" as const },
+						]);
+					}),
+				);
+				const toastWarning = vi.spyOn(toast, "warning");
+				const createChatMessage = vi
+					.spyOn(API.experimental, "createChatMessage")
+					.mockResolvedValue({ queued: false });
+				const page = renderQueuedChat({ queuedMessages: [] });
+				await page.type("next");
+				await page.user.click(screen.getByRole("button", { name: "Send" }));
+				await waitFor(() =>
+					expect(toastWarning).toHaveBeenCalledWith(
+						"Wait for staged files to load before sending.",
+					),
+				);
+				expect(createChatMessage).not.toHaveBeenCalled();
+
+				list.resolve(undefined);
+				await screen.findByRole("button", { name: "Remove big.bin" });
+				await page.user.click(screen.getByRole("button", { name: "Send" }));
+				await waitFor(() => expect(createChatMessage).toHaveBeenCalledTimes(1));
+				expect(stagedIds(createChatMessage.mock.calls[0][1].content)).toEqual([
+					"staged-1",
+				]);
+			});
+
 			it("without the experiment, the server refuses the edit and the page reports it", async () => {
 				const message =
 					"This queued message holds staged attachments and cannot be edited while they are disabled.";
