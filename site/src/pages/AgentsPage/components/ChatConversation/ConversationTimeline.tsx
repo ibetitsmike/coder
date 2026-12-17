@@ -668,6 +668,7 @@ export const ConversationTimeline = memo<ConversationTimelineProps>(
 				evictedFileIds={evictedFileIds}
 				entries={parsedMessages}
 				liveBlocks={liveBlocks}
+				scrollToMessage={scrollToMessage}
 			>
 				<LightboxHost>
 					{layout.items.map((item) => {

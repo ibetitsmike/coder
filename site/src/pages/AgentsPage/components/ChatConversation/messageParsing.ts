@@ -21,6 +21,7 @@ import {
 } from "../ChatElements/tools/subagentDescriptor";
 import { serializeMessageDraft } from "../ChatMessageInput/SkillInvocationNode";
 import { appendResponseText, appendTextBlock } from "./blockUtils";
+import { forkTagResponseSources } from "./forkInlineComments";
 import type {
 	MergedTool,
 	ParsedMessageContent,
@@ -508,7 +509,10 @@ export const parseMessagesWithMergedTools = (
 ): ParsedMessageEntry[] => {
 	const rawParsed = messages.map((message) => ({
 		message,
-		parsed: parseMessageContent(message.content),
+		parsed: forkTagResponseSources(
+			message,
+			parseMessageContent(message.content),
+		),
 	}));
 
 	// Results not yet claimed by a call, gathered walking backward.

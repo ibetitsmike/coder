@@ -110,15 +110,18 @@ Otherwise it renders the blocks from `text`, so the content appears once either 
 
 - A `question-answer` payload shows under the Answer label.
   A secret answer shows a fixed notice, never the stored text, and a declined answer says so.
-- An `inline-comment` payload shows the quote as a Markdown quote, then the comment.
+- An `inline-comment` payload shows each quote, then its comment, in the order the user sent them, under one label.
+  The quote shows as the plain text the user selected.
 - With the experiment on, a message with any origin other than `user` shows one label that names every origin its text parts record, in order, such as "From an automation and an integration".
 
 A message can hold more than one part, with these limits:
 
 - An attachment or another part that isn't text doesn't block the payload of the first text part.
 - Adjacent text parts join one rendered block.
-  When text comes before a versioned part, or two versioned parts follow each other, the block isn't the part's `text`, so every part renders once from its `text`.
-- Only the first text part's payload renders.
+  When text comes before a versioned part, or two answers follow each other, the block doesn't start with the part's `text`, so every part renders once from its `text`.
+- The inline comments that lead a message's text parts all render from their payloads when the first block starts with their joined `text`.
+  The rest of that block renders as the message body.
+- Only the first text part's answer, or the leading run of comments, renders from its payload.
   A later versioned part renders from its `text`.
 - The label belongs to the message, not to each part, so it doesn't say which origin wrote which line.
 
@@ -131,6 +134,23 @@ Text is read as an envelope only when every text part has origin `agent`, or, as
 Text the user typed that looks like an envelope stays text, and so does an envelope whose parts mix the agent's text with the user's, an automation's or a legacy part's.
 The timeline, the copy text, the queue preview and the edit draft apply the same rule.
 A legacy row has no origin and otherwise reads as before this contract.
+
+#### Jump to a quote
+
+With the experiment on, the timeline marks each response block of a reply with the reply's ID and the index of the first `text` part that the block renders.
+A client counts a comment's `source_part_index` and `occurrence` the same way: the part is that first text part, and the occurrence counts the quote, overlapping matches included, in the block's rendered text.
+The code is in `site/src/pages/AgentsPage/components/ChatConversation/forkInlineComments.ts` and `ForkInlineCommentSources.tsx`.
+
+A comment in the timeline shows a Go to quote button only when the quoted reply is loaded and its part at `source_part_index` is `text`.
+The button does one of these:
+
+- When the block renders the quote at that occurrence, it scrolls to the block's row and selects the quote.
+- When the block renders the quote fewer times, it scrolls to the block's row without a selection.
+- When the block isn't in the page, such as when the timeline merged it with another block or hasn't drawn its row, it scrolls to the message's first row without a selection.
+
+A long reply scrolls to the start of its row, not to the quote.
+A collapsed block of tool calls doesn't open, so a quote inside it may not come into view.
+With the experiment off, the timeline marks nothing and shows no button.
 
 ## Audience
 

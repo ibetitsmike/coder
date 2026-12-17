@@ -213,10 +213,17 @@ export const decodeForkInlineComment = (
 	};
 };
 
-/** The payload of a message's first text part, with the text it replaces. */
+/**
+ * The payload of a message's first text part, or of the run of inline-comment
+ * parts that leads the message, with the text it replaces.
+ */
 type ForkPartPayload =
 	| { kind: "question-answer"; text: string; answer: ChatQuestionAnswerPayload }
-	| { kind: "inline-comment"; text: string; comment: ChatInlineCommentPayload };
+	| {
+			kind: "inline-comment";
+			text: string;
+			comments: readonly ChatInlineCommentPayload[];
+	  };
 
 /** What a user message's versioned parts tell its renderer. */
 export type ForkMessageParts = {
@@ -230,8 +237,32 @@ export type ForkMessageParts = {
 };
 
 /**
- * Reads the origins of a message and the payload of its first text part. Only
- * that part's payload renders: a later versioned part renders from its text.
+ * Returns the inline comments that the message's text parts start with, in
+ * order, and their joined text. The run ends at the first part that is not a
+ * decodable inline comment.
+ */
+const getLeadingInlineComments = (
+	content: readonly ChatMessagePart[],
+): { text: string; comments: ChatInlineCommentPayload[] } => {
+	const comments: ChatInlineCommentPayload[] = [];
+	let text = "";
+	const start = content.findIndex((part) => part.type === "text");
+	for (const part of content.slice(start)) {
+		const comment =
+			part.type === "text" ? decodeForkInlineComment(part) : undefined;
+		if (part.type !== "text" || !comment) {
+			break;
+		}
+		comments.push(comment);
+		text += part.text;
+	}
+	return { text, comments };
+};
+
+/**
+ * Reads the origins of a message and the payload of its first text part, or
+ * of the inline comments that lead it. Only those payloads render: a later
+ * versioned part renders from its text.
  */
 export const getForkMessageParts = (
 	content: readonly ChatMessagePart[] | undefined,
@@ -252,14 +283,15 @@ export const getForkMessageParts = (
 			payload: { kind: "question-answer", text: firstText.text, answer },
 		};
 	}
-	const comment = decodeForkInlineComment(firstText);
+	const { text, comments } = getLeadingInlineComments(content ?? []);
 	return {
 		origin,
 		origins,
 		mayBeFamilyMessage,
-		payload: comment
-			? { kind: "inline-comment", text: firstText.text, comment }
-			: undefined,
+		payload:
+			comments.length > 0
+				? { kind: "inline-comment", text, comments }
+				: undefined,
 	};
 };
 
@@ -274,15 +306,4 @@ export const getForkAnswerBody = (
 		return "Declined to answer.";
 	}
 	return answer.body ?? "";
-};
-
-/** Renders an inline-comment payload as a Markdown quote and the comment. */
-export const getForkInlineCommentMarkdown = (
-	comment: ChatInlineCommentPayload,
-): string => {
-	const quote = comment.quote
-		.split("\n")
-		.map((line) => `> ${line}`)
-		.join("\n");
-	return `${quote}\n\n${comment.comment}`;
 };

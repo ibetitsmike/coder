@@ -4,6 +4,7 @@
 // experiment, so UserMessageContent.tsx, an upstream file, only calls into it.
 
 import type React from "react";
+import type { ChatInlineCommentPayload } from "#/api/typesGenerated";
 import { ForkChatLink } from "../ChatElements/tools/ForkChatLink";
 import {
 	type FamilyMessage,
@@ -13,10 +14,10 @@ import { useForkExperiment } from "../ChatElements/tools/forkToolUtils";
 import {
 	type ForkMessageParts,
 	getForkAnswerBody,
-	getForkInlineCommentMarkdown,
 	getForkOriginLabel,
 	isForkUserOrigin,
 } from "../ChatElements/tools/forkVersionedParts";
+import { ForkInlineCommentList } from "./ForkInlineCommentSources";
 import type { UserInlineRenderBlock } from "./messageHelpers";
 
 type ForkFamilyMessageHeaderProps = {
@@ -44,6 +45,8 @@ type ForkUserInlineContent = UserInlineContent & {
 	familyMessage: FamilyMessage | undefined;
 	/** Names where the message came from, or what its payload is. */
 	label: string | undefined;
+	/** The inline comments that lead the message, rendered with their quotes. */
+	comments?: readonly ChatInlineCommentPayload[];
 };
 
 /** Shows the family header, or the label of the message's origin or payload. */
@@ -56,30 +59,39 @@ export const ForkMessageHeader: React.FC<{
 	if (!content.label) {
 		return null;
 	}
-	return (
+	const label = (
 		<span className="block text-xs text-content-secondary">
 			{content.label}
 		</span>
 	);
+	if (!content.comments) {
+		return label;
+	}
+	return (
+		<div className="flex flex-col gap-2">
+			{label}
+			<ForkInlineCommentList comments={content.comments} />
+		</div>
+	);
 };
 
-// The payload replaces the first block only when that block is exactly the
-// part's text, so the message shows the part once, from the payload or from
-// its text.
+// An answer replaces the first block only when that block is exactly the
+// part's text. Inline comments replace the start of the first block that is
+// exactly their parts' text, and the rest of the block stays as the body. So
+// the message shows each part once, from its payload or from its text.
 const renderForkPayload = (
 	blocks: readonly UserInlineRenderBlock[],
 	parts: ForkMessageParts,
-): (UserInlineContent & { label: string | undefined }) | undefined => {
+): Omit<ForkUserInlineContent, "familyMessage"> | undefined => {
 	const [firstBlock, ...restBlocks] = blocks;
 	const { payload } = parts;
-	if (
-		!payload ||
-		firstBlock?.type !== "response" ||
-		firstBlock.text !== payload.text
-	) {
+	if (!payload || firstBlock?.type !== "response") {
 		return undefined;
 	}
 	if (payload.kind === "question-answer") {
+		if (firstBlock.text !== payload.text) {
+			return undefined;
+		}
 		return {
 			isAsyncAnswer: true,
 			label: undefined,
@@ -89,13 +101,24 @@ const renderForkPayload = (
 			],
 		};
 	}
+	if (!firstBlock.text.startsWith(payload.text)) {
+		return undefined;
+	}
+	const remainder = firstBlock.text.slice(payload.text.length).trim();
+	// An empty block list renders the whole message from its text, so a
+	// message of comments alone keeps an empty block.
+	const bodyBlocks =
+		remainder || restBlocks.length === 0
+			? [{ ...firstBlock, text: remainder }, ...restBlocks]
+			: restBlocks;
 	return {
 		isAsyncAnswer: false,
-		label: "Comment on a quote",
-		blocks: [
-			{ ...firstBlock, text: getForkInlineCommentMarkdown(payload.comment) },
-			...restBlocks,
-		],
+		label:
+			payload.comments.length === 1
+				? "Comment on a quote"
+				: "Comments on quotes",
+		comments: payload.comments,
+		blocks: bodyBlocks,
 	};
 };
 
