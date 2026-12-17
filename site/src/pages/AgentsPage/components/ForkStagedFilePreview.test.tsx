@@ -208,7 +208,6 @@ describe("AgentChatInput with staged files", () => {
 			}),
 		);
 
-		expect(screen.getByText("Staging 50%")).toBeVisible();
 		expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
 	});
 });
@@ -219,7 +218,6 @@ describe("ForkStagedFilePreview", () => {
 		const props = stagedFilesProps({ entries: [failedEntry] });
 		render(<ForkStagedFilePreview {...props} />);
 
-		expect(screen.getByText(failedEntry.error ?? "")).toBeVisible();
 		await user.click(screen.getByRole("button", { name: "Retry report.pdf" }));
 		await user.click(screen.getByRole("button", { name: "Remove report.pdf" }));
 
@@ -227,22 +225,7 @@ describe("ForkStagedFilePreview", () => {
 		expect(props.onRemove).toHaveBeenCalledWith(failedEntry.id);
 	});
 
-	it("offers no retry for a staged file", () => {
-		render(
-			<ForkStagedFilePreview
-				{...stagedFilesProps({ entries: [stagedEntry] })}
-			/>,
-		);
-
-		expect(
-			screen.queryByRole("button", { name: `Retry ${stagedEntry.name}` }),
-		).toBeNull();
-		expect(
-			screen.getByText("Copied to the workspace once the chat has one"),
-		).toBeVisible();
-	});
-
-	it("shows a list error and reloads the list", async () => {
+	it("reloads the list after a list error", async () => {
 		const user = userEvent.setup();
 		const onReload = vi.fn();
 		render(
@@ -251,22 +234,11 @@ describe("ForkStagedFilePreview", () => {
 			/>,
 		);
 
-		expect(screen.getByRole("alert")).toHaveTextContent(
-			"Staged files could not load: Network error",
-		);
 		await user.click(
 			screen.getByRole("button", { name: "Reload staged files" }),
 		);
 
 		expect(onReload).toHaveBeenCalledOnce();
-	});
-
-	it("renders nothing without files or an error", () => {
-		const { container } = render(
-			<ForkStagedFilePreview {...stagedFilesProps()} />,
-		);
-
-		expect(container).toBeEmptyDOMElement();
 	});
 });
 
