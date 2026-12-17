@@ -35,8 +35,6 @@ A chat that already has a workspace keeps it: an existing workspace is never swa
 - `request_workspace_attachment` asks to attach one listed workspace, by its ID and `owner/name`.
   When confirmation applies, the chat waits for your answer.
   Otherwise the workspace is attached at once.
-- `create_workspace` tells the model to call `list_workspaces` first.
-  It refuses to run while a request waits for your answer, unless you have written a message since the request.
 
 A workspace is eligible when all of these hold:
 
@@ -45,29 +43,64 @@ A workspace is eligible when all of these hold:
   Access an admin has to every workspace doesn't count.
 - The chat's project allows its template, when the `fork-project-templates` experiment is on.
 
-The chat never learns why a workspace isn't eligible, or whether an ineligible workspace exists.
-`list_workspaces` explains the reasons a workspace may be missing without saying which one applies.
+### What the chat sees of other workspaces
+
+`list_workspaces` lists only eligible workspaces.
+For a workspace the chat can't use, it never returns the ID, owner, template, status or the reason.
+Every result carries the same fixed explanation, which lists the possible reasons without saying which one applies.
+
+Workspaces in another organization, and workspaces the chat owner neither owns nor has shared with them, aren't read at all.
+The chat can't tell whether one of them exists.
+
+A query can show that one of the chat owner's own or shared workspaces in the chat's organization exists but isn't eligible.
+That's the **Unavailable** and **Needs owner** results below.
+The chat learns that such a workspace exists, but not which one or why.
+
+### Name matches
 
 Instructions that name a workspace, including project instructions, are hints.
-The model checks the name with `list_workspaces`, and the result says how it matched:
+The model is told to check the name with `list_workspaces`, and the result says how it matched:
 
 - **Unique**: one eligible workspace.
-  The model names it, its owner and template, and asks to attach it.
 - **Ambiguous**: more than one eligible workspace.
-  The model asks you which one, and doesn't choose itself.
-- **Unavailable**: the name matches a workspace exactly, but the chat can't use it.
-  The model tells you and doesn't offer a workspace with a similar name in its place.
-- **Needs owner**: a bare name matches workspaces of more than one owner, and the chat can't use all of them.
-  The model asks you for the owner before it asks to attach one.
-- **None** or **incomplete**: nothing matches, or more matches than one call returns.
-  The model tells you or asks for the exact name, and asks before it creates a workspace.
+- **Unavailable**: the name matches one of the chat owner's own or shared workspaces exactly, but the chat can't use it.
+  The result lists no workspace with that name.
+- **Needs owner**: a bare name matches workspaces of more than one owner exactly, and the chat can't use all of them.
+  The result lists only the eligible ones.
+- **None** or **incomplete**: nothing eligible matches, or more workspaces match than one call returns.
 
 When the project has a default template, the workspaces built from it are marked, as a hint for choosing among them.
-A default template alone isn't a reason to create a workspace.
 
-A request always waits for your answer when the workspace's bare name also names another workspace of the chat owner's, owned or shared, even when they skip confirmation.
+### What the server enforces
 
-When you answer, the workspace is checked again.
+- `list_workspaces` lists only eligible workspaces, and withholds the details above.
+- `request_workspace_attachment` refuses a workspace that isn't eligible, with the same fixed explanation.
+  It also refuses a workspace whose owner or name doesn't match its ID.
+- Confirmation follows the settings above.
+  A request always waits for your answer when the workspace's bare name also names another workspace of the chat owner's, owned or shared, eligible or not, even when they skip confirmation.
+  This covers the **Needs owner** case.
+- `create_workspace` refuses to run while a request waits for your answer, unless you have written a message since the request.
+
+### What the model is told
+
+These are instructions in the tool descriptions and in the `next_step` field of each result.
+The server doesn't check that the model follows them.
+
+- Call `list_workspaces` before `create_workspace`, and tell you before it creates a workspace.
+- Treat names in instructions as hints and check them with `list_workspaces`.
+- **Unique**: name the workspace, its owner and template, and ask to attach it instead of creating one.
+- **Ambiguous**: ask you which one, and don't choose itself.
+- **Unavailable**: tell you, explain with the fixed explanation, and don't offer a workspace with a similar name in its place.
+- **Needs owner**: ask you for the owner before it asks to attach one.
+- **None** or **incomplete**: tell you or ask for the exact name, and ask before it creates a workspace.
+- A project default template alone isn't a reason to create a workspace.
+
+A model that ignores these instructions can create a workspace without listing first, or ask to attach a different eligible workspace.
+The confirmation rules and the check when you answer still apply to every request.
+
+### When you answer
+
+The workspace is checked again.
 It's attached only if it's still eligible, still has the requested ID, owner and name, and the chat still has no workspace.
 Otherwise the request is refused and the chat keeps the workspace it had, or none.
 A later request or a later message from you replaces a request that still waits.
