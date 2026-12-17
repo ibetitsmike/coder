@@ -114,24 +114,27 @@ func (api *API) putForkChatModelPreference(rw http.ResponseWriter, r *http.Reque
 		httpapi.InternalServerError(rw, err)
 		return
 	}
+	organizationID := httpmw.OrganizationParam(r).ID
 	if req.Preference == codersdk.ChatModelPreferenceDefault {
 		err = fdb.DeleteChatUserModelPreference(ctx, forkdb.DeleteChatUserModelPreferenceParams{
-			UserID:        userID,
-			ModelConfigID: modelID,
+			OrganizationID: organizationID,
+			UserID:         userID,
+			ModelConfigID:  modelID,
 		})
 	} else {
 		_, err = fdb.UpsertChatUserModelPreference(ctx, forkdb.UpsertChatUserModelPreferenceParams{
-			UserID:        userID,
-			ModelConfigID: modelID,
-			Preference:    string(req.Preference),
-			UpdatedAt:     dbtime.Now(),
+			OrganizationID: organizationID,
+			UserID:         userID,
+			ModelConfigID:  modelID,
+			Preference:     string(req.Preference),
+			UpdatedAt:      dbtime.Now(),
 		})
 	}
 	if err != nil {
 		httpapi.InternalServerError(rw, err)
 		return
 	}
-	prefs, err := api.readForkChatModelPreferences(ctx, userID, httpmw.OrganizationParam(r).ID, readable)
+	prefs, err := api.readForkChatModelPreferences(ctx, userID, organizationID, readable)
 	if err != nil {
 		httpapi.InternalServerError(rw, err)
 		return

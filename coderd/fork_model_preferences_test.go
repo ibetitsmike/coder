@@ -200,6 +200,8 @@ func TestForkChatModelPreferences(t *testing.T) {
 		// A model is set only through the organization it belongs to.
 		_, err = member.UpdateChatModelPreference(ctx, orgID, otherModel.ID, set(codersdk.ChatModelPreferenceFavorite))
 		_ = requireSDKError(t, err, http.StatusNotFound)
+		_, err = member.UpdateChatModelPreference(ctx, orgID, otherModel.ID, set(codersdk.ChatModelPreferenceDefault))
+		_ = requireSDKError(t, err, http.StatusNotFound)
 		got, err = member.ChatModelPreferences(ctx, otherOrg.ID)
 		require.NoError(t, err)
 		require.Equal(t, []codersdk.ChatModelPreference{pref(otherModel.ID, codersdk.ChatModelPreferenceHidden)}, got)
