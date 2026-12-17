@@ -69,6 +69,21 @@ export const cancelForkChatStagedFileUpload = async (
 };
 
 /**
+ * Returns a staged file whose delivery failed to the files that wait for
+ * delivery. The server refuses a file that did not fail, that expired, or
+ * whose chat moved to another workspace.
+ */
+export const retryForkChatStagedFile = async (
+	chatId: string,
+	stagedFileId: string,
+): Promise<ForkChatStagedFile> => {
+	const response = await API.getAxiosInstance().post<ForkChatStagedFile>(
+		`/api/v2/chats/fork/${chatId}/staged-files/${stagedFileId}/retry`,
+	);
+	return response.data;
+};
+
+/**
  * Cancels a staged file and releases its bytes. The server refuses a file
  * that is being delivered.
  */

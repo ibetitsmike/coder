@@ -14,7 +14,10 @@ import {
 } from "#/testHelpers/forkStagedFiles";
 import { withDashboardProvider } from "#/testHelpers/storybook";
 import { ForkStagedMessageFileChips } from "./ForkStagedMessageFiles";
-import { getForkStagedMessageFiles } from "./forkStagedMessageFiles";
+import {
+	type ForkStagedFileRetry,
+	getForkStagedMessageFiles,
+} from "./forkStagedMessageFiles";
 import { deriveMessageDisplayState } from "./messageHelpers";
 import { parseMessageContent } from "./messageParsing";
 import { UserMessageContent } from "./UserMessageContent";
@@ -52,7 +55,35 @@ export const Delivered: Story = {
 };
 
 export const Failed: Story = {
-	args: { files: filesById(MockForkChatStagedFileFailed) },
+	args: { files: filesById(MockForkChatStagedFileFailed), onRetry: fn() },
+};
+
+/** A failed file whose retry is in flight. */
+export const Retrying: Story = {
+	args: {
+		files: filesById(MockForkChatStagedFileFailed),
+		retries: new Map<string, ForkStagedFileRetry>([
+			[MockForkChatStagedFile.id, { status: "pending" }],
+		]),
+		onRetry: fn(),
+	},
+};
+
+/** A failed file whose retry the server refused. */
+export const RetryRefused: Story = {
+	args: {
+		files: filesById(MockForkChatStagedFileFailed),
+		retries: new Map<string, ForkStagedFileRetry>([
+			[
+				MockForkChatStagedFile.id,
+				{
+					status: "error",
+					error: "The chat now uses another workspace. Upload the file again.",
+				},
+			],
+		]),
+		onRetry: fn(),
+	},
 };
 
 export const Loading: Story = {
@@ -94,6 +125,20 @@ export const InMessage: StoryObj<typeof UserMessageContent> = {
 			{
 				key: forkChatStagedFilesKey(MockForkStagedFileMessage.chat_id),
 				data: { files: [MockForkChatStagedFilePending], requestSeq: 0 },
+			},
+		],
+	},
+};
+
+/** A sent message whose staged file failed to copy, with its retry button. */
+export const InMessageFailed: StoryObj<typeof UserMessageContent> = {
+	...InMessage,
+	parameters: {
+		experiments: ["fork-staged-attachments"],
+		queries: [
+			{
+				key: forkChatStagedFilesKey(MockForkStagedFileMessage.chat_id),
+				data: { files: [MockForkChatStagedFileFailed], requestSeq: 0 },
 			},
 		],
 	},

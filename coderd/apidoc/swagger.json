@@ -8097,6 +8097,70 @@
 				]
 			}
 		},
+		"/api/v2/chats/fork/{chat}/staged-files/{stagedFile}/retry": {
+			"post": {
+				"description": "Returns a staged attachment whose delivery failed to the files that wait for delivery. The deliverer checks the chat binding and the access of the owner again before it copies the file.",
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Retry the delivery of a staged chat attachment",
+				"operationId": "retry-the-delivery-of-a-staged-chat-attachment",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Chat ID",
+						"name": "chat",
+						"in": "path",
+						"required": true
+					},
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Staged file ID",
+						"name": "stagedFile",
+						"in": "path",
+						"required": true
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"$ref": "#/definitions/codersdk.ForkChatStagedFile"
+						}
+					},
+					"400": {
+						"description": "Bad Request",
+						"schema": {
+							"$ref": "#/definitions/codersdk.Response"
+						}
+					},
+					"403": {
+						"description": "Forbidden",
+						"schema": {
+							"$ref": "#/definitions/codersdk.Response"
+						}
+					},
+					"404": {
+						"description": "Not Found",
+						"schema": {
+							"$ref": "#/definitions/codersdk.Response"
+						}
+					},
+					"409": {
+						"description": "Conflict",
+						"schema": {
+							"$ref": "#/definitions/codersdk.Response"
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
+			}
+		},
 		"/api/v2/chats/fork/{chat}/todos": {
 			"get": {
 				"description": "Returns the todo list that the todo_write tool keeps for this\nchat, or an empty list at version 0 when the chat has none.",

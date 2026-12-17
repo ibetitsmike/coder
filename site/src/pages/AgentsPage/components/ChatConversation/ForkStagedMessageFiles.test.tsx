@@ -1,21 +1,33 @@
 // This file is fork code for the fork-staged-attachments experiment.
 
-import { act, render, renderHook, waitFor } from "@testing-library/react";
+import {
+	act,
+	render,
+	renderHook,
+	screen,
+	waitFor,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { type QueryClient, QueryClientProvider } from "react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as stagedApi from "#/api/forkStagedFiles";
-import { forkChatStagedFilesKey } from "#/api/queries/forkStagedFiles";
+import {
+	type ForkChatStagedFilesList,
+	forkChatStagedFilesKey,
+} from "#/api/queries/forkStagedFiles";
 import type {
 	ChatMessage,
 	Experiment,
 	ForkChatStagedFile,
 } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
+import { createDeferred } from "#/testHelpers/deferred";
 import {
 	MockAppearanceConfig,
 	MockBuildInfo,
 	MockDefaultOrganization,
 	MockEntitlements,
+	mockAxiosError,
 } from "#/testHelpers/entities";
 import {
 	MockForkChatStagedFile,
@@ -26,7 +38,10 @@ import {
 } from "#/testHelpers/forkStagedFiles";
 import { createTestQueryClient } from "#/testHelpers/renderHelpers";
 import { useForkStagedFiles } from "../../hooks/useForkStagedFiles";
-import { useForkStagedMessageFilesList } from "./ForkStagedMessageFiles";
+import {
+	ForkStagedMessageFiles,
+	useForkStagedMessageFilesList,
+} from "./ForkStagedMessageFiles";
 import {
 	getForkStagedMessageFiles,
 	getForkStagedMessageFileViews,
@@ -175,10 +190,51 @@ describe("getForkStagedMessageFileViews", () => {
 		"gives %s a status and no path",
 		(_, files, listState, status, tone) => {
 			expect(getForkStagedMessageFileViews(parts, files, listState)).toEqual([
-				{ kind: "status", id: fileId, name, status, tone },
+				{
+					kind: "status",
+					id: fileId,
+					name,
+					status,
+					tone,
+					canRetry: tone === "error",
+				},
 			]);
 		},
 	);
+
+	it.each([
+		[
+			"a failed file with a retry in flight",
+			MockForkChatStagedFileFailed,
+			{ status: "pending" },
+			{ status: "Retrying", tone: "busy", canRetry: false },
+		],
+		[
+			"a failed file whose retry was refused",
+			MockForkChatStagedFileFailed,
+			{ status: "error", error: "The staged attachment expired." },
+			{
+				status: "The staged attachment expired.",
+				tone: "error",
+				canRetry: true,
+			},
+		],
+		[
+			"a file that waits again after a refused retry",
+			MockForkChatStagedFilePending,
+			{ status: "error", error: "The staged attachment expired." },
+			{ status: "Waiting for a workspace", tone: "waiting", canRetry: false },
+		],
+	] as const)("gives %s its retry status", (_, file, retry, status) => {
+		expect(
+			getForkStagedMessageFileViews(
+				parts,
+				filesById(file),
+				"loaded",
+				new Map([[fileId, retry]]),
+			),
+		).toEqual([{ kind: "status", id: fileId, name, ...status }]);
+	});
 
 	it("names a part without a name after its file", () => {
 		const [view] = getForkStagedMessageFileViews(
@@ -217,6 +273,7 @@ describe("useForkStagedMessageFilesList", () => {
 				name,
 				status: "Status unavailable",
 				tone: "waiting",
+				canRetry: false,
 			},
 		]);
 		await act(() => Promise.resolve());
@@ -247,6 +304,132 @@ describe("useForkStagedMessageFilesList", () => {
 		});
 		await waitFor(() => expect(result.current.listState).toBe("error"));
 		expect(result.current.files).toBeUndefined();
+	});
+});
+
+describe("retrying a failed staged file", () => {
+	const retryButton = { name: `Retry copying ${name}` };
+
+	const renderBubble = async () => {
+		const queryClient = createTestQueryClient();
+		render(<ForkStagedMessageFiles chatId={chatId} parts={parts} />, {
+			wrapper: wrapper(queryClient, ["fork-staged-attachments"]),
+		});
+		const button = await screen.findByRole("button", retryButton);
+		const cachedFile = () =>
+			queryClient
+				.getQueryData<ForkChatStagedFilesList>(forkChatStagedFilesKey(chatId))
+				?.files.find((file) => file.id === fileId);
+		return { button, cachedFile };
+	};
+
+	it("settles one retry on the refetched list", async () => {
+		const list = vi
+			.spyOn(stagedApi, "getForkChatStagedFiles")
+			.mockResolvedValueOnce([MockForkChatStagedFileFailed])
+			.mockResolvedValue([MockForkChatStagedFilePending]);
+		const retried = createDeferred<ForkChatStagedFile>();
+		const retry = vi
+			.spyOn(stagedApi, "retryForkChatStagedFile")
+			.mockReturnValue(retried.promise);
+		const { button, cachedFile } = await renderBubble();
+
+		await userEvent.click(button);
+		await waitFor(() => expect(retry).toHaveBeenCalledWith(chatId, fileId));
+
+		await act(async () => retried.resolve(MockForkChatStagedFilePending));
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		expect(cachedFile()?.state).toBe("pending");
+		expect(retry).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps the retried file waiting when the list then fails to load", async () => {
+		const list = vi
+			.spyOn(stagedApi, "getForkChatStagedFiles")
+			.mockResolvedValueOnce([MockForkChatStagedFileFailed])
+			.mockRejectedValue(mockAxiosError({ status: 500, message: "down" }));
+		vi.spyOn(stagedApi, "retryForkChatStagedFile").mockResolvedValue(
+			MockForkChatStagedFilePending,
+		);
+		const { button, cachedFile } = await renderBubble();
+
+		await userEvent.click(button);
+
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		expect(cachedFile()?.state).toBe("pending");
+	});
+
+	it("allows another retry after a refused one", async () => {
+		const message = "The staged attachment expired. Upload the file again.";
+		const list = vi
+			.spyOn(stagedApi, "getForkChatStagedFiles")
+			.mockResolvedValue([MockForkChatStagedFileFailed]);
+		const retry = vi
+			.spyOn(stagedApi, "retryForkChatStagedFile")
+			.mockRejectedValue(mockAxiosError({ status: 409, message }));
+		const { button, cachedFile } = await renderBubble();
+
+		await userEvent.click(button);
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		expect(cachedFile()?.state).toBe("failed");
+
+		await userEvent.click(await screen.findByRole("button", retryButton));
+		await waitFor(() => expect(retry).toHaveBeenCalledTimes(2));
+	});
+
+	it("settles a retry on its own chat after the bubble switches chats", async () => {
+		const otherChatId = "chat-b";
+		const otherFile: ForkChatStagedFile = {
+			...MockForkChatStagedFileFailed,
+			id: "file-b",
+			chat_id: otherChatId,
+		};
+		const otherParts = [{ ...parts[0], file_id: otherFile.id }];
+		const list = vi
+			.spyOn(stagedApi, "getForkChatStagedFiles")
+			.mockResolvedValue([MockForkChatStagedFileFailed]);
+		const retried = createDeferred<ForkChatStagedFile>();
+		const retry = vi
+			.spyOn(stagedApi, "retryForkChatStagedFile")
+			.mockReturnValue(retried.promise);
+		const queryClient = createTestQueryClient();
+		const key = forkChatStagedFilesKey(chatId);
+		queryClient.setQueryDefaults(key, { gcTime: Number.POSITIVE_INFINITY });
+		const otherKey = forkChatStagedFilesKey(otherChatId);
+		const { rerender } = render(
+			<ForkStagedMessageFiles chatId={chatId} parts={parts} />,
+			{ wrapper: wrapper(queryClient, ["fork-staged-attachments"]) },
+		);
+
+		await userEvent.click(await screen.findByRole("button", retryButton));
+		await waitFor(() => expect(retry).toHaveBeenCalledWith(chatId, fileId));
+		list.mockResolvedValue([otherFile]);
+		rerender(
+			<ForkStagedMessageFiles chatId={otherChatId} parts={otherParts} />,
+		);
+		await waitFor(() =>
+			expect(queryClient.getQueryState(otherKey)?.status).toBe("success"),
+		);
+		const otherList = queryClient.getQueryData(otherKey);
+		const listCalls = list.mock.calls.length;
+		await act(async () => retried.resolve(MockForkChatStagedFilePending));
+
+		await waitFor(() =>
+			expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true),
+		);
+		expect(
+			queryClient
+				.getQueryData<ForkChatStagedFilesList>(key)
+				?.files.find((file) => file.id === fileId)?.state,
+		).toBe("pending");
+		expect(queryClient.getQueryData(otherKey)).toBe(otherList);
+		expect(queryClient.getQueryState(otherKey)?.isInvalidated).toBe(false);
+		expect(
+			list.mock.calls
+				.slice(listCalls)
+				.filter(([listedChatId]) => listedChatId === otherChatId),
+		).toEqual([]);
+		expect(retry).toHaveBeenCalledTimes(1);
 	});
 });
 

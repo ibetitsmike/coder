@@ -2505,6 +2505,61 @@ Cancels a staged attachment and releases its bytes. A file that is being deliver
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 
+## Retry the delivery of a staged chat attachment
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X POST http://coder-server:8080/api/v2/chats/fork/{chat}/staged-files/{stagedFile}/retry \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`POST /api/v2/chats/fork/{chat}/staged-files/{stagedFile}/retry`
+
+Returns a staged attachment whose delivery failed to the files that wait for delivery. The deliverer checks the chat binding and the access of the owner again before it copies the file.
+
+### Parameters
+
+| Name         | In   | Type         | Required | Description    |
+|--------------|------|--------------|----------|----------------|
+| `chat`       | path | string(uuid) | true     | Chat ID        |
+| `stagedFile` | path | string(uuid) | true     | Staged file ID |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86",
+  "created_at": "2019-08-24T14:15:22Z",
+  "delivered_path": "string",
+  "error": "string",
+  "expires_at": "2019-08-24T14:15:22Z",
+  "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+  "media_type": "string",
+  "name": "string",
+  "received_bytes": 0,
+  "size_bytes": 0,
+  "state": "uploading",
+  "upload_id": "f2ef591b-135b-46fa-a604-3d4fda5bfbfb"
+}
+```
+
+### Responses
+
+| Status | Meaning                                                          | Description | Schema                                                               |
+|--------|------------------------------------------------------------------|-------------|----------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)          | OK          | [codersdk.ForkChatStagedFile](schemas.md#codersdkforkchatstagedfile) |
+| 400    | [Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1) | Bad Request | [codersdk.Response](schemas.md#codersdkresponse)                     |
+| 403    | [Forbidden](https://tools.ietf.org/html/rfc7231#section-6.5.3)   | Forbidden   | [codersdk.Response](schemas.md#codersdkresponse)                     |
+| 404    | [Not Found](https://tools.ietf.org/html/rfc7231#section-6.5.4)   | Not Found   | [codersdk.Response](schemas.md#codersdkresponse)                     |
+| 409    | [Conflict](https://tools.ietf.org/html/rfc7231#section-6.5.8)    | Conflict    | [codersdk.Response](schemas.md#codersdkresponse)                     |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
 ## Watch chat events for a user via WebSockets
 
 ### Code samples

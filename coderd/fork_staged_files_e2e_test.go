@@ -20,7 +20,10 @@ import (
 	"github.com/coder/coder/v2/agent/agenttest"
 	"github.com/coder/coder/v2/coderd/coderdtest"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbfake"
+	"github.com/coder/coder/v2/coderd/database/dbtime"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/codersdk"
@@ -33,10 +36,60 @@ import (
 // to a real agent. Only fork-staged-attachments is on, so delivery does not
 // depend on fork-chat-wakeups.
 //
-// This test is NOT parallel because it sets HOME: the deliverer finds the
-// upload directory through the home that the agent lists, and that home
+// The subtests are NOT parallel because they set HOME: the deliverer finds
+// the upload directory through the home that the agent lists, and that home
 // must be the one the agent writes uploads to.
+//
+//nolint:paralleltest // The subtests set HOME.
 func TestForkStagedFileDeliveryEndToEnd(t *testing.T) {
+	t.Run("LateBind", func(t *testing.T) { //nolint:paralleltest // The subtests set HOME.
+		testForkStagedFileDelivery(t, func(ctx context.Context, t *testing.T, client *codersdk.ExperimentalClient, _ database.Store, _, chatID, _ uuid.UUID, build dbfake.WorkspaceResponse) {
+			workspaceID := build.Workspace.ID
+			require.NoError(t, client.UpdateChat(ctx, chatID, codersdk.UpdateChatRequest{WorkspaceID: &workspaceID}))
+		})
+	})
+
+	// The chat is bound while its owner is suspended, so the delivery fails.
+	// After the owner is active again a retry delivers the file.
+	t.Run("RetryAfterFailure", func(t *testing.T) { //nolint:paralleltest // The subtests set HOME.
+		testForkStagedFileDelivery(t, func(ctx context.Context, t *testing.T, client *codersdk.ExperimentalClient, db database.Store, userID, chatID, stagedID uuid.UUID, build dbfake.WorkspaceResponse) {
+			//nolint:gocritic // The test changes the owner and the binding behind the API.
+			sysCtx := dbauthz.AsSystemRestricted(ctx)
+			setStatus := func(status database.UserStatus) {
+				_, err := db.UpdateUserStatus(sysCtx, database.UpdateUserStatusParams{ID: userID, Status: status, UpdatedAt: dbtime.Now()})
+				require.NoError(t, err)
+			}
+			setStatus(database.UserStatusSuspended)
+			_, err := db.UpdateChatWorkspaceBinding(sysCtx, database.UpdateChatWorkspaceBindingParams{
+				ID:          chatID,
+				WorkspaceID: uuid.NullUUID{UUID: build.Workspace.ID, Valid: true},
+				BuildID:     uuid.NullUUID{UUID: build.Build.ID, Valid: true},
+				AgentID:     uuid.NullUUID{UUID: build.Agents[0].ID, Valid: true},
+			})
+			require.NoError(t, err)
+			fdb, err := forkdb.From(db)
+			require.NoError(t, err)
+			testutil.Eventually(ctx, t, func(ctx context.Context) bool {
+				row, err := fdb.GetChatStagedFile(dbauthz.AsSystemRestricted(ctx), forkdb.GetChatStagedFileParams{ID: stagedID, ChatID: chatID})
+				require.NoError(t, err)
+				require.NotEqual(t, string(codersdk.ForkChatStagedFileStateDelivered), row.State)
+				return row.State == string(codersdk.ForkChatStagedFileStateFailed)
+			}, testutil.IntervalMedium, "staged file did not fail while the owner was suspended")
+			setStatus(database.UserStatusActive)
+			file := forkStagedFile(ctx, t, client, chatID, stagedID)
+			require.Equal(t, "The chat owner can no longer use the workspace of the chat.", file.Error)
+			require.Empty(t, file.DeliveredPath)
+			retried, err := client.RetryForkChatStagedFile(ctx, chatID, stagedID)
+			require.NoError(t, err)
+			require.Equal(t, codersdk.ForkChatStagedFileStatePending, retried.State)
+		})
+	})
+}
+
+// testForkStagedFileDelivery stages a file, calls bind to bind the chat to a
+// workspace with a real agent, and checks the delivered bytes, the message
+// and the prompts of the model.
+func testForkStagedFileDelivery(t *testing.T, bind func(ctx context.Context, t *testing.T, client *codersdk.ExperimentalClient, db database.Store, userID, chatID, stagedID uuid.UUID, build dbfake.WorkspaceResponse)) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -108,8 +161,7 @@ func TestForkStagedFileDeliveryEndToEnd(t *testing.T) {
 	})
 	coderdtest.NewWorkspaceAgentWaiter(t, client.Client, workspaceBuild.Workspace.ID).WaitFor(coderdtest.AgentsReady)
 	workspaceID := workspaceBuild.Workspace.ID
-	require.NoError(t, client.UpdateChat(ctx, chat.ID, codersdk.UpdateChatRequest{WorkspaceID: &workspaceID}))
-
+	bind(ctx, t, client, db, user.UserID, chat.ID, staged.ID, workspaceBuild)
 	testutil.Eventually(ctx, t, func(ctx context.Context) bool {
 		file = forkStagedFile(ctx, t, client, chat.ID, staged.ID)
 		require.NotEqual(t, codersdk.ForkChatStagedFileStateFailed, file.State, file.Error)
