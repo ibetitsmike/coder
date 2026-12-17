@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/httpapi"
 	"github.com/coder/coder/v2/coderd/httpmw"
@@ -241,6 +242,73 @@ func (api *API) deleteForkChatStagedFile(rw http.ResponseWriter, r *http.Request
 	}
 	httpapi.Write(ctx, rw, http.StatusConflict, codersdk.Response{
 		Message: "The staged attachment is being delivered to the workspace.",
+		Detail:  "state: " + file.State,
+	})
+}
+
+// @Summary Retry the delivery of a staged chat attachment
+// @ID retry-the-delivery-of-a-staged-chat-attachment
+// @Description Returns a staged attachment whose delivery failed to the files that wait for delivery. The deliverer checks the chat binding and the access of the owner again before it copies the file.
+// @Security CoderSessionToken
+// @Tags Chats
+// @Produce json
+// @Param chat path string true "Chat ID" format(uuid)
+// @Param stagedFile path string true "Staged file ID" format(uuid)
+// @Success 200 {object} codersdk.ForkChatStagedFile
+// @Failure 400 {object} codersdk.Response
+// @Failure 403 {object} codersdk.Response
+// @Failure 404 {object} codersdk.Response
+// @Failure 409 {object} codersdk.Response
+// @Router /api/v2/chats/fork/{chat}/staged-files/{stagedFile}/retry [post]
+func (api *API) retryForkChatStagedFile(rw http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	chat := httpmw.ChatParam(r)
+	fileID, ok := httpmw.ParseUUIDParam(rw, r, "stagedFile")
+	if !ok {
+		return
+	}
+	fdb, err := forkdb.From(api.Database)
+	if err != nil {
+		httpapi.InternalServerError(rw, err)
+		return
+	}
+	file, err := fdb.RetryChatStagedFile(ctx, forkdb.RetryChatStagedFileParams{ID: fileID, ChatID: chat.ID})
+	if err == nil {
+		httpapi.Write(ctx, rw, http.StatusOK, forkChatStagedFile(file))
+		return
+	}
+	if httpapi.Is404Error(err) && !errors.Is(err, sql.ErrNoRows) {
+		httpapi.ResourceNotFound(rw)
+		return
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
+			Message: "Internal error retrying staged attachment.",
+			Detail:  err.Error(),
+		})
+		return
+	}
+	file, err = fdb.GetChatStagedFile(ctx, forkdb.GetChatStagedFileParams{ID: fileID, ChatID: chat.ID})
+	if errors.Is(err, sql.ErrNoRows) {
+		httpapi.ResourceNotFound(rw)
+		return
+	}
+	if err != nil {
+		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
+			Message: "Internal error fetching staged attachment.",
+			Detail:  err.Error(),
+		})
+		return
+	}
+	msg := "Only a staged attachment whose delivery failed can be retried."
+	if file.State == string(codersdk.ForkChatStagedFileStateFailed) {
+		msg = "The chat now uses another workspace. Upload the file again."
+		if !file.ExpiresAt.After(dbtime.Now()) {
+			msg = "The staged attachment expired. Upload the file again."
+		}
+	}
+	httpapi.Write(ctx, rw, http.StatusConflict, codersdk.Response{
+		Message: msg,
 		Detail:  "state: " + file.State,
 	})
 }

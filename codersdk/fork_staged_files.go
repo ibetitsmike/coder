@@ -175,6 +175,13 @@ func (c *Client) DeleteForkChatStagedFile(ctx context.Context, chatID, stagedFil
 	return requestNoContent(ctx, c, http.MethodDelete, path, nil)
 }
 
+// RetryForkChatStagedFile returns a staged attachment whose delivery failed
+// to the files that wait for delivery.
+func (c *Client) RetryForkChatStagedFile(ctx context.Context, chatID, stagedFileID uuid.UUID) (ForkChatStagedFile, error) {
+	path := fmt.Sprintf("/api/v2/chats/fork/%s/staged-files/%s/retry", chatID, stagedFileID)
+	return requestJSON[ForkChatStagedFile](ctx, c, http.MethodPost, path, http.StatusOK, nil)
+}
+
 // ChatMessagePartTypeForkStagedFile is a user message part that names a
 // staged attachment. The model sees only a note that the file is on its way.
 const ChatMessagePartTypeForkStagedFile ChatMessagePartType = "fork-staged-file"

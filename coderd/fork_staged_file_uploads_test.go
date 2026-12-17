@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/coder/v2/coderd/coderdtest"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbfake"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
@@ -137,6 +138,70 @@ func TestForkChatStagedFiles(t *testing.T) {
 		require.Equal(t, empty.ID, files[0].ID)
 	})
 
+	t.Run("Retry", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := testutil.Context(t, testutil.WaitLong)
+		db, ps, sqlDB := dbtestutil.NewDBWithSQLDB(t)
+		values := coderdtest.DeploymentValues(t)
+		values.Experiments = serpent.StringArray{string(codersdk.ExperimentForkStagedAttachments)}
+		client := coderdtest.New(t, &coderdtest.Options{DeploymentValues: values, Database: db, Pubsub: ps})
+		owner := coderdtest.CreateFirstUser(t, client)
+		_, memberUser := coderdtest.CreateAnotherUser(t, client, owner.OrganizationID)
+		chat := newChat(t, db, owner.OrganizationID, owner.UserID)
+		workspace := dbfake.WorkspaceBuild(t, db, database.WorkspaceTable{OrganizationID: owner.OrganizationID, OwnerID: owner.UserID}).Do().Workspace
+		message := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID})
+		stage := func(name string) codersdk.ForkChatStagedFile {
+			file, err := client.UploadForkChatStagedFile(ctx, chat.ID, "text/plain", name, 1, bytes.NewReader([]byte("a")))
+			require.NoError(t, err)
+			return file
+		}
+		fail := func(id uuid.UUID, target uuid.NullUUID, expired bool) {
+			_, err := sqlDB.ExecContext(ctx, `UPDATE chat_staged_files SET state = 'failed', error = 'boom', attempts = 5, message_id = $2, target_workspace_id = $3,
+				expires_at = CASE WHEN $4 THEN now() - interval '1 minute' ELSE expires_at END WHERE id = $1`, id, message.ID, target, expired)
+			require.NoError(t, err)
+		}
+		bound := uuid.NullUUID{UUID: workspace.ID, Valid: true}
+
+		file := stage("a.txt")
+		_, err := client.RetryForkChatStagedFile(ctx, chat.ID, file.ID)
+		sdkErr := requireSDKError(t, err, http.StatusConflict)
+		require.Equal(t, "state: staged", sdkErr.Detail, "a file that did not fail cannot be retried")
+
+		fail(file.ID, bound, false)
+		_, err = sqlDB.ExecContext(ctx, `UPDATE chats SET workspace_id = $2 WHERE id = $1`, chat.ID, workspace.ID)
+		require.NoError(t, err)
+		retried, err := client.RetryForkChatStagedFile(ctx, chat.ID, file.ID)
+		require.NoError(t, err)
+		require.Equal(t, codersdk.ForkChatStagedFileStatePending, retried.State)
+		require.Empty(t, retried.Error)
+		require.Empty(t, retried.DeliveredPath)
+		// The deliverer may claim the file already. It has no agent to copy to.
+		listed := forkStagedFile(ctx, t, codersdk.NewExperimentalClient(client), chat.ID, file.ID)
+		require.Contains(t, []codersdk.ForkChatStagedFileState{codersdk.ForkChatStagedFileStatePending, codersdk.ForkChatStagedFileStateDelivering}, listed.State)
+		_, err = client.RetryForkChatStagedFile(ctx, chat.ID, file.ID)
+		_ = requireSDKError(t, err, http.StatusConflict)
+
+		elsewhere := stage("b.txt")
+		fail(elsewhere.ID, uuid.NullUUID{UUID: uuid.New(), Valid: true}, false)
+		_, err = client.RetryForkChatStagedFile(ctx, chat.ID, elsewhere.ID)
+		sdkErr = requireSDKError(t, err, http.StatusConflict)
+		require.Contains(t, sdkErr.Message, "another workspace", "a retry never retargets a file")
+		require.Equal(t, codersdk.ForkChatStagedFileStateFailed, forkStagedFile(ctx, t, codersdk.NewExperimentalClient(client), chat.ID, elsewhere.ID).State)
+
+		expired := stage("c.txt")
+		fail(expired.ID, bound, true)
+		_, err = client.RetryForkChatStagedFile(ctx, chat.ID, expired.ID)
+		sdkErr = requireSDKError(t, err, http.StatusConflict)
+		require.Contains(t, sdkErr.Message, "expired")
+
+		_, err = client.RetryForkChatStagedFile(ctx, chat.ID, uuid.New())
+		_ = requireSDKError(t, err, http.StatusNotFound)
+		memberChat := newChat(t, db, owner.OrganizationID, memberUser.ID)
+		_, err = client.RetryForkChatStagedFile(ctx, memberChat.ID, file.ID)
+		_ = requireSDKError(t, err, http.StatusForbidden)
+	})
+
 	t.Run("ExperimentOff", func(t *testing.T) {
 		t.Parallel()
 
@@ -151,6 +216,8 @@ func TestForkChatStagedFiles(t *testing.T) {
 		_, err = client.ForkChatStagedFiles(ctx, chat.ID)
 		_ = requireSDKError(t, err, http.StatusForbidden)
 		err = client.DeleteForkChatStagedFile(ctx, chat.ID, uuid.New())
+		_ = requireSDKError(t, err, http.StatusForbidden)
+		_, err = client.RetryForkChatStagedFile(ctx, chat.ID, uuid.New())
 		_ = requireSDKError(t, err, http.StatusForbidden)
 	})
 }
