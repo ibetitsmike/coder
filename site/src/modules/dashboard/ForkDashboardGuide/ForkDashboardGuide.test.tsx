@@ -1,9 +1,11 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { Outlet } from "react-router";
-import { describe, expect, it } from "vitest";
+import { Link, Outlet } from "react-router";
+import { describe, expect, it, vi } from "vitest";
 import type { ForkDashboardGuideID } from "#/api/typesGenerated";
+import AddMCPServerPageView from "#/pages/AISettingsPage/MCPServersPage/AddMCPServerPage/AddMCPServerPageView";
+import MCPServersPageView from "#/pages/AISettingsPage/MCPServersPage/MCPServersPageView";
 import {
 	MockDefaultOrganization,
 	MockPermissions,
@@ -12,7 +14,26 @@ import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
 import { ForkDashboardGuideTriggerSlot } from "./ForkDashboardGuide";
 
-const setup = ({ guideId }: { guideId?: ForkDashboardGuideID } = {}) => {
+const workspacesPage = (
+	<>
+		{/* A decoy with the same name comes first. */}
+		<button type="button">New workspace</button>
+		<Link
+			data-fork-dashboard-guide="new-workspace"
+			to="/templates/default/docker/workspace"
+		>
+			New workspace
+		</Link>
+	</>
+);
+
+const setup = ({
+	guideId,
+	workspaces = workspacesPage,
+}: {
+	guideId?: ForkDashboardGuideID;
+	workspaces?: React.ReactNode;
+} = {}) => {
 	const requests: { organizationId: unknown; body: unknown }[] = [];
 	server.use(
 		http.get("/api/v2/experiments", () =>
@@ -44,7 +65,48 @@ const setup = ({ guideId }: { guideId?: ForkDashboardGuideID } = {}) => {
 				{ index: true, element: <h1>Home</h1> },
 				{
 					path: "workspaces",
-					element: <button type="button">New workspace</button>,
+					element: workspaces,
+				},
+				{
+					path: "templates/:organization/:template/workspace",
+					element: (
+						<input
+							aria-label="Workspace name"
+							data-fork-dashboard-guide="workspace-name"
+						/>
+					),
+				},
+				{
+					path: "ai/settings/mcp-servers",
+					element: (
+						<MCPServersPageView
+							isLoading={false}
+							error={null}
+							servers={[]}
+							organizations={[MockDefaultOrganization]}
+							organization={MockDefaultOrganization}
+							addOrganization={MockDefaultOrganization}
+							addOrganizations={[MockDefaultOrganization]}
+							canOpenServer
+							onSelectOrganization={vi.fn()}
+						/>
+					),
+				},
+				{
+					path: "ai/settings/mcp-servers/add",
+					element: (
+						<AddMCPServerPageView
+							isSaving={false}
+							canCreate
+							canViewServerList
+							canSelectUserOIDC={false}
+							organizations={[MockDefaultOrganization]}
+							organization={MockDefaultOrganization}
+							onSelectOrganization={vi.fn()}
+							onCreateServer={vi.fn()}
+							onCancel={vi.fn()}
+						/>
+					),
 				},
 			],
 			extraRoutes: [{ path: "/agents", element: <h1>Agents</h1> }],
@@ -76,17 +138,83 @@ describe("ForkDashboardGuide", () => {
 		]);
 	});
 
-	it("opens the guide's page and focuses the real control", async () => {
+	it("focuses the marked control, not a decoy, and follows the user to the next step", async () => {
 		const { router } = setup({ guideId: "create_workspace" });
 		const user = await askQuestion("How do I create a workspace?");
 		await user.click(await screen.findByRole("button", { name: "Show me" }));
 
 		expect(router.state.location.pathname).toBe("/workspaces");
+		const target = screen.getByRole("link", { name: "New workspace" });
+		await waitFor(() => expect(target).toHaveFocus());
+
+		await user.click(target);
 		await waitFor(() =>
-			expect(
-				screen.getByRole("button", { name: "New workspace" }),
-			).toHaveFocus(),
+			expect(screen.getByLabelText("Workspace name")).toHaveFocus(),
 		);
+	});
+
+	it("follows the MCP list to the add form and never moves back", async () => {
+		const { router } = setup({ guideId: "add_mcp_server" });
+		const user = await askQuestion("How do I add an MCP server?");
+		const showMe = await screen.findByRole("button", { name: "Show me" });
+		await user.click(showMe);
+
+		expect(router.state.location.pathname).toBe("/ai/settings/mcp-servers");
+		// The header button is marked, and the empty state repeats it unmarked.
+		const [headerButton] = await screen.findAllByRole("button", {
+			name: "Add server",
+		});
+		await waitFor(() => expect(headerButton).toHaveFocus());
+
+		await user.click(headerButton);
+		expect(router.state.location.pathname).toBe("/ai/settings/mcp-servers/add");
+		const displayName = await screen.findByLabelText(/Display name/);
+		await waitFor(() => expect(displayName).toHaveFocus());
+
+		await user.click(showMe);
+		expect(router.state.location.pathname).toBe("/ai/settings/mcp-servers/add");
+		await waitFor(() => expect(displayName).toHaveFocus());
+	});
+
+	it.each([
+		[
+			"disabled",
+			<button
+				key="c"
+				type="button"
+				aria-disabled="true"
+				data-fork-dashboard-guide="new-workspace"
+			>
+				New workspace
+			</button>,
+		],
+		[
+			"hidden",
+			<div key="c" aria-hidden="true">
+				<button type="button" data-fork-dashboard-guide="new-workspace">
+					New workspace
+				</button>
+			</div>,
+		],
+		[
+			"read-only",
+			<input
+				key="c"
+				aria-label="New workspace"
+				readOnly
+				data-fork-dashboard-guide="new-workspace"
+			/>,
+		],
+	])("does not focus a %s control", async (_, workspaces) => {
+		const { router } = setup({ guideId: "create_workspace", workspaces });
+		const user = await askQuestion("How do I create a workspace?");
+		const showMe = await screen.findByRole("button", { name: "Show me" });
+		await user.click(showMe);
+
+		await waitFor(() =>
+			expect(router.state.location.pathname).toBe("/workspaces"),
+		);
+		expect(showMe).toHaveFocus();
 	});
 
 	it("keeps the panel on a page outside the dashboard layout", async () => {
