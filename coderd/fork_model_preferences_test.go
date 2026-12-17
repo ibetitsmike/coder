@@ -209,6 +209,59 @@ func TestForkChatModelPreferences(t *testing.T) {
 		_ = requireSDKError(t, err, http.StatusNotFound)
 	})
 
+	t.Run("ScopedTokens", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, db, owner := newServer(t)
+		orgID := owner.OrganizationID
+		model := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{OrganizationID: orgID})
+		member, _ := coderdtest.CreateAnotherUser(t, client, orgID)
+		// Every token can read the organization and its models, so each one
+		// differs only in the personal scopes it holds.
+		scoped := func(scopes ...codersdk.APIKeyScope) *codersdk.Client {
+			t.Helper()
+			scopes = append(scopes, codersdk.APIKeyScopeOrganizationRead, codersdk.APIKeyScopeChatModelConfigRead)
+			token, err := member.CreateToken(ctx, codersdk.Me, codersdk.CreateTokenRequest{Scopes: scopes})
+			require.NoError(t, err)
+			c := codersdk.New(client.URL)
+			c.SetSessionToken(token.Key)
+			return c
+		}
+
+		_, err := member.UpdateChatModelPreference(ctx, orgID, model.ID, set(codersdk.ChatModelPreferenceFavorite))
+		require.NoError(t, err)
+		stored := []codersdk.ChatModelPreference{pref(model.ID, codersdk.ChatModelPreferenceFavorite)}
+
+		// A token that may change the preferences but not read the list
+		// that the response returns is refused, and nothing is written.
+		writeOnly := scoped(codersdk.APIKeyScopeUserUpdatePersonal)
+		for _, value := range []codersdk.ChatModelPreferenceValue{codersdk.ChatModelPreferenceHidden, codersdk.ChatModelPreferenceDefault} {
+			_, err = writeOnly.UpdateChatModelPreference(ctx, orgID, model.ID, set(value))
+			_ = requireSDKError(t, err, http.StatusForbidden)
+			got, err := member.ChatModelPreferences(ctx, orgID)
+			require.NoError(t, err)
+			require.Equal(t, stored, got, "a refused %s changes nothing", value)
+		}
+		_, err = writeOnly.ChatModelPreferences(ctx, orgID)
+		_ = requireSDKError(t, err, http.StatusForbidden)
+
+		// A token that may only read the list cannot change it.
+		readOnlyToken := scoped(codersdk.APIKeyScopeUserReadPersonal)
+		got, err := readOnlyToken.ChatModelPreferences(ctx, orgID)
+		require.NoError(t, err)
+		require.Equal(t, stored, got)
+		_, err = readOnlyToken.UpdateChatModelPreference(ctx, orgID, model.ID, set(codersdk.ChatModelPreferenceHidden))
+		_ = requireSDKError(t, err, http.StatusForbidden)
+
+		// With both scopes the same token shape succeeds, so the refusals
+		// above come from the missing scope alone.
+		got, err = scoped(codersdk.APIKeyScopeUserReadPersonal, codersdk.APIKeyScopeUserUpdatePersonal).
+			UpdateChatModelPreference(ctx, orgID, model.ID, set(codersdk.ChatModelPreferenceHidden))
+		require.NoError(t, err)
+		require.Equal(t, []codersdk.ChatModelPreference{pref(model.ID, codersdk.ChatModelPreferenceHidden)}, got)
+	})
+
 	t.Run("ExperimentOff", func(t *testing.T) {
 		t.Parallel()
 

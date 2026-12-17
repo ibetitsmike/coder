@@ -16,11 +16,17 @@ import (
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/httpapi"
 	"github.com/coder/coder/v2/coderd/httpmw"
+	"github.com/coder/coder/v2/coderd/rbac"
+	"github.com/coder/coder/v2/coderd/rbac/policy"
 	"github.com/coder/coder/v2/codersdk"
 )
 
 // @Summary Get the caller's model preferences in an organization
 // @ID get-the-callers-model-preferences-in-an-organization
+// @Description Returns the models that the caller marked as favorite or
+// @Description hidden in the organization. Models the caller can no longer
+// @Description read are left out. Preferences change only what the model
+// @Description picker shows. Requires the fork-model-preferences experiment.
 // @Security CoderSessionToken
 // @Produce json
 // @Tags Chats
@@ -30,11 +36,16 @@ import (
 // @x-apidocgen {"skip": true}
 func (api *API) forkChatModelPreferences(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	userID := httpmw.APIKey(r).UserID
+	if !api.Authorize(r, policy.ActionReadPersonal, rbac.ResourceUserObject(userID)) {
+		httpapi.Forbidden(rw)
+		return
+	}
 	readable, ok := api.forkReadableChatModelIDs(rw, r)
 	if !ok {
 		return
 	}
-	prefs, err := api.readForkChatModelPreferences(ctx, httpmw.APIKey(r).UserID, httpmw.OrganizationParam(r).ID, readable)
+	prefs, err := api.readForkChatModelPreferences(ctx, userID, httpmw.OrganizationParam(r).ID, readable)
 	if err != nil {
 		httpapi.InternalServerError(rw, err)
 		return
@@ -44,6 +55,11 @@ func (api *API) forkChatModelPreferences(rw http.ResponseWriter, r *http.Request
 
 // @Summary Set the caller's preference for a model
 // @ID set-the-callers-preference-for-a-model
+// @Description Marks a model as favorite or hidden for the caller, or clears
+// @Description the mark with default, and returns all of the caller's
+// @Description preferences in the organization. A model the caller cannot
+// @Description read returns 404. Requires the fork-model-preferences
+// @Description experiment.
 // @Security CoderSessionToken
 // @Accept json
 // @Produce json
@@ -86,6 +102,13 @@ func (api *API) putForkChatModelPreference(rw http.ResponseWriter, r *http.Reque
 	}
 
 	userID := httpmw.APIKey(r).UserID
+	// The response lists the preferences, so a caller that may change them
+	// but not read them is refused before anything is written.
+	userObject := rbac.ResourceUserObject(userID)
+	if !api.Authorize(r, policy.ActionUpdatePersonal, userObject) || !api.Authorize(r, policy.ActionReadPersonal, userObject) {
+		httpapi.Forbidden(rw)
+		return
+	}
 	fdb, err := forkdb.From(api.Database)
 	if err != nil {
 		httpapi.InternalServerError(rw, err)
