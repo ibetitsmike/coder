@@ -338,6 +338,10 @@ The model selector uses the following precedence to pre-select a model:
 Developers cannot add their own providers or models.
 If no models are configured, the chat interface displays a message directing developers to contact an administrator.
 
+With the `fork-model-preferences` experiment, each developer can favorite models so they are listed first and hide models they don't use.
+Preferences are stored on the server per user and organization, and they don't change which models a developer may use or how a chat is routed.
+The full page, [Model preferences](https://github.com/ibetitsmike/coder/blob/main/docs/fork/model-preferences.md), is in this fork's repository.
+
 ## Model overrides
 
 Beyond the chat-level model picker, Coder Agents supports two override layers.

@@ -5,7 +5,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as preferencesApi from "#/api/forkChatModelPreferences";
-import { chatModelPreferences } from "#/api/queries/forkChatModelPreferences";
+import { chatModelPreferencesKey } from "#/api/queries/forkChatModelPreferences";
 import type { ChatModelPreference, Experiment } from "#/api/typesGenerated";
 import { toast } from "#/components/Toaster/toast";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
@@ -132,8 +132,8 @@ describe("useForkModelPreferences", () => {
 		const otherFetches = get.mock.calls.filter(([id]) => id === otherId);
 		await act(async () => resolveSave(savedA));
 
-		const keyA = chatModelPreferences(orgId).queryKey;
-		const keyB = chatModelPreferences(otherId).queryKey;
+		const keyA = chatModelPreferencesKey(orgId);
+		const keyB = chatModelPreferencesKey(otherId);
 		expect(update).toHaveBeenCalledWith(orgId, "alpha", {
 			preference: "hidden",
 		});
@@ -231,12 +231,12 @@ describe("useForkModelPreferences", () => {
 
 		await act(() =>
 			queryClient.refetchQueries({
-				queryKey: chatModelPreferences(orgId).queryKey,
+				queryKey: chatModelPreferencesKey(orgId),
 			}),
 		);
 		await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
 		expect(
-			queryClient.getQueryState(chatModelPreferences(orgId).queryKey)?.status,
+			queryClient.getQueryState(chatModelPreferencesKey(orgId))?.status,
 		).toBe("error");
 		expect(result.current?.values.get("alpha")).toBe("hidden");
 		expect(result.current?.retryLoad).toBeUndefined();

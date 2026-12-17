@@ -7,7 +7,7 @@ import {
 } from "#/api/forkChatModelPreferences";
 import type { ChatModelPreferenceValue } from "#/api/typesGenerated";
 
-const chatModelPreferencesKey = (organizationId: string) =>
+export const chatModelPreferencesKey = (organizationId: string) =>
 	["chats", "fork-model-preferences", organizationId] as const;
 
 export const chatModelPreferences = (organizationId: string) =>
