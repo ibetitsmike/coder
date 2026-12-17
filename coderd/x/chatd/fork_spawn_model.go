@@ -123,7 +123,7 @@ func (t forkSpawnModelTool) Run(ctx context.Context, call fantasy.ToolCall) (fan
 		forkSpawnModelArgs
 	}
 	if err := json.Unmarshal([]byte(call.Input), &args); err != nil {
-		return t.server.forkSpawnErrorResponse(ctx, spawnInvalidArgument("", nil, fmt.Sprintf("invalid parameters: %s", err))), nil
+		return t.server.forkSpawnErrorResponse(ctx, spawnInvalidParameters(err)), nil
 	}
 	if args.ModelConfigID != "" && strings.TrimSpace(args.Model) != "" {
 		return t.server.forkSpawnErrorResponse(ctx, spawnInvalidArgument("model", nil, "model and model_config_id conflict; set only one")), nil

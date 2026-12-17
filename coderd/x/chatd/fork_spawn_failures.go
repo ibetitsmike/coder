@@ -7,13 +7,16 @@ package chatd
 // matches error text. With the experiment off every error keeps its text.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 
 	"charm.land/fantasy"
 	"github.com/google/jsonschema-go/jsonschema"
@@ -35,6 +38,7 @@ const (
 	spawnFailureTypeUnavailable      = "type_unavailable"
 	spawnFailureModelUnavailable     = "model_unavailable"
 	spawnFailureCapacityExceeded     = "capacity_exceeded"
+	spawnFailureQuotaExceeded        = "quota_exceeded"
 	spawnFailureWorkspaceUnavailable = "workspace_unavailable"
 	spawnFailureHookDenied           = "hook_denied"
 	spawnFailureHookFailed           = "hook_failed"
@@ -144,6 +148,42 @@ func spawnCapacityExceeded(message string, maxLive int) error {
 		code: spawnFailureCapacityExceeded, message: message, limit: &maxLive, retryable: true,
 		nextStep: "Wait for a live child with wait_agent, or archive one you no longer need, then call spawn_agent again.",
 		legacy:   message,
+	}
+}
+
+// spawnQuotaExceeded reports a child's workspace whose build Coder refused
+// because the chat owner's workspace quota is used up. Unlike the live
+// subagent limit, quota does not free up as children finish, so a retry of
+// the same call does not help. budget is the owner's allowance, when known.
+func spawnQuotaExceeded(budget *int, cause error) error {
+	return &forkSpawnError{
+		code:    spawnFailureQuotaExceeded,
+		message: "the chat owner's workspace quota is used up, so the child's workspace could not be built",
+		field:   "isolation", limit: budget,
+		nextStep: "Spawn with isolation shared or worktree, or ask the user to free workspace quota.",
+		legacy:   cause.Error(), cause: cause,
+	}
+}
+
+// spawnWorkspaceCreateRefused reports a child's workspace that Coder refused
+// to create for a reason a retry of the same call does not change. message
+// and nextStep are fixed text; cause keeps the error text.
+func spawnWorkspaceCreateRefused(code, message, nextStep string, cause error) error {
+	return &forkSpawnError{
+		code: code, message: message, field: "isolation", nextStep: nextStep,
+		legacy: cause.Error(), cause: cause,
+	}
+}
+
+// spawnInvalidParameters reports input that does not decode into the
+// spawn_agent arguments. The decoder's text can quote the input, so the
+// model sees fixed text; cause keeps the error text.
+func spawnInvalidParameters(cause error) error {
+	return &forkSpawnError{
+		code:     spawnFailureInvalidArgument,
+		message:  "the input does not decode into the spawn_agent arguments",
+		nextStep: "Fix the arguments to match the spawn_agent schema and call spawn_agent again.",
+		legacy:   fmt.Sprintf("invalid parameters: %s", cause), cause: cause,
 	}
 }
 
@@ -293,10 +333,13 @@ func forkSpawnInputFailure(prepared turnEnvironment, toolCall fantasy.ToolCallCo
 		return fantasy.ToolResultContent{}, false
 	}
 	var failure *forkSpawnError
+	// chatloop answers calls cut off by the provider's output limit, the one
+	// positive sign of harness truncation, before this runs. Here only the
+	// bytes are known, so bad JSON is malformed_input from the model.
 	if !json.Valid([]byte(toolCall.Input)) {
 		failure = &forkSpawnError{
 			code:     spawnFailureMalformedInput,
-			message:  inspectMalformedToolInput(toolCall.Input).String(),
+			message:  spawnMalformedInputMessage(inspectMalformedToolInput(toolCall.Input)),
 			nextStep: "Call spawn_agent again with one JSON object that matches its schema.",
 		}
 	} else if err := validateBuiltinToolInput(prepared, spawnAgentToolName, []byte(toolCall.Input)); err != nil {
@@ -311,7 +354,8 @@ func forkSpawnInputFailure(prepared turnEnvironment, toolCall fantasy.ToolCallCo
 		if failure == nil {
 			failure = &forkSpawnError{
 				code:     spawnFailureInvalidArgument,
-				message:  "the input does not match the spawn_agent schema: " + err.Error(),
+				message:  "the input does not match the spawn_agent schema",
+				schema:   map[string]any{"type": "object", "required": spawnRequired(prepared)},
 				nextStep: "Fix the arguments to match the spawn_agent schema and call spawn_agent again.",
 			}
 		}
@@ -326,14 +370,44 @@ func forkSpawnInputFailure(prepared turnEnvironment, toolCall fantasy.ToolCallCo
 	}, true
 }
 
+// spawnMalformedInputMessage describes input that is not one JSON value.
+// It leaves out the decoder's text, which quotes bytes of the input.
+func spawnMalformedInputMessage(m malformedToolInput) string {
+	var message string
+	switch {
+	case m.NoInput:
+		message = "the call had no input"
+	case m.Truncated:
+		message = fmt.Sprintf("the input ended after %d bytes, before the JSON value was complete", m.Bytes)
+	case m.ConcatenatedValues > 0:
+		message = fmt.Sprintf("the %d bytes received hold %d concatenated JSON values, not one object", m.Bytes, m.ConcatenatedValues)
+	default:
+		message = fmt.Sprintf("the %d bytes received are not valid JSON (byte offset %d)", m.Bytes, m.Offset)
+	}
+	return message
+}
+
+// spawnRequired returns the required properties of the spawn_agent schema.
+func spawnRequired(prepared turnEnvironment) []string {
+	for _, tool := range prepared.Tools {
+		if info := tool.Info(); info.Name == spawnAgentToolName {
+			return info.Required
+		}
+	}
+	return nil
+}
+
 // spawnInputSchemaFailure validates input against the spawn_agent schema and
 // names the first field at fault: a missing required field in schema order,
 // then an invalid property in name order.
 func spawnInputSchemaFailure(info fantasy.ToolInfo, input []byte) *forkSpawnError {
 	if err := toolschema.ValidateUnambiguous(info.Parameters, input); err != nil {
+		// The validator's text quotes the input's key, so only a declared
+		// property name is reported.
 		return &forkSpawnError{
 			code:     spawnFailureMalformedInput,
-			message:  "the input is ambiguous: " + err.Error(),
+			message:  "the input repeats a property, or spells one with different case than the schema",
+			field:    spawnAmbiguousProperty(info, input),
 			nextStep: "Send each property once, spelled as in the spawn_agent schema, and call spawn_agent again.",
 		}
 	}
@@ -377,21 +451,20 @@ func spawnInputSchemaFailure(info fantasy.ToolInfo, input []byte) *forkSpawnErro
 			continue
 		}
 		if err := property.Validate(object[name]); err != nil {
-			// The property is the root of its own schema, so drop the
-			// "validating root" wrapper.
-			detail := innermostError(err)
-			if cause := errors.Unwrap(detail); cause != nil {
-				detail = cause
-			}
+			// The validator's text quotes the value, so the message is
+			// fixed text and the schema fragment says what is expected.
 			fragment := spawnPropertyFragment(info, name)
 			failure := &forkSpawnError{
 				code:     spawnFailureInvalidArgument,
-				message:  name + " is invalid: " + detail.Error(),
+				message:  name + " does not match its schema",
 				field:    name,
 				schema:   fragment,
 				nextStep: "Fix " + name + " to match its schema and call spawn_agent again.",
 			}
-			if enum, ok := fragment["enum"].([]string); ok {
+			if typ, ok := fragment["type"].(string); ok && !spawnSchemaTypeMatches(typ, object[name]) {
+				failure.message = name + " must be a JSON " + typ
+			} else if enum, ok := fragment["enum"].([]string); ok {
+				failure.message = name + " is not one of the expected values"
 				failure.expected = enum
 				failure.nextStep = "Set " + name + " to one of the expected values and call spawn_agent again."
 			}
@@ -458,15 +531,53 @@ func spawnEnumValues(raw any) []string {
 	}
 }
 
-// innermostError keeps the innermost wrapper of a jsonschema-go error, as
-// validateBuiltinToolInput does, so the cause is reported once.
-func innermostError(err error) error {
-	for {
-		cause := errors.Unwrap(err)
-		if cause == nil || errors.Unwrap(cause) == nil {
-			return err
+// spawnAmbiguousProperty returns the declared property that a top-level key
+// of input repeats or spells with different case, or "" when the ambiguity
+// is deeper or names no declared property.
+func spawnAmbiguousProperty(info fantasy.ToolInfo, input []byte) string {
+	decoder := json.NewDecoder(bytes.NewReader(input))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return ""
+	}
+	seen := map[string]bool{}
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return ""
 		}
-		err = cause
+		key, _ := token.(string)
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return ""
+		}
+		if _, declared := info.Parameters[key]; declared {
+			if seen[key] {
+				return key
+			}
+			seen[key] = true
+			continue
+		}
+		for name := range info.Parameters {
+			if strings.EqualFold(name, key) {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+// spawnSchemaTypeMatches reports whether a decoded value has the JSON schema
+// type typ.
+func spawnSchemaTypeMatches(typ string, value any) bool {
+	switch typ {
+	case "integer":
+		number, ok := value.(float64)
+		return ok && number == math.Trunc(number)
+	case "object":
+		_, ok := value.(map[string]any)
+		return ok
+	default:
+		return jsonTypeName(value) == typ
 	}
 }
 
