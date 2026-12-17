@@ -18,6 +18,7 @@ import (
 )
 
 // @Summary Get organization workspace reuse policy
+// @Description Returns whether the organization requires confirmation before a chat attaches an existing workspace. Any organization member can read it. Experimental: requires the fork-workspace-reuse experiment.
 // @ID get-organization-workspace-reuse-policy
 // @Security CoderSessionToken
 // @Tags Chats
@@ -44,6 +45,7 @@ func (api *API) forkOrganizationWorkspaceReusePolicy(rw http.ResponseWriter, r *
 }
 
 // @Summary Update organization workspace reuse policy
+// @Description Sets whether the organization requires confirmation before a chat attaches an existing workspace. Only users who can update chat model configs in the organization can change it. Experimental: requires the fork-workspace-reuse experiment.
 // @ID update-organization-workspace-reuse-policy
 // @Security CoderSessionToken
 // @Tags Chats
@@ -84,6 +86,7 @@ func (api *API) updateForkOrganizationWorkspaceReusePolicy(rw http.ResponseWrite
 }
 
 // @Summary Get member workspace reuse confirmation
+// @Description Returns the member's workspace reuse preference and whether confirmation is required for them, given the organization policy. Experimental: requires the fork-workspace-reuse experiment.
 // @ID get-member-workspace-reuse-confirmation
 // @Security CoderSessionToken
 // @Tags Chats
@@ -109,6 +112,7 @@ func (api *API) forkMemberWorkspaceReuse(rw http.ResponseWriter, r *http.Request
 }
 
 // @Summary Update member workspace reuse preference
+// @Description Sets whether the member skips confirmation before a chat attaches an existing workspace. Only the member can set their own preference. When the organization requires confirmation, the opt-out has no effect. Experimental: requires the fork-workspace-reuse experiment.
 // @ID update-member-workspace-reuse-preference
 // @Security CoderSessionToken
 // @Tags Chats

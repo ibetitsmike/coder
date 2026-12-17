@@ -6642,6 +6642,7 @@ const docTemplate = `{
         },
         "/api/v2/chats/fork/organizations/{organization}/members/{user}/workspace-reuse": {
             "get": {
+                "description": "Returns the member's workspace reuse preference and whether confirmation is required for them, given the organization policy. Experimental: requires the fork-workspace-reuse experiment.",
                 "produces": [
                     "application/json"
                 ],
@@ -6682,6 +6683,7 @@ const docTemplate = `{
                 ]
             },
             "put": {
+                "description": "Sets whether the member skips confirmation before a chat attaches an existing workspace. Only the member can set their own preference. When the organization requires confirmation, the opt-out has no effect. Experimental: requires the fork-workspace-reuse experiment.",
                 "consumes": [
                     "application/json"
                 ],
@@ -8107,6 +8109,7 @@ const docTemplate = `{
         },
         "/api/v2/chats/fork/organizations/{organization}/workspace-reuse-policy": {
             "get": {
+                "description": "Returns whether the organization requires confirmation before a chat attaches an existing workspace. Any organization member can read it. Experimental: requires the fork-workspace-reuse experiment.",
                 "produces": [
                     "application/json"
                 ],
@@ -8140,6 +8143,7 @@ const docTemplate = `{
                 ]
             },
             "put": {
+                "description": "Sets whether the organization requires confirmation before a chat attaches an existing workspace. Only users who can update chat model configs in the organization can change it. Experimental: requires the fork-workspace-reuse experiment.",
                 "consumes": [
                     "application/json"
                 ],
