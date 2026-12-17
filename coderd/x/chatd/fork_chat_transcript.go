@@ -247,6 +247,11 @@ func transcriptMessage(row database.ChatMessage, roles []codersdk.ChatMessageRol
 		if part.Type == codersdk.ChatMessagePartTypeHookNotice || part.Type == codersdk.ChatMessagePartTypeSource {
 			continue
 		}
+		// A staged file is not in the workspace yet, so its ID is no use to
+		// the model.
+		if part.Type == codersdk.ChatMessagePartTypeForkStagedFile {
+			part.FileID = uuid.NullUUID{}
+		}
 		parts = append(parts, truncateTranscriptPart(part, maxPartBytes))
 	}
 	if len(parts) == 0 {

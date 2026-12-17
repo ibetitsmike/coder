@@ -2358,9 +2358,9 @@ Status Code **200**
 
 #### Enumerated Values
 
-| Property | Value(s)                                                              |
-|----------|-----------------------------------------------------------------------|
-| `state`  | `delivered`, `delivering`, `failed`, `pending`, `staged`, `uploading` |
+| Property | Value(s)                                                                        |
+|----------|---------------------------------------------------------------------------------|
+| `state`  | `delivered`, `delivering`, `failed`, `pending`, `queued`, `staged`, `uploading` |
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 
@@ -5621,14 +5621,14 @@ Status Code **101**
 
 #### Enumerated Values
 
-| Property        | Value(s)                                                                                                                                                                                                                                                                                                                |
-|-----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `kind`          | `auth`, `config`, `content_filter`, `generic`, `hook_denied`, `hook_dispatch_failed`, `missing_key`, `overloaded`, `provider_disabled`, `rate_limit`, `stream_silence_timeout`, `timeout`, `usage_limit`                                                                                                                |
-| `skill_source`  | `org`, `personal`, `project`, `workspace`                                                                                                                                                                                                                                                                               |
-| `type`          | `action_required`, `context-file`, `error`, `file`, `file-reference`, `history_reset`, `hook-context`, `hook-notice`, `message`, `message_part`, `preview_reset`, `queue_update`, `reasoning`, `retry`, `skill`, `skill-invocation`, `source`, `status`, `text`, `tool-call`, `tool-result`, `workspace-file-reference` |
-| `role`          | `assistant`, `system`, `tool`, `user`                                                                                                                                                                                                                                                                                   |
-| `busy_behavior` | `queue`, `steer`                                                                                                                                                                                                                                                                                                        |
-| `status`        | `error`, `interrupting`, `paused`, `requires_action`, `running`, `waiting`                                                                                                                                                                                                                                              |
+| Property        | Value(s)                                                                                                                                                                                                                                                                                                                                    |
+|-----------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `kind`          | `auth`, `config`, `content_filter`, `generic`, `hook_denied`, `hook_dispatch_failed`, `missing_key`, `overloaded`, `provider_disabled`, `rate_limit`, `stream_silence_timeout`, `timeout`, `usage_limit`                                                                                                                                    |
+| `skill_source`  | `org`, `personal`, `project`, `workspace`                                                                                                                                                                                                                                                                                                   |
+| `type`          | `action_required`, `context-file`, `error`, `file`, `file-reference`, `fork-staged-file`, `history_reset`, `hook-context`, `hook-notice`, `message`, `message_part`, `preview_reset`, `queue_update`, `reasoning`, `retry`, `skill`, `skill-invocation`, `source`, `status`, `text`, `tool-call`, `tool-result`, `workspace-file-reference` |
+| `role`          | `assistant`, `system`, `tool`, `user`                                                                                                                                                                                                                                                                                                       |
+| `busy_behavior` | `queue`, `steer`                                                                                                                                                                                                                                                                                                                            |
+| `status`        | `error`, `interrupting`, `paused`, `requires_action`, `running`, `waiting`                                                                                                                                                                                                                                                                  |
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 

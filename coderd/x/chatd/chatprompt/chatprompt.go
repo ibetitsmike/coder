@@ -1371,6 +1371,8 @@ func partsToMessageParts(
 			result = append(result, fantasy.TextPart{
 				Text: skillInvocationPartToText(part, chatWorkspaceID),
 			})
+		case codersdk.ChatMessagePartTypeForkStagedFile:
+			result = append(result, fantasy.TextPart{Text: ForkStagedFileNote})
 		case codersdk.ChatMessagePartTypeContextFile:
 			if part.ContextFileContent == "" {
 				continue

@@ -3268,6 +3268,10 @@ func (api *API) sendChatMessage(
 		})
 	}
 
+	forkStagedFileIDs, err := api.forkStagedFileIDs(req.Content)
+	if err != nil {
+		return codersdk.CreateChatMessageResponse{}, err
+	}
 	contentBlocks, _, inputError := createChatInputFromParts(ctx, api.Database, chat.ID, chat.WorkspaceID, req.Content, "content")
 	if inputError != nil {
 		return codersdk.CreateChatMessageResponse{}, httperror.NewResponseError(http.StatusBadRequest, codersdk.Response{
@@ -3381,6 +3385,8 @@ func (api *API) sendChatMessage(
 			PlanMode:         sendPlanMode,
 			MCPServerIDs:     req.MCPServerIDs,
 			InlineMCPServers: req.InlineMCPServers,
+
+			ForkStagedFileIDs: forkStagedFileIDs,
 		},
 	)
 	if sendErr != nil {
@@ -3548,6 +3554,9 @@ func (api *API) patchChatMessage(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if maybeWriteChatError(ctx, rw, forkRejectStagedFileParts(req.Content)) {
+		return
+	}
 	contentBlocks, _, inputError := createChatInputFromParts(ctx, api.Database, chat.ID, chat.WorkspaceID, req.Content, "content")
 	if inputError != nil {
 		httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
@@ -3909,6 +3918,11 @@ func (api *API) patchChatQueuedMessage(rw http.ResponseWriter, r *http.Request) 
 		Editing:         req.Editing,
 	}
 	if req.Content != nil {
+		stagedFileIDs, err := api.forkStagedFileIDs(req.Content)
+		if maybeWriteChatError(ctx, rw, err) {
+			return
+		}
+		opts.ForkStagedFileIDs = stagedFileIDs
 		contentBlocks, _, inputError := createChatInputFromParts(ctx, api.Database, chat.ID, chat.WorkspaceID, req.Content, "content")
 		if inputError != nil {
 			httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
@@ -8142,6 +8156,12 @@ func createChatInputFromParts(
 				}
 			}
 			content = append(content, codersdk.ChatMessageSkillInvocation(part.SkillSource, part.SkillName))
+		case string(codersdk.ChatInputPartTypeForkStagedFile):
+			staged, resp := forkStagedFileInputPart(ctx, db, chatID, part, fieldName, i)
+			if resp != nil {
+				return nil, nil, resp
+			}
+			content = append(content, staged)
 		default:
 			return nil, nil, &codersdk.Response{
 				Message: "Invalid input part.",
@@ -8193,6 +8213,11 @@ func (api *API) chatFileError(err error) error {
 		return httperror.WrapResponseError(http.StatusBadRequest, codersdk.Response{
 			Message: "Chat attachment unavailable.",
 			Detail:  "An attachment is no longer available. Upload it again and retry.",
+		}, err)
+	case errors.Is(err, chatstate.ErrStagedFilesUnavailable):
+		return httperror.WrapResponseError(http.StatusConflict, codersdk.Response{
+			Message: "Staged attachment unavailable.",
+			Detail:  "A staged attachment is still uploading, expired, or attached to another message.",
 		}, err)
 	default:
 		return nil

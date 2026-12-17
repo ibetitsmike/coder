@@ -28669,14 +28669,16 @@ const docTemplate = `{
                 "file",
                 "file-reference",
                 "workspace-file-reference",
-                "skill-invocation"
+                "skill-invocation",
+                "fork-staged-file"
             ],
             "x-enum-varnames": [
                 "ChatInputPartTypeText",
                 "ChatInputPartTypeFile",
                 "ChatInputPartTypeFileReference",
                 "ChatInputPartTypeWorkspaceFileReference",
-                "ChatInputPartTypeSkillInvocation"
+                "ChatInputPartTypeSkillInvocation",
+                "ChatInputPartTypeForkStagedFile"
             ]
         },
         "codersdk.ChatMessage": {
@@ -28924,7 +28926,8 @@ const docTemplate = `{
                 "workspace-file-reference",
                 "skill-invocation",
                 "hook-context",
-                "hook-notice"
+                "hook-notice",
+                "fork-staged-file"
             ],
             "x-enum-varnames": [
                 "ChatMessagePartTypeText",
@@ -28939,7 +28942,8 @@ const docTemplate = `{
                 "ChatMessagePartTypeWorkspaceFileReference",
                 "ChatMessagePartTypeSkillInvocation",
                 "ChatMessagePartTypeHookContext",
-                "ChatMessagePartTypeHookNotice"
+                "ChatMessagePartTypeHookNotice",
+                "ChatMessagePartTypeForkStagedFile"
             ]
         },
         "codersdk.ChatMessageRole": {
@@ -33779,6 +33783,7 @@ const docTemplate = `{
                     "enum": [
                         "uploading",
                         "staged",
+                        "queued",
                         "pending",
                         "delivering",
                         "delivered",
@@ -33797,6 +33802,7 @@ const docTemplate = `{
             "enum": [
                 "uploading",
                 "staged",
+                "queued",
                 "pending",
                 "delivering",
                 "delivered",
@@ -33805,6 +33811,7 @@ const docTemplate = `{
             "x-enum-varnames": [
                 "ForkChatStagedFileStateUploading",
                 "ForkChatStagedFileStateStaged",
+                "ForkChatStagedFileStateQueued",
                 "ForkChatStagedFileStatePending",
                 "ForkChatStagedFileStateDelivering",
                 "ForkChatStagedFileStateDelivered",

@@ -381,6 +381,10 @@ export const parseMessageContent = (
 				parsed.blocks.push(part);
 				break;
 			}
+			case "fork-staged-file": {
+				// Staged attachments are not rendered in the timeline yet.
+				break;
+			}
 			default: {
 				const _exhaustive: never = part;
 				break;

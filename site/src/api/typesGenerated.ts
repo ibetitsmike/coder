@@ -3274,6 +3274,13 @@ export interface ChatFileReferencePart {
 }
 
 // From codersdk/chats.go
+export interface ChatForkStagedFilePart {
+	readonly type: "fork-staged-file";
+	readonly name?: string;
+	readonly file_id?: string;
+}
+
+// From codersdk/chats.go
 /**
  * Chat git watch error messages. These are the user-visible messages
  * the server returns in 400 responses from
@@ -3388,6 +3395,7 @@ export interface ChatInputPart {
 export type ChatInputPartType =
 	| "file"
 	| "file-reference"
+	| "fork-staged-file"
 	| "skill-invocation"
 	| "text"
 	| "workspace-file-reference";
@@ -3395,6 +3403,7 @@ export type ChatInputPartType =
 export const ChatInputPartTypes: ChatInputPartType[] = [
 	"file",
 	"file-reference",
+	"fork-staged-file",
 	"skill-invocation",
 	"text",
 	"workspace-file-reference",
@@ -3473,13 +3482,15 @@ export type ChatMessagePart =
 	| ChatSkillPart
 	| ChatWorkspaceFileReferencePart
 	| ChatSkillInvocationPart
-	| ChatHookNoticePart;
+	| ChatHookNoticePart
+	| ChatForkStagedFilePart;
 
 // From codersdk/chats.go
 export type ChatMessagePartType =
 	| "context-file"
 	| "file"
 	| "file-reference"
+	| "fork-staged-file"
 	| "hook-context"
 	| "hook-notice"
 	| "reasoning"
@@ -3495,6 +3506,7 @@ export const ChatMessagePartTypes: ChatMessagePartType[] = [
 	"context-file",
 	"file",
 	"file-reference",
+	"fork-staged-file",
 	"hook-context",
 	"hook-notice",
 	"reasoning",
@@ -7369,6 +7381,7 @@ export type ForkChatStagedFileState =
 	| "delivering"
 	| "failed"
 	| "pending"
+	| "queued"
 	| "staged"
 	| "uploading";
 
@@ -7377,6 +7390,7 @@ export const ForkChatStagedFileStates: ForkChatStagedFileState[] = [
 	"delivering",
 	"failed",
 	"pending",
+	"queued",
 	"staged",
 	"uploading",
 ];

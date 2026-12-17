@@ -262,3 +262,26 @@ func TestReadChatTranscript(t *testing.T) {
 		}
 	})
 }
+
+func TestTranscriptMessageHidesStagedFileID(t *testing.T) {
+	t.Parallel()
+
+	fileID := uuid.New()
+	content, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{
+		codersdk.ChatMessageForkStagedFile(fileID, "blob.bin"),
+	})
+	require.NoError(t, err)
+	message, ok := transcriptMessage(database.ChatMessage{
+		Role:           database.ChatMessageRoleUser,
+		Visibility:     database.ChatMessageVisibilityBoth,
+		Content:        content,
+		ContentVersion: chatprompt.CurrentContentVersion,
+	}, nil, nil, 4096, false)
+	require.True(t, ok)
+	require.Len(t, message.Parts, 1)
+	require.Equal(t, codersdk.ChatMessagePartTypeForkStagedFile, message.Parts[0].Type)
+	require.False(t, message.Parts[0].FileID.Valid)
+	raw, err := json.Marshal(message)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), fileID.String())
+}

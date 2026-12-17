@@ -167,11 +167,7 @@ func stagedContent(t *testing.T, text string, ids []uuid.UUID) pqtype.NullRawMes
 	t.Helper()
 	parts := []codersdk.ChatMessagePart{codersdk.ChatMessageText(text)}
 	for _, id := range ids {
-		parts = append(parts, codersdk.ChatMessagePart{
-			Type:   "fork-staged-file",
-			FileID: uuid.NullUUID{UUID: id, Valid: true},
-			Name:   "blob.bin",
-		})
+		parts = append(parts, codersdk.ChatMessageForkStagedFile(id, "blob.bin"))
 	}
 	raw, err := chatprompt.MarshalParts(parts)
 	require.NoError(t, err)

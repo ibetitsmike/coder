@@ -3960,9 +3960,9 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 #### Enumerated Values
 
-| Value(s)                                                                         |
-|----------------------------------------------------------------------------------|
-| `file`, `file-reference`, `skill-invocation`, `text`, `workspace-file-reference` |
+| Value(s)                                                                                             |
+|------------------------------------------------------------------------------------------------------|
+| `file`, `file-reference`, `fork-staged-file`, `skill-invocation`, `text`, `workspace-file-reference` |
 
 ## codersdk.ChatMessage
 
@@ -4175,9 +4175,9 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 #### Enumerated Values
 
-| Value(s)                                                                                                                                                                                    |
-|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `context-file`, `file`, `file-reference`, `hook-context`, `hook-notice`, `reasoning`, `skill`, `skill-invocation`, `source`, `text`, `tool-call`, `tool-result`, `workspace-file-reference` |
+| Value(s)                                                                                                                                                                                                        |
+|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `context-file`, `file`, `file-reference`, `fork-staged-file`, `hook-context`, `hook-notice`, `reasoning`, `skill`, `skill-invocation`, `source`, `text`, `tool-call`, `tool-result`, `workspace-file-reference` |
 
 ## codersdk.ChatMessageRole
 
@@ -11672,9 +11672,9 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 
 #### Enumerated Values
 
-| Property | Value(s)                                                              |
-|----------|-----------------------------------------------------------------------|
-| `state`  | `delivered`, `delivering`, `failed`, `pending`, `staged`, `uploading` |
+| Property | Value(s)                                                                        |
+|----------|---------------------------------------------------------------------------------|
+| `state`  | `delivered`, `delivering`, `failed`, `pending`, `queued`, `staged`, `uploading` |
 
 ## codersdk.ForkChatStagedFileState
 
@@ -11686,9 +11686,9 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 
 #### Enumerated Values
 
-| Value(s)                                                              |
-|-----------------------------------------------------------------------|
-| `delivered`, `delivering`, `failed`, `pending`, `staged`, `uploading` |
+| Value(s)                                                                        |
+|---------------------------------------------------------------------------------|
+| `delivered`, `delivering`, `failed`, `pending`, `queued`, `staged`, `uploading` |
 
 ## codersdk.ForkEnabledPluginPack
 

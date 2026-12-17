@@ -620,6 +620,7 @@ func AllChatMessagePartTypes() []ChatMessagePartType {
 		ChatMessagePartTypeSkillInvocation,
 		ChatMessagePartTypeHookContext,
 		ChatMessagePartTypeHookNotice,
+		ChatMessagePartTypeForkStagedFile,
 	}
 }
 
@@ -672,10 +673,10 @@ type ChatMessagePart struct {
 	URL            string          `json:"url" variants:"source"`
 	Title          string          `json:"title,omitempty" variants:"source?"`
 	MediaType      string          `json:"media_type" variants:"file"`
-	Name           string          `json:"name,omitempty" variants:"file?"`
+	Name           string          `json:"name,omitempty" variants:"file?,fork-staged-file?"`
 	// Data holds an inline file's bytes, which JSON carries as a base64 string.
 	Data      []byte        `json:"data,omitempty" swaggertype:"string" format:"byte" variants:"file?"`
-	FileID    uuid.NullUUID `json:"file_id,omitempty" format:"uuid" variants:"file?"`
+	FileID    uuid.NullUUID `json:"file_id,omitempty" format:"uuid" variants:"file?,fork-staged-file?"`
 	FileName  string        `json:"file_name" variants:"file-reference"`
 	StartLine int           `json:"start_line" variants:"file-reference"`
 	EndLine   int           `json:"end_line" variants:"file-reference"`
