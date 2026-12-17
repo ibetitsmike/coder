@@ -38,7 +38,8 @@ const stagedFileTestHome = "/home/coder"
 // them and answers. When earlyErr is set, the agent answers with it at
 // once while a transport goroutine goes on reading the body: one chunk,
 // then, after lateResume closed, the rest, with the result in lateErr.
-// readErr fails ReadFile. Any other AgentConn call panics.
+// readErr fails ReadFileInRoot, and respond, when set, changes the answer
+// to an upload. Any other AgentConn call panics.
 type fakeStagedFileConn struct {
 	workspacesdk.AgentConn
 
@@ -51,6 +52,7 @@ type fakeStagedFileConn struct {
 	lateErr    error
 	readErr    error
 	onWrite    func(ctx context.Context, path string) error
+	respond    func(workspacesdk.AgentUploadChatFileResponse) workspacesdk.AgentUploadChatFileResponse
 	late       sync.WaitGroup
 }
 
@@ -61,13 +63,16 @@ func (*fakeStagedFileConn) LS(_ context.Context, _ string, req workspacesdk.LSRe
 	return workspacesdk.LSResponse{AbsolutePathString: stagedFileTestHome}, nil
 }
 
-func (c *fakeStagedFileConn) ReadFile(_ context.Context, path string, offset, limit int64) (io.ReadCloser, string, error) {
+func (c *fakeStagedFileConn) ReadFileInRoot(_ context.Context, root, name string, offset, limit int64) (io.ReadCloser, string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.readErr != nil {
 		return nil, "", c.readErr
 	}
-	data, ok := c.files[path]
+	if !filepath.IsAbs(root) || filepath.IsAbs(name) || !filepath.IsLocal(name) {
+		return nil, "", codersdk.NewError(http.StatusBadRequest, codersdk.Response{Message: "bad root or path"})
+	}
+	data, ok := c.files[filepath.Join(root, name)]
 	if !ok {
 		return nil, "", codersdk.NewError(http.StatusNotFound, codersdk.Response{Message: "file not found"})
 	}
@@ -80,7 +85,7 @@ func (c *fakeStagedFileConn) ReadFile(_ context.Context, path string, offset, li
 func (c *fakeStagedFileConn) UploadChatFile(ctx context.Context, req workspacesdk.UploadChatFileRequest) (workspacesdk.AgentUploadChatFileResponse, error) {
 	c.mu.Lock()
 	c.writes++
-	onWrite, earlyErr := c.onWrite, c.earlyErr
+	onWrite, earlyErr, respond := c.onWrite, c.earlyErr, c.respond
 	body := req.Body
 	if c.readLimit > 0 {
 		body = io.LimitReader(body, c.readLimit)
@@ -117,7 +122,11 @@ func (c *fakeStagedFileConn) UploadChatFile(ctx context.Context, req workspacesd
 			continue
 		}
 		c.files[path] = data
-		return workspacesdk.AgentUploadChatFileResponse{Path: path, Name: name, Size: int64(len(data))}, nil
+		resp := workspacesdk.AgentUploadChatFileResponse{Path: path, Name: name, Size: int64(len(data))}
+		if respond != nil {
+			resp = respond(resp)
+		}
+		return resp, nil
 	}
 }
 
@@ -390,6 +399,82 @@ func TestCopyStagedFile(t *testing.T) {
 		require.ErrorContains(t, err, "agent gone")
 		_, writes := h.conn.snapshot()
 		require.Zero(t, writes)
+	})
+
+	// Only a missing name proves there is no earlier copy. A refusal or a
+	// limit of the agent leaves the result unknown, so the attempt ends
+	// before it writes.
+	for _, status := range []int{http.StatusBadRequest, http.StatusForbidden, http.StatusConflict, http.StatusTooManyRequests} {
+		t.Run(fmt.Sprintf("LookupStatus%d", status), func(t *testing.T) {
+			t.Parallel()
+			h := newStagedFileHarness(t)
+			file := h.stage(t, "report.bin", stagedTestBytes(10))
+			h.conn.readErr = codersdk.NewError(status, codersdk.Response{Message: "refused"})
+
+			_, err := h.copy(t, h.retry(t, file))
+			require.ErrorContains(t, err, "look for an earlier copy")
+			files, writes := h.conn.snapshot()
+			require.Zero(t, writes)
+			require.Empty(t, files)
+		})
+	}
+
+	// The agent kept the bytes at a path that is not the upload of this
+	// file in the upload directory of the chat. The copy fails instead of
+	// returning that path.
+	for _, tc := range []struct {
+		name    string
+		respond func(file forkdb.ChatStagedFile, resp workspacesdk.AgentUploadChatFileResponse) workspacesdk.AgentUploadChatFileResponse
+	}{
+		{"OutsideUploadDir", func(_ forkdb.ChatStagedFile, resp workspacesdk.AgentUploadChatFileResponse) workspacesdk.AgentUploadChatFileResponse {
+			resp.Path = filepath.Join(stagedFileTestHome, resp.Name)
+			return resp
+		}},
+		{"OtherName", func(_ forkdb.ChatStagedFile, resp workspacesdk.AgentUploadChatFileResponse) workspacesdk.AgentUploadChatFileResponse {
+			resp.Name = "report.bin"
+			resp.Path = filepath.Join(filepath.Dir(resp.Path), resp.Name)
+			return resp
+		}},
+		{"NameLeavesDir", func(file forkdb.ChatStagedFile, resp workspacesdk.AgentUploadChatFileResponse) workspacesdk.AgentUploadChatFileResponse {
+			resp.Name = file.ID.String() + "-/../../x"
+			resp.Path = filepath.Join(filepath.Dir(resp.Path), resp.Name)
+			return resp
+		}},
+		{"PathDiffersFromName", func(file forkdb.ChatStagedFile, resp workspacesdk.AgentUploadChatFileResponse) workspacesdk.AgentUploadChatFileResponse {
+			resp.Path = filepath.Join(filepath.Dir(resp.Path), file.ID.String()+"-other.bin")
+			return resp
+		}},
+		{"NoPath", func(_ forkdb.ChatStagedFile, resp workspacesdk.AgentUploadChatFileResponse) workspacesdk.AgentUploadChatFileResponse {
+			resp.Path = ""
+			return resp
+		}},
+	} {
+		t.Run("UnexpectedPath"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newStagedFileHarness(t)
+			file := h.stage(t, "report.bin", stagedTestBytes(10))
+			h.conn.respond = func(resp workspacesdk.AgentUploadChatFileResponse) workspacesdk.AgentUploadChatFileResponse {
+				return tc.respond(file, resp)
+			}
+
+			path, err := h.copy(t, file)
+			require.ErrorContains(t, err, "unexpected path")
+			require.Empty(t, path)
+		})
+	}
+
+	// A collision variant of the name is a valid path.
+	t.Run("CollisionVariantPath", func(t *testing.T) {
+		t.Parallel()
+		h := newStagedFileHarness(t)
+		data := stagedTestBytes(10)
+		file := h.stage(t, "report.bin", data)
+		taken := stagedTestPath(h.chat.ID, file)
+		h.conn.put(taken, []byte("other"))
+
+		path, err := h.copy(t, file)
+		require.NoError(t, err)
+		require.Equal(t, filepath.Join(filepath.Dir(taken), chatfiles.AddCollisionSuffix(filepath.Base(taken), 2)), path)
 	})
 
 	// A first attempt has no earlier copy to look for.

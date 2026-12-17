@@ -112,15 +112,22 @@ func (p *Server) copyStagedFile(ctx context.Context, fdb forkdb.Store, agentID u
 	if err != nil {
 		return "", xerrors.Errorf("name the staged file: %w", err)
 	}
+	home, err := chattool.ResolveWorkspaceHome(ctx, conn)
+	if err != nil {
+		return "", err
+	}
+	// The agent writes uploads of the chat here. The lookup reads in it
+	// and a returned path must lie in it.
+	uploadDir := chatfiles.WorkspaceUploadDir(home, file.ChatID.String())
 	// Attempts counts claims, so a second claim follows an attempt whose
 	// copy may have landed.
 	if file.Attempts > 1 {
-		dest, found, err := findStagedFileCopy(ctx, conn, file, name)
+		dest, found, err := findStagedFileCopy(ctx, conn, file, uploadDir, name)
 		if err != nil || found {
 			return dest, err
 		}
 	}
-	return uploadStagedFile(ctx, fdb, conn, file, name)
+	return uploadStagedFile(ctx, fdb, conn, file, uploadDir, name)
 }
 
 // stagedFileCollisionSuffixBytes is the longest suffix the agent adds to a
@@ -154,20 +161,17 @@ func stagedFileUploadName(file forkdb.ChatStagedFile) (string, error) {
 	return chatfiles.SanitizeWorkspaceUploadName(prefix + name)
 }
 
-// findStagedFileCopy reports the file at name in the upload directory of
-// the chat when it holds the exact bytes of file.
-func findStagedFileCopy(ctx context.Context, conn workspacesdk.AgentConn, file forkdb.ChatStagedFile, name string) (string, bool, error) {
-	home, err := chattool.ResolveWorkspaceHome(ctx, conn)
+// findStagedFileCopy reports the file at name in uploadDir when it holds
+// the exact bytes of file. The agent reads it within uploadDir and refuses
+// a symlinked directory or a name that leads out of it.
+func findStagedFileCopy(ctx context.Context, conn workspacesdk.AgentConn, file forkdb.ChatStagedFile, uploadDir, name string) (string, bool, error) {
+	rc, _, err := conn.ReadFileInRoot(ctx, uploadDir, name, 0, file.SizeBytes+1)
 	if err != nil {
-		return "", false, err
-	}
-	dest := filepath.Join(chatfiles.WorkspaceUploadDir(home, file.ChatID.String()), name)
-	rc, _, err := conn.ReadFile(ctx, dest, 0, file.SizeBytes+1)
-	if err != nil {
-		// A missing name, a directory or a file the agent may not read
-		// holds no earlier copy.
+		// Only a missing name holds no earlier copy. Any other answer,
+		// a refusal or a limit included, leaves the result unknown, so
+		// the attempt ends before it writes and a later one looks again.
 		var sdkErr *codersdk.Error
-		if errors.As(err, &sdkErr) && sdkErr.StatusCode() >= http.StatusBadRequest && sdkErr.StatusCode() < http.StatusInternalServerError {
+		if errors.As(err, &sdkErr) && sdkErr.StatusCode() == http.StatusNotFound {
 			return "", false, nil
 		}
 		return "", false, xerrors.Errorf("look for an earlier copy: %w", err)
@@ -181,14 +185,14 @@ func findStagedFileCopy(ctx context.Context, conn workspacesdk.AgentConn, file f
 	if n != file.SizeBytes || !bytes.Equal(sum.Sum(nil), file.Sha256) {
 		return "", false, nil
 	}
-	return dest, true, nil
+	return filepath.Join(uploadDir, name), true, nil
 }
 
 // uploadStagedFile streams the stored chunks of file to the agent through
 // a pipe. The transport may read the body after the upload returned, so
 // only the pipe is shared with it, and the result of the sender is read
 // after the sender ended.
-func uploadStagedFile(ctx context.Context, fdb forkdb.Store, conn workspacesdk.AgentConn, file forkdb.ChatStagedFile, name string) (string, error) {
+func uploadStagedFile(ctx context.Context, fdb forkdb.Store, conn workspacesdk.AgentConn, file forkdb.ChatStagedFile, uploadDir, name string) (string, error) {
 	pr, pw := io.Pipe()
 	var (
 		wg               sync.WaitGroup
@@ -216,10 +220,20 @@ func uploadStagedFile(ctx context.Context, fdb forkdb.Store, conn workspacesdk.A
 		return "", xerrors.Errorf("%w: %w", errStagedFileIncomplete, writeErr)
 	case resp.Size != file.SizeBytes:
 		return "", xerrors.Errorf("%w: it kept %d of %d bytes", errStagedFileIncomplete, resp.Size, file.SizeBytes)
-	case resp.Path == "":
-		return "", xerrors.New("the workspace agent returned no path")
+	case !stagedFileUploadPathValid(file, uploadDir, resp):
+		return "", xerrors.Errorf("the workspace agent returned an unexpected path %q", resp.Path)
 	}
 	return resp.Path, nil
+}
+
+// stagedFileUploadPathValid reports whether resp names a file of uploadDir
+// whose name is a clean name that starts with the ID of file, as the name
+// of the upload and each of its collision variants do.
+func stagedFileUploadPathValid(file forkdb.ChatStagedFile, uploadDir string, resp workspacesdk.AgentUploadChatFileResponse) bool {
+	clean, err := chatfiles.SanitizeWorkspaceUploadName(resp.Name)
+	return err == nil && clean == resp.Name &&
+		strings.HasPrefix(resp.Name, file.ID.String()+"-") &&
+		resp.Path == filepath.Join(uploadDir, resp.Name)
 }
 
 // sendStagedFile writes the stored chunks of file to w in order. srcErr
