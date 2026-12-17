@@ -517,7 +517,14 @@ describe("ForkDashboardGuide", () => {
 				name: "My Organization 2 (my-organization-2)",
 			}),
 		);
-		expect(review).toBeDisabled();
+		// Neither the button nor the Enter key reaches the review step while
+		// the old template is no longer selected.
+		await user.click(review);
+		await user.type(screen.getByLabelText("New workspace name"), "{Enter}");
+		expect(
+			screen.queryByRole("button", { name: "Confirm" }),
+		).not.toBeInTheDocument();
+		expect(actions).toEqual([]);
 
 		await user.click(
 			await screen.findByRole("radio", {

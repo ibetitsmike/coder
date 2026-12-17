@@ -1,11 +1,13 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Outlet } from "react-router";
-import { screen, spyOn, userEvent, within } from "storybook/test";
+import { expect, screen, spyOn, userEvent, within } from "storybook/test";
 import { API } from "#/api/api";
 import { forkDashboardGuideApi } from "#/api/forkDashboardGuide";
 import type { ForkDashboardGuideID } from "#/api/typesGenerated";
 import { MockMCPServerConfig } from "#/testHelpers/chatEntities";
 import {
+	MockDefaultOrganization,
+	MockOrganization2,
 	MockPermissions,
 	MockTemplate,
 	MockUserOwner,
@@ -251,6 +253,52 @@ export const ActionReview: Story = {
 	beforeEach: answerWithGuide("start_chat"),
 	play: async ({ canvasElement }) => {
 		await reviewChat(canvasElement);
+	},
+};
+
+export const ActionOrganizationSwitched: Story = {
+	parameters: {
+		organizations: [MockDefaultOrganization, MockOrganization2],
+		user: {
+			...MockUserOwner,
+			organization_ids: [MockDefaultOrganization.id, MockOrganization2.id],
+		},
+	},
+	beforeEach: () => {
+		answerWithGuide("create_workspace")();
+		spyOn(API, "getTemplates").mockImplementation(async (options) =>
+			JSON.stringify(options).includes(MockOrganization2.id)
+				? [
+						{
+							...MockTemplate,
+							id: "org-2-template",
+							name: "other-template",
+							organization_id: MockOrganization2.id,
+						},
+					]
+				: [MockTemplate],
+		);
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I create a workspace?");
+		await userEvent.click(
+			await canvas.findByRole("radio", {
+				name: "Test Template (test-template)",
+			}),
+		);
+		await userEvent.type(
+			canvas.getByLabelText("New workspace name"),
+			"synthetic",
+		);
+		await userEvent.click(
+			canvas.getByRole("radio", {
+				name: "My Organization 2 (my-organization-2)",
+			}),
+		);
+		await canvas.findByRole("radio", {
+			name: "Test Template (other-template)",
+		});
+		await expect(canvas.getByRole("button", { name: "Review" })).toBeDisabled();
 	},
 };
 
