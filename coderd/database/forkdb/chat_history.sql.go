@@ -20,6 +20,13 @@ SELECT EXISTS (
     FROM chat_messages
     WHERE chat_id = $1::uuid
         AND id < $2::bigint
+        AND id > COALESCE((
+            SELECT max(cleared.id)
+            FROM chat_messages cleared
+            WHERE cleared.chat_id = $1::uuid
+                AND cleared.id < $2::bigint
+                AND cleared.content @> '[{"tool_name": "chat_cleared"}]'::jsonb
+        ), 0)
         AND (
             content @> '[{"tool_name": "read_memory"}]'::jsonb
             OR (
@@ -37,10 +44,11 @@ type ChatHadProjectMemoryBeforeParams struct {
 }
 
 // ChatHadProjectMemoryBefore reports whether a chat was shown project memory
-// before the message before_id: a model-only memory index message, or a
-// read_memory call or result. Deleted rows count, since a compaction summary
-// may predate the deletion. The fork-child-memory experiment uses it to tell
-// whether a compaction summary may hold memory.
+// before the message before_id and after the latest context clear before it:
+// a model-only memory index message, or a read_memory call or result. Deleted
+// rows count, since a compaction summary may predate the deletion. The
+// fork-child-memory experiment uses it to tell whether a compaction summary
+// may hold memory.
 func (q *Queries) ChatHadProjectMemoryBefore(ctx context.Context, arg ChatHadProjectMemoryBeforeParams) (bool, error) {
 	row := q.db.QueryRowContext(ctx, chatHadProjectMemoryBefore, arg.ChatID, arg.BeforeID)
 	var had_memory bool

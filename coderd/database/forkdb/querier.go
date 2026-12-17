@@ -23,10 +23,11 @@ type Querier interface {
 	AcquireSharedLock(ctx context.Context, lockID int64) error
 	CancelChatWakeupsByChatID(ctx context.Context, arg CancelChatWakeupsByChatIDParams) ([]ChatWakeup, error)
 	// ChatHadProjectMemoryBefore reports whether a chat was shown project memory
-	// before the message before_id: a model-only memory index message, or a
-	// read_memory call or result. Deleted rows count, since a compaction summary
-	// may predate the deletion. The fork-child-memory experiment uses it to tell
-	// whether a compaction summary may hold memory.
+	// before the message before_id and after the latest context clear before it:
+	// a model-only memory index message, or a read_memory call or result. Deleted
+	// rows count, since a compaction summary may predate the deletion. The
+	// fork-child-memory experiment uses it to tell whether a compaction summary
+	// may hold memory.
 	ChatHadProjectMemoryBefore(ctx context.Context, arg ChatHadProjectMemoryBeforeParams) (bool, error)
 	// Reports whether an open process watch of an active or paused wake-up on
 	// process @process_id of chat @chat_id on agent @agent_id still takes output

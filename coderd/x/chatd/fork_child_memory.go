@@ -218,8 +218,8 @@ func (p *Server) forkChildMemoryPromptRows(ctx context.Context, chat database.Ch
 }
 
 // forkChildMemoryBeforeRow reports whether chat was shown project memory
-// before the message id, and true when the lookup fails, so a summary that
-// may hold memory is not sent.
+// before the message id and after the latest context clear before it, and
+// true when the lookup fails, so a summary that may hold memory is not sent.
 func (p *Server) forkChildMemoryBeforeRow(ctx context.Context, chat database.Chat, id int64) bool {
 	fdb, err := forkdb.From(p.db)
 	if err == nil {
