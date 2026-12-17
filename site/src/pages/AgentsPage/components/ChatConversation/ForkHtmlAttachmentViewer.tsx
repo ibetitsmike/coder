@@ -53,8 +53,17 @@ export const ForkFileProbeProvider: React.FC<
 			messageId: string,
 			options?: MessageScrollerScrollOptions,
 		) => boolean;
+		/** The timeline item of each message, for a jump into a working block. */
+		messageItemKeys?: ReadonlyMap<number, string>;
 	}>
-> = ({ evictedFileIds, entries, liveBlocks, scrollToMessage, children }) => (
+> = ({
+	evictedFileIds,
+	entries,
+	liveBlocks,
+	scrollToMessage,
+	messageItemKeys,
+	children,
+}) => (
 	<FileProbeProvider evictedFileIds={evictedFileIds}>
 		<LatestHtmlAttachmentsContext.Provider
 			value={latestForkHtmlAttachmentIds(entries, liveBlocks)}
@@ -62,6 +71,7 @@ export const ForkFileProbeProvider: React.FC<
 			<ForkInlineCommentSourcesProvider
 				entries={entries}
 				scrollToMessage={scrollToMessage}
+				itemKeys={messageItemKeys}
 			>
 				{children}
 			</ForkInlineCommentSourcesProvider>

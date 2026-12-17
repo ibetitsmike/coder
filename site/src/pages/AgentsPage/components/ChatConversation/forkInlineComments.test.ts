@@ -116,6 +116,31 @@ describe("findForkQuoteRange", () => {
 		expect(range?.startOffset).toBe("Use staging. again, a".length);
 	});
 
+	// A fenced code block renders its lines in the open shadow root of its
+	// viewer, after the viewer's own styles.
+	const rootWithCode = () => {
+		const element = document.createElement("div");
+		element.innerHTML =
+			"<p>Run make. Then</p><div></div><p>Run make. again</p>";
+		const host = element.querySelector("div");
+		const shadow = host?.attachShadow({ mode: "open" });
+		if (shadow) {
+			shadow.innerHTML =
+				"<style>Run make.</style><pre><code>Run make.</code></pre>";
+		}
+		return element;
+	};
+
+	it("counts a code block's text in the order it renders", () => {
+		const root = rootWithCode();
+		const code = findForkQuoteRange(root, "Run make.", 2);
+		expect(code?.toString()).toBe("Run make.");
+		expect(code?.startContainer.parentElement?.localName).toBe("code");
+		const prose = findForkQuoteRange(root, "Run make.", 3);
+		expect(prose?.startContainer.textContent).toBe("Run make. again");
+		expect(findForkQuoteRange(root, "Run make.", 4)).toBeUndefined();
+	});
+
 	it.each([
 		["an occurrence that is not there", "Use staging.", 3],
 		["a quote that is not there", "Use prod.", 1],

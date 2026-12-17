@@ -1,8 +1,11 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClientProvider } from "react-query";
 import { defaultUrlTransform } from "streamdown";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChatMessage } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
+import { MockChatMessage } from "#/testHelpers/chatEntities";
 import {
 	MockAppearanceConfig,
 	MockBuildInfo,
@@ -13,7 +16,16 @@ import {
 	MockInlineCommentSource,
 	MockInlineComments,
 } from "#/testHelpers/forkVersionedParts";
-import { renderComponent } from "#/testHelpers/renderHelpers";
+import {
+	flushLayout,
+	setupMessageScrollerLayout,
+} from "#/testHelpers/messageScrollerLayout";
+import {
+	createPreferenceSeededQueryClient,
+	renderComponent,
+} from "#/testHelpers/renderHelpers";
+import { MessageScroller } from "#/vendor/message-scroller";
+import { ConversationTimeline } from "./ConversationTimeline";
 import {
 	ForkInlineCommentSourcesProvider,
 	ForkResponseSource,
@@ -23,7 +35,25 @@ import {
 	parseMessageContent,
 	parseMessagesWithMergedTools,
 } from "./messageParsing";
+import {
+	buildLiveStatus,
+	buildQuestionTimelineArgs,
+	MockCollapsedStepsPreferences,
+	MockTextBeforeSecondStepMessage,
+	MockWorkingMessages,
+	pinFixtureClock,
+} from "./storyFixtures";
 import { UserMessageContent } from "./UserMessageContent";
+
+const dashboard = {
+	entitlements: MockEntitlements,
+	experiments: ["fork-versioned-parts" as const],
+	appearance: MockAppearanceConfig,
+	buildInfo: MockBuildInfo,
+	organizations: [MockDefaultOrganization],
+	showOrganizations: false,
+	canViewOrganizationSettings: false,
+};
 
 const [sourcePart] = MockInlineCommentSource.content ?? [];
 const sourceText = sourcePart?.type === "text" ? sourcePart.text : "";
@@ -42,17 +72,7 @@ const renderTimeline = ({
 	const [block] = sourceEntry.parsed.blocks;
 	const parsed = parseMessageContent(MockInlineComments.content);
 	renderComponent(
-		<DashboardContext.Provider
-			value={{
-				entitlements: MockEntitlements,
-				experiments: ["fork-versioned-parts"],
-				appearance: MockAppearanceConfig,
-				buildInfo: MockBuildInfo,
-				organizations: [MockDefaultOrganization],
-				showOrganizations: false,
-				canViewOrganizationSettings: false,
-			}}
-		>
+		<DashboardContext.Provider value={dashboard}>
 			<ForkInlineCommentSourcesProvider
 				entries={[{ message: MockInlineCommentSource }]}
 				scrollToMessage={scrollToMessage}
@@ -132,5 +152,89 @@ describe("ForkInlineCommentList", () => {
 			expect.anything(),
 		);
 		expect(window.getSelection()?.toString()).toBe("");
+	});
+});
+
+// The turn ends, so its steps and the text between them fold into one block.
+const mockCommentedTurn: ChatMessage[] = [
+	...MockWorkingMessages.slice(0, 3),
+	MockTextBeforeSecondStepMessage,
+	...MockWorkingMessages.slice(4),
+	{
+		...MockChatMessage,
+		id: 7,
+		content: [
+			{
+				type: "text",
+				text: "Comment fallback text.",
+				kind: "inline-comment",
+				kind_version: 1,
+				payload: {
+					source_message_id: MockTextBeforeSecondStepMessage.id,
+					source_part_index: 0,
+					occurrence: 1,
+					quote: "The first check passed.",
+					comment: "Which check?",
+				},
+				origin: "user",
+			},
+		],
+	},
+];
+
+describe("ForkInlineCommentList in the timeline", () => {
+	setupMessageScrollerLayout({ rowHeight: () => 300 });
+	beforeEach(() => pinFixtureClock());
+
+	it("scrolls to the collapsed working block that holds the quote", async () => {
+		renderComponent(
+			<DashboardContext.Provider value={dashboard}>
+				<QueryClientProvider
+					client={createPreferenceSeededQueryClient(
+						MockCollapsedStepsPreferences,
+					)}
+				>
+					<MessageScroller.Provider autoScroll defaultScrollPosition="end">
+						<MessageScroller.Root>
+							<MessageScroller.Viewport>
+								<MessageScroller.Content>
+									<ConversationTimeline
+										organizationId="organization-id"
+										urlTransform={defaultUrlTransform}
+										mcpServers={[]}
+										streamTools={[]}
+										liveStatus={buildLiveStatus()}
+										subagentStatusOverrides={new Map()}
+										subagentTitles={new Map()}
+										subagentVariants={new Map()}
+										{...buildQuestionTimelineArgs(mockCommentedTurn)}
+										chatStatus={null}
+										hasMoreMessages={false}
+										isChatCompleted
+										showDesktopPreviews={false}
+										hasActiveStream={false}
+										isAwaitingFirstStreamChunk={false}
+										onSendAskUserQuestionResponse={vi.fn()}
+									/>
+								</MessageScroller.Content>
+							</MessageScroller.Viewport>
+						</MessageScroller.Root>
+					</MessageScroller.Provider>
+				</QueryClientProvider>
+			</DashboardContext.Provider>,
+		);
+		await flushLayout();
+		const summary = screen.getByRole("button", { name: /^Worked for/ });
+		expect(summary).toHaveAttribute("aria-expanded", "false");
+		// The block mounts none of the reply it holds.
+		expect(document.querySelector('[data-fork-source-message="4"]')).toBeNull();
+		const scrollTo = vi.mocked(Element.prototype.scrollTo);
+		scrollTo.mockClear();
+
+		await userEvent.click(screen.getByRole("button", { name: "Go to quote" }));
+
+		expect(scrollTo).toHaveBeenCalledWith(
+			expect.objectContaining({ behavior: "smooth" }),
+		);
 	});
 });

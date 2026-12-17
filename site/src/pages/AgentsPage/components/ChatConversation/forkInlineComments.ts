@@ -70,6 +70,34 @@ export const isForkQuoteSourceLoaded = (
 			message.content?.[comment.source_part_index]?.type === "text",
 	);
 
+const unrenderedElements = new Set(["script", "style", "template"]);
+
+/**
+ * Appends the text nodes that node renders, in order. It enters open shadow
+ * roots, such as the one of a fenced code block's viewer, and slots.
+ */
+const collectRenderedText = (node: Node, nodes: Text[]) => {
+	if (node instanceof Text) {
+		nodes.push(node);
+		return;
+	}
+	let children: ArrayLike<Node> = node.childNodes;
+	if (node instanceof Element) {
+		if (unrenderedElements.has(node.localName)) {
+			return;
+		}
+		if (node instanceof HTMLSlotElement) {
+			const assigned = node.assignedNodes();
+			children = assigned.length > 0 ? assigned : node.childNodes;
+		} else if (node.shadowRoot) {
+			children = node.shadowRoot.childNodes;
+		}
+	}
+	for (const child of Array.from(children)) {
+		collectRenderedText(child, nodes);
+	}
+};
+
 /**
  * Finds the occurrence-th match of quote, counting from 1 and counting
  * overlapping matches, in the text that root renders, and returns its range.
@@ -83,12 +111,7 @@ export const findForkQuoteRange = (
 		return undefined;
 	}
 	const nodes: Text[] = [];
-	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-		if (node instanceof Text) {
-			nodes.push(node);
-		}
-	}
+	collectRenderedText(root, nodes);
 	const text = nodes.map((node) => node.data).join("");
 	let start = -1;
 	for (let seen = 0; seen < occurrence; seen++) {

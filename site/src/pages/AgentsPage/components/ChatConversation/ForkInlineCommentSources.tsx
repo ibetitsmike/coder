@@ -14,7 +14,13 @@ import {
 	getForkResponseSource,
 	isForkQuoteSourceLoaded,
 } from "./forkInlineComments";
+import type { TimelineRow } from "./timelineRows";
 import type { ParsedMessageEntry, RenderBlock } from "./types";
+import {
+	rowMessageIds,
+	type WorkingBlock,
+	type WorkingBlockLayout,
+} from "./workingBlockGrouping";
 
 type ScrollToMessage = (
 	messageId: string,
@@ -24,6 +30,39 @@ type ScrollToMessage = (
 type ForkInlineCommentSourcesValue = {
 	entries: readonly Pick<ParsedMessageEntry, "message">[];
 	scrollToMessage: ScrollToMessage | undefined;
+	/** The timeline item of each message, from forkMessageItemKeys. */
+	itemKeys?: ReadonlyMap<number, string>;
+};
+
+/**
+ * Maps each loaded message to the timeline item that renders it, preferring a
+ * working block: a quote whose reply is not mounted sits in a collapsed block.
+ */
+export const forkMessageItemKeys = (
+	items: WorkingBlockLayout["items"],
+	rows: readonly TimelineRow[],
+	getItemKey: (block: WorkingBlock) => string,
+): ReadonlyMap<number, string> => {
+	const keys = new Map<number, string>();
+	for (const item of items) {
+		if (item.type === "block") {
+			for (const id of item.block.memberIds) {
+				if (!keys.has(id)) {
+					keys.set(id, getItemKey(item.block));
+				}
+			}
+		}
+	}
+	for (const item of items) {
+		if (item.type === "slice") {
+			for (const id of rowMessageIds(rows[item.slice.rowIndex])) {
+				if (!keys.has(id)) {
+					keys.set(id, item.slice.key);
+				}
+			}
+		}
+	}
+	return keys;
 };
 
 const ForkInlineCommentSourcesContext = createContext<
@@ -33,9 +72,9 @@ const ForkInlineCommentSourcesContext = createContext<
 /** Gives inline comments the loaded messages and the timeline's scroller. */
 export const ForkInlineCommentSourcesProvider: React.FC<
 	React.PropsWithChildren<ForkInlineCommentSourcesValue>
-> = ({ entries, scrollToMessage, children }) => (
+> = ({ entries, scrollToMessage, itemKeys, children }) => (
 	<ForkInlineCommentSourcesContext.Provider
-		value={{ entries, scrollToMessage }}
+		value={{ entries, scrollToMessage, itemKeys }}
 	>
 		{children}
 	</ForkInlineCommentSourcesContext.Provider>
@@ -67,10 +106,11 @@ export const ForkResponseSource: React.FC<
 /**
  * Scrolls to the reply that a comment quotes and selects the quote. It lands
  * on the reply without a selection when the reply no longer renders that
- * occurrence.
+ * occurrence, and on the working block when the block is collapsed.
  */
 const jumpToForkQuote = (
 	scrollToMessage: ScrollToMessage,
+	itemKeys: ReadonlyMap<number, string> | undefined,
 	comment: ChatInlineCommentPayload,
 ) => {
 	const source = document.querySelector(
@@ -78,6 +118,7 @@ const jumpToForkQuote = (
 	);
 	const row =
 		source?.closest("[data-message-id]")?.getAttribute("data-message-id") ??
+		itemKeys?.get(comment.source_message_id) ??
 		`message:${comment.source_message_id}`;
 	scrollToMessage(row, { align: "start", behavior: "smooth" });
 	const range = source
@@ -112,7 +153,9 @@ export const ForkInlineCommentList: React.FC<{
 							<Button
 								size="xs"
 								variant="outline"
-								onClick={() => jumpToForkQuote(scrollToMessage, comment)}
+								onClick={() =>
+									jumpToForkQuote(scrollToMessage, sources?.itemKeys, comment)
+								}
 							>
 								Go to quote
 							</Button>

@@ -26,6 +26,7 @@ import type { AskUserQuestionState } from "./askUserQuestionState";
 import { isActiveChatStatus, isPendingRowID } from "./chatStore";
 import { FoldFocusRestorer, foldFocusItems } from "./FoldFocusRestorer";
 import { ForkFileProbeProvider } from "./ForkHtmlAttachmentViewer";
+import { forkMessageItemKeys } from "./ForkInlineCommentSources";
 import {
 	emptyLiveBlockKeys,
 	reconcileLiveBlockKeys,
@@ -669,6 +670,11 @@ export const ConversationTimeline = memo<ConversationTimelineProps>(
 				entries={parsedMessages}
 				liveBlocks={liveBlocks}
 				scrollToMessage={scrollToMessage}
+				messageItemKeys={forkMessageItemKeys(
+					layout.items,
+					renderRows,
+					getItemKey,
+				)}
 			>
 				<LightboxHost>
 					{layout.items.map((item) => {

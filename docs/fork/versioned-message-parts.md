@@ -139,6 +139,8 @@ A legacy row has no origin and otherwise reads as before this contract.
 
 With the experiment on, the timeline marks each response block of a reply with the reply's ID and the index of the first `text` part that the block renders.
 A client counts a comment's `source_part_index` and `occurrence` the same way: the part is that first text part, and the occurrence counts the quote, overlapping matches included, in the block's rendered text.
+The rendered text includes the text in open shadow roots, such as a fenced code block's viewer, in page order, and skips style and script text.
+The lines of a code block render without newlines between them, so a quote across lines matches only without those newlines.
 The code is in `site/src/pages/AgentsPage/components/ChatConversation/forkInlineComments.ts` and `ForkInlineCommentSources.tsx`.
 
 A comment in the timeline shows a Go to quote button only when the quoted reply is loaded and its part at `source_part_index` is `text`.
@@ -146,10 +148,11 @@ The button does one of these:
 
 - When the block renders the quote at that occurrence, it scrolls to the block's row and selects the quote.
 - When the block renders the quote fewer times, it scrolls to the block's row without a selection.
-- When the block isn't in the page, such as when the timeline merged it with another block or hasn't drawn its row, it scrolls to the message's first row without a selection.
+- When the block isn't in the page, it scrolls to the row that holds the message without a selection.
+  That row is the working block when the message sits in a collapsed block of tool calls, and otherwise the message's first row.
 
 A long reply scrolls to the start of its row, not to the quote.
-A collapsed block of tool calls doesn't open, so a quote inside it may not come into view.
+A collapsed working block scrolls into view but doesn't open, so the quote stays hidden until the user opens it.
 With the experiment off, the timeline marks nothing and shows no button.
 
 ## Audience
