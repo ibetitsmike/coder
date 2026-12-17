@@ -415,6 +415,13 @@ type ChatTodo struct {
 	UpdatedAt time.Time       `db:"updated_at" json:"updated_at"`
 }
 
+type ChatUserModelPreference struct {
+	UserID        uuid.UUID `db:"user_id" json:"user_id"`
+	ModelConfigID uuid.UUID `db:"model_config_id" json:"model_config_id"`
+	Preference    string    `db:"preference" json:"preference"`
+	UpdatedAt     time.Time `db:"updated_at" json:"updated_at"`
+}
+
 type ChatUserNotification struct {
 	ID         uuid.UUID     `db:"id" json:"id"`
 	ChatID     uuid.UUID     `db:"chat_id" json:"chat_id"`

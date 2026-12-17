@@ -588,6 +588,29 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().UpdateChatAPNsDeviceEnvironment(gomock.Any(), arg).Return(nil).AnyTimes()
 			check.Args(arg).Asserts(rbac.ResourceWebpushSubscription, policy.ActionCreate).Returns()
 		},
+		"GetChatUserModelPreferences": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			u := testutil.Fake(t, faker, database.User{})
+			arg := forkdb.GetChatUserModelPreferencesParams{UserID: u.ID, OrganizationID: uuid.New()}
+			rows := []forkdb.ChatUserModelPreference{testutil.Fake(t, faker, forkdb.ChatUserModelPreference{UserID: u.ID})}
+			db.EXPECT().GetUserByID(gomock.Any(), u.ID).Return(u, nil).AnyTimes()
+			fdb.EXPECT().GetChatUserModelPreferences(gomock.Any(), arg).Return(rows, nil).AnyTimes()
+			check.Args(arg).Asserts(u, policy.ActionReadPersonal).Returns(rows)
+		},
+		"UpsertChatUserModelPreference": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			u := testutil.Fake(t, faker, database.User{})
+			arg := testutil.Fake(t, faker, forkdb.UpsertChatUserModelPreferenceParams{UserID: u.ID})
+			row := forkdb.ChatUserModelPreference(arg)
+			db.EXPECT().GetUserByID(gomock.Any(), u.ID).Return(u, nil).AnyTimes()
+			fdb.EXPECT().UpsertChatUserModelPreference(gomock.Any(), arg).Return(row, nil).AnyTimes()
+			check.Args(arg).Asserts(u, policy.ActionUpdatePersonal).Returns(row)
+		},
+		"DeleteChatUserModelPreference": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			u := testutil.Fake(t, faker, database.User{})
+			arg := forkdb.DeleteChatUserModelPreferenceParams{UserID: u.ID, ModelConfigID: uuid.New()}
+			db.EXPECT().GetUserByID(gomock.Any(), u.ID).Return(u, nil).AnyTimes()
+			fdb.EXPECT().DeleteChatUserModelPreference(gomock.Any(), arg).Return(nil).AnyTimes()
+			check.Args(arg).Asserts(u, policy.ActionUpdatePersonal).Returns()
+		},
 		"InsertSandboxOperation": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			ws := testutil.Fake(t, faker, database.Workspace{})
 			build := testutil.Fake(t, faker, database.WorkspaceBuild{WorkspaceID: ws.ID})
