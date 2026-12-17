@@ -25,7 +25,7 @@ import (
 // chat may use.
 const ListWorkspacesToolName = "list_workspaces"
 
-// listWorkspacesCandidateLimit bounds the workspaces one list reads.
+// listWorkspacesCandidateLimit bounds the workspaces one read returns.
 const listWorkspacesCandidateLimit = 100
 
 // WorkspaceMatch says how the workspaces a chat may use match a query.
@@ -38,7 +38,21 @@ const (
 	WorkspaceMatchAmbiguous WorkspaceMatch = "ambiguous"
 	// WorkspaceMatchNone is no eligible workspace.
 	WorkspaceMatchNone WorkspaceMatch = "none"
+	// WorkspaceMatchIncomplete is a query that matched more workspaces than
+	// one read returns, so the matches are not known.
+	WorkspaceMatchIncomplete WorkspaceMatch = "incomplete"
+	// WorkspaceMatchUnavailable is a query that names a workspace exactly,
+	// but the chat cannot use it. Workspaces whose names only contain the
+	// query are not offered in its place.
+	WorkspaceMatchUnavailable WorkspaceMatch = "unavailable"
 )
+
+// WorkspaceUnavailableExplanation says why a workspace may be missing from
+// list_workspaces without naming the workspace or the reason, since the
+// chat must not learn about workspaces it cannot use.
+const WorkspaceUnavailableExplanation = "A workspace is not listed when it is in another organization, " +
+	"is dormant or being deleted, the chat owner cannot connect to it, or this chat's project does not allow its template. " +
+	"Which reason applies to a workspace is not shown."
 
 // Next steps of a list_workspaces result.
 const (
@@ -48,20 +62,29 @@ const (
 		"and ask them to attach it to this chat. Do not create a new workspace instead."
 	NextStepReuseAmbiguous = "More than one eligible workspace matches the query. Ask the user which one to attach. " +
 		"Do not choose one yourself and do not create a new workspace."
-	NextStepReuseUnavailable = "No eligible workspace matches the query. Tell the user, with the reasons in unavailable if any, " +
-		"and ask before you create a new workspace."
+	NextStepReuseUnavailable = "No eligible workspace matches the query. Tell the user, explain with unavailable_explanation " +
+		"why a workspace they expect may be missing, and ask before you create a new workspace."
+	NextStepReuseNamedUnavailable = "The workspace the query names cannot be used by this chat. Tell the user, " +
+		"explain with unavailable_explanation why, and ask whether they want another workspace before you list others or create one. " +
+		"Do not offer a workspace with a similar name as the one they named."
+	NextStepReuseIncompleteQuery = "More workspaces match the query than one list returns, so these results are incomplete. " +
+		"Ask the user for the exact workspace name or owner/name and pass it as query. " +
+		"Do not choose one yourself and do not create a new workspace."
+	NextStepReuseIncomplete = "The chat owner has more workspaces than one list returns, so these results are incomplete. " +
+		"Ask the user which workspace to use and pass its name or owner/name as query. " +
+		"Do not create a new workspace because none listed fits."
 	NextStepReuseChoose = "If one of these workspaces fits the task, ask the user to attach it to this chat instead of creating a new workspace. " +
 		"A project default template alone is no reason to create one."
 	NextStepReuseNone = "No existing workspace is eligible for this chat. Tell the user before you create one with create_workspace."
 )
 
-// ErrWorkspaceNotEligible is the error for a workspace the chat cannot use
-// that the chat owner cannot see either, so it names no reason.
-var ErrWorkspaceNotEligible = xerrors.New("workspace not found or not eligible for this chat")
+// ErrWorkspaceNotEligible is the error for a workspace the chat cannot use.
+// It names neither the workspace nor the reason.
+var ErrWorkspaceNotEligible = xerrors.New("workspace not found or not eligible for this chat. " + WorkspaceUnavailableExplanation)
 
-// Reasons the chat cannot use a workspace its owner can see.
+// Reasons the chat cannot use a workspace in its organization. They stay
+// internal: the chat only sees WorkspaceUnavailableExplanation.
 const (
-	workspaceIneligibleOrganization  = "it is in a different organization than this chat"
 	workspaceIneligibleDormant       = "it is dormant"
 	workspaceIneligibleDeleting      = "it is being deleted"
 	workspaceIneligibleSSH           = "the chat owner cannot connect to it"
@@ -84,31 +107,64 @@ type WorkspaceReuse struct {
 	TemplatePolicy TemplatePolicyFn
 }
 
-// WorkspaceCandidate is a workspace owned by or shared with the chat owner.
+// WorkspaceCandidate is a workspace in the chat's organization owned by or
+// shared with the chat owner.
 type WorkspaceCandidate struct {
 	Workspace database.Workspace
 	// Status is the status of the latest build.
 	Status codersdk.WorkspaceStatus
-	// Ineligible is why the chat cannot use the workspace, or empty.
+	// Ineligible is why the chat cannot use the workspace, or empty. It is
+	// never shown to the chat.
 	Ineligible string
 }
 
-// WorkspaceCandidates are the workspaces the chat owner can see and the
-// policy they were checked against.
+// WorkspaceCandidates are the workspaces read and the policy they were
+// checked against.
 type WorkspaceCandidates struct {
 	Candidates []WorkspaceCandidate
 	Policy     TemplatePolicy
-	// Truncated is true when the owner may have more workspaces than were
-	// read.
+	// Truncated is true when a read returned its limit, so more workspaces
+	// may match than were read.
 	Truncated bool
 }
 
-// Candidates reads the chat owner's own and shared workspaces in every
+// workspaceFilter narrows one read of the chat owner's workspaces.
+type workspaceFilter struct {
+	ids            []uuid.UUID
+	name           string
+	ownerUsernames []string
+	templateNames  []string
+}
+
+// Candidates reads the chat owner's own and shared workspaces in the chat's
 // organization and checks each one. workspaceIDs limits the read when not
 // empty.
 func (r WorkspaceReuse) Candidates(ctx context.Context, workspaceIDs ...uuid.UUID) (WorkspaceCandidates, error) {
+	return r.readCandidates(ctx, workspaceFilter{ids: workspaceIDs})
+}
+
+// Search reads the workspaces query may name: owner/name reads the owner's
+// workspaces whose name contains name, anything else reads names that
+// contain it, an exact owner username and an exact template name.
+func (r WorkspaceReuse) Search(ctx context.Context, query string) (WorkspaceCandidates, error) {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if owner, name, ok := strings.Cut(q, "/"); ok {
+		return r.readCandidates(ctx, workspaceFilter{name: name, ownerUsernames: []string{owner}})
+	}
+	return r.readCandidates(ctx,
+		workspaceFilter{name: q},
+		workspaceFilter{ownerUsernames: []string{q}},
+		workspaceFilter{templateNames: []string{q}},
+	)
+}
+
+func (r WorkspaceReuse) readCandidates(ctx context.Context, filters ...workspaceFilter) (WorkspaceCandidates, error) {
 	if r.Authorizer == nil {
 		return WorkspaceCandidates{}, xerrors.New("workspace reuse has no authorizer")
+	}
+	// A nil organization would read every organization.
+	if r.OrganizationID == uuid.Nil {
+		return WorkspaceCandidates{}, xerrors.New("workspace reuse has no organization")
 	}
 	ownerCtx, err := asOwner(ctx, r.DB, r.OwnerID)
 	if err != nil {
@@ -125,42 +181,51 @@ func (r WorkspaceReuse) Candidates(ctx context.Context, workspaceIDs ...uuid.UUI
 			return WorkspaceCandidates{}, xerrors.Errorf("load project template policy: %w", err)
 		}
 	}
-	rows, err := r.DB.GetWorkspaces(ownerCtx, database.GetWorkspacesParams{
-		Deleted:      false,
-		UserID:       r.OwnerID,
-		WorkspaceIds: workspaceIDs,
-		Limit:        listWorkspacesCandidateLimit + 1,
-	})
-	if err != nil {
-		return WorkspaceCandidates{}, xerrors.Errorf("list workspaces: %w", err)
-	}
 	result := WorkspaceCandidates{Policy: templatePolicy}
-	if len(rows) > listWorkspacesCandidateLimit {
-		rows = rows[:listWorkspacesCandidateLimit]
-		result.Truncated = true
-	}
-	workspaces, err := database.ConvertWorkspaceRows(rows)
-	if err != nil {
-		return WorkspaceCandidates{}, xerrors.Errorf("convert workspaces: %w", err)
-	}
-	for i, workspace := range workspaces {
-		candidate := WorkspaceCandidate{
-			Workspace: workspace,
-			Status: codersdk.ConvertWorkspaceStatus(
-				codersdk.ProvisionerJobStatus(rows[i].LatestBuildStatus),
-				codersdk.WorkspaceTransition(rows[i].LatestBuildTransition),
-			),
+	seen := map[uuid.UUID]bool{}
+	for _, filter := range filters {
+		rows, err := r.DB.GetWorkspaces(ownerCtx, database.GetWorkspacesParams{
+			Deleted:        false,
+			UserID:         r.OwnerID,
+			RequesterID:    r.OwnerID,
+			OrganizationID: r.OrganizationID,
+			WorkspaceIds:   filter.ids,
+			Name:           filter.name,
+			OwnerUsernames: filter.ownerUsernames,
+			TemplateNames:  filter.templateNames,
+			Limit:          listWorkspacesCandidateLimit + 1,
+		})
+		if err != nil {
+			return WorkspaceCandidates{}, xerrors.Errorf("list workspaces: %w", err)
 		}
-		candidate.Ineligible = r.ineligible(ctx, subject, templatePolicy, workspace, rows[i].LatestBuildTransition)
-		result.Candidates = append(result.Candidates, candidate)
+		if len(rows) > listWorkspacesCandidateLimit {
+			rows = rows[:listWorkspacesCandidateLimit]
+			result.Truncated = true
+		}
+		workspaces, err := database.ConvertWorkspaceRows(rows)
+		if err != nil {
+			return WorkspaceCandidates{}, xerrors.Errorf("convert workspaces: %w", err)
+		}
+		for i, workspace := range workspaces {
+			if seen[workspace.ID] {
+				continue
+			}
+			seen[workspace.ID] = true
+			result.Candidates = append(result.Candidates, WorkspaceCandidate{
+				Workspace: workspace,
+				Status: codersdk.ConvertWorkspaceStatus(
+					codersdk.ProvisionerJobStatus(rows[i].LatestBuildStatus),
+					codersdk.WorkspaceTransition(rows[i].LatestBuildTransition),
+				),
+				Ineligible: r.ineligible(ctx, subject, templatePolicy, workspace, rows[i].LatestBuildTransition),
+			})
+		}
 	}
 	return result, nil
 }
 
 func (r WorkspaceReuse) ineligible(ctx context.Context, subject rbac.Subject, templatePolicy TemplatePolicy, workspace database.Workspace, transition database.WorkspaceTransition) string {
 	switch {
-	case workspace.OrganizationID != r.OrganizationID:
-		return workspaceIneligibleOrganization
 	case workspace.DormantAt.Valid:
 		return workspaceIneligibleDormant
 	case transition == database.WorkspaceTransitionDelete:
@@ -178,21 +243,17 @@ func (r WorkspaceReuse) ineligible(ctx context.Context, subject rbac.Subject, te
 	return ""
 }
 
-// Eligible returns the workspace when the chat may use it. The error names
-// the reason only when the chat owner can see the workspace.
+// Eligible returns the workspace when the chat may use it, else
+// ErrWorkspaceNotEligible.
 func (r WorkspaceReuse) Eligible(ctx context.Context, workspaceID uuid.UUID) (database.Workspace, error) {
 	found, err := r.Candidates(ctx, workspaceID)
 	if err != nil {
 		return database.Workspace{}, err
 	}
 	for _, candidate := range found.Candidates {
-		if candidate.Workspace.ID != workspaceID {
-			continue
+		if candidate.Workspace.ID == workspaceID && candidate.Ineligible == "" {
+			return candidate.Workspace, nil
 		}
-		if candidate.Ineligible != "" {
-			return database.Workspace{}, xerrors.Errorf("this chat cannot use workspace %q: %s", candidate.Workspace.Name, candidate.Ineligible)
-		}
-		return candidate.Workspace, nil
 	}
 	return database.Workspace{}, ErrWorkspaceNotEligible
 }
@@ -218,7 +279,6 @@ type listedWorkspace struct {
 	TemplateDisplayName    string `json:"template_display_name,omitempty"`
 	Status                 string `json:"status"`
 	ProjectDefaultTemplate bool   `json:"project_default_template,omitempty"`
-	Unavailable            string `json:"unavailable_reason,omitempty"`
 }
 
 // ListWorkspaces returns a tool that lists the existing workspaces the chat
@@ -251,69 +311,71 @@ func runListWorkspaces(ctx context.Context, options ListWorkspacesOptions, args 
 	if err != nil {
 		return nil, xerrors.Errorf("load chat: %w", err)
 	}
-	found, err := reuse.Candidates(ctx)
+	query := strings.TrimSpace(args.Query)
+	var found WorkspaceCandidates
+	if query == "" {
+		found, err = reuse.Candidates(ctx)
+	} else {
+		found, err = reuse.Search(ctx, query)
+	}
 	if err != nil {
 		return nil, err
 	}
-	def, hasDefault := found.Policy.Default(reuse.OrganizationID)
-	list := func(candidates []WorkspaceCandidate) []listedWorkspace {
-		listed := make([]listedWorkspace, 0, len(candidates))
-		for _, c := range candidates {
-			w := c.Workspace
-			listed = append(listed, listedWorkspace{
-				ID:                     w.ID.String(),
-				Name:                   w.Name,
-				OwnerUsername:          w.OwnerUsername,
-				OwnerName:              w.OwnerName,
-				Shared:                 w.OwnerID != reuse.OwnerID,
-				TemplateID:             w.TemplateID.String(),
-				TemplateName:           w.TemplateName,
-				TemplateDisplayName:    w.TemplateDisplayName,
-				Status:                 string(c.Status),
-				ProjectDefaultTemplate: hasDefault && w.TemplateID == def.ID,
-				Unavailable:            c.Ineligible,
-			})
+	// The query is matched against every workspace read, eligible or not,
+	// so an exact name the chat cannot use is not replaced by a similar one.
+	named := found.Candidates
+	exact := false
+	if query != "" {
+		named, exact = matchWorkspaces(named, query)
+	}
+	eligible := slices.DeleteFunc(slices.Clone(named), func(c WorkspaceCandidate) bool {
+		return c.Ineligible != ""
+	})
+	var match WorkspaceMatch
+	if query != "" {
+		switch {
+		case found.Truncated:
+			match = WorkspaceMatchIncomplete
+		case exact && len(eligible) == 0:
+			match = WorkspaceMatchUnavailable
+		case len(eligible) == 0:
+			match = WorkspaceMatchNone
+		case len(eligible) == 1:
+			match = WorkspaceMatchUnique
+		default:
+			match = WorkspaceMatchAmbiguous
 		}
-		return listed
 	}
 
-	var eligible, ineligible []WorkspaceCandidate
-	for _, c := range found.Candidates {
-		if c.Ineligible == "" {
-			eligible = append(eligible, c)
-		} else {
-			ineligible = append(ineligible, c)
-		}
+	def, hasDefault := found.Policy.Default(reuse.OrganizationID)
+	listed := make([]listedWorkspace, 0, len(eligible))
+	for _, c := range eligible {
+		w := c.Workspace
+		listed = append(listed, listedWorkspace{
+			ID:                     w.ID.String(),
+			Name:                   w.Name,
+			OwnerUsername:          w.OwnerUsername,
+			OwnerName:              w.OwnerName,
+			Shared:                 w.OwnerID != reuse.OwnerID,
+			TemplateID:             w.TemplateID.String(),
+			TemplateName:           w.TemplateName,
+			TemplateDisplayName:    w.TemplateDisplayName,
+			Status:                 string(c.Status),
+			ProjectDefaultTemplate: hasDefault && w.TemplateID == def.ID,
+		})
 	}
 	result := map[string]any{
-		"workspaces": list(eligible),
-		"count":      len(eligible),
-	}
-	if found.Truncated {
-		result["truncated"] = true
+		"workspaces":              listed,
+		"count":                   len(listed),
+		"complete":                !found.Truncated,
+		"unavailable_explanation": WorkspaceUnavailableExplanation,
 	}
 	if hasDefault {
 		result["project_hint"] = "project_default_template marks the workspaces built from this chat's project default template. " +
 			"It is a hint for choosing among them, not a reason to create a workspace."
 	}
-
-	query := strings.TrimSpace(args.Query)
-	var match WorkspaceMatch
 	if query != "" {
-		matches := matchWorkspaces(eligible, query)
 		result["query"] = query
-		result["matching_workspace_ids"] = workspaceIDs(matches)
-		switch len(matches) {
-		case 0:
-			match = WorkspaceMatchNone
-			if unavailable := matchWorkspaces(ineligible, query); len(unavailable) > 0 {
-				result["unavailable"] = list(unavailable)
-			}
-		case 1:
-			match = WorkspaceMatchUnique
-		default:
-			match = WorkspaceMatchAmbiguous
-		}
 		result["match"] = string(match)
 	}
 
@@ -321,13 +383,19 @@ func runListWorkspaces(ctx context.Context, options ListWorkspacesOptions, args 
 	case chat.WorkspaceID.Valid:
 		result["current_workspace_id"] = chat.WorkspaceID.UUID.String()
 		result[NextStepField] = NextStepWorkspaceBound
+	case found.Truncated && query != "":
+		result[NextStepField] = NextStepReuseIncompleteQuery
+	case found.Truncated:
+		result[NextStepField] = NextStepReuseIncomplete
 	case match == WorkspaceMatchUnique:
 		result[NextStepField] = NextStepReuseUnique
 	case match == WorkspaceMatchAmbiguous:
 		result[NextStepField] = NextStepReuseAmbiguous
+	case match == WorkspaceMatchUnavailable:
+		result[NextStepField] = NextStepReuseNamedUnavailable
 	case match == WorkspaceMatchNone:
 		result[NextStepField] = NextStepReuseUnavailable
-	case len(eligible) > 0:
+	case len(listed) > 0:
 		result[NextStepField] = NextStepReuseChoose
 	default:
 		result[NextStepField] = NextStepReuseNone
@@ -335,10 +403,11 @@ func runListWorkspaces(ctx context.Context, options ListWorkspacesOptions, args 
 	return result, nil
 }
 
-// matchWorkspaces returns the candidates named by query: an exact name or
-// owner/name when any match, else a name that contains the query or an exact
+// matchWorkspaces returns the candidates named by query and whether they
+// match exactly: an exact name or owner/name when any match, else a name
+// that contains the query, an owner/name whose name contains it, or an exact
 // owner username or template name.
-func matchWorkspaces(candidates []WorkspaceCandidate, query string) []WorkspaceCandidate {
+func matchWorkspaces(candidates []WorkspaceCandidate, query string) ([]WorkspaceCandidate, bool) {
 	q := strings.ToLower(strings.TrimSpace(query))
 	exact := slices.DeleteFunc(slices.Clone(candidates), func(c WorkspaceCandidate) bool {
 		w := c.Workspace
@@ -346,23 +415,19 @@ func matchWorkspaces(candidates []WorkspaceCandidate, query string) []WorkspaceC
 		return name != q && strings.ToLower(w.OwnerUsername)+"/"+name != q
 	})
 	if len(exact) > 0 {
-		return exact
+		return exact, true
 	}
+	owner, namePart, hasOwner := strings.Cut(q, "/")
 	return slices.DeleteFunc(slices.Clone(candidates), func(c WorkspaceCandidate) bool {
 		w := c.Workspace
-		return !strings.Contains(strings.ToLower(w.Name), q) &&
+		name := strings.ToLower(w.Name)
+		if hasOwner {
+			return strings.ToLower(w.OwnerUsername) != owner || !strings.Contains(name, namePart)
+		}
+		return !strings.Contains(name, q) &&
 			strings.ToLower(w.OwnerUsername) != q &&
-			strings.ToLower(w.TemplateName) != q &&
-			strings.ToLower(strings.TrimSpace(w.TemplateDisplayName)) != q
-	})
-}
-
-func workspaceIDs(candidates []WorkspaceCandidate) []string {
-	ids := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		ids = append(ids, c.Workspace.ID.String())
-	}
-	return ids
+			strings.ToLower(w.TemplateName) != q
+	}), false
 }
 
 // workspaceReuseHintTool tells create_workspace to look for an existing

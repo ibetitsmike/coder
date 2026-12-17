@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"charm.land/fantasy"
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
@@ -81,6 +82,22 @@ func TestForkWorkspaceReuseTools(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, resp.IsError, resp.Content)
 		require.Contains(t, resp.Content, chattool.NextStepReuseNone)
+	})
+
+	t.Run("PlanMode", func(t *testing.T) {
+		t.Parallel()
+		ctx := chatdTestContext(t)
+		server := newServer(authorizer, codersdk.ExperimentForkWorkspaceReuse)
+		tools, err := server.appendForkTools(ctx, []fantasy.AgentTool{createTool()}, chat, chat.LastModelConfigID)
+		require.NoError(t, err)
+		plan := database.NullChatPlanMode{ChatPlanMode: database.ChatPlanModePlan, Valid: true}
+
+		root := names(filterToolsForTurn(tools, plan, uuid.NullUUID{}, nil))
+		require.Contains(t, root, "create_workspace")
+		require.Contains(t, root, chattool.ListWorkspacesToolName, "plan mode keeps the reuse step before create_workspace")
+
+		child := names(filterToolsForTurn(tools, plan, uuid.NullUUID{UUID: uuid.New(), Valid: true}, nil))
+		require.NotContains(t, child, chattool.ListWorkspacesToolName, "list_workspaces is a root-chat tool")
 	})
 
 	t.Run("NoCreateWorkspace", func(t *testing.T) {

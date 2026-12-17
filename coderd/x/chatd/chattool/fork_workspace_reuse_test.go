@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -88,6 +89,12 @@ func (f workspaceReuseFixture) workspace(t *testing.T, owner database.User, temp
 	return dbfake.WorkspaceBuild(t, f.db, seed).Do().Workspace
 }
 
+// build creates a workspace with a running build from seed.
+func (f workspaceReuseFixture) build(t *testing.T, seed database.WorkspaceTable) database.WorkspaceTable {
+	t.Helper()
+	return dbfake.WorkspaceBuild(t, f.db, seed).Do().Workspace
+}
+
 func (f workspaceReuseFixture) chat(t *testing.T, owner database.User, workspaceID uuid.NullUUID) database.Chat {
 	t.Helper()
 	return dbgen.Chat(t, f.db, database.Chat{
@@ -125,19 +132,20 @@ type listedWorkspaceResult struct {
 	TemplateName           string `json:"template_name"`
 	Status                 string `json:"status"`
 	ProjectDefaultTemplate bool   `json:"project_default_template"`
-	Unavailable            string `json:"unavailable_reason"`
 }
 
 type listWorkspacesResult struct {
-	Workspaces           []listedWorkspaceResult `json:"workspaces"`
-	Count                int                     `json:"count"`
-	ProjectHint          string                  `json:"project_hint"`
-	Query                string                  `json:"query"`
-	MatchingWorkspaceIDs []string                `json:"matching_workspace_ids"`
-	Match                string                  `json:"match"`
-	Unavailable          []listedWorkspaceResult `json:"unavailable"`
-	CurrentWorkspaceID   string                  `json:"current_workspace_id"`
-	NextStep             string                  `json:"next_step"`
+	Workspaces             []listedWorkspaceResult `json:"workspaces"`
+	Count                  int                     `json:"count"`
+	Complete               *bool                   `json:"complete"`
+	UnavailableExplanation string                  `json:"unavailable_explanation"`
+	ProjectHint            string                  `json:"project_hint"`
+	Query                  string                  `json:"query"`
+	Match                  string                  `json:"match"`
+	CurrentWorkspaceID     string                  `json:"current_workspace_id"`
+	NextStep               string                  `json:"next_step"`
+	// Raw is the tool result as the model sees it.
+	Raw string `json:"-"`
 }
 
 func runListWorkspaces(ctx context.Context, t *testing.T, reuse chattool.WorkspaceReuse, chat database.Chat, query string) listWorkspacesResult {
@@ -150,7 +158,30 @@ func runListWorkspaces(ctx context.Context, t *testing.T, reuse chattool.Workspa
 	require.False(t, resp.IsError, resp.Content)
 	var result listWorkspacesResult
 	require.NoError(t, json.Unmarshal([]byte(resp.Content), &result))
+	require.NotNil(t, result.Complete, "complete is always set")
+	require.Equal(t, chattool.WorkspaceUnavailableExplanation, result.UnavailableExplanation)
+	require.Len(t, result.Workspaces, result.Count)
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal([]byte(resp.Content), &fields))
+	require.NotContains(t, fields, "unavailable", "ineligible workspaces are never listed")
+	result.Raw = resp.Content
 	return result
+}
+
+// requireHidden fails when the result names anything about workspaces.
+func requireHidden(t *testing.T, result listWorkspacesResult, workspaces ...database.WorkspaceTable) {
+	t.Helper()
+	for _, w := range workspaces {
+		require.NotContains(t, result.Raw, w.ID.String(), w.Name)
+	}
+}
+
+func listedIDs(listed []listedWorkspaceResult) []string {
+	ids := make([]string, 0, len(listed))
+	for _, w := range listed {
+		ids = append(ids, w.ID)
+	}
+	return ids
 }
 
 func listedNames(listed []listedWorkspaceResult) []string {
@@ -207,11 +238,13 @@ func TestWorkspaceReuseEligibility(t *testing.T) {
 	result := runListWorkspaces(ctx, t, reuse, chat, "")
 	require.ElementsMatch(t, []string{"owned", "by-user", "by-group"}, listedNames(result.Workspaces))
 	require.Equal(t, 3, result.Count)
+	require.True(t, *result.Complete)
 	require.Equal(t, chattool.NextStepReuseChoose, result.NextStep)
 	require.Empty(t, result.ProjectHint)
+	requireHidden(t, result, readOnly, notShared, otherOrg, dormant, deleted, deleting)
+	require.NotContains(t, result.Raw, "elsewhere")
 	for _, w := range result.Workspaces {
 		require.Equal(t, "running", w.Status, w.Name)
-		require.Empty(t, w.Unavailable, w.Name)
 		switch w.Name {
 		case "owned":
 			require.False(t, w.Shared)
@@ -229,38 +262,64 @@ func TestWorkspaceReuseEligibility(t *testing.T) {
 		require.NoError(t, err, workspace.Name)
 		require.Equal(t, workspace.ID, got.ID)
 	}
-	for _, tc := range []struct {
-		workspace database.WorkspaceTable
-		reason    string
-	}{
-		{readOnly, "the chat owner cannot connect to it"},
-		{otherOrg, "in a different organization"},
-		{dormant, "it is dormant"},
-		{deleting, "it is being deleted"},
-	} {
-		_, err := reuse.Eligible(ctx, tc.workspace.ID)
-		require.ErrorContains(t, err, tc.reason, tc.workspace.Name)
-		require.ErrorContains(t, err, tc.workspace.Name)
-	}
-	// The owner cannot see these, so the error names nothing about them.
-	for _, workspace := range []database.WorkspaceTable{notShared, deleted} {
+	// Every refusal reads the same, so it tells nothing about a workspace
+	// the chat cannot use.
+	for _, workspace := range []database.WorkspaceTable{readOnly, otherOrg, dormant, deleting, notShared, deleted} {
 		_, err := reuse.Eligible(ctx, workspace.ID)
 		require.ErrorIs(t, err, chattool.ErrWorkspaceNotEligible, workspace.Name)
+		require.Equal(t, chattool.ErrWorkspaceNotEligible.Error(), err.Error(), workspace.Name)
 	}
 	_, err := reuse.Eligible(ctx, uuid.New())
 	require.ErrorIs(t, err, chattool.ErrWorkspaceNotEligible)
 
-	// A named workspace the chat cannot use is explained, not offered.
-	result = runListWorkspaces(ctx, t, reuse, chat, "read-only")
-	require.Equal(t, string(chattool.WorkspaceMatchNone), result.Match)
-	require.Empty(t, result.MatchingWorkspaceIDs)
-	require.Equal(t, []string{"read-only"}, listedNames(result.Unavailable))
-	require.Equal(t, "the chat owner cannot connect to it", result.Unavailable[0].Unavailable)
-	require.Equal(t, chattool.NextStepReuseUnavailable, result.NextStep)
+	// The reasons stay internal, and only workspaces in the chat's
+	// organization are read at all.
+	found, err := reuse.Candidates(ctx)
+	require.NoError(t, err)
+	reasons := map[uuid.UUID]string{}
+	for _, c := range found.Candidates {
+		reasons[c.Workspace.ID] = c.Ineligible
+	}
+	require.Equal(t, map[uuid.UUID]string{
+		owned.ID:    "",
+		byUser.ID:   "",
+		byGroup.ID:  "",
+		readOnly.ID: "the chat owner cannot connect to it",
+		dormant.ID:  "it is dormant",
+		deleting.ID: "it is being deleted",
+	}, reasons)
 
-	result = runListWorkspaces(ctx, t, reuse, chat, "not-shared")
-	require.Equal(t, string(chattool.WorkspaceMatchNone), result.Match)
-	require.Empty(t, result.Unavailable)
+	// A named workspace the chat cannot use is not offered, and the result
+	// names nothing about it. A name the chat owner can see is reported as
+	// unavailable, one they cannot see as no match.
+	for _, tc := range []struct {
+		query    string
+		match    chattool.WorkspaceMatch
+		nextStep string
+		hidden   []database.WorkspaceTable
+	}{
+		{"read-only", chattool.WorkspaceMatchUnavailable, chattool.NextStepReuseNamedUnavailable, []database.WorkspaceTable{readOnly}},
+		{sharer.Username + "/read-only", chattool.WorkspaceMatchUnavailable, chattool.NextStepReuseNamedUnavailable, []database.WorkspaceTable{readOnly}},
+		{"not-shared", chattool.WorkspaceMatchNone, chattool.NextStepReuseUnavailable, []database.WorkspaceTable{notShared}},
+		{"other-org", chattool.WorkspaceMatchNone, chattool.NextStepReuseUnavailable, []database.WorkspaceTable{otherOrg}},
+		{"elsewhere", chattool.WorkspaceMatchNone, chattool.NextStepReuseUnavailable, []database.WorkspaceTable{otherOrg}},
+		{"dormant", chattool.WorkspaceMatchUnavailable, chattool.NextStepReuseNamedUnavailable, []database.WorkspaceTable{dormant}},
+		{"deleting", chattool.WorkspaceMatchUnavailable, chattool.NextStepReuseNamedUnavailable, []database.WorkspaceTable{deleting}},
+	} {
+		result = runListWorkspaces(ctx, t, reuse, chat, tc.query)
+		require.Equal(t, string(tc.match), result.Match, tc.query)
+		require.Empty(t, result.Workspaces, tc.query)
+		require.True(t, *result.Complete, tc.query)
+		require.Equal(t, tc.nextStep, result.NextStep, tc.query)
+		requireHidden(t, result, tc.hidden...)
+		require.NotContains(t, result.Raw, "it is dormant", tc.query)
+	}
+
+	// A query for the owner lists only the owner's eligible workspaces.
+	result = runListWorkspaces(ctx, t, reuse, chat, owner.Username)
+	require.Equal(t, []string{owned.ID.String()}, listedIDs(result.Workspaces))
+	requireHidden(t, result, otherOrg, dormant, deleting, deleted)
+	require.NotContains(t, result.Raw, "elsewhere")
 }
 
 func TestWorkspaceReuseChangedPermissions(t *testing.T) {
@@ -282,10 +341,11 @@ func TestWorkspaceReuseChangedPermissions(t *testing.T) {
 
 	f.setACL(ctx, t, shared, database.WorkspaceACL{owner.ID.String(): {Permissions: []policy.Action{policy.ActionRead}}})
 	_, err = reuse.Eligible(ctx, shared.ID)
-	require.ErrorContains(t, err, "cannot connect")
+	require.ErrorIs(t, err, chattool.ErrWorkspaceNotEligible)
 	result := runListWorkspaces(ctx, t, reuse, chat, "")
 	require.Zero(t, result.Count)
 	require.Equal(t, chattool.NextStepReuseNone, result.NextStep)
+	requireHidden(t, result, shared)
 
 	f.setACL(ctx, t, shared, database.WorkspaceACL{})
 	_, err = reuse.Eligible(ctx, shared.ID)
@@ -361,19 +421,25 @@ func TestWorkspaceReuseProjectPolicy(t *testing.T) {
 
 	result = runListWorkspaces(ctx, t, reuse, chat, "on-base")
 	require.Equal(t, string(chattool.WorkspaceMatchUnique), result.Match)
-	require.Equal(t, workspaceIDStrings(onBase), result.MatchingWorkspaceIDs)
+	require.Equal(t, workspaceIDStrings(onBase), listedIDs(result.Workspaces))
 	require.Equal(t, chattool.NextStepReuseUnique, result.NextStep)
 
 	// A workspace the project instructions name but the project does not
-	// allow is explained, and no workspace is created in its place.
+	// allow is explained without naming it, and no workspace is created in
+	// its place.
 	result = runListWorkspaces(ctx, t, reuse, chat, "on-gpu")
-	require.Equal(t, string(chattool.WorkspaceMatchNone), result.Match)
-	require.Equal(t, []string{"on-gpu"}, listedNames(result.Unavailable))
-	require.Equal(t, "this chat's project does not allow its template", result.Unavailable[0].Unavailable)
-	require.Equal(t, chattool.NextStepReuseUnavailable, result.NextStep)
-	require.Contains(t, result.NextStep, "ask before you create")
+	require.Equal(t, string(chattool.WorkspaceMatchUnavailable), result.Match)
+	require.Empty(t, result.Workspaces)
+	requireHidden(t, result, onGPU)
+	require.Equal(t, chattool.NextStepReuseNamedUnavailable, result.NextStep)
+	require.Contains(t, result.NextStep, "before you list others or create one")
+	require.Contains(t, result.UnavailableExplanation, "project does not allow its template")
 	_, err := reuse.Eligible(ctx, onGPU.ID)
-	require.ErrorContains(t, err, "does not allow its template")
+	require.ErrorIs(t, err, chattool.ErrWorkspaceNotEligible)
+	found, err := reuse.Candidates(ctx, onGPU.ID)
+	require.NoError(t, err)
+	require.Len(t, found.Candidates, 1)
+	require.Equal(t, "this chat's project does not allow its template", found.Candidates[0].Ineligible)
 
 	// The policy is read on every call, so a change applies at once.
 	dbgen.ChatProjectTemplate(t, f.db, database.ChatProjectTemplate{ProjectID: project.ID, TemplateID: f.gpu.ID, CreatedBy: owner.ID})
@@ -381,13 +447,17 @@ func TestWorkspaceReuseProjectPolicy(t *testing.T) {
 	require.NoError(t, err)
 	result = runListWorkspaces(ctx, t, reuse, chat, "on-")
 	require.Equal(t, string(chattool.WorkspaceMatchAmbiguous), result.Match)
-	require.ElementsMatch(t, workspaceIDStrings(onBase, onGPU), result.MatchingWorkspaceIDs)
+	require.ElementsMatch(t, workspaceIDStrings(onBase, onGPU), listedIDs(result.Workspaces))
 	require.Equal(t, chattool.NextStepReuseAmbiguous, result.NextStep)
 
 	// An owner who loses the project keeps none of its templates.
 	usable.Store(false)
 	_, err = reuse.Eligible(ctx, onBase.ID)
-	require.ErrorContains(t, err, "can no longer use the project")
+	require.ErrorIs(t, err, chattool.ErrWorkspaceNotEligible)
+	found, err = reuse.Candidates(ctx, onBase.ID)
+	require.NoError(t, err)
+	require.Len(t, found.Candidates, 1)
+	require.Contains(t, found.Candidates[0].Ineligible, "can no longer use the project")
 	result = runListWorkspaces(ctx, t, reuse, chat, "")
 	require.Zero(t, result.Count)
 
@@ -430,10 +500,169 @@ func TestListWorkspacesQuery(t *testing.T) {
 	} {
 		result := runListWorkspaces(ctx, t, reuse, chat, tc.query)
 		require.Equal(t, string(tc.match), result.Match, tc.query)
-		require.ElementsMatch(t, workspaceIDStrings(tc.want...), result.MatchingWorkspaceIDs, tc.query)
-		require.Equal(t, 3, result.Count, tc.query)
-		require.Empty(t, result.Unavailable, tc.query)
+		require.ElementsMatch(t, workspaceIDStrings(tc.want...), listedIDs(result.Workspaces), tc.query)
+		require.True(t, *result.Complete, tc.query)
 	}
+}
+
+// TestListWorkspacesExactUnavailable covers a query that names a workspace
+// the chat cannot use while a workspace with a similar name is eligible: the
+// similar one is never offered as the named one.
+func TestListWorkspacesExactUnavailable(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaceReuseFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	owner := f.user(t, f.org)
+	api := f.workspace(t, owner, f.base, "api", database.WorkspaceTable{
+		DormantAt: sql.NullTime{Time: time.Now(), Valid: true},
+	})
+	staging := f.workspace(t, owner, f.base, "api-staging", database.WorkspaceTable{})
+	reuse := f.reuse(owner, nil)
+	chat := f.chat(t, owner, uuid.NullUUID{})
+
+	for _, query := range []string{"api", "API", owner.Username + "/api"} {
+		result := runListWorkspaces(ctx, t, reuse, chat, query)
+		require.Equal(t, string(chattool.WorkspaceMatchUnavailable), result.Match, query)
+		require.Empty(t, result.Workspaces, query)
+		require.Zero(t, result.Count, query)
+		require.True(t, *result.Complete, query)
+		require.Equal(t, chattool.NextStepReuseNamedUnavailable, result.NextStep, query)
+		require.Equal(t, chattool.WorkspaceUnavailableExplanation, result.UnavailableExplanation, query)
+		requireHidden(t, result, api, staging)
+		require.NotContains(t, result.Raw, "api-staging", query)
+		require.NotContains(t, result.Raw, "it is dormant", query)
+	}
+
+	// A query that only contains the name still finds the eligible one.
+	result := runListWorkspaces(ctx, t, reuse, chat, "staging")
+	require.Equal(t, string(chattool.WorkspaceMatchUnique), result.Match)
+	require.Equal(t, workspaceIDStrings(staging), listedIDs(result.Workspaces))
+	requireHidden(t, result, api)
+
+	// Without a query only the eligible workspace is listed.
+	result = runListWorkspaces(ctx, t, reuse, chat, "")
+	require.Equal(t, workspaceIDStrings(staging), listedIDs(result.Workspaces))
+	requireHidden(t, result, api)
+}
+
+// TestListWorkspacesCap covers more workspaces than one read returns: the
+// result says it is incomplete, never picks one and never suggests creating
+// a workspace.
+func TestListWorkspacesCap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Eligible", func(t *testing.T) {
+		t.Parallel()
+		f := newWorkspaceReuseFixture(t)
+		ctx := testutil.Context(t, testutil.WaitLong)
+		owner := f.user(t, f.org)
+		reuse := f.reuse(owner, nil)
+		chat := f.chat(t, owner, uuid.NullUUID{})
+		for i := range 100 {
+			f.build(t, database.WorkspaceTable{
+				OwnerID: owner.ID, OrganizationID: f.org.ID, TemplateID: f.base.ID, Name: fmt.Sprintf("ws-%d", i),
+			})
+		}
+
+		// Exactly the limit is still complete.
+		result := runListWorkspaces(ctx, t, reuse, chat, "")
+		require.True(t, *result.Complete)
+		require.Equal(t, 100, result.Count)
+		require.Equal(t, chattool.NextStepReuseChoose, result.NextStep)
+
+		f.build(t, database.WorkspaceTable{
+			OwnerID: owner.ID, OrganizationID: f.org.ID, TemplateID: f.base.ID, Name: "ws-100",
+		})
+		result = runListWorkspaces(ctx, t, reuse, chat, "")
+		require.False(t, *result.Complete)
+		require.Equal(t, 100, result.Count)
+		require.Empty(t, result.Match)
+		require.Equal(t, chattool.NextStepReuseIncomplete, result.NextStep)
+
+		for _, query := range []string{"ws-", owner.Username, "base", owner.Username + "/ws"} {
+			result = runListWorkspaces(ctx, t, reuse, chat, query)
+			require.False(t, *result.Complete, query)
+			require.Equal(t, string(chattool.WorkspaceMatchIncomplete), result.Match, query)
+			require.Equal(t, chattool.NextStepReuseIncompleteQuery, result.NextStep, query)
+		}
+
+		// A narrow query reads every match, so it can be unique again.
+		result = runListWorkspaces(ctx, t, reuse, chat, "ws-100")
+		require.True(t, *result.Complete)
+		require.Equal(t, string(chattool.WorkspaceMatchUnique), result.Match)
+		require.Equal(t, []string{"ws-100"}, listedNames(result.Workspaces))
+		require.Equal(t, chattool.NextStepReuseUnique, result.NextStep)
+	})
+
+	t.Run("Ineligible", func(t *testing.T) {
+		t.Parallel()
+		f := newWorkspaceReuseFixture(t)
+		ctx := testutil.Context(t, testutil.WaitLong)
+		owner := f.user(t, f.org)
+		sharer := f.user(t, f.org)
+		reuse := f.reuse(owner, nil)
+		chat := f.chat(t, owner, uuid.NullUUID{})
+		readOnly := database.WorkspaceACL{owner.ID.String(): {Permissions: []policy.Action{policy.ActionRead}}}
+		for i := range 101 {
+			f.build(t, database.WorkspaceTable{
+				OwnerID: sharer.ID, OrganizationID: f.org.ID, TemplateID: f.base.ID, Name: fmt.Sprintf("ro-%d", i), UserACL: readOnly,
+			})
+		}
+
+		// None of the workspaces read is eligible, but more exist, so the
+		// result must not say none is.
+		result := runListWorkspaces(ctx, t, reuse, chat, "")
+		require.False(t, *result.Complete)
+		require.Zero(t, result.Count)
+		require.Equal(t, chattool.NextStepReuseIncomplete, result.NextStep)
+		require.Contains(t, result.NextStep, "Do not create a new workspace")
+		require.NotContains(t, result.Raw, sharer.Username)
+
+		result = runListWorkspaces(ctx, t, reuse, chat, sharer.Username)
+		require.Equal(t, string(chattool.WorkspaceMatchIncomplete), result.Match)
+		require.Zero(t, result.Count)
+		require.Equal(t, chattool.NextStepReuseIncompleteQuery, result.NextStep)
+	})
+
+	t.Run("OtherOrganization", func(t *testing.T) {
+		t.Parallel()
+		f := newWorkspaceReuseFixture(t)
+		ctx := testutil.Context(t, testutil.WaitLong)
+		owner := f.user(t, f.org, f.other)
+		reuse := f.reuse(owner, nil)
+		chat := f.chat(t, owner, uuid.NullUUID{})
+		for i := range 101 {
+			f.build(t, database.WorkspaceTable{
+				OwnerID: owner.ID, OrganizationID: f.other.ID, TemplateID: f.elsewhere.ID, Name: fmt.Sprintf("far-%d", i),
+			})
+		}
+		near := f.build(t, database.WorkspaceTable{
+			OwnerID: owner.ID, OrganizationID: f.org.ID, TemplateID: f.base.ID, Name: "near",
+		})
+
+		// Other organizations do not count toward the limit.
+		result := runListWorkspaces(ctx, t, reuse, chat, "")
+		require.True(t, *result.Complete)
+		require.Equal(t, []string{near.ID.String()}, listedIDs(result.Workspaces))
+		require.NotContains(t, result.Raw, "far-")
+		require.NotContains(t, result.Raw, "elsewhere")
+
+		result = runListWorkspaces(ctx, t, reuse, chat, owner.Username)
+		require.True(t, *result.Complete)
+		require.Equal(t, string(chattool.WorkspaceMatchUnique), result.Match)
+	})
+
+	t.Run("NoOrganization", func(t *testing.T) {
+		t.Parallel()
+		f := newWorkspaceReuseFixture(t)
+		ctx := testutil.Context(t, testutil.WaitLong)
+		owner := f.user(t, f.org)
+		reuse := f.reuse(owner, nil)
+		reuse.OrganizationID = uuid.Nil
+		_, err := reuse.Candidates(ctx)
+		require.ErrorContains(t, err, "no organization")
+	})
 }
 
 func TestListWorkspacesBoundChat(t *testing.T) {
