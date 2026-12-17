@@ -4,12 +4,17 @@ package coderd
 // registerForkChatRoutes mounts the handlers.
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+	"golang.org/x/xerrors"
+
 	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/httpapi"
 	"github.com/coder/coder/v2/coderd/httpmw"
 	"github.com/coder/coder/v2/coderd/rbac"
@@ -43,6 +48,9 @@ func (api *API) postForkDashboardGuideAsk(rw http.ResponseWriter, r *http.Reques
 	}
 	// The guide spends chat model tokens, so only a user who may start a
 	// chat in the organization may ask it.
+	if !forkDashboardGuideRequireMember(ctx, rw, org.ID) {
+		return
+	}
 	if !api.Authorize(r, policy.ActionCreate, rbac.ResourceChat.WithOwner(apiKey.UserID.String()).InOrg(org.ID)) {
 		httpapi.Forbidden(rw)
 		return
@@ -80,4 +88,27 @@ func (api *API) postForkDashboardGuideAsk(rw http.ResponseWriter, r *http.Reques
 		return
 	}
 	httpapi.Write(ctx, rw, http.StatusOK, resp)
+}
+
+// forkDashboardGuideRequireMember writes 403 unless the caller is a member of
+// the organization. createChat requires membership even of a site-wide role,
+// so the guide requires it wherever it stands for starting a chat.
+func forkDashboardGuideRequireMember(ctx context.Context, rw http.ResponseWriter, orgID uuid.UUID) bool {
+	actor, ok := dbauthz.ActorFromContext(ctx)
+	if !ok {
+		httpapi.InternalServerError(rw, xerrors.New("no authorization actor in context"))
+		return false
+	}
+	isMember, err := actor.HasOrganizationMembership(orgID)
+	if err != nil {
+		httpapi.InternalServerError(rw, xerrors.Errorf("check organization membership: %w", err))
+		return false
+	}
+	if !isMember {
+		httpapi.Write(ctx, rw, http.StatusForbidden, codersdk.Response{
+			Message: "You are not a member of the specified organization.",
+		})
+		return false
+	}
+	return true
 }
