@@ -121,11 +121,15 @@ export const useForkStagedMessageFilesList = (
 	};
 };
 
+type ForkStagedFileRetryTarget = { chatId: string; fileId: string };
+
 /**
  * Retries the delivery of failed staged files of a chat. A retry stays in
  * flight until the chat's staged files list was fetched again, so the chip
  * goes from the retry to the new state of the file without showing the old
  * failure in between. A refused retry keeps the error of the server.
+ * React Query gives a pending mutation the options of the latest render, so
+ * a retry carries its chat and settles on that chat's list.
  */
 export const useForkStagedFileRetries = (
 	chatId: string,
@@ -148,10 +152,11 @@ export const useForkStagedFileRetries = (
 			return updated;
 		});
 	const retryMutation = useMutation({
-		mutationFn: (fileId: string) => retryForkChatStagedFile(chatId, fileId),
-		onMutate: (fileId) => setRetry(fileId, { status: "pending" }),
-		onSettled: async (retried, error, fileId) => {
-			const queryKey = forkChatStagedFilesKey(chatId);
+		mutationFn: (target: ForkStagedFileRetryTarget) =>
+			retryForkChatStagedFile(target.chatId, target.fileId),
+		onMutate: ({ fileId }) => setRetry(fileId, { status: "pending" }),
+		onSettled: async (retried, error, { chatId: retriedChatId, fileId }) => {
+			const queryKey = forkChatStagedFilesKey(retriedChatId);
 			try {
 				await queryClient.cancelQueries({ queryKey });
 				// The list may fail to load again, so the cache takes the retried
@@ -182,7 +187,10 @@ export const useForkStagedFileRetries = (
 			}
 		},
 	});
-	return { retries, retry: retryMutation.mutate };
+	return {
+		retries,
+		retry: (fileId) => retryMutation.mutate({ chatId, fileId }),
+	};
 };
 
 /**
