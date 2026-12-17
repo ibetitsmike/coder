@@ -298,11 +298,15 @@ export function useForkStagedFiles(
 		}
 	}
 	const staged = [...rows.values()].filter((file) => {
-		const change =
-			withheld.get(file.id) ??
-			(file.upload_id ? withheld.get(file.upload_id) : undefined);
+		// A send holds a file by its ID and a removal by its upload ID. A hold
+		// that a later list showed does not cancel a newer one.
+		const holds = [
+			withheld.get(file.id),
+			file.upload_id ? withheld.get(file.upload_id) : undefined,
+		];
 		return (
-			file.state === "staged" && (change === undefined || listShows(change))
+			file.state === "staged" &&
+			holds.every((change) => change === undefined || listShows(change))
 		);
 	});
 	// A row that the server stored for an upload stands for it, so a lost
