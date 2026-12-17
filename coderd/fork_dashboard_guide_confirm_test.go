@@ -1,0 +1,187 @@
+package coderd_test
+
+// This file is fork code: it covers the dashboard guide confirm endpoint of
+// the fork-dashboard-guide experiment.
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/coder/coder/v2/coderd/audit"
+	"github.com/coder/coder/v2/coderd/coderdtest"
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/dbtime"
+	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/testutil"
+)
+
+func TestForkDashboardGuideConfirm(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T, experiments ...codersdk.Experiment) (*codersdk.Client, database.Store, *audit.MockAuditor, codersdk.CreateFirstUserResponse) {
+		t.Helper()
+		auditor := audit.NewMock()
+		db, ps := dbtestutil.NewDB(t)
+		client := coderdtest.New(t, &coderdtest.Options{
+			Database: db,
+			Pubsub:   ps,
+			Auditor:  auditor,
+			DeploymentValues: coderdtest.DeploymentValues(t, func(dv *codersdk.DeploymentValues) {
+				for _, experiment := range experiments {
+					dv.Experiments = append(dv.Experiments, string(experiment))
+				}
+			}),
+		})
+		owner := coderdtest.CreateFirstUser(t, client)
+		return client, db, auditor, owner
+	}
+
+	t.Run("Approves", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, db, auditor, owner := setup(t, codersdk.ExperimentForkDashboardGuide)
+		template := dbgen.Template(t, db, database.Template{OrganizationID: owner.OrganizationID, CreatedBy: owner.UserID})
+
+		require.NoError(t, client.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+			GuideID:    codersdk.ForkDashboardGuideCreateWorkspace,
+			TemplateID: template.ID,
+			Name:       "guided-ws",
+		}))
+		require.NoError(t, client.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+			GuideID: codersdk.ForkDashboardGuideStartChat,
+		}))
+		require.NoError(t, client.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+			GuideID: codersdk.ForkDashboardGuideAddMCPServer,
+			Name:    "Docs",
+			URL:     "https://synthetic-user:synthetic-password@mcp.example.com/sse?token=synthetic-token#frag",
+		}))
+
+		entries := forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_action")
+		require.Len(t, entries, 3)
+		require.Equal(t, string(codersdk.ForkDashboardGuideCreateWorkspace), entries[0].Operation)
+		require.Equal(t, "guided-ws", entries[0].ResourceName)
+		require.Equal(t, map[string]string{"template_id": template.ID.String(), "template_name": template.Name}, entries[0].Details)
+		require.Equal(t, string(codersdk.ForkDashboardGuideStartChat), entries[1].Operation)
+		require.Equal(t, string(codersdk.ForkDashboardGuideAddMCPServer), entries[2].Operation)
+		require.Equal(t, "Docs", entries[2].ResourceName)
+		require.Equal(t, map[string]string{"url": "https://mcp.example.com/sse"}, entries[2].Details)
+		for _, entry := range entries {
+			require.Equal(t, int32(http.StatusNoContent), entry.Log.StatusCode)
+			require.NotContains(t, string(entry.Log.AdditionalFields), "synthetic", "the audit must not keep URL credentials")
+		}
+
+		// A confirmation takes no action.
+		workspaces, err := db.GetWorkspaces(ctx, database.GetWorkspacesParams{})
+		require.NoError(t, err)
+		require.Empty(t, workspaces)
+		chats, err := db.GetChats(ctx, database.GetChatsParams{})
+		require.NoError(t, err)
+		require.Empty(t, chats)
+		servers, err := client.MCPServerConfigs(ctx, owner.OrganizationID)
+		require.NoError(t, err)
+		require.Empty(t, servers)
+	})
+
+	t.Run("DeniesWithCurrentRoles", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, db, auditor, owner := setup(t, codersdk.ExperimentForkDashboardGuide)
+		template := dbgen.Template(t, db, database.Template{OrganizationID: owner.OrganizationID, CreatedBy: owner.UserID})
+		// New members get no workspace or agents access.
+		org, err := db.GetOrganizationByID(ctx, owner.OrganizationID)
+		require.NoError(t, err)
+		_, err = db.UpdateOrganization(ctx, database.UpdateOrganizationParams{
+			ID:                    org.ID,
+			UpdatedAt:             dbtime.Now(),
+			Name:                  org.Name,
+			DisplayName:           org.DisplayName,
+			Description:           org.Description,
+			Icon:                  org.Icon,
+			DefaultOrgMemberRoles: []string{},
+		})
+		require.NoError(t, err)
+		memberClient, member := coderdtest.CreateAnotherUser(t, client, owner.OrganizationID)
+
+		err = memberClient.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+			GuideID:    codersdk.ForkDashboardGuideCreateWorkspace,
+			TemplateID: template.ID,
+			Name:       "guided-ws",
+		})
+		requireSDKError(t, err, http.StatusForbidden)
+		err = memberClient.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+			GuideID: codersdk.ForkDashboardGuideAddMCPServer,
+			Name:    "Docs",
+			URL:     "https://mcp.example.com/sse",
+		})
+		requireSDKError(t, err, http.StatusForbidden)
+
+		startChat := func() error {
+			return memberClient.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+				GuideID: codersdk.ForkDashboardGuideStartChat,
+			})
+		}
+		requireSDKError(t, startChat(), http.StatusForbidden)
+		// Each confirmation checks the roles the user has now.
+		setRoles := func(roles ...string) {
+			t.Helper()
+			_, err := client.UpdateOrganizationMemberRoles(ctx, owner.OrganizationID, member.ID.String(), codersdk.UpdateRoles{Roles: roles})
+			require.NoError(t, err)
+		}
+		setRoles(codersdk.RoleAgentsAccess)
+		require.NoError(t, startChat())
+		setRoles()
+		requireSDKError(t, startChat(), http.StatusForbidden)
+
+		entries := forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_action")
+		var statuses []int32
+		for _, entry := range entries {
+			require.Equal(t, member.ID, entry.Log.UserID)
+			statuses = append(statuses, entry.Log.StatusCode)
+		}
+		require.Equal(t, []int32{
+			http.StatusForbidden, http.StatusForbidden, http.StatusForbidden,
+			http.StatusNoContent, http.StatusForbidden,
+		}, statuses)
+	})
+
+	t.Run("RejectsInvalidTargets", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, _, auditor, owner := setup(t, codersdk.ExperimentForkDashboardGuide)
+
+		for _, tc := range []struct {
+			req   codersdk.ForkDashboardGuideConfirmRequest
+			field string
+		}{
+			{codersdk.ForkDashboardGuideConfirmRequest{GuideID: "delete_everything"}, "guide_id"},
+			{codersdk.ForkDashboardGuideConfirmRequest{GuideID: codersdk.ForkDashboardGuideCreateWorkspace, Name: "guided-ws"}, "template_id"},
+			{codersdk.ForkDashboardGuideConfirmRequest{GuideID: codersdk.ForkDashboardGuideCreateWorkspace, TemplateID: uuid.New(), Name: "Not a name"}, "name"},
+			{codersdk.ForkDashboardGuideConfirmRequest{GuideID: codersdk.ForkDashboardGuideAddMCPServer, Name: " ", URL: "https://mcp.example.com"}, "name"},
+			{codersdk.ForkDashboardGuideConfirmRequest{GuideID: codersdk.ForkDashboardGuideAddMCPServer, Name: "Docs", URL: "file:///etc/passwd"}, "url"},
+		} {
+			sdkErr := requireSDKError(t, client.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, tc.req), http.StatusBadRequest)
+			require.Len(t, sdkErr.Validations, 1)
+			require.Equal(t, tc.field, sdkErr.Validations[0].Field)
+		}
+		// Only a catalog guide reaches the audit log.
+		require.Len(t, forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_action"), 4)
+	})
+
+	t.Run("FlagOff", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, _, auditor, owner := setup(t, codersdk.ExperimentForkChatScratch)
+
+		err := client.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+			GuideID: codersdk.ForkDashboardGuideStartChat,
+		})
+		sdkErr := requireSDKError(t, err, http.StatusForbidden)
+		require.Contains(t, sdkErr.Message, string(codersdk.ExperimentForkDashboardGuide))
+		require.Empty(t, forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_action"))
+	})
+}

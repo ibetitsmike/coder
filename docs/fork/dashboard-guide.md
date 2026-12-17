@@ -20,3 +20,21 @@ A usage limit from the provider or the AI Gateway budget gives 409 with its mess
 Only a user who may create a chat in the organization may ask, and the server checks that on every request.
 The guide creates no chat, binds no workspace, runs no tool and changes nothing, so a question isn't audited.
 The model reads the question as data, and it can't click, create or change anything.
+
+## Confirm an action
+
+`POST /api/v2/chats/fork/organizations/{organization}/dashboard-guide/confirm` records that the user confirmed one guide action and its exact target.
+It takes no action. The dashboard then takes the action through its usual endpoint, which checks permissions and audits the change again.
+It answers 204 when the user may take the action now, and 403 when the user may not.
+
+| `guide_id`         | Target                                          | Permission checked                                      |
+|--------------------|-------------------------------------------------|---------------------------------------------------------|
+| `create_workspace` | `template_id` and the workspace `name`          | The same checks as workspace creation, before any build |
+| `start_chat`       | The organization                                | Create a chat in the organization                       |
+| `add_mcp_server`   | The server display `name` and its http(s) `url` | Create an MCP server configuration in the organization  |
+
+The server checks the permission on every request, so a role removed after the page loaded denies the action.
+A template of another organization gives 400.
+Each confirmation of a catalog guide, allowed, denied or invalid, writes an audit entry for the organization.
+Its additional fields hold `fork_resource` `dashboard_guide_action`, the guide ID as `operation`, the target name as `resource_name` and the template or URL in `details`.
+The request takes no form values such as parameters, headers or tokens, and the audit keeps the URL without its credentials, query or fragment.
