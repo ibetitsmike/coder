@@ -367,6 +367,8 @@ func TestDeleteExpiredChatStagedFiles(t *testing.T) {
 	chat := dbgen.Chat(t, db, database.Chat{OrganizationID: org.ID, OwnerID: owner.ID, LastModelConfigID: model.ID})
 	fdb, err := forkdb.From(db)
 	require.NoError(t, err)
+	// A delivery belongs to an owner message in the history of the chat.
+	message := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID})
 
 	// Each case sets its state and its times, in seconds from now on the
 	// database clock, which the purge also uses.
@@ -399,8 +401,9 @@ func TestDeleteExpiredChatStagedFiles(t *testing.T) {
 			expires_at = now() + make_interval(secs => $3::integer),
 			updated_at = now() + make_interval(secs => $4::integer),
 			lease_expires_at = now() + make_interval(secs => $5::integer),
-			attempt_id = CASE WHEN $2 = 'delivering' THEN gen_random_uuid() END
-			WHERE id = $1`, file.ID, c.state, c.expires, c.updated, c.lease)
+			attempt_id = CASE WHEN $2 = 'delivering' THEN gen_random_uuid() END,
+			message_id = CASE WHEN $2 = 'delivering' THEN $6::bigint END
+			WHERE id = $1`, file.ID, c.state, c.expires, c.updated, c.lease, message.ID)
 		require.NoError(t, err)
 	}
 

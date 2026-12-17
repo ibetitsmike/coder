@@ -12,6 +12,7 @@ import (
 	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/testutil"
@@ -190,6 +191,7 @@ func TestDeleteExpiredChatStagedFilesSkipsLockedRows(t *testing.T) {
 		{
 			name: "LeaseRenewal",
 			stale: `UPDATE chat_staged_files SET state = 'delivering', attempt_id = gen_random_uuid(),
+				message_id = (SELECT max(id) FROM chat_messages WHERE chat_id = chat_staged_files.chat_id),
 				lease_expires_at = now() - interval '1 minute', expires_at = now() - interval '1 minute' WHERE id = $1`,
 			refresh: func(ctx context.Context, tx *sql.Tx, file forkdb.ChatStagedFile) error {
 				_, err := tx.ExecContext(ctx, `UPDATE chat_staged_files
@@ -205,6 +207,7 @@ func TestDeleteExpiredChatStagedFilesSkipsLockedRows(t *testing.T) {
 			fdb := mustFrom(t, db)
 			ctx := testutil.Context(t, testutil.WaitLong)
 			chat := wakeupTestChat(t, db)
+			dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID})
 			purge := forkdb.DeleteExpiredChatStagedFilesParams{IdleSeconds: 60, LimitCount: 100}
 
 			file, err := fdb.InsertChatStagedFile(ctx, forkdb.InsertChatStagedFileParams{
@@ -269,6 +272,7 @@ func TestChatStagedFileDeliveringNeedsLease(t *testing.T) {
 	fdb := mustFrom(t, db)
 	ctx := testutil.Context(t, testutil.WaitShort)
 	chat := wakeupTestChat(t, db)
+	msg := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID})
 	file, err := fdb.InsertChatStagedFile(ctx, forkdb.InsertChatStagedFileParams{
 		ID: uuid.New(), Name: "blob.bin", MediaType: "application/octet-stream",
 		SizeBytes: 1000, RetentionSeconds: 3600, ChatID: chat.ID,
@@ -276,10 +280,10 @@ func TestChatStagedFileDeliveringNeedsLease(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, update := range []string{
-		`UPDATE chat_staged_files SET state = 'delivering', attempt_id = gen_random_uuid() WHERE id = $1`,
-		`UPDATE chat_staged_files SET state = 'delivering', lease_expires_at = now() + interval '1 minute' WHERE id = $1`,
+		`UPDATE chat_staged_files SET state = 'delivering', message_id = $2, attempt_id = gen_random_uuid() WHERE id = $1`,
+		`UPDATE chat_staged_files SET state = 'delivering', message_id = $2, lease_expires_at = now() + interval '1 minute' WHERE id = $1`,
 	} {
-		_, err = sqlDB.ExecContext(ctx, update, file.ID)
+		_, err = sqlDB.ExecContext(ctx, update, file.ID, msg.ID)
 		require.True(t, database.IsCheckViolation(err), "a delivery needs an attempt and a lease: %v", err)
 	}
 }

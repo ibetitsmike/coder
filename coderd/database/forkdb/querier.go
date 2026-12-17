@@ -463,12 +463,24 @@ type Querier interface {
 	// The resume of a terminal run replays every step of the stored snapshot, so
 	// the run detail reads the flag from the rows without the snapshot.
 	MarkWorkflowStepsReusedByRun(ctx context.Context, runID uuid.UUID) error
+	// Moves the files that a queued message holds to the message that it
+	// became in the history. They keep their pin. A file past its retention
+	// stays queued, and the queued message gives it back when it is deleted.
+	PromoteQueuedChatStagedFiles(ctx context.Context, arg PromoteQueuedChatStagedFilesParams) ([]uuid.UUID, error)
+	// Moves staged files of the chat to a queued owner message and pins them to
+	// the binding of the chat. Run it under the chat row lock. A file that the
+	// same queued message already holds is returned unchanged, so a replay or a
+	// queue edit keeps its pin. The caller checks that every ID came back.
+	QueueChatStagedFiles(ctx context.Context, arg QueueChatStagedFilesParams) ([]uuid.UUID, error)
 	// Records a read of the poller: merges @spec_patch into the spec of the
 	// open pull_request watch, and with @fired_payload also stores the text of
 	// the read. The first such read fires the watch at @fired_at, which makes it
 	// ready (chat_wakeup_ready_watches), and a later one keeps that time and
 	// replaces the text. No row changes when the watch is delivered.
 	RecordPullRequestWatchPoll(ctx context.Context, arg RecordPullRequestWatchPollParams) (int64, error)
+	// Gives the files that a queued message holds back to the chat, except the
+	// files in keep_ids, which keep their pin. A NULL keep_ids keeps none.
+	ReleaseChatStagedFilesFromQueuedMessage(ctx context.Context, arg ReleaseChatStagedFilesFromQueuedMessageParams) (int64, error)
 	ReleasePluginLeases(ctx context.Context, runnerID uuid.UUID) error
 	// Ends the lease of an operation, whatever its status.
 	ReleaseSandboxOperationLease(ctx context.Context, arg ReleaseSandboxOperationLeaseParams) error
@@ -515,6 +527,11 @@ type Querier interface {
 	// Everyone group, whose id is the organization's. Set ExpectID to move only
 	// when the personal row still has that id.
 	ShareUserSavedWorkflowByName(ctx context.Context, arg ShareUserSavedWorkflowByNameParams) (SavedWorkflow, error)
+	// Submits staged files of the chat with an owner message in the history and
+	// pins them to the binding of the chat. Run it under the chat row lock. A
+	// file that the same message already submitted is returned unchanged. The
+	// caller checks that every ID came back.
+	SubmitChatStagedFiles(ctx context.Context, arg SubmitChatStagedFilesParams) ([]uuid.UUID, error)
 	// Deleted messages count too: they were paid for. Messages without a price
 	// have a NULL cost and count as zero.
 	SumChatCostMicrosSince(ctx context.Context, arg SumChatCostMicrosSinceParams) (int64, error)

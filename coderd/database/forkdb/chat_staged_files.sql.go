@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 const acquireChatStagedFileQuotaLock = `-- name: AcquireChatStagedFileQuotaLock :exec
@@ -89,7 +90,7 @@ WHERE id = $2::uuid
     AND chat_id = $3::uuid
     AND state = 'uploading'
     AND received_bytes = size_bytes
-RETURNING id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at
+RETURNING id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id
 `
 
 type FinishChatStagedFileUploadParams struct {
@@ -126,12 +127,13 @@ func (q *Queries) FinishChatStagedFileUpload(ctx context.Context, arg FinishChat
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ExpiresAt,
+		&i.QueuedMessageID,
 	)
 	return i, err
 }
 
 const getChatStagedFile = `-- name: GetChatStagedFile :one
-SELECT id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at FROM chat_staged_files WHERE id = $1::uuid AND chat_id = $2::uuid
+SELECT id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id FROM chat_staged_files WHERE id = $1::uuid AND chat_id = $2::uuid
 `
 
 type GetChatStagedFileParams struct {
@@ -165,6 +167,7 @@ func (q *Queries) GetChatStagedFile(ctx context.Context, arg GetChatStagedFilePa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ExpiresAt,
+		&i.QueuedMessageID,
 	)
 	return i, err
 }
@@ -226,7 +229,7 @@ SELECT $1::uuid, c.id, c.owner_id, c.organization_id, $2::text, $3::text, $4::bi
     now() + make_interval(secs => $5::integer)
 FROM chats c
 WHERE c.id = $6::uuid
-RETURNING id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at
+RETURNING id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id
 `
 
 type InsertChatStagedFileParams struct {
@@ -273,6 +276,7 @@ func (q *Queries) InsertChatStagedFile(ctx context.Context, arg InsertChatStaged
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ExpiresAt,
+		&i.QueuedMessageID,
 	)
 	return i, err
 }
@@ -309,7 +313,7 @@ func (q *Queries) InsertChatStagedFileChunk(ctx context.Context, arg InsertChatS
 }
 
 const listChatStagedFiles = `-- name: ListChatStagedFiles :many
-SELECT id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at FROM chat_staged_files WHERE chat_id = $1::uuid ORDER BY created_at, id
+SELECT id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id FROM chat_staged_files WHERE chat_id = $1::uuid ORDER BY created_at, id
 `
 
 func (q *Queries) ListChatStagedFiles(ctx context.Context, chatID uuid.UUID) ([]ChatStagedFile, error) {
@@ -344,10 +348,173 @@ func (q *Queries) ListChatStagedFiles(ctx context.Context, chatID uuid.UUID) ([]
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.ExpiresAt,
+			&i.QueuedMessageID,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const promoteQueuedChatStagedFiles = `-- name: PromoteQueuedChatStagedFiles :many
+UPDATE chat_staged_files f
+SET state = 'pending', message_id = $1::bigint, queued_message_id = NULL, updated_at = now()
+WHERE f.chat_id = $2::uuid
+    AND f.queued_message_id = $3::bigint
+    AND f.state = 'queued'
+    AND f.expires_at > now()
+    AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.id = $1::bigint AND m.chat_id = f.chat_id)
+RETURNING f.id
+`
+
+type PromoteQueuedChatStagedFilesParams struct {
+	MessageID       int64     `db:"message_id" json:"message_id"`
+	ChatID          uuid.UUID `db:"chat_id" json:"chat_id"`
+	QueuedMessageID int64     `db:"queued_message_id" json:"queued_message_id"`
+}
+
+// Moves the files that a queued message holds to the message that it
+// became in the history. They keep their pin. A file past its retention
+// stays queued, and the queued message gives it back when it is deleted.
+func (q *Queries) PromoteQueuedChatStagedFiles(ctx context.Context, arg PromoteQueuedChatStagedFilesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, promoteQueuedChatStagedFiles, arg.MessageID, arg.ChatID, arg.QueuedMessageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const queueChatStagedFiles = `-- name: QueueChatStagedFiles :many
+UPDATE chat_staged_files f
+SET state = 'queued',
+    queued_message_id = $1::bigint,
+    target_workspace_id = CASE WHEN f.state = 'staged' THEN (SELECT c.workspace_id FROM chats c WHERE c.id = f.chat_id) ELSE f.target_workspace_id END,
+    updated_at = now()
+WHERE f.chat_id = $2::uuid
+    AND f.id = ANY($3::uuid[])
+    AND f.expires_at > now()
+    AND (f.state = 'staged' OR (f.state = 'queued' AND f.queued_message_id = $1::bigint))
+    AND EXISTS (SELECT 1 FROM chat_queued_messages q WHERE q.id = $1::bigint AND q.chat_id = f.chat_id)
+RETURNING f.id
+`
+
+type QueueChatStagedFilesParams struct {
+	QueuedMessageID int64       `db:"queued_message_id" json:"queued_message_id"`
+	ChatID          uuid.UUID   `db:"chat_id" json:"chat_id"`
+	Ids             []uuid.UUID `db:"ids" json:"ids"`
+}
+
+// Moves staged files of the chat to a queued owner message and pins them to
+// the binding of the chat. Run it under the chat row lock. A file that the
+// same queued message already holds is returned unchanged, so a replay or a
+// queue edit keeps its pin. The caller checks that every ID came back.
+func (q *Queries) QueueChatStagedFiles(ctx context.Context, arg QueueChatStagedFilesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, queueChatStagedFiles, arg.QueuedMessageID, arg.ChatID, pq.Array(arg.Ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const releaseChatStagedFilesFromQueuedMessage = `-- name: ReleaseChatStagedFilesFromQueuedMessage :execrows
+UPDATE chat_staged_files
+SET state = 'staged', queued_message_id = NULL, target_workspace_id = NULL, updated_at = now()
+WHERE chat_id = $1::uuid
+    AND queued_message_id = $2::bigint
+    AND state = 'queued'
+    AND NOT (id = ANY(COALESCE($3::uuid[], '{}'::uuid[])))
+`
+
+type ReleaseChatStagedFilesFromQueuedMessageParams struct {
+	ChatID          uuid.UUID   `db:"chat_id" json:"chat_id"`
+	QueuedMessageID int64       `db:"queued_message_id" json:"queued_message_id"`
+	KeepIds         []uuid.UUID `db:"keep_ids" json:"keep_ids"`
+}
+
+// Gives the files that a queued message holds back to the chat, except the
+// files in keep_ids, which keep their pin. A NULL keep_ids keeps none.
+func (q *Queries) ReleaseChatStagedFilesFromQueuedMessage(ctx context.Context, arg ReleaseChatStagedFilesFromQueuedMessageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, releaseChatStagedFilesFromQueuedMessage, arg.ChatID, arg.QueuedMessageID, pq.Array(arg.KeepIds))
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const submitChatStagedFiles = `-- name: SubmitChatStagedFiles :many
+UPDATE chat_staged_files f
+SET state = CASE WHEN f.state = 'staged' THEN 'pending' ELSE f.state END,
+    message_id = $1::bigint,
+    target_workspace_id = CASE WHEN f.state = 'staged' THEN (SELECT c.workspace_id FROM chats c WHERE c.id = f.chat_id) ELSE f.target_workspace_id END,
+    updated_at = now()
+WHERE f.chat_id = $2::uuid
+    AND f.id = ANY($3::uuid[])
+    AND f.expires_at > now()
+    AND (f.state = 'staged' OR (f.state IN ('pending', 'delivering', 'delivered', 'failed') AND f.message_id = $1::bigint))
+    AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.id = $1::bigint AND m.chat_id = f.chat_id)
+RETURNING f.id
+`
+
+type SubmitChatStagedFilesParams struct {
+	MessageID int64       `db:"message_id" json:"message_id"`
+	ChatID    uuid.UUID   `db:"chat_id" json:"chat_id"`
+	Ids       []uuid.UUID `db:"ids" json:"ids"`
+}
+
+// Submits staged files of the chat with an owner message in the history and
+// pins them to the binding of the chat. Run it under the chat row lock. A
+// file that the same message already submitted is returned unchanged. The
+// caller checks that every ID came back.
+func (q *Queries) SubmitChatStagedFiles(ctx context.Context, arg SubmitChatStagedFilesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, submitChatStagedFiles, arg.MessageID, arg.ChatID, pq.Array(arg.Ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

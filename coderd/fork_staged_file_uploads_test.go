@@ -120,7 +120,8 @@ func TestForkChatStagedFiles(t *testing.T) {
 		require.Len(t, files, 2, "rejected uploads store nothing")
 
 		// A file that a delivery holds cannot be canceled.
-		_, err = sqlDB.ExecContext(ctx, `UPDATE chat_staged_files SET state = 'delivering', attempt_id = gen_random_uuid(), lease_expires_at = now() + interval '1 minute' WHERE id = $1`, empty.ID)
+		message := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID})
+		_, err = sqlDB.ExecContext(ctx, `UPDATE chat_staged_files SET state = 'delivering', message_id = $2, attempt_id = gen_random_uuid(), lease_expires_at = now() + interval '1 minute' WHERE id = $1`, empty.ID, message.ID)
 		require.NoError(t, err)
 		err = client.DeleteForkChatStagedFile(ctx, chat.ID, empty.ID)
 		_ = requireSDKError(t, err, http.StatusConflict)

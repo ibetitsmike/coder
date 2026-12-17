@@ -94,3 +94,60 @@ WITH old AS (
 )
 DELETE FROM chat_staged_files
 WHERE id IN (SELECT id FROM old);
+
+-- name: QueueChatStagedFiles :many
+-- Moves staged files of the chat to a queued owner message and pins them to
+-- the binding of the chat. Run it under the chat row lock. A file that the
+-- same queued message already holds is returned unchanged, so a replay or a
+-- queue edit keeps its pin. The caller checks that every ID came back.
+UPDATE chat_staged_files f
+SET state = 'queued',
+    queued_message_id = @queued_message_id::bigint,
+    target_workspace_id = CASE WHEN f.state = 'staged' THEN (SELECT c.workspace_id FROM chats c WHERE c.id = f.chat_id) ELSE f.target_workspace_id END,
+    updated_at = now()
+WHERE f.chat_id = @chat_id::uuid
+    AND f.id = ANY(@ids::uuid[])
+    AND f.expires_at > now()
+    AND (f.state = 'staged' OR (f.state = 'queued' AND f.queued_message_id = @queued_message_id::bigint))
+    AND EXISTS (SELECT 1 FROM chat_queued_messages q WHERE q.id = @queued_message_id::bigint AND q.chat_id = f.chat_id)
+RETURNING f.id;
+
+-- name: ReleaseChatStagedFilesFromQueuedMessage :execrows
+-- Gives the files that a queued message holds back to the chat, except the
+-- files in keep_ids, which keep their pin. A NULL keep_ids keeps none.
+UPDATE chat_staged_files
+SET state = 'staged', queued_message_id = NULL, target_workspace_id = NULL, updated_at = now()
+WHERE chat_id = @chat_id::uuid
+    AND queued_message_id = @queued_message_id::bigint
+    AND state = 'queued'
+    AND NOT (id = ANY(COALESCE(@keep_ids::uuid[], '{}'::uuid[])));
+
+-- name: SubmitChatStagedFiles :many
+-- Submits staged files of the chat with an owner message in the history and
+-- pins them to the binding of the chat. Run it under the chat row lock. A
+-- file that the same message already submitted is returned unchanged. The
+-- caller checks that every ID came back.
+UPDATE chat_staged_files f
+SET state = CASE WHEN f.state = 'staged' THEN 'pending' ELSE f.state END,
+    message_id = @message_id::bigint,
+    target_workspace_id = CASE WHEN f.state = 'staged' THEN (SELECT c.workspace_id FROM chats c WHERE c.id = f.chat_id) ELSE f.target_workspace_id END,
+    updated_at = now()
+WHERE f.chat_id = @chat_id::uuid
+    AND f.id = ANY(@ids::uuid[])
+    AND f.expires_at > now()
+    AND (f.state = 'staged' OR (f.state IN ('pending', 'delivering', 'delivered', 'failed') AND f.message_id = @message_id::bigint))
+    AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.id = @message_id::bigint AND m.chat_id = f.chat_id)
+RETURNING f.id;
+
+-- name: PromoteQueuedChatStagedFiles :many
+-- Moves the files that a queued message holds to the message that it
+-- became in the history. They keep their pin. A file past its retention
+-- stays queued, and the queued message gives it back when it is deleted.
+UPDATE chat_staged_files f
+SET state = 'pending', message_id = @message_id::bigint, queued_message_id = NULL, updated_at = now()
+WHERE f.chat_id = @chat_id::uuid
+    AND f.queued_message_id = @queued_message_id::bigint
+    AND f.state = 'queued'
+    AND f.expires_at > now()
+    AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.id = @message_id::bigint AND m.chat_id = f.chat_id)
+RETURNING f.id;
