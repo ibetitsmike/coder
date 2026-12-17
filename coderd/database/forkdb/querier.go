@@ -41,6 +41,11 @@ type Querier interface {
 	// their process from the agent again, which fires the watch of an exit that
 	// no report brought.
 	ClaimChatProcessWatchRechecks(ctx context.Context, arg ClaimChatProcessWatchRechecksParams) ([]ChatWakeupWatch, error)
+	// Leases the oldest file of the chat that may be delivered to the current
+	// binding: a pending file, or a delivery whose lease expired. attempts
+	// counts the claims, so a claim after the first one knows that an earlier
+	// attempt may have written the file.
+	ClaimChatStagedFile(ctx context.Context, arg ClaimChatStagedFileParams) (ChatStagedFile, error)
 	// Claims the open pull_request watches that the pull request poller of a
 	// replica reads next: those of active wake-ups of unarchived chats whose
 	// spec next_poll_at has come by @now, or that have none, and that no read
@@ -94,6 +99,8 @@ type Querier interface {
 	// Cancels a staged file and releases its bytes. A file that a delivery
 	// holds stays until the delivery ends.
 	DeleteChatStagedFile(ctx context.Context, arg DeleteChatStagedFileParams) (int64, error)
+	// Drops the bytes of a delivered file.
+	DeleteChatStagedFileChunks(ctx context.Context, arg DeleteChatStagedFileChunksParams) (int64, error)
 	DeleteChatSubagentMessagesBefore(ctx context.Context, arg DeleteChatSubagentMessagesBeforeParams) error
 	// Deletes a batch of staged files past their retention, and of uploads that
 	// received no chunk for idle_seconds. A delivery that holds a live lease
@@ -149,6 +156,12 @@ type Querier interface {
 	// history is delivered. Older chats start at their newest message so linking
 	// does not replay history.
 	EnsurePluginChatBindings(ctx context.Context, pluginID uuid.UUID) error
+	// Ends an attempt that did not deliver the file. A final failure waits for
+	// a retry. Any other failure returns the file to pending.
+	FailChatStagedFileAttempt(ctx context.Context, arg FailChatStagedFileAttemptParams) (int64, error)
+	// Fails the files that wait for a workspace that the chat is no longer
+	// bound to. They are never delivered to the new workspace.
+	FailMismatchedChatStagedFiles(ctx context.Context, chatID uuid.UUID) ([]uuid.UUID, error)
 	// stop_workflow fails the open steps of a run that it stops. err_text, not
 	// error: it becomes a mock parameter name.
 	FailOpenWorkflowStepsOfRun(ctx context.Context, arg FailOpenWorkflowStepsOfRunParams) (int64, error)
@@ -467,6 +480,11 @@ type Querier interface {
 	// became in the history. They keep their pin. A file past its retention
 	// stays queued, and the queued message gives it back when it is deleted.
 	PromoteQueuedChatStagedFiles(ctx context.Context, arg PromoteQueuedChatStagedFilesParams) ([]uuid.UUID, error)
+	// Records where an attempt delivered the file. It returns no row when the
+	// attempt lost its lease, the file is pinned to another workspace, or the
+	// chat is no longer bound to the workspace. The row keeps attempt_id, so an
+	// attempt that lost the reply can read the row to learn that it published.
+	PublishChatStagedFileDelivery(ctx context.Context, arg PublishChatStagedFileDeliveryParams) (ChatStagedFile, error)
 	// Moves staged files of the chat to a queued owner message and pins them to
 	// the binding of the chat. Run it under the chat row lock. A file that the
 	// same queued message already holds is returned unchanged, so a replay or a
@@ -489,6 +507,7 @@ type Querier interface {
 	// for the stale window. err_text, not error: it becomes a mock parameter
 	// name.
 	ReleaseWorkflowRuns(ctx context.Context, arg ReleaseWorkflowRunsParams) (int64, error)
+	RenewChatStagedFileLease(ctx context.Context, arg RenewChatStagedFileLeaseParams) (int64, error)
 	// Renews the leases a replica holds on enabled plugins. It returns only the
 	// id and updated_at, so a renewal reads and decrypts no config: the replica
 	// reads a full row only when updated_at changed.
@@ -506,6 +525,9 @@ type Querier interface {
 	// that names the question's tool call answers a secret question, and
 	// answered_by is secret_answer only for a secret question.
 	RetireChatDescendantQuestion(ctx context.Context, arg RetireChatDescendantQuestionParams) (int64, error)
+	// Returns a failed file to pending. It keeps its pin, so it returns no row
+	// while the chat is bound to another workspace.
+	RetryChatStagedFile(ctx context.Context, arg RetryChatStagedFileParams) (ChatStagedFile, error)
 	// SearchChatHistory returns the newest messages between after_id and
 	// before_id, with before_id 0 for no upper bound, whose content holds
 	// needle. The caller lowercases needle and escapes it as JSON string text,

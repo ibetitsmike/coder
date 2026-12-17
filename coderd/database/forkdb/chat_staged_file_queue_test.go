@@ -136,6 +136,13 @@ func (f stagedQueueFixture) message(t *testing.T) int64 {
 	return dbgen.ChatMessage(t, f.db, database.ChatMessage{ChatID: f.chat.ID}).ID
 }
 
+func (f stagedQueueFixture) claim(t *testing.T) (forkdb.ChatStagedFile, error) {
+	t.Helper()
+	return f.fdb.ClaimChatStagedFile(f.ctx, forkdb.ClaimChatStagedFileParams{
+		AttemptID: uuid.New(), LeaseSeconds: 60, ChatID: f.chat.ID,
+	})
+}
+
 func TestChatStagedFileQueueRelease(t *testing.T) {
 	t.Parallel()
 
@@ -286,7 +293,7 @@ func TestChatStagedFileSubmitReplay(t *testing.T) {
 
 // TestChatStagedFilePinsQueuedTarget sends a file while the chat is bound to
 // A, then rebinds the chat to B before the queued message enters the history.
-// The file stays pinned to A.
+// The file stays pinned to A and is never claimed for B.
 func TestChatStagedFilePinsQueuedTarget(t *testing.T) {
 	t.Parallel()
 
@@ -297,6 +304,8 @@ func TestChatStagedFilePinsQueuedTarget(t *testing.T) {
 	file := f.stage(t)
 	q := f.enqueue(t)
 	require.Equal(t, []uuid.UUID{file.ID}, f.queue(t, q.ID, file.ID))
+	_, err := f.claim(t)
+	require.ErrorIs(t, err, sql.ErrNoRows, "a queued file is not deliverable")
 
 	f.bind(t, uuid.NullUUID{UUID: wsB, Valid: true})
 	require.Equal(t, wsA, f.get(t, file.ID).TargetWorkspaceID.UUID, "a rebind does not retarget a pinned file")
@@ -305,6 +314,26 @@ func TestChatStagedFilePinsQueuedTarget(t *testing.T) {
 	got := f.get(t, file.ID)
 	require.Equal(t, "pending", got.State)
 	require.Equal(t, wsA, got.TargetWorkspaceID.UUID, "promotion keeps the pin")
+	_, err = f.claim(t)
+	require.ErrorIs(t, err, sql.ErrNoRows, "a file pinned to A is not claimed for B")
+
+	failed, err := f.fdb.FailMismatchedChatStagedFiles(f.ctx, f.chat.ID)
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{file.ID}, failed)
+	got = f.get(t, file.ID)
+	require.Equal(t, "failed", got.State)
+	require.NotEmpty(t, got.Error)
+
+	_, err = f.fdb.RetryChatStagedFile(f.ctx, forkdb.RetryChatStagedFileParams{ID: file.ID, ChatID: f.chat.ID})
+	require.ErrorIs(t, err, sql.ErrNoRows, "a retry does not retarget the file to B")
+
+	f.bind(t, uuid.NullUUID{UUID: wsA, Valid: true})
+	retried, err := f.fdb.RetryChatStagedFile(f.ctx, forkdb.RetryChatStagedFileParams{ID: file.ID, ChatID: f.chat.ID})
+	require.NoError(t, err)
+	require.Equal(t, "pending", retried.State)
+	claimed, err := f.claim(t)
+	require.NoError(t, err)
+	require.Equal(t, file.ID, claimed.ID, "the file is delivered once the chat is back on A")
 }
 
 // TestChatStagedFilePinsFirstBinding queues a file while the chat has no
@@ -359,6 +388,140 @@ func TestChatStagedFilePromoteSkipsExpired(t *testing.T) {
 	n, err := f.fdb.DeleteExpiredChatStagedFiles(f.ctx, forkdb.DeleteExpiredChatStagedFilesParams{IdleSeconds: 60, LimitCount: 10})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
+}
+
+func TestChatStagedFileDeliveryAttempts(t *testing.T) {
+	t.Parallel()
+
+	f := newStagedQueueFixture(t)
+	ws := f.workspace(t)
+	f.bind(t, uuid.NullUUID{UUID: ws, Valid: true})
+	file := f.stage(t)
+	require.Equal(t, []uuid.UUID{file.ID}, f.submit(t, f.message(t), file.ID))
+
+	first, err := f.claim(t)
+	require.NoError(t, err)
+	require.Equal(t, "delivering", first.State)
+	require.EqualValues(t, 1, first.Attempts)
+	_, err = f.claim(t)
+	require.ErrorIs(t, err, sql.ErrNoRows, "a live lease holds the file")
+
+	// The first attempt stalls and its lease runs out.
+	_, err = f.sqlDB.ExecContext(f.ctx, `UPDATE chat_staged_files SET lease_expires_at = now() - interval '1 second' WHERE id = $1`, file.ID)
+	require.NoError(t, err)
+	n, err := f.fdb.RenewChatStagedFileLease(f.ctx, forkdb.RenewChatStagedFileLeaseParams{
+		LeaseSeconds: 60, ID: file.ID, ChatID: f.chat.ID, AttemptID: first.AttemptID.UUID,
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n, "the owner of the attempt can renew its lease")
+	_, err = f.sqlDB.ExecContext(f.ctx, `UPDATE chat_staged_files SET lease_expires_at = now() - interval '1 second' WHERE id = $1`, file.ID)
+	require.NoError(t, err)
+
+	second, err := f.claim(t)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, second.Attempts, "the reclaim knows an earlier attempt ran")
+	require.NotEqual(t, first.AttemptID.UUID, second.AttemptID.UUID)
+
+	publish := forkdb.PublishChatStagedFileDeliveryParams{
+		WorkspaceID: ws, AgentID: uuid.New(), Path: "/home/coder/.coder/chats/x/files/blob-st00000000.bin",
+		ID: file.ID, ChatID: f.chat.ID, AttemptID: first.AttemptID.UUID,
+	}
+	_, err = f.fdb.PublishChatStagedFileDelivery(f.ctx, publish)
+	require.ErrorIs(t, err, sql.ErrNoRows, "a stale attempt cannot publish")
+	n, err = f.fdb.RenewChatStagedFileLease(f.ctx, forkdb.RenewChatStagedFileLeaseParams{
+		LeaseSeconds: 60, ID: file.ID, ChatID: f.chat.ID, AttemptID: first.AttemptID.UUID,
+	})
+	require.NoError(t, err)
+	require.Zero(t, n, "a stale attempt cannot renew")
+	n, err = f.fdb.FailChatStagedFileAttempt(f.ctx, forkdb.FailChatStagedFileAttemptParams{
+		Error: "stale", ID: file.ID, ChatID: f.chat.ID, AttemptID: first.AttemptID.UUID,
+	})
+	require.NoError(t, err)
+	require.Zero(t, n, "a stale attempt cannot end the live one")
+	got := f.get(t, file.ID)
+	require.Equal(t, "delivering", got.State)
+	require.Equal(t, second.AttemptID.UUID, got.AttemptID.UUID)
+	n, err = f.fdb.DeleteChatStagedFileChunks(f.ctx, forkdb.DeleteChatStagedFileChunksParams{ID: file.ID, ChatID: f.chat.ID})
+	require.NoError(t, err)
+	require.Zero(t, n, "the bytes stay until the delivery is published")
+
+	publish.AttemptID = second.AttemptID.UUID
+	publish.WorkspaceID = uuid.New()
+	_, err = f.fdb.PublishChatStagedFileDelivery(f.ctx, publish)
+	require.ErrorIs(t, err, sql.ErrNoRows, "a delivery to another workspace cannot publish")
+	publish.WorkspaceID = ws
+	f.bind(t, uuid.NullUUID{UUID: f.workspace(t), Valid: true})
+	_, err = f.fdb.PublishChatStagedFileDelivery(f.ctx, publish)
+	require.ErrorIs(t, err, sql.ErrNoRows, "a delivery cannot publish after the chat moved")
+	f.bind(t, uuid.NullUUID{UUID: ws, Valid: true})
+	delivered, err := f.fdb.PublishChatStagedFileDelivery(f.ctx, publish)
+	require.NoError(t, err)
+	require.Equal(t, "delivered", delivered.State)
+	require.Equal(t, publish.Path, delivered.DeliveredPath)
+	require.False(t, delivered.LeaseExpiresAt.Valid)
+
+	// The publish committed but its reply was lost. A replay changes nothing,
+	// and a read tells the attempt that it published. The stale attempt
+	// reads another attempt and does not count the delivery as its own.
+	_, err = f.fdb.PublishChatStagedFileDelivery(f.ctx, publish)
+	require.ErrorIs(t, err, sql.ErrNoRows, "a replayed publish changes nothing")
+	got = f.get(t, file.ID)
+	require.Equal(t, "delivered", got.State)
+	require.Equal(t, second.AttemptID, got.AttemptID, "the delivered row names the attempt that published")
+	require.NotEqual(t, first.AttemptID, got.AttemptID)
+	require.Equal(t, delivered.UpdatedAt, got.UpdatedAt)
+
+	n, err = f.fdb.DeleteChatStagedFileChunks(f.ctx, forkdb.DeleteChatStagedFileChunksParams{ID: file.ID, ChatID: f.chat.ID})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	usage, err := f.fdb.GetChatStagedFileUsage(f.ctx, f.chat.ID)
+	require.NoError(t, err)
+	require.Zero(t, usage.ChatBytes, "a delivery releases its reservation")
+	require.Equal(t, "delivered", f.get(t, file.ID).State, "the delivered row stays as the record")
+}
+
+func TestChatStagedFileFailAttempt(t *testing.T) {
+	t.Parallel()
+
+	f := newStagedQueueFixture(t)
+	ws := f.workspace(t)
+	f.bind(t, uuid.NullUUID{UUID: ws, Valid: true})
+	file := f.stage(t)
+	require.Equal(t, []uuid.UUID{file.ID}, f.submit(t, f.message(t), file.ID))
+
+	fail := func(attemptID uuid.UUID, final bool) int64 {
+		n, err := f.fdb.FailChatStagedFileAttempt(f.ctx, forkdb.FailChatStagedFileAttemptParams{
+			Final: final, Error: "agent offline", ID: file.ID, ChatID: f.chat.ID, AttemptID: attemptID,
+		})
+		require.NoError(t, err)
+		return n
+	}
+	claimed, err := f.claim(t)
+	require.NoError(t, err)
+	require.Zero(t, fail(uuid.New(), false), "another attempt cannot end this one")
+	require.EqualValues(t, 1, fail(claimed.AttemptID.UUID, false))
+	got := f.get(t, file.ID)
+	require.Equal(t, "pending", got.State, "a transient failure waits for the next claim")
+	require.Equal(t, "agent offline", got.Error)
+	require.False(t, got.LeaseExpiresAt.Valid)
+
+	claimed, err = f.claim(t)
+	require.NoError(t, err)
+	require.Empty(t, claimed.Error, "a claim clears the last error")
+	require.EqualValues(t, 2, claimed.Attempts, "a claim after a failed attempt knows the file may exist")
+	require.EqualValues(t, 1, fail(claimed.AttemptID.UUID, true))
+	require.Equal(t, "failed", f.get(t, file.ID).State)
+	_, err = f.claim(t)
+	require.ErrorIs(t, err, sql.ErrNoRows, "a failed file waits for a retry")
+
+	retried, err := f.fdb.RetryChatStagedFile(f.ctx, forkdb.RetryChatStagedFileParams{ID: file.ID, ChatID: f.chat.ID})
+	require.NoError(t, err)
+	require.Equal(t, "pending", retried.State)
+	require.Empty(t, retried.Error)
+	require.Equal(t, ws, retried.TargetWorkspaceID.UUID)
+	claimed, err = f.claim(t)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, claimed.Attempts, "a retry keeps the attempt count")
 }
 
 func TestChatStagedFileQueuedChatDelete(t *testing.T) {

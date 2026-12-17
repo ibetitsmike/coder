@@ -130,6 +130,21 @@ func (mr *MockStoreMockRecorder) ClaimChatProcessWatchRechecks(ctx, arg any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimChatProcessWatchRechecks", reflect.TypeOf((*MockStore)(nil).ClaimChatProcessWatchRechecks), ctx, arg)
 }
 
+// ClaimChatStagedFile mocks base method.
+func (m *MockStore) ClaimChatStagedFile(ctx context.Context, arg forkdb.ClaimChatStagedFileParams) (forkdb.ChatStagedFile, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClaimChatStagedFile", ctx, arg)
+	ret0, _ := ret[0].(forkdb.ChatStagedFile)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ClaimChatStagedFile indicates an expected call of ClaimChatStagedFile.
+func (mr *MockStoreMockRecorder) ClaimChatStagedFile(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimChatStagedFile", reflect.TypeOf((*MockStore)(nil).ClaimChatStagedFile), ctx, arg)
+}
+
 // ClaimDuePullRequestWatches mocks base method.
 func (m *MockStore) ClaimDuePullRequestWatches(ctx context.Context, arg forkdb.ClaimDuePullRequestWatchesParams) ([]forkdb.ClaimDuePullRequestWatchesRow, error) {
 	m.ctrl.T.Helper()
@@ -376,6 +391,21 @@ func (m *MockStore) DeleteChatStagedFile(ctx context.Context, arg forkdb.DeleteC
 func (mr *MockStoreMockRecorder) DeleteChatStagedFile(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteChatStagedFile", reflect.TypeOf((*MockStore)(nil).DeleteChatStagedFile), ctx, arg)
+}
+
+// DeleteChatStagedFileChunks mocks base method.
+func (m *MockStore) DeleteChatStagedFileChunks(ctx context.Context, arg forkdb.DeleteChatStagedFileChunksParams) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteChatStagedFileChunks", ctx, arg)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteChatStagedFileChunks indicates an expected call of DeleteChatStagedFileChunks.
+func (mr *MockStoreMockRecorder) DeleteChatStagedFileChunks(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteChatStagedFileChunks", reflect.TypeOf((*MockStore)(nil).DeleteChatStagedFileChunks), ctx, arg)
 }
 
 // DeleteChatSubagentMessagesBefore mocks base method.
@@ -682,6 +712,36 @@ func (m *MockStore) EnsurePluginChatBindings(ctx context.Context, pluginID uuid.
 func (mr *MockStoreMockRecorder) EnsurePluginChatBindings(ctx, pluginID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EnsurePluginChatBindings", reflect.TypeOf((*MockStore)(nil).EnsurePluginChatBindings), ctx, pluginID)
+}
+
+// FailChatStagedFileAttempt mocks base method.
+func (m *MockStore) FailChatStagedFileAttempt(ctx context.Context, arg forkdb.FailChatStagedFileAttemptParams) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FailChatStagedFileAttempt", ctx, arg)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FailChatStagedFileAttempt indicates an expected call of FailChatStagedFileAttempt.
+func (mr *MockStoreMockRecorder) FailChatStagedFileAttempt(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FailChatStagedFileAttempt", reflect.TypeOf((*MockStore)(nil).FailChatStagedFileAttempt), ctx, arg)
+}
+
+// FailMismatchedChatStagedFiles mocks base method.
+func (m *MockStore) FailMismatchedChatStagedFiles(ctx context.Context, chatID uuid.UUID) ([]uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FailMismatchedChatStagedFiles", ctx, chatID)
+	ret0, _ := ret[0].([]uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FailMismatchedChatStagedFiles indicates an expected call of FailMismatchedChatStagedFiles.
+func (mr *MockStoreMockRecorder) FailMismatchedChatStagedFiles(ctx, chatID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FailMismatchedChatStagedFiles", reflect.TypeOf((*MockStore)(nil).FailMismatchedChatStagedFiles), ctx, chatID)
 }
 
 // FailOpenWorkflowStepsOfRun mocks base method.
@@ -2442,6 +2502,21 @@ func (mr *MockStoreMockRecorder) PromoteQueuedChatStagedFiles(ctx, arg any) *gom
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PromoteQueuedChatStagedFiles", reflect.TypeOf((*MockStore)(nil).PromoteQueuedChatStagedFiles), ctx, arg)
 }
 
+// PublishChatStagedFileDelivery mocks base method.
+func (m *MockStore) PublishChatStagedFileDelivery(ctx context.Context, arg forkdb.PublishChatStagedFileDeliveryParams) (forkdb.ChatStagedFile, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PublishChatStagedFileDelivery", ctx, arg)
+	ret0, _ := ret[0].(forkdb.ChatStagedFile)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PublishChatStagedFileDelivery indicates an expected call of PublishChatStagedFileDelivery.
+func (mr *MockStoreMockRecorder) PublishChatStagedFileDelivery(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublishChatStagedFileDelivery", reflect.TypeOf((*MockStore)(nil).PublishChatStagedFileDelivery), ctx, arg)
+}
+
 // QueueChatStagedFiles mocks base method.
 func (m *MockStore) QueueChatStagedFiles(ctx context.Context, arg forkdb.QueueChatStagedFilesParams) ([]uuid.UUID, error) {
 	m.ctrl.T.Helper()
@@ -2530,6 +2605,21 @@ func (mr *MockStoreMockRecorder) ReleaseWorkflowRuns(ctx, arg any) *gomock.Call 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReleaseWorkflowRuns", reflect.TypeOf((*MockStore)(nil).ReleaseWorkflowRuns), ctx, arg)
 }
 
+// RenewChatStagedFileLease mocks base method.
+func (m *MockStore) RenewChatStagedFileLease(ctx context.Context, arg forkdb.RenewChatStagedFileLeaseParams) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RenewChatStagedFileLease", ctx, arg)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RenewChatStagedFileLease indicates an expected call of RenewChatStagedFileLease.
+func (mr *MockStoreMockRecorder) RenewChatStagedFileLease(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RenewChatStagedFileLease", reflect.TypeOf((*MockStore)(nil).RenewChatStagedFileLease), ctx, arg)
+}
+
 // RenewPluginLeases mocks base method.
 func (m *MockStore) RenewPluginLeases(ctx context.Context, arg forkdb.RenewPluginLeasesParams) ([]forkdb.RenewPluginLeasesRow, error) {
 	m.ctrl.T.Helper()
@@ -2573,6 +2663,21 @@ func (m *MockStore) RetireChatDescendantQuestion(ctx context.Context, arg forkdb
 func (mr *MockStoreMockRecorder) RetireChatDescendantQuestion(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RetireChatDescendantQuestion", reflect.TypeOf((*MockStore)(nil).RetireChatDescendantQuestion), ctx, arg)
+}
+
+// RetryChatStagedFile mocks base method.
+func (m *MockStore) RetryChatStagedFile(ctx context.Context, arg forkdb.RetryChatStagedFileParams) (forkdb.ChatStagedFile, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RetryChatStagedFile", ctx, arg)
+	ret0, _ := ret[0].(forkdb.ChatStagedFile)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RetryChatStagedFile indicates an expected call of RetryChatStagedFile.
+func (mr *MockStoreMockRecorder) RetryChatStagedFile(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RetryChatStagedFile", reflect.TypeOf((*MockStore)(nil).RetryChatStagedFile), ctx, arg)
 }
 
 // SearchChatHistory mocks base method.

@@ -403,8 +403,8 @@ func (f *forkQuerier) DeleteExpiredChatStagedFiles(ctx context.Context, arg fork
 	return f.db.DeleteExpiredChatStagedFiles(ctx, arg)
 }
 
-// The queue and submission of staged files change the chat, so they
-// authorize as an update of it.
+// The queue, submission and delivery of staged files change the chat, so
+// they authorize as an update of it.
 
 func (f *forkQuerier) QueueChatStagedFiles(ctx context.Context, arg forkdb.QueueChatStagedFilesParams) ([]uuid.UUID, error) {
 	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
@@ -432,6 +432,55 @@ func (f *forkQuerier) PromoteQueuedChatStagedFiles(ctx context.Context, arg fork
 		return nil, err
 	}
 	return f.db.PromoteQueuedChatStagedFiles(ctx, arg)
+}
+
+func (f *forkQuerier) FailMismatchedChatStagedFiles(ctx context.Context, chatID uuid.UUID) ([]uuid.UUID, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, chatID); err != nil {
+		return nil, err
+	}
+	return f.db.FailMismatchedChatStagedFiles(ctx, chatID)
+}
+
+func (f *forkQuerier) ClaimChatStagedFile(ctx context.Context, arg forkdb.ClaimChatStagedFileParams) (forkdb.ChatStagedFile, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatStagedFile{}, err
+	}
+	return f.db.ClaimChatStagedFile(ctx, arg)
+}
+
+func (f *forkQuerier) RenewChatStagedFileLease(ctx context.Context, arg forkdb.RenewChatStagedFileLeaseParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.RenewChatStagedFileLease(ctx, arg)
+}
+
+func (f *forkQuerier) PublishChatStagedFileDelivery(ctx context.Context, arg forkdb.PublishChatStagedFileDeliveryParams) (forkdb.ChatStagedFile, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatStagedFile{}, err
+	}
+	return f.db.PublishChatStagedFileDelivery(ctx, arg)
+}
+
+func (f *forkQuerier) DeleteChatStagedFileChunks(ctx context.Context, arg forkdb.DeleteChatStagedFileChunksParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.DeleteChatStagedFileChunks(ctx, arg)
+}
+
+func (f *forkQuerier) FailChatStagedFileAttempt(ctx context.Context, arg forkdb.FailChatStagedFileAttemptParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.FailChatStagedFileAttempt(ctx, arg)
+}
+
+func (f *forkQuerier) RetryChatStagedFile(ctx context.Context, arg forkdb.RetryChatStagedFileParams) (forkdb.ChatStagedFile, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatStagedFile{}, err
+	}
+	return f.db.RetryChatStagedFile(ctx, arg)
 }
 
 // GetChatSubagentByChatID authorizes through the owning chat.

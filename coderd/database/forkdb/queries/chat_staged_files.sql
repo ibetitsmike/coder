@@ -151,3 +151,103 @@ WHERE f.chat_id = @chat_id::uuid
     AND f.expires_at > now()
     AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.id = @message_id::bigint AND m.chat_id = f.chat_id)
 RETURNING f.id;
+
+-- name: FailMismatchedChatStagedFiles :many
+-- Fails the files that wait for a workspace that the chat is no longer
+-- bound to. They are never delivered to the new workspace.
+UPDATE chat_staged_files f
+SET state = 'failed',
+    error = 'The chat changed workspaces before the file was delivered.',
+    attempt_id = NULL,
+    lease_expires_at = NULL,
+    updated_at = now()
+WHERE f.chat_id = @chat_id::uuid
+    AND (f.state = 'pending' OR (f.state = 'delivering' AND f.lease_expires_at < now()))
+    AND f.target_workspace_id IS NOT NULL
+    AND EXISTS (SELECT 1 FROM chats c WHERE c.id = f.chat_id AND c.workspace_id IS NOT NULL AND c.workspace_id <> f.target_workspace_id)
+RETURNING f.id;
+
+-- name: ClaimChatStagedFile :one
+-- Leases the oldest file of the chat that may be delivered to the current
+-- binding: a pending file, or a delivery whose lease expired. attempts
+-- counts the claims, so a claim after the first one knows that an earlier
+-- attempt may have written the file.
+UPDATE chat_staged_files
+SET state = 'delivering',
+    attempt_id = @attempt_id::uuid,
+    lease_expires_at = now() + make_interval(secs => @lease_seconds::integer),
+    attempts = attempts + 1,
+    error = '',
+    updated_at = now()
+WHERE id = (
+    SELECT f.id
+    FROM chat_staged_files f
+    JOIN chats c ON c.id = f.chat_id
+    WHERE f.chat_id = @chat_id::uuid
+        AND f.target_workspace_id = c.workspace_id
+        AND f.expires_at > now()
+        AND (f.state = 'pending' OR (f.state = 'delivering' AND f.lease_expires_at < now()))
+    ORDER BY f.created_at, f.id
+    LIMIT 1
+    FOR UPDATE OF f SKIP LOCKED
+)
+RETURNING *;
+
+-- name: RenewChatStagedFileLease :execrows
+UPDATE chat_staged_files
+SET lease_expires_at = now() + make_interval(secs => @lease_seconds::integer), updated_at = now()
+WHERE id = @id::uuid AND chat_id = @chat_id::uuid AND state = 'delivering' AND attempt_id = @attempt_id::uuid;
+
+-- name: PublishChatStagedFileDelivery :one
+-- Records where an attempt delivered the file. It returns no row when the
+-- attempt lost its lease, the file is pinned to another workspace, or the
+-- chat is no longer bound to the workspace. The row keeps attempt_id, so an
+-- attempt that lost the reply can read the row to learn that it published.
+UPDATE chat_staged_files f
+SET state = 'delivered',
+    delivered_workspace_id = @workspace_id::uuid,
+    delivered_agent_id = @agent_id::uuid,
+    delivered_path = @path::text,
+    lease_expires_at = NULL,
+    error = '',
+    updated_at = now()
+WHERE f.id = @id::uuid
+    AND f.chat_id = @chat_id::uuid
+    AND f.state = 'delivering'
+    AND f.attempt_id = @attempt_id::uuid
+    AND f.target_workspace_id = @workspace_id::uuid
+    AND EXISTS (SELECT 1 FROM chats c WHERE c.id = f.chat_id AND c.workspace_id = @workspace_id::uuid)
+RETURNING f.*;
+
+-- name: DeleteChatStagedFileChunks :execrows
+-- Drops the bytes of a delivered file.
+DELETE FROM chat_staged_file_chunks c
+USING chat_staged_files f
+WHERE c.staged_file_id = f.id AND f.id = @id::uuid AND f.chat_id = @chat_id::uuid AND f.state = 'delivered';
+
+-- name: FailChatStagedFileAttempt :execrows
+-- Ends an attempt that did not deliver the file. A final failure waits for
+-- a retry. Any other failure returns the file to pending.
+UPDATE chat_staged_files
+SET state = CASE WHEN @final::boolean THEN 'failed' ELSE 'pending' END,
+    error = @error::text,
+    attempt_id = NULL,
+    lease_expires_at = NULL,
+    updated_at = now()
+WHERE id = @id::uuid AND chat_id = @chat_id::uuid AND state = 'delivering' AND attempt_id = @attempt_id::uuid;
+
+-- name: RetryChatStagedFile :one
+-- Returns a failed file to pending. It keeps its pin, so it returns no row
+-- while the chat is bound to another workspace.
+UPDATE chat_staged_files f
+SET state = 'pending', error = '', updated_at = now()
+WHERE f.id = @id::uuid
+    AND f.chat_id = @chat_id::uuid
+    AND f.state = 'failed'
+    AND f.expires_at > now()
+    AND EXISTS (
+        SELECT 1 FROM chats c
+        WHERE c.id = f.chat_id
+            AND (f.target_workspace_id IS NULL OR c.workspace_id IS NULL OR c.workspace_id = f.target_workspace_id)
+    )
+RETURNING *;

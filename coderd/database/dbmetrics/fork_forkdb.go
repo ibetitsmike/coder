@@ -487,6 +487,41 @@ func (f forkQueryMetricsStore) PromoteQueuedChatStagedFiles(ctx context.Context,
 	return f.s.PromoteQueuedChatStagedFiles(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) FailMismatchedChatStagedFiles(ctx context.Context, chatID uuid.UUID) ([]uuid.UUID, error) {
+	defer f.observe(ctx, "FailMismatchedChatStagedFiles", time.Now())
+	return f.s.FailMismatchedChatStagedFiles(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) ClaimChatStagedFile(ctx context.Context, arg forkdb.ClaimChatStagedFileParams) (forkdb.ChatStagedFile, error) {
+	defer f.observe(ctx, "ClaimChatStagedFile", time.Now())
+	return f.s.ClaimChatStagedFile(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) RenewChatStagedFileLease(ctx context.Context, arg forkdb.RenewChatStagedFileLeaseParams) (int64, error) {
+	defer f.observe(ctx, "RenewChatStagedFileLease", time.Now())
+	return f.s.RenewChatStagedFileLease(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) PublishChatStagedFileDelivery(ctx context.Context, arg forkdb.PublishChatStagedFileDeliveryParams) (forkdb.ChatStagedFile, error) {
+	defer f.observe(ctx, "PublishChatStagedFileDelivery", time.Now())
+	return f.s.PublishChatStagedFileDelivery(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) DeleteChatStagedFileChunks(ctx context.Context, arg forkdb.DeleteChatStagedFileChunksParams) (int64, error) {
+	defer f.observe(ctx, "DeleteChatStagedFileChunks", time.Now())
+	return f.s.DeleteChatStagedFileChunks(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) FailChatStagedFileAttempt(ctx context.Context, arg forkdb.FailChatStagedFileAttemptParams) (int64, error) {
+	defer f.observe(ctx, "FailChatStagedFileAttempt", time.Now())
+	return f.s.FailChatStagedFileAttempt(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) RetryChatStagedFile(ctx context.Context, arg forkdb.RetryChatStagedFileParams) (forkdb.ChatStagedFile, error) {
+	defer f.observe(ctx, "RetryChatStagedFile", time.Now())
+	return f.s.RetryChatStagedFile(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) GetChatSubagentByChatID(ctx context.Context, chatID uuid.UUID) (forkdb.ChatSubagent, error) {
 	defer f.observe(ctx, "GetChatSubagentByChatID", time.Now())
 	return f.s.GetChatSubagentByChatID(ctx, chatID)
