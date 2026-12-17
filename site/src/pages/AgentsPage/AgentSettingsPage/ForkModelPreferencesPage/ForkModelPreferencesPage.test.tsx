@@ -226,6 +226,46 @@ describe("ForkModelPreferencesPage", () => {
 		);
 	});
 
+	it("saves overlapping changes in click order in their organization", async () => {
+		const { update } = renderPage();
+		const save = update.getMockImplementation();
+		let release: () => void = () => {};
+		update.mockImplementationOnce(
+			(...args) =>
+				new Promise((resolve, reject) => {
+					release = () => {
+						save?.(...args).then(resolve, reject);
+					};
+				}),
+		);
+		const user = userEvent.setup();
+		await user.click(
+			await screen.findByRole("button", { name: "Favorite Beta" }),
+		);
+		await user.click(screen.getByRole("button", { name: "Hide Beta" }));
+		expect(update).toHaveBeenCalledTimes(1);
+
+		// Switch the organization while both saves are pending.
+		await user.click(
+			screen.getByRole("combobox", {
+				name: `Organization: ${MockDefaultOrganization.display_name}`,
+			}),
+		);
+		await user.click(
+			await screen.findByRole("option", {
+				name: new RegExp(MockOrganization2.display_name),
+			}),
+		);
+		expect(update).toHaveBeenCalledTimes(1);
+
+		release();
+		await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+		expect(update.mock.calls).toEqual([
+			[orgId, "beta", { preference: "favorite" }],
+			[orgId, "beta", { preference: "hidden" }],
+		]);
+	});
+
 	it("shows a toast and keeps the stored value when a save fails", async () => {
 		const { update } = renderPage();
 		update.mockRejectedValueOnce(new Error("boom"));
