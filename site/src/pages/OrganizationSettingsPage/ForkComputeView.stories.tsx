@@ -25,7 +25,12 @@ type Story = StoryObj<typeof meta>;
 
 export const Inventory: Story = {};
 export const ReadOnly: Story = {
-	args: { inventory: { can_manage: false, instances: [MockComputeDatabase] } },
+	args: {
+		inventory: {
+			can_manage: false,
+			instances: [{ ...MockComputeDatabase, operations: ["database.read"] }],
+		},
+	},
 };
 export const Empty: Story = {
 	args: { inventory: { can_manage: true, instances: [] } },
