@@ -36,6 +36,9 @@ type ExecuteOptions struct {
 	// AGENT_BROWSER_SESSION so agent-browser CLI invocations land in a
 	// browser session scoped to this chat instead of a shared default.
 	AgentBrowserSession string
+	// ForkModelEnv is added to the environment of each command. Fork code,
+	// see fork_execute_env.go.
+	ForkModelEnv map[string]string
 }
 
 // ProcessToolOptions configures a process management tool
@@ -63,7 +66,7 @@ const ExecuteToolName = "execute"
 func Execute(options ExecuteOptions) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		ExecuteToolName,
-		workspacetools.ExecuteDescription(toolNames),
+		forkExecuteDescription(workspacetools.ExecuteDescription(toolNames), options),
 		func(ctx context.Context, args ExecuteArgs, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			if options.GetWorkspaceConn == nil {
 				return fantasy.NewTextErrorResponse("workspace connection resolver is not configured"), nil
@@ -87,6 +90,7 @@ func executeTool(
 	if options.AgentBrowserSession != "" {
 		env["AGENT_BROWSER_SESSION"] = options.AgentBrowserSession
 	}
+	forkAddModelEnv(env, options)
 	req := workspacetools.ExecuteRequest{
 		Command:         args.Command,
 		Timeout:         args.Timeout,
