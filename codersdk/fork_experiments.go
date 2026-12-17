@@ -31,6 +31,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkTaskTool,
 	ExperimentForkToolOrdering,
 	ExperimentForkChatScratch,
+	ExperimentForkModelPreferences,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -129,6 +130,12 @@ const ExperimentForkToolOrdering Experiment = "fork-tool-ordering"
 // workspace and points TMPDIR of the commands that the chat runs at it, so
 // chats that share a workspace do not overwrite each other's temporary files.
 const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
+
+// ExperimentForkModelPreferences lets a user favorite or hide models in the
+// model picker, stored per user so the choice follows them across devices.
+// It changes only what the picker shows, never which models a user may use
+// or which model a chat runs on.
+const ExperimentForkModelPreferences Experiment = "fork-model-preferences"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".
