@@ -34,12 +34,14 @@ func TestForkChildMemory(t *testing.T) {
 	t.Parallel()
 
 	const (
-		rootPrompt       = "ROOT-TASK"
-		childPrompt      = "CHILD-TASK"
-		grandchildPrompt = "GRANDCHILD-TASK"
-		memoryName       = "release-owner"
-		memoryBody       = "Alice owns releases."
-		readOnlyGuidance = "cannot save, change, or delete them"
+		rootPrompt        = "ROOT-TASK"
+		childPrompt       = "CHILD-TASK"
+		grandchildPrompt  = "GRANDCHILD-TASK"
+		memoryName        = "release-owner"
+		memoryBody        = "Alice owns releases. Ask her before tagging."
+		memoryDescription = "Alice owns releases"
+		readOnlyGuidance  = "cannot save, change, or delete them"
+		indexTag          = "<project-memory-index"
 	)
 	withMemory := []codersdk.Experiment{codersdk.ExperimentForkChildMemory}
 
@@ -57,8 +59,9 @@ func TestForkChildMemory(t *testing.T) {
 		// shared puts the root chat in a project another user owns. The
 		// owner shares it with the chat owner unless unshared is set.
 		shared, unshared bool
-		// revoke removes the share after the root's turn and runs a
-		// second child turn.
+		// revoke removes the share after the root's turn and runs two
+		// more turns of the leaf chat, the grandchild when childSpawns
+		// is set and else the child.
 		revoke bool
 		// planMode starts the root chat, and so its children, in plan mode.
 		planMode bool
@@ -140,6 +143,15 @@ func TestForkChildMemory(t *testing.T) {
 			revoke:      true,
 			want:        map[string]bool{rootPrompt: true, childPrompt: true},
 		},
+		{
+			name:        "revoked share removes memory at the next grandchild turn",
+			experiments: append(slices.Clone(withMemory), codersdk.ExperimentForkNestedSubagents),
+			spawnArgs:   `"type":"general"`,
+			childSpawns: true,
+			shared:      true,
+			revoke:      true,
+			want:        map[string]bool{rootPrompt: true, childPrompt: true, grandchildPrompt: true},
+		},
 	}
 
 	for _, tc := range cases {
@@ -152,7 +164,8 @@ func TestForkChildMemory(t *testing.T) {
 			var (
 				mu       sync.Mutex
 				requests = map[string][]*chattest.OpenAIRequest{}
-				childID  uuid.UUID
+				// spawned maps a prompt to the chat its spawn created.
+				spawned = map[string]uuid.UUID{}
 			)
 			openAIURL := chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
 				if !req.Stream {
@@ -187,19 +200,17 @@ func TestForkChildMemory(t *testing.T) {
 							fmt.Sprintf(`{%s,"prompt":%q,"title":"child"}`, spawnArgs, spawnPrompt)))
 					}
 					if len(toolResults) == 1 {
-						var spawned struct {
+						var result struct {
 							ChatID uuid.UUID `json:"chat_id"`
 						}
-						if err := json.Unmarshal([]byte(toolResults[0]), &spawned); err != nil || spawned.ChatID == uuid.Nil {
+						if err := json.Unmarshal([]byte(toolResults[0]), &result); err != nil || result.ChatID == uuid.Nil {
 							return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks("spawn failed: " + toolResults[0])...)
 						}
-						if prompt == rootPrompt {
-							mu.Lock()
-							childID = spawned.ChatID
-							mu.Unlock()
-						}
+						mu.Lock()
+						spawned[prompt] = result.ChatID
+						mu.Unlock()
 						return chattest.OpenAIStreamingResponse(chattest.OpenAIToolCallChunk("wait_agent",
-							fmt.Sprintf(`{"chat_id":%q}`, spawned.ChatID)))
+							fmt.Sprintf(`{"chat_id":%q}`, result.ChatID)))
 					}
 					return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks("done")...)
 				}
@@ -236,7 +247,7 @@ func TestForkChildMemory(t *testing.T) {
 			}
 			dbgen.ChatProjectMemory(t, db, database.ChatProjectMemory{
 				ProjectID: project.ID, OrganizationID: org.ID, CreatedBy: projectOwner.ID,
-				Name: memoryName, Description: "Alice owns releases", Body: memoryBody,
+				Name: memoryName, Description: memoryDescription, Body: memoryBody,
 			})
 			if tc.reviewer {
 				fdb, err := forkdb.From(db)
@@ -272,7 +283,7 @@ func TestForkChildMemory(t *testing.T) {
 			require.NoError(t, err)
 			waitForChatStatus(ctx, t, db, root.ID, database.ChatStatusWaiting)
 
-			snapshot := chattool.FormatMemoryIndexSnapshot([]chattool.MemoryIndexEntry{{Name: memoryName, Description: "Alice owns releases"}})
+			snapshot := chattool.FormatMemoryIndexSnapshot([]chattool.MemoryIndexEntry{{Name: memoryName, Description: memoryDescription}})
 			mu.Lock()
 			got := map[string]bool{}
 			for prompt, reqs := range requests {
@@ -293,9 +304,19 @@ func TestForkChildMemory(t *testing.T) {
 					last := reqs[len(reqs)-1]
 					require.Equal(t, 1, requestContentCount(last, memoryBody), "%s: read_memory returns the body", prompt)
 				}
+				if !hasIndex {
+					// A child without memory, nested opt-outs included, never
+					// sees any of it in any request.
+					for _, req := range reqs {
+						requireNoChildMemory(t, req, prompt, memoryName, memoryDescription, indexTag)
+					}
+				}
 				got[prompt] = hasIndex
 			}
-			child := childID
+			leaf, leafPrompt := spawned[rootPrompt], childPrompt
+			if tc.childSpawns {
+				leaf, leafPrompt = spawned[childPrompt], grandchildPrompt
+			}
 			mu.Unlock()
 			require.Equal(t, tc.want, got)
 
@@ -303,21 +324,76 @@ func TestForkChildMemory(t *testing.T) {
 				return
 			}
 			share(database.ChatACL{})
+			// The first turn after the revocation stores the removal update,
+			// and the second is a fresh request with no update due. Neither
+			// sends the memory the leaf saw before.
+			for _, text := range []string{"anything new?", "and now?"} {
+				mu.Lock()
+				before := len(requests[leafPrompt])
+				mu.Unlock()
+				_, err = server.SendMessage(ctx, chatd.SendMessageOptions{
+					ChatID:    leaf,
+					CreatedBy: user.ID,
+					Content:   []codersdk.ChatMessagePart{codersdk.ChatMessageText(text)},
+				})
+				require.NoError(t, err)
+				waitForChatStatus(ctx, t, db, leaf, database.ChatStatusWaiting)
+
+				mu.Lock()
+				reqs := requests[leafPrompt][before:]
+				mu.Unlock()
+				require.NotEmpty(t, reqs, "%s: no request after the revocation", text)
+				for _, req := range reqs {
+					require.False(t, requestHasTool(req, chattool.ReadMemoryToolName), "%s: revoked leaf keeps read_memory", text)
+					require.Zero(t, requestContentCount(req, readOnlyGuidance), "%s: revoked leaf keeps the memory guidance", text)
+					requireNoChildMemory(t, req, text, memoryName, memoryDescription, indexTag)
+					require.Equal(t, 1, requestContentCount(req, chatd.ForkChildMemoryWithheld), "%s: the old read_memory result is withheld", text)
+					require.Equal(t, 1, requestContentCount(req, text), "%s: the new message is sent", text)
+				}
+			}
+
+			// The root chat's prompts are unchanged: it still replays the
+			// index it was shown.
+			mu.Lock()
+			before := len(requests[rootPrompt])
+			mu.Unlock()
 			_, err = server.SendMessage(ctx, chatd.SendMessageOptions{
-				ChatID:    child,
+				ChatID:    root.ID,
 				CreatedBy: user.ID,
-				Content:   []codersdk.ChatMessagePart{codersdk.ChatMessageText("anything new?")},
+				Content:   []codersdk.ChatMessagePart{codersdk.ChatMessageText("root again")},
 			})
 			require.NoError(t, err)
-			waitForChatStatus(ctx, t, db, child, database.ChatStatusWaiting)
-
+			waitForChatStatus(ctx, t, db, root.ID, database.ChatStatusWaiting)
 			mu.Lock()
-			defer mu.Unlock()
-			last := requests[childPrompt][len(requests[childPrompt])-1]
-			require.False(t, requestHasTool(last, chattool.ReadMemoryToolName), "revoked child keeps read_memory")
-			require.Zero(t, requestContentCount(last, readOnlyGuidance), "revoked child keeps the memory guidance")
-			require.Equal(t, 1, requestContentCount(last, chattool.FormatMemoryIndexUpdate(nil, []string{memoryName})), "revoked child sees the removal")
+			rootReqs := requests[rootPrompt][before:]
+			mu.Unlock()
+			require.NotEmpty(t, rootReqs, "no root request after the revocation")
+			for _, req := range rootReqs {
+				require.Equal(t, 1, requestContentCount(req, snapshot), "root replays its index")
+				require.Zero(t, requestContentCount(req, chatd.ForkChildMemoryWithheld), "root has a withheld notice")
+			}
+
+			// The stored history keeps what the leaf saw, model-only rows
+			// included.
+			storedRows, err := db.GetChatMessagesForPromptByChatID(ctx, leaf)
+			require.NoError(t, err)
+			var stored strings.Builder
+			for _, msg := range storedRows {
+				_, _ = stored.Write(msg.Content.RawMessage)
+			}
+			require.Contains(t, stored.String(), memoryBody, "stored read_memory result")
+			require.Contains(t, stored.String(), memoryDescription+`\n`, "stored memory index")
+			require.Contains(t, stored.String(), `Removed:\n- `+memoryName, "stored removal update")
 		})
+	}
+}
+
+// requireNoChildMemory checks that req carries no memory index message and
+// no memory name, description or body.
+func requireNoChildMemory(t *testing.T, req *chattest.OpenAIRequest, label string, texts ...string) {
+	t.Helper()
+	for _, text := range texts {
+		require.Zero(t, requestContentCount(req, text), "%s: request has %q", label, text)
 	}
 }
 

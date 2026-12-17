@@ -464,6 +464,7 @@ func (p *Server) buildTurnEnvironment(
 	}
 	promptRows = append(sanitizedHead[:len(sanitizedHead):len(sanitizedHead)], promptRows[pendingRowsStart:]...)
 	pendingRowsStart = len(sanitizedHead)
+	promptRows, pendingRowsStart = p.forkChildMemoryPromptRows(ctx, chat, promptRows, pendingRowsStart)
 
 	if chat.WorkspaceID.Valid {
 		// Resolve the workspace agent so the chat row's AgentID and
