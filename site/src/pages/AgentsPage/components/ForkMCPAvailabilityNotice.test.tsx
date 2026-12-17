@@ -69,6 +69,7 @@ type SendCall = {
 	text: string;
 	busyBehavior?: TypesGen.ChatBusyBehavior;
 	mcpServerIds: readonly string[];
+	forkSkipMCPServerIds?: readonly string[];
 };
 
 type HarnessProps = {
@@ -88,8 +89,13 @@ const Harness: React.FC<HarnessProps> = ({
 	const [selected, setSelected] = useState(initialSelected);
 	return (
 		<AgentChatInput
-			onSend={(text, busyBehavior) =>
-				onSend({ text, busyBehavior, mcpServerIds: selected })
+			onSend={(text, busyBehavior, forkSkipMCPServerIds) =>
+				onSend({
+					text,
+					busyBehavior,
+					mcpServerIds: selected,
+					forkSkipMCPServerIds,
+				})
 			}
 			isDisabled={false}
 			isLoading={false}
@@ -147,6 +153,9 @@ const typeAndSend = async (
 	await user.paste(text);
 	await user.click(screen.getByRole("button", { name: "Send" }));
 };
+
+const lastSkip = (onSend: ReturnType<typeof vi.fn<(call: SendCall) => void>>) =>
+	onSend.mock.lastCall?.[0].forkSkipMCPServerIds;
 
 const connectPath = (server: TypesGen.MCPServerConfig) =>
 	`/api/v2/organizations/${organizationId}/mcp-servers/${server.id}/oauth2/connect`;
@@ -226,6 +235,7 @@ describe("ForkMCPAvailabilityNotice", () => {
 			text: "Summarize my open PRs",
 			busyBehavior: undefined,
 			mcpServerIds: [mockGitHub.id, mockLinear.id],
+			forkSkipMCPServerIds: [mockGitHub.id],
 		});
 
 		// The choice covers one message: the next send asks again. The harness
@@ -238,6 +248,7 @@ describe("ForkMCPAvailabilityNotice", () => {
 			text: "Summarize my open PRs",
 			busyBehavior: undefined,
 			mcpServerIds: [mockGitHub.id, mockLinear.id],
+			forkSkipMCPServerIds: [mockGitHub.id],
 		});
 	});
 
@@ -260,9 +271,10 @@ describe("ForkMCPAvailabilityNotice", () => {
 			busyBehavior: undefined,
 			mcpServerIds: [mockLinear.id],
 		});
+		expect(lastSkip(onSend)).toBeUndefined();
 	});
 
-	it("keeps a server the administrator requires in a held send", async () => {
+	it("still tries a server the administrator requires in a held send", async () => {
 		const user = userEvent.setup();
 		const { onSend } = renderComposer({
 			servers: [mockSentry, mockGitHub],
@@ -274,11 +286,38 @@ describe("ForkMCPAvailabilityNotice", () => {
 		);
 		await typeAndSend(user, "Check new errors");
 		expect(onSend).not.toHaveBeenCalled();
-		await user.click(screen.getByRole("button", { name: "Send without it" }));
+		expect(screen.getByRole("alert")).toHaveTextContent(
+			"Your administrator requires Sentry, so this message still tries it.",
+		);
+		expect(
+			screen.queryByRole("button", { name: "Send without it" }),
+		).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Send anyway" }));
 		expect(onSend).toHaveBeenLastCalledWith({
 			text: "Check new errors",
 			busyBehavior: undefined,
 			mcpServerIds: [mockSentry.id],
+		});
+		expect(lastSkip(onSend)).toBeUndefined();
+	});
+
+	it("skips only the optional server when a required one is also signed out", async () => {
+		const user = userEvent.setup();
+		const { onSend } = renderComposer({
+			servers: [mockSentry, mockGitHub],
+			initialSelected: [mockSentry.id, mockGitHub.id],
+		});
+
+		await typeAndSend(user, "Check new errors");
+		expect(screen.getByRole("alert")).toHaveTextContent(
+			"Send this message without GitHub? It stays selected for later messages. Your administrator requires Sentry, so this message still tries it.",
+		);
+		await user.click(screen.getByRole("button", { name: "Send without it" }));
+		expect(onSend).toHaveBeenLastCalledWith({
+			text: "Check new errors",
+			busyBehavior: undefined,
+			mcpServerIds: [mockSentry.id, mockGitHub.id],
+			forkSkipMCPServerIds: [mockGitHub.id],
 		});
 	});
 
@@ -299,6 +338,7 @@ describe("ForkMCPAvailabilityNotice", () => {
 			text: "Run the tests after this",
 			busyBehavior: "queue",
 			mcpServerIds: [mockGitHub.id],
+			forkSkipMCPServerIds: [mockGitHub.id],
 		});
 	});
 
@@ -349,6 +389,7 @@ describe("ForkMCPAvailabilityNotice", () => {
 			busyBehavior: undefined,
 			mcpServerIds: [mockGitHub.id],
 		});
+		expect(lastSkip(onSend)).toBeUndefined();
 
 		// The sign-in expires while the user writes the next message. The
 		// old held send must not come back: if it did, its prompt would take
@@ -365,6 +406,7 @@ describe("ForkMCPAvailabilityNotice", () => {
 			text: "Summarize my open PRs again",
 			busyBehavior: undefined,
 			mcpServerIds: [mockGitHub.id],
+			forkSkipMCPServerIds: [mockGitHub.id],
 		});
 	});
 
@@ -415,5 +457,6 @@ describe("ForkMCPAvailabilityNotice", () => {
 			busyBehavior: undefined,
 			mcpServerIds: [mockGitHub.id],
 		});
+		expect(lastSkip(onSend)).toBeUndefined();
 	});
 });
