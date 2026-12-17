@@ -407,6 +407,16 @@ func (f forkQueryMetricsStore) GetChatOrganizationWakeupCaps(ctx context.Context
 	return f.s.GetChatOrganizationWakeupCaps(ctx, organizationID)
 }
 
+func (f forkQueryMetricsStore) GetChatOrganizationWorkspaceReusePolicy(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatOrganizationWorkspaceReusePolicy, error) {
+	defer f.observe(ctx, "GetChatOrganizationWorkspaceReusePolicy", time.Now())
+	return f.s.GetChatOrganizationWorkspaceReusePolicy(ctx, organizationID)
+}
+
+func (f forkQueryMetricsStore) GetChatMemberWorkspaceReusePreference(ctx context.Context, arg forkdb.GetChatMemberWorkspaceReusePreferenceParams) (forkdb.ChatMemberWorkspaceReusePreference, error) {
+	defer f.observe(ctx, "GetChatMemberWorkspaceReusePreference", time.Now())
+	return f.s.GetChatMemberWorkspaceReusePreference(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) GetChatSubagentByChatID(ctx context.Context, chatID uuid.UUID) (forkdb.ChatSubagent, error) {
 	defer f.observe(ctx, "GetChatSubagentByChatID", time.Now())
 	return f.s.GetChatSubagentByChatID(ctx, chatID)
@@ -875,6 +885,16 @@ func (f forkQueryMetricsStore) UpsertChatOrganizationSubagentLimits(ctx context.
 func (f forkQueryMetricsStore) UpsertChatOrganizationWakeupCaps(ctx context.Context, arg forkdb.UpsertChatOrganizationWakeupCapsParams) (forkdb.ChatOrganizationWakeupCap, error) {
 	defer f.observe(ctx, "UpsertChatOrganizationWakeupCaps", time.Now())
 	return f.s.UpsertChatOrganizationWakeupCaps(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) UpsertChatOrganizationWorkspaceReusePolicy(ctx context.Context, arg forkdb.UpsertChatOrganizationWorkspaceReusePolicyParams) (forkdb.ChatOrganizationWorkspaceReusePolicy, error) {
+	defer f.observe(ctx, "UpsertChatOrganizationWorkspaceReusePolicy", time.Now())
+	return f.s.UpsertChatOrganizationWorkspaceReusePolicy(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) UpsertChatMemberWorkspaceReusePreference(ctx context.Context, arg forkdb.UpsertChatMemberWorkspaceReusePreferenceParams) (forkdb.ChatMemberWorkspaceReusePreference, error) {
+	defer f.observe(ctx, "UpsertChatMemberWorkspaceReusePreference", time.Now())
+	return f.s.UpsertChatMemberWorkspaceReusePreference(ctx, arg)
 }
 
 func (f forkQueryMetricsStore) UpsertChatTodos(ctx context.Context, arg forkdb.UpsertChatTodosParams) (forkdb.ChatTodo, error) {

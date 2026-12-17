@@ -7348,6 +7348,41 @@ export interface ForkEnabledPluginPack {
 	readonly commit_sha: string;
 }
 
+// From codersdk/fork_workspace_reuse.go
+/**
+ * ForkMemberWorkspaceReuseConfirmation is the confirmation policy that applies
+ * to the chats of an organization member.
+ */
+export interface ForkMemberWorkspaceReuseConfirmation {
+	/**
+	 * SkipRequested is true when the member opted out of confirmation.
+	 */
+	readonly skip_requested: boolean;
+	/**
+	 * Mandated is true when the organization requires confirmation.
+	 */
+	readonly mandated: boolean;
+	/**
+	 * RequireConfirmation is the policy in force: true unless the member
+	 * opted out and the organization does not require confirmation.
+	 */
+	readonly require_confirmation: boolean;
+}
+
+// From codersdk/fork_workspace_reuse.go
+/**
+ * ForkMemberWorkspaceReusePreference is the request body that sets the
+ * workspace reuse preference of an organization member.
+ */
+export interface ForkMemberWorkspaceReusePreference {
+	/**
+	 * SkipConfirmation lets chats of the member attach an eligible
+	 * workspace without asking. It applies only while the organization does
+	 * not require confirmation.
+	 */
+	readonly skip_confirmation: boolean;
+}
+
 // From codersdk/fork_subagent_limits.go
 /**
  * ForkOrganizationSubagentLimits are the subagent limits of an organization.
@@ -7468,6 +7503,19 @@ export interface ForkOrganizationWakeupCapsResponse {
 	 * Effective holds the caps in force in the organization.
 	 */
 	readonly effective: ForkWakeupCapValues;
+}
+
+// From codersdk/fork_workspace_reuse.go
+/**
+ * ForkOrganizationWorkspaceReusePolicy is the workspace reuse policy of an
+ * organization.
+ */
+export interface ForkOrganizationWorkspaceReusePolicy {
+	/**
+	 * RequireConfirmation makes every member confirm each attachment of an
+	 * existing workspace to a chat, whatever the member prefers.
+	 */
+	readonly require_confirmation: boolean;
 }
 
 // From codersdk/fork_plugin_packs.go

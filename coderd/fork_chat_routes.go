@@ -79,6 +79,20 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 		orgWakeups.Get("/organizations/{organization}/wakeup-caps", api.forkOrganizationWakeupCaps)
 		orgWakeups.Put("/organizations/{organization}/wakeup-caps", api.updateForkOrganizationWakeupCaps)
 
+		orgWorkspaceReuse := r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkWorkspaceReuse),
+			httpmw.ExtractOrganizationParam(api.Database),
+		)
+		orgWorkspaceReuse.Get("/organizations/{organization}/workspace-reuse-policy", api.forkOrganizationWorkspaceReusePolicy)
+		orgWorkspaceReuse.Put("/organizations/{organization}/workspace-reuse-policy", api.updateForkOrganizationWorkspaceReusePolicy)
+		memberWorkspaceReuse := r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkWorkspaceReuse),
+			httpmw.ExtractOrganizationParam(api.Database),
+			httpmw.ExtractOrganizationMemberParam(api.Database),
+		)
+		memberWorkspaceReuse.Get("/organizations/{organization}/members/{user}/workspace-reuse", api.forkMemberWorkspaceReuse)
+		memberWorkspaceReuse.Put("/organizations/{organization}/members/{user}/workspace-reuse", api.updateForkMemberWorkspaceReuse)
+
 		r.With(
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkChatScratch),
 			httpmw.ExtractWorkspaceParam(api.Database),

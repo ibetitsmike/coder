@@ -315,6 +315,22 @@ func (f *forkQuerier) GetChatOrganizationWakeupCaps(ctx context.Context, organiz
 	return f.db.GetChatOrganizationWakeupCaps(ctx, organizationID)
 }
 
+// GetChatOrganizationWorkspaceReusePolicy authorizes as a read of the
+// organization, so every member can see whether confirmation is mandatory.
+func (f *forkQuerier) GetChatOrganizationWorkspaceReusePolicy(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatOrganizationWorkspaceReusePolicy, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceOrganization.WithID(organizationID).InOrg(organizationID)); err != nil {
+		return forkdb.ChatOrganizationWorkspaceReusePolicy{}, err
+	}
+	return f.db.GetChatOrganizationWorkspaceReusePolicy(ctx, organizationID)
+}
+
+func (f *forkQuerier) GetChatMemberWorkspaceReusePreference(ctx context.Context, arg forkdb.GetChatMemberWorkspaceReusePreferenceParams) (forkdb.ChatMemberWorkspaceReusePreference, error) {
+	if err := f.authorizeMemberWorkspaceReuse(ctx, policy.ActionReadPersonal, arg.OrganizationID, arg.UserID); err != nil {
+		return forkdb.ChatMemberWorkspaceReusePreference{}, err
+	}
+	return f.db.GetChatMemberWorkspaceReusePreference(ctx, arg)
+}
+
 // GetChatSubagentByChatID authorizes through the owning chat.
 func (f *forkQuerier) GetChatSubagentByChatID(ctx context.Context, chatID uuid.UUID) (forkdb.ChatSubagent, error) {
 	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {
@@ -1387,6 +1403,20 @@ func (f *forkQuerier) UpsertChatOrganizationWakeupCaps(ctx context.Context, arg 
 	return f.db.UpsertChatOrganizationWakeupCaps(ctx, arg)
 }
 
+func (f *forkQuerier) UpsertChatOrganizationWorkspaceReusePolicy(ctx context.Context, arg forkdb.UpsertChatOrganizationWorkspaceReusePolicyParams) (forkdb.ChatOrganizationWorkspaceReusePolicy, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceChatModelConfig.InOrg(arg.OrganizationID)); err != nil {
+		return forkdb.ChatOrganizationWorkspaceReusePolicy{}, err
+	}
+	return f.db.UpsertChatOrganizationWorkspaceReusePolicy(ctx, arg)
+}
+
+func (f *forkQuerier) UpsertChatMemberWorkspaceReusePreference(ctx context.Context, arg forkdb.UpsertChatMemberWorkspaceReusePreferenceParams) (forkdb.ChatMemberWorkspaceReusePreference, error) {
+	if err := f.authorizeMemberWorkspaceReuse(ctx, policy.ActionUpdatePersonal, arg.OrganizationID, arg.UserID); err != nil {
+		return forkdb.ChatMemberWorkspaceReusePreference{}, err
+	}
+	return f.db.UpsertChatMemberWorkspaceReusePreference(ctx, arg)
+}
+
 // UpsertChatTodos authorizes as an update of the owning chat, like
 // InsertChatSubagent.
 func (f *forkQuerier) UpsertChatTodos(ctx context.Context, arg forkdb.UpsertChatTodosParams) (forkdb.ChatTodo, error) {
@@ -1512,6 +1542,16 @@ func (f *forkQuerier) authorizeUserAgentDefinition(ctx context.Context, action p
 		return err
 	}
 	return f.q.authorizeContext(ctx, action, rbac.ResourceUserSkill.WithOwner(userID.String()))
+}
+
+// authorizeMemberWorkspaceReuse authorizes action on the workspace reuse
+// preference of userID in organizationID. The preference is personal data of
+// the user, and the organization check denies users outside organizationID.
+func (f *forkQuerier) authorizeMemberWorkspaceReuse(ctx context.Context, action policy.Action, organizationID, userID uuid.UUID) error {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceOrganization.WithID(organizationID).InOrg(organizationID)); err != nil {
+		return err
+	}
+	return f.q.authorizeContext(ctx, action, rbac.ResourceUserObject(userID))
 }
 
 // The saved workflow queries authorize like the agent definition queries of

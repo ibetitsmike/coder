@@ -154,11 +154,13 @@ type Querier interface {
 	// Lists the devices of a user, for a push.
 	GetChatAPNsDevicesByUserID(ctx context.Context, userID uuid.UUID) ([]ChatApnsDevice, error)
 	GetChatFamilyMessageRecipient(ctx context.Context, arg GetChatFamilyMessageRecipientParams) (uuid.UUID, error)
+	GetChatMemberWorkspaceReusePreference(ctx context.Context, arg GetChatMemberWorkspaceReusePreferenceParams) (ChatMemberWorkspaceReusePreference, error)
 	GetChatNote(ctx context.Context, arg GetChatNoteParams) (ChatNote, error)
 	GetChatNoteCall(ctx context.Context, arg GetChatNoteCallParams) (ChatNoteCall, error)
 	GetChatOrganizationSubagentLimits(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationSubagentLimit, error)
 	GetChatOrganizationTokenBudget(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationTokenBudget, error)
 	GetChatOrganizationWakeupCaps(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationWakeupCap, error)
+	GetChatOrganizationWorkspaceReusePolicy(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationWorkspaceReusePolicy, error)
 	GetChatPinnedSkillsByChatID(ctx context.Context, chatID uuid.UUID) ([]ChatPinnedSkill, error)
 	// Returns the newest assistant messages of a chat that the user sees, below
 	// @before_id (0 for no bound), newest first. These are the rows upstream's
@@ -561,9 +563,11 @@ type Querier interface {
 	// A new question of the chat replaces the old one and is pending. The root
 	// comes from chats.root_chat_id; a chat without one names itself.
 	UpsertChatDescendantQuestion(ctx context.Context, arg UpsertChatDescendantQuestionParams) (ChatDescendantQuestion, error)
+	UpsertChatMemberWorkspaceReusePreference(ctx context.Context, arg UpsertChatMemberWorkspaceReusePreferenceParams) (ChatMemberWorkspaceReusePreference, error)
 	UpsertChatOrganizationSubagentLimits(ctx context.Context, arg UpsertChatOrganizationSubagentLimitsParams) (ChatOrganizationSubagentLimit, error)
 	UpsertChatOrganizationTokenBudget(ctx context.Context, arg UpsertChatOrganizationTokenBudgetParams) (ChatOrganizationTokenBudget, error)
 	UpsertChatOrganizationWakeupCaps(ctx context.Context, arg UpsertChatOrganizationWakeupCapsParams) (ChatOrganizationWakeupCap, error)
+	UpsertChatOrganizationWorkspaceReusePolicy(ctx context.Context, arg UpsertChatOrganizationWorkspaceReusePolicyParams) (ChatOrganizationWorkspaceReusePolicy, error)
 	UpsertChatTodos(ctx context.Context, arg UpsertChatTodosParams) (ChatTodo, error)
 	UpsertPluginPackSources(ctx context.Context, arg UpsertPluginPackSourcesParams) (PluginPackSource, error)
 	// Relinking an external identity to another user clears the active chat so

@@ -1785,6 +1785,96 @@ You can read a file you uploaded, or a file attached to a chat you can read.
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 
+## Get member workspace reuse confirmation
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/members/{user}/workspace-reuse \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/organizations/{organization}/members/{user}/workspace-reuse`
+
+### Parameters
+
+| Name           | In   | Type         | Required | Description              |
+|----------------|------|--------------|----------|--------------------------|
+| `organization` | path | string(uuid) | true     | Organization ID          |
+| `user`         | path | string       | true     | User ID, username, or me |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "mandated": true,
+  "require_confirmation": true,
+  "skip_requested": true
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                                                   |
+|--------|---------------------------------------------------------|-------------|----------------------------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkMemberWorkspaceReuseConfirmation](schemas.md#codersdkforkmemberworkspacereuseconfirmation) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Update member workspace reuse preference
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X PUT http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/members/{user}/workspace-reuse \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`PUT /api/v2/chats/fork/organizations/{organization}/members/{user}/workspace-reuse`
+
+> Body parameter
+
+```json
+{
+  "skip_confirmation": true
+}
+```
+
+### Parameters
+
+| Name           | In   | Type                                                                                                 | Required | Description              |
+|----------------|------|------------------------------------------------------------------------------------------------------|----------|--------------------------|
+| `organization` | path | string(uuid)                                                                                         | true     | Organization ID          |
+| `user`         | path | string                                                                                               | true     | User ID, username, or me |
+| `body`         | body | [codersdk.ForkMemberWorkspaceReusePreference](schemas.md#codersdkforkmemberworkspacereusepreference) | true     | Request body             |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "mandated": true,
+  "require_confirmation": true,
+  "skip_requested": true
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                                                   |
+|--------|---------------------------------------------------------|-------------|----------------------------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkMemberWorkspaceReuseConfirmation](schemas.md#codersdkforkmemberworkspacereuseconfirmation) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
 ## Get organization subagent limits
 
 ### Code samples
@@ -2111,6 +2201,90 @@ curl -X PUT http://coder-server:8080/api/v2/chats/fork/organizations/{organizati
 | Status | Meaning                                                 | Description | Schema                                                                                               |
 |--------|---------------------------------------------------------|-------------|------------------------------------------------------------------------------------------------------|
 | 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkOrganizationWakeupCapsResponse](schemas.md#codersdkforkorganizationwakeupcapsresponse) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Get organization workspace reuse policy
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/workspace-reuse-policy \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/organizations/{organization}/workspace-reuse-policy`
+
+### Parameters
+
+| Name           | In   | Type         | Required | Description     |
+|----------------|------|--------------|----------|-----------------|
+| `organization` | path | string(uuid) | true     | Organization ID |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "require_confirmation": true
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                                                   |
+|--------|---------------------------------------------------------|-------------|----------------------------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkOrganizationWorkspaceReusePolicy](schemas.md#codersdkforkorganizationworkspacereusepolicy) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Update organization workspace reuse policy
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X PUT http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/workspace-reuse-policy \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`PUT /api/v2/chats/fork/organizations/{organization}/workspace-reuse-policy`
+
+> Body parameter
+
+```json
+{
+  "require_confirmation": true
+}
+```
+
+### Parameters
+
+| Name           | In   | Type                                                                                                     | Required | Description     |
+|----------------|------|----------------------------------------------------------------------------------------------------------|----------|-----------------|
+| `organization` | path | string(uuid)                                                                                             | true     | Organization ID |
+| `body`         | body | [codersdk.ForkOrganizationWorkspaceReusePolicy](schemas.md#codersdkforkorganizationworkspacereusepolicy) | true     | Request body    |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "require_confirmation": true
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                                                   |
+|--------|---------------------------------------------------------|-------------|----------------------------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkOrganizationWorkspaceReusePolicy](schemas.md#codersdkforkorganizationworkspacereusepolicy) |
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 
