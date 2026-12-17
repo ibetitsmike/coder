@@ -5,7 +5,11 @@ import type {
 	ForkChatStagedFileState,
 } from "#/api/typesGenerated";
 
-/** Query key for a chat's staged files. */
+/**
+ * Every reader of a chat's staged files shares this cache entry. Each
+ * change to the files cancels a fetch of this key in flight and refetches
+ * it, so no reader keeps a list from before the change.
+ */
 export const forkChatStagedFilesKey = (chatId: string) =>
 	["chats", "fork-staged-files", chatId] as const;
 
