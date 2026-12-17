@@ -1,5 +1,9 @@
 import type { ForkChatStagedFile } from "#/api/typesGenerated";
 
+/**
+ * A staged file whose bytes all arrived and that no message holds yet, so
+ * the composer shows it as a removable chip.
+ */
 export const MockForkChatStagedFile: ForkChatStagedFile = {
 	id: "staged-file-1",
 	chat_id: "chat-1",

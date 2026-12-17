@@ -68,7 +68,10 @@ export const cancelForkChatStagedFileUpload = async (
 	);
 };
 
-/** Cancels a staged file and releases its bytes. */
+/**
+ * Cancels a staged file and releases its bytes. The server refuses a file
+ * that is being delivered.
+ */
 export const deleteForkChatStagedFile = async (
 	chatId: string,
 	stagedFileId: string,
