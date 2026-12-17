@@ -69,6 +69,10 @@ import {
 	FileReferenceNode,
 } from "./FileReferenceNode";
 import { ForkAgentMentionPlugin } from "./ForkAgentMentionPlugin";
+import {
+	$insertForkInlineComment,
+	ForkInlineCommentNode,
+} from "./ForkInlineCommentNode";
 import { IOSBackspacePlugin } from "./iosBackspace";
 import {
 	createPasteFile,
@@ -459,7 +463,8 @@ const ContentChangePlugin: React.FC<{
 					for (const node of child.getChildren()) {
 						if (
 							node instanceof FileReferenceNode ||
-							node instanceof SkillInvocationNode
+							node instanceof SkillInvocationNode ||
+							node instanceof ForkInlineCommentNode
 						) {
 							hasChips = true;
 							break;
@@ -586,7 +591,11 @@ export type EditorContentPart =
 			readonly type: "file-reference";
 			readonly reference: FileReferenceData;
 	  }
-	| ({ readonly type: "skill-invocation" } & SkillInvocationData);
+	| ({ readonly type: "skill-invocation" } & SkillInvocationData)
+	| {
+			readonly type: "inline-comment";
+			readonly comment: TypesGen.ChatInlineCommentPayload;
+	  };
 
 // Mutable variant used internally while building the parts
 // array so we can append to the last text segment without
@@ -599,7 +608,8 @@ type MutableFileRefPart = {
 type MutableContentPart =
 	| MutableTextPart
 	| MutableFileRefPart
-	| ({ type: "skill-invocation" } & SkillInvocationData);
+	| ({ type: "skill-invocation" } & SkillInvocationData)
+	| { type: "inline-comment"; comment: TypesGen.ChatInlineCommentPayload };
 
 export type ChatMessageInputRef = {
 	setValue: (text: string) => void;
@@ -618,6 +628,8 @@ export type ChatMessageInputRef = {
 	 * editor is not added again.
 	 */
 	insertSkill: (source: SkillSource, name: string) => void;
+	/** Fork: adds an inline-comment chip after the comments already added. */
+	addInlineComment: (comment: TypesGen.ChatInlineCommentPayload) => void;
 	removeSkills: (sources: readonly SkillSource[]) => void;
 	/** Serialize the editor content, including chips, for restoreEditorState. */
 	getEditorState: () => string;
@@ -872,7 +884,7 @@ const ChatMessageInput = ({
 			paragraph: "m-0",
 		},
 		onError: (error: Error) => console.error("Lexical error:", error),
-		nodes: [FileReferenceNode, SkillInvocationNode],
+		nodes: [FileReferenceNode, SkillInvocationNode, ForkInlineCommentNode],
 		editable: !disabled,
 	};
 	const style = {
@@ -1255,6 +1267,9 @@ const ChatMessageInput = ({
 					editor.getRootElement()?.focus({ preventScroll: true });
 				});
 			},
+			addInlineComment: (comment) => {
+				editorRef.current?.update(() => $insertForkInlineComment(comment));
+			},
 			getEditorState: () =>
 				JSON.stringify(editorRef.current?.getEditorState().toJSON() ?? null),
 			restoreEditorState: (serializedEditorState: string, appendText = "") => {
@@ -1338,6 +1353,8 @@ const ChatMessageInput = ({
 									source: node.__source,
 									name: node.__name,
 								});
+							} else if (node instanceof ForkInlineCommentNode) {
+								parts.push({ type: "inline-comment", comment: node.__comment });
 							} else {
 								const t = node.getTextContent();
 								if (t) appendText(t);

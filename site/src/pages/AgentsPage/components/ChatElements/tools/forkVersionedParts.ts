@@ -214,6 +214,17 @@ export const decodeForkInlineComment = (
 };
 
 /**
+ * Returns the content without its decodable inline-comment parts, whose text
+ * an edit leaves out because it restores them as chips.
+ */
+export const forkWithoutInlineComments = (
+	content: readonly ChatMessagePart[] | undefined,
+): readonly ChatMessagePart[] | undefined =>
+	content?.filter(
+		(part) => part.type !== "text" || !decodeForkInlineComment(part),
+	);
+
+/**
  * The payload of a message's first text part, or of the run of inline-comment
  * parts that leads the message, with the text it replaces.
  */

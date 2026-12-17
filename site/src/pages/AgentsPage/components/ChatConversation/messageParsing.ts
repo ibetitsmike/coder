@@ -8,6 +8,7 @@ import {
 } from "../ChatElements/tools/asyncAnswer";
 import { parseFamilyMessage } from "../ChatElements/tools/forkFamilyMessage";
 import {
+	forkWithoutInlineComments,
 	getForkMessageOrigin,
 	isForkUserOrigin,
 	mayBeForkFamilyMessage,
@@ -467,13 +468,17 @@ export const parseAsyncAnswerContent = (
 };
 
 export const getEditableContentPayload = (
-	content: readonly TypesGen.ChatMessagePart[] | undefined,
+	allContent: readonly TypesGen.ChatMessagePart[] | undefined,
+	{ forkInlineComments = false }: { forkInlineComments?: boolean } = {},
 ): {
 	text: string;
 	fileBlocks: readonly TypesGen.ChatMessagePart[] | undefined;
 	/** Restores skill and file-reference chips in place; undefined without chips. */
 	editorState: string | undefined;
 } => {
+	const content = forkInlineComments
+		? forkWithoutInlineComments(allContent)
+		: allContent;
 	// A family envelope is not the user's text: editing or resending the
 	// message works on the body, or it would resend the envelope.
 	const firstPart = content?.at(0);
@@ -490,12 +495,16 @@ export const getEditableContentPayload = (
 	return {
 		text,
 		fileBlocks: fileBlocks.length > 0 ? fileBlocks : undefined,
-		editorState: parsed.blocks.some(
-			(block) =>
-				block.type === "skill-invocation" || block.type === "file-reference",
-		)
-			? serializeMessageDraft(withoutAsyncAnswerPrefix(content ?? []))
-			: undefined,
+		editorState:
+			content?.length !== allContent?.length ||
+			parsed.blocks.some(
+				(block) =>
+					block.type === "skill-invocation" || block.type === "file-reference",
+			)
+				? serializeMessageDraft(withoutAsyncAnswerPrefix(allContent ?? []), {
+						forkInlineComments,
+					})
+				: undefined,
 	};
 };
 
