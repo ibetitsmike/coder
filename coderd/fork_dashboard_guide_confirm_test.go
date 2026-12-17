@@ -20,6 +20,13 @@ import (
 	"github.com/coder/coder/v2/testutil"
 )
 
+// forkGuideSecretURL marks every part of an MCP server URL after the host
+// as a synthetic secret, so a test can tell that the audit kept only the
+// origin.
+//
+//nolint:gosec // The credentials are synthetic markers.
+const forkGuideSecretURL = "https://synthetic-user:synthetic-password@mcp.example.com:8443/synthetic-path-secret/sse?token=synthetic-token#synthetic-fragment"
+
 func TestForkDashboardGuideConfirm(t *testing.T) {
 	t.Parallel()
 
@@ -58,21 +65,22 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		require.NoError(t, client.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
 			GuideID: codersdk.ForkDashboardGuideAddMCPServer,
 			Name:    "Docs",
-			URL:     "https://synthetic-user:synthetic-password@mcp.example.com/sse?token=synthetic-token#frag",
+			URL:     forkGuideSecretURL,
 		}))
 
-		entries := forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_action")
+		entries := forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_confirmation")
 		require.Len(t, entries, 3)
 		require.Equal(t, string(codersdk.ForkDashboardGuideCreateWorkspace), entries[0].Operation)
 		require.Equal(t, "guided-ws", entries[0].ResourceName)
-		require.Equal(t, map[string]string{"template_id": template.ID.String(), "template_name": template.Name}, entries[0].Details)
+		require.Equal(t, map[string]string{"executed": "false", "template_id": template.ID.String(), "template_name": template.Name}, entries[0].Details)
 		require.Equal(t, string(codersdk.ForkDashboardGuideStartChat), entries[1].Operation)
+		require.Equal(t, map[string]string{"executed": "false"}, entries[1].Details)
 		require.Equal(t, string(codersdk.ForkDashboardGuideAddMCPServer), entries[2].Operation)
 		require.Equal(t, "Docs", entries[2].ResourceName)
-		require.Equal(t, map[string]string{"url": "https://mcp.example.com/sse"}, entries[2].Details)
+		require.Equal(t, map[string]string{"executed": "false", "url_origin": "https://mcp.example.com:8443"}, entries[2].Details)
 		for _, entry := range entries {
 			require.Equal(t, int32(http.StatusNoContent), entry.Log.StatusCode)
-			require.NotContains(t, string(entry.Log.AdditionalFields), "synthetic", "the audit must not keep URL credentials")
+			require.NotContains(t, string(entry.Log.AdditionalFields), "synthetic", "the audit must keep only the URL origin")
 		}
 
 		// A confirmation takes no action.
@@ -116,7 +124,7 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		err = memberClient.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
 			GuideID: codersdk.ForkDashboardGuideAddMCPServer,
 			Name:    "Docs",
-			URL:     "https://mcp.example.com/sse",
+			URL:     forkGuideSecretURL,
 		})
 		requireSDKError(t, err, http.StatusForbidden)
 
@@ -137,12 +145,15 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		setRoles()
 		requireSDKError(t, startChat(), http.StatusForbidden)
 
-		entries := forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_action")
+		entries := forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_confirmation")
 		var statuses []int32
 		for _, entry := range entries {
 			require.Equal(t, member.ID, entry.Log.UserID)
+			require.Equal(t, "false", entry.Details["executed"])
+			require.NotContains(t, string(entry.Log.AdditionalFields), "synthetic", "a denied confirmation must keep only the URL origin")
 			statuses = append(statuses, entry.Log.StatusCode)
 		}
+		require.Equal(t, "https://mcp.example.com:8443", entries[1].Details["url_origin"])
 		require.Equal(t, []int32{
 			http.StatusForbidden, http.StatusForbidden, http.StatusForbidden,
 			http.StatusNoContent, http.StatusForbidden,
@@ -169,7 +180,7 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 			require.Equal(t, tc.field, sdkErr.Validations[0].Field)
 		}
 		// Only a catalog guide reaches the audit log.
-		require.Len(t, forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_action"), 4)
+		require.Len(t, forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_confirmation"), 4)
 	})
 
 	t.Run("FlagOff", func(t *testing.T) {
@@ -182,6 +193,6 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		})
 		sdkErr := requireSDKError(t, err, http.StatusForbidden)
 		require.Contains(t, sdkErr.Message, string(codersdk.ExperimentForkDashboardGuide))
-		require.Empty(t, forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_action"))
+		require.Empty(t, forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_confirmation"))
 	})
 }

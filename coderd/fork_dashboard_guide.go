@@ -116,8 +116,11 @@ func (api *API) postForkDashboardGuideConfirm(rw http.ResponseWriter, r *http.Re
 		return
 	}
 
-	fa, commitAudit := api.initForkAudit(rw, r, "dashboard_guide_action", string(req.GuideID))
+	fa, commitAudit := api.initForkAudit(rw, r, "dashboard_guide_confirmation", string(req.GuideID))
 	defer commitAudit()
+	// The entry records a check, never the action. The action's own
+	// endpoint audits the action when the dashboard takes it.
+	fa.detail("executed", "false")
 
 	// Every check runs on this request, so a permission revoked since the
 	// dashboard loaded denies the action.
@@ -164,8 +167,9 @@ func (api *API) postForkDashboardGuideConfirm(rw http.ResponseWriter, r *http.Re
 			writeForkDashboardGuideInvalid(ctx, rw, "url", "Use an http or https URL.")
 			return
 		}
-		// The URL may carry a token, so the audit keeps it without one.
-		fa.detail("url", forkAuditURL(req.URL))
+		// Any part of the URL after the host may carry a secret, so the audit
+		// keeps only the origin.
+		fa.detail("url_origin", (&url.URL{Scheme: serverURL.Scheme, Host: serverURL.Host}).String())
 		if !api.Authorize(r, policy.ActionCreate, rbac.ResourceMCPServerConfig.InOrg(org.ID)) {
 			httpapi.Forbidden(rw)
 			return

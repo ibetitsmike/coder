@@ -23,8 +23,8 @@ The model reads the question as data, and it can't click, create or change anyth
 
 ## Confirm an action
 
-`POST /api/v2/chats/fork/organizations/{organization}/dashboard-guide/confirm` records that the user confirmed one guide action and its exact target.
-It takes no action. The dashboard then takes the action through its usual endpoint, which checks permissions and audits the change again.
+`POST /api/v2/chats/fork/organizations/{organization}/dashboard-guide/confirm` checks and records that the user confirmed one guide action and its exact target.
+It takes no action. The dashboard then takes the action through its usual endpoint, which checks permissions again and writes its own audit entry for the action.
 It answers 204 when the user may take the action now, and 403 when the user may not.
 
 | `guide_id`         | Target                                          | Permission checked                                      |
@@ -36,5 +36,7 @@ It answers 204 when the user may take the action now, and 403 when the user may 
 The server checks the permission on every request, so a role removed after the page loaded denies the action.
 A template of another organization gives 400.
 Each confirmation of a catalog guide, allowed, denied or invalid, writes an audit entry for the organization.
-Its additional fields hold `fork_resource` `dashboard_guide_action`, the guide ID as `operation`, the target name as `resource_name` and the template or URL in `details`.
-The request takes no form values such as parameters, headers or tokens, and the audit keeps the URL without its credentials, query or fragment.
+Its additional fields hold `fork_resource` `dashboard_guide_confirmation`, the guide ID as `operation`, the target name as `resource_name` and, in `details`, `executed` `false` and the template or the server URL origin.
+The entry never means the action ran. Look for the action's own audit entry, such as the workspace build or the MCP server configuration, to see whether it ran.
+The request takes no form values such as parameters, headers or tokens.
+The path, query and fragment of a server URL can carry a secret, so the audit keeps only its scheme, host and port.
