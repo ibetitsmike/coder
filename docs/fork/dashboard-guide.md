@@ -5,7 +5,7 @@ Like the other pages in `docs/fork`, it isn't in `docs/manifest.json`.
 
 The guide exists only with the `fork-dashboard-guide` experiment: start the server with `--experiments=fork-dashboard-guide` or add it to `CODER_EXPERIMENTS`.
 A fork experiment is not safe for production use and can change or be removed at any time.
-The guide is a prototype, and this version adds its API only.
+The guide is a prototype. It has an API and a dashboard panel, and it doesn't take actions yet.
 
 ## Ask a question
 
@@ -20,3 +20,10 @@ A usage limit from the provider or the AI Gateway budget gives 409 with its mess
 Only a user who may create a chat in the organization may ask, and the server checks that on every request.
 The guide creates no chat, binds no workspace, runs no tool and changes nothing, so a question isn't audited.
 The model reads the question as data, and it can't click, create or change anything.
+
+## Use the panel
+
+With the experiment on, every dashboard page has a "Dashboard guide" button in the lower left corner.
+Open it, type a question and select "Ask".
+The panel asks your default organization, or your first organization when none is the default.
+Press Escape to close the panel, and focus returns to the "Dashboard guide" button.

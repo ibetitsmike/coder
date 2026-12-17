@@ -6,6 +6,7 @@ import { useAuthenticated } from "#/hooks/useAuthenticated";
 import { AnnouncementBanners } from "#/modules/dashboard/AnnouncementBanners/AnnouncementBanners";
 import { LicenseBanner } from "#/modules/dashboard/LicenseBanner/LicenseBanner";
 import { DeploymentBanner } from "./DeploymentBanner/DeploymentBanner";
+import { ForkDashboardGuide } from "./ForkDashboardGuide/ForkDashboardGuide";
 import { Navbar } from "./Navbar/Navbar";
 import { UpdateCheckNotice } from "./UpdateCheckNotice/UpdateCheckNotice";
 import { useUpdateCheck } from "./useUpdateCheck";
@@ -48,6 +49,7 @@ export const DashboardLayout: React.FC = () => {
 				</main>
 
 				<DeploymentBanner />
+				<ForkDashboardGuide />
 
 				{updateCheck.isVisible && updateCheck.data && (
 					<UpdateCheckNotice
