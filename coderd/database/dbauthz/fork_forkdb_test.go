@@ -220,6 +220,65 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().PromoteQueuedChatStagedFiles(gomock.Any(), arg).Return([]uuid.UUID{id}, nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns([]uuid.UUID{id})
 		},
+		"FailMismatchedChatStagedFiles": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			id := uuid.New()
+			arg := chat.ID
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().FailMismatchedChatStagedFiles(gomock.Any(), arg).Return([]uuid.UUID{id}, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns([]uuid.UUID{id})
+		},
+		"ClaimChatStagedFile": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			id := uuid.New()
+			file := testutil.Fake(t, faker, forkdb.ChatStagedFile{ChatID: chat.ID})
+			arg := forkdb.ClaimChatStagedFileParams{ChatID: chat.ID, AttemptID: id, LeaseSeconds: 60}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().ClaimChatStagedFile(gomock.Any(), arg).Return(file, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(file)
+		},
+		"RenewChatStagedFileLease": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			id := uuid.New()
+			arg := forkdb.RenewChatStagedFileLeaseParams{ID: id, ChatID: chat.ID, AttemptID: id, LeaseSeconds: 60}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().RenewChatStagedFileLease(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
+		},
+		"PublishChatStagedFileDelivery": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			id := uuid.New()
+			file := testutil.Fake(t, faker, forkdb.ChatStagedFile{ChatID: chat.ID})
+			arg := forkdb.PublishChatStagedFileDeliveryParams{ID: id, ChatID: chat.ID, AttemptID: id, WorkspaceID: id, AgentID: id, Path: "/a"}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().PublishChatStagedFileDelivery(gomock.Any(), arg).Return(file, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(file)
+		},
+		"DeleteChatStagedFileChunks": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			id := uuid.New()
+			arg := forkdb.DeleteChatStagedFileChunksParams{ID: id, ChatID: chat.ID}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().DeleteChatStagedFileChunks(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
+		},
+		"FailChatStagedFileAttempt": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			id := uuid.New()
+			arg := forkdb.FailChatStagedFileAttemptParams{ID: id, ChatID: chat.ID, AttemptID: id, Final: true, Error: "x"}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().FailChatStagedFileAttempt(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
+		},
+		"RetryChatStagedFile": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			id := uuid.New()
+			file := testutil.Fake(t, faker, forkdb.ChatStagedFile{ChatID: chat.ID})
+			arg := forkdb.RetryChatStagedFileParams{ID: id, ChatID: chat.ID}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().RetryChatStagedFile(gomock.Any(), arg).Return(file, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(file)
+		},
 		"UpsertChatOrganizationWakeupCaps": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			caps := testutil.Fake(t, faker, forkdb.ChatOrganizationWakeupCap{})
 			arg := forkdb.UpsertChatOrganizationWakeupCapsParams{OrganizationID: caps.OrganizationID, MaxChatRunsPerDay: caps.MaxChatRunsPerDay}

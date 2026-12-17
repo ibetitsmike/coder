@@ -27,6 +27,70 @@ func (q *Queries) AcquireChatStagedFileQuotaLock(ctx context.Context, chatID uui
 	return err
 }
 
+const claimChatStagedFile = `-- name: ClaimChatStagedFile :one
+UPDATE chat_staged_files
+SET state = 'delivering',
+    attempt_id = $1::uuid,
+    lease_expires_at = clock_timestamp() + make_interval(secs => $2::integer),
+    attempts = attempts + 1,
+    error = '',
+    updated_at = now()
+WHERE id = (
+    SELECT f.id
+    FROM chat_staged_files f
+    JOIN chats c ON c.id = f.chat_id
+    WHERE f.chat_id = $3::uuid
+        AND f.target_workspace_id = c.workspace_id
+        AND f.expires_at > now()
+        AND (f.state = 'pending' OR (f.state = 'delivering' AND f.lease_expires_at <= clock_timestamp()))
+    ORDER BY f.created_at, f.id
+    LIMIT 1
+    FOR UPDATE OF f SKIP LOCKED
+)
+RETURNING id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id
+`
+
+type ClaimChatStagedFileParams struct {
+	AttemptID    uuid.UUID `db:"attempt_id" json:"attempt_id"`
+	LeaseSeconds int32     `db:"lease_seconds" json:"lease_seconds"`
+	ChatID       uuid.UUID `db:"chat_id" json:"chat_id"`
+}
+
+// Leases the oldest file of the chat that may be delivered to the current
+// binding: a pending file, or a delivery whose lease expired. attempts
+// counts the claims, so a claim after the first one knows that an earlier
+// attempt may have written the file.
+func (q *Queries) ClaimChatStagedFile(ctx context.Context, arg ClaimChatStagedFileParams) (ChatStagedFile, error) {
+	row := q.db.QueryRowContext(ctx, claimChatStagedFile, arg.AttemptID, arg.LeaseSeconds, arg.ChatID)
+	var i ChatStagedFile
+	err := row.Scan(
+		&i.ID,
+		&i.ChatID,
+		&i.OwnerID,
+		&i.OrganizationID,
+		&i.Name,
+		&i.MediaType,
+		&i.SizeBytes,
+		&i.ReceivedBytes,
+		&i.Sha256,
+		&i.State,
+		&i.MessageID,
+		&i.TargetWorkspaceID,
+		&i.AttemptID,
+		&i.LeaseExpiresAt,
+		&i.Attempts,
+		&i.Error,
+		&i.DeliveredWorkspaceID,
+		&i.DeliveredAgentID,
+		&i.DeliveredPath,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExpiresAt,
+		&i.QueuedMessageID,
+	)
+	return i, err
+}
+
 const deleteChatStagedFile = `-- name: DeleteChatStagedFile :execrows
 DELETE FROM chat_staged_files
 WHERE id = $1::uuid AND chat_id = $2::uuid AND state <> 'delivering'
@@ -47,12 +111,32 @@ func (q *Queries) DeleteChatStagedFile(ctx context.Context, arg DeleteChatStaged
 	return result.RowsAffected()
 }
 
+const deleteChatStagedFileChunks = `-- name: DeleteChatStagedFileChunks :execrows
+DELETE FROM chat_staged_file_chunks c
+USING chat_staged_files f
+WHERE c.staged_file_id = f.id AND f.id = $1::uuid AND f.chat_id = $2::uuid AND f.state = 'delivered'
+`
+
+type DeleteChatStagedFileChunksParams struct {
+	ID     uuid.UUID `db:"id" json:"id"`
+	ChatID uuid.UUID `db:"chat_id" json:"chat_id"`
+}
+
+// Drops the bytes of a delivered file.
+func (q *Queries) DeleteChatStagedFileChunks(ctx context.Context, arg DeleteChatStagedFileChunksParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteChatStagedFileChunks, arg.ID, arg.ChatID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteExpiredChatStagedFiles = `-- name: DeleteExpiredChatStagedFiles :execrows
 WITH old AS (
     SELECT id
     FROM chat_staged_files
     WHERE (expires_at < now() OR (state = 'uploading' AND updated_at < now() - make_interval(secs => $1::integer)))
-        AND NOT (state = 'delivering' AND COALESCE(lease_expires_at > now(), false))
+        AND NOT (state = 'delivering' AND COALESCE(lease_expires_at > clock_timestamp(), false))
     ORDER BY expires_at
     LIMIT $2::int
     FOR UPDATE SKIP LOCKED
@@ -81,6 +165,81 @@ func (q *Queries) DeleteExpiredChatStagedFiles(ctx context.Context, arg DeleteEx
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const failChatStagedFileAttempt = `-- name: FailChatStagedFileAttempt :execrows
+UPDATE chat_staged_files
+SET state = CASE WHEN $1::boolean THEN 'failed' ELSE 'pending' END,
+    error = $2::text,
+    attempt_id = NULL,
+    lease_expires_at = NULL,
+    updated_at = now()
+WHERE id = $3::uuid AND chat_id = $4::uuid AND state = 'delivering' AND attempt_id = $5::uuid
+    AND lease_expires_at > clock_timestamp()
+`
+
+type FailChatStagedFileAttemptParams struct {
+	Final     bool      `db:"final" json:"final"`
+	Error     string    `db:"error" json:"error"`
+	ID        uuid.UUID `db:"id" json:"id"`
+	ChatID    uuid.UUID `db:"chat_id" json:"chat_id"`
+	AttemptID uuid.UUID `db:"attempt_id" json:"attempt_id"`
+}
+
+// Ends an attempt that did not deliver the file. A final failure waits for
+// a retry. Any other failure returns the file to pending. An attempt whose
+// lease ended changes nothing. The file is claimable again as it is.
+func (q *Queries) FailChatStagedFileAttempt(ctx context.Context, arg FailChatStagedFileAttemptParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, failChatStagedFileAttempt,
+		arg.Final,
+		arg.Error,
+		arg.ID,
+		arg.ChatID,
+		arg.AttemptID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const failMismatchedChatStagedFiles = `-- name: FailMismatchedChatStagedFiles :many
+UPDATE chat_staged_files f
+SET state = 'failed',
+    error = 'The chat changed workspaces before the file was delivered.',
+    attempt_id = NULL,
+    lease_expires_at = NULL,
+    updated_at = now()
+WHERE f.chat_id = $1::uuid
+    AND (f.state = 'pending' OR (f.state = 'delivering' AND f.lease_expires_at <= clock_timestamp()))
+    AND f.target_workspace_id IS NOT NULL
+    AND EXISTS (SELECT 1 FROM chats c WHERE c.id = f.chat_id AND c.workspace_id IS NOT NULL AND c.workspace_id <> f.target_workspace_id)
+RETURNING f.id
+`
+
+// Fails the files that wait for a workspace that the chat is no longer
+// bound to. They are never delivered to the new workspace.
+func (q *Queries) FailMismatchedChatStagedFiles(ctx context.Context, chatID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, failMismatchedChatStagedFiles, chatID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const finishChatStagedFileUpload = `-- name: FinishChatStagedFileUpload :one
@@ -406,6 +565,77 @@ func (q *Queries) PromoteQueuedChatStagedFiles(ctx context.Context, arg PromoteQ
 	return items, nil
 }
 
+const publishChatStagedFileDelivery = `-- name: PublishChatStagedFileDelivery :one
+UPDATE chat_staged_files f
+SET state = 'delivered',
+    delivered_workspace_id = $1::uuid,
+    delivered_agent_id = $2::uuid,
+    delivered_path = $3::text,
+    lease_expires_at = NULL,
+    error = '',
+    updated_at = now()
+WHERE f.id = $4::uuid
+    AND f.chat_id = $5::uuid
+    AND f.state = 'delivering'
+    AND f.attempt_id = $6::uuid
+    AND f.lease_expires_at > clock_timestamp()
+    AND f.target_workspace_id = $1::uuid
+    AND EXISTS (SELECT 1 FROM chats c WHERE c.id = f.chat_id AND c.workspace_id = $1::uuid)
+RETURNING f.id, f.chat_id, f.owner_id, f.organization_id, f.name, f.media_type, f.size_bytes, f.received_bytes, f.sha256, f.state, f.message_id, f.target_workspace_id, f.attempt_id, f.lease_expires_at, f.attempts, f.error, f.delivered_workspace_id, f.delivered_agent_id, f.delivered_path, f.created_at, f.updated_at, f.expires_at, f.queued_message_id
+`
+
+type PublishChatStagedFileDeliveryParams struct {
+	WorkspaceID uuid.UUID `db:"workspace_id" json:"workspace_id"`
+	AgentID     uuid.UUID `db:"agent_id" json:"agent_id"`
+	Path        string    `db:"path" json:"path"`
+	ID          uuid.UUID `db:"id" json:"id"`
+	ChatID      uuid.UUID `db:"chat_id" json:"chat_id"`
+	AttemptID   uuid.UUID `db:"attempt_id" json:"attempt_id"`
+}
+
+// Records where an attempt delivered the file. It returns no row when the
+// lease of the attempt ended by the database clock, another attempt holds
+// the file, the file is pinned to another workspace, or the chat is no
+// longer bound to the workspace. The row keeps attempt_id, so an attempt
+// that lost the reply can read the row to learn that it published.
+func (q *Queries) PublishChatStagedFileDelivery(ctx context.Context, arg PublishChatStagedFileDeliveryParams) (ChatStagedFile, error) {
+	row := q.db.QueryRowContext(ctx, publishChatStagedFileDelivery,
+		arg.WorkspaceID,
+		arg.AgentID,
+		arg.Path,
+		arg.ID,
+		arg.ChatID,
+		arg.AttemptID,
+	)
+	var i ChatStagedFile
+	err := row.Scan(
+		&i.ID,
+		&i.ChatID,
+		&i.OwnerID,
+		&i.OrganizationID,
+		&i.Name,
+		&i.MediaType,
+		&i.SizeBytes,
+		&i.ReceivedBytes,
+		&i.Sha256,
+		&i.State,
+		&i.MessageID,
+		&i.TargetWorkspaceID,
+		&i.AttemptID,
+		&i.LeaseExpiresAt,
+		&i.Attempts,
+		&i.Error,
+		&i.DeliveredWorkspaceID,
+		&i.DeliveredAgentID,
+		&i.DeliveredPath,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExpiresAt,
+		&i.QueuedMessageID,
+	)
+	return i, err
+}
+
 const queueChatStagedFiles = `-- name: QueueChatStagedFiles :many
 UPDATE chat_staged_files f
 SET state = 'queued',
@@ -476,6 +706,91 @@ func (q *Queries) ReleaseChatStagedFilesFromQueuedMessage(ctx context.Context, a
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const renewChatStagedFileLease = `-- name: RenewChatStagedFileLease :execrows
+UPDATE chat_staged_files
+SET lease_expires_at = clock_timestamp() + make_interval(secs => $1::integer), updated_at = now()
+WHERE id = $2::uuid AND chat_id = $3::uuid AND state = 'delivering' AND attempt_id = $4::uuid
+    AND lease_expires_at > clock_timestamp()
+`
+
+type RenewChatStagedFileLeaseParams struct {
+	LeaseSeconds int32     `db:"lease_seconds" json:"lease_seconds"`
+	ID           uuid.UUID `db:"id" json:"id"`
+	ChatID       uuid.UUID `db:"chat_id" json:"chat_id"`
+	AttemptID    uuid.UUID `db:"attempt_id" json:"attempt_id"`
+}
+
+// Extends a live lease. Leases use clock_timestamp(), not the transaction
+// start, so a lease is live while lease_expires_at > clock_timestamp() and
+// claimable once it is not. An attempt whose lease ended cannot renew, even
+// before another claim takes the file or inside a transaction that started
+// earlier.
+func (q *Queries) RenewChatStagedFileLease(ctx context.Context, arg RenewChatStagedFileLeaseParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, renewChatStagedFileLease,
+		arg.LeaseSeconds,
+		arg.ID,
+		arg.ChatID,
+		arg.AttemptID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const retryChatStagedFile = `-- name: RetryChatStagedFile :one
+UPDATE chat_staged_files f
+SET state = 'pending', error = '', updated_at = now()
+WHERE f.id = $1::uuid
+    AND f.chat_id = $2::uuid
+    AND f.state = 'failed'
+    AND f.expires_at > now()
+    AND EXISTS (
+        SELECT 1 FROM chats c
+        WHERE c.id = f.chat_id
+            AND (f.target_workspace_id IS NULL OR c.workspace_id IS NULL OR c.workspace_id = f.target_workspace_id)
+    )
+RETURNING id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id
+`
+
+type RetryChatStagedFileParams struct {
+	ID     uuid.UUID `db:"id" json:"id"`
+	ChatID uuid.UUID `db:"chat_id" json:"chat_id"`
+}
+
+// Returns a failed file to pending. It keeps its pin, so it returns no row
+// while the chat is bound to another workspace.
+func (q *Queries) RetryChatStagedFile(ctx context.Context, arg RetryChatStagedFileParams) (ChatStagedFile, error) {
+	row := q.db.QueryRowContext(ctx, retryChatStagedFile, arg.ID, arg.ChatID)
+	var i ChatStagedFile
+	err := row.Scan(
+		&i.ID,
+		&i.ChatID,
+		&i.OwnerID,
+		&i.OrganizationID,
+		&i.Name,
+		&i.MediaType,
+		&i.SizeBytes,
+		&i.ReceivedBytes,
+		&i.Sha256,
+		&i.State,
+		&i.MessageID,
+		&i.TargetWorkspaceID,
+		&i.AttemptID,
+		&i.LeaseExpiresAt,
+		&i.Attempts,
+		&i.Error,
+		&i.DeliveredWorkspaceID,
+		&i.DeliveredAgentID,
+		&i.DeliveredPath,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExpiresAt,
+		&i.QueuedMessageID,
+	)
+	return i, err
 }
 
 const submitChatStagedFiles = `-- name: SubmitChatStagedFiles :many
