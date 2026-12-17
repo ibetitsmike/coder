@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import {
 	MockAppearanceConfig,
@@ -79,6 +79,10 @@ beforeAll(() => {
 	});
 });
 
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
 describe("ForkInlineCommentSelection", () => {
 	it("comments on the selected occurrence of a repeated span", async () => {
 		const { addInlineComment } = renderReplies();
@@ -140,6 +144,109 @@ describe("ForkInlineCommentSelection", () => {
 				},
 			],
 		]);
+	});
+
+	it("reads a dragged selection once a frame", async () => {
+		const { addInlineComment } = renderReplies();
+		const node = screen.getByText(otherText).firstChild;
+		if (!node) {
+			throw new Error("no text node");
+		}
+		const selection = window.getSelection();
+		const frames: FrameRequestCallback[] = [];
+		const schedule = vi
+			.spyOn(window, "requestAnimationFrame")
+			.mockImplementation((callback) => frames.push(callback));
+		const reads = vi.spyOn(document, "getSelection");
+		await act(async () => {
+			// A drag that grows the selection from "D" to "Deploy" in one frame.
+			for (let end = 1; end <= "Deploy".length; end++) {
+				selection?.setBaseAndExtent(node, 0, node, end);
+				document.dispatchEvent(new Event("selectionchange"));
+			}
+			// jsdom fires its own selectionchange events in a later task.
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		const dragReads = reads.mock.calls.length;
+		const scheduled = schedule.mock.calls.length;
+		act(() => {
+			schedule.mockRestore();
+			for (const callback of frames.splice(0)) {
+				callback(0);
+			}
+		});
+		const frameReads = reads.mock.calls.length;
+		reads.mockRestore();
+		expect({ dragReads, scheduled, frameReads }).toEqual({
+			dragReads: 0,
+			scheduled: 1,
+			frameReads: 1,
+		});
+
+		fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
+		await writeComment("Which env?");
+		expect(addInlineComment.mock.calls).toEqual([
+			[
+				{
+					source_message_id: 9,
+					source_part_index: 2,
+					occurrence: 1,
+					quote: "Deploy",
+					comment: "Which env?",
+				},
+			],
+		]);
+	});
+
+	it("quotes the selection a press ends before it is reported", async () => {
+		const { addInlineComment } = renderReplies();
+		select(otherText, "Deploy");
+		const button = await screen.findByRole("button", { name: "Comment" });
+		const node = screen.getByText(otherText).firstChild;
+		if (!node) {
+			throw new Error("no text node");
+		}
+		// The drag grows the selection and the press lands before the
+		// browser reports the change.
+		document
+			.getSelection()
+			?.setBaseAndExtent(node, 0, node, "Deploy on".length);
+		fireEvent.pointerDown(button, { pointerType: "touch" });
+		fireEvent.click(button);
+		await writeComment("Which day?");
+
+		expect(addInlineComment.mock.calls).toEqual([
+			[
+				{
+					source_message_id: 9,
+					source_part_index: 2,
+					occurrence: 1,
+					quote: "Deploy on",
+					comment: "Which day?",
+				},
+			],
+		]);
+	});
+
+	it("reads no selection while writing or after a cancel", async () => {
+		const { addInlineComment } = renderReplies();
+		select(otherText, "Deploy");
+		fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
+		const input = screen.getByPlaceholderText("Add a comment...");
+		await userEvent.setup().type(input, "No");
+		const reads = vi.spyOn(document, "getSelection");
+		act(() => {
+			// Typing moves the selection, and Escape lands in the same frame.
+			document.dispatchEvent(new Event("selectionchange"));
+			fireEvent.keyDown(input, { key: "Escape" });
+		});
+		await act(
+			() => new Promise((resolve) => requestAnimationFrame(() => resolve(0))),
+		);
+
+		expect(reads).not.toHaveBeenCalled();
+		reads.mockRestore();
+		expect(addInlineComment).not.toHaveBeenCalled();
 	});
 
 	it("adds nothing when the comment is cancelled", async () => {

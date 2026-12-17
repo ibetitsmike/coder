@@ -61,27 +61,51 @@ export const ForkInlineCommentSelection: React.FC<{
 	// Read in the listener: focusing the form changes the selection before
 	// React renders.
 	const isWritingRef = useRef(false);
+	// The frame that will read the selection, or 0.
+	const frameRef = useRef(0);
+	const cancelFrame = () => {
+		cancelAnimationFrame(frameRef.current);
+		frameRef.current = 0;
+	};
 
-	// The browser owns the selection, so follow it.
+	// The browser owns the selection, so follow it, once a frame while a
+	// drag changes it.
 	useEffect(() => {
 		if (!isEnabled) {
 			return;
 		}
 		const onSelectionChange = () => {
-			if (!isWritingRef.current) {
-				setDraft(draftFromSelection());
+			if (isWritingRef.current || frameRef.current) {
+				return;
 			}
+			frameRef.current = requestAnimationFrame(() => {
+				frameRef.current = 0;
+				setDraft(draftFromSelection());
+			});
 		};
 		document.addEventListener("selectionchange", onSelectionChange);
-		return () =>
+		return () => {
+			cancelAnimationFrame(frameRef.current);
+			frameRef.current = 0;
 			document.removeEventListener("selectionchange", onSelectionChange);
+		};
 	}, [isEnabled]);
 
 	const startWriting = () => {
+		// The press can land before the frame that reads the selection, or
+		// before the browser reports the change, so read it now.
+		if (!isWritingRef.current) {
+			cancelFrame();
+			const latest = draftFromSelection();
+			if (latest) {
+				setDraft(latest);
+			}
+		}
 		isWritingRef.current = true;
 		setIsWriting(true);
 	};
 	const close = () => {
+		cancelFrame();
 		isWritingRef.current = false;
 		setIsWriting(false);
 		setDraft(null);
