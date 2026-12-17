@@ -144,7 +144,7 @@ describe("ForkDashboardGuide", () => {
 		await user.click(await screen.findByRole("button", { name: "Show me" }));
 
 		expect(router.state.location.pathname).toBe("/workspaces");
-		const target = screen.getByRole("link", { name: "New workspace" });
+		const target = await screen.findByRole("link", { name: "New workspace" });
 		await waitFor(() => expect(target).toHaveFocus());
 
 		await user.click(target);
