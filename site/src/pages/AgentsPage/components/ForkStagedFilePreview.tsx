@@ -13,6 +13,9 @@ import {
 
 export type ForkStagedFilesProps = {
 	entries: readonly ForkStagedFileEntry[];
+	// Why the staged files of the chat could not load, if they did not.
+	listError?: string;
+	onReload?: () => void;
 	// Present only while the chat has no workspace that takes uploads.
 	onStage?: (files: File[]) => void;
 	onRetry: (id: string) => void;
@@ -42,14 +45,31 @@ const statusLabel = (entry: ForkStagedFileEntry): string => {
 /** Composer chips for files staged until the chat has a workspace. */
 export const ForkStagedFilePreview: React.FC<ForkStagedFilesProps> = ({
 	entries,
+	listError,
+	onReload,
 	onRetry,
 	onRemove,
 }) => {
-	if (entries.length === 0) {
+	if (entries.length === 0 && !listError) {
 		return null;
 	}
 	return (
 		<div className="flex flex-wrap gap-2 px-3 pt-3">
+			{listError && (
+				<div
+					role="alert"
+					className="flex w-full items-center gap-2 text-xs text-content-destructive"
+				>
+					<span className="min-w-0 flex-1 truncate">
+						Staged files could not load: {listError}
+					</span>
+					{onReload && (
+						<Button type="button" variant="subtle" size="sm" onClick={onReload}>
+							Reload staged files
+						</Button>
+					)}
+				</div>
+			)}
 			{entries.map((entry) => (
 				<div
 					key={entry.id}

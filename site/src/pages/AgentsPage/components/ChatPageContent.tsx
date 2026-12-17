@@ -909,6 +909,8 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 				forkStaged.isActive
 					? {
 							entries: forkStaged.entries,
+							listError: forkStaged.listError,
+							onReload: forkStaged.reloadList,
 							onStage:
 								canUploadWorkspaceFiles || isInputDisabled
 									? undefined
