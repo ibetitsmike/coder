@@ -2301,6 +2301,8 @@ curl -X GET http://coder-server:8080/api/v2/chats/fork/{chat}/staged-files \
 
 `GET /api/v2/chats/fork/{chat}/staged-files`
 
+Lists the chat's staged attachments with their state, received bytes, any error and delivered path, so a client can show progress after a reload.
+
 ### Parameters
 
 | Name   | In   | Type         | Required | Description |

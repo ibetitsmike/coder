@@ -8704,6 +8704,7 @@ const docTemplate = `{
         },
         "/api/v2/chats/fork/{chat}/staged-files": {
             "get": {
+                "description": "Lists the chat's staged attachments with their state, received bytes, any error and delivered path, so a client can show progress after a reload.",
                 "produces": [
                     "application/json"
                 ],

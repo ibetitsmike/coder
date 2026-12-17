@@ -125,6 +125,7 @@ func forkStagedFilePolicyStatus(reason string) int {
 
 // @Summary List staged chat attachments
 // @ID list-staged-chat-attachments
+// @Description Lists the chat's staged attachments with their state, received bytes, any error and delivered path, so a client can show progress after a reload.
 // @Security CoderSessionToken
 // @Tags Chats
 // @Produce json
