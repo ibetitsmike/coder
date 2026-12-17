@@ -22,6 +22,12 @@ let stagedFilesSequence = 0;
  */
 export const nextForkStagedFilesSeq = (): number => ++stagedFilesSequence;
 
+/**
+ * One fetch of a chat's staged files. requestSeq comes from
+ * nextForkStagedFilesSeq when the fetch starts, from the same sequence that
+ * numbers settled changes, so a list with a larger requestSeq than a change
+ * was requested after that change and shows it.
+ */
 export type ForkChatStagedFilesList = {
 	files: readonly ForkChatStagedFile[];
 	requestSeq: number;
