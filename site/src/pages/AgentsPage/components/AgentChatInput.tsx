@@ -97,6 +97,11 @@ import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ForkComposerSlot } from "./ForkComposerSlot";
 import { ForkSecretWarning, useForkSecretWarning } from "./ForkSecretWarning";
 import { ForkSharedWorkspaceWarning } from "./ForkSharedWorkspaceWarning";
+import {
+	ForkStagedFilePreview,
+	type ForkStagedFilesProps,
+	shouldForkStageFile,
+} from "./ForkStagedFilePreview";
 import { ImageLightbox } from "./ImageLightbox";
 import { MCPServersMenuContent } from "./MCPServersMenuContent";
 import { getActiveMCPServers } from "./mcpMenuServers";
@@ -234,6 +239,7 @@ type AgentChatInputProps = {
 	previewUrls?: Map<File, string>;
 	textContents?: Map<File, string>;
 	workspaceUploads?: WorkspaceUploadsProps;
+	forkStagedFiles?: ForkStagedFilesProps;
 	onTextPreview?: (
 		content: string,
 		fileName: string,
@@ -372,6 +378,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 	previewUrls,
 	textContents,
 	workspaceUploads,
+	forkStagedFiles,
 	onTextPreview,
 	mcpServers,
 	selectedMCPServerIds,
@@ -654,9 +661,12 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		// a workspace, not a different file type, so they get their own
 		// toast.
 		const workspaceRequired: File[] = [];
+		const forStaging: File[] = [];
 		for (const file of files) {
 			if (onWorkspaceAttach && shouldRouteFileToWorkspace(file)) {
 				forWorkspace.push(file);
+			} else if (forkStagedFiles?.onStage && shouldForkStageFile(file)) {
+				forStaging.push(file);
 			} else if (isChatAttachmentFile(file)) {
 				attachable.push(file);
 			} else if (workspaceUploads && shouldRouteFileToWorkspace(file)) {
@@ -678,8 +688,11 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 				`Unsupported file type: ${rejected.map((file) => file.name).join(", ")}`,
 			);
 		}
+		if (forStaging.length > 0) {
+			forkStagedFiles?.onStage?.(forStaging);
+		}
 		if (attachable.length === 0 && forWorkspace.length === 0) {
-			return false;
+			return forStaging.length > 0;
 		}
 		resetPromptCycle();
 		if (attachable.length > 0) {
@@ -792,9 +805,11 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		}
 	}, [isLoading, lockWhileLoading]);
 	const workspaceUploadEntries = workspaceUploads?.uploads ?? [];
+	const forkStagedEntries = forkStagedFiles?.entries ?? [];
 	const hasActiveUploads =
 		attachments.some((file) => isUploadInProgress(uploadStates?.get(file))) ||
-		workspaceUploadEntries.some(isWorkspaceUploadInProgress);
+		workspaceUploadEntries.some(isWorkspaceUploadInProgress) ||
+		forkStagedEntries.some((entry) => entry.status === "uploading");
 	// Deferred workspace entries upload during submit, so they count as
 	// sendable content just like finished uploads. In deferred mode
 	// failed entries stay sendable too: the next send re-uploads them
@@ -806,11 +821,13 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 				upload.status === "uploaded" ||
 				upload.status === "deferred" ||
 				(workspaceUploads?.deferred === true && upload.status === "error"),
-		);
+		) ||
+		forkStagedEntries.some((entry) => entry.status === "staged");
 	const hasDraftContext =
 		hasContent ||
 		attachments.length > 0 ||
 		workspaceUploadEntries.length > 0 ||
+		forkStagedEntries.length > 0 ||
 		hasChips;
 	const isComposerEffectivelyEmpty = !hasDraftContext;
 	const hasSendableContent = hasContent || hasUploadedAttachments || hasChips;
@@ -1163,6 +1180,12 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 					<WorkspaceUploadPreview
 						uploads={workspaceUploads.uploads}
 						onRemove={workspaceUploads.onRemove}
+					/>
+				)}
+				{forkStagedFiles && (
+					<ForkStagedFilePreview
+						entries={forkStagedFiles.entries}
+						onRemove={forkStagedFiles.onRemove}
 					/>
 				)}
 				<ChatMessageInput

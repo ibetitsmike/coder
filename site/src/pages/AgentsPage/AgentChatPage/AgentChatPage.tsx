@@ -772,6 +772,7 @@ const AgentChatPage: React.FC = () => {
 		message,
 		attachments,
 		workspaceUploads,
+		forkStagedFileIds,
 		busyBehavior,
 		editingTarget,
 		composerParts,
@@ -781,6 +782,7 @@ const AgentChatPage: React.FC = () => {
 			message,
 			attachments,
 			workspaceUploads,
+			forkStagedFileIds,
 			busyBehavior,
 			composerParts:
 				composerParts ?? editing.chatInputRef.current?.getContentParts() ?? [],

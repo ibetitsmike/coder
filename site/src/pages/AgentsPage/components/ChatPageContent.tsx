@@ -20,6 +20,7 @@ import { getWorkspaceAgents } from "#/utils/workspace";
 import { useChatDraftAttachments } from "../hooks/useChatDraftAttachments";
 import { chatWidthClass, useChatFullWidth } from "../hooks/useChatFullWidth";
 import { useFileAttachments } from "../hooks/useFileAttachments";
+import { useForkStagedFiles } from "../hooks/useForkStagedFiles";
 import {
 	isWorkspaceUploadInProgress,
 	useWorkspaceFileUploads,
@@ -342,6 +343,8 @@ export type SendChatMessageOptions = {
 	message: string;
 	attachments?: readonly PendingAttachment[];
 	workspaceUploads?: readonly PendingWorkspaceUpload[];
+	// Files staged until the chat has a workspace (fork-staged-attachments).
+	forkStagedFileIds?: readonly string[];
 	busyBehavior?: TypesGen.ChatBusyBehavior;
 };
 
@@ -739,6 +742,7 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 	const modeWorkspaceUploads = isEditing
 		? editWorkspaceUploads
 		: composeWorkspaceUploads;
+	const forkStaged = useForkStagedFiles(chatId, !isEditing);
 	// The attachments of a send in flight. Until the send settles, the composer
 	// hides them and all workspace uploads, and shows attachments added since.
 	// An edit sets none, because the composer shows the compose draft during it.
@@ -796,7 +800,9 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 					const hasActiveUploads =
 						attachments.some((file) =>
 							isUploadInProgress(uploadStates.get(file)),
-						) || visibleWorkspaceUploads.some(isWorkspaceUploadInProgress);
+						) ||
+						visibleWorkspaceUploads.some(isWorkspaceUploadInProgress) ||
+						forkStaged.isUploading;
 					if (hasActiveUploads) {
 						toast.warning("Wait for file uploads to finish before sending.");
 						return;
@@ -853,19 +859,25 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 							? pendingWorkspaceUploads
 							: undefined;
 					setSubmittedAttachments(isEditing ? null : attachments);
+					const forkStagedFileIds = forkStaged.sendableIds;
+					forkStaged.markSent(forkStagedFileIds);
 					try {
 						await onSend({
 							message,
 							attachments: attachmentsArg,
 							workspaceUploads: workspaceUploadsArg,
+							forkStagedFileIds:
+								forkStagedFileIds.length > 0 ? forkStagedFileIds : undefined,
 							busyBehavior,
 						});
 					} catch {
 						// Attachments preserved for retry on failure.
 						setSubmittedAttachments(null);
+						forkStaged.refresh();
 						return;
 					}
 					setSubmittedAttachments(null);
+					forkStaged.refresh();
 					if (isEditing) {
 						editAttachments.resetAttachments();
 						resetEditWorkspaceUploads();
@@ -894,6 +906,18 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 					: undefined,
 				onRemove: handleRemoveWorkspaceUpload,
 			}}
+			forkStagedFiles={
+				forkStaged.isActive
+					? {
+							entries: forkStaged.entries,
+							onStage:
+								canUploadWorkspaceFiles || isInputDisabled
+									? undefined
+									: forkStaged.stage,
+							onRemove: forkStaged.remove,
+						}
+					: undefined
+			}
 			inputRef={inputRef}
 			initialValue={initialValue}
 			initialEditorState={initialEditorState}
