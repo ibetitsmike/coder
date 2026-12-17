@@ -1180,6 +1180,9 @@ func (tx *Tx) EditQueuedMessage(input EditQueuedMessageInput) (EditQueuedMessage
 	}
 	var result EditQueuedMessageResult
 	if input.Content != nil {
+		if err := tx.forkEditQueuedStagedFiles(row.ID, row.Content, input.ForkStagedFileIDs); err != nil {
+			return EditQueuedMessageResult{}, err
+		}
 		modelConfig := row.ModelConfigID
 		if input.ModelConfigIDOverride.Valid {
 			modelConfig = input.ModelConfigIDOverride
@@ -1199,9 +1202,6 @@ func (tx *Tx) EditQueuedMessage(input EditQueuedMessageInput) (EditQueuedMessage
 			return EditQueuedMessageResult{}, xerrors.Errorf("update queued content: %w", err)
 		}
 		if err := LinkFiles(tx.ctx, tx.store, tx.chatID, input.FileIDs, input.MaxFileLinks); err != nil {
-			return EditQueuedMessageResult{}, err
-		}
-		if err := tx.forkEditQueuedStagedFiles(row.ID, input.ForkStagedFileIDs); err != nil {
 			return EditQueuedMessageResult{}, err
 		}
 	}
