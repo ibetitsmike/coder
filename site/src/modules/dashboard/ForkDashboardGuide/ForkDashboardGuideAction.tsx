@@ -140,6 +140,8 @@ const takeAction = async (
 			const chat = await mutation.mutationFn({
 				organization_id: target.organization.id,
 				content: [{ type: "text", text: target.message }],
+				// Match the Agents page so the chat keeps browser-only tools.
+				client_type: "ui",
 			});
 			mutation.onSuccess();
 			return { href: `/agents/${chat.id}`, label: "Open the chat" };
