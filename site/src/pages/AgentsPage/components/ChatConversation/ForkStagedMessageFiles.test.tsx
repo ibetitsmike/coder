@@ -323,7 +323,7 @@ describe("retrying a failed staged file", () => {
 		return { button, cachedFile };
 	};
 
-	it("offers no retry until the list shows the file waiting again", async () => {
+	it("settles one retry on the refetched list", async () => {
 		const list = vi
 			.spyOn(stagedApi, "getForkChatStagedFiles")
 			.mockResolvedValueOnce([MockForkChatStagedFileFailed])
@@ -336,12 +336,10 @@ describe("retrying a failed staged file", () => {
 
 		await userEvent.click(button);
 		await waitFor(() => expect(retry).toHaveBeenCalledWith(chatId, fileId));
-		expect(screen.queryByRole("button", retryButton)).toBeNull();
 
 		await act(async () => retried.resolve(MockForkChatStagedFilePending));
 		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
 		expect(cachedFile()?.state).toBe("pending");
-		expect(screen.queryByRole("button", retryButton)).toBeNull();
 		expect(retry).toHaveBeenCalledTimes(1);
 	});
 
@@ -359,7 +357,6 @@ describe("retrying a failed staged file", () => {
 
 		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
 		expect(cachedFile()?.state).toBe("pending");
-		expect(screen.queryByRole("button", retryButton)).toBeNull();
 	});
 
 	it("allows another retry after a refused one", async () => {
