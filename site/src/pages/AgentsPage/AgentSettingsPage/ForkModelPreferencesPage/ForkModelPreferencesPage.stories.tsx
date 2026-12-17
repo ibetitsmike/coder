@@ -14,6 +14,7 @@ import {
 } from "#/testHelpers/chatModels";
 import {
 	MockDefaultOrganization,
+	MockOrganization2,
 	MockUserMember,
 	mockApiError,
 } from "#/testHelpers/entities";
@@ -94,6 +95,22 @@ export const NoModels: Story = {
 		queries: [
 			catalog([model("off", "Disabled model", { enabled: false })]),
 			preferences([]),
+		],
+	},
+};
+
+// With more than one organization, the page shows the labeled Organization
+// control.
+export const MultipleOrganizations: Story = {
+	parameters: {
+		user: {
+			...MockUserMember,
+			organization_ids: [orgId, MockOrganization2.id],
+		},
+		organizations: [MockDefaultOrganization, MockOrganization2],
+		queries: [
+			catalog([model("alpha", "Alpha"), model("beta", "Beta")]),
+			preferences([{ model_id: "beta", preference: "favorite" }]),
 		],
 	},
 };

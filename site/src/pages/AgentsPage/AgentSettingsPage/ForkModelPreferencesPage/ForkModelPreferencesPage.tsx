@@ -12,10 +12,7 @@ import {
 } from "#/api/queries/forkChatModelPreferences";
 import { ErrorAlert } from "#/components/Alert/ErrorAlert";
 import { Button } from "#/components/Button/Button";
-import {
-	getOrganizationLabel,
-	OrganizationAutocomplete,
-} from "#/components/OrganizationAutocomplete/OrganizationAutocomplete";
+import { OrganizationAutocomplete } from "#/components/OrganizationAutocomplete/OrganizationAutocomplete";
 import {
 	Table,
 	TableBody,
@@ -143,8 +140,8 @@ const ForkModelPreferencesPage: React.FC = () => {
 				<OrganizationAutocomplete
 					value={organization}
 					options={organizations}
-					ariaLabel={`Organization ${getOrganizationLabel(organization, organizations)}`}
-					triggerClassName="w-60"
+					label="Organization"
+					triggerClassName="w-80"
 					optionsTabbable
 					onChange={(next) => {
 						if (next) {

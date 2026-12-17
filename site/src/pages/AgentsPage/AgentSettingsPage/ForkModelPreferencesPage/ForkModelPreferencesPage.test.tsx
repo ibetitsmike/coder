@@ -200,6 +200,32 @@ describe("ForkModelPreferencesPage", () => {
 		);
 	});
 
+	it("switches the organization with the Organization control", async () => {
+		const { getPreferences, router } = renderPage();
+		const user = userEvent.setup();
+		await user.click(
+			await screen.findByRole("combobox", {
+				name: `Organization: ${MockDefaultOrganization.display_name}`,
+			}),
+		);
+		await user.click(
+			await screen.findByRole("option", {
+				name: new RegExp(MockOrganization2.display_name),
+			}),
+		);
+		await waitFor(() =>
+			expect(router.state.location.search).toBe(
+				`?org=${MockOrganization2.name}`,
+			),
+		);
+		await waitFor(() =>
+			expect(getPreferences).toHaveBeenCalledWith(
+				MockOrganization2.id,
+				expect.anything(),
+			),
+		);
+	});
+
 	it("shows a toast and keeps the stored value when a save fails", async () => {
 		const { update } = renderPage();
 		update.mockRejectedValueOnce(new Error("boom"));
