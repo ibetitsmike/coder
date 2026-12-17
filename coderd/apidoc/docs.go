@@ -32848,7 +32848,8 @@ const docTemplate = `{
                 "fork-task-tool",
                 "fork-tool-ordering",
                 "fork-mcp-schema-compat",
-                "fork-chat-scratch"
+                "fork-chat-scratch",
+                "fork-mcp-availability"
             ],
             "x-enum-comments": {
                 "ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
@@ -32914,6 +32915,7 @@ const docTemplate = `{
                 "",
                 "",
                 "",
+                "",
                 ""
             ],
             "x-enum-varnames": [
@@ -32958,7 +32960,8 @@ const docTemplate = `{
                 "ExperimentForkTaskTool",
                 "ExperimentForkToolOrdering",
                 "ExperimentForkMCPSchemaCompat",
-                "ExperimentForkChatScratch"
+                "ExperimentForkChatScratch",
+                "ExperimentForkMCPAvailability"
             ]
         },
         "codersdk.ExperimentRule": {

@@ -32,6 +32,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkToolOrdering,
 	ExperimentForkMCPSchemaCompat,
 	ExperimentForkChatScratch,
+	ExperimentForkMCPAvailability,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -137,12 +138,18 @@ const ExperimentForkMCPSchemaCompat Experiment = "fork-mcp-schema-compat"
 // chats that share a workspace do not overwrite each other's temporary files.
 const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
 
+// ExperimentForkMCPAvailability tells the user and the model which selected
+// or required MCP servers are unavailable in a step, and why, while the tools
+// of the healthy servers stay usable.
+const ExperimentForkMCPAvailability Experiment = "fork-mcp-availability"
+
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".
 var forkExperimentDisplayNames = map[Experiment]string{
 	ExperimentForkHTMLAttachments: "Fork HTML Attachments",
 	ExperimentForkAPNsPush:        "Fork APNs Push",
 	ExperimentForkMCPSchemaCompat: "Fork MCP Schema Compat",
+	ExperimentForkMCPAvailability: "Fork MCP Availability",
 }
 
 // forkExperimentDisplayName returns the display name of a fork experiment
