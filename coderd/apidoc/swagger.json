@@ -5450,6 +5450,47 @@
 				}
 			}
 		},
+		"/api/v2/chats/fork/organizations/{organization}/dashboard-guide/confirm": {
+			"post": {
+				"description": "Checks the user's current permissions for a guide action the user confirmed, and audits the confirmation. It takes no action: the dashboard then takes it through the action's own endpoint.",
+				"consumes": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Confirm a dashboard guide action",
+				"operationId": "confirm-a-dashboard-guide-action",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Organization ID",
+						"name": "organization",
+						"in": "path",
+						"required": true
+					},
+					{
+						"description": "Confirmed action",
+						"name": "request",
+						"in": "body",
+						"required": true,
+						"schema": {
+							"$ref": "#/definitions/codersdk.ForkDashboardGuideConfirmRequest"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "No Content"
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				],
+				"x-apidocgen": {
+					"skip": true
+				}
+			}
+		},
 		"/api/v2/chats/fork/organizations/{organization}/members/{user}/agent-definitions": {
 			"get": {
 				"produces": ["application/json"],
@@ -30697,6 +30738,27 @@
 							"$ref": "#/definitions/codersdk.ForkDashboardGuideID"
 						}
 					]
+				}
+			}
+		},
+		"codersdk.ForkDashboardGuideConfirmRequest": {
+			"type": "object",
+			"properties": {
+				"guide_id": {
+					"$ref": "#/definitions/codersdk.ForkDashboardGuideID"
+				},
+				"name": {
+					"description": "Name is the workspace name of create_workspace, or the display name of\nthe server of add_mcp_server.",
+					"type": "string"
+				},
+				"template_id": {
+					"description": "TemplateID is the template of a create_workspace action.",
+					"type": "string",
+					"format": "uuid"
+				},
+				"url": {
+					"description": "URL is the server URL of add_mcp_server.",
+					"type": "string"
 				}
 			}
 		},
