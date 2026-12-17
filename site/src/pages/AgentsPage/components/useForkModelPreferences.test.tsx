@@ -161,4 +161,47 @@ describe("useForkModelPreferences", () => {
 		await waitFor(() => expect(toastError).toHaveBeenCalled());
 		expect(result.current?.values.size).toBe(0);
 	});
+
+	it("offers a retry when the first load fails", async () => {
+		const get = vi
+			.spyOn(preferencesApi, "getChatModelPreferences")
+			.mockRejectedValueOnce(new Error("boom"))
+			.mockResolvedValue([{ model_id: "alpha", preference: "favorite" }]);
+		const { result } = renderPreferences(["fork-model-preferences"], orgId);
+		await waitFor(() => expect(result.current?.retryLoad).toBeDefined());
+		expect(result.current?.values.size).toBe(0);
+
+		act(() => result.current?.retryLoad?.());
+		await waitFor(() =>
+			expect(result.current?.values.get("alpha")).toBe("favorite"),
+		);
+		expect(result.current?.retryLoad).toBeUndefined();
+		expect(get).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps the cached preferences when a refetch fails", async () => {
+		const get = vi
+			.spyOn(preferencesApi, "getChatModelPreferences")
+			.mockResolvedValueOnce([{ model_id: "alpha", preference: "hidden" }])
+			.mockRejectedValue(new Error("boom"));
+		const { result, queryClient } = renderPreferences(
+			["fork-model-preferences"],
+			orgId,
+		);
+		await waitFor(() =>
+			expect(result.current?.values.get("alpha")).toBe("hidden"),
+		);
+
+		await act(() =>
+			queryClient.refetchQueries({
+				queryKey: chatModelPreferences(orgId).queryKey,
+			}),
+		);
+		await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+		expect(
+			queryClient.getQueryState(chatModelPreferences(orgId).queryKey)?.status,
+		).toBe("error");
+		expect(result.current?.values.get("alpha")).toBe("hidden");
+		expect(result.current?.retryLoad).toBeUndefined();
+	});
 });

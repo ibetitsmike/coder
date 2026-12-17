@@ -26,6 +26,7 @@ import {
 	arrangeForkModelOptions,
 	ForkModelOptionActions,
 	type ForkModelPreferences,
+	useForkToggleFocus,
 } from "#/modules/aiModels/ForkModelPreferences";
 import { formatReasoningEffort } from "#/modules/aiModels/helpers";
 import { ProviderIcon } from "#/modules/aiModels/ProviderIcon";
@@ -150,9 +151,17 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 			option,
 			getProviderLabel(option, formatProviderLabel),
 		).includes(query);
-	const arranged = preferences
-		? arrangeForkModelOptions(options, preferences.values, showAllModels, value)
-		: undefined;
+	const arranged =
+		preferences && !preferences.retryLoad
+			? arrangeForkModelOptions(
+					options,
+					preferences.values,
+					showAllModels,
+					value,
+				)
+			: undefined;
+	const { containerRef: toggleFocusRef, remember: rememberToggleFocus } =
+		useForkToggleFocus(open);
 	const favoriteOptions = (arranged?.favorites ?? []).filter(matchesQuery);
 	const optionsByProvider = (() => {
 		const grouped = new Map<string, ModelSelectorOption[]>();
@@ -186,11 +195,15 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 				}
 			}}
 			actions={
+				arranged &&
 				preferences && (
 					<ForkModelOptionActions
 						modelName={option.displayName}
 						preference={preferences.values.get(option.id)}
-						onChange={(next) => preferences.onChange(option.id, next)}
+						onChange={(next) => {
+							rememberToggleFocus();
+							preferences.onChange(option.id, next);
+						}}
 					/>
 				)
 			}
@@ -260,6 +273,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 				}}
 			>
 				<Command
+					ref={toggleFocusRef}
 					shouldFilter={false}
 					label="Search models"
 					className="**:[[cmdk-input-wrapper]]:border-b **:[[cmdk-input-wrapper]]:px-3 **:[[cmdk-input-wrapper]]:py-2 [&_[cmdk-input-wrapper]>svg]:size-3.5"
@@ -351,6 +365,17 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 									{showAllModels
 										? "Hide hidden models"
 										: `Show all (${arranged.hiddenCount} hidden)`}
+								</CommandItem>
+							</CommandGroup>
+						)}
+						{preferences?.retryLoad && (
+							<CommandGroup className="border-t p-1">
+								<CommandItem
+									value="__retry_preferences__"
+									onSelect={preferences.retryLoad}
+									className="px-2 py-1 text-xs font-medium text-content-secondary data-[selected=true]:bg-surface-tertiary"
+								>
+									Couldn't load your model preferences. Retry
 								</CommandItem>
 							</CommandGroup>
 						)}

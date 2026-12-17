@@ -16,8 +16,9 @@ import { useForkExperiment } from "./ChatElements/tools/forkToolUtils";
 /**
  * Returns the caller's model preferences in the organization for
  * ModelSelector, or undefined while the experiment is off, the organization
- * is unknown or the preferences have not loaded, so the picker then shows
- * every model as before.
+ * is unknown or the preferences are loading, so the picker then shows every
+ * model as before. When the first load fails, the result has no values and
+ * a retryLoad; a failed refetch keeps the cached values.
  */
 export const useForkModelPreferences = (
 	organizationId: string | undefined,
@@ -37,12 +38,25 @@ export const useForkModelPreferences = (
 			);
 		},
 	});
-	if (!isEnabled || !organizationId || !query.data) {
+	if (!isEnabled || !organizationId) {
 		return undefined;
+	}
+	const onChange = (modelId: string, preference: ChatModelPreferenceValue) =>
+		mutation.mutate({ organizationId, modelId, preference });
+	if (!query.data) {
+		if (!query.isError) {
+			return undefined;
+		}
+		return {
+			values: new Map(),
+			onChange,
+			retryLoad: () => {
+				void query.refetch();
+			},
+		};
 	}
 	return {
 		values: new Map(query.data.map((pref) => [pref.model_id, pref.preference])),
-		onChange: (modelId: string, preference: ChatModelPreferenceValue) =>
-			mutation.mutate({ organizationId, modelId, preference }),
+		onChange,
 	};
 };

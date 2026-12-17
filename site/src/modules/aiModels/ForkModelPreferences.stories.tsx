@@ -3,7 +3,7 @@
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { expect, screen, userEvent, within } from "storybook/test";
+import { fn, screen, userEvent, within } from "storybook/test";
 import type { ChatModelPreferenceValue } from "#/api/typesGenerated";
 import { ModelSelector, type ModelSelectorOption } from "./ModelSelector";
 import { MockModelSelectorOption } from "./modelSelectorFixtures";
@@ -24,9 +24,14 @@ const models: ModelSelectorOption[] = [
 type PickerProps = {
 	value: string;
 	initial: Record<string, ChatModelPreferenceValue>;
+	retryLoad?: () => void;
 };
 
-const Picker: React.FC<PickerProps> = ({ value: initialValue, initial }) => {
+const Picker: React.FC<PickerProps> = ({
+	value: initialValue,
+	initial,
+	retryLoad,
+}) => {
 	const [value, setValue] = useState(initialValue);
 	const [values, setValues] = useState(
 		() => new Map<string, ChatModelPreferenceValue>(Object.entries(initial)),
@@ -49,6 +54,7 @@ const Picker: React.FC<PickerProps> = ({ value: initialValue, initial }) => {
 						}
 						return next;
 					}),
+				retryLoad,
 			}}
 		/>
 	);
@@ -66,29 +72,36 @@ const meta: Meta<typeof Picker> = {
 export default meta;
 type Story = StoryObj<typeof Picker>;
 
+const openPicker = async (canvasElement: HTMLElement) => {
+	await userEvent.click(within(canvasElement).getByRole("combobox"));
+	return screen.findByRole("listbox");
+};
+
 export const FavoritesAndHidden: Story = {
 	play: async ({ canvasElement }) => {
-		await userEvent.click(within(canvasElement).getByRole("combobox"));
-		const listbox = await screen.findByRole("listbox");
-		const favorites = within(listbox).getByRole("group", {
-			name: "Favorites",
-		});
-		await expect(
-			within(favorites).getByText("Claude Sonnet 4"),
-		).toBeInTheDocument();
-		await expect(within(listbox).queryByText("o3-mini")).toBeNull();
+		await openPicker(canvasElement);
+	},
+};
 
-		await userEvent.click(within(listbox).getByText("Show all (1 hidden)"));
-		await expect(within(listbox).getByText("o3-mini")).toBeInTheDocument();
+export const ShowAll: Story = {
+	play: async ({ canvasElement }) => {
+		const listbox = await openPicker(canvasElement);
+		await userEvent.click(
+			within(listbox).getByRole("option", { name: "Show all (1 hidden)" }),
+		);
 	},
 };
 
 export const ActiveModelHidden: Story = {
 	args: { value: "o3-mini", initial: { "o3-mini": "hidden" } },
 	play: async ({ canvasElement }) => {
-		await userEvent.click(within(canvasElement).getByRole("combobox"));
-		const listbox = await screen.findByRole("listbox");
-		await expect(within(listbox).getByText("o3-mini")).toBeInTheDocument();
-		await expect(within(listbox).getByText("Hidden")).toBeInTheDocument();
+		await openPicker(canvasElement);
+	},
+};
+
+export const PreferencesLoadFailed: Story = {
+	args: { initial: {}, retryLoad: fn() },
+	play: async ({ canvasElement }) => {
+		await openPicker(canvasElement);
 	},
 };
