@@ -50,20 +50,27 @@ Leaving the guide's pages or closing the panel removes the outline.
 
 ## Take an action from the panel
 
-Under "Show me", the panel offers to take the guide's action for you:
+Under "Show me", the panel offers to take the guide's action for you.
+First pick the organization. It starts on the one the panel asks, and it lists each organization by its unique name.
 
-- Create a workspace: pick a template and type the new workspace name.
+- Create a workspace: pick a template of that organization and type the new workspace name. The panel names each template by its unique name, so two templates with the same display name stay apart. When the organization has no template you can use, the panel says so.
 - Start a chat: type the first message.
 - Add an MCP server: type the server name and its origin, such as `https://mcp.example.com`, and pick the path `/mcp` or `/sse`.
 
-"Review" opens a dialog that lists the exact target.
+"Review" opens a dialog that lists the exact target, starting with the organization.
 The panel freezes that target when you select "Review", so the dialog shows what it sends.
+A chat message keeps its line breaks and indentation in the dialog.
+Switching the organization drops the template you picked and closes the review, so a confirmation never goes to an organization you did not review.
 "Cancel" or Escape closes the dialog and sends nothing. Escape in the dialog doesn't close the panel.
 "Confirm" sends the target to the confirm endpoint below.
 Only when that answers 204 does the panel take the action, with the same target, through the endpoint the dashboard uses for it:
 `POST /api/v2/users/me/workspaces`, `POST /api/v2/chats` or `POST /api/v2/organizations/{organization}/mcp-servers`.
 When the confirmation or the action fails, the panel shows the error, and a failed confirmation sends no action.
-After the action, the panel links to the new workspace, the new chat or the MCP servers page.
+After the action, the panel refreshes the workspace, chat or MCP server lists, as the dashboard's own forms do, and links to the new workspace, the new chat or the MCP servers page.
+
+The panel adds an MCP server as the add form does by default: enabled, with no authentication, and "Default off", so each user turns it on.
+The dialog shows the server's slug, URL, transport, authentication, enabled state and availability.
+The slug comes from the server name, or from the origin's host when the name has no ASCII letters or digits.
 
 The panel checks the server origin as the confirm endpoint does, and "Review" stays disabled for an origin with credentials, a path, a query or a fragment.
 

@@ -85,7 +85,7 @@ const meta: Meta<typeof ForkDashboardGuide> = {
 		spyOn(forkDashboardGuideApi, "ask").mockResolvedValue({
 			answer: "Open the Workspaces page and choose New workspace.",
 		});
-		spyOn(API, "getTemplatesByOrganization").mockResolvedValue([MockTemplate]);
+		spyOn(API, "getTemplates").mockResolvedValue([MockTemplate]);
 	},
 };
 
@@ -241,7 +241,7 @@ const reviewChat = async (canvasElement: HTMLElement) => {
 	const canvas = await ask(canvasElement, "How do I start a chat?");
 	await userEvent.type(
 		await canvas.findByLabelText("Message"),
-		"Summarize the synthetic fixture.",
+		"Summarize the synthetic fixture.{Enter}  Keep this line indented.",
 	);
 	await userEvent.click(canvas.getByRole("button", { name: "Review" }));
 	return screen.findByRole("button", { name: "Confirm" });
@@ -251,6 +251,43 @@ export const ActionReview: Story = {
 	beforeEach: answerWithGuide("start_chat"),
 	play: async ({ canvasElement }) => {
 		await reviewChat(canvasElement);
+	},
+};
+
+export const ActionNoTemplates: Story = {
+	beforeEach: () => {
+		answerWithGuide("create_workspace")();
+		spyOn(API, "getTemplates").mockResolvedValue([]);
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I create a workspace?");
+		await canvas.findByText(/No templates you can use/);
+	},
+};
+
+const fillServer = async (canvasElement: HTMLElement, origin: string) => {
+	const canvas = await ask(canvasElement, "How do I add an MCP server?");
+	await userEvent.type(
+		await canvas.findByLabelText("Server name"),
+		"Synthetic MCP",
+	);
+	await userEvent.type(canvas.getByLabelText("Server origin"), origin);
+	return canvas;
+};
+
+export const ActionInvalidOrigin: Story = {
+	beforeEach: answerWithGuide("add_mcp_server"),
+	play: async ({ canvasElement }) => {
+		await fillServer(canvasElement, "https://user:secret@mcp.example.com");
+	},
+};
+
+export const ActionServerReview: Story = {
+	beforeEach: answerWithGuide("add_mcp_server"),
+	play: async ({ canvasElement }) => {
+		const canvas = await fillServer(canvasElement, "https://mcp.example.com");
+		await userEvent.click(canvas.getByRole("button", { name: "Review" }));
+		await screen.findByText(/users must opt in/);
 	},
 };
 
@@ -276,15 +313,7 @@ export const ActionDone: Story = {
 		);
 	},
 	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I add an MCP server?");
-		await userEvent.type(
-			await canvas.findByLabelText("Server name"),
-			"Synthetic MCP",
-		);
-		await userEvent.type(
-			canvas.getByLabelText("Server origin"),
-			"https://mcp.example.com",
-		);
+		const canvas = await fillServer(canvasElement, "https://mcp.example.com");
 		await userEvent.click(canvas.getByRole("button", { name: "Review" }));
 		await userEvent.click(
 			await screen.findByRole("button", { name: "Confirm" }),

@@ -1,11 +1,20 @@
 import { useId, useRef, useState } from "react";
-import { useMutation, useQuery } from "react-query";
+import {
+	type QueryClient,
+	useMutation,
+	useQuery,
+	useQueryClient,
+} from "react-query";
 import { Link } from "react-router";
-import { API } from "#/api/api";
 import { forkDashboardGuideApi } from "#/api/forkDashboardGuide";
+import { createChat, createMCPServerConfig } from "#/api/queries/chats";
+import { templates as templatesQuery } from "#/api/queries/templates";
+import { createWorkspace } from "#/api/queries/workspaces";
 import type {
 	ForkDashboardGuideConfirmRequest,
 	ForkDashboardGuideID,
+	Organization,
+	Template,
 } from "#/api/typesGenerated";
 import { ErrorAlert } from "#/components/Alert/ErrorAlert";
 import { Button } from "#/components/Button/Button";
@@ -15,6 +24,7 @@ import { Label } from "#/components/Label/Label";
 import { RadioGroup, RadioGroupItem } from "#/components/RadioGroup/RadioGroup";
 import { Textarea } from "#/components/Textarea/Textarea";
 import {
+	AVAILABILITY_LABELS,
 	buildCreateMCPServerConfigRequest,
 	buildInitialMCPServerFormValues,
 	slugify,
@@ -23,6 +33,17 @@ import {
 /** The server paths the guide adds, with their transport. The server accepts only these. */
 const serverPaths = { "/mcp": "streamable_http", "/sse": "sse" } as const;
 type ServerPath = keyof typeof serverPaths;
+const isServerPath = (value: string): value is ServerPath =>
+	Object.hasOwn(serverPaths, value);
+/** The guide adds servers as the MCP form does by default: enabled, and off until a user opts in. */
+const serverAvailability = "default_off";
+
+/** Names an organization or template by its unique name, with its display name when it has another one. */
+const uniqueLabel = ({
+	name,
+	display_name,
+}: Pick<Organization | Template, "name" | "display_name">): string =>
+	display_name && display_name !== name ? `${display_name} (${name})` : name;
 
 /**
  * Returns the server URL of an origin and a fixed path, or undefined when the
@@ -53,7 +74,8 @@ export const forkDashboardGuideServerURL = (
 	return `${url.origin}${path}`;
 };
 
-type Target =
+/** The organization is part of every target, so a confirmation never goes to an organization the user did not review. */
+type Target = { organizationId: string; organizationName: string } & (
 	| {
 			guideId: "create_workspace";
 			templateId: string;
@@ -61,7 +83,18 @@ type Target =
 			name: string;
 	  }
 	| { guideId: "start_chat"; message: string }
-	| { guideId: "add_mcp_server"; name: string; url: string; path: ServerPath };
+	| {
+			guideId: "add_mcp_server";
+			name: string;
+			slug: string;
+			url: string;
+			path: ServerPath;
+	  }
+);
+
+/** The slug of a server name, or of its host when the name has no ASCII letters or digits. */
+const serverSlug = (name: string, url: string): string =>
+	slugify(name) || slugify(new URL(url).hostname);
 
 const confirmRequest = (target: Target): ForkDashboardGuideConfirmRequest => {
 	switch (target.guideId) {
@@ -78,64 +111,92 @@ const confirmRequest = (target: Target): ForkDashboardGuideConfirmRequest => {
 	}
 };
 
-/** Takes the action through the endpoint the dashboard uses for it, which checks permissions again and audits it. */
+/**
+ * Takes the action through the mutation the dashboard uses for it. Its
+ * endpoint checks permissions again and audits it, and its success refreshes
+ * the lists that show the new resource.
+ */
 const takeAction = async (
-	organizationId: string,
+	queryClient: QueryClient,
 	target: Target,
 ): Promise<{ href: string; label: string }> => {
 	switch (target.guideId) {
 		case "create_workspace": {
-			const workspace = await API.createWorkspace("me", {
+			const mutation = createWorkspace(queryClient);
+			const workspace = await mutation.mutationFn({
+				userId: "me",
 				template_id: target.templateId,
 				name: target.name,
 			});
+			await mutation.onSuccess();
 			return {
 				href: `/@${workspace.owner_name}/${workspace.name}`,
 				label: "Open the workspace",
 			};
 		}
 		case "start_chat": {
-			const chat = await API.experimental.createChat({
-				organization_id: organizationId,
+			const mutation = createChat(queryClient);
+			const chat = await mutation.mutationFn({
+				organization_id: target.organizationId,
 				content: [{ type: "text", text: target.message }],
 			});
+			mutation.onSuccess();
 			return { href: `/agents/${chat.id}`, label: "Open the chat" };
 		}
-		case "add_mcp_server":
-			await API.experimental.createMCPServerConfig(
-				organizationId,
+		case "add_mcp_server": {
+			const mutation = createMCPServerConfig(
+				queryClient,
+				target.organizationId,
+			);
+			await mutation.mutationFn(
 				buildCreateMCPServerConfigRequest({
 					...buildInitialMCPServerFormValues(),
 					displayName: target.name,
-					slug: slugify(target.name),
+					slug: target.slug,
 					url: target.url,
 					transport: serverPaths[target.path],
+					availability: serverAvailability,
+					enabled: true,
 				}),
 			);
+			await mutation.onSuccess();
 			return { href: "/ai/settings/mcp-servers", label: "Open MCP servers" };
+		}
 	}
 };
 
 const describeTarget = (target: Target): [string, [string, string][]] => {
+	const organization: [string, string] = [
+		"Organization",
+		target.organizationName,
+	];
 	switch (target.guideId) {
 		case "create_workspace":
 			return [
 				"Create this workspace?",
 				[
+					organization,
 					["Template", target.templateName],
 					["Workspace name", target.name],
 				],
 			];
 		case "start_chat":
-			return ["Start this chat?", [["Message", target.message]]];
+			return ["Start this chat?", [organization, ["Message", target.message]]];
 		case "add_mcp_server":
 			return [
 				"Add this MCP server?",
 				[
+					organization,
 					["Server name", target.name],
+					["Slug", target.slug],
 					["URL", target.url],
 					["Transport", serverPaths[target.path]],
 					["Authentication", "None"],
+					["Enabled", "Yes"],
+					[
+						"Availability",
+						`${AVAILABILITY_LABELS[serverAvailability]}: users must opt in`,
+					],
 				],
 			];
 	}
@@ -143,7 +204,9 @@ const describeTarget = (target: Target): [string, [string, string][]] => {
 
 type ForkDashboardGuideActionProps = {
 	guideId: ForkDashboardGuideID;
-	organizationId: string;
+	/** The organizations the user is a member of. */
+	organizations: readonly Organization[];
+	defaultOrganizationId: string;
 };
 
 /**
@@ -153,7 +216,8 @@ type ForkDashboardGuideActionProps = {
  */
 export const ForkDashboardGuideAction: React.FC<
 	ForkDashboardGuideActionProps
-> = ({ guideId, organizationId }) => {
+> = ({ guideId, organizations, defaultOrganizationId }) => {
+	const [organizationId, setOrganizationId] = useState(defaultOrganizationId);
 	const [templateId, setTemplateId] = useState("");
 	const [name, setName] = useState("");
 	const [message, setMessage] = useState("");
@@ -164,46 +228,72 @@ export const ForkDashboardGuideAction: React.FC<
 	const [isReviewing, setIsReviewing] = useState(false);
 	const reviewRef = useRef<HTMLButtonElement>(null);
 	const id = useId();
+	const queryClient = useQueryClient();
 	const templates = useQuery({
-		queryKey: ["forkDashboardGuide", "templates", organizationId],
-		queryFn: () => API.getTemplatesByOrganization(organizationId),
+		...templatesQuery({
+			q: `organization:${organizationId} deprecated:false`,
+		}),
 		enabled: guideId === "create_workspace",
 	});
 	const action = useMutation({
 		mutationFn: async (target: Target) => {
 			await forkDashboardGuideApi.confirm(
-				organizationId,
+				target.organizationId,
 				confirmRequest(target),
 			);
-			return takeAction(organizationId, target);
+			return takeAction(queryClient, target);
 		},
 		onSettled: () => setIsReviewing(false),
 	});
 
+	const organization = organizations.find((o) => o.id === organizationId);
 	const serverURL = forkDashboardGuideServerURL(origin, path);
-	const template = templates.data?.find((t) => t.id === templateId);
+	const template = templates.data?.find(
+		(t) => t.id === templateId && t.organization_id === organizationId,
+	);
 	const trimmedName = name.trim();
 	const target = ((): Target | undefined => {
+		if (!organization) {
+			return undefined;
+		}
+		const scope = {
+			organizationId: organization.id,
+			organizationName: uniqueLabel(organization),
+		};
 		switch (guideId) {
 			case "create_workspace":
 				return template && trimmedName
 					? {
+							...scope,
 							guideId,
 							templateId: template.id,
-							templateName: template.display_name || template.name,
+							templateName: uniqueLabel(template),
 							name: trimmedName,
 						}
 					: undefined;
 			case "start_chat":
 				return message.trim()
-					? { guideId, message: message.trim() }
+					? { ...scope, guideId, message: message.trim() }
 					: undefined;
 			case "add_mcp_server":
 				return trimmedName && serverURL
-					? { guideId, name: trimmedName, url: serverURL, path }
+					? {
+							...scope,
+							guideId,
+							name: trimmedName,
+							slug: serverSlug(trimmedName, serverURL),
+							url: serverURL,
+							path,
+						}
 					: undefined;
 		}
 	})();
+	// A review holds only while its organization is still the selected one
+	// and the user is still a member of it.
+	const isReviewCurrent =
+		pending !== undefined &&
+		pending.organizationId === organizationId &&
+		organization !== undefined;
 	const [title, rows] = pending ? describeTarget(pending) : ["", []];
 
 	return (
@@ -219,6 +309,26 @@ export const ForkDashboardGuideAction: React.FC<
 			}}
 		>
 			<p className="m-0 font-semibold">Or let the guide do it</p>
+			<Label id={`${id}-organization`}>Organization</Label>
+			<RadioGroup
+				aria-labelledby={`${id}-organization`}
+				value={organizationId}
+				onValueChange={(value) => {
+					setOrganizationId(value);
+					setTemplateId("");
+					setIsReviewing(false);
+					action.reset();
+				}}
+			>
+				{organizations.map((o) => (
+					<div key={o.id} className="flex items-center gap-2">
+						<RadioGroupItem id={`${id}-org-${o.id}`} value={o.id} />
+						<Label htmlFor={`${id}-org-${o.id}`} className="font-normal">
+							{uniqueLabel(o)}
+						</Label>
+					</div>
+				))}
+			</RadioGroup>
 			{guideId === "create_workspace" && (
 				<>
 					<Label id={`${id}-template`}>Template</Label>
@@ -231,11 +341,22 @@ export const ForkDashboardGuideAction: React.FC<
 							<div key={t.id} className="flex items-center gap-2">
 								<RadioGroupItem id={`${id}-${t.id}`} value={t.id} />
 								<Label htmlFor={`${id}-${t.id}`} className="font-normal">
-									{t.display_name || t.name}
+									{uniqueLabel(t)}
 								</Label>
 							</div>
 						))}
 					</RadioGroup>
+					{templates.isLoading && (
+						<p className="m-0 text-xs text-content-secondary">
+							Loading templates...
+						</p>
+					)}
+					{templates.data?.length === 0 && (
+						<p className="m-0 text-xs text-content-secondary">
+							No templates you can use in this organization. Ask a template
+							admin to create one or to give you access.
+						</p>
+					)}
 					{templates.isError && <ErrorAlert error={templates.error} />}
 				</>
 			)}
@@ -285,7 +406,11 @@ export const ForkDashboardGuideAction: React.FC<
 					<RadioGroup
 						aria-labelledby={`${id}-path`}
 						value={path}
-						onValueChange={(value) => setPath(value as ServerPath)}
+						onValueChange={(value) => {
+							if (isServerPath(value)) {
+								setPath(value);
+							}
+						}}
 					>
 						{Object.entries(serverPaths).map(([value, transport]) => (
 							<div key={value} className="flex items-center gap-2">
@@ -314,14 +439,16 @@ export const ForkDashboardGuideAction: React.FC<
 				</Link>
 			)}
 			<ConfirmDialog
-				open={isReviewing}
+				open={isReviewing && isReviewCurrent}
 				title={title}
 				description={
 					<dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
 						{rows.map(([term, value]) => (
 							<div key={term} className="contents">
 								<dt>{term}</dt>
-								<dd className="m-0 break-all text-content-primary">{value}</dd>
+								<dd className="m-0 whitespace-pre-wrap break-all text-content-primary">
+									{value}
+								</dd>
 							</div>
 						))}
 					</dl>
@@ -330,7 +457,7 @@ export const ForkDashboardGuideAction: React.FC<
 				confirmText="Confirm"
 				confirmLoading={action.isPending}
 				onConfirm={() => {
-					if (isReviewing && pending && !action.isPending) {
+					if (isReviewing && isReviewCurrent && pending && !action.isPending) {
 						action.mutate(pending);
 					}
 				}}

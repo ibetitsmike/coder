@@ -326,7 +326,8 @@ const ForkDashboardGuidePanel: React.FC<{ hasTrigger: boolean }> = ({
 										<ForkDashboardGuideAction
 											key={guideId}
 											guideId={guideId}
-											organizationId={organization.id}
+											organizations={memberOrganizations}
+											defaultOrganizationId={organization.id}
 										/>
 									)}
 								</div>

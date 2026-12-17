@@ -1,15 +1,21 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
+import { useInfiniteQuery, useQuery } from "react-query";
 import { Link, Outlet } from "react-router";
 import { describe, expect, it, vi } from "vitest";
+import { infiniteChats, mcpServerConfigs } from "#/api/queries/chats";
+import { workspaces as workspacesQuery } from "#/api/queries/workspaces";
 import type { ForkDashboardGuideID } from "#/api/typesGenerated";
 import AddMCPServerPageView from "#/pages/AISettingsPage/MCPServersPage/AddMCPServerPage/AddMCPServerPageView";
 import MCPServersPageView from "#/pages/AISettingsPage/MCPServersPage/MCPServersPageView";
 import { MockChat, MockMCPServerConfig } from "#/testHelpers/chatEntities";
 import {
 	MockDefaultOrganization,
+	MockOrganization2,
 	MockPermissions,
+	MockTemplate,
+	MockUserOwner,
 	MockWorkspace,
 } from "#/testHelpers/entities";
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
@@ -30,12 +36,22 @@ const workspacesPage = (
 	</>
 );
 
+/** Mounts the lists that show the resources the guide creates. */
+const ResourceLists: React.FC = () => {
+	useQuery(workspacesQuery());
+	useQuery(mcpServerConfigs(MockDefaultOrganization.id));
+	useInfiniteQuery(infiniteChats());
+	return <h1>Home</h1>;
+};
+
 const setup = ({
 	guideId,
+	home = <h1>Home</h1>,
 	workspaces = workspacesPage,
 	confirmStatus = 204,
 }: {
 	guideId?: ForkDashboardGuideID;
+	home?: React.ReactNode;
 	workspaces?: React.ReactNode;
 	confirmStatus?: number;
 } = {}) => {
@@ -99,7 +115,7 @@ const setup = ({
 		</>,
 		{
 			children: [
-				{ index: true, element: <h1>Home</h1> },
+				{ index: true, element: home },
 				{
 					path: "workspaces",
 					element: workspaces,
@@ -292,17 +308,21 @@ describe("ForkDashboardGuide", () => {
 
 	const confirmPath = `/api/v2/chats/fork/organizations/${MockDefaultOrganization.id}/dashboard-guide/confirm`;
 
-	it.each<{
+	const actionCases: {
 		guideId: ForkDashboardGuideID;
 		fill: (user: ReturnType<typeof userEvent.setup>) => Promise<void>;
 		confirm: unknown;
 		action: { path: string; body: unknown };
-	}>([
+		/** The list that shows the new resource. */
+		listPath: string;
+	}[] = [
 		{
 			guideId: "create_workspace",
 			fill: async (user) => {
 				await user.click(
-					await screen.findByRole("radio", { name: "Test Template" }),
+					await screen.findByRole("radio", {
+						name: "Test Template (test-template)",
+					}),
 				);
 				await user.type(
 					screen.getByLabelText("New workspace name"),
@@ -318,6 +338,7 @@ describe("ForkDashboardGuide", () => {
 				path: "/api/v2/users/me/workspaces",
 				body: { template_id: "test-template", name: "synthetic" },
 			},
+			listPath: "/api/v2/workspaces",
 		},
 		{
 			guideId: "start_chat",
@@ -332,6 +353,7 @@ describe("ForkDashboardGuide", () => {
 					content: [{ type: "text", text: "Synthetic message" }],
 				},
 			},
+			listPath: "/api/v2/chats",
 		},
 		{
 			guideId: "add_mcp_server",
@@ -356,10 +378,15 @@ describe("ForkDashboardGuide", () => {
 					url: "https://mcp.example.com:8443/sse",
 					transport: "sse",
 					auth_type: "none",
+					availability: "default_off",
+					enabled: true,
 				}),
 			},
+			listPath: `/api/v2/organizations/${MockDefaultOrganization.id}/mcp-servers`,
 		},
-	])(
+	];
+
+	it.each(actionCases)(
 		"confirms $guideId, then takes it once with the same target",
 		async ({ guideId, fill, confirm, action }) => {
 			const { actions } = setup({ guideId });
@@ -372,6 +399,36 @@ describe("ForkDashboardGuide", () => {
 
 			await waitFor(() => expect(review).toHaveFocus());
 			expect(actions).toEqual([{ path: confirmPath, body: confirm }, action]);
+		},
+	);
+
+	it.each(actionCases)(
+		"refreshes the mounted list after it takes $guideId",
+		async ({ guideId, fill, listPath }) => {
+			const listed: string[] = [];
+			const list = (path: string, body: object) =>
+				http.get(path, ({ request }) => {
+					listed.push(new URL(request.url).pathname);
+					return HttpResponse.json(body);
+				});
+			server.use(
+				list("/api/v2/workspaces", { workspaces: [], count: 0 }),
+				list("/api/v2/chats", []),
+				list("/api/v2/organizations/:organizationId/mcp-servers", []),
+			);
+			setup({ guideId, home: <ResourceLists /> });
+			const user = await askQuestion("How do I do this?");
+			await screen.findByRole("button", { name: "Show me" });
+			await waitFor(() =>
+				expect(listed.filter((p) => p === listPath)).toHaveLength(1),
+			);
+			await fill(user);
+			await user.click(screen.getByRole("button", { name: "Review" }));
+			await user.click(await screen.findByRole("button", { name: "Confirm" }));
+
+			await waitFor(() =>
+				expect(listed.filter((p) => p === listPath)).toHaveLength(2),
+			);
 		},
 	);
 
@@ -407,6 +464,98 @@ describe("ForkDashboardGuide", () => {
 		]);
 	});
 
+	it("confirms and acts in the organization the user reviewed", async () => {
+		// Two templates share a display name, so only the unique name tells them apart.
+		const org2Template = {
+			...MockTemplate,
+			id: "org-2-template",
+			name: "other-template",
+			organization_id: MockOrganization2.id,
+		};
+		server.use(
+			http.get("/api/v2/organizations", () =>
+				HttpResponse.json([MockDefaultOrganization, MockOrganization2]),
+			),
+			http.get("/api/v2/users/me", () =>
+				HttpResponse.json({
+					...MockUserOwner,
+					organization_ids: [MockDefaultOrganization.id, MockOrganization2.id],
+				}),
+			),
+			http.get("/api/v2/templates", ({ request }) =>
+				HttpResponse.json(
+					new URL(request.url).searchParams
+						.get("q")
+						?.includes(`organization:${MockOrganization2.id}`)
+						? [
+								{ ...MockTemplate, organization_id: MockOrganization2.id },
+								org2Template,
+							]
+						: [MockTemplate],
+				),
+			),
+		);
+		const { actions } = setup({ guideId: "create_workspace" });
+		const user = await askQuestion("How do I create a workspace?");
+		// A template picked in one organization is dropped when the user
+		// switches to another one.
+		await user.click(
+			await screen.findByRole("radio", {
+				name: "Test Template (test-template)",
+			}),
+		);
+		await user.type(screen.getByLabelText("New workspace name"), "synthetic");
+		const review = screen.getByRole("button", { name: "Review" });
+		await user.click(
+			screen.getByRole("radio", {
+				name: "My Organization 2 (my-organization-2)",
+			}),
+		);
+		expect(review).toBeDisabled();
+
+		await user.click(
+			await screen.findByRole("radio", {
+				name: "Test Template (other-template)",
+			}),
+		);
+		await user.click(review);
+		await user.click(await screen.findByRole("button", { name: "Confirm" }));
+
+		await waitFor(() => expect(review).toHaveFocus());
+		expect(actions).toEqual([
+			{
+				path: `/api/v2/chats/fork/organizations/${MockOrganization2.id}/dashboard-guide/confirm`,
+				body: {
+					guide_id: "create_workspace",
+					template_id: org2Template.id,
+					name: "synthetic",
+				},
+			},
+			{
+				path: "/api/v2/users/me/workspaces",
+				body: { template_id: org2Template.id, name: "synthetic" },
+			},
+		]);
+	});
+
+	it("sends a multiline chat message as the user wrote it", async () => {
+		const { actions } = setup({ guideId: "start_chat" });
+		const user = await askQuestion("How do I start a chat?");
+		await user.type(
+			await screen.findByLabelText("Message"),
+			"Line one{Enter}  indented line",
+		);
+		const review = screen.getByRole("button", { name: "Review" });
+		await user.click(review);
+		await user.click(await screen.findByRole("button", { name: "Confirm" }));
+
+		await waitFor(() => expect(review).toHaveFocus());
+		expect(actions[1].body).toEqual({
+			organization_id: MockDefaultOrganization.id,
+			content: [{ type: "text", text: "Line one\n  indented line" }],
+		});
+	});
+
 	it("takes no action when the confirmation is denied", async () => {
 		const { actions } = setup({ guideId: "start_chat", confirmStatus: 403 });
 		const user = await askQuestion("How do I start a chat?");
@@ -419,16 +568,47 @@ describe("ForkDashboardGuide", () => {
 		expect(actions.map((a) => a.path)).toEqual([confirmPath]);
 	});
 
-	it("cannot review an MCP server with a secret-bearing origin", async () => {
-		setup({ guideId: "add_mcp_server" });
+	it("sends nothing for an MCP server with a secret-bearing origin", async () => {
+		const { actions } = setup({ guideId: "add_mcp_server" });
 		const user = await askQuestion("How do I add an MCP server?");
 		await user.type(await screen.findByLabelText("Server name"), "Synthetic");
+		const origin = screen.getByLabelText("Server origin");
+		await user.type(origin, "https://user:secret@mcp.example.com");
+		const review = screen.getByRole("button", { name: "Review" });
+		expect(review).toBeDisabled();
+
+		// Neither the button nor Enter in the field opens a review.
+		await user.click(review);
+		await user.type(origin, "{Enter}");
+		expect(
+			screen.queryByRole("button", { name: "Confirm" }),
+		).not.toBeInTheDocument();
+		expect(actions).toEqual([]);
+	});
+
+	it("adds an MCP server whose name has no ASCII letters under its host's slug", async () => {
+		const { actions } = setup({ guideId: "add_mcp_server" });
+		const user = await askQuestion("How do I add an MCP server?");
+		await user.type(await screen.findByLabelText("Server name"), "工具");
 		await user.type(
 			screen.getByLabelText("Server origin"),
-			"https://user:secret@mcp.example.com",
+			"https://mcp.example.com",
 		);
+		const review = screen.getByRole("button", { name: "Review" });
+		await user.click(review);
+		const dialog = await screen.findByRole("dialog", {
+			name: "Add this MCP server?",
+		});
+		expect(dialog).toHaveTextContent("Slugmcp-example-com");
+		await user.click(screen.getByRole("button", { name: "Confirm" }));
 
-		expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
+		await waitFor(() => expect(review).toHaveFocus());
+		expect(actions[1].body).toEqual(
+			expect.objectContaining({
+				display_name: "工具",
+				slug: "mcp-example-com",
+			}),
+		);
 	});
 });
 
