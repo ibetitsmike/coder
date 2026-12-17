@@ -183,6 +183,32 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().DeleteChatStagedFile(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
 		},
+		"LockChatStagedFileUpload": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.LockChatStagedFileUploadParams{ChatID: chat.ID, UploadID: uuid.New()}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().LockChatStagedFileUpload(gomock.Any(), arg).Return(true, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(true)
+		},
+		"GetChatStagedFileByUploadID": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			file := testutil.Fake(t, faker, forkdb.ChatStagedFile{ChatID: chat.ID})
+			arg := forkdb.GetChatStagedFileByUploadIDParams{ChatID: chat.ID, UploadID: uuid.New()}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().GetChatStagedFileByUploadID(gomock.Any(), arg).Return(file, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(file)
+		},
+		"CancelChatStagedFileUpload": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.CancelChatStagedFileUploadParams{ChatID: chat.ID, UploadID: uuid.New()}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().CancelChatStagedFileUpload(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
+		},
+		"DeleteOldChatStagedFileUploads": func(_ *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+			fdb.EXPECT().DeleteOldChatStagedFileUploads(gomock.Any(), int32(20)).Return(int64(2), nil).AnyTimes()
+			check.Args(int32(20)).Asserts(rbac.ResourceSystem, policy.ActionDelete).Returns(int64(2))
+		},
 		"DeleteExpiredChatStagedFiles": func(_ *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, _ *gofakeit.Faker, check *expects) {
 			arg := forkdb.DeleteExpiredChatStagedFilesParams{IdleSeconds: 900, LimitCount: 20}
 			fdb.EXPECT().DeleteExpiredChatStagedFiles(gomock.Any(), arg).Return(int64(2), nil).AnyTimes()

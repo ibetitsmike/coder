@@ -2,8 +2,9 @@
 
 import { useContext, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "react-query";
-import { isApiError } from "#/api/errors";
+import { getErrorMessage, isApiError } from "#/api/errors";
 import {
+	cancelForkChatStagedFileUpload,
 	deleteForkChatStagedFile,
 	uploadForkChatStagedFile,
 } from "#/api/forkStagedFiles";
@@ -15,6 +16,7 @@ import {
 import type { ForkChatStagedFile } from "#/api/typesGenerated";
 import { toast } from "#/components/Toaster/toast";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
+import { generateUUID } from "#/utils/random";
 import { renameChatFileForUpload } from "../utils/chatAttachments";
 import { formatAgentAttachmentUploadError } from "../utils/fileAttachmentLimits";
 
@@ -30,6 +32,7 @@ export type ForkStagedFileEntry = {
 };
 
 type LocalUpload = {
+	/** Also the upload ID the server stores, so a retry stays one file. */
 	id: string;
 	chatId: string;
 	file: File;
@@ -48,6 +51,9 @@ type UseForkStagedFilesReturn = {
 	entries: readonly ForkStagedFileEntry[];
 	/** The staged files the next message attaches. */
 	sendableIds: readonly string[];
+	/** Why the list of staged files could not load, if it failed. */
+	listError: string | undefined;
+	reloadList: () => void;
 	isUploading: boolean;
 	stage: (files: File[]) => void;
 	/** Uploads a failed file again. */
@@ -94,19 +100,22 @@ export function useForkStagedFiles(
 	const [uploaded, setUploaded] = useState<
 		ReadonlyMap<string, ListChange & { file: ForkChatStagedFile }>
 	>(new Map());
-	// Rows that a send or a removal holds back.
+	// Rows that a send or a removal holds back, by file ID or upload ID.
 	const [withheld, setWithheld] = useState<ReadonlyMap<string, ListChange>>(
 		new Map(),
 	);
 	const controllersRef = useRef(new Map<string, AbortController>());
 	const queueRef = useRef<Promise<void>>(Promise.resolve());
 
-	// invalidateQueries cancels a list in flight and requests a new one,
-	// which shows every change that ended before it.
-	const refetchList = (listChatId: string) =>
-		void queryClient.invalidateQueries({
-			queryKey: forkChatStagedFilesKey(listChatId),
-		});
+	// Requests a list that shows every change that ended before the call.
+	// invalidateQueries alone reuses a first fetch in flight, which can
+	// predate the change, so the fetch in flight is canceled first.
+	const refetchList = (listChatId: string) => {
+		const queryKey = forkChatStagedFilesKey(listChatId);
+		void queryClient
+			.cancelQueries({ queryKey })
+			.then(() => queryClient.invalidateQueries({ queryKey }));
+	};
 	const changeWithheld = (
 		ids: readonly string[],
 		change: (next: Map<string, ListChange>, id: string) => void,
@@ -134,11 +143,13 @@ export function useForkStagedFiles(
 	const uploadMutation = useMutation({
 		mutationFn: (args: {
 			chatId: string;
+			uploadId: string;
 			file: File;
 			signal: AbortSignal;
 			onProgress: (fraction: number) => void;
 		}) =>
 			uploadForkChatStagedFile(args.chatId, args.file, {
+				uploadId: args.uploadId,
 				signal: args.signal,
 				onProgress: args.onProgress,
 			}),
@@ -155,6 +166,18 @@ export function useForkStagedFiles(
 				return;
 			}
 			releaseWithheld([id]);
+			toast.error(formatAgentAttachmentUploadError(error));
+		},
+		onSettled: (_, __, { chatId }) => refetchList(chatId),
+	});
+	// Canceling the upload by its ID also refuses a request of it that the
+	// server has not seen yet, so a removed file cannot come back staged.
+	const cancelMutation = useMutation({
+		mutationFn: (args: { chatId: string; uploadId: string }) =>
+			cancelForkChatStagedFileUpload(args.chatId, args.uploadId),
+		onSuccess: (_, { uploadId }) => settleWithheld([uploadId]),
+		onError: (error, { uploadId }) => {
+			releaseWithheld([uploadId]);
 			toast.error(formatAgentAttachmentUploadError(error));
 		},
 		onSettled: (_, __, { chatId }) => refetchList(chatId),
@@ -180,6 +203,11 @@ export function useForkStagedFiles(
 		);
 	const dropLocal = (id: string) =>
 		setLocalUploads((current) => current.filter((upload) => upload.id !== id));
+	const abortLocal = (id: string) => {
+		controllersRef.current.get(id)?.abort();
+		controllersRef.current.delete(id);
+		dropLocal(id);
+	};
 
 	const runUpload = async ({ id, chatId: uploadChatId, file }: LocalUpload) => {
 		const controller = controllersRef.current.get(id);
@@ -189,6 +217,7 @@ export function useForkStagedFiles(
 		try {
 			const staged = await uploadMutation.mutateAsync({
 				chatId: uploadChatId,
+				uploadId: id,
 				file,
 				signal: controller.signal,
 				onProgress: (progress) => updateLocal(id, { progress }),
@@ -207,9 +236,9 @@ export function useForkStagedFiles(
 			}
 		} finally {
 			controllersRef.current.delete(id);
-			// A failed or canceled upload can still have stored the file if
-			// only the response was lost. The new list shows such a file as
-			// its own chip, so the user sees it and can remove it.
+			// A failed upload can still have stored the file if only the
+			// response was lost. The new list shows the file with this upload's
+			// ID, and that row takes the place of the failed chip.
 			refetchList(uploadChatId);
 		}
 	};
@@ -225,7 +254,7 @@ export function useForkStagedFiles(
 		}
 		const uploads = files.map(
 			(original): LocalUpload => ({
-				id: crypto.randomUUID(),
+				id: generateUUID(),
 				chatId,
 				file: renameChatFileForUpload(original),
 				status: "uploading",
@@ -249,21 +278,6 @@ export function useForkStagedFiles(
 		enqueue({ ...upload, status: "uploading", progress: 0 });
 	};
 
-	const remove = (id: string) => {
-		const controller = controllersRef.current.get(id);
-		if (controller || localUploads.some((upload) => upload.id === id)) {
-			controller?.abort();
-			controllersRef.current.delete(id);
-			dropLocal(id);
-			return;
-		}
-		if (!chatId) {
-			return;
-		}
-		withhold([id]);
-		deleteMutation.mutate({ chatId, id });
-	};
-
 	const list = active ? listQuery.data : undefined;
 	const listShows = (change: ListChange) =>
 		change.seq !== undefined &&
@@ -279,17 +293,56 @@ export function useForkStagedFiles(
 		}
 	}
 	const staged = [...rows.values()].filter((file) => {
-		const change = withheld.get(file.id);
+		const change =
+			withheld.get(file.id) ??
+			(file.upload_id ? withheld.get(file.upload_id) : undefined);
 		return (
 			file.state === "staged" && (change === undefined || listShows(change))
 		);
 	});
+	// A row that the server stored for an upload stands for it, so a lost
+	// response leaves one chip, not the row and a failed upload.
+	const storedUploads = new Set<string>();
+	for (const file of rows.values()) {
+		if (file.upload_id && file.state !== "uploading") {
+			storedUploads.add(file.upload_id);
+		}
+	}
 	const local = active
-		? localUploads.filter((upload) => upload.chatId === chatId)
+		? localUploads.filter(
+				(upload) => upload.chatId === chatId && !storedUploads.has(upload.id),
+			)
 		: [];
+
+	const remove = (id: string) => {
+		const upload = localUploads.find((entry) => entry.id === id);
+		if (upload || controllersRef.current.has(id)) {
+			abortLocal(id);
+			const uploadChatId = upload?.chatId ?? chatId;
+			if (uploadChatId) {
+				withhold([id]);
+				cancelMutation.mutate({ chatId: uploadChatId, uploadId: id });
+			}
+			return;
+		}
+		if (!chatId) {
+			return;
+		}
+		const uploadId = rows.get(id)?.upload_id;
+		if (uploadId) {
+			abortLocal(uploadId);
+		}
+		withhold([id]);
+		deleteMutation.mutate({ chatId, id });
+	};
 	const sendableIds = staged.map((file) => file.id);
 
 	const beginSend = () => {
+		for (const file of staged) {
+			if (file.upload_id) {
+				dropLocal(file.upload_id);
+			}
+		}
 		withhold(sendableIds);
 		return sendableIds;
 	};
@@ -319,6 +372,15 @@ export function useForkStagedFiles(
 		isActive: active,
 		entries,
 		sendableIds,
+		listError:
+			active && listQuery.isError
+				? getErrorMessage(listQuery.error, "Could not load staged files.")
+				: undefined,
+		reloadList: () => {
+			if (chatId && active) {
+				refetchList(chatId);
+			}
+		},
 		isUploading: local.some((upload) => upload.status === "uploading"),
 		stage,
 		retry,

@@ -7884,7 +7884,7 @@
 				]
 			},
 			"post": {
-				"description": "Holds a file for the chat until the chat has a workspace. The organization staged file policy limits its size and media type, and the request must declare its Content-Length.",
+				"description": "Holds a file for the chat until the chat has a workspace. The organization staged file policy limits its size and media type, and the request must declare its Content-Length. A request with the Coder-Fork-Upload-Id of a stored file returns that file with 200 and ignores the body. It fails with 409 when the upload ID was canceled, belongs to another file, or another request still receives its bytes.",
 				"consumes": ["*/*"],
 				"produces": ["application/json"],
 				"tags": ["Chats"],
@@ -7907,6 +7907,13 @@
 						"required": true
 					},
 					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Client ID of the logical upload, kept across retries",
+						"name": "Coder-Fork-Upload-Id",
+						"in": "header"
+					},
+					{
 						"description": "Raw file binary data",
 						"name": "request",
 						"in": "body",
@@ -7917,6 +7924,12 @@
 					}
 				],
 				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"$ref": "#/definitions/codersdk.ForkChatStagedFile"
+						}
+					},
 					"201": {
 						"description": "Created",
 						"schema": {
@@ -7968,6 +7981,60 @@
 				"x-apidocgen": {
 					"rawBodyFile": "archive.zip"
 				}
+			}
+		},
+		"/api/v2/chats/fork/{chat}/staged-files/uploads/{uploadID}": {
+			"delete": {
+				"description": "Ends the upload with the client upload ID. It deletes the file that the upload stored and makes later requests with the ID fail, also when the cancel arrives first. A file that a message holds stays, with 409. A delete by file ID does not end the upload ID.",
+				"tags": ["Chats"],
+				"summary": "Cancel a staged chat attachment upload",
+				"operationId": "cancel-a-staged-chat-attachment-upload",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Chat ID",
+						"name": "chat",
+						"in": "path",
+						"required": true
+					},
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Upload ID",
+						"name": "uploadID",
+						"in": "path",
+						"required": true
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "No Content"
+					},
+					"400": {
+						"description": "Bad Request",
+						"schema": {
+							"$ref": "#/definitions/codersdk.Response"
+						}
+					},
+					"403": {
+						"description": "Forbidden",
+						"schema": {
+							"$ref": "#/definitions/codersdk.Response"
+						}
+					},
+					"409": {
+						"description": "Conflict",
+						"schema": {
+							"$ref": "#/definitions/codersdk.Response"
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
 			}
 		},
 		"/api/v2/chats/fork/{chat}/staged-files/{stagedFile}": {
@@ -30946,6 +31013,11 @@
 							"$ref": "#/definitions/codersdk.ForkChatStagedFileState"
 						}
 					]
+				},
+				"upload_id": {
+					"description": "UploadID is the client upload ID that stored the file, if any.",
+					"type": "string",
+					"format": "uuid"
 				}
 			}
 		},

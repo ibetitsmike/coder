@@ -21,8 +21,8 @@ WHERE c.id = @chat_id::uuid;
 -- name: InsertChatStagedFile :one
 -- Reserves size_bytes for an upload. The owner and organization come from
 -- the chat, so a caller cannot charge another organization.
-INSERT INTO chat_staged_files (id, chat_id, owner_id, organization_id, name, media_type, size_bytes, expires_at)
-SELECT @id::uuid, c.id, c.owner_id, c.organization_id, @name::text, @media_type::text, @size_bytes::bigint,
+INSERT INTO chat_staged_files (id, chat_id, owner_id, organization_id, name, media_type, size_bytes, upload_id, expires_at)
+SELECT @id::uuid, c.id, c.owner_id, c.organization_id, @name::text, @media_type::text, @size_bytes::bigint, sqlc.narg('upload_id')::uuid,
     now() + make_interval(secs => @retention_seconds::integer)
 FROM chats c
 WHERE c.id = @chat_id::uuid
@@ -284,3 +284,34 @@ WHERE f.id = @id::uuid
             AND (f.target_workspace_id IS NULL OR c.workspace_id IS NULL OR c.workspace_id = f.target_workspace_id)
     )
 RETURNING *;
+
+-- name: LockChatStagedFileUpload :one
+-- Records the client upload ID of the chat and locks it until the
+-- transaction ends, so the requests of one upload run one at a time. It
+-- returns whether the upload was canceled.
+INSERT INTO chat_staged_file_uploads (chat_id, upload_id)
+VALUES (@chat_id::uuid, @upload_id::uuid)
+ON CONFLICT (chat_id, upload_id) DO UPDATE SET canceled = chat_staged_file_uploads.canceled
+RETURNING canceled;
+
+-- name: GetChatStagedFileByUploadID :one
+-- Locks the file that an upload ID stored, so its state holds until the
+-- transaction ends.
+SELECT * FROM chat_staged_files WHERE chat_id = @chat_id::uuid AND upload_id = @upload_id::uuid FOR UPDATE;
+
+-- name: CancelChatStagedFileUpload :execrows
+-- Marks a locked upload ID canceled. A later request with it stores nothing.
+UPDATE chat_staged_file_uploads
+SET canceled = true
+WHERE chat_id = @chat_id::uuid AND upload_id = @upload_id::uuid;
+
+-- name: DeleteOldChatStagedFileUploads :execrows
+-- Deletes a batch of upload IDs older than any staged file can live.
+DELETE FROM chat_staged_file_uploads
+WHERE (chat_id, upload_id) IN (
+    SELECT chat_id, upload_id
+    FROM chat_staged_file_uploads
+    WHERE created_at < now() - interval '8 days'
+    ORDER BY created_at
+    LIMIT @limit_count::int
+);

@@ -136,34 +136,42 @@ func ReserveStagedFile(ctx context.Context, db database.Store, chatID uuid.UUID,
 	}
 	var file forkdb.ChatStagedFile
 	err = forkdb.InTx(db, func(_ database.Store, ftx forkdb.Store) error {
-		if err := ftx.AcquireChatStagedFileQuotaLock(ctx, chatID); err != nil {
-			return xerrors.Errorf("lock staged file quota: %w", err)
-		}
-		usage, err := ftx.GetChatStagedFileUsage(ctx, chatID)
-		if err != nil {
-			return xerrors.Errorf("get staged file usage: %w", err)
-		}
-		p, err := OrganizationStagedFilePolicy(ctx, ftx, usage.OrganizationID)
-		if err != nil {
-			return err
-		}
-		if err := checkStagedFile(p, usage, normalized, sizeBytes); err != nil {
-			return err
-		}
-		file, err = ftx.InsertChatStagedFile(ctx, forkdb.InsertChatStagedFileParams{
-			ID:               uuid.New(),
-			ChatID:           chatID,
-			Name:             name,
-			MediaType:        normalized,
-			SizeBytes:        sizeBytes,
-			RetentionSeconds: int32(p.RetentionSeconds), //nolint:gosec // The table caps retention at 7 days.
-		})
-		if err != nil {
-			return xerrors.Errorf("insert staged file: %w", err)
-		}
-		return nil
+		file, err = reserveStagedFileInTx(ctx, ftx, chatID, uuid.NullUUID{}, name, normalized, sizeBytes)
+		return err
 	}, nil)
 	return file, err
+}
+
+// reserveStagedFileInTx runs the reservation of ReserveStagedFile in ftx, a
+// transaction, for a normalized media type.
+func reserveStagedFileInTx(ctx context.Context, ftx forkdb.Store, chatID uuid.UUID, uploadID uuid.NullUUID, name, mediaType string, sizeBytes int64) (forkdb.ChatStagedFile, error) {
+	if err := ftx.AcquireChatStagedFileQuotaLock(ctx, chatID); err != nil {
+		return forkdb.ChatStagedFile{}, xerrors.Errorf("lock staged file quota: %w", err)
+	}
+	usage, err := ftx.GetChatStagedFileUsage(ctx, chatID)
+	if err != nil {
+		return forkdb.ChatStagedFile{}, xerrors.Errorf("get staged file usage: %w", err)
+	}
+	p, err := OrganizationStagedFilePolicy(ctx, ftx, usage.OrganizationID)
+	if err != nil {
+		return forkdb.ChatStagedFile{}, err
+	}
+	if err := checkStagedFile(p, usage, mediaType, sizeBytes); err != nil {
+		return forkdb.ChatStagedFile{}, err
+	}
+	file, err := ftx.InsertChatStagedFile(ctx, forkdb.InsertChatStagedFileParams{
+		ID:               uuid.New(),
+		ChatID:           chatID,
+		Name:             name,
+		MediaType:        mediaType,
+		SizeBytes:        sizeBytes,
+		UploadID:         uploadID,
+		RetentionSeconds: int32(p.RetentionSeconds), //nolint:gosec // The table caps retention at 7 days.
+	})
+	if err != nil {
+		return forkdb.ChatStagedFile{}, xerrors.Errorf("insert staged file: %w", err)
+	}
+	return file, nil
 }
 
 func checkStagedFile(p codersdk.ForkStagedFilePolicyValues, usage forkdb.GetChatStagedFileUsageRow, mediaType string, sizeBytes int64) error {
