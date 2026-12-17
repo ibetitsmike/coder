@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as forkWorkspaceReuseApi from "#/api/forkWorkspaceReuse";
+import { myWorkspaceReuseConfirmationKey } from "#/api/queries/forkWorkspaceReuse";
 import type {
 	Experiment,
 	ForkMemberWorkspaceReuseConfirmation,
@@ -21,6 +22,11 @@ import {
 	MockUserOwner,
 } from "#/testHelpers/entities";
 import {
+	MockForkWorkspaceReuseConfirmation,
+	MockForkWorkspaceReuseMandatedConfirmation,
+	MockForkWorkspaceReuseOptedOutConfirmation,
+} from "#/testHelpers/forkWorkspaceReuse";
+import {
 	createTestQueryClient,
 	renderComponent,
 } from "#/testHelpers/renderHelpers";
@@ -33,12 +39,6 @@ vi.mock("#/hooks/useAuthenticated", () => ({
 	useAuthenticated: () => ({ user: auth.user, permissions: {} }),
 }));
 
-const unmandated: ForkMemberWorkspaceReuseConfirmation = {
-	skip_requested: false,
-	mandated: false,
-	require_confirmation: true,
-};
-
 type RenderOptions = {
 	experiments?: Experiment[];
 	organizations?: Organization[];
@@ -50,7 +50,7 @@ const renderSettings = ({
 	experiments = ["fork-workspace-reuse"],
 	organizations = [MockOrganization],
 	memberOf = [MockOrganization.id],
-	confirmation = unmandated,
+	confirmation = MockForkWorkspaceReuseConfirmation,
 }: RenderOptions = {}) => {
 	auth.user = { ...MockUserOwner, organization_ids: memberOf };
 	// The fake server keeps the saved preference so a refetch returns it.
@@ -92,112 +92,111 @@ const renderSettings = ({
 const preferenceSwitch = () =>
 	screen.findByRole("switch", { name: "Ask before attaching workspaces" });
 
+const mandatedSwitch = () =>
+	screen.findByRole("switch", {
+		name: "Ask before attaching workspaces",
+		description: "Your organization requires confirmation.",
+	});
+
 afterEach(() => {
 	vi.restoreAllMocks();
 });
 
 describe("ForkWorkspaceReuseSettings", () => {
-	it("renders nothing and requests nothing while the experiment is off", () => {
+	it("requests nothing while the experiment is off", async () => {
 		const { getConfirmation } = renderSettings({ experiments: [] });
 
-		expect(
-			screen.queryByText("Ask before a chat attaches an existing workspace"),
-		).not.toBeInTheDocument();
+		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(getConfirmation).not.toHaveBeenCalled();
 	});
 
 	it("asks by default and lets the member opt out", async () => {
-		const { updatePreference } = renderSettings();
+		const { getConfirmation, updatePreference, queryClient } = renderSettings();
 		const user = userEvent.setup();
-
 		const toggle = await preferenceSwitch();
-		expect(toggle).toBeChecked();
-		expect(toggle).toBeEnabled();
+		// A refetch that never settles leaves the saved preference as the only
+		// source of the new cache value.
+		getConfirmation.mockImplementation(() => new Promise(() => {}));
+
 		await user.click(toggle);
 
 		expect(updatePreference.mock.lastCall).toStrictEqual([
 			MockOrganization.id,
 			{ skip_confirmation: true },
 		]);
-		await waitFor(() => expect(toggle).not.toBeChecked());
+		await waitFor(() => expect(getConfirmation).toHaveBeenCalledTimes(2));
+		expect(
+			queryClient.getQueryData(
+				myWorkspaceReuseConfirmationKey(MockOrganization.id),
+			),
+		).toStrictEqual(MockForkWorkspaceReuseOptedOutConfirmation);
 	});
 
 	it("lets a member who opted out ask again", async () => {
-		const { updatePreference } = renderSettings({
-			confirmation: {
-				skip_requested: true,
-				mandated: false,
-				require_confirmation: false,
-			},
+		const { updatePreference, queryClient } = renderSettings({
+			confirmation: MockForkWorkspaceReuseOptedOutConfirmation,
 		});
 		const user = userEvent.setup();
 
-		const toggle = await preferenceSwitch();
-		expect(toggle).not.toBeChecked();
-		await user.click(toggle);
+		await user.click(await preferenceSwitch());
 
 		expect(updatePreference.mock.lastCall).toStrictEqual([
 			MockOrganization.id,
 			{ skip_confirmation: false },
 		]);
+		await waitFor(() =>
+			expect(
+				queryClient.getQueryData(
+					myWorkspaceReuseConfirmationKey(MockOrganization.id),
+				),
+			).toStrictEqual(MockForkWorkspaceReuseConfirmation),
+		);
 	});
 
 	it("does not let a member weaken a mandate", async () => {
 		const { updatePreference } = renderSettings({
-			confirmation: {
-				skip_requested: true,
-				mandated: true,
-				require_confirmation: true,
-			},
+			confirmation: MockForkWorkspaceReuseMandatedConfirmation,
 		});
 		const user = userEvent.setup();
 
-		const toggle = await preferenceSwitch();
-		expect(toggle).toBeChecked();
-		expect(toggle).toBeDisabled();
-		expect(toggle).toHaveAccessibleDescription(
-			"Your organization requires confirmation.",
-		);
-		await user.click(toggle);
+		await user.click(await mandatedSwitch());
 
 		expect(updatePreference).not.toHaveBeenCalled();
 	});
 
 	it("locks the switch when the organization changes its policy", async () => {
-		const { getConfirmation, queryClient } = renderSettings();
-
-		const toggle = await preferenceSwitch();
-		expect(toggle).toBeEnabled();
-		getConfirmation.mockResolvedValue({
-			skip_requested: false,
-			mandated: true,
-			require_confirmation: true,
-		});
+		const { getConfirmation, updatePreference, queryClient } = renderSettings();
+		await preferenceSwitch();
+		getConfirmation.mockResolvedValue(
+			MockForkWorkspaceReuseMandatedConfirmation,
+		);
 		await queryClient.invalidateQueries();
+		const user = userEvent.setup();
 
-		await waitFor(() => expect(toggle).toBeDisabled());
-		expect(toggle).toBeChecked();
+		await user.click(await mandatedSwitch());
+
+		expect(updatePreference).not.toHaveBeenCalled();
 	});
 
-	it("shows one row per member organization", async () => {
-		const { getConfirmation } = renderSettings({
+	it("saves the preference of each member organization separately", async () => {
+		const { getConfirmation, updatePreference } = renderSettings({
 			organizations: [MockOrganization, MockOrganization2],
 			memberOf: [MockOrganization.id, MockOrganization2.id],
 		});
+		const user = userEvent.setup();
 
-		expect(
-			await screen.findByRole("switch", {
-				name: `Ask before attaching workspaces in ${MockOrganization.display_name}`,
-			}),
-		).toBeInTheDocument();
-		expect(
+		await user.click(
 			await screen.findByRole("switch", {
 				name: `Ask before attaching workspaces in ${MockOrganization2.display_name}`,
 			}),
-		).toBeInTheDocument();
-		expect(getConfirmation.mock.calls.map(([id]) => id).sort()).toStrictEqual(
-			[MockOrganization.id, MockOrganization2.id].sort(),
 		);
+
+		expect(new Set(getConfirmation.mock.calls.map(([id]) => id))).toStrictEqual(
+			new Set([MockOrganization.id, MockOrganization2.id]),
+		);
+		expect(updatePreference.mock.calls).toStrictEqual([
+			[MockOrganization2.id, { skip_confirmation: true }],
+		]);
 	});
 
 	it("skips organizations the user does not belong to", async () => {

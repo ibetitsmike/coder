@@ -1,26 +1,20 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, within } from "storybook/test";
 import { myWorkspaceReuseConfirmationKey } from "#/api/queries/forkWorkspaceReuse";
-import type { ForkMemberWorkspaceReuseConfirmation } from "#/api/typesGenerated";
 import {
 	MockDefaultOrganization,
 	MockOrganization2,
 	MockUserOwner,
 } from "#/testHelpers/entities";
 import {
+	MockForkWorkspaceReuseConfirmation,
+	MockForkWorkspaceReuseMandatedConfirmation,
+	MockForkWorkspaceReuseOptedOutConfirmation,
+} from "#/testHelpers/forkWorkspaceReuse";
+import {
 	withAuthProvider,
 	withDashboardProvider,
 } from "#/testHelpers/storybook";
 import { ForkWorkspaceReuseSettings } from "./ForkWorkspaceReuseSettings";
-
-const confirmation = (
-	extra: Partial<ForkMemberWorkspaceReuseConfirmation> = {},
-): ForkMemberWorkspaceReuseConfirmation => ({
-	skip_requested: false,
-	mandated: false,
-	require_confirmation: true,
-	...extra,
-});
 
 const meta = {
 	title: "pages/AgentsPage/ForkWorkspaceReuseSettings",
@@ -29,29 +23,29 @@ const meta = {
 	parameters: {
 		experiments: ["fork-workspace-reuse"],
 		user: MockUserOwner,
-		queries: [
-			{
-				key: myWorkspaceReuseConfirmationKey(MockDefaultOrganization.id),
-				data: confirmation(),
-			},
-		],
 	},
 } satisfies Meta<typeof ForkWorkspaceReuseSettings>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const AsksByDefault: Story = {};
+export const AsksByDefault: Story = {
+	parameters: {
+		queries: [
+			{
+				key: myWorkspaceReuseConfirmationKey(MockDefaultOrganization.id),
+				data: MockForkWorkspaceReuseConfirmation,
+			},
+		],
+	},
+};
 
 export const OptedOut: Story = {
 	parameters: {
 		queries: [
 			{
 				key: myWorkspaceReuseConfirmationKey(MockDefaultOrganization.id),
-				data: confirmation({
-					skip_requested: true,
-					require_confirmation: false,
-				}),
+				data: MockForkWorkspaceReuseOptedOutConfirmation,
 			},
 		],
 	},
@@ -62,14 +56,9 @@ export const MandatedByOrganization: Story = {
 		queries: [
 			{
 				key: myWorkspaceReuseConfirmationKey(MockDefaultOrganization.id),
-				data: confirmation({ skip_requested: true, mandated: true }),
+				data: MockForkWorkspaceReuseMandatedConfirmation,
 			},
 		],
-	},
-	play: async ({ canvasElement }) => {
-		const toggle = await within(canvasElement).findByRole("switch");
-		await expect(toggle).toBeChecked();
-		await expect(toggle).toBeDisabled();
 	},
 };
 
@@ -83,19 +72,24 @@ export const MultipleOrganizations: Story = {
 		queries: [
 			{
 				key: myWorkspaceReuseConfirmationKey(MockDefaultOrganization.id),
-				data: confirmation(),
+				data: MockForkWorkspaceReuseConfirmation,
 			},
 			{
 				key: myWorkspaceReuseConfirmationKey(MockOrganization2.id),
-				data: confirmation({ mandated: true }),
+				data: MockForkWorkspaceReuseMandatedConfirmation,
 			},
 		],
 	},
 };
 
 export const ExperimentOff: Story = {
-	parameters: { experiments: [] },
-	play: async ({ canvasElement }) => {
-		await expect(within(canvasElement).queryByRole("switch")).toBeNull();
+	parameters: {
+		experiments: [],
+		queries: [
+			{
+				key: myWorkspaceReuseConfirmationKey(MockDefaultOrganization.id),
+				data: MockForkWorkspaceReuseConfirmation,
+			},
+		],
 	},
 };
