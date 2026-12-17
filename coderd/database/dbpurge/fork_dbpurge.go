@@ -27,11 +27,22 @@ const forkWorkflowPurgeBatchSize = 100
 // tick deletes.
 const chatUserNotificationsBatchSize = 1000
 
+// chatStagedFilesBatchSize bounds the staged files one tick deletes. A file
+// cascades to up to 100 MiB of chunks, so the batch is small.
+const chatStagedFilesBatchSize = 20
+
+// chatStagedFileIdleSeconds is how long an upload may go without a chunk
+// before the purge deletes it as interrupted.
+const chatStagedFileIdleSeconds = 15 * 60
+
 // purgeForkInTx MUST BE CALLED WITH A TRANSACTION. It returns how many
 // chat secret answers it purged. It also deletes the wake-up run counts older
 // than 7 days, expired plugin link codes, the closed wake-ups and ended
 // workflow runs older than 30 days, and the notify_user records older than a
 // day, except those of tool calls, which stay until their chat is deleted.
+// It deletes staged chat files past their retention and interrupted uploads
+// whether or not the fork-staged-attachments experiment is on, so turning
+// the experiment off does not keep their bytes.
 func (i *instance) purgeForkInTx(ctx context.Context, tx database.Store) (int64, error) {
 	ftx, err := forkdb.From(tx)
 	if err != nil {
@@ -61,6 +72,12 @@ func (i *instance) purgeForkInTx(ctx context.Context, tx database.Store) (int64,
 		}},
 		{"chat user notifications", func(ctx context.Context) (int64, error) {
 			return ftx.DeleteOldChatUserNotifications(ctx, chatUserNotificationsBatchSize)
+		}},
+		{"chat staged files", func(ctx context.Context) (int64, error) {
+			return ftx.DeleteExpiredChatStagedFiles(ctx, forkdb.DeleteExpiredChatStagedFilesParams{
+				IdleSeconds: chatStagedFileIdleSeconds,
+				LimitCount:  chatStagedFilesBatchSize,
+			})
 		}},
 	} {
 		count, err := purge.run(ctx)

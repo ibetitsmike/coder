@@ -103,6 +103,91 @@ func TestForkQuerier(t *testing.T) {
 				Asserts(rbac.ResourceChatModelConfig.InOrg(caps.OrganizationID), policy.ActionRead).
 				Returns(caps)
 		},
+		"GetChatOrganizationStagedFilePolicy": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			p := testutil.Fake(t, faker, forkdb.ChatOrganizationStagedFilePolicy{})
+			fdb.EXPECT().GetChatOrganizationStagedFilePolicy(gomock.Any(), p.OrganizationID).Return(p, nil).AnyTimes()
+			check.Args(p.OrganizationID).
+				Asserts(rbac.ResourceChatModelConfig.InOrg(p.OrganizationID), policy.ActionRead).
+				Returns(p)
+		},
+		"UpsertChatOrganizationStagedFilePolicy": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			p := testutil.Fake(t, faker, forkdb.ChatOrganizationStagedFilePolicy{})
+			arg := forkdb.UpsertChatOrganizationStagedFilePolicyParams{OrganizationID: p.OrganizationID, MaxFileBytes: p.MaxFileBytes}
+			fdb.EXPECT().UpsertChatOrganizationStagedFilePolicy(gomock.Any(), arg).Return(p, nil).AnyTimes()
+			check.Args(arg).
+				Asserts(rbac.ResourceChatModelConfig.InOrg(p.OrganizationID), policy.ActionUpdate).
+				Returns(p)
+		},
+		"AcquireChatStagedFileQuotaLock": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().AcquireChatStagedFileQuotaLock(gomock.Any(), chat.ID).Return(nil).AnyTimes()
+			check.Args(chat.ID).Asserts(chat, policy.ActionUpdate).Returns()
+		},
+		"GetChatStagedFileUsage": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			row := forkdb.GetChatStagedFileUsageRow{OrganizationID: chat.OrganizationID, ChatBytes: 10, ChatFiles: 1, OrganizationBytes: 20}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().GetChatStagedFileUsage(gomock.Any(), chat.ID).Return(row, nil).AnyTimes()
+			check.Args(chat.ID).Asserts(chat, policy.ActionRead).Returns(row)
+		},
+		"InsertChatStagedFile": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			file := testutil.Fake(t, faker, forkdb.ChatStagedFile{ChatID: chat.ID})
+			arg := forkdb.InsertChatStagedFileParams{ID: file.ID, ChatID: chat.ID, Name: file.Name, MediaType: file.MediaType, SizeBytes: 5, RetentionSeconds: 3600}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().InsertChatStagedFile(gomock.Any(), arg).Return(file, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(file)
+		},
+		"InsertChatStagedFileChunk": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.InsertChatStagedFileChunkParams{StagedFileID: uuid.New(), ChatID: chat.ID, Data: []byte("chunk")}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().InsertChatStagedFileChunk(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
+		},
+		"FinishChatStagedFileUpload": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			file := testutil.Fake(t, faker, forkdb.ChatStagedFile{ChatID: chat.ID})
+			arg := forkdb.FinishChatStagedFileUploadParams{ID: file.ID, ChatID: chat.ID, Sha256: []byte{1, 2}}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().FinishChatStagedFileUpload(gomock.Any(), arg).Return(file, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(file)
+		},
+		"GetChatStagedFile": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			file := testutil.Fake(t, faker, forkdb.ChatStagedFile{ChatID: chat.ID})
+			arg := forkdb.GetChatStagedFileParams{ID: file.ID, ChatID: chat.ID}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().GetChatStagedFile(gomock.Any(), arg).Return(file, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(file)
+		},
+		"ListChatStagedFiles": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			files := []forkdb.ChatStagedFile{testutil.Fake(t, faker, forkdb.ChatStagedFile{ChatID: chat.ID})}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().ListChatStagedFiles(gomock.Any(), chat.ID).Return(files, nil).AnyTimes()
+			check.Args(chat.ID).Asserts(chat, policy.ActionRead).Returns(files)
+		},
+		"GetChatStagedFileChunk": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.GetChatStagedFileChunkParams{StagedFileID: uuid.New(), ChatID: chat.ID, Seq: 2}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().GetChatStagedFileChunk(gomock.Any(), arg).Return([]byte("chunk"), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionRead).Returns([]byte("chunk"))
+		},
+		"DeleteChatStagedFile": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.DeleteChatStagedFileParams{ID: uuid.New(), ChatID: chat.ID}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().DeleteChatStagedFile(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
+		},
+		"DeleteExpiredChatStagedFiles": func(_ *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+			arg := forkdb.DeleteExpiredChatStagedFilesParams{IdleSeconds: 900, LimitCount: 20}
+			fdb.EXPECT().DeleteExpiredChatStagedFiles(gomock.Any(), arg).Return(int64(2), nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceSystem, policy.ActionDelete).Returns(int64(2))
+		},
 		"UpsertChatOrganizationWakeupCaps": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			caps := testutil.Fake(t, faker, forkdb.ChatOrganizationWakeupCap{})
 			arg := forkdb.UpsertChatOrganizationWakeupCapsParams{OrganizationID: caps.OrganizationID, MaxChatRunsPerDay: caps.MaxChatRunsPerDay}

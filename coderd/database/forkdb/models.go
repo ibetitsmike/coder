@@ -343,6 +343,19 @@ type ChatNoteCall struct {
 	CreatedAt time.Time `db:"created_at" json:"created_at"`
 }
 
+// Staged chat attachment limits of an organization. A NULL limit uses the built-in default.
+type ChatOrganizationStagedFilePolicy struct {
+	OrganizationID       uuid.UUID     `db:"organization_id" json:"organization_id"`
+	MaxFileBytes         sql.NullInt64 `db:"max_file_bytes" json:"max_file_bytes"`
+	MaxChatBytes         sql.NullInt64 `db:"max_chat_bytes" json:"max_chat_bytes"`
+	MaxChatFiles         sql.NullInt32 `db:"max_chat_files" json:"max_chat_files"`
+	MaxOrganizationBytes sql.NullInt64 `db:"max_organization_bytes" json:"max_organization_bytes"`
+	RetentionSeconds     sql.NullInt32 `db:"retention_seconds" json:"retention_seconds"`
+	AllowedMediaTypes    []string      `db:"allowed_media_types" json:"allowed_media_types"`
+	BlockedMediaTypes    []string      `db:"blocked_media_types" json:"blocked_media_types"`
+	UpdatedAt            time.Time     `db:"updated_at" json:"updated_at"`
+}
+
 // Subagent limits of an organization. A NULL limit uses the deployment value, and a set limit cannot raise it.
 type ChatOrganizationSubagentLimit struct {
 	OrganizationID         uuid.UUID     `db:"organization_id" json:"organization_id"`
@@ -395,6 +408,32 @@ type ChatSecretAnswer struct {
 	Value      string         `db:"value" json:"value"`
 	ValueKeyID sql.NullString `db:"value_key_id" json:"value_key_id"`
 	CreatedAt  time.Time      `db:"created_at" json:"created_at"`
+}
+
+// Chat attachments held by the server until the chat has a workspace. size_bytes is reserved against the quota from the start of the upload. Every state but delivered holds its bytes.
+type ChatStagedFile struct {
+	ID                   uuid.UUID     `db:"id" json:"id"`
+	ChatID               uuid.UUID     `db:"chat_id" json:"chat_id"`
+	OwnerID              uuid.UUID     `db:"owner_id" json:"owner_id"`
+	OrganizationID       uuid.UUID     `db:"organization_id" json:"organization_id"`
+	Name                 string        `db:"name" json:"name"`
+	MediaType            string        `db:"media_type" json:"media_type"`
+	SizeBytes            int64         `db:"size_bytes" json:"size_bytes"`
+	ReceivedBytes        int64         `db:"received_bytes" json:"received_bytes"`
+	Sha256               []byte        `db:"sha256" json:"sha256"`
+	State                string        `db:"state" json:"state"`
+	MessageID            sql.NullInt64 `db:"message_id" json:"message_id"`
+	TargetWorkspaceID    uuid.NullUUID `db:"target_workspace_id" json:"target_workspace_id"`
+	AttemptID            uuid.NullUUID `db:"attempt_id" json:"attempt_id"`
+	LeaseExpiresAt       sql.NullTime  `db:"lease_expires_at" json:"lease_expires_at"`
+	Attempts             int32         `db:"attempts" json:"attempts"`
+	Error                string        `db:"error" json:"error"`
+	DeliveredWorkspaceID uuid.NullUUID `db:"delivered_workspace_id" json:"delivered_workspace_id"`
+	DeliveredAgentID     uuid.NullUUID `db:"delivered_agent_id" json:"delivered_agent_id"`
+	DeliveredPath        string        `db:"delivered_path" json:"delivered_path"`
+	CreatedAt            time.Time     `db:"created_at" json:"created_at"`
+	UpdatedAt            time.Time     `db:"updated_at" json:"updated_at"`
+	ExpiresAt            time.Time     `db:"expires_at" json:"expires_at"`
 }
 
 type ChatSubagent struct {

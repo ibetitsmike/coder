@@ -11,6 +11,11 @@ import (
 )
 
 type Querier interface {
+	// Serializes the staged file reservations of the organization of a chat
+	// until the transaction ends. Run it as its own statement before
+	// GetChatStagedFileUsage, so that the usage read takes a snapshot that sees
+	// every reservation committed before the lock was granted.
+	AcquireChatStagedFileQuotaLock(ctx context.Context, chatID uuid.UUID) error
 	// Leases enabled plugins that no replica holds, or whose lease expired, to a
 	// replica. It skips the replica's own leases: RenewPluginLeases renews
 	// those. SKIP LOCKED keeps concurrent replicas from blocking on, or double
@@ -86,7 +91,15 @@ type Querier interface {
 	DeleteChatPinnedSkills(ctx context.Context, chatID uuid.UUID) error
 	DeleteChatPluginPack(ctx context.Context, arg DeleteChatPluginPackParams) error
 	DeleteChatSecretAnswer(ctx context.Context, arg DeleteChatSecretAnswerParams) error
+	// Cancels a staged file and releases its bytes. A file that a delivery
+	// holds stays until the delivery ends.
+	DeleteChatStagedFile(ctx context.Context, arg DeleteChatStagedFileParams) (int64, error)
 	DeleteChatSubagentMessagesBefore(ctx context.Context, arg DeleteChatSubagentMessagesBeforeParams) error
+	// Deletes a batch of staged files past their retention, and of uploads that
+	// received no chunk for idle_seconds. A delivery that holds a live lease
+	// stays. The chunks go with their file. It runs on the database clock that
+	// stamps expires_at and updated_at.
+	DeleteExpiredChatStagedFiles(ctx context.Context, arg DeleteExpiredChatStagedFilesParams) (int64, error)
 	// Deletes a batch of the link codes past their expiry, on the database clock
 	// that ConsumePluginLinkCode checks. A code nobody entered stays until then.
 	DeleteExpiredPluginLinkCodes(ctx context.Context, limitCount int32) (int64, error)
@@ -134,6 +147,9 @@ type Querier interface {
 	// stop_workflow fails the open steps of a run that it stops. err_text, not
 	// error: it becomes a mock parameter name.
 	FailOpenWorkflowStepsOfRun(ctx context.Context, arg FailOpenWorkflowStepsOfRunParams) (int64, error)
+	// Marks a fully received upload as staged. It returns no row when the
+	// upload is not complete.
+	FinishChatStagedFileUpload(ctx context.Context, arg FinishChatStagedFileUploadParams) (ChatStagedFile, error)
 	// Fires the open process watches of active or paused wake-ups on process
 	// @process_id of chat @chat_id on agent @agent_id, for an event that the
 	// agent reported or that chatd read from it. The agent drops an event once
@@ -156,6 +172,7 @@ type Querier interface {
 	GetChatFamilyMessageRecipient(ctx context.Context, arg GetChatFamilyMessageRecipientParams) (uuid.UUID, error)
 	GetChatNote(ctx context.Context, arg GetChatNoteParams) (ChatNote, error)
 	GetChatNoteCall(ctx context.Context, arg GetChatNoteCallParams) (ChatNoteCall, error)
+	GetChatOrganizationStagedFilePolicy(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationStagedFilePolicy, error)
 	GetChatOrganizationSubagentLimits(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationSubagentLimit, error)
 	GetChatOrganizationTokenBudget(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationTokenBudget, error)
 	GetChatOrganizationWakeupCaps(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationWakeupCap, error)
@@ -167,6 +184,11 @@ type Querier interface {
 	GetChatReportMessages(ctx context.Context, arg GetChatReportMessagesParams) ([]GetChatReportMessagesRow, error)
 	// Answers expire after 24 hours; dbpurge deletes them with the same TTL.
 	GetChatSecretAnswersByChatID(ctx context.Context, chatID uuid.UUID) ([]ChatSecretAnswer, error)
+	GetChatStagedFile(ctx context.Context, arg GetChatStagedFileParams) (ChatStagedFile, error)
+	GetChatStagedFileChunk(ctx context.Context, arg GetChatStagedFileChunkParams) ([]byte, error)
+	// Returns the bytes and files that the chat holds and the bytes that its
+	// organization holds. Every state but delivered holds its reserved size.
+	GetChatStagedFileUsage(ctx context.Context, chatID uuid.UUID) (GetChatStagedFileUsageRow, error)
 	GetChatSubagentByChatID(ctx context.Context, chatID uuid.UUID) (ChatSubagent, error)
 	GetChatSubagentMessageRecipient(ctx context.Context, arg GetChatSubagentMessageRecipientParams) (uuid.UUID, error)
 	// Returns the agent type of each child chat in @chat_ids and of each root chat
@@ -281,6 +303,12 @@ type Querier interface {
 	// for a pack that does not exist or is in another organization.
 	InsertChatPluginPack(ctx context.Context, arg InsertChatPluginPackParams) (ChatPluginPack, error)
 	InsertChatSecretAnswer(ctx context.Context, arg InsertChatSecretAnswerParams) error
+	// Reserves size_bytes for an upload. The owner and organization come from
+	// the chat, so a caller cannot charge another organization.
+	InsertChatStagedFile(ctx context.Context, arg InsertChatStagedFileParams) (ChatStagedFile, error)
+	// Appends the next chunk of an upload. It writes nothing and returns 0 when
+	// the file is not uploading or the chunk would pass the reserved size.
+	InsertChatStagedFileChunk(ctx context.Context, arg InsertChatStagedFileChunkParams) (int64, error)
 	InsertChatSubagent(ctx context.Context, arg InsertChatSubagentParams) (ChatSubagent, error)
 	InsertChatSubagentMessage(ctx context.Context, arg InsertChatSubagentMessageParams) error
 	// Records a notify_user call that passed the hourly limit of its chat, or a
@@ -333,6 +361,7 @@ type Querier interface {
 	// left out, because the history tool skips them.
 	ListChatHistoryRows(ctx context.Context, chatID uuid.UUID) ([]ListChatHistoryRowsRow, error)
 	ListChatNotes(ctx context.Context, chatID uuid.UUID) ([]ListChatNotesRow, error)
+	ListChatStagedFiles(ctx context.Context, chatID uuid.UUID) ([]ChatStagedFile, error)
 	// Lists the watches of the wake-ups of the chat whose ID is in @wakeup_ids.
 	// The caller passes the wake-ups it listed, so a wake-up that changes status
 	// between the two reads keeps its watches.
@@ -561,6 +590,7 @@ type Querier interface {
 	// A new question of the chat replaces the old one and is pending. The root
 	// comes from chats.root_chat_id; a chat without one names itself.
 	UpsertChatDescendantQuestion(ctx context.Context, arg UpsertChatDescendantQuestionParams) (ChatDescendantQuestion, error)
+	UpsertChatOrganizationStagedFilePolicy(ctx context.Context, arg UpsertChatOrganizationStagedFilePolicyParams) (ChatOrganizationStagedFilePolicy, error)
 	UpsertChatOrganizationSubagentLimits(ctx context.Context, arg UpsertChatOrganizationSubagentLimitsParams) (ChatOrganizationSubagentLimit, error)
 	UpsertChatOrganizationTokenBudget(ctx context.Context, arg UpsertChatOrganizationTokenBudgetParams) (ChatOrganizationTokenBudget, error)
 	UpsertChatOrganizationWakeupCaps(ctx context.Context, arg UpsertChatOrganizationWakeupCapsParams) (ChatOrganizationWakeupCap, error)
