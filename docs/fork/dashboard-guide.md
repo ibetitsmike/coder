@@ -17,6 +17,7 @@ The guide uses the title generation model when one is set, else the default chat
 Without a chat model, the route answers like chat creation does without one.
 A usage limit from the provider or the AI Gateway budget gives 409 with its message, and any other model failure gives 500 without the provider's error.
 
-Only a user who may create a chat in the organization may ask, and the server checks that on every request.
+Only a member of the organization who may create a chat in it may ask, and the server checks that on every request.
+As in chat creation, a site owner who is not a member gets 403, and the question never reaches the model.
 The guide creates no chat, binds no workspace, runs no tool and changes nothing, so a question isn't audited.
 The model reads the question as data, and it can't click, create or change anything.
