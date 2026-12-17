@@ -95,6 +95,10 @@ import { type AttachedWorkspaceInfo, ChatToolBadges } from "./ChatToolBadges";
 import type { AgentContextUsage } from "./ContextUsageIndicator";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ForkComposerSlot } from "./ForkComposerSlot";
+import {
+	ForkMCPAvailabilityNotice,
+	useForkMCPSendHold,
+} from "./ForkMCPAvailabilityNotice";
 import { ForkSharedWorkspaceWarning } from "./ForkSharedWorkspaceWarning";
 import { ImageLightbox } from "./ImageLightbox";
 import { MCPServersMenuContent } from "./MCPServersMenuContent";
@@ -561,6 +565,10 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		enabledMcpServers,
 		selectedMCPServerIds,
 	);
+	const forkMCPSendHold = useForkMCPSendHold(
+		enabledMcpServers,
+		selectedMCPServerIds,
+	);
 
 	const handleRemoveWorkspace = onWorkspaceChange
 		? () => onWorkspaceChange(null)
@@ -848,6 +856,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 			return;
 		}
 
+		if (forkMCPSendHold.hold(busyBehavior)) return;
 		onSend(text, busyBehavior);
 		resetPromptCycle();
 		if (!isMobileViewport()) {
@@ -1110,6 +1119,14 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 				<ForkSharedWorkspaceWarning
 					chatId={chatId}
 					workspaceId={selectedWorkspaceId}
+				/>
+				<ForkMCPAvailabilityNotice
+					hold={forkMCPSendHold}
+					organizationId={chatOrganizationId}
+					isDisabled={isDisabled}
+					onSelectionChange={onMCPSelectionChange}
+					onSend={submit}
+					onCancel={() => internalRef.current?.focus()}
 				/>
 				{isEditingMessage && (
 					<div className="flex items-center justify-between border-b border-border/70 px-3 py-1.5">
