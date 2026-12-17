@@ -223,6 +223,7 @@ type Server struct {
 	chatLimits             Limits
 
 	forkPullRequestActivity ForkPullRequestActivityFunc
+	forkAuthorizer          rbac.Authorizer
 	forkPacks               forkPackState
 	forkWakeupSpend         wakeupSpendCache
 
@@ -1361,6 +1362,9 @@ type Config struct {
 	Limits Limits
 	// ForkPullRequestActivity reads pull request activity as a chat owner for wait_for_events.
 	ForkPullRequestActivity ForkPullRequestActivityFunc
+	// ForkAuthorizer checks a chat owner's access to the workspaces the
+	// fork-workspace-reuse experiment offers the chat.
+	ForkAuthorizer rbac.Authorizer
 }
 
 // New creates a new chat processor with the required pubsub dependency.
@@ -1474,6 +1478,7 @@ func New(ps pubsub.Pubsub, cfg Config) (*Server, error) {
 		recordingSem:             make(chan struct{}, limits.MaxConcurrentRecordingUploads),
 		chatLimits:               limits,
 		forkPullRequestActivity:  cfg.ForkPullRequestActivity,
+		forkAuthorizer:           cfg.ForkAuthorizer,
 	}
 	var chatAutoArchiveRecords prometheus.Counter
 	if cfg.PrometheusRegistry != nil {
