@@ -20,7 +20,10 @@ import { getWorkspaceAgents } from "#/utils/workspace";
 import { useChatDraftAttachments } from "../hooks/useChatDraftAttachments";
 import { chatWidthClass, useChatFullWidth } from "../hooks/useChatFullWidth";
 import { useFileAttachments } from "../hooks/useFileAttachments";
-import { useForkStagedFiles } from "../hooks/useForkStagedFiles";
+import {
+	useForkEditStagedFiles,
+	useForkStagedFiles,
+} from "../hooks/useForkStagedFiles";
 import {
 	isWorkspaceUploadInProgress,
 	useWorkspaceFileUploads,
@@ -743,6 +746,10 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 		? editWorkspaceUploads
 		: composeWorkspaceUploads;
 	const forkStaged = useForkStagedFiles(chatId, !isEditing);
+	const forkEditStaged = useForkEditStagedFiles(
+		editingFileBlocks,
+		editingTarget?.kind === "queued",
+	);
 	// The attachments of a send in flight. Until the send settles, the composer
 	// hides them and all workspace uploads, and shows attachments added since.
 	// An edit sets none, because the composer shows the compose draft during it.
@@ -859,7 +866,9 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 							? pendingWorkspaceUploads
 							: undefined;
 					setSubmittedAttachments(isEditing ? null : attachments);
-					const forkStagedFileIds = forkStaged.beginSend();
+					const forkStagedFileIds = isEditing
+						? forkEditStaged.ids
+						: forkStaged.beginSend();
 					try {
 						await onSend({
 							message,
@@ -918,7 +927,7 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 							onRetry: forkStaged.retry,
 							onRemove: forkStaged.remove,
 						}
-					: undefined
+					: forkEditStaged.props
 			}
 			inputRef={inputRef}
 			initialValue={initialValue}

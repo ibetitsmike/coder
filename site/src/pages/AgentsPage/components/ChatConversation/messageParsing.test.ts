@@ -156,6 +156,21 @@ describe("getEditableContentPayload", () => {
 		}
 	});
 
+	it("preserves staged file parts as editable file blocks", () => {
+		const stagedPart = {
+			type: "fork-staged-file",
+			file_id: "staged-1",
+			name: "dataset.bin",
+		} as const;
+
+		const payload = getEditableContentPayload([
+			{ type: "text", text: "Use the dataset." },
+			stagedPart,
+		]);
+		expect(payload.text).toBe("Use the dataset.");
+		expect(payload.fileBlocks).toEqual([stagedPart]);
+	});
+
 	it("preserves workspace file references as editable file blocks", () => {
 		const workspacePart = {
 			type: "workspace-file-reference",
