@@ -14,41 +14,42 @@ import (
 
 const deleteChatUserModelPreference = `-- name: DeleteChatUserModelPreference :exec
 DELETE FROM chat_user_model_preferences
-WHERE user_id = $1
-    AND model_config_id = $2
+WHERE organization_id = $1
+    AND user_id = $2
+    AND model_config_id = $3
 `
 
 type DeleteChatUserModelPreferenceParams struct {
-	UserID        uuid.UUID `db:"user_id" json:"user_id"`
-	ModelConfigID uuid.UUID `db:"model_config_id" json:"model_config_id"`
+	OrganizationID uuid.UUID `db:"organization_id" json:"organization_id"`
+	UserID         uuid.UUID `db:"user_id" json:"user_id"`
+	ModelConfigID  uuid.UUID `db:"model_config_id" json:"model_config_id"`
 }
 
 // Restores a model to the default display. Deleting a missing row deletes
 // nothing.
 func (q *Queries) DeleteChatUserModelPreference(ctx context.Context, arg DeleteChatUserModelPreferenceParams) error {
-	_, err := q.db.ExecContext(ctx, deleteChatUserModelPreference, arg.UserID, arg.ModelConfigID)
+	_, err := q.db.ExecContext(ctx, deleteChatUserModelPreference, arg.OrganizationID, arg.UserID, arg.ModelConfigID)
 	return err
 }
 
 const getChatUserModelPreferences = `-- name: GetChatUserModelPreferences :many
-SELECT p.user_id, p.model_config_id, p.preference, p.updated_at
-FROM chat_user_model_preferences p
-JOIN chat_model_configs c ON c.id = p.model_config_id
-WHERE p.user_id = $1
-    AND c.organization_id = $2
-ORDER BY p.model_config_id
+SELECT organization_id, user_id, model_config_id, preference, updated_at
+FROM chat_user_model_preferences
+WHERE organization_id = $1
+    AND user_id = $2
+ORDER BY model_config_id
 `
 
 type GetChatUserModelPreferencesParams struct {
-	UserID         uuid.UUID `db:"user_id" json:"user_id"`
 	OrganizationID uuid.UUID `db:"organization_id" json:"organization_id"`
+	UserID         uuid.UUID `db:"user_id" json:"user_id"`
 }
 
 // Lists the model preferences of a user in one organization. It does not
 // check that the user may still use each model; the caller filters by the
 // models that the user can read.
 func (q *Queries) GetChatUserModelPreferences(ctx context.Context, arg GetChatUserModelPreferencesParams) ([]ChatUserModelPreference, error) {
-	rows, err := q.db.QueryContext(ctx, getChatUserModelPreferences, arg.UserID, arg.OrganizationID)
+	rows, err := q.db.QueryContext(ctx, getChatUserModelPreferences, arg.OrganizationID, arg.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -57,6 +58,7 @@ func (q *Queries) GetChatUserModelPreferences(ctx context.Context, arg GetChatUs
 	for rows.Next() {
 		var i ChatUserModelPreference
 		if err := rows.Scan(
+			&i.OrganizationID,
 			&i.UserID,
 			&i.ModelConfigID,
 			&i.Preference,
@@ -77,6 +79,7 @@ func (q *Queries) GetChatUserModelPreferences(ctx context.Context, arg GetChatUs
 
 const upsertChatUserModelPreference = `-- name: UpsertChatUserModelPreference :one
 INSERT INTO chat_user_model_preferences (
+    organization_id,
     user_id,
     model_config_id,
     preference,
@@ -85,23 +88,28 @@ INSERT INTO chat_user_model_preferences (
     $1,
     $2,
     $3,
-    $4
+    $4,
+    $5
 )
-ON CONFLICT (user_id, model_config_id) DO UPDATE SET
+ON CONFLICT (organization_id, user_id, model_config_id) DO UPDATE SET
     preference = EXCLUDED.preference,
     updated_at = EXCLUDED.updated_at
-RETURNING user_id, model_config_id, preference, updated_at
+RETURNING organization_id, user_id, model_config_id, preference, updated_at
 `
 
 type UpsertChatUserModelPreferenceParams struct {
-	UserID        uuid.UUID `db:"user_id" json:"user_id"`
-	ModelConfigID uuid.UUID `db:"model_config_id" json:"model_config_id"`
-	Preference    string    `db:"preference" json:"preference"`
-	UpdatedAt     time.Time `db:"updated_at" json:"updated_at"`
+	OrganizationID uuid.UUID `db:"organization_id" json:"organization_id"`
+	UserID         uuid.UUID `db:"user_id" json:"user_id"`
+	ModelConfigID  uuid.UUID `db:"model_config_id" json:"model_config_id"`
+	Preference     string    `db:"preference" json:"preference"`
+	UpdatedAt      time.Time `db:"updated_at" json:"updated_at"`
 }
 
+// The model must belong to the organization, or the foreign key rejects the
+// row.
 func (q *Queries) UpsertChatUserModelPreference(ctx context.Context, arg UpsertChatUserModelPreferenceParams) (ChatUserModelPreference, error) {
 	row := q.db.QueryRowContext(ctx, upsertChatUserModelPreference,
+		arg.OrganizationID,
 		arg.UserID,
 		arg.ModelConfigID,
 		arg.Preference,
@@ -109,6 +117,7 @@ func (q *Queries) UpsertChatUserModelPreference(ctx context.Context, arg UpsertC
 	)
 	var i ChatUserModelPreference
 	err := row.Scan(
+		&i.OrganizationID,
 		&i.UserID,
 		&i.ModelConfigID,
 		&i.Preference,

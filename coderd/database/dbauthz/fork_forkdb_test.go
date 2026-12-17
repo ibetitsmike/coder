@@ -590,26 +590,29 @@ func TestForkQuerier(t *testing.T) {
 		},
 		"GetChatUserModelPreferences": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			u := testutil.Fake(t, faker, database.User{})
-			arg := forkdb.GetChatUserModelPreferencesParams{UserID: u.ID, OrganizationID: uuid.New()}
-			rows := []forkdb.ChatUserModelPreference{testutil.Fake(t, faker, forkdb.ChatUserModelPreference{UserID: u.ID})}
+			org := testutil.Fake(t, faker, database.Organization{})
+			arg := forkdb.GetChatUserModelPreferencesParams{UserID: u.ID, OrganizationID: org.ID}
+			rows := []forkdb.ChatUserModelPreference{testutil.Fake(t, faker, forkdb.ChatUserModelPreference{UserID: u.ID, OrganizationID: org.ID})}
 			db.EXPECT().GetUserByID(gomock.Any(), u.ID).Return(u, nil).AnyTimes()
 			fdb.EXPECT().GetChatUserModelPreferences(gomock.Any(), arg).Return(rows, nil).AnyTimes()
-			check.Args(arg).Asserts(u, policy.ActionReadPersonal).Returns(rows)
+			check.Args(arg).Asserts(u, policy.ActionReadPersonal, org, policy.ActionRead).Returns(rows)
 		},
 		"UpsertChatUserModelPreference": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			u := testutil.Fake(t, faker, database.User{})
-			arg := testutil.Fake(t, faker, forkdb.UpsertChatUserModelPreferenceParams{UserID: u.ID})
+			org := testutil.Fake(t, faker, database.Organization{})
+			arg := testutil.Fake(t, faker, forkdb.UpsertChatUserModelPreferenceParams{UserID: u.ID, OrganizationID: org.ID})
 			row := forkdb.ChatUserModelPreference(arg)
 			db.EXPECT().GetUserByID(gomock.Any(), u.ID).Return(u, nil).AnyTimes()
 			fdb.EXPECT().UpsertChatUserModelPreference(gomock.Any(), arg).Return(row, nil).AnyTimes()
-			check.Args(arg).Asserts(u, policy.ActionUpdatePersonal).Returns(row)
+			check.Args(arg).Asserts(u, policy.ActionUpdatePersonal, org, policy.ActionRead).Returns(row)
 		},
 		"DeleteChatUserModelPreference": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			u := testutil.Fake(t, faker, database.User{})
-			arg := forkdb.DeleteChatUserModelPreferenceParams{UserID: u.ID, ModelConfigID: uuid.New()}
+			org := testutil.Fake(t, faker, database.Organization{})
+			arg := forkdb.DeleteChatUserModelPreferenceParams{OrganizationID: org.ID, UserID: u.ID, ModelConfigID: uuid.New()}
 			db.EXPECT().GetUserByID(gomock.Any(), u.ID).Return(u, nil).AnyTimes()
 			fdb.EXPECT().DeleteChatUserModelPreference(gomock.Any(), arg).Return(nil).AnyTimes()
-			check.Args(arg).Asserts(u, policy.ActionUpdatePersonal).Returns()
+			check.Args(arg).Asserts(u, policy.ActionUpdatePersonal, org, policy.ActionRead).Returns()
 		},
 		"InsertSandboxOperation": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			ws := testutil.Fake(t, faker, database.Workspace{})

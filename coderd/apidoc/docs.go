@@ -6642,6 +6642,7 @@ const docTemplate = `{
         },
         "/api/v2/chats/fork/organizations/{organization}/model-preferences": {
             "get": {
+                "description": "Returns the models that the caller marked as favorite or\nhidden in the organization. Models the caller can no longer\nread are left out. Preferences change only what the model\npicker shows. Requires the fork-model-preferences experiment.",
                 "produces": [
                     "application/json"
                 ],
@@ -6682,6 +6683,7 @@ const docTemplate = `{
         },
         "/api/v2/chats/fork/organizations/{organization}/model-preferences/{model}": {
             "put": {
+                "description": "Marks a model as favorite or hidden for the caller, or clears\nthe mark with default, and returns all of the caller's\npreferences in the organization. A model the caller cannot\nread returns 404. Requires the fork-model-preferences\nexperiment.",
                 "consumes": [
                     "application/json"
                 ],
