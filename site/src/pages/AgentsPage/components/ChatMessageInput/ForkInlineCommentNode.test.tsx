@@ -192,9 +192,6 @@ describe("ForkInlineCommentNode", () => {
 			expect(requestContent(inputRef)).toEqual([{ type: "text", text }]);
 		});
 		expect(inputRef.current?.getValue()).toBe(text);
-		expect(
-			screen.queryByRole("button", { name: "Remove comment" }),
-		).not.toBeInTheDocument();
 
 		act(() => {
 			if (draft.editorState) {
@@ -211,14 +208,20 @@ describe("ForkInlineCommentNode", () => {
 			MockInlineComments.content?.slice(0, 2) ?? [],
 			{ forkInlineComments: true },
 		);
-		renderInput(
+		const { inputRef } = renderInput(
 			{ initialValue: draft.text, initialEditorState: draft.editorState },
 			null,
 		);
 
-		expect(
-			await screen.findAllByRole("button", { name: "Remove comment" }),
-		).toHaveLength(2);
+		await waitFor(() => {
+			expect(requestContent(inputRef)).toEqual(
+				(MockInlineComments.content?.slice(0, 2) ?? []).map((part) => ({
+					type: "inline-comment",
+					inline_comment: part.type === "text" ? part.payload : undefined,
+				})),
+			);
+		});
+		expect(inputRef.current?.getValue()).toBe("");
 	});
 
 	it("moves a comment that is not first ahead of the other parts", () => {
