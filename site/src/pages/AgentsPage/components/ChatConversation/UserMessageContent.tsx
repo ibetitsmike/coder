@@ -21,6 +21,7 @@ import {
 	ForkFamilyMessageHeader,
 	useForkFamilyMessage,
 } from "./ForkFamilyMessageHeader";
+import { ForkStagedMessageFiles } from "./ForkStagedMessageFiles";
 import type {
 	MessageDisplayState,
 	UserInlineRenderBlock,
@@ -193,6 +194,11 @@ export const UserMessageContent: React.FC<{
 									size={block.workspace_file_size}
 								/>
 							))}
+						</FileRow>
+					)}
+					{displayState.forkStagedFiles && (
+						<FileRow>
+							<ForkStagedMessageFiles {...displayState.forkStagedFiles} />
 						</FileRow>
 					)}
 				</div>

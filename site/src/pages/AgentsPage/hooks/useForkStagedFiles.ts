@@ -77,9 +77,12 @@ type UseForkStagedFilesReturn = {
 	endSend: (ids: readonly string[]) => void;
 };
 
-// Upstream stories and tests mount the chat page without a dashboard, so a
-// missing one counts as the experiment off.
-const useStagedAttachmentsExperiment = (): boolean =>
+/**
+ * Whether the fork-staged-attachments experiment is on. Upstream stories and
+ * tests mount the chat page without a dashboard, so a missing one counts as
+ * the experiment off.
+ */
+export const useStagedAttachmentsExperiment = (): boolean =>
 	useContext(DashboardContext)?.experiments.includes(
 		"fork-staged-attachments",
 	) ?? false;
@@ -101,9 +104,11 @@ export function useForkStagedFiles(
 	const queryClient = useQueryClient();
 	const experimentEnabled = useStagedAttachmentsExperiment();
 	const active = experimentEnabled && enabled && chatId !== undefined;
+	// The list loads and polls during an edit too, because this is the only
+	// reader that polls it: the bubbles of sent messages read it unpolled.
 	const listQuery = useQuery({
 		...forkChatStagedFiles(chatId ?? ""),
-		enabled: active,
+		enabled: experimentEnabled && chatId !== undefined,
 	});
 	const [localUploads, setLocalUploads] = useState<readonly LocalUpload[]>([]);
 	// Rows that uploads returned. Keyed by file ID, which no other chat shares.
