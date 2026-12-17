@@ -5,7 +5,9 @@ package chatd
 // reads the memory of its root chat's project: it gets the memory index and
 // read_memory, never the tools that change memories. The child's owner must be
 // able to use the project on every turn, as for the root chat, so a revoked
-// share removes the index and read_memory at the child's next turn. A
+// share removes the index and read_memory at the child's next turn, and its
+// prompts from then on leave out the index and the read_memory results it got
+// before. A
 // spawn_agent call can set project_memory to false, and so can an agent
 // definition. Either labels the child, and a chat whose own label or an
 // ancestor's label opts out gets no memory.
@@ -18,6 +20,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 
 	"charm.land/fantasy"
 	"charm.land/fantasy/schema"
@@ -26,6 +29,7 @@ import (
 
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
@@ -45,6 +49,10 @@ const childMemoryGuidance = "Memory is durable context shared by every chat in t
 	"The memory index is in the conversation: a <project-memory-index> message lists every saved memory, and <project-memory-index-update> messages at the start of later turns list what changed. " +
 	"When a question might be answered by a memory in the index, call read_memory before answering. " +
 	"Memories may be stale or wrong; verify before relying on one."
+
+// ForkChildMemoryWithheld replaces a read_memory result in the prompt of a
+// child chat that lost access to project memory.
+const ForkChildMemoryWithheld = "Project memory is no longer available to this chat, so this read_memory result was withheld."
 
 func (p *Server) childMemoryEnabled() bool {
 	return p.experiments.Enabled(codersdk.ExperimentForkChildMemory)
@@ -101,6 +109,84 @@ func (p *Server) forkChildMemoryIndexStore(ctx context.Context, chat database.Ch
 	}
 	return nil, currentTurnStepCount(history) == 0
 }
+
+// forkChildMemoryPromptRows returns the prompt rows of a child chat that has
+// no project memory without the memory it saw before: memory index messages
+// are left out and read_memory results are replaced with
+// ForkChildMemoryWithheld. The stored history is unchanged, so the index
+// message sync still sees what the chat was shown. pendingStart moves back by
+// the rows left out before it. rows is never modified.
+func (p *Server) forkChildMemoryPromptRows(ctx context.Context, chat database.Chat, rows []database.ChatMessage, pendingStart int) ([]database.ChatMessage, int) {
+	if !chat.ParentChatID.Valid || !p.childMemoryEnabled() {
+		return rows, pendingStart
+	}
+	// rewritten maps the index of a row with memory to its parts without
+	// the memory.
+	rewritten := map[int][]codersdk.ChatMessagePart{}
+	for i, row := range rows {
+		if row.Deleted || row.Compressed {
+			continue
+		}
+		parts, err := chatprompt.ParseContent(row)
+		if err != nil {
+			continue
+		}
+		kept := slices.DeleteFunc(slices.Clone(parts), func(part codersdk.ChatMessagePart) bool {
+			// Users cannot author model-only rows, so index text cannot be
+			// forged from chat input.
+			return row.Role == database.ChatMessageRoleUser && row.Visibility == database.ChatMessageVisibilityModel &&
+				part.Type == codersdk.ChatMessagePartTypeText && chattool.IsMemoryIndexText(part.Text)
+		})
+		changed := len(kept) != len(parts)
+		for j, part := range kept {
+			if part.Type == codersdk.ChatMessagePartTypeToolResult && part.ToolName == chattool.ReadMemoryToolName {
+				kept[j].Result = forkChildMemoryWithheldResult
+				kept[j].IsError = false
+				changed = true
+			}
+		}
+		if changed {
+			rewritten[i] = kept
+		}
+	}
+	if len(rewritten) == 0 {
+		return rows, pendingStart
+	}
+	if _, _, ok := p.resolveProjectMemory(ctx, chat); ok {
+		return rows, pendingStart
+	}
+	out := make([]database.ChatMessage, 0, len(rows))
+	start := pendingStart
+	for i, row := range rows {
+		parts, ok := rewritten[i]
+		if !ok {
+			out = append(out, row)
+			continue
+		}
+		if len(parts) > 0 {
+			content, err := chatprompt.MarshalParts(parts)
+			// A row that cannot be marshaled is left out rather than sent
+			// with the memory.
+			if err == nil {
+				row.Content = content
+				out = append(out, row)
+				continue
+			}
+		}
+		if i < pendingStart {
+			start--
+		}
+	}
+	return out, start
+}
+
+var forkChildMemoryWithheldResult = func() json.RawMessage {
+	raw, err := json.Marshal(map[string]string{"message": ForkChildMemoryWithheld})
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}()
 
 // forkMemoryGuidance is the memory block of the system prompt. A child chat
 // gets the read-only guidance.
