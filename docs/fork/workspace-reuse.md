@@ -54,7 +54,9 @@ The chat can't tell whether one of them exists.
 
 A query can show that one of the chat owner's own or shared workspaces in the chat's organization exists but isn't eligible.
 That's the **Unavailable** and **Needs owner** results below.
-The chat learns that such a workspace exists, but not which one or why.
+The result adds no details of that workspace and no reason.
+An exact `owner/name` query that gives **Unavailable** confirms that this specific workspace exists.
+A bare name that gives **Unavailable** or **Needs owner** confirms that a workspace with that name exists, but not whose it is.
 
 ### Name matches
 
