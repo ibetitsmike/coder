@@ -46,7 +46,7 @@ const ForkWorkspaceReuseOrganizations: React.FC<{
 	return (
 		<div className="space-y-2">
 			<h3 className="m-0 text-sm font-semibold text-content-primary">
-				Ask before a chat attaches an existing workspace
+				Ask before attaching workspaces
 			</h3>
 			<p className="m-0 text-xs text-content-secondary">
 				When a chat asks to reuse one of your workspaces, show the workspace and
