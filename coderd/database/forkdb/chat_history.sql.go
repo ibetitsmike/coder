@@ -14,6 +14,40 @@ import (
 	"github.com/sqlc-dev/pqtype"
 )
 
+const chatHadProjectMemoryBefore = `-- name: ChatHadProjectMemoryBefore :one
+SELECT EXISTS (
+    SELECT 1
+    FROM chat_messages
+    WHERE chat_id = $1::uuid
+        AND id < $2::bigint
+        AND (
+            content @> '[{"tool_name": "read_memory"}]'::jsonb
+            OR (
+                role = 'user'
+                AND visibility = 'model'
+                AND jsonb_path_exists(content, '$[*] ? (@.type == "text" && @.text starts with "<project-memory-index")')
+            )
+        )
+)::boolean AS had_memory
+`
+
+type ChatHadProjectMemoryBeforeParams struct {
+	ChatID   uuid.UUID `db:"chat_id" json:"chat_id"`
+	BeforeID int64     `db:"before_id" json:"before_id"`
+}
+
+// ChatHadProjectMemoryBefore reports whether a chat was shown project memory
+// before the message before_id: a model-only memory index message, or a
+// read_memory call or result. Deleted rows count, since a compaction summary
+// may predate the deletion. The fork-child-memory experiment uses it to tell
+// whether a compaction summary may hold memory.
+func (q *Queries) ChatHadProjectMemoryBefore(ctx context.Context, arg ChatHadProjectMemoryBeforeParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, chatHadProjectMemoryBefore, arg.ChatID, arg.BeforeID)
+	var had_memory bool
+	err := row.Scan(&had_memory)
+	return had_memory, err
+}
+
 const listChatHistoryRows = `-- name: ListChatHistoryRows :many
 SELECT
     id,

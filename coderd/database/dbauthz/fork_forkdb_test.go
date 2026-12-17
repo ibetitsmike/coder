@@ -184,6 +184,13 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().GetChatNoteCall(gomock.Any(), arg).Return(call, nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(call)
 		},
+		"ChatHadProjectMemoryBefore": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.ChatHadProjectMemoryBeforeParams{ChatID: chat.ID, BeforeID: 7}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().ChatHadProjectMemoryBefore(gomock.Any(), arg).Return(true, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(true)
+		},
 		"ListChatHistoryRows": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			rows := []forkdb.ListChatHistoryRowsRow{{ID: 1, Role: "user", Visibility: "both", CreatedAt: dbtime.Now()}}

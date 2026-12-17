@@ -47,3 +47,24 @@ WHERE chat_id = @chat_id::uuid
     AND strpos(lower(content::text), @needle::text) > 0
 ORDER BY id DESC
 LIMIT @limit_count::int;
+
+-- ChatHadProjectMemoryBefore reports whether a chat was shown project memory
+-- before the message before_id: a model-only memory index message, or a
+-- read_memory call or result. Deleted rows count, since a compaction summary
+-- may predate the deletion. The fork-child-memory experiment uses it to tell
+-- whether a compaction summary may hold memory.
+-- name: ChatHadProjectMemoryBefore :one
+SELECT EXISTS (
+    SELECT 1
+    FROM chat_messages
+    WHERE chat_id = @chat_id::uuid
+        AND id < @before_id::bigint
+        AND (
+            content @> '[{"tool_name": "read_memory"}]'::jsonb
+            OR (
+                role = 'user'
+                AND visibility = 'model'
+                AND jsonb_path_exists(content, '$[*] ? (@.type == "text" && @.text starts with "<project-memory-index")')
+            )
+        )
+)::boolean AS had_memory;
