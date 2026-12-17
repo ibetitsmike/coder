@@ -32,6 +32,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkToolOrdering,
 	ExperimentForkChatScratch,
 	ExperimentForkSecretWarnings,
+	ExperimentForkStagedAttachments,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -136,6 +137,12 @@ const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
 // is highlighted, the draft is not saved, a large paste stays inline instead
 // of becoming an attachment, and sending asks for Edit or Send anyway.
 const ExperimentForkSecretWarnings Experiment = "fork-secret-warnings"
+
+// ExperimentForkStagedAttachments lets a chat without a workspace take
+// attachments that are too large or of a type that cannot go inline. The
+// server holds them within organization limits and delivers them to the
+// workspace that the chat binds later.
+const ExperimentForkStagedAttachments Experiment = "fork-staged-attachments"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".
