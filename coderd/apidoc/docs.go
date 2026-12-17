@@ -6022,6 +6022,7 @@ const docTemplate = `{
         },
         "/api/v2/chats/fork/organizations/{organization}/dashboard-guide/ask": {
             "post": {
+                "description": "Answers a how-to question about the dashboard with the organization's chat model. It creates no chat and binds no workspace.",
                 "consumes": [
                     "application/json"
                 ],
@@ -33522,7 +33523,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "guide_id": {
-                    "description": "GuideID is the catalog guide that walks the user through the answer,\nor empty when no guide fits.",
+                    "description": "GuideID is the catalog guide for the answer, or empty when none fits.",
                     "allOf": [
                         {
                             "$ref": "#/definitions/codersdk.ForkDashboardGuideID"

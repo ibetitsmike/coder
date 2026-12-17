@@ -376,11 +376,8 @@ The full page, [Chat scratch directories](https://github.com/ibetitsmike/coder/b
 
 ## Dashboard guide
 
-With the `fork-dashboard-guide` experiment, a user who may create a chat can ask how to do something in the dashboard, and a configured chat model answers.
-The guide creates no chat, binds no workspace and changes nothing.
-To turn it on, start the server with `--experiments=fork-dashboard-guide` or add `fork-dashboard-guide` to `CODER_EXPERIMENTS`.
-The guide is a prototype, and this version adds the API only.
-The full page, [Dashboard guide](https://github.com/ibetitsmike/coder/blob/main/docs/fork/dashboard-guide.md), is in this fork's repository.
+With the `fork-dashboard-guide` experiment, a user who may create a chat can ask a chat model how to do something in the dashboard, without creating a chat or binding a workspace.
+The guide is a prototype API, and the full page, [Dashboard guide](https://github.com/ibetitsmike/coder/blob/main/docs/fork/dashboard-guide.md), is in this fork's repository.
 
 ## Saved workflow administration
 

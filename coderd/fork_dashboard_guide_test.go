@@ -16,6 +16,7 @@ import (
 	"github.com/coder/coder/v2/coderd/aibridgedtest"
 	"github.com/coder/coder/v2/coderd/coderdtest"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/util/ptr"
@@ -28,7 +29,7 @@ func TestForkDashboardGuideAsk(t *testing.T) {
 	t.Parallel()
 
 	// setup returns a closure that lists the model request bodies so far.
-	setup := func(t *testing.T, experiments []string, reply string) (*codersdk.ExperimentalClient, database.Store, codersdk.CreateFirstUserResponse, func() []string) {
+	setup := func(t *testing.T, experiments []string, reply chattest.OpenAIResponse) (*codersdk.ExperimentalClient, database.Store, codersdk.CreateFirstUserResponse, func() []string) {
 		t.Helper()
 		dv := coderdtest.DeploymentValues(t, func(dv *codersdk.DeploymentValues) {
 			dv.Experiments = experiments
@@ -47,7 +48,7 @@ func TestForkDashboardGuideAsk(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			bodies = append(bodies, string(req.RawBody))
-			return chattest.OpenAINonStreamingResponse(reply)
+			return reply
 		})
 		ctx := testutil.Context(t, testutil.WaitLong)
 		provider, err := exp.CreateAIProvider(ctx, codersdk.CreateAIProviderRequest{
@@ -76,7 +77,7 @@ func TestForkDashboardGuideAsk(t *testing.T) {
 	t.Run("Answers", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
-		client, db, owner, model := setup(t, enabled, `{"answer":"Open Workspaces and pick a template.","guide_id":"create_workspace"}`)
+		client, db, owner, model := setup(t, enabled, chattest.OpenAINonStreamingResponse(`{"answer":"Open Workspaces and pick a template.","guide_id":"create_workspace"}`))
 
 		resp, err := client.ForkDashboardGuideAsk(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideAskRequest{
 			Question: "How do I create a workspace?",
@@ -101,7 +102,7 @@ func TestForkDashboardGuideAsk(t *testing.T) {
 	t.Run("EmptyQuestion", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
-		client, _, owner, model := setup(t, enabled, `{"answer":"unused","guide_id":""}`)
+		client, _, owner, model := setup(t, enabled, chattest.OpenAIResponse{})
 
 		_, err := client.ForkDashboardGuideAsk(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideAskRequest{Question: "   "})
 		sdkErr := requireSDKError(t, err, http.StatusBadRequest)
@@ -118,7 +119,7 @@ func TestForkDashboardGuideAsk(t *testing.T) {
 	t.Run("DeniedWithoutChatAccess", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
-		client, db, owner, model := setup(t, enabled, `{"answer":"Open Agents and send a message.","guide_id":"start_chat"}`)
+		client, db, owner, model := setup(t, enabled, chattest.OpenAINonStreamingResponse(`{"answer":"Open Agents and send a message.","guide_id":"start_chat"}`))
 		// New members get no agents access, so they may not start a chat.
 		org, err := db.GetOrganizationByID(ctx, owner.OrganizationID)
 		require.NoError(t, err)
@@ -153,7 +154,7 @@ func TestForkDashboardGuideAsk(t *testing.T) {
 	t.Run("FlagOff", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
-		client, _, owner, model := setup(t, []string{string(codersdk.ExperimentForkChatScratch)}, `{"answer":"unused","guide_id":""}`)
+		client, _, owner, model := setup(t, []string{string(codersdk.ExperimentForkChatScratch)}, chattest.OpenAIResponse{})
 
 		_, err := client.ForkDashboardGuideAsk(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideAskRequest{
 			Question: "How do I start a chat?",
@@ -161,5 +162,33 @@ func TestForkDashboardGuideAsk(t *testing.T) {
 		sdkErr := requireSDKError(t, err, http.StatusForbidden)
 		require.Contains(t, sdkErr.Message, string(codersdk.ExperimentForkDashboardGuide))
 		require.Empty(t, model())
+	})
+
+	t.Run("ProviderFailure", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, _, owner, _ := setup(t, enabled, chattest.OpenAIErrorResponse(http.StatusBadRequest, "invalid_request_error", "synthetic provider detail"))
+
+		_, err := client.ForkDashboardGuideAsk(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideAskRequest{Question: "How do I add an MCP server?"})
+		sdkErr := requireSDKError(t, err, http.StatusInternalServerError)
+		require.Equal(t, "Failed to answer the dashboard guide question.", sdkErr.Message)
+		require.NotContains(t, sdkErr.Error(), "synthetic", "the provider error must stay out of the response")
+	})
+
+	t.Run("BudgetExhausted", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, db, owner, model := setup(t, enabled, chattest.OpenAINonStreamingResponse(`{"answer":"unused","guide_id":""}`))
+		// The owner has spent the whole AI budget of a group they belong to.
+		group := dbgen.Group(t, db, database.Group{OrganizationID: owner.OrganizationID})
+		dbgen.GroupMember(t, db, database.GroupMemberTable{UserID: owner.UserID, GroupID: group.ID})
+		_, err := db.UpsertGroupAIBudget(ctx, database.UpsertGroupAIBudgetParams{GroupID: group.ID, SpendLimitMicros: 1})
+		require.NoError(t, err)
+		_, err = db.IncrementUserAIDailySpend(ctx, database.IncrementUserAIDailySpendParams{UserID: owner.UserID, EffectiveGroupID: group.ID, Day: dbtime.Now(), CostMicros: 1})
+		require.NoError(t, err)
+
+		_, err = client.ForkDashboardGuideAsk(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideAskRequest{Question: "How do I start a chat?"})
+		requireSDKError(t, err, http.StatusConflict)
+		require.Empty(t, model(), "the AI Gateway must block the call before the provider")
 	})
 }

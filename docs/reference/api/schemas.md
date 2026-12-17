@@ -11661,10 +11661,10 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 
 ### Properties
 
-| Name       | Type                                                           | Required | Restrictions | Description                                                                                        |
-|------------|----------------------------------------------------------------|----------|--------------|----------------------------------------------------------------------------------------------------|
-| `answer`   | string                                                         | false    |              |                                                                                                    |
-| `guide_id` | [codersdk.ForkDashboardGuideID](#codersdkforkdashboardguideid) | false    |              | Guide ID is the catalog guide that walks the user through the answer, or empty when no guide fits. |
+| Name       | Type                                                           | Required | Restrictions | Description                                                            |
+|------------|----------------------------------------------------------------|----------|--------------|------------------------------------------------------------------------|
+| `answer`   | string                                                         | false    |              |                                                                        |
+| `guide_id` | [codersdk.ForkDashboardGuideID](#codersdkforkdashboardguideid) | false    |              | Guide ID is the catalog guide for the answer, or empty when none fits. |
 
 ## codersdk.ForkDashboardGuideID
 

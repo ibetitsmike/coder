@@ -23,7 +23,7 @@ const (
 	dashboardGuideMaxAnswerRunes  = 2000
 )
 
-// The model picks at most one guide. The dashboard owns every step and action.
+// The model picks at most one guide, and the dashboard owns every step.
 const dashboardGuideSystemPrompt = `You answer how-to questions about the Coder dashboard.
 Answer in at most five short sentences of plain text. Do not invent pages, buttons or settings.
 You cannot click, create or change anything. The user does every step in the dashboard.
@@ -40,27 +40,15 @@ type generatedDashboardGuide struct {
 	GuideID string `json:"guide_id" description:"One of create_workspace, start_chat, add_mcp_server, or empty"`
 }
 
-// DashboardGuideOptions is a dashboard guide question of OwnerID in
-// OrganizationID.
-type DashboardGuideOptions struct {
-	OwnerID        uuid.UUID
-	OrganizationID uuid.UUID
-	Question       string
-}
-
-// AnswerDashboardGuide answers a how-to question about the dashboard with
-// the quickgen model of the organization. The answer names a guide only
-// from codersdk.ForkDashboardGuideIDs. The caller checks that OwnerID may
-// use chat models in OrganizationID.
-func (p *Server) AnswerDashboardGuide(ctx context.Context, opts DashboardGuideOptions) (codersdk.ForkDashboardGuideAskResponse, error) {
-	question := strings.TrimSpace(opts.Question)
-	if question == "" {
-		return codersdk.ForkDashboardGuideAskResponse{}, xerrors.New("dashboard guide question is empty")
-	}
+// AnswerDashboardGuide answers a how-to question of ownerID about the
+// dashboard with the quickgen model of organizationID. The answer names a
+// guide only from codersdk.ForkDashboardGuideIDs. The caller checks that
+// ownerID may use chat models there and that question is valid.
+func (p *Server) AnswerDashboardGuide(ctx context.Context, ownerID, organizationID uuid.UUID, question string) (codersdk.ForkDashboardGuideAskResponse, error) {
 	//nolint:gocritic // Non-admin users need chatd-scoped config reads here.
 	ctx = dbauthz.AsChatd(ctx)
 	// The model call needs a chat for routing and logs. It is never stored.
-	chat := database.Chat{ID: uuid.New(), OwnerID: opts.OwnerID, OrganizationID: opts.OrganizationID}
+	chat := database.Chat{ID: uuid.New(), OwnerID: ownerID, OrganizationID: organizationID}
 	apiKeyID, err := p.ensureSyntheticAPIKeyID(ctx, chat.OwnerID)
 	if err != nil {
 		return codersdk.ForkDashboardGuideAskResponse{}, xerrors.Errorf("ensure synthetic API key: %w", err)

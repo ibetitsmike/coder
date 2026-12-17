@@ -7348,8 +7348,7 @@ export interface ForkDashboardGuideAskRequest {
 export interface ForkDashboardGuideAskResponse {
 	readonly answer: string;
 	/**
-	 * GuideID is the catalog guide that walks the user through the answer,
-	 * or empty when no guide fits.
+	 * GuideID is the catalog guide for the answer, or empty when none fits.
 	 */
 	readonly guide_id?: ForkDashboardGuideID;
 }

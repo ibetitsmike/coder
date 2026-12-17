@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"cdr.dev/slog/v3"
+
 	"github.com/coder/coder/v2/coderd/httpapi"
 	"github.com/coder/coder/v2/coderd/httpmw"
 	"github.com/coder/coder/v2/coderd/rbac"
@@ -22,6 +24,7 @@ const forkDashboardGuideMaxRequestBytes = 32 << 10
 
 // @Summary Ask the dashboard guide a how-to question
 // @ID ask-the-dashboard-guide-a-how-to-question
+// @Description Answers a how-to question about the dashboard with the organization's chat model. It creates no chat and binds no workspace.
 // @Security CoderSessionToken
 // @Accept json
 // @Produce json
@@ -62,11 +65,7 @@ func (api *API) postForkDashboardGuideAsk(rw http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	resp, err := api.chatDaemon.AnswerDashboardGuide(ctx, chatd.DashboardGuideOptions{
-		OwnerID:        apiKey.UserID,
-		OrganizationID: org.ID,
-		Question:       question,
-	})
+	resp, err := api.chatDaemon.AnswerDashboardGuide(ctx, apiKey.UserID, org.ID, question)
 	if err != nil {
 		if errors.Is(err, chatd.ErrNoDefaultChatModelConfig) {
 			writeNoLocalChatModelResponse(ctx, rw)
@@ -75,9 +74,9 @@ func (api *API) postForkDashboardGuideAsk(rw http.ResponseWriter, r *http.Reques
 		if maybeWriteChatUsageLimitError(ctx, rw, err) {
 			return
 		}
+		api.Logger.Warn(ctx, "dashboard guide answer failed", slog.Error(err))
 		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
 			Message: "Failed to answer the dashboard guide question.",
-			Detail:  err.Error(),
 		})
 		return
 	}
