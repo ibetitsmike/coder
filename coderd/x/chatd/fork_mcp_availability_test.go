@@ -25,6 +25,7 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -70,7 +71,19 @@ func forkAvailabilityMCPURL(t *testing.T, name string, allow func(*http.Request)
 	return ts.URL
 }
 
-func startForkAvailabilityChat(t *testing.T, configure ...func(*chatd.Config)) *forkAvailabilityRun {
+// forkAvailabilityOptions changes the chat that startForkAvailabilityChat
+// starts.
+type forkAvailabilityOptions struct {
+	// respond answers the streaming model request with the 1-based number
+	// n. Nil answers every request with text.
+	respond func(n int) chattest.OpenAIResponse
+	// schemaServer also attaches the server of newForkSchemaMCPServer, whose
+	// test-mcp__broken tool fails the schema adaptation.
+	schemaServer bool
+	configure    []func(*chatd.Config)
+}
+
+func startForkAvailabilityChat(t *testing.T, opts forkAvailabilityOptions) *forkAvailabilityRun {
 	t.Helper()
 	db, ps := dbtestutil.NewDB(t)
 	run := &forkAvailabilityRun{ctx: testutil.Context(t, testutil.WaitLong), db: db}
@@ -80,7 +93,11 @@ func startForkAvailabilityChat(t *testing.T, configure ...func(*chatd.Config)) *
 		}
 		run.mu.Lock()
 		run.requests = append(run.requests, recordOpenAIRequest(t, req))
+		n := len(run.requests)
 		run.mu.Unlock()
+		if opts.respond != nil {
+			return opts.respond(n)
+		}
 		return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks("done")...)
 	})
 	user, org, model := seedChatDependenciesWithProvider(t, db, "openai-compat", openAIURL)
@@ -106,17 +123,22 @@ func startForkAvailabilityChat(t *testing.T, configure ...func(*chatd.Config)) *
 		return r.Header.Get("Authorization") == "Bearer "+forkAvailabilityToken
 	}), "oauth2")
 	run.oauthID = oauth.ID
+	serverIDs := []uuid.UUID{healthy.ID, flaky.ID, oauth.ID}
+	if opts.schemaServer {
+		schema := newConfig("test-mcp", "Test MCP", newForkSchemaMCPServer(t), "none")
+		serverIDs = append(serverIDs, schema.ID)
+	}
 
-	configure = append([]func(*chatd.Config){func(cfg *chatd.Config) {
+	configure := append([]func(*chatd.Config){func(cfg *chatd.Config) {
 		cfg.AIBridgeTransportFactory = chatAIGatewayTransportFactoryPointer(chattest.NewMockAIBridgeTransport(t, openAIURL))
-	}}, configure...)
+	}}, opts.configure...)
 	run.server = newActiveTestServer(t, db, ps, configure...)
 	chat, err := run.server.CreateChat(run.ctx, chatd.CreateOptions{
 		OrganizationID: org.ID,
 		OwnerID:        user.ID,
 		Title:          "mcp availability",
 		ModelConfigID:  model.ID,
-		MCPServerIDs:   []uuid.UUID{healthy.ID, flaky.ID, oauth.ID},
+		MCPServerIDs:   serverIDs,
 		InitialUserContent: []codersdk.ChatMessagePart{
 			codersdk.ChatMessageText("ping everything"),
 		},
@@ -161,6 +183,39 @@ func (r *forkAvailabilityRun) notices(t *testing.T) []string {
 	return notices
 }
 
+// systemNotices returns every user-visible system message of the chat, so a
+// test sees the availability and schema notices of one step together.
+func (r *forkAvailabilityRun) systemNotices(t *testing.T) []string {
+	t.Helper()
+	var notices []string
+	for _, msg := range chatMessages(r.ctx, t, r.db, r.chatID) {
+		if msg.Role != database.ChatMessageRoleSystem || msg.Visibility != database.ChatMessageVisibilityUser {
+			continue
+		}
+		parts, err := chatprompt.ParseContent(msg)
+		require.NoError(t, err)
+		var text strings.Builder
+		for _, part := range parts {
+			_, _ = text.WriteString(part.Text)
+		}
+		notices = append(notices, text.String())
+	}
+	return notices
+}
+
+// reconnect stores the synthetic token for the OAuth2 server.
+func (r *forkAvailabilityRun) reconnect(t *testing.T) {
+	t.Helper()
+	_, err := r.db.UpsertMCPServerUserToken(r.ctx, database.UpsertMCPServerUserTokenParams{
+		MCPServerConfigID: r.oauthID,
+		UserID:            r.userID,
+		AccessToken:       forkAvailabilityToken,
+		TokenType:         "Bearer",
+		Expiry:            sql.NullTime{Time: time.Now().Add(time.Hour), Valid: true},
+	})
+	require.NoError(t, err)
+}
+
 func (r *forkAvailabilityRun) recorded(t *testing.T) []recordedOpenAIRequest {
 	t.Helper()
 	r.mu.Lock()
@@ -180,7 +235,7 @@ func TestForkMCPAvailability(t *testing.T) {
 	t.Run("NamesUnavailableServersUntilTheyRecover", func(t *testing.T) {
 		t.Parallel()
 
-		run := startForkAvailabilityChat(t)
+		run := startForkAvailabilityChat(t, forkAvailabilityOptions{})
 		waitForChatStatus(run.ctx, t, run.db, run.chatID, database.ChatStatusWaiting)
 
 		notices := run.notices(t)
@@ -209,14 +264,7 @@ func TestForkMCPAvailability(t *testing.T) {
 
 		// The user reconnects GitHub. The next turn has no notice and no
 		// note for the model.
-		_, err := run.db.UpsertMCPServerUserToken(run.ctx, database.UpsertMCPServerUserTokenParams{
-			MCPServerConfigID: run.oauthID,
-			UserID:            run.userID,
-			AccessToken:       forkAvailabilityToken,
-			TokenType:         "Bearer",
-			Expiry:            sql.NullTime{Time: time.Now().Add(time.Hour), Valid: true},
-		})
-		require.NoError(t, err)
+		run.reconnect(t)
 		run.send(t, "once more")
 		require.Len(t, run.notices(t), 2)
 		requests = run.recorded(t)
@@ -225,14 +273,72 @@ func TestForkMCPAvailability(t *testing.T) {
 		require.False(t, openAIMessagesContain(requests[2].Messages, forkAvailabilityModelNote))
 	})
 
+	// One turn has an unavailable server and a healthy server with a tool
+	// that fails the schema adaptation. Its two steps store one notice that
+	// holds both lists. After the servers recover, the next turn keeps only
+	// the schema list.
+	t.Run("KeepsSchemaNoticeBesideUnavailableServers", func(t *testing.T) {
+		t.Parallel()
+
+		run := startForkAvailabilityChat(t, forkAvailabilityOptions{
+			schemaServer: true,
+			respond: func(n int) chattest.OpenAIResponse {
+				if n == 1 {
+					return chattest.OpenAIStreamingResponse(
+						chattest.OpenAIToolCallChunk(chattool.FindToolsName, `{"names":["test-mcp__lookup"]}`),
+					)
+				}
+				return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks("done")...)
+			},
+		})
+		waitForChatStatus(run.ctx, t, run.db, run.chatID, database.ChatStatusWaiting)
+
+		requests := run.recorded(t)
+		require.Len(t, requests, 2, "the first turn has two steps")
+		for _, request := range requests {
+			require.True(t, openAIMessagesContain(request.Messages, forkAvailabilityModelNote))
+			require.NotContains(t, request.Offered, "test-mcp__broken")
+			require.False(t, openAIMessagesContain(request.Messages, forkSchemaNoticeHeader))
+		}
+		require.Contains(t, requests[1].Tools, "test-mcp__lookup", "the healthy schema server keeps its good tool")
+
+		notices := run.systemNotices(t)
+		require.Len(t, notices, 1, "one notice for the turn, not one per step")
+		require.True(t, strings.HasPrefix(notices[0], forkAvailabilityNoticeHeader), notices[0])
+		require.Contains(t, notices[0], "- `Flaky`:")
+		require.Contains(t, notices[0], "- `GitHub`:")
+		require.Contains(t, notices[0], forkSchemaNoticeHeader)
+		require.Contains(t, notices[0], "`test-mcp__broken`")
+		require.NotContains(t, notices[0], "Test MCP", "the schema server is healthy")
+		require.NotContains(t, notices[0], "do-not-show")
+
+		run.flakyUp.Store(true)
+		run.reconnect(t)
+		run.send(t, "again")
+
+		notices = run.systemNotices(t)
+		require.Len(t, notices, 2)
+		require.True(t, strings.HasPrefix(notices[1], forkSchemaNoticeHeader), notices[1])
+		require.NotContains(t, notices[1], forkAvailabilityNoticeHeader)
+		require.NotContains(t, notices[1], "Flaky")
+		require.NotContains(t, notices[1], "GitHub")
+		require.Contains(t, notices[1], "`test-mcp__broken`")
+		requests = run.recorded(t)
+		require.Len(t, requests, 3)
+		require.False(t, openAIMessagesContain(requests[2].Messages, forkAvailabilityModelNote))
+		require.Contains(t, requests[2].Offered, "flaky__ping")
+		require.Contains(t, requests[2].Offered, "gh__ping")
+		require.NotContains(t, requests[2].Offered, "test-mcp__broken")
+	})
+
 	t.Run("ExperimentOff", func(t *testing.T) {
 		t.Parallel()
 
-		run := startForkAvailabilityChat(t, func(cfg *chatd.Config) {
+		run := startForkAvailabilityChat(t, forkAvailabilityOptions{configure: []func(*chatd.Config){func(cfg *chatd.Config) {
 			cfg.Experiments = slices.DeleteFunc(slices.Clone(cfg.Experiments), func(e codersdk.Experiment) bool {
 				return e == codersdk.ExperimentForkMCPAvailability
 			})
-		})
+		}}})
 		waitForChatStatus(run.ctx, t, run.db, run.chatID, database.ChatStatusWaiting)
 		require.Empty(t, run.notices(t))
 		requests := run.recorded(t)
