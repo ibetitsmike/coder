@@ -1,7 +1,7 @@
 // This file is fork code for the fork-staged-attachments experiment.
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent, within } from "storybook/test";
+import { fn, userEvent, within } from "storybook/test";
 import { defaultUrlTransform } from "streamdown";
 import { forkChatStagedFilesKey } from "#/api/queries/forkStagedFiles";
 import type { ForkChatStagedFile } from "#/api/typesGenerated";
@@ -45,12 +45,9 @@ export const Delivered: Story = {
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);
 		await userEvent.hover(canvas.getByRole("button", { name: /archive\.zip/ }));
-		const body = within(canvasElement.ownerDocument.body);
-		await expect(
-			await body.findAllByText(
-				MockForkChatStagedFileDelivered.delivered_path ?? "",
-			),
-		).not.toHaveLength(0);
+		await within(canvasElement.ownerDocument.body).findAllByText(
+			MockForkChatStagedFileDelivered.delivered_path ?? "",
+		);
 	},
 };
 
@@ -97,6 +94,23 @@ export const InMessage: StoryObj<typeof UserMessageContent> = {
 			{
 				key: forkChatStagedFilesKey(MockForkStagedFileMessage.chat_id),
 				data: { files: [MockForkChatStagedFilePending], requestSeq: 0 },
+			},
+		],
+	},
+};
+
+/**
+ * A sent message with a staged file while the experiment is off. A delivered
+ * list left in the cache shows no path.
+ */
+export const InMessageExperimentOff: StoryObj<typeof UserMessageContent> = {
+	...InMessage,
+	parameters: {
+		experiments: [],
+		queries: [
+			{
+				key: forkChatStagedFilesKey(MockForkStagedFileMessage.chat_id),
+				data: { files: [MockForkChatStagedFileDelivered], requestSeq: 0 },
 			},
 		],
 	},

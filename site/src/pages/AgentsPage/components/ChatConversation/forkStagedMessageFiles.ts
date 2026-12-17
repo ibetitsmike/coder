@@ -1,6 +1,10 @@
 // This file is fork code for the fork-staged-attachments experiment.
 
-import type { ChatForkStagedFilePart, ChatMessage } from "#/api/typesGenerated";
+import type {
+	ChatForkStagedFilePart,
+	ChatMessage,
+	ForkChatStagedFile,
+} from "#/api/typesGenerated";
 
 /** A staged file part of a sent message, with the ID of its file. */
 export type ForkStagedMessageFilePart = ChatForkStagedFilePart & {
@@ -29,3 +33,82 @@ export const getForkStagedMessageFiles = (
 	);
 	return parts.length > 0 ? { chatId: message.chat_id, parts } : undefined;
 };
+
+/** Whether the chat's staged files list loads, failed, or loaded. */
+export type ForkStagedFilesListState = "loading" | "error" | "loaded";
+
+/**
+ * What the chip of a staged file of a sent message shows. Only a delivered
+ * file has a path; every other file shows a status.
+ */
+export type ForkStagedMessageFileView =
+	| {
+			kind: "delivered";
+			id: string;
+			name: string;
+			path: string;
+			size: number;
+	  }
+	| {
+			kind: "status";
+			id: string;
+			name: string;
+			status: string;
+			tone: "waiting" | "busy" | "error" | "gone";
+	  };
+
+const statusOf = (
+	file: ForkChatStagedFile | undefined,
+	listState: ForkStagedFilesListState,
+): { status: string; tone: "waiting" | "busy" | "error" | "gone" } => {
+	if (!file) {
+		switch (listState) {
+			case "loading":
+				return { status: "Checking status", tone: "busy" };
+			case "error":
+				return { status: "Status unavailable", tone: "waiting" };
+			case "loaded":
+				return { status: "No longer staged", tone: "gone" };
+		}
+	}
+	switch (file.state) {
+		case "delivering":
+			return { status: "Copying to the workspace", tone: "busy" };
+		case "failed":
+			return {
+				status: file.error || "Copying to the workspace failed",
+				tone: "error",
+			};
+		default:
+			return { status: "Waiting for a workspace", tone: "waiting" };
+	}
+};
+
+/**
+ * Returns what the chip of each staged file of a sent message shows. files
+ * holds the chat's staged files by ID, and is unset until the list loaded.
+ */
+export const getForkStagedMessageFileViews = (
+	parts: readonly ForkStagedMessageFilePart[],
+	files: ReadonlyMap<string, ForkChatStagedFile> | undefined,
+	listState: ForkStagedFilesListState,
+): ForkStagedMessageFileView[] =>
+	parts.map((part) => {
+		const file = files?.get(part.file_id);
+		const name = part.name || file?.name || "Staged file";
+		if (file?.state === "delivered" && file.delivered_path) {
+			return {
+				kind: "delivered",
+				id: part.file_id,
+				name,
+				path: file.delivered_path,
+				size: file.size_bytes,
+			};
+		}
+		return {
+			kind: "status",
+			id: part.file_id,
+			name,
+			...statusOf(file, listState),
+		};
+	});

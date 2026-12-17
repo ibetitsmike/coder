@@ -1,11 +1,10 @@
 // This file is fork code for the fork-staged-attachments experiment.
 
-import { screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { QueryClientProvider } from "react-query";
-import { defaultUrlTransform } from "streamdown";
+import { act, render, renderHook, waitFor } from "@testing-library/react";
+import { type QueryClient, QueryClientProvider } from "react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as stagedApi from "#/api/forkStagedFiles";
+import { forkChatStagedFilesKey } from "#/api/queries/forkStagedFiles";
 import type {
 	ChatMessage,
 	Experiment,
@@ -25,38 +24,47 @@ import {
 	MockForkChatStagedFilePending,
 	MockForkStagedFileMessage,
 } from "#/testHelpers/forkStagedFiles";
+import { createTestQueryClient } from "#/testHelpers/renderHelpers";
+import { useForkStagedFiles } from "../../hooks/useForkStagedFiles";
+import { useForkStagedMessageFilesList } from "./ForkStagedMessageFiles";
 import {
-	createTestQueryClient,
-	renderComponent,
-} from "#/testHelpers/renderHelpers";
-import {
-	ForkStagedMessageFileChips,
-	ForkStagedMessageFiles,
-} from "./ForkStagedMessageFiles";
-import { getForkStagedMessageFiles } from "./forkStagedMessageFiles";
+	getForkStagedMessageFiles,
+	getForkStagedMessageFileViews,
+} from "./forkStagedMessageFiles";
 import { deriveMessageDisplayState } from "./messageHelpers";
 import { parseMessageContent } from "./messageParsing";
-import { UserMessageContent } from "./UserMessageContent";
 
+const chatId = MockForkChatStagedFile.chat_id;
+const fileId = MockForkChatStagedFile.id;
+const name = MockForkChatStagedFile.name;
 const deliveredPath = MockForkChatStagedFileDelivered.delivered_path ?? "";
 
 const parts = getForkStagedMessageFiles(MockForkStagedFileMessage)?.parts ?? [];
 
-const renderChips = (
-	files: ReadonlyMap<string, ForkChatStagedFile> | undefined,
-	listFailed?: boolean,
-) =>
-	renderComponent(
-		<ForkStagedMessageFileChips
-			parts={parts}
-			files={files}
-			listFailed={listFailed}
-		/>,
-	);
-
 const filesById = (file: ForkChatStagedFile) => new Map([[file.id, file]]);
 
+const wrapper =
+	(queryClient: QueryClient, experiments: Experiment[]) =>
+	({ children }: React.PropsWithChildren) => (
+		<QueryClientProvider client={queryClient}>
+			<DashboardContext.Provider
+				value={{
+					entitlements: MockEntitlements,
+					experiments,
+					appearance: MockAppearanceConfig,
+					buildInfo: MockBuildInfo,
+					organizations: [MockDefaultOrganization],
+					showOrganizations: false,
+					canViewOrganizationSettings: false,
+				}}
+			>
+				{children}
+			</DashboardContext.Provider>
+		</QueryClientProvider>
+	);
+
 afterEach(() => {
+	vi.useRealTimers();
 	vi.restoreAllMocks();
 });
 
@@ -70,14 +78,8 @@ describe("getForkStagedMessageFiles", () => {
 			],
 		};
 		expect(getForkStagedMessageFiles(message)).toEqual({
-			chatId: MockForkChatStagedFile.chat_id,
-			parts: [
-				{
-					type: "fork-staged-file",
-					name: MockForkChatStagedFile.name,
-					file_id: MockForkChatStagedFile.id,
-				},
-			],
+			chatId,
+			parts: [{ type: "fork-staged-file", name, file_id: fileId }],
 		});
 	});
 
@@ -98,152 +100,213 @@ describe("getForkStagedMessageFiles", () => {
 			}),
 		).toBeUndefined();
 	});
+
+	it("gives the display state of a user message its staged files", () => {
+		const state = deriveMessageDisplayState({
+			message: MockForkStagedFileMessage,
+			parsed: parseMessageContent(MockForkStagedFileMessage.content),
+			hideActions: false,
+			hasActiveStream: false,
+			isAwaitingFirstStreamChunk: false,
+		});
+		expect(state.forkStagedFiles).toEqual({ chatId, parts });
+	});
 });
 
-describe("ForkStagedMessageFileChips", () => {
+describe("getForkStagedMessageFileViews", () => {
+	it("gives a delivered file its workspace path", () => {
+		expect(
+			getForkStagedMessageFileViews(
+				parts,
+				filesById(MockForkChatStagedFileDelivered),
+				"loaded",
+			),
+		).toEqual([
+			{
+				kind: "delivered",
+				id: fileId,
+				name,
+				path: deliveredPath,
+				size: MockForkChatStagedFile.size_bytes,
+			},
+		]);
+	});
+
 	it.each([
 		[
 			"a waiting file",
 			filesById(MockForkChatStagedFilePending),
-			false,
+			"loaded",
 			"Waiting for a workspace",
+			"waiting",
 		],
 		[
-			"a file being copied",
-			filesById({ ...MockForkChatStagedFile, state: "delivering" }),
-			false,
+			"a file being copied, even with a path",
+			filesById({ ...MockForkChatStagedFileDelivered, state: "delivering" }),
+			"loaded",
 			"Copying to the workspace",
+			"busy",
 		],
 		[
 			"a failed file",
 			filesById(MockForkChatStagedFileFailed),
-			false,
-			MockForkChatStagedFileFailed.error ?? "",
+			"loaded",
+			MockForkChatStagedFileFailed.error,
+			"error",
 		],
-		["a list that loads", undefined, false, "Checking status"],
-		["a list that failed", undefined, true, "Status unavailable"],
-		["a file that is gone", new Map(), false, "No longer staged"],
-	])(
-		"shows the status of %s without a workspace path",
-		async (_, files, listFailed, status) => {
-			const user = userEvent.setup();
-			renderChips(files, listFailed);
-			expect(screen.getByText(status).textContent).toBe(status);
-			expect(screen.queryByRole("button")).toBeNull();
-			await user.hover(screen.getByText(MockForkChatStagedFile.name));
-			expect(screen.queryByText(deliveredPath)).toBeNull();
+		[
+			"a failed file without an error",
+			filesById({ ...MockForkChatStagedFileFailed, error: undefined }),
+			"loaded",
+			"Copying to the workspace failed",
+			"error",
+		],
+		[
+			"a delivered file without a path",
+			filesById({ ...MockForkChatStagedFileDelivered, delivered_path: "" }),
+			"loaded",
+			"Waiting for a workspace",
+			"waiting",
+		],
+		["a list that loads", undefined, "loading", "Checking status", "busy"],
+		["a list that failed", undefined, "error", "Status unavailable", "waiting"],
+		["a file that is gone", new Map(), "loaded", "No longer staged", "gone"],
+	] as const)(
+		"gives %s a status and no path",
+		(_, files, listState, status, tone) => {
+			expect(getForkStagedMessageFileViews(parts, files, listState)).toEqual([
+				{ kind: "status", id: fileId, name, status, tone },
+			]);
 		},
 	);
 
-	it("shows the workspace path of a delivered file", async () => {
-		const user = userEvent.setup();
-		renderChips(filesById(MockForkChatStagedFileDelivered));
-		expect(screen.queryByText("Waiting for a workspace")).toBeNull();
-		await user.hover(
-			screen.getByRole("button", {
-				name: new RegExp(MockForkChatStagedFile.name),
-			}),
+	it("names a part without a name after its file", () => {
+		const [view] = getForkStagedMessageFileViews(
+			[{ type: "fork-staged-file", file_id: fileId }],
+			filesById(MockForkChatStagedFilePending),
+			"loaded",
 		);
-		await waitFor(() =>
-			expect(screen.getAllByText(deliveredPath).length).toBeGreaterThan(0),
-		);
-	});
-
-	it("does not show a path that a file has before it is delivered", () => {
-		renderChips(
-			filesById({ ...MockForkChatStagedFileDelivered, state: "delivering" }),
-		);
-		expect(screen.getByText("Copying to the workspace").textContent).toBe(
-			"Copying to the workspace",
-		);
-		expect(screen.queryByRole("button")).toBeNull();
+		expect(view.name).toBe(name);
 	});
 });
 
-const parsedMessage = parseMessageContent(MockForkStagedFileMessage.content);
-
-const renderContainer = (
-	experiments: Experiment[],
-	children: React.ReactNode = (
-		<ForkStagedMessageFiles
-			chatId={MockForkChatStagedFile.chat_id}
-			parts={parts}
-		/>
-	),
-) =>
-	renderComponent(
-		<QueryClientProvider client={createTestQueryClient()}>
-			<DashboardContext.Provider
-				value={{
-					entitlements: MockEntitlements,
-					experiments,
-					appearance: MockAppearanceConfig,
-					buildInfo: MockBuildInfo,
-					organizations: [MockDefaultOrganization],
-					showOrganizations: false,
-					canViewOrganizationSettings: false,
-				}}
-			>
-				{children}
-			</DashboardContext.Provider>
-		</QueryClientProvider>,
-	);
-
-describe("ForkStagedMessageFiles", () => {
-	it("shows the status from the chat's staged files", async () => {
-		const list = vi
-			.spyOn(stagedApi, "getForkChatStagedFiles")
-			.mockResolvedValue([MockForkChatStagedFileFailed]);
-		renderContainer(["fork-staged-attachments"]);
-		const error = MockForkChatStagedFileFailed.error ?? "";
-		await waitFor(() =>
-			expect(screen.getByText(error).textContent).toBe(error),
-		);
-		expect(list).toHaveBeenCalledWith(
-			MockForkChatStagedFile.chat_id,
-			expect.anything(),
-		);
-	});
-
-	it("does not fetch the staged files with the experiment off", async () => {
+describe("useForkStagedMessageFilesList", () => {
+	it("reads no cached list and fetches nothing with the experiment off", async () => {
 		const list = vi
 			.spyOn(stagedApi, "getForkChatStagedFiles")
 			.mockResolvedValue([MockForkChatStagedFileDelivered]);
-		renderContainer([]);
-		expect(screen.getByText("Status unavailable").textContent).toBe(
-			"Status unavailable",
-		);
+		const queryClient = createTestQueryClient();
+		queryClient.setQueryData(forkChatStagedFilesKey(chatId), {
+			files: [MockForkChatStagedFileDelivered],
+			requestSeq: 0,
+		});
+		const { result } = renderHook(() => useForkStagedMessageFilesList(chatId), {
+			wrapper: wrapper(queryClient, []),
+		});
+		expect(result.current).toEqual({ files: undefined, listState: "error" });
+		expect(
+			getForkStagedMessageFileViews(
+				parts,
+				result.current.files,
+				result.current.listState,
+			),
+		).toEqual([
+			{
+				kind: "status",
+				id: fileId,
+				name,
+				status: "Status unavailable",
+				tone: "waiting",
+			},
+		]);
+		await act(() => Promise.resolve());
 		expect(list).not.toHaveBeenCalled();
 	});
 
-	it("shows the staged files of a sent message in its bubble", async () => {
-		vi.spyOn(stagedApi, "getForkChatStagedFiles").mockResolvedValue([
-			MockForkChatStagedFilePending,
-		]);
-		renderContainer(
-			["fork-staged-attachments"],
-			<UserMessageContent
-				displayState={deriveMessageDisplayState({
-					message: MockForkStagedFileMessage,
-					parsed: parsedMessage,
-					hideActions: false,
-					hasActiveStream: false,
-					isAwaitingFirstStreamChunk: false,
-				})}
-				markdown={parsedMessage.markdown}
-				isEditing={false}
-				onImageClick={vi.fn()}
-				onTextFileClick={vi.fn()}
-				urlTransform={defaultUrlTransform}
-			/>,
+	it("reads the chat's staged files by ID", async () => {
+		const list = vi
+			.spyOn(stagedApi, "getForkChatStagedFiles")
+			.mockResolvedValue([MockForkChatStagedFileFailed]);
+		const { result } = renderHook(() => useForkStagedMessageFilesList(chatId), {
+			wrapper: wrapper(createTestQueryClient(), ["fork-staged-attachments"]),
+		});
+		expect(result.current.listState).toBe("loading");
+		await waitFor(() => expect(result.current.listState).toBe("loaded"));
+		expect(result.current.files).toEqual(
+			filesById(MockForkChatStagedFileFailed),
 		);
-		await waitFor(() =>
-			expect(screen.getByText("Waiting for a workspace").textContent).toBe(
-				"Waiting for a workspace",
-			),
+		expect(list).toHaveBeenCalledWith(chatId, expect.anything());
+	});
+
+	it("reports a list that failed to load", async () => {
+		vi.spyOn(stagedApi, "getForkChatStagedFiles").mockRejectedValue(
+			new Error("unavailable"),
 		);
-		expect(screen.getByText(MockForkChatStagedFile.name).textContent).toBe(
-			MockForkChatStagedFile.name,
-		);
+		const { result } = renderHook(() => useForkStagedMessageFilesList(chatId), {
+			wrapper: wrapper(createTestQueryClient(), ["fork-staged-attachments"]),
+		});
+		await waitFor(() => expect(result.current.listState).toBe("error"));
+		expect(result.current.files).toBeUndefined();
+	});
+});
+
+const ComposerReader: React.FC<{ editing: boolean }> = ({ editing }) => {
+	useForkStagedFiles(chatId, !editing);
+	return null;
+};
+
+const MessageBubble: React.FC = () => {
+	useForkStagedMessageFilesList(chatId);
+	return null;
+};
+
+const ListReaders: React.FC<{ editing: boolean; bubbles: number }> = ({
+	editing,
+	bubbles,
+}) => (
+	<>
+		<ComposerReader editing={editing} />
+		{Array.from({ length: bubbles }, (_, i) => (
+			<MessageBubble key={i} />
+		))}
+	</>
+);
+
+describe("staged files list polling", () => {
+	const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+	// Mounts the composer, then three bubbles 3 seconds apart, so that a
+	// timer of each bubble would fire apart from the composer's. Returns once
+	// the composer's first poll is due.
+	const renderReaders = async (editing: boolean) => {
+		vi.useFakeTimers();
+		const list = vi
+			.spyOn(stagedApi, "getForkChatStagedFiles")
+			.mockResolvedValue([MockForkChatStagedFilePending]);
+		const { rerender } = render(<ListReaders editing={editing} bubbles={0} />, {
+			wrapper: wrapper(createTestQueryClient(), ["fork-staged-attachments"]),
+		});
+		await advance(0);
+		expect(list).toHaveBeenCalledTimes(1);
+		for (let bubbles = 1; bubbles <= 3; bubbles++) {
+			await advance(3_000);
+			rerender(<ListReaders editing={editing} bubbles={bubbles} />);
+		}
+		await advance(1_000);
+		return list;
+	};
+
+	it("polls once per interval however many bubbles read the list", async () => {
+		const list = await renderReaders(false);
+		expect(list).toHaveBeenCalledTimes(2);
+		await advance(20_000);
+		expect(list).toHaveBeenCalledTimes(4);
+	});
+
+	it("keeps polling while the composer edits a message", async () => {
+		const list = await renderReaders(true);
+		expect(list).toHaveBeenCalledTimes(2);
+		await advance(10_000);
+		expect(list).toHaveBeenCalledTimes(3);
 	});
 });
