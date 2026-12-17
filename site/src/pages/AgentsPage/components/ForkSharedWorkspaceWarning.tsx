@@ -44,13 +44,20 @@ type ForkSharedWorkspaceWarningProps = {
 	chatId?: string;
 	/** The workspace the chat uses or will use. */
 	workspaceId?: string | null;
+	/**
+	 * Marks workspaceId as a target the chat is not attached to yet, such as
+	 * a workspace an attachment request proposes. The check then runs on the
+	 * first render too.
+	 */
+	proposed?: boolean;
 };
 
 /**
  * Warns when the selected workspace is already in use by another active chat.
  * A new chat warns for any selected workspace. An existing chat skips the
  * workspace it opened with and checks every workspace after its first change,
- * because that is when it attaches.
+ * because that is when it attaches. A proposed workspace is always checked.
+ * The warning only informs: dismissing it never approves an attachment.
  */
 export const ForkSharedWorkspaceWarning: React.FC<
 	ForkSharedWorkspaceWarningProps
@@ -67,6 +74,7 @@ export const ForkSharedWorkspaceWarning: React.FC<
 const SharedWorkspaceWarning: React.FC<ForkSharedWorkspaceWarningProps> = ({
 	chatId,
 	workspaceId,
+	proposed = false,
 }) => {
 	const [baseline, setBaseline] = useState(() => ({
 		chatId,
@@ -90,7 +98,8 @@ const SharedWorkspaceWarning: React.FC<ForkSharedWorkspaceWarningProps> = ({
 
 	const isAttaching =
 		Boolean(workspaceId) &&
-		(chatId === undefined ||
+		(proposed ||
+			chatId === undefined ||
 			(baseline.chatId === chatId &&
 				(baseline.changed || baseline.workspaceId !== workspaceId)));
 	const shouldCheck =

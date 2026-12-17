@@ -14,6 +14,7 @@ import { ForkSearchChatsToolRenderer } from "./ForkSearchChatsTool";
 import { ForkTodoToolRenderer } from "./ForkTodoTool";
 import { ForkWaitForEventsToolRenderer } from "./ForkWaitForEventsTool";
 import { ForkWorkflowToolRenderer } from "./ForkWorkflowTool";
+import { ForkWorkspaceAttachmentToolRenderer } from "./ForkWorkspaceAttachmentTool";
 import { useForkExperiment } from "./forkToolUtils";
 import type { toolRenderers } from "./Tool";
 
@@ -92,6 +93,11 @@ export const createForkToolRenderers = (
 		list_family_chats: gate(
 			"fork-family-messages",
 			ForkListFamilyChatsToolRenderer,
+			fallback,
+		),
+		request_workspace_attachment: gate(
+			"fork-workspace-reuse",
+			ForkWorkspaceAttachmentToolRenderer,
 			fallback,
 		),
 	};

@@ -45,7 +45,11 @@ const setup = (experiments: Experiment[] = ["fork-chat-scratch"]) => {
 			</DashboardContext.Provider>
 		</QueryClientProvider>
 	);
-	const render = (props: { chatId?: string; workspaceId?: string | null }) => {
+	const render = (props: {
+		chatId?: string;
+		workspaceId?: string | null;
+		proposed?: boolean;
+	}) => {
 		const result = renderComponent(
 			wrap(<ForkSharedWorkspaceWarning {...props} />),
 		);
@@ -121,6 +125,21 @@ describe("ForkSharedWorkspaceWarning", () => {
 		await waitFor(() =>
 			expect(getActive).toHaveBeenCalledWith(
 				secondWorkspaceId,
+				chatId,
+				expect.anything(),
+			),
+		);
+	});
+
+	it("checks a proposed workspace of an existing chat on the first render", async () => {
+		const getActive = mockActiveChats(true);
+		const { render } = setup();
+
+		render({ chatId, workspaceId: firstWorkspaceId, proposed: true });
+
+		await waitFor(() =>
+			expect(getActive).toHaveBeenCalledWith(
+				firstWorkspaceId,
 				chatId,
 				expect.anything(),
 			),
