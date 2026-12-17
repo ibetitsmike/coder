@@ -97,6 +97,13 @@ export const ForkInlineCommentSelection: React.FC<{
 		if (!isWritingRef.current) {
 			cancelFrame();
 			const latest = draftFromSelection();
+			const selection = document.getSelection();
+			// A tap can collapse the selection first, so keep the earlier quote
+			// then, but not when the selection moved to text it cannot quote.
+			if (!latest && selection && !selection.isCollapsed) {
+				setDraft(null);
+				return;
+			}
 			if (latest) {
 				setDraft(latest);
 			}

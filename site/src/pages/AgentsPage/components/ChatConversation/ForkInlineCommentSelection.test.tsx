@@ -66,6 +66,45 @@ const select = (text: string, quote: string, fromIndex = 0) => {
 	});
 };
 
+const textNode = (text: string) => {
+	const node = screen.getByText(text, {
+		normalizer: (value) => value,
+	}).firstChild;
+	if (!node) {
+		throw new Error(`no text node for ${text}`);
+	}
+	return node;
+};
+
+/** Holds animation frames until release runs the ones not cancelled. */
+const holdFrames = () => {
+	const frames = new Map<number, FrameRequestCallback>();
+	let nextId = 1;
+	const scheduled = vi
+		.spyOn(window, "requestAnimationFrame")
+		.mockImplementation((callback) => {
+			frames.set(nextId, callback);
+			return nextId++;
+		});
+	const cancelled = vi
+		.spyOn(window, "cancelAnimationFrame")
+		.mockImplementation((id) => {
+			frames.delete(id);
+		});
+	const release = () => {
+		act(() => {
+			scheduled.mockRestore();
+			cancelled.mockRestore();
+			const callbacks = [...frames.values()];
+			frames.clear();
+			for (const callback of callbacks) {
+				callback(0);
+			}
+		});
+	};
+	return { scheduled, release };
+};
+
 const writeComment = async (comment: string) => {
 	const user = userEvent.setup();
 	await user.type(screen.getByPlaceholderText("Add a comment..."), comment);
@@ -148,15 +187,9 @@ describe("ForkInlineCommentSelection", () => {
 
 	it("reads a dragged selection once a frame", async () => {
 		const { addInlineComment } = renderReplies();
-		const node = screen.getByText(otherText).firstChild;
-		if (!node) {
-			throw new Error("no text node");
-		}
+		const node = textNode(otherText);
 		const selection = window.getSelection();
-		const frames: FrameRequestCallback[] = [];
-		const schedule = vi
-			.spyOn(window, "requestAnimationFrame")
-			.mockImplementation((callback) => frames.push(callback));
+		const frames = holdFrames();
 		const reads = vi.spyOn(document, "getSelection");
 		await act(async () => {
 			// A drag that grows the selection from "D" to "Deploy" in one frame.
@@ -168,13 +201,8 @@ describe("ForkInlineCommentSelection", () => {
 			await new Promise((resolve) => setTimeout(resolve, 0));
 		});
 		const dragReads = reads.mock.calls.length;
-		const scheduled = schedule.mock.calls.length;
-		act(() => {
-			schedule.mockRestore();
-			for (const callback of frames.splice(0)) {
-				callback(0);
-			}
-		});
+		const scheduled = frames.scheduled.mock.calls.length;
+		frames.release();
 		const frameReads = reads.mock.calls.length;
 		reads.mockRestore();
 		expect({ dragReads, scheduled, frameReads }).toEqual({
@@ -223,6 +251,71 @@ describe("ForkInlineCommentSelection", () => {
 					occurrence: 1,
 					quote: "Deploy on",
 					comment: "Which day?",
+				},
+			],
+		]);
+	});
+
+	it("drops the quote when the selection grows past the reply before the frame", async () => {
+		const { addInlineComment } = renderReplies();
+		select(otherText, "Deploy");
+		const button = await screen.findByRole("button", { name: "Comment" });
+		const frames = holdFrames();
+		act(() => {
+			// The drag extends into the earlier reply, and the press lands
+			// before the frame that reads it.
+			document
+				.getSelection()
+				?.setBaseAndExtent(
+					textNode(otherText),
+					"Deploy".length,
+					textNode(sourceText),
+					0,
+				);
+			document.dispatchEvent(new Event("selectionchange"));
+		});
+		fireEvent.pointerDown(button, { pointerType: "mouse" });
+		fireEvent.click(button);
+		frames.release();
+
+		select(otherText, "Friday");
+		fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
+		await writeComment("Too late?");
+		expect(addInlineComment.mock.calls).toEqual([
+			[
+				{
+					source_message_id: 9,
+					source_part_index: 2,
+					occurrence: 1,
+					quote: "Friday",
+					comment: "Too late?",
+				},
+			],
+		]);
+	});
+
+	it("keeps the quote when a tap collapses the selection before the frame", async () => {
+		const { addInlineComment } = renderReplies();
+		select(otherText, "Deploy");
+		const button = await screen.findByRole("button", { name: "Comment" });
+		const frames = holdFrames();
+		act(() => {
+			document.getSelection()?.collapse(textNode(otherText), 0);
+			document.dispatchEvent(new Event("selectionchange"));
+		});
+		fireEvent.pointerDown(button, { pointerType: "touch" });
+		fireEvent.click(button);
+		frames.release();
+		await writeComment("Which env?");
+
+		expect(addInlineComment.mock.calls).toEqual([
+			[
+				{
+					source_message_id: 9,
+					source_part_index: 2,
+					occurrence: 1,
+					quote: "Deploy",
+					comment: "Which env?",
 				},
 			],
 		]);
