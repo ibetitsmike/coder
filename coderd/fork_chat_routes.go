@@ -92,6 +92,12 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 		)
 		memberWorkspaceReuse.Get("/organizations/{organization}/members/{user}/workspace-reuse", api.forkMemberWorkspaceReuse)
 		memberWorkspaceReuse.Put("/organizations/{organization}/members/{user}/workspace-reuse", api.updateForkMemberWorkspaceReuse)
+		chatWorkspaceAttachments := r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkWorkspaceReuse),
+			httpmw.ExtractChatParam(api.Database),
+		)
+		chatWorkspaceAttachments.Get("/{chat}/workspace-attachments", api.forkChatWorkspaceAttachments)
+		chatWorkspaceAttachments.Post("/{chat}/workspace-attachments", api.decideForkChatWorkspaceAttachment)
 
 		r.With(
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkChatScratch),

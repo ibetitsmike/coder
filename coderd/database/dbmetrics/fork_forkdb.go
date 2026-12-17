@@ -417,6 +417,31 @@ func (f forkQueryMetricsStore) GetChatMemberWorkspaceReusePreference(ctx context
 	return f.s.GetChatMemberWorkspaceReusePreference(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetChatWorkspaceAttachmentRequest(ctx context.Context, arg forkdb.GetChatWorkspaceAttachmentRequestParams) (forkdb.ChatWorkspaceAttachmentRequest, error) {
+	defer f.observe(ctx, "GetChatWorkspaceAttachmentRequest", time.Now())
+	return f.s.GetChatWorkspaceAttachmentRequest(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ListChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) ([]forkdb.ChatWorkspaceAttachmentRequest, error) {
+	defer f.observe(ctx, "ListChatWorkspaceAttachmentRequests", time.Now())
+	return f.s.ListChatWorkspaceAttachmentRequests(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) InsertChatWorkspaceAttachmentRequest(ctx context.Context, arg forkdb.InsertChatWorkspaceAttachmentRequestParams) (forkdb.ChatWorkspaceAttachmentRequest, error) {
+	defer f.observe(ctx, "InsertChatWorkspaceAttachmentRequest", time.Now())
+	return f.s.InsertChatWorkspaceAttachmentRequest(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) SupersedePendingChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) error {
+	defer f.observe(ctx, "SupersedePendingChatWorkspaceAttachmentRequests", time.Now())
+	return f.s.SupersedePendingChatWorkspaceAttachmentRequests(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) DecideChatWorkspaceAttachmentRequest(ctx context.Context, arg forkdb.DecideChatWorkspaceAttachmentRequestParams) (forkdb.ChatWorkspaceAttachmentRequest, error) {
+	defer f.observe(ctx, "DecideChatWorkspaceAttachmentRequest", time.Now())
+	return f.s.DecideChatWorkspaceAttachmentRequest(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) GetChatSubagentByChatID(ctx context.Context, chatID uuid.UUID) (forkdb.ChatSubagent, error) {
 	defer f.observe(ctx, "GetChatSubagentByChatID", time.Now())
 	return f.s.GetChatSubagentByChatID(ctx, chatID)

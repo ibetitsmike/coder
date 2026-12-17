@@ -2288,6 +2288,138 @@ curl -X PUT http://coder-server:8080/api/v2/chats/fork/organizations/{organizati
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 
+## List chat workspace attachment requests
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/{chat}/workspace-attachments \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/{chat}/workspace-attachments`
+
+### Parameters
+
+| Name   | In   | Type         | Required | Description |
+|--------|------|--------------|----------|-------------|
+| `chat` | path | string(uuid) | true     | Chat ID     |
+
+### Example responses
+
+> 200 Response
+
+```json
+[
+  {
+    "confirmation_required": true,
+    "created_at": "2019-08-24T14:15:22Z",
+    "decided_at": "2019-08-24T14:15:22Z",
+    "status": "pending",
+    "template_name": "string",
+    "tool_call_id": "string",
+    "workspace_id": "0967198e-ec7b-4c6b-b4d3-f71244cadbe9",
+    "workspace_name": "string",
+    "workspace_owner_username": "string"
+  }
+]
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                                                        |
+|--------|---------------------------------------------------------|-------------|---------------------------------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | array of [codersdk.ForkChatWorkspaceAttachmentRequest](schemas.md#codersdkforkchatworkspaceattachmentrequest) |
+
+<h3 id="list-chat-workspace-attachment-requests-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+| Name                         | Type                                                                                               | Required | Restrictions | Description |
+|------------------------------|----------------------------------------------------------------------------------------------------|----------|--------------|-------------|
+| `[array item]`               | array                                                                                              | false    |              |             |
+| `» confirmation_required`    | boolean                                                                                            | false    |              |             |
+| `» created_at`               | string(date-time)                                                                                  | false    |              |             |
+| `» decided_at`               | string(date-time)                                                                                  | false    |              |             |
+| `» status`                   | [codersdk.ForkChatWorkspaceAttachmentStatus](schemas.md#codersdkforkchatworkspaceattachmentstatus) | false    |              |             |
+| `» template_name`            | string                                                                                             | false    |              |             |
+| `» tool_call_id`             | string                                                                                             | false    |              |             |
+| `» workspace_id`             | string(uuid)                                                                                       | false    |              |             |
+| `» workspace_name`           | string                                                                                             | false    |              |             |
+| `» workspace_owner_username` | string                                                                                             | false    |              |             |
+
+#### Enumerated Values
+
+| Property | Value(s)                                                 |
+|----------|----------------------------------------------------------|
+| `status` | `attached`, `denied`, `pending`, `refused`, `superseded` |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Answer chat workspace attachment request
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X POST http://coder-server:8080/api/v2/chats/fork/{chat}/workspace-attachments \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`POST /api/v2/chats/fork/{chat}/workspace-attachments`
+
+Approves or declines a pending request. An approval attaches
+the workspace only if it is still eligible and still matches
+the request; otherwise the status is refused. The chat is
+told the answer in a message. Repeating an answer returns
+the stored outcome and tells the chat nothing new.
+
+> Body parameter
+
+```json
+{
+  "approve": true,
+  "tool_call_id": "string"
+}
+```
+
+### Parameters
+
+| Name   | In   | Type                                                                                                     | Required | Description  |
+|--------|------|----------------------------------------------------------------------------------------------------------|----------|--------------|
+| `chat` | path | string(uuid)                                                                                             | true     | Chat ID      |
+| `body` | body | [codersdk.ForkDecideWorkspaceAttachmentRequest](schemas.md#codersdkforkdecideworkspaceattachmentrequest) | true     | Request body |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "confirmation_required": true,
+  "created_at": "2019-08-24T14:15:22Z",
+  "decided_at": "2019-08-24T14:15:22Z",
+  "status": "pending",
+  "template_name": "string",
+  "tool_call_id": "string",
+  "workspace_id": "0967198e-ec7b-4c6b-b4d3-f71244cadbe9",
+  "workspace_name": "string",
+  "workspace_owner_username": "string"
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                                               |
+|--------|---------------------------------------------------------|-------------|------------------------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkChatWorkspaceAttachmentRequest](schemas.md#codersdkforkchatworkspaceattachmentrequest) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
 ## Watch chat events for a user via WebSockets
 
 ### Code samples

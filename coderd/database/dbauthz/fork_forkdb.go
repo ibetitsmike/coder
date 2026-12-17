@@ -331,6 +331,43 @@ func (f *forkQuerier) GetChatMemberWorkspaceReusePreference(ctx context.Context,
 	return f.db.GetChatMemberWorkspaceReusePreference(ctx, arg)
 }
 
+// Workspace attachment requests authorize through the owning chat: reads
+// need read, and every write needs update.
+func (f *forkQuerier) GetChatWorkspaceAttachmentRequest(ctx context.Context, arg forkdb.GetChatWorkspaceAttachmentRequestParams) (forkdb.ChatWorkspaceAttachmentRequest, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return forkdb.ChatWorkspaceAttachmentRequest{}, err
+	}
+	return f.db.GetChatWorkspaceAttachmentRequest(ctx, arg)
+}
+
+func (f *forkQuerier) ListChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) ([]forkdb.ChatWorkspaceAttachmentRequest, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatWorkspaceAttachmentRequests(ctx, chatID)
+}
+
+func (f *forkQuerier) InsertChatWorkspaceAttachmentRequest(ctx context.Context, arg forkdb.InsertChatWorkspaceAttachmentRequestParams) (forkdb.ChatWorkspaceAttachmentRequest, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatWorkspaceAttachmentRequest{}, err
+	}
+	return f.db.InsertChatWorkspaceAttachmentRequest(ctx, arg)
+}
+
+func (f *forkQuerier) SupersedePendingChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) error {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, chatID); err != nil {
+		return err
+	}
+	return f.db.SupersedePendingChatWorkspaceAttachmentRequests(ctx, chatID)
+}
+
+func (f *forkQuerier) DecideChatWorkspaceAttachmentRequest(ctx context.Context, arg forkdb.DecideChatWorkspaceAttachmentRequestParams) (forkdb.ChatWorkspaceAttachmentRequest, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatWorkspaceAttachmentRequest{}, err
+	}
+	return f.db.DecideChatWorkspaceAttachmentRequest(ctx, arg)
+}
+
 // GetChatSubagentByChatID authorizes through the owning chat.
 func (f *forkQuerier) GetChatSubagentByChatID(ctx context.Context, chatID uuid.UUID) (forkdb.ChatSubagent, error) {
 	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {

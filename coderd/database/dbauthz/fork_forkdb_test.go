@@ -144,6 +144,43 @@ func TestForkQuerier(t *testing.T) {
 				rbac.ResourceUserObject(p.UserID), policy.ActionUpdatePersonal,
 			).Returns(p)
 		},
+		"GetChatWorkspaceAttachmentRequest": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			req := testutil.Fake(t, faker, forkdb.ChatWorkspaceAttachmentRequest{ChatID: chat.ID})
+			arg := forkdb.GetChatWorkspaceAttachmentRequestParams{ChatID: chat.ID, ToolCallID: req.ToolCallID}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().GetChatWorkspaceAttachmentRequest(gomock.Any(), arg).Return(req, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(req)
+		},
+		"ListChatWorkspaceAttachmentRequests": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			reqs := []forkdb.ChatWorkspaceAttachmentRequest{testutil.Fake(t, faker, forkdb.ChatWorkspaceAttachmentRequest{ChatID: chat.ID})}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().ListChatWorkspaceAttachmentRequests(gomock.Any(), chat.ID).Return(reqs, nil).AnyTimes()
+			check.Args(chat.ID).Asserts(chat, policy.ActionRead).Returns(reqs)
+		},
+		"InsertChatWorkspaceAttachmentRequest": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := testutil.Fake(t, faker, forkdb.InsertChatWorkspaceAttachmentRequestParams{ChatID: chat.ID})
+			req := testutil.Fake(t, faker, forkdb.ChatWorkspaceAttachmentRequest{ChatID: chat.ID})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().InsertChatWorkspaceAttachmentRequest(gomock.Any(), arg).Return(req, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(req)
+		},
+		"SupersedePendingChatWorkspaceAttachmentRequests": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().SupersedePendingChatWorkspaceAttachmentRequests(gomock.Any(), chat.ID).Return(nil).AnyTimes()
+			check.Args(chat.ID).Asserts(chat, policy.ActionUpdate).Returns()
+		},
+		"DecideChatWorkspaceAttachmentRequest": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			req := testutil.Fake(t, faker, forkdb.ChatWorkspaceAttachmentRequest{ChatID: chat.ID, Status: forkdb.ChatWorkspaceAttachmentStatusDenied})
+			arg := forkdb.DecideChatWorkspaceAttachmentRequestParams{ChatID: chat.ID, ToolCallID: req.ToolCallID, Status: req.Status}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().DecideChatWorkspaceAttachmentRequest(gomock.Any(), arg).Return(req, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(req)
+		},
 		"UpsertChatOrganizationSubagentLimits": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			limits := testutil.Fake(t, faker, forkdb.ChatOrganizationSubagentLimit{})
 			arg := forkdb.UpsertChatOrganizationSubagentLimitsParams{OrganizationID: limits.OrganizationID, MaxDepth: limits.MaxDepth}

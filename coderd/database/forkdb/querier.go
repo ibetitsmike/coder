@@ -69,6 +69,8 @@ type Querier interface {
 	// after the report, such as a message_agent that resumes the child, starts
 	// new work, so the child counts again. A step's ID is its child chat ID.
 	CountLiveSubagentsInFamily(ctx context.Context, rootChatID uuid.UUID) (int64, error)
+	// Only a pending request changes, so two answers cannot both win.
+	DecideChatWorkspaceAttachmentRequest(ctx context.Context, arg DecideChatWorkspaceAttachmentRequestParams) (ChatWorkspaceAttachmentRequest, error)
 	// Unregisters a device of a user. Deleting a token that is not registered,
 	// or that belongs to another user, deletes nothing.
 	DeleteChatAPNsDevice(ctx context.Context, arg DeleteChatAPNsDeviceParams) error
@@ -189,6 +191,7 @@ type Querier interface {
 	// Locks the wake-up until the transaction ends, so a delivery that starts in
 	// between skips it.
 	GetChatWakeupByIDForUpdate(ctx context.Context, id uuid.UUID) (ChatWakeup, error)
+	GetChatWorkspaceAttachmentRequest(ctx context.Context, arg GetChatWorkspaceAttachmentRequestParams) (ChatWorkspaceAttachmentRequest, error)
 	// Returns the descendants of the given chats up to max_depth levels below
 	// them (at most 64) in one statement, with the row
 	// shape of upstream's GetChildChatsByParentIDs, optionally filtered by
@@ -300,6 +303,9 @@ type Querier interface {
 	// The chat and organization come from the wake-up. Returns no row when the
 	// wake-up is gone.
 	InsertChatWakeupWatch(ctx context.Context, arg InsertChatWakeupWatchParams) (ChatWakeupWatch, error)
+	// A replayed tool call inserts nothing and returns no row; the caller then
+	// reads the stored request.
+	InsertChatWorkspaceAttachmentRequest(ctx context.Context, arg InsertChatWorkspaceAttachmentRequestParams) (ChatWorkspaceAttachmentRequest, error)
 	InsertOrganizationAgentDefinition(ctx context.Context, arg InsertOrganizationAgentDefinitionParams) (AgentDefinition, error)
 	InsertOrganizationSavedWorkflow(ctx context.Context, arg InsertOrganizationSavedWorkflowParams) (SavedWorkflow, error)
 	InsertPlugin(ctx context.Context, arg InsertPluginParams) (Plugin, error)
@@ -343,6 +349,7 @@ type Querier interface {
 	// Lists the wake-ups of the chat whose status is in statuses, or every
 	// wake-up when statuses is empty.
 	ListChatWakeupsByChatID(ctx context.Context, arg ListChatWakeupsByChatIDParams) ([]ChatWakeup, error)
+	ListChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) ([]ChatWorkspaceAttachmentRequest, error)
 	// Lists the children of @parent_chat_id that wait for events of their own:
 	// they have an open watch on an active wake-up. chat_wakeup_ready_watches
 	// uses the same rule.
@@ -493,6 +500,7 @@ type Querier interface {
 	// delivered wake-up run in an hour bucket from runs_since on, so chats that
 	// only humans drive do not count.
 	SumOrganizationWakeupChatCostMicrosSince(ctx context.Context, arg SumOrganizationWakeupChatCostMicrosSinceParams) (int64, error)
+	SupersedePendingChatWorkspaceAttachmentRequests(ctx context.Context, chatID uuid.UUID) error
 	// Supersedes the unfinished operations of older generations and returns them.
 	// They stay in the result until a newer generation completes as done.
 	SupersedeSandboxOperations(ctx context.Context, arg SupersedeSandboxOperationsParams) ([]SandboxOperation, error)

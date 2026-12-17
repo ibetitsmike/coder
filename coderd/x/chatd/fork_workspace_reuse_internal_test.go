@@ -65,6 +65,7 @@ func TestForkWorkspaceReuseTools(t *testing.T) {
 		tools, err := newServer(authorizer).appendForkTools(ctx, []fantasy.AgentTool{createTool()}, chat, chat.LastModelConfigID)
 		require.NoError(t, err)
 		require.NotContains(t, names(tools), chattool.ListWorkspacesToolName)
+		require.NotContains(t, names(tools), chattool.RequestWorkspaceAttachmentToolName)
 		require.Equal(t, plain, description(tools, "create_workspace"))
 	})
 
@@ -75,6 +76,7 @@ func TestForkWorkspaceReuseTools(t *testing.T) {
 		tools, err := server.appendForkTools(ctx, []fantasy.AgentTool{createTool()}, chat, chat.LastModelConfigID)
 		require.NoError(t, err)
 		require.Contains(t, names(tools), chattool.ListWorkspacesToolName)
+		require.Contains(t, names(tools), chattool.RequestWorkspaceAttachmentToolName)
 		require.Contains(t, description(tools, "create_workspace"), "Call "+chattool.ListWorkspacesToolName+" first")
 
 		i := slices.Index(names(tools), chattool.ListWorkspacesToolName)
@@ -95,9 +97,11 @@ func TestForkWorkspaceReuseTools(t *testing.T) {
 		root := names(filterToolsForTurn(tools, plan, uuid.NullUUID{}, nil))
 		require.Contains(t, root, "create_workspace")
 		require.Contains(t, root, chattool.ListWorkspacesToolName, "plan mode keeps the reuse step before create_workspace")
+		require.Contains(t, root, chattool.RequestWorkspaceAttachmentToolName, "plan mode can attach a workspace it may create")
 
 		child := names(filterToolsForTurn(tools, plan, uuid.NullUUID{UUID: uuid.New(), Valid: true}, nil))
 		require.NotContains(t, child, chattool.ListWorkspacesToolName, "list_workspaces is a root-chat tool")
+		require.NotContains(t, child, chattool.RequestWorkspaceAttachmentToolName, "request_workspace_attachment is a root-chat tool")
 	})
 
 	t.Run("NoCreateWorkspace", func(t *testing.T) {
@@ -107,6 +111,7 @@ func TestForkWorkspaceReuseTools(t *testing.T) {
 		tools, err := server.appendForkTools(ctx, nil, chat, chat.LastModelConfigID)
 		require.NoError(t, err)
 		require.NotContains(t, names(tools), chattool.ListWorkspacesToolName)
+		require.NotContains(t, names(tools), chattool.RequestWorkspaceAttachmentToolName)
 	})
 
 	t.Run("NoAuthorizer", func(t *testing.T) {
@@ -116,6 +121,7 @@ func TestForkWorkspaceReuseTools(t *testing.T) {
 		tools, err := server.appendForkTools(ctx, []fantasy.AgentTool{createTool()}, chat, chat.LastModelConfigID)
 		require.NoError(t, err)
 		require.NotContains(t, names(tools), chattool.ListWorkspacesToolName)
+		require.NotContains(t, names(tools), chattool.RequestWorkspaceAttachmentToolName)
 		require.Equal(t, plain, description(tools, "create_workspace"))
 	})
 }

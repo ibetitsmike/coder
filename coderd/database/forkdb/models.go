@@ -269,6 +269,73 @@ func AllChatWakeupWatchKindValues() []ChatWakeupWatchKind {
 	}
 }
 
+type ChatWorkspaceAttachmentStatus string
+
+const (
+	ChatWorkspaceAttachmentStatusPending    ChatWorkspaceAttachmentStatus = "pending"
+	ChatWorkspaceAttachmentStatusAttached   ChatWorkspaceAttachmentStatus = "attached"
+	ChatWorkspaceAttachmentStatusDenied     ChatWorkspaceAttachmentStatus = "denied"
+	ChatWorkspaceAttachmentStatusRefused    ChatWorkspaceAttachmentStatus = "refused"
+	ChatWorkspaceAttachmentStatusSuperseded ChatWorkspaceAttachmentStatus = "superseded"
+)
+
+func (e *ChatWorkspaceAttachmentStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = ChatWorkspaceAttachmentStatus(s)
+	case string:
+		*e = ChatWorkspaceAttachmentStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for ChatWorkspaceAttachmentStatus: %T", src)
+	}
+	return nil
+}
+
+type NullChatWorkspaceAttachmentStatus struct {
+	ChatWorkspaceAttachmentStatus ChatWorkspaceAttachmentStatus `json:"chat_workspace_attachment_status"`
+	Valid                         bool                          `json:"valid"` // Valid is true if ChatWorkspaceAttachmentStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullChatWorkspaceAttachmentStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.ChatWorkspaceAttachmentStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.ChatWorkspaceAttachmentStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullChatWorkspaceAttachmentStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.ChatWorkspaceAttachmentStatus), nil
+}
+
+func (e ChatWorkspaceAttachmentStatus) Valid() bool {
+	switch e {
+	case ChatWorkspaceAttachmentStatusPending,
+		ChatWorkspaceAttachmentStatusAttached,
+		ChatWorkspaceAttachmentStatusDenied,
+		ChatWorkspaceAttachmentStatusRefused,
+		ChatWorkspaceAttachmentStatusSuperseded:
+		return true
+	}
+	return false
+}
+
+func AllChatWorkspaceAttachmentStatusValues() []ChatWorkspaceAttachmentStatus {
+	return []ChatWorkspaceAttachmentStatus{
+		ChatWorkspaceAttachmentStatusPending,
+		ChatWorkspaceAttachmentStatusAttached,
+		ChatWorkspaceAttachmentStatusDenied,
+		ChatWorkspaceAttachmentStatusRefused,
+		ChatWorkspaceAttachmentStatusSuperseded,
+	}
+}
+
 // Stored custom agent definitions. A row is in the organization tier when user_id and project_id are NULL, in the user tier when user_id is set, and in the project tier when project_id is set.
 type AgentDefinition struct {
 	ID             uuid.UUID `db:"id" json:"id"`
@@ -490,6 +557,22 @@ type ChatWakeupWatch struct {
 	Deliveries     int32                 `db:"deliveries" json:"deliveries"`
 	FailedAt       sql.NullTime          `db:"failed_at" json:"failed_at"`
 	CreatedAt      time.Time             `db:"created_at" json:"created_at"`
+}
+
+// Requests of a chat to attach an existing workspace. Only a pending request can be approved or denied.
+type ChatWorkspaceAttachmentRequest struct {
+	ChatID                 uuid.UUID                     `db:"chat_id" json:"chat_id"`
+	ToolCallID             string                        `db:"tool_call_id" json:"tool_call_id"`
+	WorkspaceID            uuid.UUID                     `db:"workspace_id" json:"workspace_id"`
+	WorkspaceOwnerID       uuid.UUID                     `db:"workspace_owner_id" json:"workspace_owner_id"`
+	WorkspaceOwnerUsername string                        `db:"workspace_owner_username" json:"workspace_owner_username"`
+	WorkspaceName          string                        `db:"workspace_name" json:"workspace_name"`
+	TemplateName           string                        `db:"template_name" json:"template_name"`
+	ConfirmationRequired   bool                          `db:"confirmation_required" json:"confirmation_required"`
+	Status                 ChatWorkspaceAttachmentStatus `db:"status" json:"status"`
+	LastUserMessageID      int64                         `db:"last_user_message_id" json:"last_user_message_id"`
+	CreatedAt              time.Time                     `db:"created_at" json:"created_at"`
+	DecidedAt              sql.NullTime                  `db:"decided_at" json:"decided_at"`
 }
 
 type ChatsExpanded struct {

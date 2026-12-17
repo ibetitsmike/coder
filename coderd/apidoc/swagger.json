@@ -8306,6 +8306,80 @@
 				}
 			}
 		},
+		"/api/v2/chats/fork/{chat}/workspace-attachments": {
+			"get": {
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "List chat workspace attachment requests",
+				"operationId": "list-chat-workspace-attachment-requests",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Chat ID",
+						"name": "chat",
+						"in": "path",
+						"required": true
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"type": "array",
+							"items": {
+								"$ref": "#/definitions/codersdk.ForkChatWorkspaceAttachmentRequest"
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
+			},
+			"post": {
+				"description": "Approves or declines a pending request. An approval attaches\nthe workspace only if it is still eligible and still matches\nthe request; otherwise the status is refused. The chat is\ntold the answer in a message. Repeating an answer returns\nthe stored outcome and tells the chat nothing new.",
+				"consumes": ["application/json"],
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Answer chat workspace attachment request",
+				"operationId": "answer-chat-workspace-attachment-request",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Chat ID",
+						"name": "chat",
+						"in": "path",
+						"required": true
+					},
+					{
+						"description": "Request body",
+						"name": "request",
+						"in": "body",
+						"required": true,
+						"schema": {
+							"$ref": "#/definitions/codersdk.ForkDecideWorkspaceAttachmentRequest"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"$ref": "#/definitions/codersdk.ForkChatWorkspaceAttachmentRequest"
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
+			}
+		},
 		"/api/v2/chats/watch": {
 			"get": {
 				"description": "Upgrades to a WebSocket and sends one event per message. The server closes the connection if you send a message.",
@@ -30785,6 +30859,69 @@
 						"type": "string",
 						"format": "uuid"
 					}
+				}
+			}
+		},
+		"codersdk.ForkChatWorkspaceAttachmentRequest": {
+			"type": "object",
+			"properties": {
+				"confirmation_required": {
+					"type": "boolean"
+				},
+				"created_at": {
+					"type": "string",
+					"format": "date-time"
+				},
+				"decided_at": {
+					"type": "string",
+					"format": "date-time"
+				},
+				"status": {
+					"enum": ["pending", "attached", "denied", "refused", "superseded"],
+					"allOf": [
+						{
+							"$ref": "#/definitions/codersdk.ForkChatWorkspaceAttachmentStatus"
+						}
+					]
+				},
+				"template_name": {
+					"type": "string"
+				},
+				"tool_call_id": {
+					"type": "string"
+				},
+				"workspace_id": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"workspace_name": {
+					"type": "string"
+				},
+				"workspace_owner_username": {
+					"type": "string"
+				}
+			}
+		},
+		"codersdk.ForkChatWorkspaceAttachmentStatus": {
+			"type": "string",
+			"enum": ["pending", "attached", "denied", "refused", "superseded"],
+			"x-enum-varnames": [
+				"ForkChatWorkspaceAttachmentStatusPending",
+				"ForkChatWorkspaceAttachmentStatusAttached",
+				"ForkChatWorkspaceAttachmentStatusDenied",
+				"ForkChatWorkspaceAttachmentStatusRefused",
+				"ForkChatWorkspaceAttachmentStatusSuperseded"
+			]
+		},
+		"codersdk.ForkDecideWorkspaceAttachmentRequest": {
+			"type": "object",
+			"properties": {
+				"approve": {
+					"description": "Approve attaches the workspace if it is still eligible and still\nmatches the request. False declines.",
+					"type": "boolean"
+				},
+				"tool_call_id": {
+					"type": "string"
 				}
 			}
 		},

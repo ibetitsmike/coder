@@ -64,8 +64,10 @@ const (
 	NextStepWorkspaceBound = "This chat already has a workspace, current_workspace_id. Keep using it. " +
 		"Existing workspaces are never swapped in for a chat's workspace."
 	NextStepReuseUnique = "Exactly one eligible workspace matches the query. Tell the user its name, owner and template, " +
-		"and ask them to attach it to this chat. Do not create a new workspace instead."
-	NextStepReuseAmbiguous = "More than one eligible workspace matches the query. Ask the user which one to attach. " +
+		"and ask to attach it with " + RequestWorkspaceAttachmentToolName + ", passing its id as workspace_id and owner_username/name as workspace. " +
+		"Do not create a new workspace instead."
+	NextStepReuseAmbiguous = "More than one eligible workspace matches the query. Ask the user which one to attach, " +
+		"then call " + RequestWorkspaceAttachmentToolName + " with its id and owner_username/name. " +
 		"Do not choose one yourself and do not create a new workspace."
 	NextStepReuseUnavailable = "No eligible workspace matches the query. Tell the user, explain with unavailable_explanation " +
 		"why a workspace they expect may be missing, and ask before you create a new workspace."
@@ -81,7 +83,8 @@ const (
 	NextStepReuseIncomplete = "The chat owner has more workspaces than one list returns, so these results are incomplete. " +
 		"Ask the user which workspace to use and pass its name or owner/name as query. " +
 		"Do not create a new workspace because none listed fits."
-	NextStepReuseChoose = "If one of these workspaces fits the task, ask the user to attach it to this chat instead of creating a new workspace. " +
+	NextStepReuseChoose = "If one of these workspaces fits the task, ask to attach it with " + RequestWorkspaceAttachmentToolName +
+		", passing its id and owner_username/name, instead of creating a new workspace. " +
 		"A project default template alone is no reason to create one."
 	NextStepReuseNone = "No existing workspace is eligible for this chat. Tell the user before you create one with create_workspace."
 )
@@ -254,16 +257,24 @@ func (r WorkspaceReuse) ineligible(ctx context.Context, subject rbac.Subject, te
 // Eligible returns the workspace when the chat may use it, else
 // ErrWorkspaceNotEligible.
 func (r WorkspaceReuse) Eligible(ctx context.Context, workspaceID uuid.UUID) (database.Workspace, error) {
-	found, err := r.Candidates(ctx, workspaceID)
+	candidate, err := r.eligibleCandidate(ctx, workspaceID)
 	if err != nil {
 		return database.Workspace{}, err
 	}
+	return candidate.Workspace, nil
+}
+
+func (r WorkspaceReuse) eligibleCandidate(ctx context.Context, workspaceID uuid.UUID) (WorkspaceCandidate, error) {
+	found, err := r.Candidates(ctx, workspaceID)
+	if err != nil {
+		return WorkspaceCandidate{}, err
+	}
 	for _, candidate := range found.Candidates {
 		if candidate.Workspace.ID == workspaceID && candidate.Ineligible == "" {
-			return candidate.Workspace, nil
+			return candidate, nil
 		}
 	}
-	return database.Workspace{}, ErrWorkspaceNotEligible
+	return WorkspaceCandidate{}, ErrWorkspaceNotEligible
 }
 
 // ListWorkspacesOptions configures the list_workspaces tool.
@@ -445,20 +456,36 @@ func matchWorkspaces(candidates []WorkspaceCandidate, query string) ([]Workspace
 }
 
 // workspaceReuseHintTool tells create_workspace to look for an existing
-// workspace first.
+// workspace first, and holds it back while an attachment request waits for
+// the user.
 type workspaceReuseHintTool struct {
 	fantasy.AgentTool
+	guard *WorkspaceAttachmentGuard
 }
 
 // WithWorkspaceReuseHint adds the list_workspaces step to a create_workspace
-// tool's description.
-func WithWorkspaceReuseHint(tool fantasy.AgentTool) fantasy.AgentTool {
-	return workspaceReuseHintTool{AgentTool: tool}
+// tool's description. A non-nil guard refuses to create a workspace while an
+// attachment request of the chat waits for the user's answer.
+func WithWorkspaceReuseHint(tool fantasy.AgentTool, guard *WorkspaceAttachmentGuard) fantasy.AgentTool {
+	return workspaceReuseHintTool{AgentTool: tool, guard: guard}
 }
 
 func (t workspaceReuseHintTool) Info() fantasy.ToolInfo {
 	info := t.AgentTool.Info()
 	info.Description += " Call " + ListWorkspacesToolName + " first: when an existing workspace fits the task, " +
-		"ask the user to attach it instead of creating a new one, and tell the user before you create one."
+		"ask to attach it with " + RequestWorkspaceAttachmentToolName + " instead of creating a new one, and tell the user before you create one."
 	return info
+}
+
+func (t workspaceReuseHintTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	if t.guard != nil {
+		waiting, err := t.guard.waiting(ctx)
+		if err != nil {
+			return fantasy.NewTextErrorResponse(xerrors.Errorf("check workspace attachment requests: %w", err).Error()), nil
+		}
+		if waiting {
+			return fantasy.NewTextErrorResponse(ErrWorkspaceAttachmentPending.Error()), nil
+		}
+	}
+	return t.AgentTool.Run(ctx, call)
 }
