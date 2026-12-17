@@ -1,0 +1,438 @@
+package chatstate_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"sync/atomic"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/sqlc-dev/pqtype"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
+
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
+	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/testutil"
+)
+
+type stagedChatFixture struct {
+	*testFixture
+	ctx    context.Context
+	sqlDB  *sql.DB
+	fdb    forkdb.Store
+	chatID uuid.UUID
+	m      *chatstate.ChatMachine
+}
+
+func newStagedChatFixture(t *testing.T, state chatstate.ExecutionState) stagedChatFixture {
+	t.Helper()
+	f, sqlDB := newDescendantQuestionFixture(t)
+	fdb, err := forkdb.From(f.DB)
+	require.NoError(t, err)
+	seeded := seedState(t, f, state)
+	return stagedChatFixture{
+		testFixture: f,
+		ctx:         testutil.Context(t, testutil.WaitLong),
+		sqlDB:       sqlDB,
+		fdb:         fdb,
+		chatID:      seeded.chatID,
+		m:           chatstate.NewChatMachine(f.DB, f.Pub, seeded.chatID),
+	}
+}
+
+var stagedTestBytes = []byte{0x00, 0xff, 0x80, 0x0a}
+
+// startUpload stores a staged file that stays uploading.
+func (f stagedChatFixture) startUpload(t *testing.T) uuid.UUID {
+	t.Helper()
+	file, err := f.fdb.InsertChatStagedFile(f.ctx, forkdb.InsertChatStagedFileParams{
+		ID: uuid.New(), Name: "blob.bin", MediaType: "application/octet-stream",
+		SizeBytes: int64(len(stagedTestBytes)), RetentionSeconds: 3600, ChatID: f.chatID,
+	})
+	require.NoError(t, err)
+	return file.ID
+}
+
+// upload stores a staged file and finishes it.
+func (f stagedChatFixture) upload(t *testing.T) uuid.UUID {
+	t.Helper()
+	data := stagedTestBytes
+	id := f.startUpload(t)
+	_, err := f.fdb.InsertChatStagedFileChunk(f.ctx, forkdb.InsertChatStagedFileChunkParams{
+		Data: data, StagedFileID: id, ChatID: f.chatID,
+	})
+	require.NoError(t, err)
+	sum := sha256.Sum256(data)
+	_, err = f.fdb.FinishChatStagedFileUpload(f.ctx, forkdb.FinishChatStagedFileUploadParams{
+		Sha256: sum[:], ID: id, ChatID: f.chatID,
+	})
+	require.NoError(t, err)
+	return id
+}
+
+func (f stagedChatFixture) get(t *testing.T, id uuid.UUID) forkdb.ChatStagedFile {
+	t.Helper()
+	file, err := f.fdb.GetChatStagedFile(f.ctx, forkdb.GetChatStagedFileParams{ID: id, ChatID: f.chatID})
+	require.NoError(t, err)
+	return file
+}
+
+func (f stagedChatFixture) workspace(t *testing.T) uuid.UUID {
+	t.Helper()
+	tv := dbgen.TemplateVersion(t, f.DB, database.TemplateVersion{
+		OrganizationID: f.Org.ID,
+		CreatedBy:      f.User.ID,
+	})
+	tmpl := dbgen.Template(t, f.DB, database.Template{
+		OrganizationID:  f.Org.ID,
+		ActiveVersionID: tv.ID,
+		CreatedBy:       f.User.ID,
+	})
+	return dbgen.Workspace(t, f.DB, database.WorkspaceTable{
+		OwnerID:        f.User.ID,
+		OrganizationID: f.Org.ID,
+		TemplateID:     tmpl.ID,
+	}).ID
+}
+
+func (f stagedChatFixture) bind(t *testing.T, workspaceID uuid.UUID) {
+	t.Helper()
+	_, err := f.DB.UpdateChatWorkspaceBinding(f.ctx, database.UpdateChatWorkspaceBindingParams{
+		ID: f.chatID, WorkspaceID: uuid.NullUUID{UUID: workspaceID, Valid: true},
+	})
+	require.NoError(t, err)
+}
+
+func (f stagedChatFixture) send(t *testing.T, behavior chatstate.BusyBehavior, ids ...uuid.UUID) (chatstate.SendMessageResult, error) {
+	t.Helper()
+	msg := userTextMessage("see attached", f.User.ID, f.Model.ID)
+	msg.Content = stagedContent(t, "see attached", ids)
+	msg.ForkStagedFileIDs = ids
+	var res chatstate.SendMessageResult
+	_, err := f.m.Update(f.ctx, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
+		var err error
+		res, err = tx.SendMessage(chatstate.SendMessageInput{
+			Message:      msg,
+			BusyBehavior: behavior,
+			MaxQueueSize: codersdk.DefaultChatMaxQueuedMessagesPerChat,
+		})
+		return err
+	})
+	return res, err
+}
+
+func (f stagedChatFixture) finishTurn(t *testing.T) chatstate.FinishTurnResult {
+	t.Helper()
+	var res chatstate.FinishTurnResult
+	_, err := f.m.Update(f.ctx, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
+		var err error
+		res, err = tx.FinishTurn(chatstate.FinishTurnInput{})
+		return err
+	})
+	require.NoError(t, err)
+	return res
+}
+
+func (f stagedChatFixture) editQueued(t *testing.T, queuedID int64, ids ...uuid.UUID) error {
+	t.Helper()
+	content := stagedContent(t, "edited", ids).RawMessage
+	_, err := f.m.Update(f.ctx, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
+		_, err := tx.EditQueuedMessage(chatstate.EditQueuedMessageInput{
+			QueuedMessageID:   queuedID,
+			Content:           content,
+			ForkStagedFileIDs: ids,
+		})
+		return err
+	})
+	return err
+}
+
+func (f stagedChatFixture) queued(t *testing.T, ids ...uuid.UUID) int64 {
+	t.Helper()
+	res, err := f.send(t, chatstate.BusyBehaviorQueue, ids...)
+	require.NoError(t, err)
+	require.NotNil(t, res.QueuedMessage)
+	return res.QueuedMessage.ID
+}
+
+// stagedContent is the stored content of a message with text and one
+// staged part per file, as the API builds it.
+func stagedContent(t *testing.T, text string, ids []uuid.UUID) pqtype.NullRawMessage {
+	t.Helper()
+	parts := []codersdk.ChatMessagePart{codersdk.ChatMessageText(text)}
+	for _, id := range ids {
+		parts = append(parts, codersdk.ChatMessagePart{
+			Type:   "fork-staged-file",
+			FileID: uuid.NullUUID{UUID: id, Valid: true},
+			Name:   "blob.bin",
+		})
+	}
+	raw, err := chatprompt.MarshalParts(parts)
+	require.NoError(t, err)
+	return raw
+}
+
+// stagedCallStore counts the staged file queries that run through it.
+type stagedCallStore struct {
+	database.Store
+	calls *atomic.Int64
+}
+
+func (s stagedCallStore) InTx(fn func(database.Store) error, opts *database.TxOptions) error {
+	return s.Store.InTx(func(tx database.Store) error {
+		return fn(stagedCallStore{Store: tx, calls: s.calls})
+	}, opts)
+}
+
+func (s stagedCallStore) ForkUnwrap() database.Store { return s.Store }
+
+func (s stagedCallStore) ForkWrap(inner forkdb.Store) forkdb.Store {
+	return stagedCallForkStore{Store: inner, calls: s.calls}
+}
+
+type stagedCallForkStore struct {
+	forkdb.Store
+	calls *atomic.Int64
+}
+
+func (s stagedCallForkStore) QueueChatStagedFiles(ctx context.Context, arg forkdb.QueueChatStagedFilesParams) ([]uuid.UUID, error) {
+	s.calls.Add(1)
+	return s.Store.QueueChatStagedFiles(ctx, arg)
+}
+
+func (s stagedCallForkStore) ReleaseChatStagedFilesFromQueuedMessage(ctx context.Context, arg forkdb.ReleaseChatStagedFilesFromQueuedMessageParams) (int64, error) {
+	s.calls.Add(1)
+	return s.Store.ReleaseChatStagedFilesFromQueuedMessage(ctx, arg)
+}
+
+func (s stagedCallForkStore) PromoteQueuedChatStagedFiles(ctx context.Context, arg forkdb.PromoteQueuedChatStagedFilesParams) ([]uuid.UUID, error) {
+	s.calls.Add(1)
+	return s.Store.PromoteQueuedChatStagedFiles(ctx, arg)
+}
+
+func (s stagedCallForkStore) SubmitChatStagedFiles(ctx context.Context, arg forkdb.SubmitChatStagedFilesParams) ([]uuid.UUID, error) {
+	s.calls.Add(1)
+	return s.Store.SubmitChatStagedFiles(ctx, arg)
+}
+
+// An ordinary message runs no staged file query when it is queued, edited
+// or promoted.
+func TestForkStagedFilesOrdinaryMessagesSkipStagedQueries(t *testing.T) {
+	t.Parallel()
+	f := newStagedChatFixture(t, chatstate.StateR0)
+	var calls atomic.Int64
+	f.m = chatstate.NewChatMachine(stagedCallStore{Store: f.DB, calls: &calls}, f.Pub, f.chatID)
+
+	queuedID := f.queued(t)
+	require.NoError(t, f.editQueued(t, queuedID))
+	res := f.finishTurn(t)
+	require.Len(t, res.PromotedMessages, 1)
+	require.Zero(t, calls.Load())
+
+	f.queued(t, f.upload(t))
+	require.NotZero(t, calls.Load())
+}
+
+func TestForkStagedFilesDirectSendSubmits(t *testing.T) {
+	t.Parallel()
+	f := newStagedChatFixture(t, chatstate.StateW)
+	ws := f.workspace(t)
+	f.bind(t, ws)
+	id := f.upload(t)
+
+	res, err := f.send(t, chatstate.BusyBehaviorQueue, id)
+	require.NoError(t, err)
+	require.Len(t, res.InsertedMessages, 1)
+
+	file := f.get(t, id)
+	require.Equal(t, "pending", file.State)
+	require.Equal(t, sql.NullInt64{Int64: res.InsertedMessages[0].ID, Valid: true}, file.MessageID)
+	require.Equal(t, uuid.NullUUID{UUID: ws, Valid: true}, file.TargetWorkspaceID)
+}
+
+func TestForkStagedFilesQueuedSendPromotes(t *testing.T) {
+	t.Parallel()
+	f := newStagedChatFixture(t, chatstate.StateR0)
+	wsA := f.workspace(t)
+	wsB := f.workspace(t)
+	f.bind(t, wsA)
+	id := f.upload(t)
+
+	queuedID := f.queued(t, id)
+	file := f.get(t, id)
+	require.Equal(t, "queued", file.State)
+	require.Equal(t, sql.NullInt64{Int64: queuedID, Valid: true}, file.QueuedMessageID)
+	require.False(t, file.MessageID.Valid)
+
+	// A binding change while queued keeps the pin from queue time.
+	f.bind(t, wsB)
+	res := f.finishTurn(t)
+	require.Len(t, res.PromotedMessages, 1)
+
+	file = f.get(t, id)
+	require.Equal(t, "pending", file.State)
+	require.Equal(t, sql.NullInt64{Int64: res.PromotedMessages[0].ID, Valid: true}, file.MessageID)
+	require.False(t, file.QueuedMessageID.Valid)
+	require.Equal(t, uuid.NullUUID{UUID: wsA, Valid: true}, file.TargetWorkspaceID)
+}
+
+func TestForkStagedFilesUnboundQueuedTakesFirstBinding(t *testing.T) {
+	t.Parallel()
+	f := newStagedChatFixture(t, chatstate.StateR0)
+	id := f.upload(t)
+	f.queued(t, id)
+	require.False(t, f.get(t, id).TargetWorkspaceID.Valid)
+
+	wsA := f.workspace(t)
+	wsB := f.workspace(t)
+	f.bind(t, wsA)
+	f.bind(t, wsB)
+	res := f.finishTurn(t)
+	require.Len(t, res.PromotedMessages, 1)
+
+	file := f.get(t, id)
+	require.Equal(t, "pending", file.State)
+	require.Equal(t, uuid.NullUUID{UUID: wsA, Valid: true}, file.TargetWorkspaceID)
+}
+
+func TestForkStagedFilesQueuedEdit(t *testing.T) {
+	t.Parallel()
+	f := newStagedChatFixture(t, chatstate.StateR0)
+	ws := f.workspace(t)
+	f.bind(t, ws)
+	kept := f.upload(t)
+	removed := f.upload(t)
+	queuedID := f.queued(t, kept, removed)
+
+	// Keep one file, remove the other.
+	require.NoError(t, f.editQueued(t, queuedID, kept))
+	file := f.get(t, kept)
+	require.Equal(t, "queued", file.State)
+	require.Equal(t, uuid.NullUUID{UUID: ws, Valid: true}, file.TargetWorkspaceID)
+	file = f.get(t, removed)
+	require.Equal(t, "staged", file.State)
+	require.False(t, file.QueuedMessageID.Valid)
+	require.False(t, file.TargetWorkspaceID.Valid)
+
+	// Remove the last file.
+	require.NoError(t, f.editQueued(t, queuedID))
+	file = f.get(t, kept)
+	require.Equal(t, "staged", file.State)
+	require.False(t, file.QueuedMessageID.Valid)
+
+	// The released file can go to another message.
+	_, err := f.send(t, chatstate.BusyBehaviorQueue, kept)
+	require.NoError(t, err)
+	require.Equal(t, "queued", f.get(t, kept).State)
+}
+
+func TestForkStagedFilesQueuedDeleteReleases(t *testing.T) {
+	t.Parallel()
+	f := newStagedChatFixture(t, chatstate.StateR0)
+	f.bind(t, f.workspace(t))
+	id := f.upload(t)
+	queuedID := f.queued(t, id)
+
+	_, err := f.m.Update(f.ctx, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
+		_, err := tx.DeleteQueuedMessage(chatstate.DeleteQueuedMessageInput{QueuedMessageID: queuedID})
+		return err
+	})
+	require.NoError(t, err)
+
+	file := f.get(t, id)
+	require.Equal(t, "staged", file.State)
+	require.False(t, file.QueuedMessageID.Valid)
+	require.False(t, file.TargetWorkspaceID.Valid)
+}
+
+func TestForkStagedFilesReuseIsUnavailable(t *testing.T) {
+	t.Parallel()
+	f := newStagedChatFixture(t, chatstate.StateW)
+	id := f.upload(t)
+	_, err := f.send(t, chatstate.BusyBehaviorQueue, id)
+	require.NoError(t, err)
+
+	// The chat is now running, so this send queues.
+	_, err = f.send(t, chatstate.BusyBehaviorQueue, id)
+	require.ErrorIs(t, err, chatstate.ErrStagedFilesUnavailable)
+
+	// Back to idle, a direct send of the same file also fails.
+	f.finishTurn(t)
+	_, err = f.send(t, chatstate.BusyBehaviorQueue, id)
+	require.ErrorIs(t, err, chatstate.ErrStagedFilesUnavailable)
+
+	messages, err := f.DB.GetChatMessagesByChatID(f.ctx, database.GetChatMessagesByChatIDParams{ChatID: f.chatID})
+	require.NoError(t, err)
+	var users int
+	for _, msg := range messages {
+		if msg.Role == database.ChatMessageRoleUser {
+			users++
+		}
+	}
+	// The seed message and the first send.
+	require.Equal(t, 2, users)
+}
+
+func TestForkStagedFilesUploadingIsUnavailable(t *testing.T) {
+	t.Parallel()
+	for _, state := range []chatstate.ExecutionState{chatstate.StateW, chatstate.StateR0} {
+		f := newStagedChatFixture(t, state)
+		id := f.startUpload(t)
+		_, err := f.send(t, chatstate.BusyBehaviorQueue, id)
+		require.ErrorIs(t, err, chatstate.ErrStagedFilesUnavailable, state)
+		require.Equal(t, "uploading", f.get(t, id).State)
+	}
+}
+
+func TestForkStagedFilesRolledBackSendLeavesStaged(t *testing.T) {
+	t.Parallel()
+	f := newStagedChatFixture(t, chatstate.StateW)
+	id := f.upload(t)
+	msg := userTextMessage("see attached", f.User.ID, f.Model.ID)
+	msg.Content = stagedContent(t, "see attached", []uuid.UUID{id})
+	msg.ForkStagedFileIDs = []uuid.UUID{id}
+	errAbort := xerrors.New("abort")
+	_, err := f.m.Update(f.ctx, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
+		if _, err := tx.SendMessage(chatstate.SendMessageInput{
+			Message:      msg,
+			BusyBehavior: chatstate.BusyBehaviorQueue,
+			MaxQueueSize: codersdk.DefaultChatMaxQueuedMessagesPerChat,
+		}); err != nil {
+			return err
+		}
+		return errAbort
+	})
+	require.ErrorIs(t, err, errAbort)
+
+	file := f.get(t, id)
+	require.Equal(t, "staged", file.State)
+	require.False(t, file.MessageID.Valid)
+
+	// The retry succeeds.
+	res, err := f.send(t, chatstate.BusyBehaviorQueue, id)
+	require.NoError(t, err)
+	require.Equal(t, sql.NullInt64{Int64: res.InsertedMessages[0].ID, Valid: true}, f.get(t, id).MessageID)
+}
+
+func TestForkStagedFilesExpiredWhileQueued(t *testing.T) {
+	t.Parallel()
+	f := newStagedChatFixture(t, chatstate.StateR0)
+	id := f.upload(t)
+	f.queued(t, id)
+	_, err := f.sqlDB.ExecContext(f.ctx,
+		"UPDATE chat_staged_files SET expires_at = now() - interval '1 second' WHERE id = $1", id)
+	require.NoError(t, err)
+
+	res := f.finishTurn(t)
+	require.Len(t, res.PromotedMessages, 1)
+
+	file := f.get(t, id)
+	require.NotEqual(t, "pending", file.State)
+	require.False(t, file.MessageID.Valid)
+}
