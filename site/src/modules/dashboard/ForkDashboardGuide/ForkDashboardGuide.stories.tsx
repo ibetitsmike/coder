@@ -73,6 +73,10 @@ const answerWithGuide = (guide_id: "create_workspace" | "start_chat") => () => {
 
 export const Closed: Story = {};
 
+export const ExperimentOff: Story = {
+	parameters: { experiments: [] },
+};
+
 export const Open: Story = {
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);
@@ -95,6 +99,18 @@ export const Answered: Story = {
 	play: async ({ canvasElement }) => {
 		const canvas = await ask(canvasElement, "How do I create a workspace?");
 		await canvas.findByText(/Open the Workspaces page/);
+	},
+};
+
+export const LongAnswer: Story = {
+	beforeEach: () => {
+		spyOn(forkDashboardGuideApi, "ask").mockResolvedValue({
+			answer: "Open the Workspaces page and choose New workspace. ".repeat(40),
+		});
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I create a workspace?");
+		await canvas.findAllByText(/Open the Workspaces page/);
 	},
 };
 

@@ -175,7 +175,7 @@ const ForkDashboardGuidePanel: React.FC = () => {
 				// oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape closes the panel from any control inside it.
 				<aside
 					aria-labelledby={titleId}
-					className="flex w-96 max-w-[calc(100vw-3rem)] flex-col gap-3 rounded-md border border-border bg-surface-primary p-4 shadow-lg"
+					className="flex max-h-[calc(100dvh-9rem)] w-96 max-w-[calc(100vw-3rem)] flex-col overflow-y-auto gap-3 rounded-md border border-border bg-surface-primary p-4 shadow-lg"
 					onKeyDown={(event) => {
 						if (event.key === "Escape") {
 							close();
