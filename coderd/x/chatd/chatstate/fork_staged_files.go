@@ -6,7 +6,10 @@ package chatstate
 
 import (
 	"bytes"
+	"cmp"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 
 	"github.com/google/uuid"
@@ -193,18 +196,62 @@ func (tx *Tx) forkEditRemoveStagedFiles(target database.ChatMessage, input EditM
 	return nil
 }
 
+// forkDeliveryKey names the workspace location that a delivery message from
+// Coder gives.
+type forkDeliveryKey struct {
+	workspaceID uuid.UUID
+	path        string
+}
+
+// forkDeliveryNotices finds the live delivery messages from Coder among
+// messages, other than the edited one, by the location each one gives.
+func forkDeliveryNotices(messages []database.ChatMessage, editedID int64) map[forkDeliveryKey]database.ChatMessage {
+	var notices map[forkDeliveryKey]database.ChatMessage
+	for _, m := range messages {
+		if m.ID == editedID || m.Deleted || m.Role != database.ChatMessageRoleUser || m.CreatedBy.Valid ||
+			!bytes.Contains(m.Content.RawMessage, []byte(chatprompt.ForkStagedFileDeliveryNote)) {
+			continue
+		}
+		parts, err := chatprompt.ParseContent(m)
+		if err != nil || len(parts) != 2 ||
+			parts[0].Type != codersdk.ChatMessagePartTypeText || parts[0].Text != chatprompt.ForkStagedFileDeliveryNote ||
+			parts[1].Type != codersdk.ChatMessagePartTypeWorkspaceFileReference {
+			continue
+		}
+		key := forkDeliveryKey{workspaceID: parts[1].WorkspaceFileWorkspaceID, path: parts[1].WorkspaceFilePath}
+		if _, ok := notices[key]; ok {
+			continue
+		}
+		if notices == nil {
+			notices = make(map[forkDeliveryKey]database.ChatMessage)
+		}
+		notices[key] = m
+	}
+	return notices
+}
+
 // forkEditKeepStagedFiles gives the staged files of an edit to the message
 // that replaced the edited one. A file that the edited message held moves
 // with its state, pin and delivered location. The edit discarded the
-// message from Coder that gave the path of a delivered file, so it returns
-// a new one for each, for the caller to insert after the replacement.
-func (tx *Tx) forkEditKeepStagedFiles(target database.ChatMessage, replacement database.ChatMessage, ids []uuid.UUID) ([]Message, error) {
-	if len(ids) == 0 {
+// messages from Coder in suffix that gave the path of a delivered file, so
+// it returns the ones whose file is still held by a message before the
+// edited one, and a new one for each moved file, for the caller to insert
+// after the replacement.
+func (tx *Tx) forkEditKeepStagedFiles(target database.ChatMessage, replacement database.ChatMessage, ids []uuid.UUID, suffix []database.ChatMessage) ([]Message, error) {
+	notices := forkDeliveryNotices(suffix, target.ID)
+	if len(ids) == 0 && len(notices) == 0 {
 		return nil, nil
 	}
 	fdb, err := forkdb.From(tx.store)
 	if err != nil {
 		return nil, xerrors.Errorf("fork queries: %w", err)
+	}
+	references, err := tx.forkKeptDeliveryNotices(fdb, target, notices)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return references, nil
 	}
 	var moved []forkdb.ChatStagedFile
 	if forkHoldsStagedFiles(target.Content.RawMessage) {
@@ -247,7 +294,6 @@ func (tx *Tx) forkEditKeepStagedFiles(target database.ChatMessage, replacement d
 		}
 		return bytes.Compare(a.ID[:], b.ID[:])
 	})
-	var references []Message
 	for _, file := range moved {
 		if file.State != string(codersdk.ForkChatStagedFileStateDelivered) || !file.DeliveredWorkspaceID.Valid {
 			continue
@@ -262,6 +308,57 @@ func (tx *Tx) forkEditKeepStagedFiles(target database.ChatMessage, replacement d
 			Visibility:     database.ChatMessageVisibilityBoth,
 			ModelConfigID:  replacement.ModelConfigID,
 			ContentVersion: chatprompt.CurrentContentVersion,
+		})
+	}
+	return references, nil
+}
+
+// forkKeptDeliveryNotices returns a copy of each discarded delivery notice
+// whose file is delivered and held by a live message before the edited one.
+func (tx *Tx) forkKeptDeliveryNotices(fdb forkdb.Store, target database.ChatMessage, notices map[forkDeliveryKey]database.ChatMessage) ([]Message, error) {
+	if len(notices) == 0 {
+		return nil, nil
+	}
+	files, err := fdb.ListChatStagedFiles(tx.ctx, tx.chatID)
+	if err != nil {
+		return nil, xerrors.Errorf("list staged files: %w", err)
+	}
+	var kept []database.ChatMessage
+	for _, file := range files {
+		if file.State != string(codersdk.ForkChatStagedFileStateDelivered) || !file.DeliveredWorkspaceID.Valid ||
+			!file.MessageID.Valid || file.MessageID.Int64 >= target.ID {
+			continue
+		}
+		key := forkDeliveryKey{workspaceID: file.DeliveredWorkspaceID.UUID, path: file.DeliveredPath}
+		notice, ok := notices[key]
+		if !ok {
+			continue
+		}
+		// A message that an edit discarded reads as missing.
+		owner, err := tx.store.GetChatMessageByID(tx.ctx, file.MessageID.Int64)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, xerrors.Errorf("get staged file owner: %w", err)
+		}
+		if owner.ChatID != tx.chatID {
+			continue
+		}
+		delete(notices, key)
+		kept = append(kept, notice)
+	}
+	slices.SortFunc(kept, func(a, b database.ChatMessage) int {
+		return cmp.Compare(a.ID, b.ID)
+	})
+	references := make([]Message, 0, len(kept))
+	for _, notice := range kept {
+		references = append(references, Message{
+			Role:           database.ChatMessageRoleUser,
+			Content:        notice.Content,
+			Visibility:     database.ChatMessageVisibilityBoth,
+			ModelConfigID:  notice.ModelConfigID,
+			ContentVersion: notice.ContentVersion,
 		})
 	}
 	return references, nil

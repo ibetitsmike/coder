@@ -927,7 +927,7 @@ func (tx *Tx) EditMessage(input EditMessageInput) (EditMessageResult, error) {
 	if len(insertedReplacement) == 1 {
 		replacementRow = insertedReplacement[0]
 	}
-	stagedReferences, err := tx.forkEditKeepStagedFiles(target, replacementRow, input.ForkStagedFileIDs)
+	stagedReferences, err := tx.forkEditKeepStagedFiles(target, replacementRow, input.ForkStagedFileIDs, suffix)
 	if err != nil {
 		return EditMessageResult{}, err
 	}

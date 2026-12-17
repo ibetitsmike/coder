@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
+	"reflect"
 	"sync/atomic"
 	"testing"
 
@@ -193,6 +195,45 @@ func (f stagedChatFixture) deliver(t *testing.T, workspaceID uuid.UUID, path str
 	})
 	require.NoError(t, err)
 	return file.ID
+}
+
+// deliverWithNotice records a delivery as deliver does and appends the
+// message from Coder that gives the path, as the deliverer does.
+func (f stagedChatFixture) deliverWithNotice(t *testing.T, workspaceID uuid.UUID, path string) pqtype.NullRawMessage {
+	t.Helper()
+	f.deliver(t, workspaceID, path)
+	content, err := chatprompt.ForkStagedFileDeliveryContent(workspaceID, path, "blob.bin", int64(len(stagedTestBytes)), "application/octet-stream")
+	require.NoError(t, err)
+	_, err = f.m.Update(f.ctx, func(tx *chatstate.Tx, _ database.Store, snapshot *chatstate.ChatSnapshot) error {
+		return tx.ForkAppendCoderMessage(snapshot, chatstate.Message{
+			Role:           database.ChatMessageRoleUser,
+			Content:        content,
+			Visibility:     database.ChatMessageVisibilityBoth,
+			ContentVersion: chatprompt.CurrentContentVersion,
+		})
+	})
+	require.NoError(t, err)
+	return content
+}
+
+// liveCopies counts the messages in the active history with content.
+func (f stagedChatFixture) liveCopies(t *testing.T, content pqtype.NullRawMessage) int {
+	t.Helper()
+	messages, err := f.DB.GetChatMessagesByChatID(f.ctx, database.GetChatMessagesByChatIDParams{ChatID: f.chatID})
+	require.NoError(t, err)
+	count := 0
+	var want any
+	require.NoError(t, json.Unmarshal(content.RawMessage, &want))
+	for _, m := range messages {
+		var got any
+		if m.Deleted || json.Unmarshal(m.Content.RawMessage, &got) != nil {
+			continue
+		}
+		if reflect.DeepEqual(want, got) {
+			count++
+		}
+	}
+	return count
 }
 
 func (f stagedChatFixture) queued(t *testing.T, ids ...uuid.UUID) int64 {
@@ -486,6 +527,101 @@ func TestForkStagedFilesHistoryEditTakesNoOtherFile(t *testing.T) {
 
 	_, err = f.edit(t, plain.InsertedMessages[0].ID, false, other)
 	require.ErrorIs(t, err, chatstate.ErrStagedFilesUnavailable)
+}
+
+// An edit of a later message keeps exactly one path message for each
+// delivered file that an earlier message holds, and none for a file whose
+// message the edit discards.
+func TestForkStagedFilesHistoryEditKeepsEarlierDeliveries(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T) (stagedChatFixture, uuid.UUID) {
+		f := newStagedChatFixture(t, chatstate.StateW)
+		ws := f.workspace(t)
+		f.bind(t, ws)
+		return f, ws
+	}
+	sendTurn := func(t *testing.T, f stagedChatFixture, ids ...uuid.UUID) int64 {
+		sent, err := f.send(t, chatstate.BusyBehaviorQueue, ids...)
+		require.NoError(t, err)
+		f.finishTurn(t)
+		return sent.InsertedMessages[0].ID
+	}
+
+	t.Run("DeliveredAfterEditedMessage", func(t *testing.T) {
+		t.Parallel()
+		f, ws := setup(t)
+		sendTurn(t, f, f.upload(t))
+		later := sendTurn(t, f)
+		notice := f.deliverWithNotice(t, ws, "/home/coder/blob.bin")
+
+		res, err := f.edit(t, later, false)
+		require.NoError(t, err)
+		require.Len(t, res.SuffixMessages, 1)
+		require.Greater(t, res.SuffixMessages[0].ID, res.ReplacementMessage.ID)
+		require.False(t, res.SuffixMessages[0].CreatedBy.Valid)
+		require.Equal(t, 1, f.liveCopies(t, notice))
+
+		// A second edit of the replacement restores it once more.
+		f.finishTurn(t)
+		_, err = f.edit(t, res.ReplacementMessage.ID, false)
+		require.NoError(t, err)
+		require.Equal(t, 1, f.liveCopies(t, notice))
+	})
+
+	t.Run("DeliveredBeforeEditedMessage", func(t *testing.T) {
+		t.Parallel()
+		f, ws := setup(t)
+		sendTurn(t, f, f.upload(t))
+		notice := f.deliverWithNotice(t, ws, "/home/coder/blob.bin")
+		later := sendTurn(t, f)
+
+		res, err := f.edit(t, later, false)
+		require.NoError(t, err)
+		require.Empty(t, res.SuffixMessages)
+		require.Equal(t, 1, f.liveCopies(t, notice))
+	})
+
+	t.Run("OwnerDiscarded", func(t *testing.T) {
+		t.Parallel()
+		f, ws := setup(t)
+		first := sendTurn(t, f)
+		sendTurn(t, f, f.upload(t))
+		notice := f.deliverWithNotice(t, ws, "/home/coder/blob.bin")
+
+		res, err := f.edit(t, first, false)
+		require.NoError(t, err)
+		require.Empty(t, res.SuffixMessages)
+		require.Zero(t, f.liveCopies(t, notice))
+	})
+
+	t.Run("NoticeEdited", func(t *testing.T) {
+		t.Parallel()
+		f, ws := setup(t)
+		sendTurn(t, f, f.upload(t))
+		notice := f.deliverWithNotice(t, ws, "/home/coder/blob.bin")
+		messages, err := f.DB.GetChatMessagesByChatID(f.ctx, database.GetChatMessagesByChatIDParams{ChatID: f.chatID})
+		require.NoError(t, err)
+		noticeID := messages[len(messages)-1].ID
+		require.JSONEq(t, string(notice.RawMessage), string(messages[len(messages)-1].Content.RawMessage))
+
+		res, err := f.edit(t, noticeID, false)
+		require.NoError(t, err)
+		require.Empty(t, res.SuffixMessages)
+		require.Zero(t, f.liveCopies(t, notice))
+	})
+
+	t.Run("KeptByEditedMessage", func(t *testing.T) {
+		t.Parallel()
+		f, ws := setup(t)
+		id := f.upload(t)
+		owner := sendTurn(t, f, id)
+		notice := f.deliverWithNotice(t, ws, "/home/coder/blob.bin")
+
+		res, err := f.edit(t, owner, false, id)
+		require.NoError(t, err)
+		require.Len(t, res.SuffixMessages, 1)
+		require.Equal(t, 1, f.liveCopies(t, notice))
+	})
 }
 
 // While the experiment is off, an edit of a sent message that holds
