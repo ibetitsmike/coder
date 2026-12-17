@@ -148,6 +148,16 @@ export const MockInlineCommentWithNote = versionedMessage([
 	{ type: "text", text: "\nShip it after that.", origin: "user" },
 ]);
 
+/** An inline comment followed by a note that starts with indented code. */
+export const MockInlineCommentWithCodeNote = versionedMessage([
+	inlineCommentPart("Comment fallback text.\n"),
+	{
+		type: "text",
+		text: "\n    echo first\n    echo second",
+		origin: "user",
+	},
+]);
+
 /** A user answer joined with text an integration sent. */
 export const MockMixedOriginAnswer = versionedMessage([
 	{

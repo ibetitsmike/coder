@@ -104,7 +104,11 @@ const renderForkPayload = (
 	if (!firstBlock.text.startsWith(payload.text)) {
 		return undefined;
 	}
-	const remainder = firstBlock.text.slice(payload.text.length).trim();
+	// Drop only blank lines, so a note that opens with indented code keeps it.
+	const remainder = firstBlock.text
+		.slice(payload.text.length)
+		.replace(/^(?:[ \t]*\r?\n)+/, "")
+		.trimEnd();
 	// An empty block list renders the whole message from its text, so a
 	// message of comments alone keeps an empty block.
 	const bodyBlocks =

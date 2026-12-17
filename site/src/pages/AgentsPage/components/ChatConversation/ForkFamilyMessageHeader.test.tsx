@@ -25,6 +25,7 @@ import {
 	MockEnvelopeLookalike,
 	MockInlineComment,
 	MockInlineComments,
+	MockInlineCommentWithCodeNote,
 	MockInlineCommentWithNote,
 	MockLegacyAnswer,
 	MockMismatchedAnswer,
@@ -247,6 +248,12 @@ describe("useForkFamilyMessage versioned parts", () => {
 
 		expect(result.comments).toHaveLength(1);
 		expect(blockText(result.blocks)).toBe("Ship it after that.");
+	});
+
+	it("keeps the indentation of a code note after an inline comment", () => {
+		const { result } = readUserMessage(MockInlineCommentWithCodeNote);
+
+		expect(blockText(result.blocks)).toBe("    echo first\n    echo second");
 	});
 
 	it("reads inline comments from their text with the experiment off", () => {

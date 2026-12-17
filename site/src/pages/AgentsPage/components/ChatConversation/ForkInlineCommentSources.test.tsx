@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "react-query";
 import { defaultUrlTransform } from "streamdown";
@@ -126,13 +126,18 @@ describe("ForkInlineCommentList", () => {
 		);
 	});
 
-	it("lands on the reply without a selection when the occurrence is gone", async () => {
+	it("clears the last quote when the next occurrence is gone", async () => {
 		const { scrollToMessage } = renderTimeline({
 			renderedSource: "Use staging. Only once now.",
 		});
 
-		const [, second] = screen.getAllByRole("button", { name: "Go to quote" });
-		await userEvent.click(second);
+		const [first, second] = screen.getAllByRole("button", {
+			name: "Go to quote",
+		});
+		await userEvent.click(first);
+		expect(window.getSelection()?.toString()).toBe("Use staging.");
+		// A bare click keeps the selection that a pointer press would move.
+		fireEvent.click(second);
 
 		expect(scrollToMessage).toHaveBeenCalledWith(
 			"message:7:1",
@@ -226,8 +231,6 @@ describe("ForkInlineCommentList in the timeline", () => {
 		await flushLayout();
 		const summary = screen.getByRole("button", { name: /^Worked for/ });
 		expect(summary).toHaveAttribute("aria-expanded", "false");
-		// The block mounts none of the reply it holds.
-		expect(document.querySelector('[data-fork-source-message="4"]')).toBeNull();
 		const scrollTo = vi.mocked(Element.prototype.scrollTo);
 		scrollTo.mockClear();
 

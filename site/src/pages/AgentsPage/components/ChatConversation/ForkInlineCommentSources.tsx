@@ -125,9 +125,9 @@ const jumpToForkQuote = (
 		? findForkQuoteRange(source, comment.quote, comment.occurrence)
 		: undefined;
 	const selection = window.getSelection();
-	if (range && selection) {
-		selection.removeAllRanges();
-		selection.addRange(range);
+	selection?.removeAllRanges();
+	if (range) {
+		selection?.addRange(range);
 	}
 };
 
