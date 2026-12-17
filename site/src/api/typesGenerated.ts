@@ -6744,6 +6744,7 @@ export type Experiment =
 	| "fork-chat-scratch"
 	| "fork-chat-todos"
 	| "fork-chat-wakeups"
+	| "fork-child-defaults"
 	| "fork-compaction-recovery"
 	| "fork-context-cache"
 	| "fork-context-hash-rows"
@@ -6848,6 +6849,7 @@ export const Experiments: Experiment[] = [
 	"fork-chat-scratch",
 	"fork-chat-todos",
 	"fork-chat-wakeups",
+	"fork-child-defaults",
 	"fork-compaction-recovery",
 	"fork-context-cache",
 	"fork-context-hash-rows",

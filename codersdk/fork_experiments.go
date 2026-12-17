@@ -32,6 +32,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkToolOrdering,
 	ExperimentForkChatScratch,
 	ExperimentForkSpawnFailures,
+	ExperimentForkChildDefaults,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -135,6 +136,12 @@ const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
 // structured JSON error to the model: a stable code, a safe message, whether a
 // retry can succeed, the field or limit at fault and a next step.
 const ExperimentForkSpawnFailures Experiment = "fork-spawn-failures"
+
+// ExperimentForkChildDefaults runs a general or explore child that no
+// explicit model and no model override sets on the parent turn's model and
+// reasoning effort, so the child keeps an effort the user picked for the
+// parent instead of falling back to the model's default effort.
+const ExperimentForkChildDefaults Experiment = "fork-child-defaults"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".
