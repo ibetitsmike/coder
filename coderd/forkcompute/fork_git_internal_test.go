@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,18 +94,26 @@ func TestGitOpenStorage(t *testing.T) {
 			assert.LessOrEqual(t, claims.Expiry.Time().Sub(claims.IssuedAt.Time()), 30*time.Second)
 		}
 	}
+	var unavailable atomic.Bool
 	storage := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/meta":
 			verify(raw, "org", "org:read")
+			if unavailable.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
 			_, _ = io.WriteString(w, `{"ips":{"git":[],"api":[]}}`)
 		case "POST /api/v1/repos":
 			verify(raw, "source", "repo:write")
 			data, err := io.ReadAll(r.Body)
 			assert.NoError(t, err)
 			assert.JSONEq(t, `{"repo_name":"source"}`, string(data))
-			w.WriteHeader(http.StatusCreated)
+			if unavailable.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			} else {
+				w.WriteHeader(http.StatusCreated)
+			}
 			_, _ = io.WriteString(w, `{"repo_name":"source","http_url":"https://untrusted.example/other.git"}`)
 		default:
 			http.NotFound(w, r)
@@ -164,6 +173,10 @@ func TestGitOpenStorage(t *testing.T) {
 	}
 	g.Binding.ExpiresAt = time.Now().Add(-time.Minute)
 	execute(g, body, http.StatusForbidden)
+	unavailable.Store(true)
+	_, err = a.Probe(t.Context(), p, i)
+	assert.Error(t, err, "probe must fail when OpenStorage is unavailable")
+	execute(admin, `{"repository":"source"}`, http.StatusBadGateway)
 	other := uuid.New()
 	admin.Instance.OrganizationID = other
 	execute(admin, `{"repository":"source"}`, http.StatusForbidden)

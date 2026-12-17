@@ -139,6 +139,7 @@ func TestAppServerBuild(t *testing.T) {
 	a.targets["internal"] = site
 	digest := "sha256:" + strings.Repeat("a", 64)
 	commit := strings.Repeat("b", 40)
+	wantBuild := fmt.Sprintf(`{"organization_id":%q,"instance_id":%q,"site":"internal","repository":"ops/openstorage","commit":%q,"image":"registry.internal/my-app"}`, site.OrganizationID, g.Instance.ID, commit)
 	forged := true
 	var called []string
 	a.client.Transport = appTransport(func(r *http.Request) *httptest.ResponseRecorder {
@@ -147,7 +148,7 @@ func TestAppServerBuild(t *testing.T) {
 		require.NoError(t, err)
 		if r.URL.String() == site.Builder+"/v1/build" {
 			require.Equal(t, "Bearer build-only", r.Header.Get("Authorization"))
-			require.JSONEq(t, fmt.Sprintf(`{"organization_id":%q,"instance_id":%q,"site":"internal","repository":"ops/openstorage","commit":%q,"image":"registry.internal/my-app"}`, site.OrganizationID, g.Instance.ID, commit), string(payload))
+			require.Equal(t, wantBuild, string(payload))
 			signature := ed25519.Sign(signer, append(payload, []byte("\n"+digest)...))
 			result := digest
 			if forged {
@@ -159,11 +160,17 @@ func TestAppServerBuild(t *testing.T) {
 		action := strings.TrimPrefix(r.URL.String(), site.endpoint(g.Instance))
 		called = append(called, action)
 		if action == "stage" {
-			var s appStage
+			var s struct {
+				Revision  string          `json:"revision"`
+				Runtime   *appRuntime     `json:"runtime"`
+				Build     json.RawMessage `json:"build"`
+				Signature []byte          `json:"signature"`
+			}
 			require.NoError(t, json.Unmarshal(payload, &s))
 			require.Equal(t, digest, s.Revision)
 			require.Equal(t, site.Runtime, s.Runtime)
-			require.NotEmpty(t, s.Signature)
+			require.Equal(t, wantBuild, string(s.Build), "operator must receive the signed build")
+			require.True(t, ed25519.Verify(key, append(s.Build, []byte("\n"+s.Revision)...), s.Signature), "invalid staged build signature")
 		}
 		_, _ = fmt.Fprintf(w, `{"private":true,"healthy":true,"revision":%q,"generation":1}`, digest)
 		return w

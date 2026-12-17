@@ -94,15 +94,18 @@ func appClient() *http.Client {
 func (a *appsAdapter) Type() string       { return a.kind }
 func (*appsAdapter) Operations() []string { return []string{"app.view", "app.publish", "app.rollback"} }
 
-func appOrigin(raw string) bool {
+func appOrigin(raw string) *url.URL {
 	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Hostname() != "" && raw == "https://"+u.Host
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || raw != "https://"+u.Host {
+		return nil
+	}
+	return u
 }
 
 func separateAppDomains(coder, gateway string) bool {
 	domain := func(raw string) string {
-		u, err := url.Parse(raw)
-		if err != nil || !appOrigin(raw) {
+		u := appOrigin(raw)
+		if u == nil {
 			return ""
 		}
 		host, err := idna.Lookup.ToASCII(u.Hostname())
@@ -129,11 +132,11 @@ func (a *appsAdapter) target(p Profile) (appTarget, error) {
 	}
 	t := a.targets[settings.Site]
 	if p.OrganizationID == uuid.Nil || p.OrganizationID != t.OrganizationID || t.Type != a.kind || p.Type != a.kind ||
-		!appOrigin(t.Operator) || t.Token == "" || !separateAppDomains(t.Coder, t.Gateway) ||
+		appOrigin(t.Operator) == nil || t.Token == "" || !separateAppDomains(t.Coder, t.Gateway) ||
 		len(t.GatewayToken) < 32 || t.Token == t.GatewayToken {
 		return appTarget{}, xerrors.New("unconfigured app target")
 	}
-	if a.kind == serverApp && (!appOrigin(t.Builder) || t.BuilderToken == "" ||
+	if a.kind == serverApp && (appOrigin(t.Builder) == nil || t.BuilderToken == "" ||
 		t.BuilderToken == t.GatewayToken || t.BuilderToken == t.Token ||
 		len(t.BuilderKey) != ed25519.PublicKeySize || t.Repository == "" || t.Runtime == nil ||
 		t.Runtime.Image == "" || t.Runtime.Identity == "" || t.Runtime.LogSink == "") {
@@ -218,7 +221,7 @@ func (a *appsAdapter) Probe(ctx context.Context, p Profile, i Instance) (Observa
 	if err != nil || !s.Healthy {
 		return Observation{}, xerrors.New("app is not healthy")
 	}
-	return Observation{ObservedAt: time.Now(), Health: "healthy", Usage: s.Usage, Cost: s.Cost}, nil
+	return Observation{Health: "healthy", Usage: s.Usage, Cost: s.Cost}, nil
 }
 
 func (a *appsAdapter) status(ctx context.Context, t appTarget, i Instance) (appStatus, error) {

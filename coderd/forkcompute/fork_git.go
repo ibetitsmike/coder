@@ -207,53 +207,68 @@ func (d gitDeployment) sign(repo, scope, subject, branch string, expiry time.Tim
 	return jwt.Signed(d.signer).Claims(claims).Serialize()
 }
 
-func (a *gitAdapter) call(ctx context.Context, d gitDeployment, repository string) error {
-	method, path, repo, scope := http.MethodGet, "/api/meta", "org", "org:read"
-	var body []byte
-	if repository != "" {
-		method, path, repo, scope = http.MethodPost, "/api/v1/repos", repository, "repo:write"
-		body, _ = json.Marshal(map[string]string{"repo_name": repo})
-	}
-	token, err := d.sign(repo, scope, "coder", "", time.Now().Add(time.Minute))
+type gitRequest struct {
+	method, path string
+	repo, scope  string
+	body         []byte
+}
+
+func (a *gitAdapter) doSigned(ctx context.Context, d gitDeployment, in gitRequest, out any) (int, error) {
+	token, err := d.sign(in.repo, in.scope, "coder", "", time.Now().Add(time.Minute))
 	if err != nil {
-		return err
+		return 0, err
 	}
-	req, err := http.NewRequestWithContext(ctx, method, d.Endpoint+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, in.method, d.Endpoint+in.path, bytes.NewReader(in.body))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := a.client.Do(req)
 	if err != nil {
-		return errors.New("OpenStorage unreachable")
+		return 0, errors.New("OpenStorage unreachable")
 	}
 	defer res.Body.Close()
-	var response struct {
-		RepoName string    `json:"repo_name"`
-		IPs      *struct{} `json:"ips"`
+	if json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(out) != nil {
+		return 0, errors.New("invalid OpenStorage response")
 	}
-	if json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&response) == nil {
-		if repository == "" && res.StatusCode == http.StatusOK && response.IPs != nil {
-			return nil
-		}
-		if repository != "" && (res.StatusCode == http.StatusOK || res.StatusCode == http.StatusCreated) && response.RepoName == repository {
-			return nil
-		}
-	}
-	return errors.New("unexpected OpenStorage response")
+	return res.StatusCode, nil
 }
 
 func (a *gitAdapter) Probe(ctx context.Context, p Profile, i Instance) (Observation, error) {
-	err := a.ValidateInstance(p, i)
-	if err == nil {
-		err = a.call(ctx, a.deployments[p.OrganizationID], "")
+	if err := a.ValidateInstance(p, i); err != nil {
+		return Observation{}, err
 	}
-	obs := Observation{Health: "healthy", ObservedAt: time.Now()}
+	var meta struct {
+		IPs *struct{} `json:"ips"`
+	}
+	status, err := a.doSigned(ctx, a.deployments[p.OrganizationID], gitRequest{
+		method: http.MethodGet, path: "/api/meta", repo: "org", scope: "org:read",
+	}, &meta)
 	if err != nil {
-		obs.Health = "degraded"
+		return Observation{}, err
 	}
-	return obs, err
+	if status != http.StatusOK || meta.IPs == nil {
+		return Observation{}, errors.New("unexpected OpenStorage metadata")
+	}
+	return Observation{Health: "healthy"}, nil
+}
+
+func (a *gitAdapter) createRepository(ctx context.Context, d gitDeployment, repository string) error {
+	body, _ := json.Marshal(map[string]string{"repo_name": repository})
+	var response struct {
+		RepoName string `json:"repo_name"`
+	}
+	status, err := a.doSigned(ctx, d, gitRequest{
+		method: http.MethodPost, path: "/api/v1/repos", repo: repository, scope: "repo:write", body: body,
+	}, &response)
+	if err != nil {
+		return err
+	}
+	if (status != http.StatusOK && status != http.StatusCreated) || response.RepoName != repository {
+		return errors.New("unexpected OpenStorage repository response")
+	}
+	return nil
 }
 
 func (a *gitAdapter) Execute(w http.ResponseWriter, r *http.Request, g Grant) {
@@ -281,7 +296,7 @@ func (a *gitAdapter) Execute(w http.ResponseWriter, r *http.Request, g Grant) {
 			http.Error(w, "invalid Git repository", http.StatusBadRequest)
 			return
 		}
-		if err := a.call(r.Context(), d, req.Repository); err != nil {
+		if err := a.createRepository(r.Context(), d, req.Repository); err != nil {
 			http.Error(w, "repository creation failed", http.StatusBadGateway)
 			return
 		}

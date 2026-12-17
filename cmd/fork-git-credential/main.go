@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/coder/coder/v2/codersdk"
 )
 
 func main() {
@@ -75,7 +77,7 @@ func (h *helper) get(ctx context.Context, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return denied
 	}
-	req.Header.Set("Coder-Session-Token", h.session)
+	req.Header.Set(codersdk.SessionTokenHeader, h.session)
 	req.Header.Set("Content-Type", "application/json")
 	h.client.Timeout = 15 * time.Second
 	h.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

@@ -8,6 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
+
+	"github.com/coder/coder/v2/codersdk"
 )
 
 const (
@@ -34,20 +36,17 @@ type appGatewayHandler struct {
 // NewAppGateway serves one app on its own domain, behind TLS termination.
 // The private origin must accept traffic only from this gateway.
 func NewAppGateway(c AppGatewayConfig) (http.Handler, error) {
-	if !separateAppDomains(c.Coder, c.Gateway) || !appOrigin(c.PrivateOrigin) || c.PrivateOrigin == c.Coder || c.PrivateOrigin == c.Gateway ||
+	origin := appOrigin(c.PrivateOrigin)
+	if !separateAppDomains(c.Coder, c.Gateway) || origin == nil || c.PrivateOrigin == c.Coder || c.PrivateOrigin == c.Gateway ||
 		c.OrganizationID == uuid.Nil || c.InstanceID == uuid.Nil || len(c.GatewayToken) < 32 {
 		return nil, xerrors.New("invalid gateway settings")
-	}
-	origin, err := url.Parse(c.PrivateOrigin)
-	if err != nil {
-		return nil, err
 	}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(origin)
 			r.Out.Header.Del("Cookie")
 			r.Out.Header.Del("Authorization")
-			r.Out.Header.Del("Coder-Session-Token")
+			r.Out.Header.Del(codersdk.SessionTokenHeader)
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			resp.Header.Del("Set-Cookie")
