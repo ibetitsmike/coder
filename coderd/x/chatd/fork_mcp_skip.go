@@ -3,13 +3,15 @@ package chatd
 // This file is fork code for issue #604. Behind fork-mcp-availability a user
 // can send one message without some of the chat's selected MCP servers. The
 // message carries one model-only part per left-out server, and every step of
-// the turn that message starts leaves those servers out. The chat's stored
-// selection does not change, so the next message uses the servers again.
-// Servers an admin forces on are never left out.
+// the turn that message starts leaves those servers out, including Explore
+// children it spawns and steps after compaction. The chat's stored selection
+// does not change, so the next message uses the servers again. Servers an
+// admin forces on are never left out.
 
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/google/uuid"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/codersdk"
 )
 
@@ -79,20 +82,103 @@ func (p *Server) forkSkipMCPServerConfigs(configs []database.MCPServerConfig, pr
 	})
 }
 
-// forkSkippedMCPServerIDs returns the server IDs of the skip parts of the
-// latest user prompt in rows.
-func forkSkippedMCPServerIDs(rows []database.ChatMessage) map[uuid.UUID]struct{} {
-	index := lastUserPromptIndex(rows)
-	if index < 0 {
-		return nil
+// forkSkipParentTurnMCPServerConfigs drops from an Explore child's snapshot
+// the servers its parent's current turn leaves out, so delegating work cannot
+// bring them back.
+func (p *Server) forkSkipParentTurnMCPServerConfigs(ctx context.Context, parentID uuid.UUID, configs []database.MCPServerConfig) ([]database.MCPServerConfig, error) {
+	if len(configs) == 0 || !p.experiments.Enabled(codersdk.ExperimentForkMCPAvailability) {
+		return configs, nil
 	}
-	parts, err := chatprompt.ParseContent(rows[index])
+	rows, err := p.db.GetChatMessagesForPromptByChatID(ctx, parentID)
 	if err != nil {
-		return nil
+		return nil, xerrors.Errorf("get parent prompt for MCP skip: %w", err)
+	}
+	return p.forkSkipMCPServerConfigs(configs, rows), nil
+}
+
+// forkCarryMCPSkip keeps the current turn's skip through compaction.
+// Compaction hides the user message that holds the skip parts, so the
+// compaction rows get one model-only row with the same parts. The next user
+// message starts a new turn and makes that row stale.
+func (p *Server) forkCarryMCPSkip(ctx context.Context, prepared turnEnvironment, messages []chatstate.Message) ([]chatstate.Message, error) {
+	if !p.experiments.Enabled(codersdk.ExperimentForkMCPAvailability) {
+		return messages, nil
+	}
+	skip := forkSkippedMCPServerIDs(prepared.PromptRows)
+	if len(skip) == 0 {
+		return messages, nil
+	}
+	configs, err := enabledMCPServerConfigsForChatOrg(ctx, p.db, prepared.Chat.OrganizationID, slices.Collect(maps.Keys(skip)))
+	if err != nil {
+		return nil, err
+	}
+	var parts []codersdk.ChatMessagePart
+	for _, cfg := range configs {
+		if cfg.Availability == forkMCPAvailabilityForceOn {
+			continue
+		}
+		parts = append(parts, codersdk.ChatMessagePart{
+			Type:              codersdk.ChatMessagePartTypeHookContext,
+			MCPServerConfigID: uuid.NullUUID{UUID: cfg.ID, Valid: true},
+			Text: fmt.Sprintf("This turn continues without the MCP server `%s`, so its tools stay unavailable until the user sends a new message.",
+				forkMCPServerLabel(cfg)),
+		})
+	}
+	if len(parts) == 0 {
+		return messages, nil
+	}
+	content, err := chatprompt.MarshalParts(parts)
+	if err != nil {
+		return nil, xerrors.Errorf("marshal MCP skip carry: %w", err)
+	}
+	carry := chatstate.Message{
+		Role:           database.ChatMessageRoleUser,
+		Content:        content,
+		Visibility:     database.ChatMessageVisibilityModel,
+		ModelConfigID:  uuid.NullUUID{UUID: prepared.ModelConfigID, Valid: prepared.ModelConfigID != uuid.Nil},
+		ContentVersion: chatprompt.CurrentContentVersion,
+	}
+	// Pending user rows come last. The carry goes before them so the
+	// model still reads the newest user message last.
+	at := len(messages)
+	if prepared.Compaction != nil {
+		at = max(0, len(messages)-len(prepared.Compaction.PendingUserRows))
+	}
+	return slices.Insert(slices.Clone(messages), at, carry), nil
+}
+
+// forkSkippedMCPServerIDs returns the server IDs of the skip parts of the
+// latest user prompt in rows. After compaction rows hold no user prompt,
+// and the latest carry row from forkCarryMCPSkip stands in for it.
+func forkSkippedMCPServerIDs(rows []database.ChatMessage) map[uuid.UUID]struct{} {
+	if index := lastUserPromptIndex(rows); index >= 0 {
+		skip, _ := forkMCPSkipParts(rows[index])
+		return skip
+	}
+	for i := len(rows) - 1; i >= 0; i-- {
+		row := rows[i]
+		if row.Deleted || row.Compressed || row.Role != database.ChatMessageRoleUser || row.Visibility != database.ChatMessageVisibilityModel {
+			continue
+		}
+		if skip, only := forkMCPSkipParts(row); len(skip) > 0 && only {
+			return skip
+		}
+	}
+	return nil
+}
+
+// forkMCPSkipParts returns the server IDs of the skip parts of row, and
+// whether row holds nothing else.
+func forkMCPSkipParts(row database.ChatMessage) (map[uuid.UUID]struct{}, bool) {
+	parts, err := chatprompt.ParseContent(row)
+	if err != nil {
+		return nil, false
 	}
 	var skip map[uuid.UUID]struct{}
+	only := true
 	for _, part := range parts {
 		if part.Type != codersdk.ChatMessagePartTypeHookContext || !part.MCPServerConfigID.Valid {
+			only = false
 			continue
 		}
 		if skip == nil {
@@ -100,5 +186,5 @@ func forkSkippedMCPServerIDs(rows []database.ChatMessage) map[uuid.UUID]struct{}
 		}
 		skip[part.MCPServerConfigID.UUID] = struct{}{}
 	}
-	return skip
+	return skip, only
 }
