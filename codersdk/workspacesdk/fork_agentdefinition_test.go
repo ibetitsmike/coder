@@ -64,7 +64,7 @@ func TestParseAgentDefinition(t *testing.T) {
 		{
 			name: "CoderKeys",
 			content: "---\ndescription: Explores.\ntools:\n  - read_file\n  - execute\ndisallowed_tools: execute\n" +
-				"reasoning_effort: high\neffort: low\nmcp: none\nbase_type: explore\nisolation: worktree\n---\nExplore.",
+				"reasoning_effort: high\neffort: low\nmcp: none\nbase_type: explore\nisolation: worktree\nproject_memory: false\n---\nExplore.",
 			fallback: "explorer",
 			want: workspacesdk.AgentDefinition{
 				Name:            "explorer",
@@ -76,6 +76,7 @@ func TestParseAgentDefinition(t *testing.T) {
 				MCPMode:         workspacesdk.AgentDefinitionMCPNone,
 				BaseType:        workspacesdk.AgentDefinitionBaseExplore,
 				Isolation:       "worktree",
+				NoProjectMemory: true,
 			},
 		},
 		{
@@ -122,6 +123,7 @@ func TestParseAgentDefinitionErrors(t *testing.T) {
 		{name: "BadBaseType", content: "---\nname: a\nbase_type: plan\n---\nBody.", errMsg: `"base_type"`},
 		{name: "BadIsolation", content: "---\nname: a\nisolation: container\n---\nBody.", errMsg: `"isolation" must be one of shared, worktree, workspace`},
 		{name: "ReadonlyNotBool", content: "---\nname: a\nreadonly: \"yes\"\n---\nBody.", errMsg: `"readonly"`},
+		{name: "ProjectMemoryNotBool", content: "---\nname: a\nproject_memory: off\n---\nBody.", errMsg: `"project_memory" must be a boolean`},
 		{name: "ToolsWrongType", content: "---\nname: a\ntools: {read: true}\n---\nBody.", errMsg: `"tools"`},
 		{name: "DisallowedToolsNonString", content: "---\nname: a\ndisallowedTools: [1]\n---\nBody.", errMsg: `"disallowedTools"`},
 		{name: "DescriptionWrongType", content: "---\nname: a\ndescription: [x]\n---\nBody.", errMsg: `"description"`},

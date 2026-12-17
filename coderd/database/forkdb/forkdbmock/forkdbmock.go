@@ -86,6 +86,21 @@ func (mr *MockStoreMockRecorder) CancelChatWakeupsByChatID(ctx, arg any) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CancelChatWakeupsByChatID", reflect.TypeOf((*MockStore)(nil).CancelChatWakeupsByChatID), ctx, arg)
 }
 
+// ChatHadProjectMemoryBefore mocks base method.
+func (m *MockStore) ChatHadProjectMemoryBefore(ctx context.Context, arg forkdb.ChatHadProjectMemoryBeforeParams) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ChatHadProjectMemoryBefore", ctx, arg)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ChatHadProjectMemoryBefore indicates an expected call of ChatHadProjectMemoryBefore.
+func (mr *MockStoreMockRecorder) ChatHadProjectMemoryBefore(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ChatHadProjectMemoryBefore", reflect.TypeOf((*MockStore)(nil).ChatHadProjectMemoryBefore), ctx, arg)
+}
+
 // ChatProcessWatchTakesLines mocks base method.
 func (m *MockStore) ChatProcessWatchTakesLines(ctx context.Context, arg forkdb.ChatProcessWatchTakesLinesParams) (bool, error) {
 	m.ctrl.T.Helper()

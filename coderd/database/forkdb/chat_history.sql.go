@@ -14,6 +14,50 @@ import (
 	"github.com/sqlc-dev/pqtype"
 )
 
+const chatHadProjectMemoryBefore = `-- name: ChatHadProjectMemoryBefore :one
+SELECT EXISTS (
+    SELECT 1
+    FROM chat_messages
+    WHERE chat_id = $1::uuid
+        AND id < $2::bigint
+        AND id > COALESCE((
+            SELECT max(cleared.id)
+            FROM chat_messages cleared
+            WHERE cleared.chat_id = $1::uuid
+                AND cleared.id < $2::bigint
+                AND cleared.deleted = false
+                AND cleared.content @> '[{"tool_name": "chat_cleared"}]'::jsonb
+        ), 0)
+        AND (
+            content @> '[{"tool_name": "read_memory"}]'::jsonb
+            OR (
+                role = 'user'
+                AND visibility = 'model'
+                AND jsonb_path_exists(content, '$[*] ? (@.type == "text" && @.text starts with "<project-memory-index")')
+            )
+        )
+)::boolean AS had_memory
+`
+
+type ChatHadProjectMemoryBeforeParams struct {
+	ChatID   uuid.UUID `db:"chat_id" json:"chat_id"`
+	BeforeID int64     `db:"before_id" json:"before_id"`
+}
+
+// ChatHadProjectMemoryBefore reports whether a chat was shown project memory
+// before the message before_id and after the latest context clear before it:
+// a model-only memory index message, or a read_memory call or result. Deleted
+// rows count, since a compaction summary may predate the deletion. A deleted
+// clear is no boundary, since an edit makes the rows before it active again. The
+// fork-child-memory experiment uses it to tell whether a compaction summary
+// may hold memory.
+func (q *Queries) ChatHadProjectMemoryBefore(ctx context.Context, arg ChatHadProjectMemoryBeforeParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, chatHadProjectMemoryBefore, arg.ChatID, arg.BeforeID)
+	var had_memory bool
+	err := row.Scan(&had_memory)
+	return had_memory, err
+}
+
 const listChatHistoryRows = `-- name: ListChatHistoryRows :many
 SELECT
     id,

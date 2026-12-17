@@ -306,6 +306,9 @@ func (p *Server) createSubagentChatWithID(
 	if err != nil {
 		return chatstate.CreateChatResult{}, err
 	}
+	if input.Labels, err = p.forkChildMemoryLabels(ctx, customAgent, input.Labels); err != nil {
+		return chatstate.CreateChatResult{}, err
+	}
 	if !isolated && p.experiments.Enabled(codersdk.ExperimentForkSubagentIsolation) {
 		worktree, bound, err := p.chatWorktree(ctx, parent)
 		if err != nil {
