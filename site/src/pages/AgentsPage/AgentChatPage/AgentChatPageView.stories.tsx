@@ -42,6 +42,7 @@ import {
 	MockWorkspaceApp,
 	MockWorkspaceResource,
 } from "#/testHelpers/entities";
+import { MockForkChatStagedFile } from "#/testHelpers/forkStagedFiles";
 import {
 	withAuthProvider,
 	withDashboardProvider,
@@ -1285,6 +1286,45 @@ export const EditingMessage: Story = {
 			editing={{
 				editingTarget: { kind: "history", id: 3 },
 				editorInitialValue: "Now tell me a joke",
+			}}
+		/>
+	),
+};
+
+const editingStagedFileBlocks: readonly ChatMessagePart[] = [
+	{
+		type: "fork-staged-file",
+		file_id: MockForkChatStagedFile.id,
+		name: MockForkChatStagedFile.name,
+	},
+	{
+		type: "fork-staged-file",
+		file_id: "staged-file-2",
+		name: "dataset.parquet",
+	},
+];
+
+const editingStagedFileMessages = editingMessages.map((message) =>
+	message.id === 3
+		? buildMessageWithContent(3, "user", [
+				{ type: "text", text: "Now tell me a joke" },
+				...editingStagedFileBlocks,
+			])
+		: message,
+);
+
+/** Editing a sent message that holds staged files with the
+ *  fork-staged-attachments experiment on. The composer shows each kept file
+ *  as a removable staged chip. */
+export const EditingMessageWithStagedFiles: Story = {
+	parameters: { experiments: ["fork-staged-attachments"] },
+	render: () => (
+		<StoryAgentChatPageView
+			store={buildStoreWithMessages(editingStagedFileMessages)}
+			editing={{
+				editingTarget: { kind: "history", id: 3 },
+				editorInitialValue: "Now tell me a joke",
+				editingFileBlocks: editingStagedFileBlocks,
 			}}
 		/>
 	),
