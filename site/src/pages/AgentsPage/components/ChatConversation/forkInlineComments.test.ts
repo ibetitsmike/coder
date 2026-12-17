@@ -120,14 +120,14 @@ describe("findForkQuoteRange", () => {
 	// viewer, after the viewer's own styles.
 	const rootWithCode = () => {
 		const element = document.createElement("div");
-		element.innerHTML =
-			"<p>Run make. Then</p><div></div><p>Run make. again</p>";
-		const host = element.querySelector("div");
-		const shadow = host?.attachShadow({ mode: "open" });
-		if (shadow) {
-			shadow.innerHTML =
-				"<style>Run make.</style><pre><code>Run make.</code></pre>";
-		}
+		const before = document.createElement("p");
+		before.textContent = "Run make. Then";
+		const host = document.createElement("div");
+		host.attachShadow({ mode: "open" }).innerHTML =
+			"<style>Run make.</style><pre><code>Run make.</code></pre>";
+		const after = document.createElement("p");
+		after.textContent = "Run make. again";
+		element.append(before, host, after);
 		return element;
 	};
 
