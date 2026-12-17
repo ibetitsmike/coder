@@ -419,7 +419,8 @@ type StagedFilePart = ChatForkStagedFilePart & { file_id: string };
 /**
  * The staged files that a queued message holds while the composer edits it.
  * The edit keeps each file unless the user removes its chip. The server
- * returns a removed file to the chat's staged files once the edit is saved.
+ * deletes a removed file once the edit is saved, so it never returns to the
+ * composer.
  * A new blocks array starts a new edit, so it forgets the removals.
  */
 export function useForkEditStagedFiles(

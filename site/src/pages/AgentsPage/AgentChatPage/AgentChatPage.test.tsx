@@ -40,6 +40,7 @@ import {
 	mockApiError,
 } from "#/testHelpers/entities";
 import { MockChatDescendantQuestion } from "#/testHelpers/forkChatQuestions";
+import { MockForkChatStagedFile } from "#/testHelpers/forkStagedFiles";
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { MockResizeObserver } from "#/testHelpers/resizeObserver";
 import { server } from "#/testHelpers/server";
@@ -1059,6 +1060,121 @@ describe("AgentChatPage", () => {
 					}),
 				),
 			);
+		});
+
+		describe("with staged files", () => {
+			const stagedRow: TypesGen.ChatQueuedMessage = {
+				...row,
+				content: [
+					{ type: "text", text: "queued text" },
+					{ type: "fork-staged-file", file_id: "staged-1", name: "big.bin" },
+					{ type: "fork-staged-file", file_id: "staged-2", name: "huge.tar" },
+				],
+			};
+			const heldFiles = [
+				{
+					...MockForkChatStagedFile,
+					id: "staged-1",
+					chat_id: MockChat.id,
+					name: "big.bin",
+					state: "queued" as const,
+				},
+				{
+					...MockForkChatStagedFile,
+					id: "staged-2",
+					chat_id: MockChat.id,
+					name: "huge.tar",
+					state: "queued" as const,
+				},
+			];
+
+			const stagedIds = (content: readonly TypesGen.ChatInputPart[]) =>
+				content.flatMap((part) =>
+					part.type === "fork-staged-file" ? [part.file_id] : [],
+				);
+
+			// The server holds the row's files until a saved edit deletes the
+			// ones it drops.
+			const renderStagedQueuedChat = () => {
+				vi.spyOn(API, "getExperiments").mockResolvedValue([
+					"fork-staged-attachments",
+				]);
+				let files: readonly TypesGen.ForkChatStagedFile[] = heldFiles;
+				server.use(
+					http.get("/api/v2/chats/fork/:chatId/staged-files", () =>
+						HttpResponse.json(files),
+					),
+				);
+				const page = renderQueuedChat({ queuedMessages: [stagedRow] });
+				page.editChatQueuedMessage.mockImplementation(
+					async (_chatId, _id, req) => {
+						if (req.content) {
+							const kept = stagedIds(req.content);
+							files = files.filter((file) => kept.includes(file.id));
+						}
+						return undefined;
+					},
+				);
+				return page;
+			};
+
+			const saveEdit = async (
+				page: ReturnType<typeof renderQueuedChat>,
+				remove: readonly string[],
+			) => {
+				await page.rowAction("Edit");
+				await screen.findByRole("button", { name: "Remove huge.tar" });
+				for (const name of remove) {
+					await page.user.click(
+						screen.getByRole("button", { name: `Remove ${name}` }),
+					);
+				}
+				await page.user.click(
+					screen.getByRole("button", { name: "Save edit" }),
+				);
+				const saveCall = () =>
+					page.editChatQueuedMessage.mock.calls.find(
+						([, , req]) => req.content !== undefined,
+					);
+				await waitFor(() => expect(saveCall()).toBeDefined());
+				return saveCall()?.[2].content ?? [];
+			};
+
+			it.each([
+				["keeps every file it does not remove", [], ["staged-1", "staged-2"]],
+				["drops a file whose chip is removed", ["big.bin"], ["staged-2"]],
+			])("saving an edit %s", async (_name, remove, want) => {
+				const page = renderStagedQueuedChat();
+				const content = await saveEdit(page, remove);
+				expect(content).toContainEqual({ type: "text", text: "queued text" });
+				expect(stagedIds(content)).toEqual(want);
+			});
+
+			it("a draft sent after the edit removed every file attaches none", async () => {
+				const page = renderStagedQueuedChat();
+				const createChatMessage = vi
+					.spyOn(API.experimental, "createChatMessage")
+					.mockResolvedValue({ queued: false });
+				const content = await saveEdit(page, ["big.bin", "huge.tar"]);
+				expect(stagedIds(content)).toEqual([]);
+				await waitFor(() =>
+					expect(
+						screen.queryByRole("button", { name: "Save edit" }),
+					).not.toBeInTheDocument(),
+				);
+
+				await page.type("next");
+				await page.user.click(screen.getByRole("button", { name: "Send" }));
+				await waitFor(() => expect(createChatMessage).toHaveBeenCalledTimes(1));
+				expect(createChatMessage.mock.calls[0][1].content).toEqual([
+					{ type: "text", text: "next" },
+				]);
+				expect(
+					screen.queryByRole("button", {
+						name: /^Remove (big\.bin|huge\.tar)$/,
+					}),
+				).not.toBeInTheDocument();
+			});
 		});
 
 		// react-query delivers the failed request's state to the page on a
