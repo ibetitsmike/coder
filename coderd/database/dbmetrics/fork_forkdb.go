@@ -317,6 +317,11 @@ func (f forkQueryMetricsStore) DeleteOldChatUserNotifications(ctx context.Contex
 	return f.s.DeleteOldChatUserNotifications(ctx, limitCount)
 }
 
+func (f forkQueryMetricsStore) GetChatsByMCPServerConfigID(ctx context.Context, mcpServerConfigID uuid.UUID) ([]forkdb.GetChatsByMCPServerConfigIDRow, error) {
+	defer f.observe(ctx, "GetChatsByMCPServerConfigID", time.Now())
+	return f.s.GetChatsByMCPServerConfigID(ctx, mcpServerConfigID)
+}
+
 func (f forkQueryMetricsStore) CountLiveSubagentsInFamily(ctx context.Context, rootChatID uuid.UUID) (int64, error) {
 	defer f.observe(ctx, "CountLiveSubagentsInFamily", time.Now())
 	return f.s.CountLiveSubagentsInFamily(ctx, rootChatID)

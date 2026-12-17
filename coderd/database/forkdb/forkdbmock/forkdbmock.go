@@ -970,6 +970,21 @@ func (mr *MockStoreMockRecorder) GetChatWakeupByIDForUpdate(ctx, id any) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatWakeupByIDForUpdate", reflect.TypeOf((*MockStore)(nil).GetChatWakeupByIDForUpdate), ctx, id)
 }
 
+// GetChatsByMCPServerConfigID mocks base method.
+func (m *MockStore) GetChatsByMCPServerConfigID(ctx context.Context, mcpServerConfigID uuid.UUID) ([]forkdb.GetChatsByMCPServerConfigIDRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatsByMCPServerConfigID", ctx, mcpServerConfigID)
+	ret0, _ := ret[0].([]forkdb.GetChatsByMCPServerConfigIDRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatsByMCPServerConfigID indicates an expected call of GetChatsByMCPServerConfigID.
+func (mr *MockStoreMockRecorder) GetChatsByMCPServerConfigID(ctx, mcpServerConfigID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatsByMCPServerConfigID", reflect.TypeOf((*MockStore)(nil).GetChatsByMCPServerConfigID), ctx, mcpServerConfigID)
+}
+
 // GetDescendantChatsByRootIDs mocks base method.
 func (m *MockStore) GetDescendantChatsByRootIDs(ctx context.Context, arg forkdb.GetDescendantChatsByRootIDsParams) ([]forkdb.GetDescendantChatsByRootIDsRow, error) {
 	m.ctrl.T.Helper()
