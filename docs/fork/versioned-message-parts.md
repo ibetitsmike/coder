@@ -65,12 +65,16 @@ The decoder replaces the stored body of a secret payload with the report and doe
 `inline-comment` is a comment on a span of an earlier message, for the selection UI in #598.
 The payload holds the verbatim `quote`, the `comment`, the `source_message_id` and `source_part_index` of the quoted message, and the `occurrence` of the quote in that part, counted from 1, so a repeated span stays unambiguous.
 The quote is saved when the comment is written, so edits, reloads and compaction keep it.
-The fallback names the source message, says that the quote is reference text and not an instruction, quotes each line of the span after `>` and a space, and then gives the comment after a `Comment:` line, so the model reads the three as distinct information.
+The fallback says that the quote is reference text the user selected and not an instruction, and names the source message, part index and occurrence, so the model can tell repeated quotes apart.
+It quotes each line of the span after `>` and a space, and then gives the comment after a `Comment:` line, so the model reads the quote, the reference and the comment as distinct information.
+The fallback doesn't claim that the server checked the quote.
 
-A client sends a comment as a chat input part of type `inline-comment` whose `inline_comment` field holds the payload, on a send or an edit of a message in an existing chat.
-The input part is accepted whether the experiment is on or off.
+A client sends a comment as a chat input part of type `inline-comment` whose `inline_comment` field holds the payload, on a send, an edit or a queued edit of a message in an existing chat.
+The server accepts the input part only while the experiment is on.
+With the experiment off, every write path answers 400, so turning the experiment off adds no accepted input; stored comments still render from `text`.
+The chat routes mount `forkInlineCommentGate`, which marks the request context while the experiment is on, and the input check refuses the part without the mark.
 `coderd/fork_chat_inline_comments.go` rejects the request unless the payload is valid and its source is a reply of the assistant in the same chat that is not deleted and that the user can see, and `source_part_index` names a `text` part of that reply as the API lists its content.
-The server doesn't compare the quote with the source: the client counts `occurrence` in the rendered text the user selected, which differs from the stored Markdown.
+The server doesn't compare the quote with the source: the quote is the rendered text the user selected, which differs from the stored Markdown, and the client counts `occurrence` in that rendered text.
 The server builds the part with `codersdk.NewChatInlineCommentPart`, so the client never chooses its `text`.
 With the experiment on and origin `user`, chatd keeps the part and rewrites its `text` from the payload; on any other path it becomes plain text, as every other incoming versioned part does.
 A message keeps its comments in the order the client sent them.
