@@ -406,16 +406,34 @@ func TestChatStagedFileDeliveryAttempts(t *testing.T) {
 	_, err = f.claim(t)
 	require.ErrorIs(t, err, sql.ErrNoRows, "a live lease holds the file")
 
-	// The first attempt stalls and its lease runs out.
-	_, err = f.sqlDB.ExecContext(f.ctx, `UPDATE chat_staged_files SET lease_expires_at = now() - interval '1 second' WHERE id = $1`, file.ID)
-	require.NoError(t, err)
-	n, err := f.fdb.RenewChatStagedFileLease(f.ctx, forkdb.RenewChatStagedFileLeaseParams{
+	renewFirst := forkdb.RenewChatStagedFileLeaseParams{
 		LeaseSeconds: 60, ID: file.ID, ChatID: f.chat.ID, AttemptID: first.AttemptID.UUID,
-	})
+	}
+	n, err := f.fdb.RenewChatStagedFileLease(f.ctx, renewFirst)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, n, "the owner of the attempt can renew its lease")
+	require.EqualValues(t, 1, n, "the owner of a live lease can renew it")
+
+	// The first attempt stalls and its lease runs out. Before any reclaim,
+	// the expired attempt can no longer renew, publish or fail the file.
 	_, err = f.sqlDB.ExecContext(f.ctx, `UPDATE chat_staged_files SET lease_expires_at = now() - interval '1 second' WHERE id = $1`, file.ID)
 	require.NoError(t, err)
+	expired := f.get(t, file.ID)
+	n, err = f.fdb.RenewChatStagedFileLease(f.ctx, renewFirst)
+	require.NoError(t, err)
+	require.Zero(t, n, "an expired attempt cannot renew")
+	_, err = f.fdb.PublishChatStagedFileDelivery(f.ctx, forkdb.PublishChatStagedFileDeliveryParams{
+		WorkspaceID: ws, AgentID: uuid.New(), Path: "/home/coder/.coder/chats/x/files/blob-st00000000.bin",
+		ID: file.ID, ChatID: f.chat.ID, AttemptID: first.AttemptID.UUID,
+	})
+	require.ErrorIs(t, err, sql.ErrNoRows, "an expired attempt cannot publish")
+	for _, final := range []bool{false, true} {
+		n, err = f.fdb.FailChatStagedFileAttempt(f.ctx, forkdb.FailChatStagedFileAttemptParams{
+			Final: final, Error: "expired", ID: file.ID, ChatID: f.chat.ID, AttemptID: first.AttemptID.UUID,
+		})
+		require.NoError(t, err)
+		require.Zero(t, n, "an expired attempt cannot fail the file")
+	}
+	require.Equal(t, expired, f.get(t, file.ID), "an expired attempt changes nothing")
 
 	second, err := f.claim(t)
 	require.NoError(t, err)

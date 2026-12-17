@@ -194,15 +194,19 @@ WHERE id = (
 RETURNING *;
 
 -- name: RenewChatStagedFileLease :execrows
+-- Extends a live lease. An attempt whose lease ended by the database clock
+-- cannot renew, even before another claim takes the file.
 UPDATE chat_staged_files
 SET lease_expires_at = now() + make_interval(secs => @lease_seconds::integer), updated_at = now()
-WHERE id = @id::uuid AND chat_id = @chat_id::uuid AND state = 'delivering' AND attempt_id = @attempt_id::uuid;
+WHERE id = @id::uuid AND chat_id = @chat_id::uuid AND state = 'delivering' AND attempt_id = @attempt_id::uuid
+    AND lease_expires_at > now();
 
 -- name: PublishChatStagedFileDelivery :one
 -- Records where an attempt delivered the file. It returns no row when the
--- attempt lost its lease, the file is pinned to another workspace, or the
--- chat is no longer bound to the workspace. The row keeps attempt_id, so an
--- attempt that lost the reply can read the row to learn that it published.
+-- lease of the attempt ended by the database clock, another attempt holds
+-- the file, the file is pinned to another workspace, or the chat is no
+-- longer bound to the workspace. The row keeps attempt_id, so an attempt
+-- that lost the reply can read the row to learn that it published.
 UPDATE chat_staged_files f
 SET state = 'delivered',
     delivered_workspace_id = @workspace_id::uuid,
@@ -215,6 +219,7 @@ WHERE f.id = @id::uuid
     AND f.chat_id = @chat_id::uuid
     AND f.state = 'delivering'
     AND f.attempt_id = @attempt_id::uuid
+    AND f.lease_expires_at > now()
     AND f.target_workspace_id = @workspace_id::uuid
     AND EXISTS (SELECT 1 FROM chats c WHERE c.id = f.chat_id AND c.workspace_id = @workspace_id::uuid)
 RETURNING f.*;
@@ -227,14 +232,16 @@ WHERE c.staged_file_id = f.id AND f.id = @id::uuid AND f.chat_id = @chat_id::uui
 
 -- name: FailChatStagedFileAttempt :execrows
 -- Ends an attempt that did not deliver the file. A final failure waits for
--- a retry. Any other failure returns the file to pending.
+-- a retry. Any other failure returns the file to pending. An attempt whose
+-- lease ended changes nothing. The file is claimable again as it is.
 UPDATE chat_staged_files
 SET state = CASE WHEN @final::boolean THEN 'failed' ELSE 'pending' END,
     error = @error::text,
     attempt_id = NULL,
     lease_expires_at = NULL,
     updated_at = now()
-WHERE id = @id::uuid AND chat_id = @chat_id::uuid AND state = 'delivering' AND attempt_id = @attempt_id::uuid;
+WHERE id = @id::uuid AND chat_id = @chat_id::uuid AND state = 'delivering' AND attempt_id = @attempt_id::uuid
+    AND lease_expires_at > now();
 
 -- name: RetryChatStagedFile :one
 -- Returns a failed file to pending. It keeps its pin, so it returns no row

@@ -175,6 +175,7 @@ SET state = CASE WHEN $1::boolean THEN 'failed' ELSE 'pending' END,
     lease_expires_at = NULL,
     updated_at = now()
 WHERE id = $3::uuid AND chat_id = $4::uuid AND state = 'delivering' AND attempt_id = $5::uuid
+    AND lease_expires_at > now()
 `
 
 type FailChatStagedFileAttemptParams struct {
@@ -186,7 +187,8 @@ type FailChatStagedFileAttemptParams struct {
 }
 
 // Ends an attempt that did not deliver the file. A final failure waits for
-// a retry. Any other failure returns the file to pending.
+// a retry. Any other failure returns the file to pending. An attempt whose
+// lease ended changes nothing. The file is claimable again as it is.
 func (q *Queries) FailChatStagedFileAttempt(ctx context.Context, arg FailChatStagedFileAttemptParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, failChatStagedFileAttempt,
 		arg.Final,
@@ -576,6 +578,7 @@ WHERE f.id = $4::uuid
     AND f.chat_id = $5::uuid
     AND f.state = 'delivering'
     AND f.attempt_id = $6::uuid
+    AND f.lease_expires_at > now()
     AND f.target_workspace_id = $1::uuid
     AND EXISTS (SELECT 1 FROM chats c WHERE c.id = f.chat_id AND c.workspace_id = $1::uuid)
 RETURNING f.id, f.chat_id, f.owner_id, f.organization_id, f.name, f.media_type, f.size_bytes, f.received_bytes, f.sha256, f.state, f.message_id, f.target_workspace_id, f.attempt_id, f.lease_expires_at, f.attempts, f.error, f.delivered_workspace_id, f.delivered_agent_id, f.delivered_path, f.created_at, f.updated_at, f.expires_at, f.queued_message_id
@@ -591,9 +594,10 @@ type PublishChatStagedFileDeliveryParams struct {
 }
 
 // Records where an attempt delivered the file. It returns no row when the
-// attempt lost its lease, the file is pinned to another workspace, or the
-// chat is no longer bound to the workspace. The row keeps attempt_id, so an
-// attempt that lost the reply can read the row to learn that it published.
+// lease of the attempt ended by the database clock, another attempt holds
+// the file, the file is pinned to another workspace, or the chat is no
+// longer bound to the workspace. The row keeps attempt_id, so an attempt
+// that lost the reply can read the row to learn that it published.
 func (q *Queries) PublishChatStagedFileDelivery(ctx context.Context, arg PublishChatStagedFileDeliveryParams) (ChatStagedFile, error) {
 	row := q.db.QueryRowContext(ctx, publishChatStagedFileDelivery,
 		arg.WorkspaceID,
@@ -708,6 +712,7 @@ const renewChatStagedFileLease = `-- name: RenewChatStagedFileLease :execrows
 UPDATE chat_staged_files
 SET lease_expires_at = now() + make_interval(secs => $1::integer), updated_at = now()
 WHERE id = $2::uuid AND chat_id = $3::uuid AND state = 'delivering' AND attempt_id = $4::uuid
+    AND lease_expires_at > now()
 `
 
 type RenewChatStagedFileLeaseParams struct {
@@ -717,6 +722,8 @@ type RenewChatStagedFileLeaseParams struct {
 	AttemptID    uuid.UUID `db:"attempt_id" json:"attempt_id"`
 }
 
+// Extends a live lease. An attempt whose lease ended by the database clock
+// cannot renew, even before another claim takes the file.
 func (q *Queries) RenewChatStagedFileLease(ctx context.Context, arg RenewChatStagedFileLeaseParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, renewChatStagedFileLease,
 		arg.LeaseSeconds,

@@ -157,7 +157,8 @@ type Querier interface {
 	// does not replay history.
 	EnsurePluginChatBindings(ctx context.Context, pluginID uuid.UUID) error
 	// Ends an attempt that did not deliver the file. A final failure waits for
-	// a retry. Any other failure returns the file to pending.
+	// a retry. Any other failure returns the file to pending. An attempt whose
+	// lease ended changes nothing. The file is claimable again as it is.
 	FailChatStagedFileAttempt(ctx context.Context, arg FailChatStagedFileAttemptParams) (int64, error)
 	// Fails the files that wait for a workspace that the chat is no longer
 	// bound to. They are never delivered to the new workspace.
@@ -481,9 +482,10 @@ type Querier interface {
 	// stays queued, and the queued message gives it back when it is deleted.
 	PromoteQueuedChatStagedFiles(ctx context.Context, arg PromoteQueuedChatStagedFilesParams) ([]uuid.UUID, error)
 	// Records where an attempt delivered the file. It returns no row when the
-	// attempt lost its lease, the file is pinned to another workspace, or the
-	// chat is no longer bound to the workspace. The row keeps attempt_id, so an
-	// attempt that lost the reply can read the row to learn that it published.
+	// lease of the attempt ended by the database clock, another attempt holds
+	// the file, the file is pinned to another workspace, or the chat is no
+	// longer bound to the workspace. The row keeps attempt_id, so an attempt
+	// that lost the reply can read the row to learn that it published.
 	PublishChatStagedFileDelivery(ctx context.Context, arg PublishChatStagedFileDeliveryParams) (ChatStagedFile, error)
 	// Moves staged files of the chat to a queued owner message and pins them to
 	// the binding of the chat. Run it under the chat row lock. A file that the
@@ -507,6 +509,8 @@ type Querier interface {
 	// for the stale window. err_text, not error: it becomes a mock parameter
 	// name.
 	ReleaseWorkflowRuns(ctx context.Context, arg ReleaseWorkflowRunsParams) (int64, error)
+	// Extends a live lease. An attempt whose lease ended by the database clock
+	// cannot renew, even before another claim takes the file.
 	RenewChatStagedFileLease(ctx context.Context, arg RenewChatStagedFileLeaseParams) (int64, error)
 	// Renews the leases a replica holds on enabled plugins. It returns only the
 	// id and updated_at, so a renewal reads and decrypts no config: the replica
