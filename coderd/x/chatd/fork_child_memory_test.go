@@ -48,6 +48,9 @@ func TestForkChildMemory(t *testing.T) {
 	)
 	// leafTexts are the messages sent to the leaf chat after its first turn.
 	leafTexts := []string{withAccessText, "anything new?", "and now?"}
+	// clearTexts are the messages sent to the leaf chat after a context
+	// clear.
+	clearTexts := []string{"after the clear", "after the new compaction"}
 	withMemory := []codersdk.Experiment{codersdk.ExperimentForkChildMemory}
 
 	cases := []struct {
@@ -76,6 +79,9 @@ func TestForkChildMemory(t *testing.T) {
 		// experiment after the leaf's turns with memory, and then runs two
 		// more leaf turns.
 		disableAfter bool
+		// clear clears the leaf's context after its turns without memory,
+		// runs a leaf turn, compacts the leaf and runs one more turn.
+		clear bool
 		// planMode starts the root chat, and so its children, in plan mode.
 		planMode bool
 		// want maps a prompt to whether its first model request has
@@ -175,6 +181,15 @@ func TestForkChildMemory(t *testing.T) {
 			want:        map[string]bool{rootPrompt: true, childPrompt: true},
 		},
 		{
+			name:        "summary after a context clear is kept after revocation",
+			experiments: withMemory,
+			spawnArgs:   `"type":"general"`,
+			shared:      true,
+			revoke:      true,
+			clear:       true,
+			want:        map[string]bool{rootPrompt: true, childPrompt: true},
+		},
+		{
 			name:        "compacted child without memory keeps its summary",
 			experiments: withMemory,
 			spawnArgs:   `"type":"general","project_memory":false`,
@@ -266,7 +281,7 @@ func TestForkChildMemory(t *testing.T) {
 					prompt = grandchildPrompt
 				case hasUserText(childPrompt):
 					prompt = childPrompt
-				case hasUserText(leafTexts...):
+				case hasUserText(leafTexts...), hasUserText(clearTexts...):
 					// A compacted leaf no longer replays its task.
 					prompt = leafPrompt
 				}
@@ -516,6 +531,30 @@ func TestForkChildMemory(t *testing.T) {
 			}
 			if !tc.disableAfter {
 				require.Contains(t, stored.String(), `Removed:\n- `+memoryName, "stored removal update")
+			}
+			if !tc.clear {
+				return
+			}
+
+			// A summary of the work after a context clear cannot hold the
+			// memory the leaf saw before the clear, so it is sent.
+			leafChat, err := db.GetChatByID(ctx, leaf)
+			require.NoError(t, err)
+			_, err = server.ClearChat(ctx, leafChat)
+			require.NoError(t, err)
+			leafTurn(clearTexts[0])
+			leafChat, err = db.GetChatByID(ctx, leaf)
+			require.NoError(t, err)
+			_, err = server.CompactChat(ctx, leafChat)
+			require.NoError(t, err)
+			waitForChatStatus(ctx, t, db, leaf, database.ChatStatusWaiting)
+			mu.Lock()
+			require.Equal(t, 1, compactions, "one compaction request")
+			mu.Unlock()
+			for _, req := range leafTurn(clearTexts[1]) {
+				require.Equal(t, 1, requestContentCount(req, summaryMarker), "the summary after the clear is not sent")
+				require.Zero(t, requestContentCount(req, chatd.ForkChildMemorySummaryWithheld), "the summary after the clear is withheld")
+				requireNoChildMemory(t, req, clearTexts[1], memoryName, memoryDescription, memoryBody, indexTag, chatd.ForkChildMemoryWithheld)
 			}
 		})
 	}
