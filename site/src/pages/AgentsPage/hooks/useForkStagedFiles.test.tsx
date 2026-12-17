@@ -8,12 +8,14 @@ import { forkChatStagedFilesKey } from "#/api/queries/forkStagedFiles";
 import type { Experiment, ForkChatStagedFile } from "#/api/typesGenerated";
 import { toast } from "#/components/Toaster/toast";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
+import { createDeferred } from "#/testHelpers/deferred";
 import {
 	MockAppearanceConfig,
 	MockBuildInfo,
 	MockDefaultOrganization,
 	MockEntitlements,
 } from "#/testHelpers/entities";
+import { MockForkChatStagedFile } from "#/testHelpers/forkStagedFiles";
 import { createTestQueryClient } from "#/testHelpers/renderHelpers";
 import { useForkStagedFiles } from "./useForkStagedFiles";
 
@@ -23,26 +25,12 @@ const stagedFile = (
 	id: string,
 	state: ForkChatStagedFile["state"] = "staged",
 ): ForkChatStagedFile => ({
+	...MockForkChatStagedFile,
 	id,
 	chat_id: chatId,
 	name: `${id}.zip`,
-	media_type: "application/zip",
-	size_bytes: 3,
-	received_bytes: 3,
 	state,
-	created_at: "2026-01-01T00:00:00Z",
-	expires_at: "2026-01-02T00:00:00Z",
 });
-
-const deferred = <T,>() => {
-	let resolve: (value: T) => void = () => {};
-	let reject: (error: unknown) => void = () => {};
-	const promise = new Promise<T>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-};
 
 const renderStaged = ({
 	experiments = ["fork-staged-attachments"],
@@ -99,8 +87,8 @@ describe("useForkStagedFiles", () => {
 
 	it("uploads files one at a time and reports progress", async () => {
 		const uploads = [
-			deferred<ForkChatStagedFile>(),
-			deferred<ForkChatStagedFile>(),
+			createDeferred<ForkChatStagedFile>(),
+			createDeferred<ForkChatStagedFile>(),
 		];
 		const upload = vi
 			.spyOn(stagedApi, "uploadForkChatStagedFile")
@@ -131,8 +119,8 @@ describe("useForkStagedFiles", () => {
 
 	it("keeps an uploaded file when an older list lands after the upload", async () => {
 		const lists = [
-			deferred<ForkChatStagedFile[]>(),
-			deferred<ForkChatStagedFile[]>(),
+			createDeferred<ForkChatStagedFile[]>(),
+			createDeferred<ForkChatStagedFile[]>(),
 		];
 		vi.spyOn(stagedApi, "uploadForkChatStagedFile").mockResolvedValue(
 			stagedFile("a"),
@@ -227,8 +215,8 @@ describe("useForkStagedFiles", () => {
 
 	it("holds back overlapping removals and restores the one that fails", async () => {
 		const deletes = {
-			a: deferred<undefined>(),
-			b: deferred<undefined>(),
+			a: createDeferred<undefined>(),
+			b: createDeferred<undefined>(),
 		};
 		const remove = vi
 			.spyOn(stagedApi, "deleteForkChatStagedFile")
@@ -276,7 +264,7 @@ describe("useForkStagedFiles", () => {
 	});
 
 	it("keeps a sent file held back while an older list lands", async () => {
-		const poll = deferred<ForkChatStagedFile[]>();
+		const poll = createDeferred<ForkChatStagedFile[]>();
 		const { list, queryClient, result } = renderStaged({
 			listed: [stagedFile("a")],
 		});
@@ -305,7 +293,7 @@ describe("useForkStagedFiles", () => {
 	});
 
 	it("restores a failed send while the first list is still loading", async () => {
-		const first = deferred<ForkChatStagedFile[]>();
+		const first = createDeferred<ForkChatStagedFile[]>();
 		vi.spyOn(stagedApi, "uploadForkChatStagedFile").mockResolvedValue(
 			stagedFile("a"),
 		);
