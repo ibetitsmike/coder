@@ -374,6 +374,11 @@ When you pick a workspace that another active chat already uses, the composer sh
 The warning doesn't name the other chats, and you can close it or select **Don't show again**.
 The full page, [Chat scratch directories](https://github.com/ibetitsmike/coder/blob/main/docs/fork/chat-scratch.md), is in this fork's repository.
 
+## Dashboard guide
+
+With the `fork-dashboard-guide` experiment, a user who may create a chat can ask a chat model how to do something in the dashboard, without creating a chat or binding a workspace.
+The guide is a prototype API, and the full page, [Dashboard guide](https://github.com/ibetitsmike/coder/blob/main/docs/fork/dashboard-guide.md), is in this fork's repository.
+
 ## Saved workflow administration
 
 Organization administrators save, share, and manage workflows for their members in **AI Settings** > **Workflows**.

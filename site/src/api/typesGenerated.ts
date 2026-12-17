@@ -6748,6 +6748,7 @@ export type Experiment =
 	| "fork-context-cache"
 	| "fork-context-hash-rows"
 	| "fork-cursor-skills"
+	| "fork-dashboard-guide"
 	| "fork-family-messages"
 	| "fork-html-attachments"
 	| "fork-nested-subagents"
@@ -6851,6 +6852,7 @@ export const Experiments: Experiment[] = [
 	"fork-context-cache",
 	"fork-context-hash-rows",
 	"fork-cursor-skills",
+	"fork-dashboard-guide",
 	"fork-family-messages",
 	"fork-html-attachments",
 	"fork-nested-subagents",
@@ -7330,6 +7332,44 @@ export interface ForkChatFamilyCapacity {
 	 */
 	readonly waiting_for_capacity: readonly string[];
 }
+
+// From codersdk/fork_dashboard_guide.go
+/**
+ * ForkDashboardGuideAskRequest is a how-to question about the dashboard.
+ */
+export interface ForkDashboardGuideAskRequest {
+	readonly question: string;
+}
+
+// From codersdk/fork_dashboard_guide.go
+/**
+ * ForkDashboardGuideAskResponse answers a dashboard guide question.
+ */
+export interface ForkDashboardGuideAskResponse {
+	readonly answer: string;
+	/**
+	 * GuideID is the catalog guide for the answer, or empty when none fits.
+	 */
+	readonly guide_id?: ForkDashboardGuideID;
+}
+
+// From codersdk/fork_dashboard_guide.go
+export type ForkDashboardGuideID =
+	| "add_mcp_server"
+	| "create_workspace"
+	| "start_chat";
+
+export const ForkDashboardGuideIDs: ForkDashboardGuideID[] = [
+	"add_mcp_server",
+	"create_workspace",
+	"start_chat",
+];
+
+// From codersdk/fork_dashboard_guide.go
+/**
+ * ForkDashboardGuideMaxQuestionRunes is the longest question the guide takes.
+ */
+export const ForkDashboardGuideMaxQuestionRunes = 2000;
 
 // From codersdk/fork_plugin_pack_enablement.go
 /**
