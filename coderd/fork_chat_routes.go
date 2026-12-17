@@ -84,6 +84,16 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 		)
 		orgStagedFiles.Get("/organizations/{organization}/staged-file-policy", api.forkOrganizationStagedFilePolicy)
 		orgStagedFiles.Put("/organizations/{organization}/staged-file-policy", api.updateForkOrganizationStagedFilePolicy)
+		chatStagedFiles := r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkStagedAttachments),
+			httpmw.ExtractChatParam(api.Database),
+		)
+		chatStagedFiles.With(
+			httpmw.RateLimitPerCaller(api.FilesRateLimit, time.Minute),
+			api.chatWorkspaceUploadMiddleware,
+		).Post("/{chat}/staged-files", api.postForkChatStagedFile)
+		chatStagedFiles.Get("/{chat}/staged-files", api.listForkChatStagedFiles)
+		chatStagedFiles.With(api.chatWorkspaceUploadMiddleware).Delete("/{chat}/staged-files/{stagedFile}", api.deleteForkChatStagedFile)
 
 		r.With(
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkChatScratch),

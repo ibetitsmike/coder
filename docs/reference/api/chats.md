@@ -2288,6 +2288,178 @@ curl -X PUT http://coder-server:8080/api/v2/chats/fork/organizations/{organizati
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 
+## List staged chat attachments
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/{chat}/staged-files \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/{chat}/staged-files`
+
+### Parameters
+
+| Name   | In   | Type         | Required | Description |
+|--------|------|--------------|----------|-------------|
+| `chat` | path | string(uuid) | true     | Chat ID     |
+
+### Example responses
+
+> 200 Response
+
+```json
+[
+  {
+    "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86",
+    "created_at": "2019-08-24T14:15:22Z",
+    "delivered_path": "string",
+    "error": "string",
+    "expires_at": "2019-08-24T14:15:22Z",
+    "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+    "media_type": "string",
+    "name": "string",
+    "received_bytes": 0,
+    "size_bytes": 0,
+    "state": "uploading"
+  }
+]
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                        |
+|--------|---------------------------------------------------------|-------------|-------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | array of [codersdk.ForkChatStagedFile](schemas.md#codersdkforkchatstagedfile) |
+
+<h3 id="list-staged-chat-attachments-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+| Name               | Type                                                                           | Required | Restrictions | Description                                                          |
+|--------------------|--------------------------------------------------------------------------------|----------|--------------|----------------------------------------------------------------------|
+| `[array item]`     | array                                                                          | false    |              |                                                                      |
+| `» chat_id`        | string(uuid)                                                                   | false    |              |                                                                      |
+| `» created_at`     | string(date-time)                                                              | false    |              |                                                                      |
+| `» delivered_path` | string                                                                         | false    |              | Delivered path is where the file is in the workspace once delivered. |
+| `» error`          | string                                                                         | false    |              | Error is why the last delivery failed.                               |
+| `» expires_at`     | string(date-time)                                                              | false    |              | Expires at is when an undelivered file is deleted.                   |
+| `» id`             | string(uuid)                                                                   | false    |              |                                                                      |
+| `» media_type`     | string                                                                         | false    |              |                                                                      |
+| `» name`           | string                                                                         | false    |              |                                                                      |
+| `» received_bytes` | integer                                                                        | false    |              |                                                                      |
+| `» size_bytes`     | integer                                                                        | false    |              |                                                                      |
+| `» state`          | [codersdk.ForkChatStagedFileState](schemas.md#codersdkforkchatstagedfilestate) | false    |              |                                                                      |
+
+#### Enumerated Values
+
+| Property | Value(s)                                                              |
+|----------|-----------------------------------------------------------------------|
+| `state`  | `delivered`, `delivering`, `failed`, `pending`, `staged`, `uploading` |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Stage a chat attachment
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X POST http://coder-server:8080/api/v2/chats/fork/{chat}/staged-files \
+  -H 'Content-Type: */*' \
+  -H 'Accept: application/json' \
+  -H 'Content-Disposition: string' \
+  -H 'Coder-Session-Token: API_KEY' \
+  --data-binary '@archive.zip'
+```
+
+`POST /api/v2/chats/fork/{chat}/staged-files`
+
+Holds a file for the chat until the chat has a workspace. The organization staged file policy limits its size and media type, and the request must declare its Content-Length.
+
+### Parameters
+
+| Name                  | In     | Type         | Required | Description                                     |
+|-----------------------|--------|--------------|----------|-------------------------------------------------|
+| `chat`                | path   | string(uuid) | true     | Chat ID                                         |
+| `Content-Disposition` | header | string       | true     | Filename of the file (attachment; filename=...) |
+| `body`                | body   | string       | true     | Raw file binary data                            |
+
+### Example responses
+
+> 201 Response
+
+```json
+{
+  "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86",
+  "created_at": "2019-08-24T14:15:22Z",
+  "delivered_path": "string",
+  "error": "string",
+  "expires_at": "2019-08-24T14:15:22Z",
+  "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+  "media_type": "string",
+  "name": "string",
+  "received_bytes": 0,
+  "size_bytes": 0,
+  "state": "uploading"
+}
+```
+
+### Responses
+
+| Status | Meaning                                                                      | Description              | Schema                                                               |
+|--------|------------------------------------------------------------------------------|--------------------------|----------------------------------------------------------------------|
+| 201    | [Created](https://tools.ietf.org/html/rfc7231#section-6.3.2)                 | Created                  | [codersdk.ForkChatStagedFile](schemas.md#codersdkforkchatstagedfile) |
+| 400    | [Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1)             | Bad Request              | [codersdk.Response](schemas.md#codersdkresponse)                     |
+| 403    | [Forbidden](https://tools.ietf.org/html/rfc7231#section-6.5.3)               | Forbidden                | [codersdk.Response](schemas.md#codersdkresponse)                     |
+| 409    | [Conflict](https://tools.ietf.org/html/rfc7231#section-6.5.8)                | Conflict                 | [codersdk.Response](schemas.md#codersdkresponse)                     |
+| 411    | [Length Required](https://tools.ietf.org/html/rfc7231#section-6.5.10)        | Length Required          | [codersdk.Response](schemas.md#codersdkresponse)                     |
+| 413    | [Payload Too Large](https://tools.ietf.org/html/rfc7231#section-6.5.11)      | Request Entity Too Large | [codersdk.Response](schemas.md#codersdkresponse)                     |
+| 415    | [Unsupported Media Type](https://tools.ietf.org/html/rfc7231#section-6.5.13) | Unsupported Media Type   | [codersdk.Response](schemas.md#codersdkresponse)                     |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Delete a staged chat attachment
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X DELETE http://coder-server:8080/api/v2/chats/fork/{chat}/staged-files/{stagedFile} \
+  -H 'Accept: */*' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`DELETE /api/v2/chats/fork/{chat}/staged-files/{stagedFile}`
+
+Cancels a staged attachment and releases its bytes. A file that is being delivered cannot be deleted.
+
+### Parameters
+
+| Name         | In   | Type         | Required | Description    |
+|--------------|------|--------------|----------|----------------|
+| `chat`       | path | string(uuid) | true     | Chat ID        |
+| `stagedFile` | path | string(uuid) | true     | Staged file ID |
+
+### Example responses
+
+> 400 Response
+
+### Responses
+
+| Status | Meaning                                                          | Description | Schema                                           |
+|--------|------------------------------------------------------------------|-------------|--------------------------------------------------|
+| 204    | [No Content](https://tools.ietf.org/html/rfc7231#section-6.3.5)  | No Content  |                                                  |
+| 400    | [Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1) | Bad Request | [codersdk.Response](schemas.md#codersdkresponse) |
+| 403    | [Forbidden](https://tools.ietf.org/html/rfc7231#section-6.5.3)   | Forbidden   | [codersdk.Response](schemas.md#codersdkresponse) |
+| 404    | [Not Found](https://tools.ietf.org/html/rfc7231#section-6.5.4)   | Not Found   | [codersdk.Response](schemas.md#codersdkresponse) |
+| 409    | [Conflict](https://tools.ietf.org/html/rfc7231#section-6.5.8)    | Conflict    | [codersdk.Response](schemas.md#codersdkresponse) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
 ## Watch chat events for a user via WebSockets
 
 ### Code samples
