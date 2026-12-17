@@ -54,8 +54,9 @@ const stagedFilesProps = (
 });
 
 const renderComposer = (
-	forkStagedFiles: ForkStagedFilesProps,
+	forkStagedFiles: ForkStagedFilesProps | undefined,
 	onAttach = vi.fn(),
+	onWorkspaceAttach?: (files: File[]) => void,
 ) =>
 	render(
 		<AppProviders>
@@ -84,6 +85,11 @@ const renderComposer = (
 				onPlanModeToggle={vi.fn()}
 				isModelCatalogLoading={false}
 				forkStagedFiles={forkStagedFiles}
+				workspaceUploads={{
+					uploads: [],
+					onAttach: onWorkspaceAttach,
+					onRemove: vi.fn(),
+				}}
 			/>
 		</AppProviders>,
 		{ wrapper: MemoryRouter },
@@ -130,6 +136,63 @@ describe("AgentChatInput with staged files", () => {
 		dropFiles([largePdf]);
 
 		expect(onAttach).toHaveBeenCalledWith([largePdf]);
+	});
+
+	it("streams oversized files to a usable workspace", () => {
+		const onAttach = vi.fn();
+		const onWorkspaceAttach = vi.fn();
+		const props = stagedFilesProps({ onStage: undefined });
+		renderComposer(props, onAttach, onWorkspaceAttach);
+
+		const largeJson = createMockFile(
+			"data.json",
+			"application/json",
+			MaxChatFileSizeBytes + 1,
+		);
+		const smallJson = createMockFile("small.json", "application/json");
+		const largePng = createMockFile(
+			"photo.png",
+			"image/png",
+			MaxChatFileSizeBytes + 1,
+		);
+		dropFiles([largeJson, smallJson, largePng]);
+
+		expect(onWorkspaceAttach).toHaveBeenCalledWith([largeJson]);
+		expect(onAttach).toHaveBeenCalledWith([smallJson, largePng]);
+	});
+
+	it("stages an oversized file when the chat has no workspace", () => {
+		const onAttach = vi.fn();
+		const props = stagedFilesProps();
+		renderComposer(props, onAttach);
+
+		const largeJson = createMockFile(
+			"data.json",
+			"application/json",
+			MaxChatFileSizeBytes + 1,
+		);
+		const smallJson = createMockFile("small.json", "application/json");
+		dropFiles([largeJson, smallJson]);
+
+		expect(props.onStage).toHaveBeenCalledWith([largeJson]);
+		expect(onAttach).toHaveBeenCalledWith([smallJson]);
+	});
+
+	it("keeps upstream routing when the experiment is off", () => {
+		const onAttach = vi.fn();
+		const onWorkspaceAttach = vi.fn();
+		renderComposer(undefined, onAttach, onWorkspaceAttach);
+
+		const largeJson = createMockFile(
+			"data.json",
+			"application/json",
+			MaxChatFileSizeBytes + 1,
+		);
+		const zip = createMockFile("archive.zip", "application/zip");
+		dropFiles([largeJson, zip]);
+
+		expect(onWorkspaceAttach).toHaveBeenCalledWith([zip]);
+		expect(onAttach).toHaveBeenCalledWith([largeJson]);
 	});
 
 	it("sends a message with only a staged file", () => {

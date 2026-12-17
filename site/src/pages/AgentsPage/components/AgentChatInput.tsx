@@ -662,8 +662,11 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		// toast.
 		const workspaceRequired: File[] = [];
 		const forStaging: File[] = [];
+		const needsWorkspace = forkStagedFiles
+			? shouldForkStageFile
+			: shouldRouteFileToWorkspace;
 		for (const file of files) {
-			if (onWorkspaceAttach && shouldRouteFileToWorkspace(file)) {
+			if (onWorkspaceAttach && needsWorkspace(file)) {
 				forWorkspace.push(file);
 			} else if (forkStagedFiles?.onStage && shouldForkStageFile(file)) {
 				forStaging.push(file);
