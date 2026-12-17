@@ -51,7 +51,6 @@ type UseForkStagedFilesReturn = {
 	sendableIds: readonly string[];
 	/** Why the list of staged files could not load, if it failed. */
 	listError: string | undefined;
-	/** Requests the list again. */
 	reloadList: () => void;
 	isUploading: boolean;
 	stage: (files: File[]) => void;
