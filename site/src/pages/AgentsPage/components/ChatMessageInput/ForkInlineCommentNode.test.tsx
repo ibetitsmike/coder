@@ -3,10 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { QueryClientProvider } from "react-query";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import type {
-	ChatInlineCommentPayload,
-	Experiment,
-} from "#/api/typesGenerated";
+import type { Experiment } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import {
 	MockAppearanceConfig,
@@ -15,6 +12,7 @@ import {
 	MockEntitlements,
 } from "#/testHelpers/entities";
 import {
+	MockInlineCommentPayload,
 	MockInlineComments,
 	MockInlineCommentWithNote,
 } from "#/testHelpers/forkVersionedParts";
@@ -25,17 +23,6 @@ import { getChipNodes } from "../../utils/draftStorage";
 import { getEditableContentPayload } from "../ChatConversation/messageParsing";
 import { buildPendingContent } from "../ChatConversation/pendingContent";
 import { ChatMessageInput, type ChatMessageInputRef } from "./ChatMessageInput";
-
-const comment = (
-	overrides: Partial<ChatInlineCommentPayload> = {},
-): ChatInlineCommentPayload => ({
-	source_message_id: 7,
-	source_part_index: 0,
-	occurrence: 1,
-	quote: "Use staging.",
-	comment: "Why not prod?",
-	...overrides,
-});
 
 const renderInput = (
 	props: Partial<React.ComponentProps<typeof ChatMessageInput>> = {},
@@ -98,9 +85,17 @@ describe("ForkInlineCommentNode", () => {
 		);
 		await user.paste("Ship it after that.");
 
-		const first = comment();
-		const repeated = comment({ occurrence: 2, comment: "And this one?" });
-		const other = comment({ source_message_id: 9, comment: "Is that safe?" });
+		const first = MockInlineCommentPayload;
+		const repeated = {
+			...MockInlineCommentPayload,
+			occurrence: 2,
+			comment: "And this one?",
+		};
+		const other = {
+			...MockInlineCommentPayload,
+			source_message_id: 9,
+			comment: "Is that safe?",
+		};
 		act(() => {
 			inputRef.current?.addInlineComment(first);
 			inputRef.current?.addInlineComment(repeated);
@@ -122,7 +117,7 @@ describe("ForkInlineCommentNode", () => {
 		const user = userEvent.setup();
 		const { inputRef, onChange } = renderInput();
 		await waitFor(() => expect(inputRef.current).not.toBeNull());
-		act(() => inputRef.current?.addInlineComment(comment()));
+		act(() => inputRef.current?.addInlineComment(MockInlineCommentPayload));
 
 		await waitFor(() => {
 			expect(onChange).toHaveBeenLastCalledWith("", expect.any(String), true);
@@ -204,8 +199,8 @@ describe("ForkInlineCommentNode", () => {
 	});
 
 	it("moves a comment that is not first ahead of the other parts", () => {
-		const first = comment();
-		const second = comment({ occurrence: 2 });
+		const first = MockInlineCommentPayload;
+		const second = { ...MockInlineCommentPayload, occurrence: 2 };
 		expect(
 			buildChatInputContent({
 				message: "Note",
@@ -229,7 +224,7 @@ describe("ForkInlineCommentNode", () => {
 	});
 
 	it("shows a pending comment as the part the server stores", () => {
-		const payload = comment();
+		const payload = MockInlineCommentPayload;
 		expect(
 			buildPendingContent({
 				requestContent: [{ type: "inline-comment", inline_comment: payload }],

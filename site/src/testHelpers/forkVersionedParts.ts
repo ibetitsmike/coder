@@ -96,11 +96,7 @@ const inlineCommentPart = (
 	kind: "inline-comment",
 	kind_version: 1,
 	payload: {
-		source_message_id: MockInlineCommentSource.id,
-		source_part_index: 0,
-		occurrence: 1,
-		quote: "Use staging.",
-		comment: "Why not prod?",
+		...MockInlineCommentPayload,
 		...payload,
 	},
 	origin: "user",
@@ -117,6 +113,15 @@ export const MockInlineCommentSource: ChatMessage = {
 			text: "Use staging. The fallback is prod.\n\nIf staging is down, Use staging. again later.",
 		},
 	],
+};
+
+/** A comment on the first occurrence of a span of MockInlineCommentSource. */
+export const MockInlineCommentPayload: ChatInlineCommentPayload = {
+	source_message_id: MockInlineCommentSource.id,
+	source_part_index: 0,
+	occurrence: 1,
+	quote: "Use staging.",
+	comment: "Why not prod?",
 };
 
 export const MockInlineComment = versionedMessage([
