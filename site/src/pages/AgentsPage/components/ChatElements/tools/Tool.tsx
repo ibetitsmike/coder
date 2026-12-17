@@ -20,6 +20,7 @@ import { ExecuteTool as ExecuteToolComponent } from "./ExecuteTool";
 import { type FindToolsMatch, FindToolsTool } from "./FindToolsTool";
 import { withForkContextWindow } from "./ForkContextWindowDivider";
 import { hasSecretQuestion } from "./forkSecretQuestions";
+import { useForkSubagentChatId } from "./forkSpawnFailure";
 import { createForkToolRenderers } from "./forkToolRenderers";
 import { ListAgentsTool } from "./ListAgentsTool";
 import { ListSubagentModelsTool } from "./ListSubagentModelsTool";
@@ -33,7 +34,6 @@ import { ReadTemplateTool } from "./ReadTemplateTool";
 import { SubagentTool } from "./SubagentTool";
 import {
 	getProvidedSubagentTitle,
-	getSubagentChatId,
 	getSubagentDescriptor,
 	isSubagentToolName,
 	type SubagentVariant,
@@ -470,7 +470,9 @@ const SubagentRenderer: React.FC<ToolRendererProps> = ({
 }) => {
 	const parsedArgs = parseArgs(args);
 	const rec = asRecord(result);
-	const chatId = getSubagentChatId({
+	const chatId = useForkSubagentChatId({
+		name,
+		isError,
 		args: parsedArgs ?? args,
 		result: rec ?? result,
 	});

@@ -27,6 +27,7 @@ const meta: Meta<typeof Tool> = {
 			"fork-nested-subagents",
 			"fork-agent-definitions",
 			"fork-subagent-isolation",
+			"fork-spawn-failures",
 		],
 		reactRouter: reactRouterParameters({
 			routing: { path: "/" },
@@ -168,6 +169,80 @@ export const SpawnLimitError: Story = {
 				"cannot create a child agent: this chat family has 3 live subagents and the maximum is 3",
 		},
 	},
+};
+
+export const SpawnCapacityFailure: Story = {
+	args: {
+		name: "spawn_agent",
+		status: "error",
+		isError: true,
+		args: { type: "general", title: "Rewrite the docs page", prompt: "Go." },
+		result: {
+			code: "capacity_exceeded",
+			error:
+				"cannot create a child agent: this chat family has 3 live subagents and the maximum is 3",
+			limit: 3,
+			next_step:
+				"Wait for a live child with wait_agent, or archive one you no longer need, then call spawn_agent again.",
+			retryable: true,
+		},
+	},
+};
+
+// The chat_id in the args names no child, so the card must not link to it.
+export const SpawnInvalidArgumentFailure: Story = {
+	args: {
+		name: "spawn_agent",
+		status: "error",
+		isError: true,
+		args: {
+			type: "general",
+			title: "Fix the flaky test",
+			prompt: "Fix it.",
+			isolation: "branch",
+			chat_id: reviewerChatId,
+		},
+		result: {
+			code: "invalid_argument",
+			error: "isolation is not one of the expected values",
+			field: "isolation",
+			expected: ["shared", "worktree", "workspace"],
+			schema: { type: "string", enum: ["shared", "worktree", "workspace"] },
+			next_step:
+				"Set isolation to one of the expected values and call spawn_agent again.",
+			retryable: false,
+		},
+	},
+};
+
+// Quota does not free up as children finish, so the failure is permanent.
+export const SpawnQuotaFailure: Story = {
+	args: {
+		name: "spawn_agent",
+		status: "error",
+		isError: true,
+		args: {
+			type: "general",
+			title: "Run the e2e suite",
+			prompt: "Run it.",
+			isolation: "workspace",
+		},
+		result: {
+			code: "quota_exceeded",
+			error:
+				"the chat owner's workspace quota is used up, so the child's workspace could not be built",
+			field: "isolation",
+			limit: 10,
+			next_step:
+				"Spawn with isolation shared or worktree, or ask the user to free workspace quota.",
+			retryable: false,
+		},
+	},
+};
+
+export const SpawnFailureExperimentsOff: Story = {
+	...SpawnCapacityFailure,
+	parameters: { experiments: [] },
 };
 
 export const WaitRecentToolCalls: Story = {
