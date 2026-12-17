@@ -42,11 +42,12 @@ WHERE id = (
     WHERE f.chat_id = $3::uuid
         AND f.target_workspace_id = c.workspace_id
         AND f.expires_at > now()
-        AND (f.state = 'pending' OR (f.state = 'delivering' AND f.lease_expires_at <= clock_timestamp()))
+        AND f.state IN ('pending', 'delivering')
     ORDER BY f.created_at, f.id
     LIMIT 1
-    FOR UPDATE OF f SKIP LOCKED
+    FOR UPDATE OF f
 )
+    AND (state = 'pending' OR lease_expires_at <= clock_timestamp())
 RETURNING id, chat_id, owner_id, organization_id, name, media_type, size_bytes, received_bytes, sha256, state, message_id, target_workspace_id, attempt_id, lease_expires_at, attempts, error, delivered_workspace_id, delivered_agent_id, delivered_path, created_at, updated_at, expires_at, queued_message_id
 `
 
@@ -60,6 +61,12 @@ type ClaimChatStagedFileParams struct {
 // binding: a pending file, or a delivery whose lease expired. attempts
 // counts the claims, so a claim after the first one knows that an earlier
 // attempt may have written the file.
+//
+// Only the oldest file of the chat that waits or is being delivered can be
+// claimed, so one attempt at a time delivers the files of a chat, in order,
+// across replicas. A live lease on that file returns no row. The inner
+// select waits for the row lock instead of skipping it: a claim that waits
+// for another claim reads the row it committed and returns no row.
 func (q *Queries) ClaimChatStagedFile(ctx context.Context, arg ClaimChatStagedFileParams) (ChatStagedFile, error) {
 	row := q.db.QueryRowContext(ctx, claimChatStagedFile, arg.AttemptID, arg.LeaseSeconds, arg.ChatID)
 	var i ChatStagedFile

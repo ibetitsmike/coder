@@ -188,6 +188,12 @@ LIMIT @limit_count::int;
 -- binding: a pending file, or a delivery whose lease expired. attempts
 -- counts the claims, so a claim after the first one knows that an earlier
 -- attempt may have written the file.
+--
+-- Only the oldest file of the chat that waits or is being delivered can be
+-- claimed, so one attempt at a time delivers the files of a chat, in order,
+-- across replicas. A live lease on that file returns no row. The inner
+-- select waits for the row lock instead of skipping it: a claim that waits
+-- for another claim reads the row it committed and returns no row.
 UPDATE chat_staged_files
 SET state = 'delivering',
     attempt_id = @attempt_id::uuid,
@@ -202,11 +208,12 @@ WHERE id = (
     WHERE f.chat_id = @chat_id::uuid
         AND f.target_workspace_id = c.workspace_id
         AND f.expires_at > now()
-        AND (f.state = 'pending' OR (f.state = 'delivering' AND f.lease_expires_at <= clock_timestamp()))
+        AND f.state IN ('pending', 'delivering')
     ORDER BY f.created_at, f.id
     LIMIT 1
-    FOR UPDATE OF f SKIP LOCKED
+    FOR UPDATE OF f
 )
+    AND (state = 'pending' OR lease_expires_at <= clock_timestamp())
 RETURNING *;
 
 -- name: RenewChatStagedFileLease :execrows
