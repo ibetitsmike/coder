@@ -107,7 +107,7 @@ func (t forkSpawnAgentTool) Info() fantasy.ToolInfo {
 func (t forkSpawnAgentTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	var args forkSpawnIsolationArgs
 	if err := json.Unmarshal([]byte(call.Input), &args); err != nil {
-		return t.server.forkSpawnErrorResponse(ctx, spawnInvalidArgument("", nil, fmt.Sprintf("invalid parameters: %s", err))), nil
+		return t.server.forkSpawnErrorResponse(ctx, spawnInvalidParameters(err)), nil
 	}
 	req := subagentIsolationRequest{
 		isolation:  strings.TrimSpace(args.Isolation),

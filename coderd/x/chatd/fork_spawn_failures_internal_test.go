@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"testing"
 
@@ -73,14 +74,22 @@ func TestForkSpawnFailuresInput(t *testing.T) {
 		{
 			name:  "Truncated",
 			input: `{"type":"general","prompt":"x"`,
-			want: `{"code":"malformed_input","error":"This tool call was not executed because its input ended after 30 bytes, before the JSON value was complete. ` +
-				`If this call's input shows as {} in conversation history, that is a placeholder, not what was sent. Retry with one JSON object matching the tool schema.","next_step":"Call spawn_agent again with one JSON object that matches its schema.","retryable":false}`,
+			want:  `{"code":"malformed_input","error":"the input ended after 30 bytes, before the JSON value was complete","next_step":"Call spawn_agent again with one JSON object that matches its schema.","retryable":false}`,
 		},
 		{
 			name:  "Empty",
 			input: ``,
-			want: `{"code":"malformed_input","error":"This tool call was not executed because it had no input. ` +
-				`If this call's input shows as {} in conversation history, that is a placeholder, not what was sent. Retry with one JSON object matching the tool schema.","next_step":"Call spawn_agent again with one JSON object that matches its schema.","retryable":false}`,
+			want:  `{"code":"malformed_input","error":"the call had no input","next_step":"Call spawn_agent again with one JSON object that matches its schema.","retryable":false}`,
+		},
+		{
+			name:  "InvalidJSON",
+			input: `{"type":}`,
+			want:  `{"code":"malformed_input","error":"the 9 bytes received are not valid JSON (byte offset 9)","next_step":"Call spawn_agent again with one JSON object that matches its schema.","retryable":false}`,
+		},
+		{
+			name:  "Concatenated",
+			input: `{"type":"general","prompt":"x"} {}`,
+			want:  `{"code":"malformed_input","error":"the 34 bytes received hold 2 concatenated JSON values, not one object","next_step":"Call spawn_agent again with one JSON object that matches its schema.","retryable":false}`,
 		},
 		{
 			name:  "MissingPrompt",
@@ -90,12 +99,12 @@ func TestForkSpawnFailuresInput(t *testing.T) {
 		{
 			name:  "WrongType",
 			input: `{"type":"general","prompt":1}`,
-			want:  `{"code":"invalid_argument","error":"prompt is invalid: type: 1 has type \"integer\", want \"string\"","field":"prompt","next_step":"Fix prompt to match its schema and call spawn_agent again.","retryable":false,"schema":{"type":"string"}}`,
+			want:  `{"code":"invalid_argument","error":"prompt must be a JSON string","field":"prompt","next_step":"Fix prompt to match its schema and call spawn_agent again.","retryable":false,"schema":{"type":"string"}}`,
 		},
 		{
 			name:  "IsolationEnum",
 			input: `{"type":"general","prompt":"x","isolation":"sandbox"}`,
-			want:  `{"code":"invalid_argument","error":"isolation is invalid: enum: sandbox does not equal any of: [shared worktree workspace]","expected":["shared","worktree","workspace"],"field":"isolation","next_step":"Set isolation to one of the expected values and call spawn_agent again.","retryable":false,"schema":{"enum":["shared","worktree","workspace"],"type":"string"}}`,
+			want:  `{"code":"invalid_argument","error":"isolation is not one of the expected values","expected":["shared","worktree","workspace"],"field":"isolation","next_step":"Set isolation to one of the expected values and call spawn_agent again.","retryable":false,"schema":{"enum":["shared","worktree","workspace"],"type":"string"}}`,
 		},
 		{
 			name:  "NotAnObject",
@@ -105,7 +114,12 @@ func TestForkSpawnFailuresInput(t *testing.T) {
 		{
 			name:  "DuplicateKey",
 			input: `{"type":"general","prompt":"x","prompt":"y"}`,
-			want:  `{"code":"malformed_input","error":"the input is ambiguous: input repeats the key \"prompt\"","next_step":"Send each property once, spelled as in the spawn_agent schema, and call spawn_agent again.","retryable":false}`,
+			want:  `{"code":"malformed_input","error":"the input repeats a property, or spells one with different case than the schema","field":"prompt","next_step":"Send each property once, spelled as in the spawn_agent schema, and call spawn_agent again.","retryable":false}`,
+		},
+		{
+			name:  "CaseVariant",
+			input: `{"type":"general","Prompt":"x"}`,
+			want:  `{"code":"malformed_input","error":"the input repeats a property, or spells one with different case than the schema","field":"prompt","next_step":"Send each property once, spelled as in the spawn_agent schema, and call spawn_agent again.","retryable":false}`,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -125,6 +139,106 @@ func TestForkSpawnFailuresInput(t *testing.T) {
 			require.JSONEq(t, tt.want, transcriptResult(t, rejected[0]))
 		})
 	}
+}
+
+// badSchemaSpawnTool is a spawn_agent tool whose schema does not compile.
+type badSchemaSpawnTool struct {
+	fantasy.AgentTool
+}
+
+func (t badSchemaSpawnTool) Info() fantasy.ToolInfo {
+	info := t.AgentTool.Info()
+	info.Parameters = maps.Clone(info.Parameters)
+	info.Parameters["prompt"] = map[string]any{"type": "string", "pattern": "(" + spawnInputMarker}
+	return info
+}
+
+// spawnInputMarker stands for input bytes the model sent. A validator or
+// decoder message can quote them, so no spawn failure may contain it.
+const spawnInputMarker = "MARKER_9f3c"
+
+func TestForkSpawnFailuresInputHidesInput(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name  string
+		input string
+		code  string
+		bad   bool
+	}{
+		{name: "Enum", input: `{"type":"general","prompt":"x","isolation":"MARKER_9f3c"}`, code: spawnFailureInvalidArgument},
+		{name: "DuplicateValue", input: `{"type":"general","prompt":"x","prompt":"MARKER_9f3c"}`, code: spawnFailureMalformedInput},
+		{name: "DuplicateUnknownKey", input: `{"type":"general","prompt":"x","MARKER_9f3c":1,"MARKER_9f3c":2}`, code: spawnFailureMalformedInput},
+		{name: "CaseVariant", input: `{"type":"general","PROMPT":"MARKER_9f3c"}`, code: spawnFailureMalformedInput},
+		{name: "WrongType", input: `{"type":"general","prompt":{"MARKER_9f3c":1}}`, code: spawnFailureInvalidArgument},
+		{name: "Truncated", input: `{"type":"general","prompt":"MARKER_9f3c`, code: spawnFailureMalformedInput},
+		{name: "InvalidJSON", input: `{"type":"general","prompt":MARKER_9f3c}`, code: spawnFailureMalformedInput},
+		{name: "Fallback", input: `{"type":"general","prompt":"x"}`, code: spawnFailureInvalidArgument, bad: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tools := spawnFailureTools()
+			if tt.bad {
+				tools[0] = badSchemaSpawnTool{AgentTool: tools[0]}
+			}
+			prepared := turnEnvironment{
+				Tools:             tools,
+				BuiltinToolNames:  map[string]bool{spawnAgentToolName: true, "other": true},
+				ForkSpawnFailures: true,
+			}
+			if tt.bad {
+				// The generic check rejects the call with the compile error,
+				// which quotes the schema.
+				require.ErrorContains(t, validateBuiltinToolInput(prepared, spawnAgentToolName, []byte(tt.input)), spawnInputMarker)
+			}
+			_, _, rejected := partitionInvalidToolCalls(prepared, []fantasy.ToolCallContent{
+				{ToolCallID: "call-1", ToolName: spawnAgentToolName, Input: tt.input},
+			})
+			require.Len(t, rejected, 1)
+			for _, got := range []string{resultError(t, rejected[0]), transcriptResult(t, rejected[0])} {
+				require.NotContains(t, got, spawnInputMarker)
+				require.NotContains(t, got, "invalid character")
+				var failure map[string]any
+				require.NoError(t, json.Unmarshal([]byte(got), &failure))
+				require.Equal(t, tt.code, failure["code"])
+				if tt.bad {
+					require.Equal(t, "the input does not match the spawn_agent schema", failure["error"])
+					require.Equal(t, map[string]any{"type": "object", "required": []any{"type", "prompt"}}, failure["schema"])
+				}
+			}
+		})
+	}
+
+	t.Run("InvalidParameters", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		spawn := fantasy.NewAgentTool(spawnAgentToolName, "", func(context.Context, spawnAgentArgs, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			return fantasy.ToolResponse{}, nil
+		})
+		on := &Server{experiments: codersdk.Experiments{codersdk.ExperimentForkSpawnFailures}, logger: slogtest.Make(t, nil)}
+		off := &Server{logger: slogtest.Make(t, nil)}
+		call := fantasy.ToolCall{ID: "call-1", Name: spawnAgentToolName, Input: `{"prompt":MARKER_9f3c}`}
+		for name, run := range map[string]func(*Server) (fantasy.ToolResponse, error){
+			"Isolation": func(s *Server) (fantasy.ToolResponse, error) {
+				return forkSpawnAgentTool{AgentTool: spawn, server: s}.Run(ctx, call)
+			},
+			"Model": func(s *Server) (fantasy.ToolResponse, error) {
+				return forkSpawnModelTool{AgentTool: spawn, server: s}.Run(ctx, call)
+			},
+		} {
+			resp, err := run(on)
+			require.NoError(t, err, name)
+			require.JSONEq(t, `{"code":"invalid_argument","error":"the input does not decode into the spawn_agent arguments",`+
+				`"next_step":"Fix the arguments to match the spawn_agent schema and call spawn_agent again.","retryable":false}`,
+				responseTranscript(t, resp), name)
+
+			resp, err = run(off)
+			require.NoError(t, err, name)
+			require.True(t, resp.IsError, name)
+			require.Contains(t, resp.Content, "invalid parameters: invalid character", name)
+		}
+	})
 }
 
 func TestForkSpawnFailuresInputScope(t *testing.T) {
@@ -324,6 +438,34 @@ func TestForkSpawnFailuresClassify(t *testing.T) {
 		require.Equal(t, spawnFailureWorkspaceUnavailable, got["code"])
 		require.Equal(t, true, got["retryable"])
 		require.NotContains(t, server.classifySpawnFailure(ctx, err).json(), "credentials")
+	})
+
+	t.Run("WorkspaceRefused", func(t *testing.T) {
+		t.Parallel()
+		budget := 10
+		cause := xerrors.New("build failed: insufficient quota: 12 of 10 credits")
+		quota := spawnQuotaExceeded(&budget, cause)
+		require.EqualError(t, quota, cause.Error())
+		require.ErrorIs(t, quota, cause)
+		require.Equal(t, map[string]any{
+			"code":      spawnFailureQuotaExceeded,
+			"error":     "the chat owner's workspace quota is used up, so the child's workspace could not be built",
+			"field":     "isolation",
+			"limit":     float64(10),
+			"retryable": false,
+			"next_step": "Spawn with isolation shared or worktree, or ask the user to free workspace quota.",
+		}, classify(quota))
+		require.NotContains(t, classify(spawnQuotaExceeded(nil, cause)), "limit")
+
+		refused := spawnWorkspaceCreateRefused(spawnFailurePolicyDenied, "not permitted", "Do it here.", xerrors.New("forbidden: secret detail"))
+		require.EqualError(t, refused, "forbidden: secret detail")
+		require.Equal(t, map[string]any{
+			"code":      spawnFailurePolicyDenied,
+			"error":     "not permitted",
+			"field":     "isolation",
+			"retryable": false,
+			"next_step": "Do it here.",
+		}, classify(refused))
 	})
 
 	t.Run("WorktreeCreate", func(t *testing.T) {

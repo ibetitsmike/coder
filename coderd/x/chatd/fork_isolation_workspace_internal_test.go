@@ -5,6 +5,7 @@ package chatd
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"sync"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbfake"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/httpapi/httperror"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
@@ -24,19 +26,21 @@ import (
 // fakeWorkspaces stands in for coderd's workspace creation and stop. A
 // created workspace is bound to the chat and has an agent that conns
 // connects to, through conn when it is set, until the workspace is stopped.
-// Its build fails with buildFails, it has no agent with noAgent,
+// Its build fails with buildFails, with the job error code buildErrorCode
+// when it is set, it has no agent with noAgent,
 // its startup scripts fail with startupFails, and createErr fails the creation
 // itself. beforeCreate, when set, runs first in each creation.
 type fakeWorkspaces struct {
-	t            *testing.T
-	db           database.Store
-	conns        *sync.Map
-	conn         workspacesdk.AgentConn
-	createErr    error
-	buildFails   bool
-	noAgent      bool
-	startupFails bool
-	beforeCreate func(chatID uuid.UUID)
+	t              *testing.T
+	db             database.Store
+	conns          *sync.Map
+	conn           workspacesdk.AgentConn
+	createErr      error
+	buildFails     bool
+	buildErrorCode codersdk.JobErrorCode
+	noAgent        bool
+	startupFails   bool
+	beforeCreate   func(chatID uuid.UUID)
 
 	mu      sync.Mutex
 	creates []codersdk.CreateWorkspaceRequest
@@ -65,9 +69,12 @@ func (w *fakeWorkspaces) create(ctx context.Context, ownerID, chatID uuid.UUID, 
 		TemplateID:     template.ID,
 		Name:           req.Name,
 	}).Seed(database.WorkspaceBuild{TemplateVersionID: template.ActiveVersionID})
-	if w.buildFails {
+	switch {
+	case w.buildFails && w.buildErrorCode != "":
+		builder = builder.Failed(dbfake.WithJobErrorCode(string(w.buildErrorCode)))
+	case w.buildFails:
 		builder = builder.Failed()
-	} else if !w.noAgent {
+	case !w.noAgent:
 		builder = builder.WithAgent()
 	}
 	built := builder.Do()
@@ -297,6 +304,164 @@ func TestForkSpawnIsolationWorkspace(t *testing.T) {
 			require.Equal(t, database.ChatStatusWaiting, child.Status)
 
 			// The workspace is stopped in the background.
+			f.server.drainInflight()
+			workspaces.mu.Lock()
+			defer workspaces.mu.Unlock()
+			if tc.wantStop {
+				require.Len(t, workspaces.created, 1)
+				require.Equal(t, []uuid.UUID{workspaces.created[0].ID}, workspaces.stops)
+			} else {
+				require.Empty(t, workspaces.stops)
+			}
+		})
+	}
+
+	// With fork-spawn-failures, each failure gets the class its typed
+	// evidence shows, and the model never sees the refusal's own text.
+	for _, tc := range []struct {
+		name          string
+		workspaces    func(t *testing.T, db database.Store) *fakeWorkspaces
+		denyAgents    bool
+		wantCode      string
+		wantRetryable bool
+		wantLimit     bool
+		wantStop      bool
+	}{
+		{
+			name: "QuotaExceeded",
+			workspaces: func(t *testing.T, db database.Store) *fakeWorkspaces {
+				return &fakeWorkspaces{t: t, db: db, buildFails: true, buildErrorCode: codersdk.InsufficientQuota}
+			},
+			wantCode:  spawnFailureQuotaExceeded,
+			wantLimit: true,
+			wantStop:  true,
+		},
+		{
+			name: "BuildFails",
+			workspaces: func(t *testing.T, db database.Store) *fakeWorkspaces {
+				return &fakeWorkspaces{t: t, db: db, buildFails: true}
+			},
+			wantCode:      spawnFailureWorkspaceUnavailable,
+			wantRetryable: true,
+			wantStop:      true,
+		},
+		{
+			name: "Forbidden",
+			workspaces: func(t *testing.T, db database.Store) *fakeWorkspaces {
+				return &fakeWorkspaces{t: t, db: db, createErr: httperror.NewResponseError(http.StatusForbidden, codersdk.Response{
+					Message: "forbidden secret-detail",
+				})}
+			},
+			wantCode: spawnFailurePolicyDenied,
+		},
+		{
+			name: "ExternalAuth",
+			workspaces: func(t *testing.T, db database.Store) *fakeWorkspaces {
+				return &fakeWorkspaces{t: t, db: db, createErr: httperror.NewResponseError(http.StatusForbidden, codersdk.Response{
+					Message:     "missing secret-detail",
+					Validations: []codersdk.ValidationError{{Field: "external_auth", Detail: "secret-detail"}},
+				})}
+			},
+			wantCode: spawnFailureWorkspaceUnavailable,
+		},
+		{
+			name: "BadRequest",
+			workspaces: func(t *testing.T, db database.Store) *fakeWorkspaces {
+				return &fakeWorkspaces{t: t, db: db, createErr: httperror.NewResponseError(http.StatusBadRequest, codersdk.Response{
+					Message: "deprecated secret-detail",
+				})}
+			},
+			wantCode: spawnFailureWorkspaceUnavailable,
+		},
+		{
+			name: "InternalError",
+			workspaces: func(t *testing.T, db database.Store) *fakeWorkspaces {
+				return &fakeWorkspaces{t: t, db: db, createErr: httperror.NewResponseError(http.StatusInternalServerError, codersdk.Response{
+					Message: "internal secret-detail",
+				})}
+			},
+			wantCode:      spawnFailureWorkspaceUnavailable,
+			wantRetryable: true,
+		},
+		{
+			name: "UntypedError",
+			workspaces: func(t *testing.T, db database.Store) *fakeWorkspaces {
+				return &fakeWorkspaces{t: t, db: db, createErr: xerrors.New("workspace quota exceeded secret-detail")}
+			},
+			wantCode:      spawnFailureWorkspaceUnavailable,
+			wantRetryable: true,
+		},
+		{
+			name: "AgentsNotAllowed",
+			workspaces: func(t *testing.T, db database.Store) *fakeWorkspaces {
+				return &fakeWorkspaces{t: t, db: db}
+			},
+			denyAgents: true,
+			wantCode:   spawnFailurePolicyDenied,
+		},
+		{
+			name: "NoAgent",
+			workspaces: func(t *testing.T, db database.Store) *fakeWorkspaces {
+				return &fakeWorkspaces{t: t, db: db, noAgent: true}
+			},
+			wantCode: spawnFailureWorkspaceUnavailable,
+			wantStop: true,
+		},
+		{
+			name: "StartupScriptsFail",
+			workspaces: func(t *testing.T, db database.Store) *fakeWorkspaces {
+				return &fakeWorkspaces{t: t, db: db, startupFails: true}
+			},
+			wantCode:      spawnFailureWorkspaceUnavailable,
+			wantRetryable: true,
+			wantStop:      true,
+		},
+	} {
+		t.Run("Structured"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newIsolationFixture(t, codersdk.Experiments{codersdk.ExperimentForkSubagentIsolation, codersdk.ExperimentForkSpawnFailures})
+			ctx := chatdTestContext(t)
+			workspaces := tc.workspaces(t, f.db)
+			root, template := f.workspaceRoot(t, workspaces)
+			if tc.denyAgents {
+				require.NoError(t, f.db.UpdateTemplateMetaByID(ctx, database.UpdateTemplateMetaByIDParams{
+					ID:                  template.ID,
+					UpdatedAt:           template.UpdatedAt,
+					Description:         template.Description,
+					Name:                template.Name,
+					Icon:                template.Icon,
+					DisplayName:         template.DisplayName,
+					GroupACL:            template.GroupACL,
+					MaxPortSharingLevel: template.MaxPortSharingLevel,
+					CorsBehavior:        template.CorsBehavior,
+					AgentsAllowed:       false,
+				}))
+			}
+
+			resp := f.spawn(t, root, map[string]any{"isolation": "workspace"})
+			transcript := responseTranscript(t, resp)
+			require.NotContains(t, transcript, "secret-detail")
+			require.NotContains(t, transcript, "quota exceeded")
+			var result map[string]any
+			require.NoError(t, json.Unmarshal([]byte(resp.Content), &result), resp.Content)
+			require.Equal(t, tc.wantCode, result["code"], resp.Content)
+			require.Equal(t, tc.wantRetryable, result["retryable"], resp.Content)
+			if !tc.wantRetryable {
+				require.Equal(t, "isolation", result["field"], resp.Content)
+			}
+			require.NotEmpty(t, result["next_step"], resp.Content)
+			if tc.wantLimit {
+				require.Contains(t, result, "limit", resp.Content)
+			} else {
+				require.NotContains(t, result, "limit", resp.Content)
+			}
+
+			children := f.children(t, root)
+			require.Len(t, children, 1)
+			child, err := f.db.GetChatByID(ctx, children[0].Chat.ID)
+			require.NoError(t, err)
+			require.True(t, child.Archived)
+
 			f.server.drainInflight()
 			workspaces.mu.Lock()
 			defer workspaces.mu.Unlock()
