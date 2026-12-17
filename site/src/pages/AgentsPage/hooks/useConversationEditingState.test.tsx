@@ -91,6 +91,7 @@ const createMockChatInputHandle = (initialValue = ""): MockChatInputHandle => {
 			focus: vi.fn(),
 			getValue,
 			addFileReference: vi.fn(),
+			addInlineComment: vi.fn(),
 			insertSkill: vi.fn(),
 			removeSkills: vi.fn(),
 			getEditorState: vi.fn(() => ""),

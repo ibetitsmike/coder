@@ -157,6 +157,19 @@ A long reply scrolls to the start of its row, not to the quote.
 A collapsed working block scrolls into view but doesn't open, so the quote stays hidden until the user opens it.
 With the experiment off, the timeline marks nothing and shows no button.
 
+#### Composer
+
+The composer holds each comment as a chip until the user sends the message, in `site/src/pages/AgentsPage/components/ChatMessageInput/ForkInlineCommentNode.tsx`.
+A new chip goes after the chips already there, at the start of the message.
+The send puts every comment first, in chip order, then the rest of the message in document order, so the comments lead the message as the renderer expects.
+The pending message shows each comment from its payload until the server returns the stored part.
+
+With the experiment on, an edit of a sent message restores each decodable comment as a chip and leaves its `text` out of the draft.
+With the experiment off, the edit keeps the `text` as plain text, so the server gets no `inline-comment` input part.
+With the experiment off, the composer turns each chip, such as one of a draft saved while the experiment was on, into plain text the user sees before sending: the quote as a Markdown block quote, a blank line, then the comment.
+It converts only once the experiment list is known: the dashboard renders the composer after the list loads, and a composer outside a dashboard keeps its chips.
+The draft keeps every comment and the send carries no `inline-comment` part, so the server does not reject it.
+
 ## Audience
 
 The message row already has a visibility: `both`, `user` or `model`.
