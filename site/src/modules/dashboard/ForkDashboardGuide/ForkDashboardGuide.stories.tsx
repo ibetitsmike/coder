@@ -1,10 +1,13 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Outlet } from "react-router";
-import { spyOn, userEvent, within } from "storybook/test";
+import { screen, spyOn, userEvent, within } from "storybook/test";
+import { API } from "#/api/api";
 import { forkDashboardGuideApi } from "#/api/forkDashboardGuide";
 import type { ForkDashboardGuideID } from "#/api/typesGenerated";
+import { MockMCPServerConfig } from "#/testHelpers/chatEntities";
 import {
 	MockPermissions,
+	MockTemplate,
 	MockUserOwner,
 	mockApiError,
 } from "#/testHelpers/entities";
@@ -82,6 +85,7 @@ const meta: Meta<typeof ForkDashboardGuide> = {
 		spyOn(forkDashboardGuideApi, "ask").mockResolvedValue({
 			answer: "Open the Workspaces page and choose New workspace.",
 		});
+		spyOn(API, "getTemplatesByOrganization").mockResolvedValue([MockTemplate]);
 	},
 };
 
@@ -186,7 +190,7 @@ export const Found: Story = {
 		await userEvent.click(
 			await canvas.findByRole("button", { name: "Show me" }),
 		);
-		await canvas.findByText(/New workspace" button is highlighted and focused/);
+		await canvas.findByText(/New workspace" button is highlighted/);
 	},
 };
 
@@ -230,5 +234,61 @@ export const Denied: Story = {
 		await canvas.findByText(
 			forkDashboardGuides.create_workspace.denial?.reason ?? "",
 		);
+	},
+};
+
+const reviewChat = async (canvasElement: HTMLElement) => {
+	const canvas = await ask(canvasElement, "How do I start a chat?");
+	await userEvent.type(
+		await canvas.findByLabelText("Message"),
+		"Summarize the synthetic fixture.",
+	);
+	await userEvent.click(canvas.getByRole("button", { name: "Review" }));
+	return screen.findByRole("button", { name: "Confirm" });
+};
+
+export const ActionReview: Story = {
+	beforeEach: answerWithGuide("start_chat"),
+	play: async ({ canvasElement }) => {
+		await reviewChat(canvasElement);
+	},
+};
+
+export const ActionDenied: Story = {
+	beforeEach: () => {
+		answerWithGuide("start_chat")();
+		spyOn(forkDashboardGuideApi, "confirm").mockRejectedValue(
+			mockApiError({ message: "You may not start a chat." }),
+		);
+	},
+	play: async ({ canvasElement }) => {
+		await userEvent.click(await reviewChat(canvasElement));
+		await within(canvasElement).findByText("You may not start a chat.");
+	},
+};
+
+export const ActionDone: Story = {
+	beforeEach: () => {
+		answerWithGuide("add_mcp_server")();
+		spyOn(forkDashboardGuideApi, "confirm").mockResolvedValue();
+		spyOn(API.experimental, "createMCPServerConfig").mockResolvedValue(
+			MockMCPServerConfig,
+		);
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = await ask(canvasElement, "How do I add an MCP server?");
+		await userEvent.type(
+			await canvas.findByLabelText("Server name"),
+			"Synthetic MCP",
+		);
+		await userEvent.type(
+			canvas.getByLabelText("Server origin"),
+			"https://mcp.example.com",
+		);
+		await userEvent.click(canvas.getByRole("button", { name: "Review" }));
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Confirm" }),
+		);
+		await canvas.findByRole("link", { name: "Open MCP servers" });
 	},
 };

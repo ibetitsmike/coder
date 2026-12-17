@@ -5,7 +5,7 @@ Like the other pages in `docs/fork`, it isn't in `docs/manifest.json`.
 
 The guide exists only with the `fork-dashboard-guide` experiment: start the server with `--experiments=fork-dashboard-guide` or add it to `CODER_EXPERIMENTS`.
 A fork experiment is not safe for production use and can change or be removed at any time.
-The guide is a prototype. It has an API and a dashboard panel, and it doesn't take actions yet.
+The guide is a prototype. It has an API and a dashboard panel, and the panel takes an action only after you confirm its exact target.
 
 ## Ask a question
 
@@ -43,10 +43,29 @@ The open panel stays with you on Agents, which has no "Dashboard guide" button o
 Each step finds its control by a `data-fork-dashboard-guide` attribute, not by its text, so a control with the same name elsewhere is never chosen.
 The guide can reach only the controls in its catalog, and it never presses one for you.
 It doesn't focus a control that is disabled, read-only or hidden, and the panel says so.
-The panel says a control is focused only when it has focus.
+The panel says a control is highlighted. It doesn't claim the control has focus, because focus can move.
 When you can't create workspaces, the workspace guide explains that and stays on the current page.
 When the control doesn't appear within 3 seconds, the panel says why it may be missing.
 Leaving the guide's pages or closing the panel removes the outline.
+
+## Take an action from the panel
+
+Under "Show me", the panel offers to take the guide's action for you:
+
+- Create a workspace: pick a template and type the new workspace name.
+- Start a chat: type the first message.
+- Add an MCP server: type the server name and its origin, such as `https://mcp.example.com`, and pick the path `/mcp` or `/sse`.
+
+"Review" opens a dialog that lists the exact target.
+The panel freezes that target when you select "Review", so the dialog shows what it sends.
+"Cancel" or Escape closes the dialog and sends nothing. Escape in the dialog doesn't close the panel.
+"Confirm" sends the target to the confirm endpoint below.
+Only when that answers 204 does the panel take the action, with the same target, through the endpoint the dashboard uses for it:
+`POST /api/v2/users/me/workspaces`, `POST /api/v2/chats` or `POST /api/v2/organizations/{organization}/mcp-servers`.
+When the confirmation or the action fails, the panel shows the error, and a failed confirmation sends no action.
+After the action, the panel links to the new workspace, the new chat or the MCP servers page.
+
+The panel checks the server origin as the confirm endpoint does, and "Review" stays disabled for an origin with credentials, a path, a query or a fragment.
 
 ## Confirm an action
 
@@ -80,3 +99,6 @@ Limits of the prototype:
 - The host is still logged, in both entries.
 - The guide does not block private or local hosts.
 - The action endpoint does not check that the server it adds matches the confirmation. The dashboard sends the confirmed target to both requests, but a client that skips the guide can add any server through the usual endpoint, as it can today.
+- The panel creates a workspace with the template's defaults. A template with a required parameter fails, so use the template's page for it.
+- The panel adds an MCP server with no authentication and the default settings of the add form.
+- The panel shows the template list without a search, so a long list is hard to scan.

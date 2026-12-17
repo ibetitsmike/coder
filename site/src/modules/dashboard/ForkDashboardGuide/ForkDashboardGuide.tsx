@@ -27,6 +27,7 @@ import {
 	getMemberOrganizations,
 	useDashboard,
 } from "#/modules/dashboard/useDashboard";
+import { ForkDashboardGuideAction } from "./ForkDashboardGuideAction";
 import {
 	findForkDashboardGuideControl,
 	forkDashboardGuideStepAt,
@@ -111,7 +112,6 @@ const ForkDashboardGuidePanel: React.FC<{ hasTrigger: boolean }> = ({
 	const [showMe, setShowMe] = useState<ShowMeRequest>();
 	const [attempts, setAttempts] = useState(0);
 	const [timedOutKey, setTimedOutKey] = useState("");
-	const [focusedKey, setFocusedKey] = useState("");
 	const ask = useMutation(askForkDashboardGuideMutation());
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const questionId = useId();
@@ -148,8 +148,6 @@ const ForkDashboardGuidePanel: React.FC<{ hasTrigger: boolean }> = ({
 		control.style.outline = "2px solid var(--color-content-link)";
 		control.scrollIntoView({ block: "center" });
 		control.focus();
-		// The status claims focus only when the control has it.
-		setFocusedKey(document.activeElement === control ? stepKey : "");
 		return () => {
 			control.style.outline = previousOutline;
 		};
@@ -207,9 +205,7 @@ const ForkDashboardGuidePanel: React.FC<{ hasTrigger: boolean }> = ({
 				? `Step ${stepIndex + 1} of ${guide.steps.length}: `
 				: "";
 		if (control) {
-			const state =
-				focusedKey === stepKey ? "highlighted and focused" : "highlighted";
-			return `${prefix}${step.instruction} ${step.label} is ${state}.`;
+			return `${prefix}${step.instruction} ${step.label} is highlighted.`;
 		}
 		if (problem) {
 			return `${prefix}${step.label} is ${problem}, so the guide did not focus it.`;
@@ -248,7 +244,12 @@ const ForkDashboardGuidePanel: React.FC<{ hasTrigger: boolean }> = ({
 					aria-labelledby={titleId}
 					className="flex max-h-[calc(100dvh-9rem)] w-96 max-w-[calc(100vw-3rem)] flex-col overflow-y-auto gap-3 rounded-md border border-border bg-surface-primary p-4 shadow-lg"
 					onKeyDown={(event) => {
-						if (event.key === "Escape") {
+						// The confirm dialog is portaled out of the panel, but its
+						// events still bubble here. Its Escape closes only the dialog.
+						if (
+							event.key === "Escape" &&
+							event.currentTarget.contains(event.target as Node)
+						) {
 							close();
 						}
 					}}
@@ -321,6 +322,13 @@ const ForkDashboardGuidePanel: React.FC<{ hasTrigger: boolean }> = ({
 									>
 										Show me
 									</Button>
+									{organization && (
+										<ForkDashboardGuideAction
+											key={guideId}
+											guideId={guideId}
+											organizationId={organization.id}
+										/>
+									)}
 								</div>
 							)}
 							<p role="status" className="m-0 text-content-secondary">
