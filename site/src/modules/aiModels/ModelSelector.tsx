@@ -22,6 +22,11 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "#/components/Tooltip/Tooltip";
+import {
+	arrangeForkModelOptions,
+	ForkModelOptionActions,
+	type ForkModelPreferences,
+} from "#/modules/aiModels/ForkModelPreferences";
 import { formatReasoningEffort } from "#/modules/aiModels/helpers";
 import { ProviderIcon } from "#/modules/aiModels/ProviderIcon";
 import { formatProviderLabel as defaultFormatProviderLabel } from "#/utils/aiProviders";
@@ -66,6 +71,11 @@ type ModelSelectorProps = {
 	enableMobileFullWidthDropdown?: boolean;
 	reasoningEffort?: string;
 	onReasoningEffortChange?: (value: string) => void;
+	/**
+	 * The user's favorite and hidden models. Only the chat composer passes
+	 * them; without them every option shows in catalog order.
+	 */
+	preferences?: ForkModelPreferences;
 };
 
 export const formatContextLimit = (tokens: number): string => {
@@ -115,9 +125,11 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 	enableMobileFullWidthDropdown = false,
 	reasoningEffort,
 	onReasoningEffortChange,
+	preferences,
 }) => {
 	const [open, setOpen] = useState(false);
 	const [search, setSearch] = useState("");
+	const [showAllModels, setShowAllModels] = useState(false);
 	const handleOpenChange = (nextOpen: boolean) => {
 		if (!nextOpen) {
 			setSearch("");
@@ -131,12 +143,26 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 	const isDisabled = disabled || (options.length === 0 && !unsetLabel);
 	const contentId = useId();
 	const query = search.trim().toLowerCase();
+	const matchesQuery = (option: ModelSelectorOption) =>
+		!query ||
+		getSearchText(
+			option,
+			getProviderLabel(option, formatProviderLabel),
+		).includes(query);
+	const arranged = preferences
+		? arrangeForkModelOptions(
+				options,
+				preferences.values,
+				showAllModels,
+				value,
+			)
+		: undefined;
+	const favoriteOptions = (arranged?.favorites ?? []).filter(matchesQuery);
 	const optionsByProvider = (() => {
 		const grouped = new Map<string, ModelSelectorOption[]>();
 
-		for (const option of options) {
-			const providerLabel = getProviderLabel(option, formatProviderLabel);
-			if (query && !getSearchText(option, providerLabel).includes(query)) {
+		for (const option of arranged?.others ?? options) {
+			if (!matchesQuery(option)) {
 				continue;
 			}
 
@@ -151,6 +177,31 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 
 		return Array.from(grouped.entries());
 	})();
+	const renderOption = (option: ModelSelectorOption) => (
+		<ModelOptionItem
+			key={option.id}
+			option={option}
+			isSelected={option.id === value}
+			onSelect={() => {
+				onValueChange(option.id);
+				setSearch("");
+				if (!option.reasoningEfforts?.length || !onReasoningEffortChange) {
+					handleOpenChange(false);
+				}
+			}}
+			actions={
+				preferences && (
+					<ForkModelOptionActions
+						modelName={option.displayName}
+						preference={preferences.values.get(option.id)}
+						onChange={(next) => preferences.onChange(option.id, next)}
+					/>
+				)
+			}
+		/>
+	);
+	const groupClassName =
+		"p-1 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:py-1 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-semibold **:[[cmdk-group-heading]]:leading-4.5 **:[[cmdk-group-heading]]:text-content-secondary";
 
 	return (
 		<Popover open={open} onOpenChange={handleOpenChange}>
@@ -261,6 +312,11 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 									</CommandItem>
 								</CommandGroup>
 							)}
+						{favoriteOptions.length > 0 && (
+							<CommandGroup heading="Favorites" className={groupClassName}>
+								{favoriteOptions.map(renderOption)}
+							</CommandGroup>
+						)}
 						{optionsByProvider.map(([providerKey, providerOptions], index) => {
 							const firstOption = providerOptions[0];
 							const providerLabel = getProviderLabel(
@@ -281,30 +337,27 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 										</span>
 									}
 									className={cn(
-										"p-1 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:py-1 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-semibold **:[[cmdk-group-heading]]:leading-4.5 **:[[cmdk-group-heading]]:text-content-secondary",
-										index > 0 && "border-t",
+										groupClassName,
+										(index > 0 || favoriteOptions.length > 0) && "border-t",
 									)}
 								>
-									{providerOptions.map((option) => (
-										<ModelOptionItem
-											key={option.id}
-											option={option}
-											isSelected={option.id === value}
-											onSelect={() => {
-												onValueChange(option.id);
-												setSearch("");
-												if (
-													!option.reasoningEfforts?.length ||
-													!onReasoningEffortChange
-												) {
-													handleOpenChange(false);
-												}
-											}}
-										/>
-									))}
+									{providerOptions.map(renderOption)}
 								</CommandGroup>
 							);
 						})}
+						{arranged && arranged.hiddenCount > 0 && (
+							<CommandGroup className="border-t p-1">
+								<CommandItem
+									value="__show_all__"
+									onSelect={() => setShowAllModels(!showAllModels)}
+									className="px-2 py-1 text-xs font-medium text-content-secondary data-[selected=true]:bg-surface-tertiary"
+								>
+									{showAllModels
+										? "Hide hidden models"
+										: `Show all (${arranged.hiddenCount} hidden)`}
+								</CommandItem>
+							</CommandGroup>
+						)}
 					</CommandList>
 				</Command>
 				{selectedModel &&
@@ -401,12 +454,14 @@ type ModelOptionItemProps = {
 	option: ModelSelectorOption;
 	isSelected: boolean;
 	onSelect: () => void;
+	actions?: React.ReactNode;
 };
 
 const ModelOptionItem: React.FC<ModelOptionItemProps> = ({
 	option,
 	isSelected,
 	onSelect,
+	actions,
 }) => {
 	return (
 		<CommandItem
@@ -429,6 +484,7 @@ const ModelOptionItem: React.FC<ModelOptionItemProps> = ({
 			<CheckIcon
 				className={cn("ml-auto size-4 shrink-0", !isSelected && "opacity-0")}
 			/>
+			{actions}
 		</CommandItem>
 	);
 };
