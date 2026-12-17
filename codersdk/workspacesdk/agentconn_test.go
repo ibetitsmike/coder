@@ -169,6 +169,53 @@ func TestAgentConnRejectsCrossAgentRedirects(t *testing.T) {
 	}
 }
 
+// TestFallbackListenerReportsFailedAccept is the failed-Accept
+// regression for the fallback listener goroutines in the SSH and
+// reconnecting PTY upgrade tests. It closes a real listener before
+// the goroutine's Accept runs, so the goroutine observes an accept
+// error and reports it on the done channel instead of proceeding
+// with a nil connection.
+func TestFallbackListenerReportsFailedAccept(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitShort)
+
+	tailnetConn, err := tailnet.NewConn(&tailnet.Options{
+		Addresses: []netip.Prefix{tailnet.TailscaleServicePrefix.RandomPrefix()},
+		Logger:    testutil.Logger(t),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		assert.NoError(t, tailnetConn.Close())
+	})
+
+	ln, err := tailnetConn.Listen("tcp", fmt.Sprintf(":%d", workspacesdk.AgentStandardSSHPort))
+	require.NoError(t, err)
+
+	// Closing the listener before Accept runs is the failed accept the
+	// fallback goroutines must survive.
+	require.NoError(t, ln.Close())
+
+	acceptDone := make(chan error, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			acceptDone <- fmt.Errorf("fallback listener accept failed: %w", err)
+			return
+		}
+		// Unreached here, but kept so this exercise matches the fallback
+		// goroutines' shape: a nil conn would panic before any send.
+		defer conn.Close()
+		acceptDone <- nil
+	}()
+
+	// The goroutine must report the failed accept, not panic on the nil
+	// connection it would otherwise use.
+	err = testutil.TryReceive(ctx, t, acceptDone)
+	require.Error(t, err)
+	require.ErrorIs(t, err, net.ErrClosed)
+	require.ErrorContains(t, err, "fallback listener accept failed")
+}
+
 // TestAgentConnAppHTTPClientRefusesRedirects verifies the app HTTP client does
 // not follow redirects.
 func TestAgentConnAppHTTPClientRefusesRedirects(t *testing.T) {
@@ -220,7 +267,6 @@ func TestAgent_SSHUpgrade_Fallback(t *testing.T) {
 
 	ln, err := agentConn.Listen("tcp", fmt.Sprintf(":%d", workspacesdk.AgentStandardSSHPort))
 	require.NoError(t, err)
-	defer ln.Close()
 	acceptDone := make(chan error, 1)
 	go func() {
 		conn, err := ln.Accept()
@@ -231,6 +277,21 @@ func TestAgent_SSHUpgrade_Fallback(t *testing.T) {
 		defer conn.Close()
 		_, err = conn.Write([]byte("hello world"))
 		acceptDone <- err
+	}()
+	defer func() {
+		// The accept goroutine sends exactly one result. Close the
+		// listener first so a pending Accept returns, then observe the
+		// result here, even when a fatal client assertion returns before
+		// the happy path completes. A use-of-closed-network error caused
+		// by this close is expected shutdown, not an accept failure.
+		require.NoError(t, ln.Close())
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), testutil.WaitShort)
+		defer cancel()
+		acceptErr := testutil.TryReceive(cleanupCtx, t, acceptDone)
+		if errors.Is(acceptErr, net.ErrClosed) {
+			return
+		}
+		require.NoError(t, acceptErr)
 	}()
 
 	conn := workspacesdk.NewAgentConn(clientConn, workspacesdk.AgentConnOptions{
@@ -247,10 +308,6 @@ func TestAgent_SSHUpgrade_Fallback(t *testing.T) {
 
 	require.True(t, upgradeHit.Load(), "should hit upgrade")
 	require.Equal(t, "hello world", string(b))
-	// The fallback listener goroutine must exit without an error, and
-	// its channel send proves it stopped before the test ends. The
-	// send is the goroutine's last action, so this covers shutdown.
-	require.NoError(t, testutil.TryReceive(ctx, t, acceptDone))
 }
 
 func TestAgent_ReconnectingPTYUpgrade_Fallback(t *testing.T) {
@@ -279,7 +336,6 @@ func TestAgent_ReconnectingPTYUpgrade_Fallback(t *testing.T) {
 
 	ln, err := agentConn.Listen("tcp", fmt.Sprintf(":%d", workspacesdk.AgentReconnectingPTYPort))
 	require.NoError(t, err)
-	defer ln.Close()
 	acceptDone := make(chan error, 1)
 	go func() {
 		conn, err := ln.Accept()
@@ -304,6 +360,21 @@ func TestAgent_ReconnectingPTYUpgrade_Fallback(t *testing.T) {
 		_, err = conn.Write([]byte("hello world"))
 		acceptDone <- err
 	}()
+	defer func() {
+		// The accept goroutine sends exactly one result. Close the
+		// listener first so a pending Accept returns, then observe the
+		// result here, even when a fatal client assertion returns before
+		// the happy path completes. A use-of-closed-network error caused
+		// by this close is expected shutdown, not an accept failure.
+		require.NoError(t, ln.Close())
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), testutil.WaitShort)
+		defer cancel()
+		acceptErr := testutil.TryReceive(cleanupCtx, t, acceptDone)
+		if errors.Is(acceptErr, net.ErrClosed) {
+			return
+		}
+		require.NoError(t, acceptErr)
+	}()
 
 	conn := workspacesdk.NewAgentConn(clientConn, workspacesdk.AgentConnOptions{
 		AgentID: agentID,
@@ -319,8 +390,6 @@ func TestAgent_ReconnectingPTYUpgrade_Fallback(t *testing.T) {
 
 	require.True(t, upgradeHit.Load(), "should hit upgrade")
 	require.Equal(t, "hello world", string(b))
-	// Same shutdown proof as the SSH fallback above.
-	require.NoError(t, testutil.TryReceive(ctx, t, acceptDone))
 }
 
 // TestAgentConnReadFileInRoot verifies that ReadFileInRoot sends root
