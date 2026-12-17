@@ -407,6 +407,66 @@ func (f forkQueryMetricsStore) GetChatOrganizationWakeupCaps(ctx context.Context
 	return f.s.GetChatOrganizationWakeupCaps(ctx, organizationID)
 }
 
+func (f forkQueryMetricsStore) GetChatOrganizationStagedFilePolicy(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatOrganizationStagedFilePolicy, error) {
+	defer f.observe(ctx, "GetChatOrganizationStagedFilePolicy", time.Now())
+	return f.s.GetChatOrganizationStagedFilePolicy(ctx, organizationID)
+}
+
+func (f forkQueryMetricsStore) UpsertChatOrganizationStagedFilePolicy(ctx context.Context, arg forkdb.UpsertChatOrganizationStagedFilePolicyParams) (forkdb.ChatOrganizationStagedFilePolicy, error) {
+	defer f.observe(ctx, "UpsertChatOrganizationStagedFilePolicy", time.Now())
+	return f.s.UpsertChatOrganizationStagedFilePolicy(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) AcquireChatStagedFileQuotaLock(ctx context.Context, chatID uuid.UUID) error {
+	defer f.observe(ctx, "AcquireChatStagedFileQuotaLock", time.Now())
+	return f.s.AcquireChatStagedFileQuotaLock(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) GetChatStagedFileUsage(ctx context.Context, chatID uuid.UUID) (forkdb.GetChatStagedFileUsageRow, error) {
+	defer f.observe(ctx, "GetChatStagedFileUsage", time.Now())
+	return f.s.GetChatStagedFileUsage(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) InsertChatStagedFile(ctx context.Context, arg forkdb.InsertChatStagedFileParams) (forkdb.ChatStagedFile, error) {
+	defer f.observe(ctx, "InsertChatStagedFile", time.Now())
+	return f.s.InsertChatStagedFile(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) InsertChatStagedFileChunk(ctx context.Context, arg forkdb.InsertChatStagedFileChunkParams) (int64, error) {
+	defer f.observe(ctx, "InsertChatStagedFileChunk", time.Now())
+	return f.s.InsertChatStagedFileChunk(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) FinishChatStagedFileUpload(ctx context.Context, arg forkdb.FinishChatStagedFileUploadParams) (forkdb.ChatStagedFile, error) {
+	defer f.observe(ctx, "FinishChatStagedFileUpload", time.Now())
+	return f.s.FinishChatStagedFileUpload(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetChatStagedFile(ctx context.Context, arg forkdb.GetChatStagedFileParams) (forkdb.ChatStagedFile, error) {
+	defer f.observe(ctx, "GetChatStagedFile", time.Now())
+	return f.s.GetChatStagedFile(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ListChatStagedFiles(ctx context.Context, chatID uuid.UUID) ([]forkdb.ChatStagedFile, error) {
+	defer f.observe(ctx, "ListChatStagedFiles", time.Now())
+	return f.s.ListChatStagedFiles(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) GetChatStagedFileChunk(ctx context.Context, arg forkdb.GetChatStagedFileChunkParams) ([]byte, error) {
+	defer f.observe(ctx, "GetChatStagedFileChunk", time.Now())
+	return f.s.GetChatStagedFileChunk(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) DeleteChatStagedFile(ctx context.Context, arg forkdb.DeleteChatStagedFileParams) (int64, error) {
+	defer f.observe(ctx, "DeleteChatStagedFile", time.Now())
+	return f.s.DeleteChatStagedFile(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) DeleteExpiredChatStagedFiles(ctx context.Context, arg forkdb.DeleteExpiredChatStagedFilesParams) (int64, error) {
+	defer f.observe(ctx, "DeleteExpiredChatStagedFiles", time.Now())
+	return f.s.DeleteExpiredChatStagedFiles(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) GetChatSubagentByChatID(ctx context.Context, chatID uuid.UUID) (forkdb.ChatSubagent, error) {
 	defer f.observe(ctx, "GetChatSubagentByChatID", time.Now())
 	return f.s.GetChatSubagentByChatID(ctx, chatID)

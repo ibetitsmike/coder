@@ -352,3 +352,77 @@ func TestDeleteOldChatUserNotifications(t *testing.T) {
 	require.Equal(t, []time.Time{callOld, callRecent, recent}, kept,
 		"the purge deletes the records older than a day, except those of tool calls")
 }
+
+func TestDeleteExpiredChatStagedFiles(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	db, _, sqlDB := dbtestutil.NewDBWithSQLDB(t, dbtestutil.WithDumpOnFailure())
+	logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
+	clk := quartz.NewMock(t)
+
+	org := dbgen.Organization(t, db, database.Organization{})
+	owner := dbgen.User(t, db, database.User{})
+	model := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{OrganizationID: org.ID})
+	chat := dbgen.Chat(t, db, database.Chat{OrganizationID: org.ID, OwnerID: owner.ID, LastModelConfigID: model.ID})
+	fdb, err := forkdb.From(db)
+	require.NoError(t, err)
+
+	// Each case sets its state and its times, in seconds from now on the
+	// database clock, which the purge also uses.
+	cases := map[string]struct {
+		state   string
+		expires int
+		updated int
+		lease   sql.NullInt32
+		kept    bool
+	}{
+		"expired":          {state: "staged", expires: -60},
+		"fresh":            {state: "staged", expires: 3600, kept: true},
+		"idle upload":      {state: "uploading", expires: 3600, updated: -16 * 60},
+		"active upload":    {state: "uploading", expires: 3600, updated: -14 * 60, kept: true},
+		"leased delivery":  {state: "delivering", expires: -60, lease: sql.NullInt32{Int32: 60, Valid: true}, kept: true},
+		"expired delivery": {state: "delivering", expires: -60, lease: sql.NullInt32{Int32: -60, Valid: true}},
+	}
+	for name, c := range cases {
+		file, err := fdb.InsertChatStagedFile(ctx, forkdb.InsertChatStagedFileParams{
+			ID: uuid.New(), Name: name, MediaType: "application/octet-stream",
+			SizeBytes: 4, RetentionSeconds: 3600, ChatID: chat.ID,
+		})
+		require.NoError(t, err)
+		inserted, err := fdb.InsertChatStagedFileChunk(ctx, forkdb.InsertChatStagedFileChunkParams{
+			Data: []byte{1, 2, 3, 4}, StagedFileID: file.ID, ChatID: chat.ID,
+		})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, inserted)
+		_, err = sqlDB.ExecContext(ctx, `UPDATE chat_staged_files SET state = $2,
+			expires_at = now() + make_interval(secs => $3::integer),
+			updated_at = now() + make_interval(secs => $4::integer),
+			lease_expires_at = now() + make_interval(secs => $5::integer),
+			attempt_id = CASE WHEN $2 = 'delivering' THEN gen_random_uuid() END
+			WHERE id = $1`, file.ID, c.state, c.expires, c.updated, c.lease)
+		require.NoError(t, err)
+	}
+
+	done := awaitDoTick(ctx, t, clk)
+	closer := dbpurge.New(ctx, logger, db, &codersdk.DeploymentValues{}, prometheus.NewRegistry(), dbpurge.WithClock(clk))
+	defer closer.Close()
+	<-done
+
+	kept := map[string]bool{}
+	rows, err := sqlDB.QueryContext(ctx, `SELECT name FROM chat_staged_files WHERE chat_id = $1`, chat.ID)
+	require.NoError(t, err)
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		require.NoError(t, rows.Scan(&name))
+		kept[name] = true
+	}
+	require.NoError(t, rows.Err())
+	for name, c := range cases {
+		require.Equal(t, c.kept, kept[name], name)
+	}
+	var chunks int
+	require.NoError(t, sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM chat_staged_file_chunks`).Scan(&chunks))
+	require.Equal(t, 3, chunks, "the chunks of a deleted file go with it")
+}
