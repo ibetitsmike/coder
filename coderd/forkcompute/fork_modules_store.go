@@ -43,10 +43,8 @@ type moduleStore struct {
 	used    int64
 }
 
-// A shared, private filesystem with advisory locks and atomic rename is
-// required. Serialize quota checks, cold misses and publication per profile,
-// including across coderd replicas. Opening the store evicts expired
-// archives and updates the manifest, which holds no credentials.
+// Replicas need a shared private filesystem with advisory locks and atomic
+// rename to serialize quota checks, cache fills and publication per profile.
 func (m *moduleRegistry) open(ctx context.Context, p Profile, cfg modulePolicy) (*moduleStore, error) {
 	policy, err := json.Marshal(cfg)
 	if err != nil {
@@ -85,8 +83,7 @@ func (s *moduleStore) loadAndEvictExpired() error {
 	var expired []string
 	for key, record := range s.records {
 		if record.Size > 0 && s.cfg.Retention > 0 && time.Since(record.StoredAt) >= time.Duration(s.cfg.Retention)*24*time.Hour {
-			// Keep the original digest even after eviction. A re-fetch may
-			// replenish bytes but cannot change an immutable module version.
+			// Keep the digest so a cache refill cannot change a pinned version.
 			record.Size = 0
 			s.records[key] = record
 			expired = append(expired, key)

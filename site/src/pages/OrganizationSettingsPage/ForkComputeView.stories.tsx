@@ -1,10 +1,15 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
 import { fn, userEvent, within } from "storybook/test";
+import { OrganizationSettingsContext } from "#/modules/management/OrganizationSettingsLayout";
+import { mockApiError } from "#/testHelpers/entities";
 import {
 	MockComputeApp,
 	MockComputeGit,
 	MockComputeWorkspace,
 } from "#/testHelpers/forkCompute";
+import { withDashboardProvider } from "#/testHelpers/storybook";
+import ForkComputePage from "./ForkComputePage";
 import { ForkComputeView } from "./ForkComputeView";
 
 const meta = {
@@ -14,8 +19,10 @@ const meta = {
 		inventory: {
 			can_manage: true,
 			workspace_count: 1,
-			instances: [MockComputeGit, MockComputeWorkspace, MockComputeApp],
+			instances: [MockComputeGit, MockComputeApp, MockComputeWorkspace],
 		},
+		page: 1,
+		onPageChange: fn(),
 		pending: false,
 		error: null,
 		onProbe: fn(),
@@ -51,10 +58,49 @@ export const ErrorState: Story = {
 		error: new Error("Could not load the compute inventory."),
 	},
 };
+export const MissingOrganization: Story = {
+	decorators: [withDashboardProvider],
+	parameters: { experiments: ["fork-compute"] },
+	render: () => (
+		<OrganizationSettingsContext.Provider
+			value={{ organizations: [], organizationPermissionsByOrganizationId: {} }}
+		>
+			<ForkComputePage />
+		</OrganizationSettingsContext.Provider>
+	),
+};
+export const AccessDenied: Story = {
+	args: {
+		inventory: undefined,
+		error: mockApiError({ status: 403, message: "Forbidden" }),
+	},
+};
+const mockUnavailableGit = {
+	...MockComputeGit,
+	type: "unknown",
+	health: "unknown",
+	operator: "",
+	limits: "",
+	operations: [],
+};
+export const UnavailableAdapter: Story = {
+	args: {
+		inventory: {
+			can_manage: true,
+			workspace_count: 0,
+			instances: [mockUnavailableGit],
+		},
+	},
+};
 export const RefreshFailed: Story = {
 	args: { error: new Error("Could not refresh the compute inventory.") },
 };
-export const Updating: Story = { args: { pending: true } };
+export const Updating: Story = {
+	args: { pending: true },
+	play: async () => {
+		await userEvent.tab();
+	},
+};
 const mockLongScopeGit = {
 	...MockComputeGit,
 	bindings: MockComputeGit.bindings.map((binding) => ({
@@ -75,5 +121,39 @@ export const RevokeBinding: Story = {
 		await userEvent.click(
 			within(canvasElement).getByRole("button", { name: /Revoke/ }),
 		);
+	},
+};
+
+export const StaleRevoke: Story = {
+	render: function FailedRefresh(args) {
+		const [error, setError] = useState<Error>();
+		return (
+			<div
+				onClickCapture={() =>
+					setError(new Error("Could not refresh the compute inventory."))
+				}
+			>
+				<ForkComputeView {...args} error={error} />
+			</div>
+		);
+	},
+	play: RevokeBinding.play,
+};
+
+export const WorkspacePage: Story = {
+	args: {
+		page: 2,
+		inventory: {
+			can_manage: true,
+			workspace_count: 51,
+			instances: [MockComputeWorkspace],
+		},
+	},
+};
+
+export const EmptiedWorkspacePage: Story = {
+	args: {
+		page: 2,
+		inventory: { can_manage: true, workspace_count: 50, instances: [] },
 	},
 };

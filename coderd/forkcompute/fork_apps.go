@@ -35,8 +35,8 @@ var (
 	appCommit      = regexp.MustCompile(`^[a-f0-9]{40}$`)
 )
 
-// Targets, site-scoped credentials and builder trust roots are paired by
-// the deployment operator. No URL or credential selector comes from a caller.
+// Profiles select a site. Only the operator sets its endpoints, credentials
+// and builder trust root.
 type appTarget struct {
 	OrganizationID uuid.UUID   `json:"organization_id"`
 	Site           string      `json:"site"`
@@ -67,7 +67,7 @@ type appsAdapter struct {
 	client  *http.Client
 }
 
-// NewApps registers the external deploy protocols. Unconfigured sites fail closed.
+// NewApps returns deployment adapters that reject unconfigured sites.
 func NewApps() []Adapter {
 	targets := make(map[string]appTarget)
 	var config []appTarget

@@ -17,7 +17,7 @@ const (
 	appLoginCookie = "__Host-app-login"
 )
 
-// AppGatewayConfig is the per-site configuration of an independent gateway.
+// AppGatewayConfig ties a private origin to one compute instance.
 type AppGatewayConfig struct {
 	OrganizationID uuid.UUID `json:"organization_id"`
 	InstanceID     uuid.UUID `json:"instance_id"`

@@ -11724,24 +11724,24 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 
 ### Properties
 
-| Name          | Type                                                                | Required | Restrictions | Description |
-|---------------|---------------------------------------------------------------------|----------|--------------|-------------|
-| `bindings`    | array of [codersdk.ForkComputeBinding](#codersdkforkcomputebinding) | false    |              |             |
-| `cost`        | integer                                                             | false    |              |             |
-| `health`      | string                                                              | false    |              |             |
-| `id`          | string                                                              | false    |              |             |
-| `lifetime`    | string                                                              | false    |              |             |
-| `limits`      | string                                                              | false    |              |             |
-| `management`  | string                                                              | false    |              |             |
-| `name`        | string                                                              | false    |              |             |
-| `observed_at` | string                                                              | false    |              |             |
-| `operations`  | array of string                                                     | false    |              |             |
-| `operator`    | string                                                              | false    |              |             |
-| `owner`       | string                                                              | false    |              |             |
-| `profile`     | string                                                              | false    |              |             |
-| `type`        | string                                                              | false    |              |             |
-| `usage`       | integer                                                             | false    |              |             |
-| `version`     | integer                                                             | false    |              |             |
+| Name          | Type                                                                | Required | Restrictions | Description                                                             |
+|---------------|---------------------------------------------------------------------|----------|--------------|-------------------------------------------------------------------------|
+| `bindings`    | array of [codersdk.ForkComputeBinding](#codersdkforkcomputebinding) | false    |              |                                                                         |
+| `cost`        | integer                                                             | false    |              | Cost is measured in millionths of a US dollar. Omitted cost is unknown. |
+| `health`      | string                                                              | false    |              |                                                                         |
+| `id`          | string                                                              | false    |              |                                                                         |
+| `lifetime`    | string                                                              | false    |              |                                                                         |
+| `limits`      | string                                                              | false    |              |                                                                         |
+| `management`  | string                                                              | false    |              |                                                                         |
+| `name`        | string                                                              | false    |              |                                                                         |
+| `observed_at` | string                                                              | false    |              |                                                                         |
+| `operations`  | array of string                                                     | false    |              |                                                                         |
+| `operator`    | string                                                              | false    |              |                                                                         |
+| `owner`       | string                                                              | false    |              |                                                                         |
+| `profile`     | string                                                              | false    |              |                                                                         |
+| `type`        | string                                                              | false    |              |                                                                         |
+| `usage`       | integer                                                             | false    |              | Usage is measured in bytes. An omitted value means unreported usage.    |
+| `version`     | integer                                                             | false    |              |                                                                         |
 
 ## codersdk.ForkComputeInventory
 

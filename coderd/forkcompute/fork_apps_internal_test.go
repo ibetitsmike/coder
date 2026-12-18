@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,6 @@ import (
 	"golang.org/x/xerrors"
 )
 
-// Per-client transports avoid changing process-wide trust roots or environment.
 type appTransport func(*http.Request) *httptest.ResponseRecorder
 
 func (f appTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r).Result(), nil }
@@ -50,6 +50,7 @@ func TestAppRelease(t *testing.T) {
 	endpoint := "https://operator.example.net/v1/sites/internal/" + g.Instance.OrganizationID.String() + "/" + g.Instance.ID.String() + "/"
 	var promotions []string
 	var staged []string
+	privateStage := true
 	healthy := true
 	a.client.Transport = appTransport(func(r *http.Request) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -70,8 +71,10 @@ func TestAppRelease(t *testing.T) {
 			response["cost"] = 243
 		case endpoint + "stage":
 			require.Equal(t, fmt.Sprintf("sha256:%x", sha256.Sum256(request.Bundle)), request.Revision)
+			response["private"] = privateStage
 			staged = append(staged, request.Revision)
 		case endpoint + "probe":
+			require.True(t, privateStage, "must not probe public staging")
 			response["healthy"] = healthy
 		case endpoint + "promote":
 			require.NotNil(t, request.Expected)
@@ -116,6 +119,11 @@ func TestAppRelease(t *testing.T) {
 	g.Binding.Operation = "app.rollback"
 	require.Equal(t, http.StatusOK, postApp(a, g, rollback).Code)
 	require.Equal(t, []string{staged[0], staged[2], staged[0]}, promotions)
+
+	privateStage = false
+	g.Path, g.Binding.Operation = "publish", "app.publish"
+	require.Equal(t, http.StatusBadGateway, postApp(a, g, `{"expected_generation":3,"bundle":"djM="}`).Code)
+	require.Len(t, promotions, 3)
 
 	admin := Grant{Admin: true, Profile: g.Profile, Instance: g.Instance, Path: "status"}
 	require.Equal(t, http.StatusOK, postApp(a, admin, `{}`).Code)
@@ -249,6 +257,15 @@ func TestAppGateway(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, login.Code)
 	callback := login.Header().Get("Location")
 	require.Equal(t, http.StatusForbidden, visit(strings.Replace(callback, "state=", "state=x", 1), cookie).Code)
+	other := visit(site.Gateway+"/_coder/login/"+g.Binding.ID.String(), nil)
+	otherLogin, err := other.Result().Location()
+	require.NoError(t, err)
+	mixed, err := url.Parse(callback)
+	require.NoError(t, err)
+	query := mixed.Query()
+	query.Set("state", otherLogin.Query().Get("state"))
+	mixed.RawQuery = query.Encode()
+	require.Equal(t, http.StatusForbidden, visit(mixed.String(), other.Result().Cookies()[0]).Code)
 	gateway.GatewayToken = uuid.NewString()
 	require.Equal(t, http.StatusForbidden, visit(callback, cookie).Code)
 	gateway.GatewayToken = c.GatewayToken

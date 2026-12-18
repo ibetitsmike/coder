@@ -19,7 +19,7 @@ func ValidHost(name string) bool {
 	return len(name) <= 253 && host.MatchString(name)
 }
 
-// ValidNamespace checks a single module namespace.
+// ValidNamespace checks syntax, not access.
 func ValidNamespace(name string) bool {
 	return part.MatchString(name)
 }

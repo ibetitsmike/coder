@@ -6,29 +6,19 @@ import {
 	revokeComputeBinding,
 } from "#/api/forkCompute";
 
-/** Maximum workspace page size supported by the inventory API. */
-export const computePageSize = 50;
-
-const inventoryKey = (organizationId: string) => [
-	"organization",
-	organizationId,
-	"compute",
-];
+/** Only the first page can contain instances with adapter actions. */
+export const computeInventoryKey = (organizationId: string, page = 1) =>
+	["organization", organizationId, "compute", page] as const;
 
 /** Refresh server-assessed health as observations age. */
-export const computeInventory = (organizationId: string, page = 1) =>
+export const computeInventory = (organizationId: string, page: number) =>
 	queryOptions({
-		queryKey: [...inventoryKey(organizationId), page],
-		// Never redisplay an inactive page after another page was denied.
+		queryKey: computeInventoryKey(organizationId, page),
+		// Discard inactive pages because a denial replaces only the requested page.
 		gcTime: 0,
 		queryFn: async ({ signal }) => {
 			try {
-				return await getComputeInventory(
-					organizationId,
-					(page - 1) * computePageSize,
-					computePageSize,
-					signal,
-				);
+				return await getComputeInventory(organizationId, page, signal);
 			} catch (error) {
 				const status = isAxiosError(error) ? error.response?.status : undefined;
 				if (status === 401 || status === 403 || status === 404) {
@@ -41,7 +31,7 @@ export const computeInventory = (organizationId: string, page = 1) =>
 		refetchInterval: 60_000,
 	});
 
-/** Even an unsuccessful probe can update health. */
+/** A conflict means inventory may be stale. */
 export const updateComputeInventory = (
 	client: QueryClient,
 	organizationId: string,
@@ -51,8 +41,13 @@ export const updateComputeInventory = (
 			"instanceId" in action
 				? probeComputeInstance(organizationId, action.instanceId)
 				: revokeComputeBinding(organizationId, action.bindingId),
-		onSettled: () =>
-			client.invalidateQueries({
-				queryKey: inventoryKey(organizationId),
-			}),
+		onSettled: async () => {
+			const firstPage = {
+				queryKey: computeInventoryKey(organizationId),
+				exact: true,
+			};
+			// Invalidation can reuse an in-flight initial load and miss the mutation.
+			await client.cancelQueries(firstPage);
+			await client.invalidateQueries(firstPage);
+		},
 	});

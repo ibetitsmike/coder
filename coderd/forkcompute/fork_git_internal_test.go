@@ -55,12 +55,15 @@ func TestGitAuthorities(t *testing.T) {
 	for _, invalid := range []string{
 		deployment(other, another, first),
 		deployment(other, origin, second),
-		deployment(org, another, second),
 		deployment(other, another+"/path", second),
 		deployment(other, "http://other.example", second),
 	} {
 		require.Error(t, config(invalid).ValidateProfile(p))
 	}
+	duplicate := config(deployment(org, another, second))
+	require.Error(t, duplicate.ValidateProfile(p))
+	p.Settings = json.RawMessage(`{"endpoint":"https://other.example"}`)
+	require.Error(t, duplicate.ValidateProfile(p))
 	p.Settings = json.RawMessage(`{"endpoint":"https://git.example","key_file":"/wrong"}`)
 	require.Error(t, a.ValidateProfile(p))
 }
@@ -68,7 +71,7 @@ func TestGitAuthorities(t *testing.T) {
 func TestGitOpenStorage(t *testing.T) {
 	t.Parallel()
 	key, file := gitSigningKey(t)
-	// Verify what v0.20.0 receives, independently of the adapter's claim type.
+	// Use a separate claims type to catch wire-format regressions.
 	verify := func(raw, repo, scope string) {
 		token, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.ES256})
 		if !assert.NoError(t, err) {
@@ -160,13 +163,17 @@ func TestGitOpenStorage(t *testing.T) {
 	withPath.Path = "/api/v1/repos"
 	execute(withPath, body, http.StatusForbidden)
 	execute(g, `{"repository":"source"}`, http.StatusForbidden)
-	execute(g, strings.Replace(body, "source.git", "other.git", 1), http.StatusForbidden)
+	otherURL := strings.Replace(body, "source.git", "other.git", 1)
+	execute(g, otherURL, http.StatusForbidden)
+	unlisted := g
+	unlisted.Binding.Scope = "other"
+	execute(unlisted, otherURL, http.StatusForbidden)
 	execute(g, strings.Replace(body, "}", `,"chat_id":"forged"}`, 1), http.StatusForbidden)
 	g.Binding.Operation = "push"
 	g.Binding.Scope = "source@tasks/a"
 	g.Binding.ExpiresAt = time.Now().Add(30 * time.Second)
 	verify(execute(g, body, http.StatusOK), "source", "git:write")
-	for _, scope := range []string{"source", "source@main", "source@tasks/*", "other@tasks/a"} {
+	for _, scope := range []string{"source", "source@main", "source@tasks/*"} {
 		invalid := g
 		invalid.Binding.Scope = scope
 		execute(invalid, body, http.StatusForbidden)

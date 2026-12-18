@@ -35,8 +35,7 @@ type computeAPI struct {
 	gatewayCatalogs *tlru.Cache[uuid.UUID, gatewayCatalog]
 }
 
-// Only the gateway reads shared snapshots. Mutation handlers always decode
-// private catalogs, and authorization decisions are never cached.
+// Gateway requests may share read-only catalog snapshots, not authorization decisions.
 type gatewayCatalog struct {
 	revision int64
 	catalog  forkcompute.Catalog
@@ -379,8 +378,7 @@ func (c computeAPI) membership(ctx context.Context, org, user uuid.UUID) (string
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprint(m.CreatedAt.UnixMicro(), m.UpdatedAt.UnixMicro(), m.Roles, rows[0].GlobalRoles)))), rows[0].IsServiceAccount
 }
 
-// The runner authenticates with its own API token, never the workspace owner
-// or a caller-supplied chat ID. Pinning the turn also rejects a later resume.
+// A task grant is valid only for the chat turn pinned at delegation.
 func (c computeAPI) turn(ctx context.Context, org, task uuid.UUID) string {
 	//nolint:gocritic // Resolve only the execution's identity, before assuming its owner.
 	chat, err := c.Database.GetChatByID(dbauthz.AsSystemRestricted(ctx), task)
@@ -470,8 +468,7 @@ func (c computeAPI) bind(w http.ResponseWriter, r *http.Request, s *computeSessi
 	c.save(w, r, s, d.Binding)
 }
 
-// Until compute has its own API key scope, organization read permission
-// must not turn a restricted token into an external credential.
+// Organization read access must not let a restricted token mint external credentials.
 func computeExecutionKey(key database.APIKey) bool {
 	return key.Scopes.Has(database.ApiKeyScopeCoderAll) && slices.Contains(key.AllowList, rbac.AllowListAll())
 }

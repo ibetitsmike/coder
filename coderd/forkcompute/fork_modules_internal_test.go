@@ -138,8 +138,7 @@ func TestModuleUploadStorageFailure(t *testing.T) {
 	store, err := m.open(t.Context(), g.Profile, cfg)
 	require.NoError(t, err)
 	require.NoError(t, store.lock.Close())
-	// A directory at the archive destination prevents atomic replacement,
-	// even when the test runs as root.
+	// A directory blocks the archive rename even when running as root.
 	require.NoError(t, os.Mkdir(store.file(testModuleScope), 0o700))
 	resp := moduleRequest(m, g, http.MethodPost, "/upload/"+testModuleScope, moduleZip(t, `variable "cidr" {}`))
 	require.Equal(t, http.StatusServiceUnavailable, resp.Code, "archive persistence failure: %s", resp.Body)
@@ -210,6 +209,19 @@ func TestModulePullThrough(t *testing.T) {
 			}
 			return w.Result(), nil
 		})}
+		cfg, err := m.policy(g.Profile)
+		require.NoError(t, err)
+		store, err := m.open(t.Context(), g.Profile, cfg)
+		require.NoError(t, err)
+		require.NoError(t, store.lock.Close())
+		blocked := store.file(testModuleScope)
+		require.NoError(t, os.Mkdir(blocked, 0o700))
+		failed := moduleRequest(m, g, http.MethodGet, testModuleAddr+"versions", nil)
+		require.Equal(t, http.StatusServiceUnavailable, failed.Code)
+		require.NotContains(t, failed.Body.String(), m.dir)
+		require.NoError(t, os.Remove(blocked))
+		artifacts.Store(0)
+
 		var wg sync.WaitGroup
 		start := make(chan struct{})
 		for range 2 {
@@ -270,6 +282,7 @@ func TestModuleProtocol(t *testing.T) {
 	credential := org + ":" + binding + ":session"
 	handler := moduleProtocol(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/api/v2/organizations/"+org+"/compute/execute/"+binding+testModuleAddr+"1.2.0/module.zip", r.RequestURI)
+		require.Empty(t, r.URL.RawQuery)
 		require.Equal(t, "session", r.Header.Get("Coder-Session-Token"))
 		require.Empty(t, r.Header.Get("Authorization"))
 		require.Empty(t, r.Header.Get("Cookie"))

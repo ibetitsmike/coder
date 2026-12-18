@@ -4,11 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "react-query";
 import { getErrorMessage } from "#/api/errors";
 import {
 	computeInventory,
-	computePageSize,
 	updateComputeInventory,
 } from "#/api/queries/forkCompute";
 import { EmptyState } from "#/components/EmptyState/EmptyState";
-import { PaginationWidgetBase } from "#/components/PaginationWidget/PaginationWidgetBase";
 import { toast } from "#/components/Toaster/toast";
 import { useDashboard } from "#/modules/dashboard/useDashboard";
 import { useOrganizationSettings } from "#/modules/management/OrganizationSettingsLayout";
@@ -16,7 +14,7 @@ import NotFoundPage from "#/pages/NotFoundPage/NotFoundPage";
 import { pageTitle } from "#/utils/page";
 import { ForkComputeView } from "./ForkComputeView";
 
-/** Loads the organization inventory only when the fork-compute experiment is enabled. */
+/** Disabled deployments return a not-found page without requesting the inventory. */
 const ForkComputePage: React.FC = () => {
 	const { organization } = useOrganizationSettings();
 	const { experiments } = useDashboard();
@@ -48,48 +46,37 @@ const Inventory: React.FC<InventoryProps> = ({ organizationId }) => {
 	const [page, setPage] = useState(1);
 	const { data, error } = useQuery(computeInventory(organizationId, page));
 	const denied = data && "denied" in data;
-	const inventory = denied ? undefined : data;
-	const count = inventory?.workspace_count ?? 0;
 	const update = useMutation(
 		updateComputeInventory(queryClient, organizationId),
 	);
 	return (
-		<>
-			<ForkComputeView
-				inventory={inventory}
-				error={denied ? data.denied : error}
-				pending={update.isPending}
-				onProbe={(instanceId) =>
-					update.mutate(
-						{ instanceId },
-						{
-							onSuccess: () => toast.success("Probe complete."),
-							onError: (error) =>
-								toast.error(mutationError(error, "Probe failed.")),
-						},
-					)
-				}
-				onRevoke={(bindingId) =>
-					update.mutate(
-						{ bindingId },
-						{
-							onSuccess: () => toast.success("Binding revoked."),
-							onError: (error) =>
-								toast.error(mutationError(error, "Failed to revoke binding.")),
-						},
-					)
-				}
-			/>
-			{!denied && (
-				<PaginationWidgetBase
-					currentPage={page}
-					pageSize={computePageSize}
-					totalRecords={count}
-					totalPages={Math.max(page, Math.ceil(count / computePageSize))}
-					onPageChange={setPage}
-				/>
-			)}
-		</>
+		<ForkComputeView
+			inventory={denied ? undefined : data}
+			error={error ?? (denied ? data.denied : null)}
+			page={page}
+			onPageChange={setPage}
+			pending={update.isPending}
+			onProbe={(instanceId) =>
+				update.mutate(
+					{ instanceId },
+					{
+						onSuccess: () => toast.success("Probe complete."),
+						onError: (error) =>
+							toast.error(mutationError(error, "Probe failed.")),
+					},
+				)
+			}
+			onRevoke={(bindingId) =>
+				update.mutate(
+					{ bindingId },
+					{
+						onSuccess: () => toast.success("Binding revoked."),
+						onError: (error) =>
+							toast.error(mutationError(error, "Failed to revoke binding.")),
+					},
+				)
+			}
+		/>
 	);
 };
 

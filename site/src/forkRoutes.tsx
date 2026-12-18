@@ -18,6 +18,10 @@ const ForkAvailableAgentsPage = lazy(
 		),
 );
 
+const ForkComputePage = lazy(
+	() => import("./pages/OrganizationSettingsPage/ForkComputePage"),
+);
+
 const ForkOrganizationAgentDefinitionsPage = lazy(
 	() =>
 		import(
@@ -60,4 +64,9 @@ export const forkAISettingsRoutes = (
 		<Route path="plugin-packs" element={<ForkPluginPacksPage />} />
 		<Route path="workflows" element={<ForkWorkflowsPage />} />
 	</>
+);
+
+/** Routes nested under /organizations/:organization. */
+export const forkOrganizationSettingsRoutes = (
+	<Route path="compute" element={<ForkComputePage />} />
 );

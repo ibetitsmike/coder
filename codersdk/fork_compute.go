@@ -16,12 +16,15 @@ type ForkComputeBinding struct {
 	ExpiresAt  time.Time `json:"expires_at"`
 }
 
-// ForkComputeObservation records the last attempted probe, not the last successful one.
+// ForkComputeObservation reflects the latest build for a workspace or the
+// latest probe attempt for an external instance, including a failed probe.
 type ForkComputeObservation struct {
 	Health     string    `json:"health"`
 	ObservedAt time.Time `json:"observed_at,omitempty,omitzero"`
-	Usage      *int64    `json:"usage,omitempty"`
-	Cost       *int64    `json:"cost,omitempty"`
+	// Usage is measured in bytes. An omitted value means unreported usage.
+	Usage *int64 `json:"usage,omitempty"`
+	// Cost is measured in millionths of a US dollar. Omitted cost is unknown.
+	Cost *int64 `json:"cost,omitempty"`
 }
 
 // ForkComputeInstance excludes adapter settings and execution proofs.

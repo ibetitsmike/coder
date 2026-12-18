@@ -71,8 +71,9 @@ describe("formatCostMicros", () => {
 		expect(formatCostMicros(123_456)).toBe("$0.12");
 	});
 
-	it("formats sub-cent values with four decimals", () => {
+	it("formats sub-cent values with four decimals unless exact precision is requested", () => {
 		expect(formatCostMicros(500)).toBe("$0.0005");
+		expect(formatCostMicros(1, "exact")).toBe("$0.000001");
 	});
 
 	it("falls back to zero for invalid numeric values", () => {

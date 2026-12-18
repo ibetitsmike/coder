@@ -1,25 +1,33 @@
+import { getOffset } from "#/components/PaginationWidget/utils";
 import { API } from "./api";
-
 import type { ForkComputeInventory } from "./typesGenerated";
+
+/** The workspace limit excludes external instances on the first page. */
+export const computePageSize = 50;
 
 const computePath = (organizationId: string) =>
 	`/api/v2/organizations/${organizationId}/compute`;
 
-/** Loads the instances visible to the current viewer. */
+/** Inventory pages start at 1. */
 export const getComputeInventory = async (
 	organizationId: string,
-	offset: number,
-	limit: number,
+	page: number,
 	signal: AbortSignal,
 ) => {
 	const response = await API.getAxiosInstance().get<ForkComputeInventory>(
 		computePath(organizationId),
-		{ signal, params: { offset, limit } },
+		{
+			signal,
+			params: {
+				offset: getOffset(page, computePageSize),
+				limit: computePageSize,
+			},
+		},
 	);
 	return response.data;
 };
 
-/** Requests a fresh observation from the instance's adapter. */
+/** A successful probe request can record degraded health. */
 export const probeComputeInstance = async (
 	organizationId: string,
 	instanceId: string,

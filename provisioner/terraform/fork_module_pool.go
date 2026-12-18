@@ -20,9 +20,8 @@ import (
 	"github.com/coder/coder/v2/coderd/forkcompute/moduleref"
 )
 
-// ModulePool grants pool-only access. All admitted templates and their authors
-// must be trusted with the mounted credential. Use a dedicated provisioner key,
-// isolated filesystem and network egress policy, never a shared provisioner.
+// ModulePool requires trusting each admitted template author with its credential.
+// Use a dedicated provisioner key, isolated filesystem and egress policy.
 type ModulePool struct {
 	host      string
 	binding   string
@@ -101,9 +100,8 @@ func (p *ModulePool) admitted(id, version string, source []byte) bool {
 	return err == nil && v != uuid.Nil && p.imports[sha256.Sum256(source)]
 }
 
-// Keep module installation separate from provider init. A CLI provider mirror
-// does not govern modules. The registry rejects nested sources before serving
-// an archive, so the only module requests come from the reviewed root files.
+// Provider mirrors do not restrict module sources. Fetch modules separately
+// to keep registry credentials out of the provider initialization environment.
 func (p *ModulePool) fetch(ctx, killCtx context.Context, e *executor) (err error) {
 	modules, err := p.scan(e.files.WorkDirectory())
 	if err != nil || len(modules) == 0 {
@@ -128,9 +126,9 @@ func (p *ModulePool) fetch(ctx, killCtx context.Context, e *executor) (err error
 	if err := os.WriteFile(netrc, fmt.Appendf(nil, "machine %s login terraform password %s\n", p.host, credential), 0o600); err != nil {
 		return errors.New("cannot write Terraform module pool credential")
 	}
-	// Terraform reads TF_TOKEN for discovery, but go-getter uses netrc for
-	// archives. Keep both and any downloader output out of provider processes
-	// and job logs. Refuse ordinary HTTP(S) egress outside the trusted host.
+	// Terraform uses TF_TOKEN for registry requests, but go-getter reads
+	// .netrc for archives. Discard download output to avoid logging secrets.
+	// Proxy settings do not replace network isolation.
 	name := strings.NewReplacer("-", "__", ".", "_").Replace(p.host)
 	env := []string{
 		"HOME=" + home,

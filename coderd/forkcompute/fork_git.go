@@ -136,7 +136,7 @@ func (a *gitAdapter) repositories(p Profile, i Instance) (gitRepositories, error
 	}
 	repos := make(gitRepositories)
 	for _, repo := range cfg.Repositories {
-		// OpenStorage reserves org for organization grants and repo_ for IDs.
+		// Avoid confusing a name with OpenStorage's org sentinel or a repo_ ID.
 		if _, exists := repos[repo.Name]; exists || repo.Name == "org" || strings.HasPrefix(repo.Name, "repo_") || !gitSegment.MatchString(repo.Name) || strings.Contains(repo.Name, "..") {
 			return nil, errors.New("invalid Git repository name")
 		}

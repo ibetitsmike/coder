@@ -34013,6 +34013,7 @@ const docTemplate = `{
                     }
                 },
                 "cost": {
+                    "description": "Cost is measured in millionths of a US dollar. Omitted cost is unknown.",
                     "type": "integer"
                 },
                 "health": {
@@ -34055,6 +34056,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "usage": {
+                    "description": "Usage is measured in bytes. An omitted value means unreported usage.",
                     "type": "integer"
                 },
                 "version": {

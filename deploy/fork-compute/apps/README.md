@@ -86,7 +86,8 @@ Return HTTP 200 with only the fields below on success, otherwise a non-success s
    Atomically verify health and generation and switch the stable private origin, incrementing generation by one.
    For rollback allow only retained previously healthy deployments of this app.
    On conflict return 409 without switching. Preserve the previous live revision on failed deployment.
-4. `status`: Accept `{}`. Like `promote`, return the current `revision`, `generation`, `healthy`, `private` and optional integer `usage` and `cost`.
+4. `status`: Accept `{}`. Like `promote`, return the current `revision`, `generation`, `healthy`, `private` and optional integer `usage` (bytes) and `cost` (millionths of a US dollar).
+   Omit either metric if the operator cannot report it.
 
 ## Run the gateway separately
 

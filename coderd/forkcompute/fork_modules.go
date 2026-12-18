@@ -26,7 +26,10 @@ const (
 	modulePrefix = "v1/modules/"
 )
 
-var errModulePolicy = errors.New("invalid module registry policy")
+var (
+	errModulePolicy        = errors.New("invalid module registry policy")
+	errRegistryUnavailable = errors.New("registry unavailable")
+)
 
 type moduleRegistry struct {
 	dir    string
@@ -48,8 +51,8 @@ type moduleUpstream struct {
 	Origins    []string `json:"download_origins"`
 }
 
-// NewModules configures the built-in module registry. Without dedicated
-// deployment hosts and storage, no profiles can be activated.
+// NewModules disables module profiles unless a registry host and an absolute
+// storage path are configured.
 func NewModules() Adapter {
 	return &moduleRegistry{
 		dir:    os.Getenv("CODER_COMPUTE_MODULE_DIR"),
@@ -112,8 +115,7 @@ func (m *moduleRegistry) ValidateInstance(p Profile, i Instance) error {
 	return Decode(i.Settings, &struct{}{})
 }
 
-// ScanModuleSource suggests a source for the next template version. It does
-// not resolve versions, contact registries or approve any content.
+// ScanModuleSource suggests a registry address without resolving or approving it.
 func ScanModuleSource(source, version, host string) (string, error) {
 	registry, address, _ := strings.Cut(source, "/")
 	if moduleref.ValidHost(registry) && registry != "github.com" && registry != "bitbucket.org" {
@@ -174,10 +176,8 @@ func (m *moduleRegistry) Probe(ctx context.Context, p Profile, _ Instance) (Obse
 	return Observation{Health: "healthy", Usage: &store.used}, nil
 }
 
-// ModuleProtocol dedicates configured hosts to Terraform. The pool supplies
-// a bearer credential for Terraform and the same password via .netrc for
-// go-getter. Discovery is public. Module metadata and ZIP requests go
-// through API RBAC.
+// ModuleProtocol exposes public Terraform discovery on dedicated hosts and
+// routes metadata and archive requests through compute authorization.
 func ModuleProtocol(next http.Handler) http.Handler {
 	hosts := strings.Split(os.Getenv("CODER_COMPUTE_MODULE_HOSTS"), ",")
 	return moduleProtocol(next, hosts)
@@ -234,119 +234,145 @@ func (m *moduleRegistry) Execute(w http.ResponseWriter, r *http.Request, g Grant
 		http.Error(w, "invalid registry", http.StatusForbidden)
 		return
 	}
-	admin := g.Admin && g.Binding.ID == uuid.Nil && r.Method == http.MethodPost
-	var operation, address, version string
-	var body []byte
-	if admin {
-		var ref string
-		operation, ref, _ = strings.Cut(g.Path, "/")
-		address, version, _ = strings.Cut(ref, "@")
-		if operation == "render" && cfg.validateRead(Binding{Operation: moduleRead, Scope: ref}) == nil {
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			_, _ = fmt.Fprintf(w, "module \"example\" {\n  source  = %q\n  version = %q\n}\n", cfg.Host+"/"+address, version)
-			return
-		}
-		if cfg.Policy != "private" || !moduleref.Valid(address, version) {
-			http.Error(w, "invalid private module", http.StatusBadRequest)
-			return
-		}
-		switch operation {
-		case "upload":
-			body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, moduleMaxArchive))
-			if err != nil {
-				http.Error(w, "invalid module body", http.StatusBadRequest)
-				return
-			}
-		case "publish":
-			body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
-			if err != nil {
-				http.Error(w, errModuleDigest.Error(), http.StatusConflict)
-				return
-			}
-		case "review":
-		default:
-			http.NotFound(w, r)
-			return
-		}
-	} else {
-		if r.Host != cfg.Host || r.Method != http.MethodGet || g.Binding.ID == uuid.Nil ||
-			g.Binding.InstanceID != g.Instance.ID || cfg.validateRead(g.Binding) != nil {
-			http.Error(w, "registry access denied", http.StatusForbidden)
-			return
-		}
-		address, version, _ = strings.Cut(g.Binding.Scope, "@")
-		base := modulePrefix + address + "/"
-		switch g.Path {
-		case base + "versions":
-			operation = "versions"
-		case base + version + "/download":
-			operation = "download"
-		case base + version + "/module.zip":
-			operation = "archive"
-		default:
-			http.NotFound(w, r)
-			return
-		}
-	}
-	store, err := m.open(r.Context(), g.Profile, cfg)
-	if err != nil {
-		http.Error(w, "registry unavailable", http.StatusServiceUnavailable)
+	if g.Admin && g.Binding.ID == uuid.Nil && r.Method == http.MethodPost {
+		m.manage(w, r, g, cfg)
 		return
 	}
-	key := address + "@" + version
+	if r.Host != cfg.Host || r.Method != http.MethodGet || g.Binding.ID == uuid.Nil ||
+		g.Binding.InstanceID != g.Instance.ID || cfg.validateRead(g.Binding) != nil {
+		http.Error(w, "registry access denied", http.StatusForbidden)
+		return
+	}
+	key := g.Binding.Scope
+	address, version, _ := strings.Cut(key, "@")
+	base := modulePrefix + address + "/"
+	archivePath := base + version + "/module.zip"
+	var respond func(moduleRecord, []byte)
+	switch g.Path {
+	case base + "versions":
+		respond = func(moduleRecord, []byte) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"modules":[{"versions":[{"version":%q}]}]}`, version)
+		}
+	case base + version + "/download":
+		respond = func(moduleRecord, []byte) {
+			w.Header().Set("X-Terraform-Get", "https://"+cfg.Host+"/"+archivePath)
+			w.WriteHeader(http.StatusNoContent)
+		}
+	case archivePath:
+		respond = func(record moduleRecord, archive []byte) {
+			writeModuleArchive(w, record.SHA256, archive)
+		}
+	default:
+		http.NotFound(w, r)
+		return
+	}
 	var archive []byte
-	func() {
-		defer store.lock.Close()
-		if !admin {
-			err = store.resolve(r.Context(), m.client, address, version)
-			if err != nil {
-				return
-			}
+	record, err := m.withStore(r.Context(), g.Profile, cfg, key, func(store *moduleStore) error {
+		if err := store.resolve(r.Context(), m.client, address, version); err != nil {
+			return err
 		}
-		switch operation {
-		case "upload":
-			err = store.put(key, body, moduleRecord{})
-		case "publish":
-			err = store.publish(key, body)
-		case "review", "archive":
+		if g.Path == archivePath {
+			var err error
 			archive, err = store.readArchive(key)
+			return err
 		}
-	}()
+		return nil
+	})
 	if err != nil {
-		writeModuleError(w, operation, key, admin, err)
+		writeModuleError(w, "read", key, err)
 		return
 	}
-	record := store.records[key]
-	switch operation {
-	case "upload", "publish":
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(record)
-	case "versions":
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"modules":[{"versions":[{"version":%q}]}]}`, version)
-	case "download":
-		w.Header().Set("X-Terraform-Get", "https://"+cfg.Host+"/"+modulePrefix+address+"/"+version+"/module.zip")
-		w.WriteHeader(http.StatusNoContent)
-	case "review", "archive":
-		w.Header().Set("Content-Type", "application/zip")
-		w.Header().Set("X-Module-SHA256", record.SHA256)
-		_, _ = w.Write(archive)
-	}
+	respond(record, archive)
 }
 
-func writeModuleError(w http.ResponseWriter, operation, key string, admin bool, err error) {
+func (m *moduleRegistry) manage(w http.ResponseWriter, r *http.Request, g Grant, cfg modulePolicy) {
+	operation, key, _ := strings.Cut(g.Path, "/")
+	address, version, _ := strings.Cut(key, "@")
+	if operation == "render" && cfg.validateRead(Binding{Operation: moduleRead, Scope: key}) == nil {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = fmt.Fprintf(w, "module \"example\" {\n  source  = %q\n  version = %q\n}\n", cfg.Host+"/"+address, version)
+		return
+	}
+	if cfg.Policy != "private" || !moduleref.Valid(address, version) {
+		http.Error(w, "invalid private module", http.StatusBadRequest)
+		return
+	}
+	var action func(*moduleStore) error
+	var archive []byte
+	switch operation {
+	case "upload":
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, moduleMaxArchive))
+		if err != nil {
+			http.Error(w, "invalid module body", http.StatusBadRequest)
+			return
+		}
+		action = func(store *moduleStore) error { return store.put(key, body, moduleRecord{}) }
+	case "publish":
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
+		if err != nil {
+			http.Error(w, errModuleDigest.Error(), http.StatusConflict)
+			return
+		}
+		action = func(store *moduleStore) error { return store.publish(key, body) }
+	case "review":
+		action = func(store *moduleStore) error {
+			var err error
+			archive, err = store.readArchive(key)
+			return err
+		}
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	record, err := m.withStore(r.Context(), g.Profile, cfg, key, action)
+	if err != nil {
+		writeModuleError(w, operation, key, err)
+		return
+	}
+	if archive != nil {
+		writeModuleArchive(w, record.SHA256, archive)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(record)
+}
+
+// Keep request and response I/O outside the profile lock so slow clients
+// don't stall other imports.
+func (m *moduleRegistry) withStore(ctx context.Context, p Profile, cfg modulePolicy, key string, action func(*moduleStore) error) (moduleRecord, error) {
+	store, err := m.open(ctx, p, cfg)
+	if err != nil {
+		return moduleRecord{}, errRegistryUnavailable
+	}
+	defer store.lock.Close()
+	if err := action(store); err != nil {
+		return moduleRecord{}, err
+	}
+	return store.records[key], nil
+}
+
+func writeModuleArchive(w http.ResponseWriter, digest string, archive []byte) {
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("X-Module-SHA256", digest)
+	_, _ = w.Write(archive)
+}
+
+func writeModuleError(w http.ResponseWriter, operation, key string, err error) {
 	switch {
+	case errors.Is(err, errRegistryUnavailable):
+		http.Error(w, errRegistryUnavailable.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, errModuleMissing):
 		http.Error(w, "missing module "+key, http.StatusNotFound)
 	case errors.Is(err, errModuleIntegrity):
 		http.Error(w, errModuleIntegrity.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, errModuleNested):
 		status := http.StatusBadGateway
-		if admin {
+		if operation != "read" {
 			status = http.StatusConflict
 		}
 		http.Error(w, errModuleNested.Error(), status)
-	case !admin:
+	case operation == "read" && (errors.Is(err, errModulePolicy) || errors.Is(err, errModuleRejected)):
 		http.Error(w, "module unavailable or rejected", http.StatusBadGateway)
 	case errors.Is(err, errModuleRejected):
 		http.Error(w, errModuleRejected.Error(), http.StatusConflict)

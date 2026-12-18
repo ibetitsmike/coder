@@ -13,11 +13,10 @@ import (
 	"github.com/coder/coder/v2/codersdk"
 )
 
-// Registry contains only built-in protocol versions. A missing entry never
-// falls back to another version, including when reading an old catalog.
+// Registry maps exact protocol versions to adapters without fallback.
 type Registry map[string]Adapter
 
-// NewRegistry rejects ambiguous protocol versions at startup.
+// NewRegistry panics on empty or duplicate adapter types.
 func NewRegistry(adapters ...Adapter) Registry {
 	r := make(Registry, len(adapters))
 	for _, a := range adapters {
@@ -46,8 +45,7 @@ var (
 	label      = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$`)
 )
 
-// Catalog is updated by organization-scoped compare-and-swap. Bindings are
-// removed, never resurrected, when the target or trust policy changes.
+// Catalog changes use per-organization compare-and-swap to prevent lost updates.
 type Catalog struct {
 	Profiles     []Profile                 `json:"profiles"`
 	Instances    []Instance                `json:"instances"`
@@ -102,8 +100,8 @@ func (p Profile) adapter(r Registry, i Instance) Adapter {
 	return a
 }
 
-// Connect attaches an external instance or completes a frozen handover. The
-// operator, not coderd, must first back up, copy, verify and invalidate keys.
+// Connect attaches an instance or completes a frozen handover. The operator
+// handles backups, migration, verification and key revocation.
 func (c *Catalog) Connect(r Registry, i Instance) error {
 	if i.ID == uuid.Nil || !label.MatchString(i.Name) {
 		return ErrInvalid
@@ -130,8 +128,8 @@ func (c *Catalog) Connect(r Registry, i Instance) error {
 	return nil
 }
 
-// Freeze disconnects without deleting operator data. This must work even if
-// a particular adapter or its credentials are no longer installed.
+// Freeze revokes bindings without deleting operator data, even if the
+// adapter is unavailable.
 func (c *Catalog) Freeze(org, id uuid.UUID) error {
 	for _, i := range c.Instances {
 		if i.ID == id && i.OrganizationID == org {
@@ -146,7 +144,7 @@ func (c *Catalog) Freeze(org, id uuid.UUID) error {
 	return ErrInvalid
 }
 
-// Target returns the approved version for a live instance.
+// Target resolves the pinned profile and adapter for a connected instance.
 func (c Catalog) Target(r Registry, org, id uuid.UUID) (Adapter, Grant, error) {
 	for _, i := range c.Instances {
 		if i.ID != id || i.OrganizationID != org || c.Frozen[id] {

@@ -1,5 +1,5 @@
-// Command fork-git-credential exchanges an isolated workload's Coder session
-// for a one-minute OpenStorage credential. Enable credential.useHttpPath.
+// Command fork-git-credential exchanges a Coder session for up to one minute
+// of OpenStorage access. Git must send the path (credential.useHttpPath=true).
 package main
 
 import (

@@ -22,8 +22,7 @@ const (
 	appSessionTTL = 15 * time.Minute
 )
 
-// Codes and sessions are intentionally process-local. A replica switch or
-// restart requires another login, never a fallback to a workspace cookie.
+// Process-local app tickets require a new login after a restart or replica switch.
 var appTickets = struct {
 	sync.Mutex
 	nextGC  time.Time
@@ -101,8 +100,8 @@ type appSession struct {
 	Authorized bool   `json:"authorized"`
 }
 
-// AppGateway exchanges a single-use login code or checks an app-only
-// session. Resolve must freshly authorize the viewer on this exact binding.
+// AppGateway exchanges single-use codes or checks app sessions. The resolve
+// callback must reauthorize the viewer for this binding.
 func AppGateway(w http.ResponseWriter, r *http.Request, org, binding uuid.UUID, action string, resolve func(uuid.UUID) (Grant, error)) {
 	w.Header().Set("Cache-Control", "no-store")
 	var input appAuthorization

@@ -1,7 +1,9 @@
 import { cn } from "cn";
 import prettyBytes from "pretty-bytes";
-import { useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { computePageSize } from "#/api/forkCompute";
 import type {
+	ForkComputeBinding,
 	ForkComputeInstance,
 	ForkComputeInventory,
 } from "#/api/typesGenerated";
@@ -11,67 +13,141 @@ import { Button } from "#/components/Button/Button";
 import { ConfirmDialog } from "#/components/Dialog/ConfirmDialog/ConfirmDialog";
 import { EmptyState } from "#/components/EmptyState/EmptyState";
 import { Loader } from "#/components/Loader/Loader";
+import { PaginationWidgetBase } from "#/components/PaginationWidget/PaginationWidgetBase";
 import {
 	SettingsHeader,
 	SettingsHeaderDescription,
 	SettingsHeaderTitle,
 } from "#/components/SettingsHeader/SettingsHeader";
-import { microsToDollars } from "#/utils/currency";
+import { formatCostMicros } from "#/utils/currency";
 import { formatDate, parseDate } from "#/utils/time";
 
 type Actions = {
-	pending: boolean;
 	onProbe: (instanceId: string) => void;
 	onRevoke: (bindingId: string) => void;
 };
 
 type ForkComputeViewProps = Actions & {
+	pending: boolean;
 	inventory: ForkComputeInventory | undefined;
 	error: unknown;
+	page: number;
+	onPageChange: (page: number) => void;
 };
 
-/** Organization inventory for all compute types. */
+/** Keeps inventory navigation available when the last workspace on a later page disappears. */
 export const ForkComputeView: React.FC<ForkComputeViewProps> = ({
 	inventory,
 	error,
+	page,
+	onPageChange,
+	pending,
 	...actions
-}) => (
-	<>
-		<SettingsHeader>
-			<SettingsHeaderTitle>Compute</SettingsHeaderTitle>
-			<SettingsHeaderDescription>
-				Instances and consumer access in this organization. Usage and cost
-				reflect the last observation.
-			</SettingsHeaderDescription>
-		</SettingsHeader>
-		{Boolean(error) && (
-			<ErrorAlert error={error} showDebugDetail={false} className="mb-4" />
-		)}
-		{!inventory && !error && <Loader />}
-		{inventory &&
-			(inventory.instances.length === 0 ? (
-				<EmptyState message="No compute instances" />
-			) : (
-				<div className="flex flex-col gap-4">
-					{inventory.instances.map((instance) => (
-						<Instance
-							key={instance.id}
-							instance={instance}
-							canManage={inventory.can_manage}
-							stale={Boolean(error)}
-							{...actions}
-						/>
-					))}
+}) => {
+	const region = useRef<HTMLElement>(null);
+	const count = inventory?.workspace_count ?? 0;
+	const totalPages = Math.max(page, Math.ceil(count / computePageSize));
+	const statusId = useId();
+	const status = pending
+		? "Updating compute inventory…"
+		: inventory && error
+			? "Actions are unavailable until the inventory refreshes successfully."
+			: undefined;
+	const lastFocusedElement = useRef<HTMLElement | null>(null);
+	useLayoutEffect(() => {
+		const element = lastFocusedElement.current;
+		if (!element || (element.isConnected && !element.matches(":disabled"))) {
+			return;
+		}
+		lastFocusedElement.current = null;
+		if (
+			document.activeElement === document.body ||
+			document.activeElement === element
+		) {
+			region.current?.focus();
+		}
+	});
+	const controls: ActionControls = {
+		"aria-disabled": pending || Boolean(error),
+		"aria-describedby": status ? statusId : undefined,
+	};
+	return (
+		<section
+			aria-label="Compute inventory"
+			ref={region}
+			tabIndex={-1}
+			onFocusCapture={(event) => {
+				lastFocusedElement.current = event.target;
+			}}
+			onBlurCapture={({ target }) => {
+				queueMicrotask(() => {
+					if (
+						lastFocusedElement.current === target &&
+						document.activeElement !== target
+					) {
+						lastFocusedElement.current = null;
+					}
+				});
+			}}
+		>
+			<SettingsHeader>
+				<SettingsHeaderTitle>Compute</SettingsHeaderTitle>
+				<SettingsHeaderDescription>
+					Instances and consumer access in this organization. Usage and cost
+					reflect the last observation.
+				</SettingsHeaderDescription>
+			</SettingsHeader>
+			<p role="status" id={statusId} className="empty:m-0">
+				{status}
+			</p>
+			{Boolean(error) && (
+				<ErrorAlert error={error} showDebugDetail={false} className="mb-4" />
+			)}
+			{!inventory && !error && <Loader />}
+			{inventory &&
+				(inventory.instances.length === 0 ? (
+					<EmptyState
+						message={
+							page === 1 ? "No compute instances" : "No workspaces on this page"
+						}
+						description={
+							page > 1
+								? "Go to a previous page to see other compute instances."
+								: undefined
+						}
+					/>
+				) : (
+					<div className="flex flex-col gap-4">
+						{inventory.instances.map((instance) => (
+							<Instance
+								key={instance.id}
+								instance={instance}
+								canManage={inventory.can_manage}
+								stale={Boolean(error)}
+								inventoryRegion={region}
+								controls={controls}
+								{...actions}
+							/>
+						))}
+					</div>
+				))}
+			{totalPages > 1 && (
+				<div className="mt-4">
+					<PaginationWidgetBase
+						currentPage={page}
+						pageSize={computePageSize}
+						totalRecords={count}
+						totalPages={totalPages}
+						onPageChange={(nextPage) => {
+							region.current?.focus();
+							onPageChange(nextPage);
+						}}
+					/>
 				</div>
-			))}
-	</>
-);
-
-const usd = new Intl.NumberFormat("en-US", {
-	style: "currency",
-	currency: "USD",
-	maximumFractionDigits: 6,
-});
+			)}
+		</section>
+	);
+};
 
 const timestamp = (value: string | undefined) => {
 	const date = parseDate(value);
@@ -84,17 +160,25 @@ const timestamp = (value: string | undefined) => {
 		: "Unknown";
 };
 
+type ActionControls = {
+	"aria-disabled": boolean;
+	"aria-describedby": string | undefined;
+};
+
 type InstanceProps = Actions & {
+	controls: ActionControls;
 	instance: ForkComputeInstance;
 	canManage: boolean;
 	stale: boolean;
+	inventoryRegion: React.RefObject<HTMLElement | null>;
 };
 
 const Instance: React.FC<InstanceProps> = ({
 	instance,
 	canManage,
-	pending,
+	controls,
 	stale,
+	inventoryRegion,
 	onProbe,
 	onRevoke,
 }) => {
@@ -115,11 +199,10 @@ const Instance: React.FC<InstanceProps> = ({
 						variant="outline"
 						size="sm"
 						className="ml-auto"
-						aria-disabled={pending || stale}
-						aria-busy={pending}
+						{...controls}
 						aria-label={`Probe ${name || instance.id}`}
 						onClick={() => {
-							if (!pending && !stale) onProbe(instance.id);
+							if (!controls["aria-disabled"]) onProbe(instance.id);
 						}}
 					>
 						Probe
@@ -127,22 +210,32 @@ const Instance: React.FC<InstanceProps> = ({
 				)}
 			</header>
 			<InstanceMetadata instance={instance} />
-			<ConsumerBindings
-				instance={instance}
-				canManage={canManage}
-				pending={pending}
-				stale={stale}
-				onRevoke={onRevoke}
-				heading={heading}
-			/>
+			<h3 className="mt-4 mb-0 font-medium">
+				Consumer bindings ({instance.bindings.length})
+			</h3>
+			{instance.bindings.map((binding) => (
+				<BindingRow key={binding.id} binding={binding}>
+					{canManage && (
+						<RevokeBinding
+							binding={binding}
+							instanceName={name}
+							controls={controls}
+							stale={stale}
+							onRevoke={onRevoke}
+							heading={heading}
+							inventoryRegion={inventoryRegion}
+						/>
+					)}
+				</BindingRow>
+			))}
 		</article>
 	);
 };
 
-const InstanceMetadata: React.FC<Pick<InstanceProps, "instance">> = ({
-	instance,
-}) => {
-	const { observed_at, usage, cost, operations } = instance;
+type InstanceMetadataProps = Pick<InstanceProps, "instance">;
+
+const InstanceMetadata: React.FC<InstanceMetadataProps> = ({ instance }) => {
+	const { usage, cost } = instance;
 	return (
 		<dl
 			className={cn(
@@ -168,7 +261,7 @@ const InstanceMetadata: React.FC<Pick<InstanceProps, "instance">> = ({
 			</div>
 			<div>
 				<dt>Last observed</dt>
-				<dd>{timestamp(observed_at)}</dd>
+				<dd>{timestamp(instance.observed_at)}</dd>
 			</div>
 			<div>
 				<dt>Management</dt>
@@ -190,7 +283,7 @@ const InstanceMetadata: React.FC<Pick<InstanceProps, "instance">> = ({
 				<dt>Cost (USD)</dt>
 				<dd>
 					{cost !== undefined && Number.isFinite(cost)
-						? usd.format(microsToDollars(cost))
+						? formatCostMicros(cost, "exact")
 						: "Not reported"}
 				</dd>
 			</div>
@@ -200,70 +293,81 @@ const InstanceMetadata: React.FC<Pick<InstanceProps, "instance">> = ({
 			</div>
 			<div>
 				<dt>Operations</dt>
-				<dd>{operations.join(", ") || "None"}</dd>
+				<dd>{instance.operations.join(", ") || "None"}</dd>
 			</div>
 		</dl>
 	);
 };
 
-type ConsumerBindingsProps = Omit<InstanceProps, "onProbe"> & {
+type BindingRowProps = React.PropsWithChildren<{
+	binding: ForkComputeBinding;
+}>;
+
+const BindingRow: React.FC<BindingRowProps> = ({ binding, children }) => (
+	<div className="mt-2 flex flex-wrap items-center gap-2 border-t pt-2">
+		<div className="grow">
+			<strong>{binding.consumer}</strong> · {binding.operation} ·{" "}
+			{binding.scope || "Unspecified scope"}
+			<div className="text-xs text-content-secondary">
+				Expires: {timestamp(binding.expires_at)}
+			</div>
+		</div>
+		{children}
+	</div>
+);
+
+type RevokeBindingProps = Pick<
+	InstanceProps,
+	"controls" | "stale" | "onRevoke" | "inventoryRegion"
+> & {
+	binding: ForkComputeBinding;
+	instanceName: string;
 	heading: React.RefObject<HTMLHeadingElement | null>;
 };
 
-const ConsumerBindings: React.FC<ConsumerBindingsProps> = ({
-	instance: { bindings, name },
-	canManage,
-	pending,
+const focusDescription = (element: HTMLSpanElement | null) => element?.focus();
+
+const RevokeBinding: React.FC<RevokeBindingProps> = ({
+	binding,
+	instanceName,
+	controls,
 	stale,
+	inventoryRegion,
 	onRevoke,
 	heading,
 }) => {
-	const [selectedId, setSelectedId] = useState<string>();
-	const selected = bindings.find((binding) => binding.id === selectedId);
+	const [open, setOpen] = useState(false);
 	const trigger = useRef<HTMLButtonElement>(null);
 	return (
 		<>
-			<h3 className="mt-4 mb-0 text-sm font-medium">
-				Consumer bindings ({bindings.length})
-			</h3>
-			{bindings.map((binding) => (
-				<div
-					key={binding.id}
-					className="mt-2 flex flex-wrap items-center gap-2 border-t pt-2"
-				>
-					<div className="grow">
-						<strong>{binding.consumer}</strong> · {binding.operation} ·{" "}
-						{binding.scope || "Unspecified scope"}
-						<div className="text-xs text-content-secondary">
-							Expires: {timestamp(binding.expires_at)}
-						</div>
-					</div>
-					{canManage && (
-						<Button
-							size="sm"
-							variant="outline"
-							aria-label={`Revoke ${binding.operation} for ${binding.consumer} on ${name} (${binding.scope})`}
-							disabled={pending || stale}
-							onClick={(event) => {
-								trigger.current = event.currentTarget;
-								setSelectedId(binding.id);
-							}}
-						>
-							Revoke
-						</Button>
-					)}
-				</div>
-			))}
-			{canManage && selected && (
+			<Button
+				{...controls}
+				size="sm"
+				variant="outline"
+				aria-label={`Revoke ${binding.operation} for ${binding.consumer} on ${instanceName} (${binding.scope})`}
+				onClick={(event) => {
+					if (controls["aria-disabled"]) return;
+					trigger.current = event.currentTarget;
+					setOpen(true);
+				}}
+			>
+				Revoke
+			</Button>
+			{open && (
 				<ConfirmDialog
 					open
 					type="delete"
 					title="Revoke binding?"
 					description={
-						<span className="wrap-anywhere">
-							Revoke <strong>{selected.operation}</strong> for{" "}
-							<strong>{selected.consumer}</strong> on {name} ({selected.scope})?
-							This prevents renewal but does not delete the instance.
+						<span
+							className="block wrap-anywhere"
+							tabIndex={-1}
+							ref={stale ? focusDescription : undefined}
+						>
+							Revoke <strong>{binding.operation}</strong> for{" "}
+							<strong>{binding.consumer}</strong> on {instanceName} (
+							{binding.scope})? This prevents renewal but does not delete the
+							instance.
 							{stale && (
 								<span role="alert" className="mt-2 block">
 									The inventory is stale. You can revoke this binding once the
@@ -273,17 +377,20 @@ const ConsumerBindings: React.FC<ConsumerBindingsProps> = ({
 						</span>
 					}
 					confirmText="Revoke"
-					disabled={pending || stale}
-					onClose={() => setSelectedId(undefined)}
+					disabled={controls["aria-disabled"]}
+					onClose={() => setOpen(false)}
 					onConfirm={() => {
-						setSelectedId(undefined);
-						onRevoke(selected.id);
+						setOpen(false);
+						onRevoke(binding.id);
 					}}
 					onCloseAutoFocus={(event) => {
 						event.preventDefault();
 						const button = trigger.current;
-						if (button?.isConnected && !button.disabled) button.focus();
-						else heading.current?.focus();
+						if (button?.isConnected && button.ariaDisabled !== "true") {
+							button.focus();
+						} else {
+							(heading.current ?? inventoryRegion.current)?.focus();
+						}
 					}}
 				/>
 			)}

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -21,9 +23,9 @@ import (
 )
 
 func TestForkComputeAuthorization(t *testing.T) {
-	// The registry deployment settings are process-wide.
 	t.Setenv("CODER_COMPUTE_MODULE_HOSTS", "modules.example.org")
-	t.Setenv("CODER_COMPUTE_MODULE_DIR", t.TempDir())
+	moduleDir := filepath.Join(t.TempDir(), "registry")
+	t.Setenv("CODER_COMPUTE_MODULE_DIR", moduleDir)
 	ctx := testutil.Context(t, testutil.WaitLong)
 	db, ps := dbtestutil.NewDB(t)
 	admin := coderdtest.New(t, &coderdtest.Options{
@@ -103,6 +105,15 @@ func TestForkComputeAuthorization(t *testing.T) {
 	require.Len(t, probed, 1)
 	require.Equal(t, "healthy", probed[0].Health)
 	require.False(t, probed[0].ObservedAt.IsZero())
+	require.NoError(t, os.Rename(moduleDir, moduleDir+".backup"))
+	require.NoError(t, os.WriteFile(moduleDir, nil, 0o600))
+	call(admin, http.MethodPost, "/probes/"+instance.ID.String(), nil, 204, nil)
+	failed := inventory(member)
+	require.Len(t, failed, 1)
+	require.Equal(t, "degraded", failed[0].Health)
+	require.Nil(t, failed[0].Usage)
+	require.NoError(t, os.Remove(moduleDir))
+	require.NoError(t, os.Rename(moduleDir+".backup", moduleDir))
 	call(member, http.MethodDelete, "/bindings/"+access.ID.String(), nil, 403, nil)
 	version := coderdtest.CreateTemplateVersion(t, admin, org, nil)
 	coderdtest.AwaitTemplateVersionJobCompleted(t, admin, version.ID)
@@ -152,6 +163,12 @@ func TestForkComputeAuthorization(t *testing.T) {
 	_, forged := runner()
 	bind["consumer"] = service.ID
 	bind["task_id"] = chat.ID
+	limited, _ := dbgen.APIKey(t, db, database.APIKey{
+		UserID: service.ID, LoginType: database.LoginTypeToken, TokenName: testutil.GetRandomName(t),
+		Scopes: database.APIKeyScopes{"organization:read", "organization_member:read"},
+	})
+	bind["runner_key_id"] = limited.ID
+	call(admin, http.MethodPost, "/bindings", bind, 403, nil)
 	bind["runner_key_id"] = key
 	call(admin, http.MethodPost, "/bindings", bind, 201, &access)
 	require.Len(t, inventory(isolated), 1)
@@ -181,4 +198,15 @@ func TestForkComputeAuthorization(t *testing.T) {
 	require.Len(t, resumed, 1)
 	require.Equal(t, instance.ID, resumed[0].ID)
 	require.Empty(t, resumed[0].Bindings)
+
+	for range 51 {
+		w := dbgen.Workspace(t, db, database.WorkspaceTable{OrganizationID: org, TemplateID: template.ID, OwnerID: owner.UserID})
+		job := dbgen.ProvisionerJob(t, db, nil, database.ProvisionerJob{OrganizationID: org, InitiatorID: owner.UserID, Tags: database.StringMap{"test": w.ID.String()}})
+		dbgen.WorkspaceBuild(t, db, database.WorkspaceBuild{WorkspaceID: w.ID, TemplateVersionID: version.ID, InitiatorID: owner.UserID, JobID: job.ID})
+	}
+	for _, suffix := range []string{"", "?limit=100"} {
+		call(admin, http.MethodGet, suffix, nil, 200, &page)
+		require.Equal(t, int64(51), page.WorkspaceCount)
+		require.Len(t, page.Instances, 51, "one external instance and 50 workspaces")
+	}
 }

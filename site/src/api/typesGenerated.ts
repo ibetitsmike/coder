@@ -7377,12 +7377,19 @@ export interface ForkComputeInventory {
 
 // From codersdk/fork_compute.go
 /**
- * ForkComputeObservation records the last attempted probe, not the last successful one.
+ * ForkComputeObservation reflects the latest build for a workspace or the
+ * latest probe attempt for an external instance, including a failed probe.
  */
 export interface ForkComputeObservation {
 	readonly health: string;
 	readonly observed_at?: string;
+	/**
+	 * Usage is measured in bytes. An omitted value means unreported usage.
+	 */
 	readonly usage?: number;
+	/**
+	 * Cost is measured in millionths of a US dollar. Omitted cost is unknown.
+	 */
 	readonly cost?: number;
 }
 

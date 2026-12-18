@@ -14,9 +14,8 @@ import (
 
 var errModuleNested = errors.New("unsupported nested module source")
 
-// A registry grant covers one exact artifact. Only relative children inside
-// the same ZIP are self-contained. Inspect every directory, including those
-// not referenced by the root, without extracting or evaluating user code.
+// A grant covers one ZIP. Check even unreferenced modules for sources
+// that could trigger another download.
 func validateModuleArchive(data []byte) error {
 	invalid := errors.New("invalid module archive")
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))

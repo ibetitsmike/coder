@@ -29,7 +29,7 @@ export const MockComputeGit: ForkComputeInstance = {
 	],
 };
 
-/** An app probe can report both usage in bytes and cost in microdollars. */
+/** A metered app with no consumer bindings. */
 export const MockComputeApp: ForkComputeInstance = {
 	...MockComputeGit,
 	id: "ae6a7828-01f8-4034-b64d-4d7302c48c65",
@@ -38,7 +38,7 @@ export const MockComputeApp: ForkComputeInstance = {
 	profile: "private-app",
 	health: "healthy",
 	usage: 537000000,
-	cost: 4100000,
+	cost: 4100001,
 	operations: ["app.view", "app.publish", "app.rollback"],
 	bindings: [],
 };
