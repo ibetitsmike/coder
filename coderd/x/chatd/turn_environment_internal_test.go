@@ -534,6 +534,7 @@ func TestBuildTurnEnvironmentComputerUseRunsOnChatModel(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, prepared.ProviderTools, 1)
 			require.Equal(t, wantTool, prepared.ProviderTools[0].Definition)
+			requireForkCLIProjection(t, prepared, nil)
 
 			if tt.wantProvider != codersdk.ChatComputerUseProviderOpenAI {
 				return
@@ -709,6 +710,7 @@ func TestBuildTurnEnvironmentWorkspaceAgentLookup(t *testing.T) {
 			}
 			require.NoError(t, err)
 			t.Cleanup(prepared.Close)
+			requireForkCLIProjection(t, prepared, nil)
 		})
 	}
 }
@@ -1207,7 +1209,7 @@ func TestBuildTurnEnvironmentToolPolicy(t *testing.T) {
 			} else {
 				require.Empty(t, env.ExclusiveToolNames)
 			}
-			requireForkCLIProjection(t, env, map[uuid.UUID]forkCLISource{inlineID: forkCLISourceMCPInline}, offered)
+			requireForkCLIProjection(t, env, map[uuid.UUID]forkCLISource{inlineID: forkCLISourceMCPInline})
 
 			var system strings.Builder
 			for _, message := range env.Prompt {

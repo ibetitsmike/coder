@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"charm.land/fantasy"
@@ -243,30 +244,75 @@ func TestForkCLICatalog(t *testing.T) {
 
 // requireForkCLIProjection checks the catalog of a real turn against what the
 // model is offered today, and its projection against both definition paths.
-func requireForkCLIProjection(t *testing.T, env turnEnvironment, sources map[uuid.UUID]forkCLISource, offered []string) {
+// sources is nil when the turn has no inline or internal MCP server.
+func requireForkCLIProjection(t *testing.T, env turnEnvironment, sources map[uuid.UUID]forkCLISource) {
 	t.Helper()
 
 	// The catalog is inert: compaction still gets the current definitions.
-	require.Equal(t, chatloop.BuildToolDefinitions(env.Tools, env.ActiveTools, env.ProviderTools), env.Compaction.Options.ToolDefinitions)
+	current := chatloop.BuildToolDefinitions(env.Tools, env.ActiveTools, env.ProviderTools)
+	require.NotNil(t, env.Compaction)
+	require.Equal(t, current, env.Compaction.Options.ToolDefinitions)
+
+	// The catalog lists what the model is offered now, plus deferred tools
+	// that reach the model through find_tools.
+	var offered []string
+	add := func(name string) {
+		if !slices.Contains(offered, name) {
+			offered = append(offered, name)
+		}
+	}
+	for _, name := range forkCLIDefinitionNames(current) {
+		add(name)
+	}
+	for _, tool := range env.Tools {
+		if name := tool.Info().Name; env.AllowInactiveTools[name] {
+			add(name)
+		}
+	}
 	catalog := buildForkCLICatalog(env, sources)
+	require.Equal(t, forkCLIToolContractVersion, catalog.Version)
 	require.ElementsMatch(t, offered, forkCLIEntryNames(catalog))
-	entries := forkCLIEntriesByName(catalog)
-	if entry, ok := entries["inline__echo"]; ok {
-		require.Equal(t, forkCLISourceMCPInline, entry.Source)
+
+	var hasShell, hasCLI, hasAttach bool
+	var computer []string
+	for _, entry := range catalog.Entries {
+		switch {
+		case entry.Name == "inline__echo" && sources != nil:
+			require.Equal(t, forkCLISourceMCPInline, entry.Source)
+		case entry.Name == "workspace__echo":
+			require.Equal(t, "mcp_workspace:workspace/workspace__echo", entry.ID)
+		case entry.Provider != nil && entry.Provider.Runner == nil:
+			require.Equal(t, forkCLIUnavailable, entry.Disposition, entry.Name)
+		}
+		switch entry.Disposition {
+		case forkCLIShell:
+			hasShell = true
+		case forkCLIWorkspaceCLI, forkCLIStandaloneCLI:
+			hasCLI = true
+		case forkCLINative:
+			hasAttach = true
+		case forkCLIComputerAction:
+			computer = append(computer, entry.Provider.Definition.GetName())
+		}
 	}
-	if entry, ok := entries["workspace__echo"]; ok {
-		require.Equal(t, "mcp_workspace:workspace/workspace__echo", entry.ID)
+	var want []string
+	if hasShell || hasCLI {
+		want = append(want, forkCLIBashToolName)
 	}
-	if entry, ok := entries["web_search"]; ok {
-		require.Equal(t, forkCLIUnavailable, entry.Disposition)
-	}
-	want := []string{forkCLIBashToolName}
-	if entries["attach_file"].Disposition == forkCLINative {
+	if hasAttach {
 		want = append(want, "attach_file")
 	}
+	want = append(want, computer...)
+
 	projection := catalog.project()
-	require.Equal(t, want, forkCLIDefinitionNames(projection.definitions()))
-	require.Equal(t, projection.definitions(), chatloop.BuildToolDefinitions(projection.Tools, nil, projection.ProviderTools))
+	definitions := projection.definitions()
+	require.Equal(t, want, forkCLIDefinitionNames(definitions))
+	require.Equal(t, definitions, chatloop.BuildToolDefinitions(projection.Tools, nil, projection.ProviderTools))
+	if hasShell || hasCLI {
+		bash := projection.Tools[0].Info()
+		require.Equal(t, []string{"command", "description"}, bash.Required)
+		require.Equal(t, !hasShell, strings.Contains(bash.Description, "no shell"))
+	}
 }
 
 // TestForkCLIProjectionWire proves that the chat loop sends the projection's
@@ -274,67 +320,91 @@ func requireForkCLIProjection(t *testing.T, env turnEnvironment, sources map[uui
 func TestForkCLIProjectionWire(t *testing.T) {
 	t.Parallel()
 
-	projection := buildForkCLICatalog(turnEnvironment{
-		Tools:         []fantasy.AgentTool{forkCLITool("execute"), forkCLITool("attach_file"), forkCLITool(chattool.FindToolsName)},
-		ProviderTools: []chatloop.ProviderTool{forkCLIWebSearch()},
-	}, nil).project()
-	messages := []fantasy.Message{{Role: fantasy.MessageRoleUser, Content: []fantasy.MessagePart{fantasy.TextPart{Text: "hi"}}}}
-
-	var sent []fantasy.Tool
-	_, err := chatloop.GenerateAssistant(context.Background(), chatloop.GenerateAssistantOptions{
-		Model: &chattest.FakeModel{ProviderName: "fake", ModelName: "fake", StreamFn: func(_ context.Context, call fantasy.Call) (fantasy.StreamResponse, error) {
-			sent = call.Tools
-			return func(yield func(fantasy.StreamPart) bool) {
-				yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeFinish, FinishReason: fantasy.FinishReasonStop})
-			}, nil
-		}},
-		Messages:      messages,
-		Tools:         projection.Tools,
-		ActiveTools:   projection.ActiveTools,
-		ProviderTools: projection.ProviderTools,
-	})
-	require.NoError(t, err)
-	require.Equal(t, projection.definitions(), sent)
-
-	bodies := make(chan []byte, 1)
-	url := chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
-		bodies <- req.RawBody
-		return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks("ok")...)
-	})
-	provider, err := fantasyopenai.New(fantasyopenai.WithBaseURL(url), fantasyopenai.WithAPIKey("test"))
-	require.NoError(t, err)
-	model, err := provider.LanguageModel(context.Background(), "gpt-4o-mini")
-	require.NoError(t, err)
-	_, err = chatloop.GenerateAssistant(context.Background(), chatloop.GenerateAssistantOptions{
-		Model:         model,
-		Messages:      messages,
-		Tools:         projection.Tools,
-		ActiveTools:   projection.ActiveTools,
-		ProviderTools: projection.ProviderTools,
-	})
-	require.NoError(t, err)
-
-	var body struct {
-		Tools []struct {
-			Type     string `json:"type"`
-			Function struct {
-				Name       string `json:"name"`
-				Parameters struct {
-					Properties map[string]struct {
-						Type string `json:"type"`
-					} `json:"properties"`
-					Required []string `json:"required"`
-				} `json:"parameters"`
-			} `json:"function"`
-		} `json:"tools"`
+	// A same-named MCP tool must not leak into the projection.
+	tools := []fantasy.AgentTool{
+		forkCLITool("execute"), forkCLITool("attach_file"), forkCLITool(chattool.FindToolsName),
+		forkCLIMCPTool(forkCLIBashToolName, uuid.New()),
 	}
-	require.NoError(t, json.Unmarshal(<-bodies, &body))
-	require.Len(t, body.Tools, 2)
-	bash, attach := body.Tools[0].Function, body.Tools[1].Function
-	require.Equal(t, "bash", bash.Name)
-	require.Equal(t, "attach_file", attach.Name)
-	require.Equal(t, []string{"command", "description"}, bash.Parameters.Required)
-	require.Equal(t, "string", bash.Parameters.Properties["command"].Type)
-	require.Equal(t, "string", bash.Parameters.Properties["description"].Type)
-	require.Equal(t, "integer", bash.Parameters.Properties["async_after_ms"].Type)
+	allowed, _, _ := customAgentToolPolicy{Tools: []string{"execute"}, MCPMode: string(workspacesdk.AgentDefinitionMCPNone)}.filter(tools, nil, nil, nil)
+	for _, tt := range []struct {
+		name  string
+		tools []fantasy.AgentTool
+		want  []string
+	}{
+		{name: "Attach", tools: tools, want: []string{"bash", "attach_file"}},
+		{name: "AttachDenied", tools: allowed, want: []string{"bash"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			projection := buildForkCLICatalog(turnEnvironment{
+				Tools:         tt.tools,
+				ProviderTools: []chatloop.ProviderTool{forkCLIWebSearch()},
+			}, nil).project()
+			require.Equal(t, tt.want, forkCLIDefinitionNames(projection.definitions()))
+			messages := []fantasy.Message{{Role: fantasy.MessageRoleUser, Content: []fantasy.MessagePart{fantasy.TextPart{Text: "hi"}}}}
+
+			var sent []fantasy.Tool
+			_, err := chatloop.GenerateAssistant(context.Background(), chatloop.GenerateAssistantOptions{
+				Model: &chattest.FakeModel{ProviderName: "fake", ModelName: "fake", StreamFn: func(_ context.Context, call fantasy.Call) (fantasy.StreamResponse, error) {
+					sent = call.Tools
+					return func(yield func(fantasy.StreamPart) bool) {
+						yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeFinish, FinishReason: fantasy.FinishReasonStop})
+					}, nil
+				}},
+				Messages:      messages,
+				Tools:         projection.Tools,
+				ActiveTools:   projection.ActiveTools,
+				ProviderTools: projection.ProviderTools,
+			})
+			require.NoError(t, err)
+			require.Equal(t, projection.definitions(), sent)
+
+			bodies := make(chan []byte, 1)
+			url := chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
+				bodies <- req.RawBody
+				return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks("ok")...)
+			})
+			provider, err := fantasyopenai.New(fantasyopenai.WithBaseURL(url), fantasyopenai.WithAPIKey("test"))
+			require.NoError(t, err)
+			model, err := provider.LanguageModel(context.Background(), "gpt-4o-mini")
+			require.NoError(t, err)
+			_, err = chatloop.GenerateAssistant(context.Background(), chatloop.GenerateAssistantOptions{
+				Model:         model,
+				Messages:      messages,
+				Tools:         projection.Tools,
+				ActiveTools:   projection.ActiveTools,
+				ProviderTools: projection.ProviderTools,
+			})
+			require.NoError(t, err)
+
+			var body struct {
+				Tools []struct {
+					Type     string `json:"type"`
+					Function struct {
+						Name       string `json:"name"`
+						Parameters struct {
+							Properties map[string]struct {
+								Type string `json:"type"`
+							} `json:"properties"`
+							Required []string `json:"required"`
+						} `json:"parameters"`
+					} `json:"function"`
+				} `json:"tools"`
+			}
+			require.NoError(t, json.Unmarshal(<-bodies, &body))
+			var names []string
+			for _, tool := range body.Tools {
+				require.Equal(t, "function", tool.Type)
+				names = append(names, tool.Function.Name)
+			}
+			require.Equal(t, tt.want, names)
+			bash := body.Tools[0].Function
+			require.Equal(t, []string{"command", "description"}, bash.Parameters.Required)
+			require.Len(t, bash.Parameters.Properties, 3)
+			require.Equal(t, "string", bash.Parameters.Properties["command"].Type)
+			require.Equal(t, "string", bash.Parameters.Properties["description"].Type)
+			require.Equal(t, "integer", bash.Parameters.Properties["async_after_ms"].Type)
+		})
+	}
 }

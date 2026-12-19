@@ -19,7 +19,7 @@ import (
 // yet; #729 switches real chats over.
 
 // forkCLIToolContractVersion versions catalog identities, dispositions and
-// the projected schema. The coder-tool wire contract uses the same string.
+// the projected schema. The `coder tool` wire contract uses the same string.
 const forkCLIToolContractVersion = "coder-tool/v1"
 
 const forkCLIBashToolName = "bash"
@@ -43,7 +43,7 @@ const (
 	forkCLINative forkCLIDisposition = "native"
 	// forkCLIShell is the tool bash itself runs on.
 	forkCLIShell forkCLIDisposition = "shell"
-	// forkCLIWorkspaceCLI tools run as coder-tool commands inside bash.
+	// forkCLIWorkspaceCLI tools run as `coder tool` commands inside bash.
 	forkCLIWorkspaceCLI forkCLIDisposition = "workspace_cli"
 	// forkCLIStandaloneCLI tools change the turn's control flow or binding,
 	// so they must be the only foreground command of a bash call.
@@ -232,18 +232,18 @@ func (p forkCLIProjection) definitions() []fantasy.Tool {
 // runtime lands, so a call returns an error instead of reaching a shell.
 type forkCLIBashTool struct {
 	// restricted is set when the turn has no shell, so bash may only run
-	// coder-tool commands.
+	// `coder tool` commands.
 	restricted bool
 	opts       fantasy.ProviderOptions
 }
 
 func (t *forkCLIBashTool) Info() fantasy.ToolInfo {
-	description := "Run a bash command in the workspace. Run `coder-tool list` to see the other tools, " +
-		"`coder-tool describe <tool>` for a tool's input, and `coder-tool call <tool>` to call one."
+	description := "Run a bash command in the workspace. Run `coder tool list` to see the other tools, " +
+		"`coder tool <name> --help` for a tool's input, and `coder tool <name> [flags]` to call one."
 	if t.restricted {
-		description = "Run coder-tool commands. This turn has no shell, so only `coder-tool` commands run. " +
-			"Run `coder-tool list` to see the tools, `coder-tool describe <tool>` for a tool's input, " +
-			"and `coder-tool call <tool>` to call one."
+		description = "Run coder tool commands. This turn has no shell, so only `coder tool` commands run. " +
+			"Run `coder tool list` to see the tools, `coder tool <name> --help` for a tool's input, " +
+			"and `coder tool <name> [flags]` to call one."
 	}
 	return fantasy.ToolInfo{
 		Name:        forkCLIBashToolName,
