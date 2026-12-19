@@ -29,21 +29,43 @@ type Call struct {
 	FinishedAt *time.Time
 }
 
-// Snapshot returns the calls of a chat and the chat_seq to stream events
-// after. It reads the cursor first, so an event that commits during the read
-// shows in both, and a reader drops it by its seq.
-func (j *Journal) Snapshot(ctx context.Context, chatID uuid.UUID, limit int32) (int64, []Call, error) {
+// Page is the position after which a snapshot page starts: the start time
+// and request ID of the last call of the page before. The zero Page is the
+// first page.
+type Page struct {
+	CreatedAt time.Time
+	RequestID uuid.UUID
+}
+
+// Snapshot returns a page of up to limit calls of a chat, the chat_seq to
+// stream events after, and the position of the next page, nil on the last
+// page. It reads the cursor first, so an event that commits during the read
+// shows in both, and a reader drops it by its seq. A reader streams after
+// the cursor of its first page: a later page shows each call at that cursor
+// or after it, so no call is lost between the pages and the stream.
+func (j *Journal) Snapshot(ctx context.Context, chatID uuid.UUID, after Page, limit int32) (int64, []Call, *Page, error) {
+	if limit <= 0 {
+		return 0, nil, nil, xerrors.New("snapshot limit must be positive")
+	}
 	fdb, err := forkdb.From(j.db)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	cursor, err := fdb.GetChatNestedCallCursor(ctx, chatID)
 	if err != nil {
-		return 0, nil, xerrors.Errorf("read nested call cursor: %w", err)
+		return 0, nil, nil, xerrors.Errorf("read nested call cursor: %w", err)
 	}
-	rows, err := fdb.ListChatNestedCalls(ctx, forkdb.ListChatNestedCallsParams{ChatID: chatID, LimitCount: limit})
+	rows, err := fdb.ListChatNestedCalls(ctx, forkdb.ListChatNestedCallsParams{
+		ChatID: chatID, AfterCreatedAt: after.CreatedAt, AfterRequestID: after.RequestID, LimitCount: limit + 1,
+	})
 	if err != nil {
-		return 0, nil, xerrors.Errorf("list nested calls: %w", err)
+		return 0, nil, nil, xerrors.Errorf("list nested calls: %w", err)
+	}
+	var next *Page
+	if len(rows) > int(limit) {
+		rows = rows[:limit]
+		last := rows[len(rows)-1]
+		next = &Page{CreatedAt: last.CreatedAt, RequestID: last.RequestID}
 	}
 	calls := make([]Call, 0, len(rows))
 	for _, row := range rows {
@@ -67,7 +89,7 @@ func (j *Journal) Snapshot(ctx context.Context, chatID uuid.UUID, limit int32) (
 		}
 		calls = append(calls, call)
 	}
-	return cursor, calls, nil
+	return cursor, calls, next, nil
 }
 
 // Events returns the events of a chat after a chat_seq, in order, with the

@@ -124,7 +124,7 @@ func TestSweep(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, ended)
 
-	_, calls, err := f.journal.Snapshot(ctx, f.chat.ID, 10)
+	_, calls, _, err := f.journal.Snapshot(ctx, f.chat.ID, forkclijournal.Page{}, 10)
 	require.NoError(t, err)
 	got := map[uuid.UUID]forkclitool.EventState{}
 	for _, c := range calls {
@@ -133,6 +133,102 @@ func TestSweep(t *testing.T) {
 	}
 	require.Equal(t, forkclitool.EventCanceled, got[safe.Key.RequestID])
 	require.Equal(t, forkclitool.EventUncertain, got[unsafe.Key.RequestID])
+}
+
+// TestSweepRenewed proves the sweep spares a call whose worker renewed the
+// lease after the sweep listed it.
+func TestSweepRenewed(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	s := f.start(`{}`, false)
+	claim, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	f.clock.Advance(3 * time.Minute)
+	cutoff := f.clock.Now().Add(-time.Minute)
+
+	fdb, err := forkdb.From(f.db)
+	require.NoError(t, err)
+	listed, err := fdb.ListChatNestedCallsLeaseExpired(ctx, forkdb.ListChatNestedCallsLeaseExpiredParams{Now: cutoff, LimitCount: 10})
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.NoError(t, f.journal.Renew(ctx, s.Key, claim.Fence))
+
+	ended, err := forkclijournal.SweepOne(ctx, f.journal, listed[0], cutoff, f.clock.Now())
+	require.NoError(t, err)
+	require.False(t, ended, "a renewed lease keeps the call")
+	row := f.call(ctx, t, s)
+	require.False(t, forkclitool.EventState(row.State).Terminal())
+	require.Equal(t, claim.Fence, row.Fence)
+	require.NoError(t, f.journal.Finish(ctx, s.Key, claim.Fence, completed(s, "ok")))
+}
+
+// TestSnapshotPages proves a snapshot larger than one page loses no call:
+// the later pages and the stream after the first cursor cover every call.
+func TestSnapshotPages(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	// Two calls share a start time, so the page position needs the request
+	// ID too.
+	var starts []forkclijournal.Start
+	var fences []int64
+	for i := range 3 {
+		if i == 2 {
+			f.clock.Advance(time.Second)
+		}
+		s := f.start(`{}`, false)
+		claim, err := f.journal.Begin(ctx, s)
+		require.NoError(t, err)
+		starts = append(starts, s)
+		fences = append(fences, claim.Fence)
+	}
+
+	_, calls, next, err := f.journal.Snapshot(ctx, f.chat.ID, forkclijournal.Page{}, 0)
+	require.Error(t, err)
+	require.Nil(t, calls)
+	require.Nil(t, next)
+
+	cursor, first, next, err := f.journal.Snapshot(ctx, f.chat.ID, forkclijournal.Page{}, 2)
+	require.NoError(t, err)
+	require.Len(t, first, 2)
+	require.NotNil(t, next)
+
+	// A call of the first page finishes before the second page is read.
+	i := indexOf(t, starts, first[0].Key)
+	require.NoError(t, f.journal.Finish(ctx, first[0].Key, fences[i], completed(starts[i], "ok")))
+
+	_, second, last, err := f.journal.Snapshot(ctx, f.chat.ID, *next, 2)
+	require.NoError(t, err)
+	require.Len(t, second, 1)
+	require.Nil(t, last)
+
+	seen := map[uuid.UUID]bool{}
+	for _, c := range append(first, second...) {
+		require.False(t, seen[c.Key.RequestID], "a call shows on one page")
+		seen[c.Key.RequestID] = true
+	}
+	for _, s := range starts {
+		require.True(t, seen[s.Key.RequestID], "every call shows on a page")
+	}
+	events, _, err := f.journal.Events(ctx, f.chat.ID, cursor, 10)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Equal(t, first[0].Key, events[0].Key)
+	require.Equal(t, forkclitool.EventCompleted, events[0].State)
+}
+
+func indexOf(t *testing.T, starts []forkclijournal.Start, key forkclitool.JournalKey) int {
+	t.Helper()
+	for i, s := range starts {
+		if s.Key == key {
+			return i
+		}
+	}
+	t.Fatalf("no start for %s", key.RequestID)
+	return -1
 }
 
 // TestRead proves the snapshot and the event stream agree, that the stream
@@ -150,7 +246,7 @@ func TestRead(t *testing.T) {
 	_, err = f.journal.Begin(ctx, open)
 	require.NoError(t, err)
 
-	cursor, calls, err := f.journal.Snapshot(ctx, f.chat.ID, 10)
+	cursor, calls, _, err := f.journal.Snapshot(ctx, f.chat.ID, forkclijournal.Page{}, 10)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, cursor)
 	require.Len(t, calls, 2)
@@ -182,7 +278,7 @@ func TestRead(t *testing.T) {
 	require.Empty(t, events)
 	require.Equal(t, next, again, "an empty read keeps the cursor")
 
-	cursor, calls, err = f.journal.Snapshot(ctx, f.chat.ID, 10)
+	cursor, calls, _, err = f.journal.Snapshot(ctx, f.chat.ID, forkclijournal.Page{}, 10)
 	require.NoError(t, err)
 	require.Equal(t, next, cursor)
 	require.NotNil(t, calls[0].Result)
@@ -194,7 +290,7 @@ func TestRead(t *testing.T) {
 	require.NoError(t, err)
 	_, err = fdb.PurgeChatNestedCallPayloads(ctx, forkdb.PurgeChatNestedCallPayloadsParams{Before: f.clock.Now().Add(time.Hour), LimitCount: 10})
 	require.NoError(t, err)
-	_, calls, err = f.journal.Snapshot(ctx, f.chat.ID, 10)
+	_, calls, _, err = f.journal.Snapshot(ctx, f.chat.ID, forkclijournal.Page{}, 10)
 	require.NoError(t, err)
 	require.Nil(t, calls[0].Input, "the purge clears the input")
 	require.Equal(t, forkclitool.CallError, calls[0].Result.Status, "a purged failure still reads as a failure")

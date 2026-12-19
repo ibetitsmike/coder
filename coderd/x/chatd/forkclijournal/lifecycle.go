@@ -128,23 +128,33 @@ func (j *Journal) Sweep(ctx context.Context, grace time.Duration, limit int32) (
 	}
 	ended := 0
 	for _, r := range rows {
-		err := forkdb.InTx(j.db, func(_ database.Store, tx forkdb.Store) error {
-			row, err := tx.GetChatNestedCallForUpdate(ctx, forkdb.GetChatNestedCallForUpdateParams{RequestID: r.RequestID, ChatID: r.ChatID})
-			if err != nil {
-				return err
-			}
-			if row.Fence != r.Fence || forkclitool.EventState(row.State).Terminal() {
-				return nil
-			}
-			_, err = endLost(ctx, tx, row, "the worker or agent was lost", now)
-			if err == nil {
-				ended++
-			}
-			return err
-		}, nil)
+		ok, err := j.sweepOne(ctx, r, now.Add(-grace), now)
 		if err != nil {
 			return ended, xerrors.Errorf("sweep nested call %s: %w", r.RequestID, err)
 		}
+		if ok {
+			ended++
+		}
 	}
 	return ended, nil
+}
+
+// sweepOne ends the call that the sweep listed as r, unless it moved on
+// since the list: a takeover, an outcome, or a renewal that the list missed.
+func (j *Journal) sweepOne(ctx context.Context, r forkdb.ChatNestedCall, cutoff, now time.Time) (bool, error) {
+	ended := false
+	err := forkdb.InTx(j.db, func(_ database.Store, tx forkdb.Store) error {
+		row, err := tx.GetChatNestedCallForUpdate(ctx, forkdb.GetChatNestedCallForUpdateParams{RequestID: r.RequestID, ChatID: r.ChatID})
+		if err != nil {
+			return err
+		}
+		if row.Fence != r.Fence || forkclitool.EventState(row.State).Terminal() ||
+			!row.LeaseExpiresAt.Valid || row.LeaseExpiresAt.Time.After(cutoff) {
+			return nil
+		}
+		_, err = endLost(ctx, tx, row, "the worker or agent was lost", now)
+		ended = err == nil
+		return err
+	}, nil)
+	return ended, err
 }
