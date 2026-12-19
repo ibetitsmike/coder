@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -370,6 +371,23 @@ func TestPurgedReplay(t *testing.T) {
 	for _, e := range after {
 		require.NotContains(t, string(e.Error.RawMessage), "sensitive")
 	}
+
+	// A kept status that is not a known outcome replays as uncertain, never
+	// as a success.
+	row := f.call(ctx, t, ok)
+	_, err = fdb.UpdateChatNestedCall(ctx, forkdb.UpdateChatNestedCallParams{
+		State: row.State, Associations: row.Associations,
+		Result:       pqtype.NullRawMessage{RawMessage: json.RawMessage(`{"status":"bogus"}`), Valid: true},
+		ResultDigest: row.ResultDigest, NewFence: row.Fence, LeaseOwner: row.LeaseOwner,
+		LeaseExpiresAt: row.LeaseExpiresAt, LastSeq: row.LastSeq, Deliveries: row.Deliveries,
+		FinishedAt: row.FinishedAt, Now: f.clock.Now(), RequestID: row.RequestID, ChatID: row.ChatID, Fence: row.Fence,
+	})
+	require.NoError(t, err)
+	claim, err = f.journal.Begin(ctx, ok)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.Replay, claim.Decision)
+	require.Equal(t, forkclitool.CallUncertain, claim.Result.Status)
+	require.Equal(t, forkclitool.ErrorUncertain, claim.Result.Error.Code)
 }
 
 // TestConcurrent proves concurrent calls of one chat get distinct, ordered
