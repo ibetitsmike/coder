@@ -31,7 +31,8 @@ CREATE TABLE chat_nested_calls (
     input_digest bytea NOT NULL CHECK (octet_length(input_digest) = 32),
     -- The input and result as stored: redacted and bounded before the write.
     -- dbpurge clears the input of old finished calls and their result but
-    -- its status and error code, and sets payload_purged_at.
+    -- its status and error code, keeps only the code of their event errors,
+    -- and sets payload_purged_at.
     input jsonb CHECK (octet_length(input::text) <= 262144),
     result jsonb CHECK (octet_length(result::text) <= 1048576),
     result_digest bytea CHECK (octet_length(result_digest) = 32),
