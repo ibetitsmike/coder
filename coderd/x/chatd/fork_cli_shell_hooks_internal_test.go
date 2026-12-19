@@ -246,7 +246,9 @@ func TestForkCLIShellHooksRewrite(t *testing.T) {
 		{name: "Command", input: `{"command":"ls","description":"d"}`, override: `{"command":"ls -a","timeout":"1m0s"}`, want: forkCLIShellInput{Command: "ls -a", Description: "d"}},
 		{name: "Timeout", input: `{"command":"ls","description":"d"}`, override: `{"command":"ls","timeout":"2.5s"}`, want: forkCLIShellInput{Command: "ls", Description: "d", AsyncAfterMS: forkCLIAsync(2500)}},
 		{name: "TimeoutOmitted", input: `{"command":"ls","description":"d","async_after_ms":5}`, override: `{"command":"ls"}`, want: forkCLIShellInput{Command: "ls", Description: "d"}},
-		{name: "TimeoutZero", input: `{"command":"ls","description":"d"}`, override: `{"command":"ls","timeout":"0s"}`, want: forkCLIShellInput{Command: "ls", Description: "d", AsyncAfterMS: forkCLIAsync(0)}},
+		{name: "TimeoutFraction", input: `{"command":"ls","description":"d"}`, override: `{"command":"ls","timeout":"0.5m"}`, want: forkCLIShellInput{Command: "ls", Description: "d", AsyncAfterMS: forkCLIAsync(30000)}},
+		{name: "TimeoutMixedUnits", input: `{"command":"ls","description":"d"}`, override: `{"command":"ls","timeout":"1m2500000us"}`, want: forkCLIShellInput{Command: "ls", Description: "d", AsyncAfterMS: forkCLIAsync(62500)}},
+		{name: "ZeroWithBackground", input: `{"command":"ls","description":"d"}`, override: `{"command":"ls","timeout":"0s","run_in_background":true}`, want: forkCLIShellInput{Command: "ls", Description: "d", AsyncAfterMS: forkCLIAsync(0)}},
 		{name: "ToBackground", input: `{"command":"ls","description":"d"}`, override: `{"command":"ls","timeout":"1m0s","run_in_background":true}`, want: forkCLIShellInput{Command: "ls", Description: "d", AsyncAfterMS: forkCLIAsync(0)}},
 		{name: "ToForeground", input: `{"command":"ls","description":"d","async_after_ms":0}`, override: `{"command":"ls","run_in_background":false}`, want: forkCLIShellInput{Command: "ls", Description: "d"}},
 		{name: "NullWorkdir", input: `{"command":"ls","description":"d"}`, override: `{"command":"ls","workdir":null}`, want: forkCLIShellInput{Command: "ls", Description: "d"}},
@@ -274,6 +276,30 @@ func TestForkCLIShellHooksRewrite(t *testing.T) {
 	}
 }
 
+// TestForkCLIShellHooksTimeoutSpelling accepts every exact spelling that
+// execute's parser accepts, so the strict check refuses only rounding.
+func TestForkCLIShellHooksTimeoutSpelling(t *testing.T) {
+	t.Parallel()
+
+	for text, want := range map[string]time.Duration{
+		"+1s":            time.Second,
+		".5s":            500 * time.Millisecond,
+		"1.s":            time.Second,
+		"1500000\u00b5s": 1500 * time.Millisecond,
+		"1500000\u03bcs": 1500 * time.Millisecond,
+		"1h2m3.004s":     time.Hour + 2*time.Minute + 3004*time.Millisecond,
+		"0.001s":         time.Millisecond,
+		"2000000ns":      2 * time.Millisecond,
+	} {
+		parsed, err := forkCLIParseMilliseconds(text)
+		require.NoError(t, err, text)
+		require.Equal(t, want, parsed, text)
+		standard, err := time.ParseDuration(text)
+		require.NoError(t, err, text)
+		require.Equal(t, standard, parsed, text)
+	}
+}
+
 func jsonInt(n int64) string {
 	encoded, _ := json.Marshal(n)
 	return string(encoded)
@@ -295,9 +321,20 @@ func TestForkCLIShellHooksInvalidOverride(t *testing.T) {
 		"BadTimeout":      `{"command":"ls","timeout":"soon"}`,
 		"NegativeTimeout": `{"command":"ls","timeout":"-1s"}`,
 		"SubMillisecond":  `{"command":"ls","timeout":"1500us"}`,
-		"OverflowTimeout": `{"command":"ls","timeout":"9999999999h"}`,
-		"WrongType":       `{"command":"ls","run_in_background":"yes"}`,
-		"NotObject":       `["ls"]`,
+		// A zero foreground timeout ends the call at once in execute, so
+		// only run_in_background asks for the background.
+		"ZeroOmitted":        `{"command":"ls","timeout":"0s"}`,
+		"ZeroFalse":          `{"command":"ls","timeout":"0s","run_in_background":false}`,
+		"ZeroBare":           `{"command":"ls","timeout":"0"}`,
+		"ZeroNegative":       `{"command":"ls","timeout":"-0s"}`,
+		"SubNanosecondZero":  `{"command":"ls","timeout":"0.1ns"}`,
+		"RoundsToZero":       `{"command":"ls","timeout":"0.0000001ms"}`,
+		"RoundsToSecond":     `{"command":"ls","timeout":"1.0000000001s"}`,
+		"RoundsToMillis":     `{"command":"ls","timeout":"1.0000009ms"}`,
+		"RoundsInBackground": `{"command":"ls","timeout":"0.1ns","run_in_background":true}`,
+		"OverflowTimeout":    `{"command":"ls","timeout":"9999999999h"}`,
+		"WrongType":          `{"command":"ls","run_in_background":"yes"}`,
+		"NotObject":          `["ls"]`,
 	}
 	for name, override := range overrides {
 		t.Run(name, func(t *testing.T) {

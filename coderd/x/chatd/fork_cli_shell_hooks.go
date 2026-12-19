@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"math/big"
 	"time"
 
 	"charm.land/fantasy"
@@ -226,22 +227,23 @@ func forkCLIApplyExecuteOverride(original forkCLIShellInput, raw json.RawMessage
 		return forkCLIShellInput{}, xerrors.New("bash does not support workdir")
 	}
 	rewritten := forkCLIShellInput{Command: *override.Command, Description: original.Description}
+	background := override.RunInBackground != nil && *override.RunInBackground
 	var timeout *time.Duration
 	if override.Timeout != nil {
-		parsed, err := time.ParseDuration(*override.Timeout)
+		parsed, err := forkCLIParseMilliseconds(*override.Timeout)
 		if err != nil {
-			return forkCLIShellInput{}, xerrors.Errorf("invalid timeout %q: %w", *override.Timeout, err)
+			return forkCLIShellInput{}, err
 		}
-		if parsed < 0 {
-			return forkCLIShellInput{}, xerrors.Errorf("timeout %q must not be negative", *override.Timeout)
-		}
-		if parsed%time.Millisecond != 0 {
-			return forkCLIShellInput{}, xerrors.Errorf("timeout %q is not a whole number of milliseconds", *override.Timeout)
+		// A foreground execute call with a zero timeout ends at once. Bash
+		// has no such call, and only run_in_background asks for the
+		// background.
+		if parsed == 0 && !background {
+			return forkCLIShellInput{}, xerrors.Errorf("timeout %q is zero; use run_in_background for the background", *override.Timeout)
 		}
 		timeout = &parsed
 	}
 	switch {
-	case override.RunInBackground != nil && *override.RunInBackground:
+	case background:
 		zero := int64(0)
 		rewritten.AsyncAfterMS = &zero
 	case timeout == nil:
@@ -252,6 +254,90 @@ func forkCLIApplyExecuteOverride(original forkCLIShellInput, raw json.RawMessage
 		rewritten.AsyncAfterMS = &ms
 	}
 	return rewritten, nil
+}
+
+// forkCLIParseMilliseconds parses an execute timeout the way execute does
+// and refuses one that is negative, that time.ParseDuration rounds, or that
+// is not a whole number of milliseconds, so a rewrite never changes the
+// threshold without saying so.
+func forkCLIParseMilliseconds(text string) (time.Duration, error) {
+	parsed, err := time.ParseDuration(text)
+	if err != nil {
+		return 0, xerrors.Errorf("invalid timeout %q: %w", text, err)
+	}
+	exact, ok := forkCLIExactNanoseconds(text)
+	switch {
+	case !ok || exact.Cmp(new(big.Rat).SetInt64(int64(parsed))) != 0:
+		return 0, xerrors.Errorf("timeout %q is not a whole number of nanoseconds", text)
+	case parsed < 0:
+		return 0, xerrors.Errorf("timeout %q must not be negative", text)
+	case parsed%time.Millisecond != 0:
+		return 0, xerrors.Errorf("timeout %q is not a whole number of milliseconds", text)
+	}
+	return parsed, nil
+}
+
+var forkCLIDurationUnits = map[string]int64{
+	"ns": int64(time.Nanosecond), "us": int64(time.Microsecond), "\u00b5s": int64(time.Microsecond),
+	"\u03bcs": int64(time.Microsecond), "ms": int64(time.Millisecond), "s": int64(time.Second),
+	"m": int64(time.Minute), "h": int64(time.Hour),
+}
+
+// forkCLIExactNanoseconds reads a duration in the syntax of
+// time.ParseDuration as an exact number of nanoseconds, without rounding.
+func forkCLIExactNanoseconds(text string) (*big.Rat, bool) {
+	total := new(big.Rat)
+	if text == "0" {
+		return total, true
+	}
+	negative := false
+	if text != "" && (text[0] == '-' || text[0] == '+') {
+		negative = text[0] == '-'
+		text = text[1:]
+	}
+	if text == "" {
+		return nil, false
+	}
+	isDigit := func(c byte) bool { return c >= '0' && c <= '9' }
+	for text != "" {
+		i := 0
+		for i < len(text) && isDigit(text[i]) {
+			i++
+		}
+		whole := text[:i]
+		fraction := ""
+		if i < len(text) && text[i] == '.' {
+			j := i + 1
+			for j < len(text) && isDigit(text[j]) {
+				j++
+			}
+			fraction = text[i+1 : j]
+			i = j
+		}
+		if whole == "" && fraction == "" {
+			return nil, false
+		}
+		j := i
+		for j < len(text) && text[j] != '.' && !isDigit(text[j]) {
+			j++
+		}
+		unit, ok := forkCLIDurationUnits[text[i:j]]
+		if !ok {
+			return nil, false
+		}
+		numerator, ok := new(big.Int).SetString("0"+whole+fraction, 10)
+		if !ok {
+			return nil, false
+		}
+		denominator := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(len(fraction))), nil)
+		value := new(big.Rat).SetFrac(numerator.Mul(numerator, big.NewInt(unit)), denominator)
+		total.Add(total, value)
+		text = text[j:]
+	}
+	if negative {
+		total.Neg(total)
+	}
+	return total, true
 }
 
 // forkCLIDecodeStrict decodes one JSON object into target. It refuses keys
