@@ -31,6 +31,9 @@ type forkCLIJournalFixture struct {
 	journal *forkclijournal.Journal
 	chat    database.Chat
 	msg     database.ChatMessage
+	// agentID and workspaceID name the workspace the bash call runs in.
+	agentID     uuid.UUID
+	workspaceID uuid.UUID
 }
 
 func newForkCLIJournalFixture(t *testing.T) forkCLIJournalFixture {
@@ -44,11 +47,13 @@ func newForkCLIJournalFixture(t *testing.T) forkCLIJournalFixture {
 	})
 	msg := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
 	return forkCLIJournalFixture{
-		db:      db,
-		clock:   clock,
-		journal: forkclijournal.New(db, clock, forkCLIJournalLease),
-		chat:    chat,
-		msg:     msg,
+		db:          db,
+		clock:       clock,
+		journal:     forkclijournal.New(db, clock, forkCLIJournalLease),
+		chat:        chat,
+		msg:         msg,
+		agentID:     uuid.New(),
+		workspaceID: uuid.New(),
 	}
 }
 
@@ -64,6 +69,7 @@ func (f forkCLIJournalFixture) scope(t *testing.T) *forkCLIJournalScope {
 			ProviderCallID:     "call_bash",
 		},
 		ActorID:   f.chat.OwnerID,
+		AgentID:   f.agentID,
 		ProcessID: "proc-1",
 		Owner:     uuid.New(),
 		Clock:     f.clock,
@@ -71,9 +77,25 @@ func (f forkCLIJournalFixture) scope(t *testing.T) *forkCLIJournalScope {
 	}
 }
 
+// grant points d at the bash call of scope and returns the grant the server
+// issues for it.
+func (f forkCLIJournalFixture) grant(t *testing.T, d *forkCLIDispatcher, scope *forkCLIJournalScope) forkclitool.Grant {
+	t.Helper()
+	d.Scope = forkCLIGrantScope{
+		ActorID:        scope.ActorID,
+		OrganizationID: scope.Key.OrganizationID,
+		ChatID:         scope.Key.ChatID,
+		AgentID:        scope.AgentID,
+		WorkspaceID:    f.workspaceID,
+		ProcessID:      scope.ProcessID,
+		ParentCallID:   scope.Key.ProviderCallID,
+	}
+	return forkCLITestGrant(t, d)
+}
+
 func (f forkCLIJournalFixture) coordinator(t *testing.T, d *forkCLIDispatcher, scope *forkCLIJournalScope) *forkCLICoordinator {
 	t.Helper()
-	c, err := newForkCLIJournaledCoordinator(testutil.Context(t, testutil.WaitLong), d, 4, scope)
+	c, err := newForkCLIJournaledCoordinator(testutil.Context(t, testutil.WaitLong), d, f.grant(t, d, scope), 4, scope)
 	require.NoError(t, err)
 	t.Cleanup(func() { c.Close() })
 	return c
@@ -107,7 +129,7 @@ func TestForkCLIJournalConstructor(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			c, err := newForkCLIJournaledCoordinator(testutil.Context(t, testutil.WaitLong), d, 4, scope())
+			c, err := newForkCLIJournaledCoordinator(testutil.Context(t, testutil.WaitLong), d, forkCLITestGrant(t, d), 4, scope())
 			require.Error(t, err)
 			require.Nil(t, c, "a scope that cannot journal never yields a coordinator")
 		})
@@ -197,16 +219,19 @@ func TestForkCLIJournalPolicyRecheck(t *testing.T) {
 	stored, ok := f.row(ctx, t, inv.RequestID)
 	require.True(t, ok)
 
-	// The policy changes after the call ran. A retry gets a fresh refusal
-	// and never the stored result.
+	// The policy changes after the call ran. The grant the call ran under
+	// no longer holds, and a grant issued after the change gets a fresh
+	// refusal. Neither discloses the stored result.
 	d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityUnknown }
-	refused := c.Call(ctx, inv)
+	requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorGrantExpired)
+	refused := f.coordinator(t, d, f.scope(t)).Call(ctx, inv)
 	requireForkCLIError(t, refused, forkclitool.CallDenied, forkclitool.ErrorUnavailable)
 
 	d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityScript }
 	d.Env.Tools = nil
-	removed := c.Call(ctx, inv)
-	requireForkCLIError(t, removed, forkclitool.CallDenied, forkclitool.ErrorUnknownTool)
+	requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorGrantExpired)
+	removed := f.coordinator(t, d, f.scope(t)).Call(ctx, inv)
+	requireForkCLIError(t, removed, forkclitool.CallError, forkclitool.ErrorUnknownTool)
 
 	row, ok := f.row(ctx, t, inv.RequestID)
 	require.True(t, ok)
@@ -243,7 +268,9 @@ func TestForkCLIJournalDenials(t *testing.T) {
 		// allows the tool, so a retry cannot turn a refusal into a run. The
 		// retry replays the refusal exactly and has no new effects.
 		d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityScript }
-		replay := c.Call(ctx, inv)
+		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorGrantExpired)
+		allowed := f.coordinator(t, d, f.scope(t))
+		replay := allowed.Call(ctx, inv)
 		require.NoError(t, replay.Err)
 		require.Equal(t, first.Result, replay.Result)
 		require.Nil(t, replay.Billed)
@@ -256,11 +283,13 @@ func TestForkCLIJournalDenials(t *testing.T) {
 
 		// A later revocation is refused afresh, not with the stored refusal.
 		d.Env.Tools = nil
-		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallDenied, forkclitool.ErrorUnknownTool)
+		requireForkCLIError(t, allowed.Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorGrantExpired)
+		requireForkCLIError(t, f.coordinator(t, d, f.scope(t)).Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorUnknownTool)
 
 		require.Empty(t, tool.calls())
 		require.Empty(t, consumer.recorded(), "no hook runs for a refused call")
 		require.Empty(t, c.Close().Billed)
+		require.Empty(t, allowed.Close().Billed)
 	})
 
 	t.Run("Hook", func(t *testing.T) {
@@ -509,7 +538,8 @@ func TestForkCLIJournalBinding(t *testing.T) {
 		cancel()
 		inv := forkCLITestCall("todo_read", `{}`)
 
-		requireForkCLIError(t, d.dispatch(ctx, inv, nil, f.bound(t)), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+		scope := f.bound(t)
+		requireForkCLIError(t, d.dispatch(ctx, f.grant(t, d, scope), inv, nil, scope), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
 		require.Empty(t, tool.calls())
 		_, ok := f.row(testutil.Context(t, testutil.WaitLong), t, inv.RequestID)
 		require.False(t, ok, "a call canceled before the journal took it leaves no record")
