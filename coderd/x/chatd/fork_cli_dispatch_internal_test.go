@@ -295,6 +295,27 @@ func TestForkCLIDispatchAuthorityFailsClosed(t *testing.T) {
 	}
 }
 
+func TestForkCLIDispatchRequiresUniqueBinding(t *testing.T) {
+	t.Parallel()
+	first, second := newForkCLITestTool("plain"), newForkCLITestTool("plain")
+	other := newForkCLITestTool("other")
+	hooks, consumer := newForkCLIHookTrigger(t, nil)
+	d := newForkCLITestDispatcher(t, hooks, first, second, other)
+	ctx := testutil.Context(t, testutil.WaitShort)
+
+	duplicate := d.Dispatch(ctx, forkCLITestCall("plain", `{}`))
+	requireForkCLIError(t, duplicate, forkclitool.CallError, forkclitool.ErrorUnavailable)
+
+	noID := forkCLITestCall("other", `{}`)
+	noID.RequestID = uuid.Nil
+	requireForkCLIError(t, d.Dispatch(ctx, noID), forkclitool.CallError, forkclitool.ErrorInvalidInput)
+
+	require.Empty(t, consumer.recorded())
+	for _, tool := range []forkCLITestTool{first, second, other} {
+		require.Empty(t, tool.calls())
+	}
+}
+
 func forkCLIBuiltinOnly(identity forkCLIToolIdentity) forkCLIAuthority {
 	if identity.Builtin {
 		return forkCLIAuthorityScript

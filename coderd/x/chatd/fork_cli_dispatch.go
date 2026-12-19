@@ -93,6 +93,9 @@ func (d *forkCLIDispatcher) Dispatch(ctx context.Context, inv forkCLIInvocation)
 		result.Error = forkclitool.NewError(code, message)
 		return forkCLIOutcome{Result: result}
 	}
+	if inv.RequestID == uuid.Nil {
+		return fail(forkclitool.CallError, forkclitool.ErrorInvalidInput, "the call has no request ID")
+	}
 	tool, refusal := d.authorize(inv.ToolName)
 	if refusal != nil {
 		result.Status = forkclitool.CallError
@@ -182,7 +185,9 @@ func (d *forkCLIDispatcher) Dispatch(ctx context.Context, inv forkCLIInvocation)
 // authorize resolves the tool and refuses it unless the classifier allows
 // scripts to call it. Hard limits apply before the classifier, so no
 // classification can reach a client handler, a provider tool, another shell
-// or a tool that must stay the sole foreground call.
+// or a tool that must stay the sole foreground call. A name that more than
+// one tool carries is refused, so the call never binds to a handler other
+// than the one that was classified.
 func (d *forkCLIDispatcher) authorize(name string) (fantasy.AgentTool, *forkclitool.Error) {
 	unavailable := forkclitool.NewError(forkclitool.ErrorUnavailable, name+" cannot be called from a script")
 	for _, provider := range d.Env.ProviderTools {
@@ -192,9 +197,13 @@ func (d *forkCLIDispatcher) authorize(name string) (fantasy.AgentTool, *forkclit
 	}
 	var tool fantasy.AgentTool
 	for _, candidate := range d.Env.Tools {
-		if candidate.Info().Name == name {
-			tool = candidate
+		if candidate.Info().Name != name {
+			continue
 		}
+		if tool != nil {
+			return nil, forkclitool.NewError(forkclitool.ErrorUnavailable, "more than one tool is named "+name)
+		}
+		tool = candidate
 	}
 	active := len(d.Env.ActiveTools) == 0 || slices.Contains(d.Env.ActiveTools, name) || d.Env.AllowInactiveTools[name]
 	if tool == nil || !active {
