@@ -471,7 +471,13 @@ func (q *Queries) ListChatNestedCallsLeaseExpired(ctx context.Context, arg ListC
 
 const purgeChatNestedCallPayloads = `-- name: PurgeChatNestedCallPayloads :execrows
 UPDATE chat_nested_calls
-SET input = NULL, result = NULL, payload_purged_at = now()
+SET input = NULL,
+    result = CASE WHEN result IS NULL THEN NULL ELSE jsonb_strip_nulls(jsonb_build_object(
+        'status', result->'status',
+        'error', CASE WHEN jsonb_typeof(result->'error') = 'object'
+            THEN jsonb_build_object('code', result->'error'->'code') END
+    )) END,
+    payload_purged_at = now()
 WHERE request_id IN (
     SELECT request_id FROM chat_nested_calls
     WHERE finished_at < $1::timestamptz AND payload_purged_at IS NULL
@@ -486,8 +492,9 @@ type PurgeChatNestedCallPayloadsParams struct {
 }
 
 // PurgeChatNestedCallPayloads clears the input and result of calls that
-// finished before the cutoff, in batches. The rows, digests and events stay,
-// so a late replay still finds the binding and the outcome.
+// finished before the cutoff, in batches. The result keeps only its status
+// and error code, so a late replay of a failed call still fails. The rows,
+// digests and events stay, so the replay still finds the binding.
 func (q *Queries) PurgeChatNestedCallPayloads(ctx context.Context, arg PurgeChatNestedCallPayloadsParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, purgeChatNestedCallPayloads, arg.Before, arg.LimitCount)
 	if err != nil {

@@ -279,7 +279,8 @@ func TestChatNestedCallSweepAndPurge(t *testing.T) {
 	live := nestedCallParams(chat, msg, now)
 	oldDone := nestedCallParams(chat, msg, now)
 	oldDone.State = "completed"
-	oldDone.Result = pqtype.NullRawMessage{RawMessage: json.RawMessage(`{"ok":true}`), Valid: true}
+	oldDone.Result = pqtype.NullRawMessage{RawMessage: json.RawMessage(
+		`{"status":"error","content":[{"type":"text","text":"sensitive"}],"error":{"code":"tool_failed","message":"sensitive"}}`), Valid: true}
 	oldDone.LeaseExpiresAt = sql.NullTime{Time: now.Add(-time.Hour), Valid: true}
 	oldDone.FinishedAt = sql.NullTime{Time: now.Add(-30 * 24 * time.Hour), Valid: true}
 	newDone := nestedCallParams(chat, msg, now)
@@ -306,7 +307,9 @@ func TestChatNestedCallSweepAndPurge(t *testing.T) {
 	got, err := fdb.GetChatNestedCall(ctx, forkdb.GetChatNestedCallParams{RequestID: oldDone.RequestID, ChatID: chat.ID})
 	require.NoError(t, err)
 	require.False(t, got.Input.Valid)
-	require.False(t, got.Result.Valid)
+	require.True(t, got.Result.Valid)
+	require.JSONEq(t, `{"status":"error","error":{"code":"tool_failed"}}`, string(got.Result.RawMessage),
+		"the purge keeps only the outcome of the result")
 	require.True(t, got.PayloadPurgedAt.Valid)
 	require.Equal(t, oldDone.InputDigest, got.InputDigest)
 	require.Equal(t, "completed", got.State)
