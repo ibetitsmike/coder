@@ -23,7 +23,7 @@ import (
 	"github.com/coder/quartz"
 )
 
-type forkCLISerialTestTool struct{ forkCLITestTool }
+type forkCLISerialTestTool struct{ forkCLIFakeTool }
 
 func (forkCLISerialTestTool) SerialToolCalls() bool { return true }
 
@@ -119,7 +119,7 @@ func forkCLIKeyTail(key string) func(*forkCLICoordinator) chan struct{} {
 // newForkCLISubagentTools returns message_agent and wait_agent with the
 // order keys of the chat loop. message_agent fails for blockedChat after the
 // gate opens.
-func newForkCLISubagentTools(gate *forkCLIGate, blockedChat uuid.UUID, fail bool) (message, wait forkCLITestTool, tools []fantasy.AgentTool) {
+func newForkCLISubagentTools(gate *forkCLIGate, blockedChat uuid.UUID, fail bool) (message, wait forkCLIFakeTool, tools []fantasy.AgentTool) {
 	message = newForkCLITestTool(messageAgentToolName)
 	message.run = func(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 		if strings.Contains(call.Input, blockedChat.String()) {

@@ -29,7 +29,7 @@ import (
 	"github.com/coder/coder/v2/testutil"
 )
 
-type forkCLITestTool struct {
+type forkCLIFakeTool struct {
 	name     string
 	params   map[string]any
 	required []string
@@ -38,15 +38,15 @@ type forkCLITestTool struct {
 	run      func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error)
 }
 
-func newForkCLITestTool(name string) forkCLITestTool {
-	return forkCLITestTool{name: name, inputs: &[]string{}, mu: &sync.Mutex{}}
+func newForkCLITestTool(name string) forkCLIFakeTool {
+	return forkCLIFakeTool{name: name, inputs: &[]string{}, mu: &sync.Mutex{}}
 }
 
-func (t forkCLITestTool) Info() fantasy.ToolInfo {
+func (t forkCLIFakeTool) Info() fantasy.ToolInfo {
 	return fantasy.ToolInfo{Name: t.name, Parameters: t.params, Required: t.required}
 }
 
-func (t forkCLITestTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+func (t forkCLIFakeTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	t.mu.Lock()
 	*t.inputs = append(*t.inputs, call.Input)
 	t.mu.Unlock()
@@ -56,17 +56,17 @@ func (t forkCLITestTool) Run(ctx context.Context, call fantasy.ToolCall) (fantas
 	return fantasy.NewTextResponse("ran " + t.name), nil
 }
 
-func (t forkCLITestTool) calls() []string {
+func (t forkCLIFakeTool) calls() []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return append([]string(nil), *t.inputs...)
 }
 
-func (forkCLITestTool) ProviderOptions() fantasy.ProviderOptions     { return nil }
-func (forkCLITestTool) SetProviderOptions(_ fantasy.ProviderOptions) {}
+func (forkCLIFakeTool) ProviderOptions() fantasy.ProviderOptions     { return nil }
+func (forkCLIFakeTool) SetProviderOptions(_ fantasy.ProviderOptions) {}
 
 type forkCLITestMCPTool struct {
-	forkCLITestTool
+	forkCLIFakeTool
 	serverID uuid.UUID
 }
 
@@ -277,16 +277,16 @@ func TestForkCLIDispatchAuthorityFailsClosed(t *testing.T) {
 				chattool.FindToolsName, spawnAgentToolName,
 			}
 			var tools []fantasy.AgentTool
-			var all []forkCLITestTool
+			var all []forkCLIFakeTool
 			for _, name := range names {
 				tool := newForkCLITestTool(name)
 				tools = append(tools, tool)
 				all = append(all, tool)
 			}
-			mcp := forkCLITestMCPTool{forkCLITestTool: newForkCLITestTool("mcp_tool"), serverID: uuid.New()}
-			workspaceMCP := forkCLITestMCPTool{forkCLITestTool: newForkCLITestTool("workspace_mcp_tool")}
+			mcp := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("mcp_tool"), serverID: uuid.New()}
+			workspaceMCP := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("workspace_mcp_tool")}
 			tools = append(tools, mcp, workspaceMCP)
-			all = append(all, mcp.forkCLITestTool, workspaceMCP.forkCLITestTool)
+			all = append(all, mcp.forkCLIFakeTool, workspaceMCP.forkCLIFakeTool)
 			d := newForkCLITestDispatcher(t, hooks, tools...)
 			delete(d.Env.BuiltinToolNames, "client_tool")
 			name := tt.setup(d)
@@ -320,7 +320,7 @@ func TestForkCLIDispatchRequiresUniqueBinding(t *testing.T) {
 	requireForkCLIError(t, d.Dispatch(ctx, noID), forkclitool.CallError, forkclitool.ErrorInvalidInput)
 
 	require.Empty(t, consumer.recorded())
-	for _, tool := range []forkCLITestTool{first, second, other} {
+	for _, tool := range []forkCLIFakeTool{first, second, other} {
 		require.Empty(t, tool.calls())
 	}
 }
@@ -336,11 +336,11 @@ func TestForkCLIDispatchTrustedMCPClassification(t *testing.T) {
 	t.Parallel()
 	approvedServer := uuid.New()
 	schema := map[string]any{"query": map[string]any{"type": "string"}}
-	approved := forkCLITestMCPTool{forkCLITestTool: newForkCLITestTool("search"), serverID: approvedServer}
+	approved := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("search"), serverID: approvedServer}
 	approved.params = schema
-	otherServer := forkCLITestMCPTool{forkCLITestTool: newForkCLITestTool("other_search"), serverID: uuid.New()}
+	otherServer := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("other_search"), serverID: uuid.New()}
 	otherServer.params = schema
-	workspace := forkCLITestMCPTool{forkCLITestTool: newForkCLITestTool("ws_search")}
+	workspace := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("ws_search")}
 	workspace.params = schema
 
 	var seen []forkCLIToolIdentity
@@ -553,7 +553,7 @@ func TestForkCLIDispatchResultRedaction(t *testing.T) {
 	t.Parallel()
 	const secret = "hunter2-very-secret-value"
 	answers := []forkdb.ChatSecretAnswer{{ToolCallID: "ask", Value: secret}}
-	wrap := func(run func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error)) (forkCLITestTool, fantasy.AgentTool) {
+	wrap := func(run func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error)) (forkCLIFakeTool, fantasy.AgentTool) {
 		inner := newForkCLITestTool("plain")
 		inner.run = run
 		return inner, secretAnswerTool{AgentTool: inner, answers: answers}
