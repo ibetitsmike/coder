@@ -1,0 +1,279 @@
+package forktoolcli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+	"golang.org/x/xerrors"
+
+	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+)
+
+const (
+	// DefaultRetryDelay is the first wait before a call the bridge did not
+	// dispatch is sent again. Each later wait doubles.
+	DefaultRetryDelay = 250 * time.Millisecond
+	// MaxCallAttempts bounds how often one call is sent.
+	MaxCallAttempts = 3
+	// DefaultCallGrace lets the bridge answer a call that ran into its
+	// own timeout before the CLI gives up on it.
+	DefaultCallGrace = 10 * time.Second
+	// cancelTimeout bounds the wait for the answer to a cancel.
+	cancelTimeout = 5 * time.Second
+)
+
+// Env is everything Run may use on the host.
+type Env struct {
+	Stdout io.Writer
+	Stderr io.Writer
+	// Dial opens the bridge connection. Nil means there is no bridge.
+	Dial Dialer
+	// Inputs serve --json. Run bounds them by the negotiated request
+	// limit and drops Stdin unless the bridge negotiated stdin.
+	Inputs Inputs
+	Client forkclitool.ClientInfo
+	// RetryDelay replaces DefaultRetryDelay when it is set.
+	RetryDelay time.Duration
+	// CallGrace replaces DefaultCallGrace when it is set.
+	CallGrace time.Duration
+}
+
+// Run runs one coder tool command line and returns its exit code. It talks
+// only to the bridge, and never falls back to a Coder login.
+func Run(ctx context.Context, env Env, args []string) int {
+	r := runner{env: env}
+	if r.env.RetryDelay <= 0 {
+		r.env.RetryDelay = DefaultRetryDelay
+	}
+	if r.env.CallGrace <= 0 {
+		r.env.CallGrace = DefaultCallGrace
+	}
+	if r.env.Dial == nil {
+		r.env.Dial = func(context.Context) (io.ReadWriteCloser, error) { return nil, ErrNoBridge }
+	}
+	return r.run(ctx, args)
+}
+
+type runner struct {
+	env Env
+}
+
+func (r runner) printf(format string, args ...any) {
+	_, _ = fmt.Fprintf(r.env.Stderr, "coder tool: "+format+"\n", args...)
+}
+
+// fail reports err and returns its exit code.
+func (r runner) fail(err error) int {
+	r.printf("%s", err)
+	if cerr, ok := errors.AsType[*forkclitool.Error](err); ok {
+		return cerr.Code.ExitCode()
+	}
+	return forkclitool.ExitToolError
+}
+
+// failCtx reports err, or the interrupt that caused it.
+func (r runner) failCtx(ctx context.Context, err error) int {
+	if ctx.Err() != nil {
+		r.printf("interrupted")
+		return forkclitool.ExitToolError
+	}
+	return r.fail(err)
+}
+
+func (r runner) write(err error) int {
+	if err == nil {
+		return forkclitool.ExitOK
+	}
+	r.printf("write the output: %s", err)
+	return forkclitool.ExitToolError
+}
+
+func (r runner) run(ctx context.Context, args []string) int {
+	invocation, err := ParseInvocation(args)
+	if err != nil {
+		return r.fail(err)
+	}
+	switch invocation.Kind {
+	case KindHelp:
+		return r.write(WriteHelp(r.env.Stdout))
+	case KindList, KindWhoami:
+		options, err := ParseOptions(invocation.Args)
+		if err != nil {
+			return r.fail(err)
+		}
+		if options.Help {
+			return r.write(WriteHelp(r.env.Stdout))
+		}
+		conn, err := Connect(ctx, r.env.Dial, r.env.Client)
+		if err != nil {
+			return r.failCtx(ctx, err)
+		}
+		defer conn.Close()
+		if invocation.Kind == KindWhoami {
+			whoami, err := conn.Whoami(ctx, forkclitool.WhoamiRequest{Version: forkclitool.Version})
+			if err != nil {
+				return r.failCtx(ctx, err)
+			}
+			return r.write(WriteWhoami(r.env.Stdout, options.Output, whoami))
+		}
+		list, err := conn.List(ctx, forkclitool.ListRequest{Version: forkclitool.Version})
+		if err != nil {
+			return r.failCtx(ctx, err)
+		}
+		if options.Output == OutputText && len(ListedTools(list).Tools) == 0 {
+			r.printf("no tools are available")
+		}
+		return r.write(WriteList(r.env.Stdout, options.Output, list))
+	default:
+		return r.tool(ctx, invocation)
+	}
+}
+
+func (r runner) tool(ctx context.Context, invocation Invocation) int {
+	conn, err := Connect(ctx, r.env.Dial, r.env.Client)
+	if err != nil {
+		return r.failCtx(ctx, err)
+	}
+	defer conn.Close()
+	describe, err := conn.Describe(ctx, forkclitool.DescribeRequest{Version: forkclitool.Version, Name: invocation.Tool})
+	if err != nil {
+		return r.failCtx(ctx, err)
+	}
+	if !describe.Tool.Disposition.Listed() {
+		return r.fail(usageError("%s cannot be called through coder tool (disposition %s)", invocation.Tool, describe.Tool.Disposition))
+	}
+
+	hello, _ := conn.Negotiated()
+	inputs := r.env.Inputs
+	inputs.MaxBytes = hello.Limits.MaxRequestBytes
+	if !slices.Contains(hello.Capabilities, forkclitool.CapabilityStdin) {
+		inputs.Stdin = nil
+	}
+	call, err := ParseCall(describe.InputSchema, invocation.Args, inputs)
+	if err != nil {
+		return r.fail(err)
+	}
+	if call.Help {
+		return r.write(WriteToolHelp(r.env.Stdout, call.Output, describe))
+	}
+
+	req := forkclitool.CallRequest{
+		Version: forkclitool.Version,
+		// One RequestID for every attempt, so the bridge can tell a
+		// resend from a new call.
+		RequestID: uuid.New(),
+		ToolID:    describe.Tool.ID,
+		Input:     call.Input,
+		NoAttach:  call.NoAttach,
+	}
+	timeout := time.Duration(hello.Limits.CallTimeoutMS)*time.Millisecond + r.env.CallGrace
+	for attempt := 1; ; attempt++ {
+		result, timedOut, err := callOnce(ctx, conn, req, timeout)
+		switch {
+		case err == nil && result.RequestID != req.RequestID:
+			return r.lost(xerrors.Errorf("the bridge answered request %s instead of %s", result.RequestID, req.RequestID))
+		case err == nil:
+			if werr := WriteResult(r.env.Stdout, r.env.Stderr, call.Output, result); werr != nil {
+				return r.write(werr)
+			}
+			return ResultExitCode(result)
+		case ctx.Err() != nil:
+			return r.cancel(ctx, conn, req.RequestID, forkclitool.CancelSignal)
+		case timedOut:
+			return r.cancel(ctx, conn, req.RequestID, forkclitool.CancelTimeout)
+		}
+		cerr, answered := frameError(conn, err)
+		switch {
+		case !answered:
+			return r.lost(err)
+		case !cerr.Code.Retryable() || attempt >= MaxCallAttempts:
+			// A frame error means the bridge did not dispatch the call,
+			// so it is safe to report as it is.
+			return r.fail(cerr)
+		}
+		delay := r.env.RetryDelay << (attempt - 1)
+		r.printf("%s; sending the same call again in %s (attempt %d of %d)", cerr, delay, attempt+1, MaxCallAttempts)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			r.printf("interrupted; the call was not dispatched and was not sent again")
+			return forkclitool.ExitToolError
+		case <-timer.C:
+		}
+		if connErr := conn.Err(); connErr != nil {
+			r.printf("the bridge connection closed before the call could be sent again (%s); the call was not dispatched", connErr)
+			return r.fail(cerr)
+		}
+	}
+}
+
+// callOnce sends the call once. timedOut reports that the call context
+// ended, which is the backstop unless ctx ended too.
+func callOnce(ctx context.Context, conn *Conn, req forkclitool.CallRequest, timeout time.Duration) (forkclitool.CallResult, bool, error) {
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	result, err := conn.Call(callCtx, req)
+	return result, err != nil && callCtx.Err() != nil, err
+}
+
+// frameError returns the error the bridge answered the call with. Any
+// other failure, such as a lost connection or an unreadable result, leaves
+// the outcome of the call unknown.
+func frameError(conn *Conn, err error) (*forkclitool.Error, bool) {
+	cerr, ok := errors.AsType[*forkclitool.Error](err)
+	if !ok {
+		return nil, false
+	}
+	if connErr := conn.Err(); connErr != nil && errors.Is(err, connErr) {
+		// The relay rejected the stream and closed it, which says nothing
+		// about this call.
+		return nil, false
+	}
+	return cerr, true
+}
+
+func (r runner) lost(err error) int {
+	r.printf("%s; the outcome of the call is unknown, so it was not sent again", err)
+	return forkclitool.ExitToolError
+}
+
+// cancel asks the bridge to stop the call on the same connection.
+func (r runner) cancel(ctx context.Context, conn *Conn, requestID uuid.UUID, reason forkclitool.CancelReason) int {
+	what := "interrupted"
+	if reason == forkclitool.CancelTimeout {
+		what = "the call timed out"
+	}
+	if err := conn.Err(); err != nil {
+		r.printf("%s, and the bridge connection was lost (%s); the outcome of the call is unknown", what, err)
+		return forkclitool.ExitToolError
+	}
+	hello, _ := conn.Negotiated()
+	if !slices.Contains(hello.Capabilities, forkclitool.CapabilityCancel) {
+		r.printf("%s; the bridge cannot cancel calls, so the call may still run", what)
+		return forkclitool.ExitToolError
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelTimeout)
+	defer cancel()
+	result, err := conn.Cancel(ctx, forkclitool.CancelRequest{
+		Version:   forkclitool.Version,
+		RequestID: requestID,
+		Reason:    reason,
+	})
+	switch {
+	case err != nil:
+		r.printf("%s, and the cancel failed (%s); the outcome of the call is unknown", what, err)
+	case result.Status == forkclitool.CallCanceled:
+		r.printf("%s; the call was canceled", what)
+	case result.Status == forkclitool.CallCompleted:
+		r.printf("%s; the call completed before it could be canceled, but its output was lost", what)
+	default:
+		r.printf("%s; the bridge reported the call as %s", what, result.Status)
+	}
+	return forkclitool.ExitToolError
+}
