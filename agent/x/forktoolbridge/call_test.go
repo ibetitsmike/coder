@@ -162,6 +162,59 @@ func TestResendAfterOutcomeDropped(t *testing.T) {
 	require.EqualValues(t, 17, h.upstream.calls.Load())
 }
 
+func TestResendAfterRetryableError(t *testing.T) {
+	t.Parallel()
+	for _, code := range []forkclitool.ErrorCode{forkclitool.ErrorBusy, forkclitool.ErrorUnavailable} {
+		t.Run(string(code), func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitShort)
+			h := newHarness(t, nil)
+			c := h.dial(t)
+			c.hello()
+
+			req := newCall(`{}`)
+			id := c.send(forkclitool.MethodCall, req)
+			testutil.TryReceive(ctx, t, h.upstream.callCtx)
+			h.upstream.release <- callOutcome{err: forkclitool.NewError(code, "not dispatched")}
+			frame := c.read()
+			require.Equal(t, id, frame.ID)
+			require.Equal(t, code, frame.Error.Code)
+			require.True(t, frame.Error.Retryable)
+
+			// The call did not run, so a resend forwards it again.
+			id = c.send(forkclitool.MethodCall, req)
+			testutil.TryReceive(ctx, t, h.upstream.callCtx)
+			h.upstream.release <- completed()
+			frame = c.read()
+			require.Equal(t, id, frame.ID)
+			require.Nil(t, frame.Error)
+			require.EqualValues(t, 2, h.upstream.calls.Load())
+		})
+	}
+}
+
+func TestClosedConnectionLeavesCallRunning(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	h := newHarness(t, func(cfg *forktoolbridge.Config) { cfg.MaxConns = 1 })
+	first := h.dial(t)
+	first.hello()
+	req := newCall(`{}`)
+	first.send(forkclitool.MethodCall, req)
+	upstreamCtx := testutil.TryReceive(ctx, t, h.upstream.callCtx)
+	require.NoError(t, first.conn.Close())
+
+	// The connection is released while the call still runs.
+	second := h.dialAdmitted(t)
+	require.NoError(t, upstreamCtx.Err())
+	id := second.send(forkclitool.MethodCall, req)
+	h.upstream.release <- completed()
+	frame := second.read()
+	require.Equal(t, id, frame.ID)
+	require.Nil(t, frame.Error)
+	require.EqualValues(t, 1, h.upstream.calls.Load())
+}
+
 func TestCallFailures(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitShort)
