@@ -261,6 +261,12 @@ func forkCLIApplyExecuteOverride(original forkCLIShellInput, raw json.RawMessage
 // is not a whole number of milliseconds, so a rewrite never changes the
 // threshold without saying so.
 func forkCLIParseMilliseconds(text string) (time.Duration, error) {
+	// The exact parse is arbitrary precision, so its input is bounded first.
+	// The longest time.Duration.String output is 25 bytes. The value is not
+	// echoed.
+	if len(text) > forkCLITimeoutMaxBytes {
+		return 0, xerrors.Errorf("timeout is longer than %d bytes", forkCLITimeoutMaxBytes)
+	}
 	parsed, err := time.ParseDuration(text)
 	if err != nil {
 		return 0, xerrors.Errorf("invalid timeout %q: %w", text, err)
@@ -276,6 +282,8 @@ func forkCLIParseMilliseconds(text string) (time.Duration, error) {
 	}
 	return parsed, nil
 }
+
+const forkCLITimeoutMaxBytes = 128
 
 var forkCLIDurationUnits = map[string]int64{
 	"ns": int64(time.Nanosecond), "us": int64(time.Microsecond), "\u00b5s": int64(time.Microsecond),

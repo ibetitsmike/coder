@@ -300,6 +300,32 @@ func TestForkCLIShellHooksTimeoutSpelling(t *testing.T) {
 	}
 }
 
+// TestForkCLIShellHooksTimeoutLength refuses a timeout longer than the bound
+// before the exact parse, without echoing it, even when it is a valid
+// duration.
+func TestForkCLIShellHooksTimeoutLength(t *testing.T) {
+	t.Parallel()
+
+	pad := func(n int) string {
+		return strings.Repeat("0", n-len("1000ms")) + "1000ms"
+	}
+	parsed, err := forkCLIParseMilliseconds(pad(forkCLITimeoutMaxBytes))
+	require.NoError(t, err)
+	require.Equal(t, time.Second, parsed)
+
+	long := pad(forkCLITimeoutMaxBytes + 1)
+	_, err = time.ParseDuration(long)
+	require.NoError(t, err)
+	_, err = forkCLIParseMilliseconds(long)
+	require.ErrorContains(t, err, "longer than 128 bytes")
+	require.NotContains(t, err.Error(), long)
+
+	_, err = forkCLIApplyExecuteOverride(forkCLIShellInput{Command: "ls", Description: "d"},
+		json.RawMessage(`{"command":"ls","timeout":"`+long+`"}`))
+	require.ErrorContains(t, err, "longer than 128 bytes")
+	require.NotContains(t, err.Error(), long)
+}
+
 func jsonInt(n int64) string {
 	encoded, _ := json.Marshal(n)
 	return string(encoded)
