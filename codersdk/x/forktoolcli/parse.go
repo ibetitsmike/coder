@@ -137,7 +137,7 @@ func ParseCall(schema json.RawMessage, args []string, in Inputs) (Call, error) {
 	}
 
 	object := map[string]json.RawMessage{}
-	if p.source != "" {
+	if p.seen["json"] {
 		object, err = readObject(p.source, in)
 		if err != nil {
 			return Call{}, err
@@ -344,6 +344,9 @@ func encodeValue(flag Flag, v string) (json.RawMessage, error) {
 		if !json.Valid(raw) {
 			return nil, usageError("--%s takes a JSON value, and %q is not valid JSON", flag.Name, v)
 		}
+		if !utf8.Valid(raw) {
+			return nil, usageError("--%s is not valid UTF-8", flag.Name)
+		}
 		return raw, nil
 	}
 }
@@ -380,7 +383,7 @@ func readObject(source string, in Inputs) (map[string]json.RawMessage, error) {
 		data, err = readBounded(file, in.MaxBytes)
 		_ = file.Close()
 	default:
-		data = []byte(source)
+		data, err = readBounded(strings.NewReader(source), in.MaxBytes)
 	}
 	if err != nil {
 		if cerr, ok := errors.AsType[*forkclitool.Error](err); ok {

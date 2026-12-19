@@ -207,6 +207,9 @@ func TestParseCall(t *testing.T) {
 			{name: "JSONNull", args: []string{"--json", `null`}, want: "must hold a JSON object"},
 			{name: "JSONTrailing", args: []string{"--json", `{} {}`}, want: "data after"},
 			{name: "JSONEmpty", args: []string{"--json", " "}, want: "empty"},
+			{name: "JSONEmptyArgument", args: []string{"--json", ""}, want: "--json is empty"},
+			{name: "JSONEmptyInline", args: []string{"--json=", "--limit", "1"}, want: "--json is empty"},
+			{name: "JSONFieldInvalidUTF8", args: []string{"--filter", "{\"a\":\"\xff\"}"}, want: "--filter is not valid UTF-8"},
 			{name: "JSONInvalidUTF8", args: []string{"--json", "{\"query\":\"\xff\"}"}, want: "--json is not valid UTF-8"},
 			{name: "JSONTwice", args: []string{"--json", "{}", "--json", "{}"}, want: "more than once"},
 			{name: "NoAttachValue", args: []string{"--no-attach=false"}, want: "takes no value"},
@@ -251,6 +254,16 @@ func TestParseCall(t *testing.T) {
 
 		_, err = forktoolcli.ParseCall(schema, []string{"--json", "-"}, forktoolcli.Inputs{Stdin: iotest.ErrReader(io.ErrClosedPipe), MaxBytes: 1024})
 		requireCode(t, err, forkclitool.ErrorToolFailed)
+	})
+
+	t.Run("InlineBounded", func(t *testing.T) {
+		t.Parallel()
+		inline := `{"query":"` + strings.Repeat("a", 64) + `"}`
+		_, err := forktoolcli.ParseCall(schema, []string{"--json", inline}, forktoolcli.Inputs{MaxBytes: 32})
+		requireCode(t, err, forkclitool.ErrorTooLarge)
+		call, err := forktoolcli.ParseCall(schema, []string{"--json", inline}, forktoolcli.Inputs{MaxBytes: int64(len(inline))})
+		require.NoError(t, err)
+		require.JSONEq(t, inline, string(call.Input))
 	})
 
 	t.Run("File", func(t *testing.T) {
