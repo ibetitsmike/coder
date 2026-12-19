@@ -452,8 +452,9 @@ type Querier interface {
 	// the run detail reads the flag from the rows without the snapshot.
 	MarkWorkflowStepsReusedByRun(ctx context.Context, runID uuid.UUID) error
 	// PurgeChatNestedCallPayloads clears the input and result of calls that
-	// finished before the cutoff, in batches. The rows, digests and events stay,
-	// so a late replay still finds the binding and the outcome.
+	// finished before the cutoff, in batches. The result keeps only its status
+	// and error code, so a late replay of a failed call still fails. The rows,
+	// digests and events stay, so the replay still finds the binding.
 	PurgeChatNestedCallPayloads(ctx context.Context, arg PurgeChatNestedCallPayloadsParams) (int64, error)
 	// Records a read of the poller: merges @spec_patch into the spec of the
 	// open pull_request watch, and with @fired_payload also stores the text of
