@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
@@ -39,11 +40,14 @@ const (
 )
 
 // Upstream forwards the requests of one binding. It must return when ctx is
-// done. A contract failure is a *forkclitool.Error.
+// done. A contract failure is a *forkclitool.Error. Any other error from
+// Call means the outcome of the call is unknown.
 type Upstream interface {
 	Whoami(ctx context.Context, req forkclitool.WhoamiRequest) (forkclitool.Whoami, error)
 	List(ctx context.Context, req forkclitool.ListRequest) (forkclitool.ListResult, error)
 	Describe(ctx context.Context, req forkclitool.DescribeRequest) (forkclitool.DescribeResult, error)
+	Call(ctx context.Context, req forkclitool.CallRequest) (forkclitool.CallResult, error)
+	Cancel(ctx context.Context, req forkclitool.CancelRequest) (forkclitool.CancelResult, error)
 }
 
 // Verifier admits the peer of a new connection.
@@ -129,6 +133,13 @@ type Server struct {
 	mu     sync.Mutex
 	closed bool
 	conns  map[*conn]struct{}
+	// calls holds every call this Server forwarded, by RequestID, so a
+	// RequestID never runs twice.
+	calls    map[uuid.UUID]*call
+	inFlight int
+	// finished lists the finished calls that keep their outcome, oldest
+	// first.
+	finished []uuid.UUID
 }
 
 // Serve takes ownership of l and serves it.
@@ -157,6 +168,7 @@ func Serve(l *Listener, cfg Config) (*Server, error) {
 		ctx:      ctx,
 		cancel:   cancel,
 		conns:    make(map[*conn]struct{}),
+		calls:    make(map[uuid.UUID]*call),
 	}
 	s.mu.Lock()
 	s.expiry = cfg.Clock.AfterFunc(until, func() { _ = s.Close() }, "forktoolbridge", "expiry")
@@ -167,7 +179,7 @@ func Serve(l *Listener, cfg Config) (*Server, error) {
 }
 
 // Close revokes the binding: it stops accepting, closes every connection,
-// cancels forwarded requests and waits for them to return.
+// cancels forwarded calls and waits for them to return.
 func (s *Server) Close() error {
 	s.mu.Lock()
 	if s.closed {
@@ -210,7 +222,8 @@ func (s *Server) admit(nc *net.UnixConn) {
 		_ = nc.Close()
 		return
 	}
-	c := &conn{s: s, nc: nc, peer: peer, reads: make(chan struct{}, maxReadRequests)}
+	c := &conn{s: s, nc: nc, peer: peer, callSlots: make(chan struct{}, s.cfg.Limits.MaxConcurrentCalls),
+		reads: make(chan struct{}, maxReadRequests), cancels: make(chan struct{}, maxCancelRequests)}
 	s.mu.Lock()
 	if s.closed || len(s.conns) >= s.cfg.MaxConns {
 		s.mu.Unlock()
@@ -231,8 +244,10 @@ type conn struct {
 	// hmu orders new handlers against shutdown.
 	hmu      sync.Mutex
 	handlers sync.WaitGroup
-	// reads holds this connection's request slots.
-	reads chan struct{}
+	// callSlots, reads and cancels are this connection's request slots.
+	callSlots chan struct{}
+	reads     chan struct{}
+	cancels   chan struct{}
 }
 
 // shutdown runs after the Server context ends. It waits for the handlers,
@@ -289,6 +304,15 @@ func (c *conn) serve() {
 			}
 		case !hello:
 			c.respondError(frame.ID, forkclitool.NewError(forkclitool.ErrorUsage, "the first request must be hello"))
+		case frame.Method == forkclitool.MethodCancel:
+			select {
+			case c.cancels <- struct{}{}:
+			case <-c.s.ctx.Done():
+				return
+			}
+			c.run(c.cancels, frame)
+		case frame.Method == forkclitool.MethodCall:
+			c.acquire(c.callSlots, frame)
 		default:
 			c.acquire(c.reads, frame)
 		}
@@ -369,6 +393,10 @@ func (c *conn) handle(frame forkclitool.Frame) (any, *forkclitool.Error) {
 			return nil, cerr
 		}
 		return readResult(up.Describe(ctx, req))
+	case forkclitool.MethodCancel:
+		return c.handleCancel(frame.Params)
+	case forkclitool.MethodCall:
+		return c.handleCall(frame.Params)
 	default:
 		return nil, forkclitool.NewError(forkclitool.ErrorUsage, "unknown method")
 	}
@@ -416,7 +444,11 @@ func decodeParams(params json.RawMessage, dst any) error {
 func (c *conn) respond(frame forkclitool.Frame, result any) {
 	raw, err := json.Marshal(result)
 	if err != nil || int64(len(raw)) > c.s.cfg.Limits.MaxResultBytes {
-		c.respondError(frame.ID, forkclitool.NewError(forkclitool.ErrorInternal, "the result exceeds the result limit"))
+		code := forkclitool.ErrorInternal
+		if frame.Method == forkclitool.MethodCall {
+			code = forkclitool.ErrorUncertain
+		}
+		c.respondError(frame.ID, forkclitool.NewError(code, "the result exceeds the result limit"))
 		return
 	}
 	c.write(forkclitool.Frame{Version: forkclitool.Version, ID: frame.ID, Result: raw})

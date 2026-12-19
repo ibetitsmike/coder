@@ -28,11 +28,22 @@ var testLimits = forkclitool.Limits{
 	CallTimeoutMS:      60_000,
 }
 
-// fakeUpstream answers whoami and fails list and describe.
-type fakeUpstream struct{}
+// fakeUpstream records forwarded requests. Calls block on release until the
+// test sends a result.
+type fakeUpstream struct {
+	calls   atomic.Int32
+	cancels atomic.Int32
+	callCtx chan context.Context
+	release chan callOutcome
+}
+
+type callOutcome struct {
+	result forkclitool.CallResult
+	err    error
+}
 
 func newFakeUpstream() *fakeUpstream {
-	return &fakeUpstream{}
+	return &fakeUpstream{callCtx: make(chan context.Context, 8), release: make(chan callOutcome)}
 }
 
 func (*fakeUpstream) Whoami(context.Context, forkclitool.WhoamiRequest) (forkclitool.Whoami, error) {
@@ -45,6 +56,25 @@ func (*fakeUpstream) List(context.Context, forkclitool.ListRequest) (forkclitool
 
 func (*fakeUpstream) Describe(context.Context, forkclitool.DescribeRequest) (forkclitool.DescribeResult, error) {
 	return forkclitool.DescribeResult{}, forkclitool.NewError(forkclitool.ErrorUnknownTool, "no such tool")
+}
+
+func (u *fakeUpstream) Call(ctx context.Context, req forkclitool.CallRequest) (forkclitool.CallResult, error) {
+	u.calls.Add(1)
+	u.callCtx <- ctx
+	select {
+	case out := <-u.release:
+		if out.err == nil {
+			out.result.RequestID = req.RequestID
+		}
+		return out.result, out.err
+	case <-ctx.Done():
+		return forkclitool.CallResult{}, ctx.Err()
+	}
+}
+
+func (u *fakeUpstream) Cancel(_ context.Context, req forkclitool.CancelRequest) (forkclitool.CancelResult, error) {
+	u.cancels.Add(1)
+	return forkclitool.CancelResult{Version: forkclitool.Version, RequestID: req.RequestID, Status: forkclitool.CallCanceled}, nil
 }
 
 // fakeVerifier admits every peer. Setting deny fails each later Check.
