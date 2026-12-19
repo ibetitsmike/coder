@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/quartz"
@@ -23,7 +25,10 @@ const forkCLIJournalWriteTimeout = 30 * time.Second
 // journal is read, so a stored outcome is disclosed only to a call that the
 // current policy allows.
 type forkCLIJournalScope struct {
-	Journal *forkclijournal.Journal
+	Store database.Store
+	// Lease is how long a claim holds a call. Zero is
+	// forkclijournal.DefaultLease.
+	Lease time.Duration
 	// Key names the bash call. Its RequestID is set per call.
 	Key       forkclitool.JournalKey
 	ActorID   uuid.UUID
@@ -32,10 +37,38 @@ type forkCLIJournalScope struct {
 	// Owner names this worker as the holder of a call's lease.
 	Owner uuid.UUID
 	// RenewEvery is how often a claimed call renews its lease. Zero renews
-	// three times per forkclijournal.DefaultLease.
+	// three times per lease.
 	RenewEvery time.Duration
 	Clock      quartz.Clock
 	Logger     slog.Logger
+
+	journal *forkclijournal.Journal
+}
+
+// bind returns a copy of the scope with its journal, or an error when the
+// scope cannot journal calls. A journaled coordinator never runs a call
+// without its journal.
+func (j *forkCLIJournalScope) bind() (*forkCLIJournalScope, error) {
+	switch {
+	case j == nil:
+		return nil, xerrors.New("journaled script tool calls need a journal scope")
+	case j.Store == nil:
+		return nil, xerrors.New("journaled script tool calls need a store")
+	case j.Owner == uuid.Nil:
+		return nil, xerrors.New("journaled script tool calls need a lease owner")
+	}
+	bound := *j
+	if bound.Clock == nil {
+		bound.Clock = quartz.NewReal()
+	}
+	if bound.Lease <= 0 {
+		bound.Lease = forkclijournal.DefaultLease
+	}
+	if bound.RenewEvery <= 0 {
+		bound.RenewEvery = bound.Lease / 3
+	}
+	bound.journal = forkclijournal.New(bound.Store, bound.Clock, bound.Lease)
+	return &bound, nil
 }
 
 func (j *forkCLIJournalScope) start(inv forkCLIInvocation) forkclijournal.Start {
@@ -72,10 +105,7 @@ func forkCLIUncertainResult(inv forkCLIInvocation, message string) forkclitool.C
 // deny records a call that policy refused. The caller returns its own fresh
 // refusal, never the outcome the journal holds for the request ID.
 func (j *forkCLIJournalScope) deny(ctx context.Context, inv forkCLIInvocation, refusal *forkclitool.Error) {
-	if j == nil {
-		return
-	}
-	if _, err := j.Journal.Deny(ctx, j.start(inv), refusal); err != nil {
+	if _, err := j.journal.Deny(ctx, j.start(inv), refusal); err != nil {
 		j.Logger.Debug(ctx, "record refused script tool call", slog.F("request_id", inv.RequestID), slog.Error(err))
 	}
 }
@@ -98,7 +128,7 @@ type forkCLIJournalClaim struct {
 // without running it: a replay, a refusal of the journal, or a lost call.
 func (j *forkCLIJournalScope) begin(ctx context.Context, inv forkCLIInvocation) (*forkCLIJournalClaim, *forkclitool.CallResult) {
 	start := j.start(inv)
-	claimed, err := j.Journal.Begin(ctx, start)
+	claimed, err := j.journal.Begin(ctx, start)
 	if err != nil {
 		if ctx.Err() != nil {
 			result := forkCLIJournalResult(inv, forkclitool.CallCanceled, forkclitool.NewError(forkclitool.ErrorCanceled, "the call was canceled before it started"))
@@ -123,20 +153,12 @@ func (j *forkCLIJournalScope) begin(ctx context.Context, inv forkCLIInvocation) 
 		return nil, &result
 	}
 
-	clock := j.Clock
-	if clock == nil {
-		clock = quartz.NewReal()
-	}
-	every := j.RenewEvery
-	if every <= 0 {
-		every = forkclijournal.DefaultLease / 3
-	}
 	claim.ctx, claim.cancel = context.WithCancel(ctx)
 	var renewCtx context.Context
 	renewCtx, claim.stopRenew = context.WithCancel(claim.ctx)
 	// A call whose lease cannot be renewed may be taken over, so it stops.
-	claim.renewer = clock.TickerFunc(renewCtx, every, func() error {
-		err := j.Journal.Renew(renewCtx, claim.key, claim.fence)
+	claim.renewer = j.Clock.TickerFunc(renewCtx, j.RenewEvery, func() error {
+		err := j.journal.Renew(renewCtx, claim.key, claim.fence)
 		if err != nil && renewCtx.Err() == nil {
 			j.Logger.Warn(renewCtx, "script tool call lost its lease", slog.F("request_id", inv.RequestID), slog.Error(err))
 			claim.cancel()
@@ -162,7 +184,7 @@ func (c *forkCLIJournalClaim) finish(result forkclitool.CallResult) forkclitool.
 func (c *forkCLIJournalClaim) record(result forkclitool.CallResult) forkclitool.CallResult {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.parent), forkCLIJournalWriteTimeout)
 	defer cancel()
-	if err := c.scope.Journal.Finish(ctx, c.key, c.fence, result); err != nil {
+	if err := c.scope.journal.Finish(ctx, c.key, c.fence, result); err != nil {
 		c.scope.Logger.Warn(ctx, "record script tool call outcome", slog.F("request_id", c.inv.RequestID), slog.Error(err))
 		return forkCLIUncertainResult(c.inv, "the outcome of the call could not be recorded")
 	}

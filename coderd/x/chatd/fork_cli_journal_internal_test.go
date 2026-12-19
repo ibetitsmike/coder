@@ -17,6 +17,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
+	"github.com/coder/coder/v2/codersdk/x/agenthooks"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/testutil"
 	"github.com/coder/quartz"
@@ -54,7 +55,8 @@ func newForkCLIJournalFixture(t *testing.T) forkCLIJournalFixture {
 // scope returns the journal scope of one bash call, held by a new worker.
 func (f forkCLIJournalFixture) scope(t *testing.T) *forkCLIJournalScope {
 	return &forkCLIJournalScope{
-		Journal: f.journal,
+		Store: f.db,
+		Lease: forkCLIJournalLease,
 		Key: forkclitool.JournalKey{
 			OrganizationID:     f.chat.OrganizationID,
 			ChatID:             f.chat.ID,
@@ -71,9 +73,45 @@ func (f forkCLIJournalFixture) scope(t *testing.T) *forkCLIJournalScope {
 
 func (f forkCLIJournalFixture) coordinator(t *testing.T, d *forkCLIDispatcher, scope *forkCLIJournalScope) *forkCLICoordinator {
 	t.Helper()
-	c := newForkCLIJournaledCoordinator(testutil.Context(t, testutil.WaitLong), d, 4, scope)
+	c, err := newForkCLIJournaledCoordinator(testutil.Context(t, testutil.WaitLong), d, 4, scope)
+	require.NoError(t, err)
 	t.Cleanup(func() { c.Close() })
 	return c
+}
+
+// bound returns the scope of one bash call ready to journal.
+func (f forkCLIJournalFixture) bound(t *testing.T) *forkCLIJournalScope {
+	t.Helper()
+	scope, err := f.scope(t).bind()
+	require.NoError(t, err)
+	return scope
+}
+
+func TestForkCLIJournalConstructor(t *testing.T) {
+	t.Parallel()
+	f := newForkCLIJournalFixture(t)
+	d := newForkCLITestDispatcher(t, nil, newForkCLITestTool("plain"))
+
+	for name, scope := range map[string]func() *forkCLIJournalScope{
+		"NoScope": func() *forkCLIJournalScope { return nil },
+		"NoStore": func() *forkCLIJournalScope {
+			s := f.scope(t)
+			s.Store = nil
+			return s
+		},
+		"NoOwner": func() *forkCLIJournalScope {
+			s := f.scope(t)
+			s.Owner = uuid.Nil
+			return s
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, err := newForkCLIJournaledCoordinator(testutil.Context(t, testutil.WaitLong), d, 4, scope())
+			require.Error(t, err)
+			require.Nil(t, c, "a scope that cannot journal never yields a coordinator")
+		})
+	}
 }
 
 // row returns the journal row of a request ID, or false when there is none.
@@ -119,9 +157,16 @@ func TestForkCLIJournalReplay(t *testing.T) {
 	require.Nil(t, retry.Billed, "a replay is not billed")
 	require.Empty(t, retry.HookResults)
 
+	stored, ok := f.row(ctx, t, inv.RequestID)
+	require.True(t, ok)
+
 	// Another worker that serves a retry of the same bash call replays too.
 	other := f.coordinator(t, d, f.scope(t))
-	require.Equal(t, first.Result, other.Call(ctx, inv).Result)
+	again := other.Call(ctx, inv)
+	require.NoError(t, again.Err)
+	require.Equal(t, first.Result, again.Result)
+	require.Nil(t, again.Billed)
+	require.Empty(t, again.HookResults)
 
 	require.Len(t, tool.calls(), 1, "the tool ran once")
 	require.Len(t, consumer.recorded(), 2, "pre and post tool use hooks ran once")
@@ -131,6 +176,9 @@ func TestForkCLIJournalReplay(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, string(forkclitool.EventCompleted), row.State)
 	require.Equal(t, inv.ToolID, row.ToolID)
+	require.Equal(t, stored.LastSeq, row.LastSeq, "a replay records no event")
+	require.Equal(t, stored.ResultDigest, row.ResultDigest)
+	require.Len(t, other.Close().Billed, 0, "a replay bills nothing")
 	require.NotContains(t, string(row.Result.RawMessage), secret)
 	require.NotContains(t, string(row.Result.RawMessage), "ui_only")
 }
@@ -153,12 +201,12 @@ func TestForkCLIJournalPolicyRecheck(t *testing.T) {
 	// and never the stored result.
 	d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityUnknown }
 	refused := c.Call(ctx, inv)
-	requireForkCLIError(t, refused, forkclitool.CallError, forkclitool.ErrorUnavailable)
+	requireForkCLIError(t, refused, forkclitool.CallDenied, forkclitool.ErrorUnavailable)
 
 	d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityScript }
 	d.Env.Tools = nil
 	removed := c.Call(ctx, inv)
-	requireForkCLIError(t, removed, forkclitool.CallError, forkclitool.ErrorUnknownTool)
+	requireForkCLIError(t, removed, forkclitool.CallDenied, forkclitool.ErrorUnknownTool)
 
 	row, ok := f.row(ctx, t, inv.RequestID)
 	require.True(t, ok)
@@ -178,22 +226,41 @@ func TestForkCLIJournalDenials(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
 		f := newForkCLIJournalFixture(t)
+		hooks, consumer := newForkCLIHookTrigger(t, nil)
 		tool := newForkCLITestTool("plain")
-		d := newForkCLITestDispatcher(t, nil, tool)
+		d := newForkCLITestDispatcher(t, hooks, tool)
 		d.Classify = nil
 		c := f.coordinator(t, d, f.scope(t))
 		inv := forkCLITestCall("plain", `{}`)
 
-		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorUnavailable)
+		first := c.Call(ctx, inv)
+		requireForkCLIError(t, first, forkclitool.CallDenied, forkclitool.ErrorUnavailable)
 		row, ok := f.row(ctx, t, inv.RequestID)
 		require.True(t, ok, "the refusal is recorded")
 		require.Equal(t, string(forkclitool.EventDenied), row.State)
 
 		// A request ID that was refused stays refused when the policy later
-		// allows the tool, so a retry cannot turn a refusal into a run.
+		// allows the tool, so a retry cannot turn a refusal into a run. The
+		// retry replays the refusal exactly and has no new effects.
 		d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityScript }
-		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallDenied, forkclitool.ErrorUnavailable)
+		replay := c.Call(ctx, inv)
+		require.NoError(t, replay.Err)
+		require.Equal(t, first.Result, replay.Result)
+		require.Nil(t, replay.Billed)
+		require.Empty(t, replay.HookResults)
+		after, ok := f.row(ctx, t, inv.RequestID)
+		require.True(t, ok)
+		require.Equal(t, row.State, after.State)
+		require.Equal(t, row.LastSeq, after.LastSeq, "a replay records no event")
+		require.Equal(t, row.ResultDigest, after.ResultDigest)
+
+		// A later revocation is refused afresh, not with the stored refusal.
+		d.Env.Tools = nil
+		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallDenied, forkclitool.ErrorUnknownTool)
+
 		require.Empty(t, tool.calls())
+		require.Empty(t, consumer.recorded(), "no hook runs for a refused call")
+		require.Empty(t, c.Close().Billed)
 	})
 
 	t.Run("Hook", func(t *testing.T) {
@@ -216,6 +283,33 @@ func TestForkCLIJournalDenials(t *testing.T) {
 		require.True(t, ok)
 		require.Equal(t, string(forkclitool.EventDenied), row.State)
 	})
+}
+
+func TestForkCLIJournalTurnFailure(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	f := newForkCLIJournalFixture(t)
+	hooks, _ := newForkCLIEventHookTrigger(t, func(event forkCLIHookEvent) (int, string) {
+		if event.Type == agenthooks.EventPostToolUse {
+			return http.StatusInternalServerError, ""
+		}
+		return http.StatusOK, "{}"
+	})
+	tool := newForkCLITestTool("plain")
+	c := f.coordinator(t, newForkCLITestDispatcher(t, hooks, tool), f.scope(t))
+	inv := forkCLITestCall("plain", `{}`)
+
+	first := c.Call(ctx, inv)
+	require.Error(t, first.Err)
+	require.Equal(t, forkclitool.CallCompleted, first.Result.Status)
+	require.ErrorIs(t, c.Err(), first.Err, "the turn fails before the outcome is recorded")
+
+	// A retry in the failed turn is refused, not replayed as a success.
+	requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+	require.Len(t, tool.calls(), 1)
+	row, ok := f.row(ctx, t, inv.RequestID)
+	require.True(t, ok)
+	require.Equal(t, string(forkclitool.EventCompleted), row.State)
 }
 
 func TestForkCLIJournalBinding(t *testing.T) {
@@ -274,7 +368,7 @@ func TestForkCLIJournalBinding(t *testing.T) {
 		cancel()
 		inv := forkCLITestCall("plain", `{}`)
 
-		requireForkCLIError(t, d.dispatch(ctx, inv, nil, f.scope(t)), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+		requireForkCLIError(t, d.dispatch(ctx, inv, nil, f.bound(t)), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
 		require.Empty(t, tool.calls())
 		_, ok := f.row(testutil.Context(t, testutil.WaitLong), t, inv.RequestID)
 		require.False(t, ok, "a call canceled before the journal took it leaves no record")

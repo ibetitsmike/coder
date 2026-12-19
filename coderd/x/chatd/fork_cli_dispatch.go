@@ -138,9 +138,15 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 	}
 	tool, refusal := d.authorize(inv.ToolName)
 	if refusal != nil {
-		journal.deny(ctx, inv, refusal)
 		result.Status = forkclitool.CallError
 		result.Error = refusal
+		if journal != nil {
+			// A journaled refusal reads as the denial it is recorded as, so
+			// a replay of it is the same result. It is always this fresh
+			// refusal, never what the journal holds for the request ID.
+			result.Status = forkclitool.CallDenied
+			journal.deny(ctx, inv, refusal)
+		}
 		return forkCLIOutcome{Result: result}
 	}
 	if journal != nil {

@@ -72,11 +72,16 @@ func newForkCLICoordinator(ctx context.Context, dispatcher *forkCLIDispatcher, m
 // newForkCLIJournaledCoordinator is newForkCLICoordinator with each call
 // claimed in journal. A retry of a request ID replays the recorded outcome
 // instead of being refused, and a retry of a call that is still running is
-// refused as busy.
-func newForkCLIJournaledCoordinator(ctx context.Context, dispatcher *forkCLIDispatcher, maxCalls int, journal *forkCLIJournalScope) *forkCLICoordinator {
+// refused as busy. A scope that cannot journal is an error, never a
+// coordinator that runs calls without the journal.
+func newForkCLIJournaledCoordinator(ctx context.Context, dispatcher *forkCLIDispatcher, maxCalls int, journal *forkCLIJournalScope) (*forkCLICoordinator, error) {
+	bound, err := journal.bind()
+	if err != nil {
+		return nil, err
+	}
 	c := newForkCLICoordinator(ctx, dispatcher, maxCalls)
-	c.journal = journal
-	return c
+	c.journal = bound
+	return c, nil
 }
 
 func (c *forkCLICoordinator) Call(ctx context.Context, inv forkCLIInvocation) forkCLIOutcome {
