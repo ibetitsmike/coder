@@ -237,6 +237,14 @@ func TestConnFraming(t *testing.T) {
 			p.respond(frame.ID, forkclitool.HelloResult{Version: forkclitool.Version, Limits: bad})
 			require.ErrorContains(t, testutil.TryReceive(p.ctx, t, done), "invalid limits", "%+v", bad)
 		}
+		p := newPipe(t)
+		done := make(chan error, 1)
+		go func() {
+			_, err := p.conn.Hello(p.ctx, forkclitool.Hello{Versions: []string{forkclitool.Version}})
+			done <- err
+		}()
+		p.respond(p.read().ID, forkclitool.HelloResult{Version: "coder-tool/v9", Limits: limits})
+		require.ErrorContains(t, testutil.TryReceive(p.ctx, t, done), `chose version "coder-tool/v9"`)
 	})
 
 	t.Run("RequestTooLarge", func(t *testing.T) {
@@ -281,6 +289,69 @@ func TestConnFraming(t *testing.T) {
 		defer cancel()
 		_, err := p.conn.Whoami(ctx, forkclitool.WhoamiRequest{Version: forkclitool.Version})
 		require.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+
+	t.Run("LimitsBeforeNextFrame", func(t *testing.T) {
+		t.Parallel()
+		p := newPipe(t)
+		wide := forkclitool.Limits{MaxRequestBytes: 512, MaxResultBytes: 4 * forkclitool.MaxHelloBytes, MaxConcurrentCalls: 1, CallTimeoutMS: 1000}
+		p.hello(wide)
+		done := p.whoami()
+		id := p.read().ID
+		// The response is larger than a hello frame but fits the
+		// negotiated limit.
+		p.respond(id, forkclitool.Whoami{Version: strings.Repeat("v", 2*forkclitool.MaxHelloBytes)})
+		require.NoError(t, done())
+	})
+
+	t.Run("LimitsBeforeFrameAfterHello", func(t *testing.T) {
+		t.Parallel()
+		p := newPipe(t)
+		wide := forkclitool.Limits{MaxRequestBytes: 512, MaxResultBytes: 4 * forkclitool.MaxHelloBytes, MaxConcurrentCalls: 1, CallTimeoutMS: 1000}
+		hello := make(chan error, 1)
+		go func() {
+			_, err := p.conn.Hello(p.ctx, forkclitool.Hello{Versions: []string{forkclitool.Version}})
+			hello <- err
+		}()
+		id := p.read().ID
+		p.respond(id, forkclitool.HelloResult{Version: forkclitool.Version, Capabilities: []forkclitool.Capability{}, Limits: wide})
+		// A large frame right behind the hello response is read with the
+		// negotiated limit. This one repeats the hello ID, so it is
+		// dropped.
+		p.respond(id, forkclitool.Whoami{Version: strings.Repeat("v", 2*forkclitool.MaxHelloBytes)})
+		require.NoError(t, testutil.TryReceive(p.ctx, t, hello))
+		done := p.whoami()
+		p.respond(p.read().ID, forkclitool.Whoami{Version: forkclitool.Version})
+		require.NoError(t, done())
+	})
+
+	t.Run("WaitForWriterHonorsContext", func(t *testing.T) {
+		t.Parallel()
+		p := newPipe(t)
+		wide := forkclitool.Limits{MaxRequestBytes: 1 << 20, MaxResultBytes: 1024, MaxConcurrentCalls: 1, CallTimeoutMS: 1000}
+		p.hello(wide)
+		// The stalled call has no deadline, so only the waiting request's
+		// own context can end its wait.
+		callCtx, cancelCall := context.WithCancel(context.Background())
+		defer cancelCall()
+		go func() {
+			_, _ = p.conn.Call(callCtx, forkclitool.CallRequest{
+				Version: forkclitool.Version, RequestID: uuid.New(), ToolID: "builtin:read_file",
+				Input: json.RawMessage(`{"path":"` + strings.Repeat("a", 64<<10) + `"}`),
+			})
+		}()
+		// One byte read means the call is inside its write. The bridge
+		// reads no more.
+		_, err := p.server.Read(make([]byte, 1))
+		require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(p.ctx, testutil.IntervalFast)
+		defer cancel()
+		whoami := make(chan error, 1)
+		go func() {
+			_, err := p.conn.Whoami(ctx, forkclitool.WhoamiRequest{Version: forkclitool.Version})
+			whoami <- err
+		}()
+		require.ErrorIs(t, testutil.TryReceive(p.ctx, t, whoami), context.DeadlineExceeded)
 	})
 
 	t.Run("TruncatedFrame", func(t *testing.T) {

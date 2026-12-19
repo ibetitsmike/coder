@@ -30,8 +30,10 @@ var errHelloFirst = xerrors.New("the hello exchange must finish before any other
 // concurrently. A transport failure closes the connection and fails every
 // pending request.
 type Conn struct {
-	rwc     io.ReadWriteCloser
-	writeMu sync.Mutex
+	rwc io.ReadWriteCloser
+	// writer holds one token. A request takes it to write its frame, and
+	// gives up waiting when its context ends.
+	writer chan struct{}
 	// maxFrame bounds a frame the bridge sends, with its newline.
 	maxFrame atomic.Int64
 
@@ -51,9 +53,11 @@ var _ forkclitool.Client = (*Conn)(nil)
 func NewConn(rwc io.ReadWriteCloser) *Conn {
 	c := &Conn{
 		rwc:     rwc,
+		writer:  make(chan struct{}, 1),
 		pending: map[uint64]chan forkclitool.Frame{},
 		done:    make(chan struct{}),
 	}
+	c.writer <- struct{}{}
 	c.maxFrame.Store(forkclitool.MaxHelloBytes)
 	go c.readLoop()
 	return c
@@ -76,26 +80,29 @@ func (c *Conn) Negotiated() (forkclitool.HelloResult, bool) {
 	return *c.hello, true
 }
 
+// Hello runs the hello exchange. The read loop checks the result and
+// applies its limits before it reads the next frame.
 func (c *Conn) Hello(ctx context.Context, req forkclitool.Hello) (forkclitool.HelloResult, error) {
 	var result forkclitool.HelloResult
 	if err := c.roundTrip(ctx, forkclitool.MethodHello, req, &result); err != nil {
 		return forkclitool.HelloResult{}, err
 	}
+	return result, nil
+}
+
+// negotiate checks a hello result.
+func negotiate(raw json.RawMessage) (forkclitool.HelloResult, error) {
+	var result forkclitool.HelloResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return forkclitool.HelloResult{}, xerrors.Errorf("decode hello result: %w", err)
+	}
 	if result.Version != forkclitool.Version {
-		err := xerrors.Errorf("the bridge chose version %q, not %s", result.Version, forkclitool.Version)
-		c.fail(err)
-		return forkclitool.HelloResult{}, err
+		return forkclitool.HelloResult{}, xerrors.Errorf("the bridge chose version %q, not %s", result.Version, forkclitool.Version)
 	}
 	limits := result.Limits
 	if limits.MaxRequestBytes <= 0 || limits.MaxResultBytes <= 0 || limits.MaxConcurrentCalls <= 0 || limits.CallTimeoutMS <= 0 {
-		err := xerrors.Errorf("the bridge sent invalid limits %+v", limits)
-		c.fail(err)
-		return forkclitool.HelloResult{}, err
+		return forkclitool.HelloResult{}, xerrors.Errorf("the bridge sent invalid limits %+v", limits)
 	}
-	c.maxFrame.Store(limits.MaxResultBytes + frameOverhead)
-	c.mu.Lock()
-	c.hello = &result
-	c.mu.Unlock()
 	return result, nil
 }
 
@@ -183,7 +190,19 @@ func (c *Conn) roundTrip(ctx context.Context, method forkclitool.Method, params,
 	c.pending[id] = response
 	c.mu.Unlock()
 
-	c.writeMu.Lock()
+	select {
+	case <-c.writer:
+	case <-c.done:
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.pending, id)
+		return c.err
+	case <-ctx.Done():
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+		return ctx.Err()
+	}
 	// A bridge that stops reading must not hold the caller past its
 	// context. A partly written frame breaks the stream, so the
 	// connection closes.
@@ -201,7 +220,7 @@ func (c *Conn) roundTrip(ctx context.Context, method forkclitool.Method, params,
 	writing = false
 	watchMu.Unlock()
 	stopWatch()
-	c.writeMu.Unlock()
+	c.writer <- struct{}{}
 	if err != nil {
 		c.fail(xerrors.Errorf("write to the bridge: %w", err))
 	}
@@ -285,6 +304,16 @@ func (c *Conn) deliver(line []byte) error {
 	}
 	if c.hello == nil && frame.ID != c.helloID {
 		return xerrors.Errorf("the bridge answered request %d before hello", frame.ID)
+	}
+	if c.hello == nil && frame.Error == nil {
+		// The next frame may already be as large as the negotiated
+		// limit, so the limit applies before the loop reads it.
+		hello, err := negotiate(frame.Result)
+		if err != nil {
+			return err
+		}
+		c.maxFrame.Store(hello.Limits.MaxResultBytes + frameOverhead)
+		c.hello = &hello
 	}
 	response, ok := c.pending[frame.ID]
 	if !ok {
