@@ -323,6 +323,51 @@ type ChatExcludedPluginPack struct {
 	CreatedAt      time.Time `db:"created_at" json:"created_at"`
 }
 
+// Nested tool calls made through coder tool call inside a bash call, apart from the transcript.
+type ChatNestedCall struct {
+	RequestID          uuid.UUID             `db:"request_id" json:"request_id"`
+	OrganizationID     uuid.UUID             `db:"organization_id" json:"organization_id"`
+	ChatID             uuid.UUID             `db:"chat_id" json:"chat_id"`
+	AssistantMessageID int64                 `db:"assistant_message_id" json:"assistant_message_id"`
+	ProviderCallID     string                `db:"provider_call_id" json:"provider_call_id"`
+	ActorID            uuid.UUID             `db:"actor_id" json:"actor_id"`
+	AgentID            uuid.NullUUID         `db:"agent_id" json:"agent_id"`
+	ProcessID          string                `db:"process_id" json:"process_id"`
+	ToolID             string                `db:"tool_id" json:"tool_id"`
+	RewrittenBy        string                `db:"rewritten_by" json:"rewritten_by"`
+	InputDigest        []byte                `db:"input_digest" json:"input_digest"`
+	Input              pqtype.NullRawMessage `db:"input" json:"input"`
+	Result             pqtype.NullRawMessage `db:"result" json:"result"`
+	ResultDigest       []byte                `db:"result_digest" json:"result_digest"`
+	ReplaySafe         bool                  `db:"replay_safe" json:"replay_safe"`
+	State              string                `db:"state" json:"state"`
+	Associations       json.RawMessage       `db:"associations" json:"associations"`
+	Fence              int64                 `db:"fence" json:"fence"`
+	LeaseOwner         uuid.NullUUID         `db:"lease_owner" json:"lease_owner"`
+	LeaseExpiresAt     sql.NullTime          `db:"lease_expires_at" json:"lease_expires_at"`
+	LastSeq            int64                 `db:"last_seq" json:"last_seq"`
+	Deliveries         int32                 `db:"deliveries" json:"deliveries"`
+	CreatedAt          time.Time             `db:"created_at" json:"created_at"`
+	UpdatedAt          time.Time             `db:"updated_at" json:"updated_at"`
+	FinishedAt         sql.NullTime          `db:"finished_at" json:"finished_at"`
+	PayloadPurgedAt    sql.NullTime          `db:"payload_purged_at" json:"payload_purged_at"`
+}
+
+// Ordered events of nested tool calls, for the live stream and replay.
+type ChatNestedCallEvent struct {
+	ChatID          uuid.UUID             `db:"chat_id" json:"chat_id"`
+	ChatSeq         int64                 `db:"chat_seq" json:"chat_seq"`
+	RequestID       uuid.UUID             `db:"request_id" json:"request_id"`
+	Seq             int64                 `db:"seq" json:"seq"`
+	State           string                `db:"state" json:"state"`
+	Fence           int64                 `db:"fence" json:"fence"`
+	Attempt         int32                 `db:"attempt" json:"attempt"`
+	AssociationKind string                `db:"association_kind" json:"association_kind"`
+	AssociationID   string                `db:"association_id" json:"association_id"`
+	Error           pqtype.NullRawMessage `db:"error" json:"error"`
+	CreatedAt       time.Time             `db:"created_at" json:"created_at"`
+}
+
 // Notes that a chat keeps with the notes tool, such as the checkpoint.md of the fork-token-budget experiment. They outlast compaction and new context windows.
 type ChatNote struct {
 	ChatID    uuid.UUID `db:"chat_id" json:"chat_id"`

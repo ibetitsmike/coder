@@ -184,6 +184,79 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().GetChatNoteCall(gomock.Any(), arg).Return(call, nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(call)
 		},
+		"InsertChatNestedCall": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.InsertChatNestedCallParams{RequestID: uuid.New(), ChatID: chat.ID, OrganizationID: chat.OrganizationID, AssistantMessageID: 7, ToolID: "coder:list", State: "started"}
+			call := testutil.Fake(t, faker, forkdb.ChatNestedCall{RequestID: arg.RequestID, ChatID: chat.ID})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().InsertChatNestedCall(gomock.Any(), arg).Return(call, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(call)
+		},
+		"GetChatNestedCall": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.GetChatNestedCallParams{RequestID: uuid.New(), ChatID: chat.ID}
+			call := testutil.Fake(t, faker, forkdb.ChatNestedCall{RequestID: arg.RequestID, ChatID: chat.ID})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().GetChatNestedCall(gomock.Any(), arg).Return(call, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(call)
+		},
+		"GetChatNestedCallForUpdate": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.GetChatNestedCallForUpdateParams{RequestID: uuid.New(), ChatID: chat.ID}
+			call := testutil.Fake(t, faker, forkdb.ChatNestedCall{RequestID: arg.RequestID, ChatID: chat.ID})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().GetChatNestedCallForUpdate(gomock.Any(), arg).Return(call, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(call)
+		},
+		"UpdateChatNestedCall": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.UpdateChatNestedCallParams{RequestID: uuid.New(), ChatID: chat.ID, State: "completed", Fence: 1, NewFence: 1}
+			call := testutil.Fake(t, faker, forkdb.ChatNestedCall{RequestID: arg.RequestID, ChatID: chat.ID})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().UpdateChatNestedCall(gomock.Any(), arg).Return(call, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(call)
+		},
+		"AppendChatNestedCallEvent": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.AppendChatNestedCallEventParams{ChatID: chat.ID, RequestID: uuid.New(), Seq: 1, State: "started", Fence: 1}
+			event := testutil.Fake(t, faker, forkdb.ChatNestedCallEvent{ChatID: chat.ID, RequestID: arg.RequestID})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().AppendChatNestedCallEvent(gomock.Any(), arg).Return(event, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(event)
+		},
+		"GetChatNestedCallCursor": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().GetChatNestedCallCursor(gomock.Any(), chat.ID).Return(int64(3), nil).AnyTimes()
+			check.Args(chat.ID).Asserts(chat, policy.ActionRead).Returns(int64(3))
+		},
+		"ListChatNestedCalls": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.ListChatNestedCallsParams{ChatID: chat.ID, LimitCount: 100}
+			calls := []forkdb.ChatNestedCall{testutil.Fake(t, faker, forkdb.ChatNestedCall{ChatID: chat.ID})}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().ListChatNestedCalls(gomock.Any(), arg).Return(calls, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(calls)
+		},
+		"ListChatNestedCallEvents": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.ListChatNestedCallEventsParams{ChatID: chat.ID, AfterSeq: 2, LimitCount: 100}
+			events := []forkdb.ChatNestedCallEvent{testutil.Fake(t, faker, forkdb.ChatNestedCallEvent{ChatID: chat.ID})}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().ListChatNestedCallEvents(gomock.Any(), arg).Return(events, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(events)
+		},
+		"ListChatNestedCallsLeaseExpired": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			arg := forkdb.ListChatNestedCallsLeaseExpiredParams{Now: dbtime.Now(), LimitCount: 100}
+			calls := []forkdb.ChatNestedCall{testutil.Fake(t, faker, forkdb.ChatNestedCall{})}
+			fdb.EXPECT().ListChatNestedCallsLeaseExpired(gomock.Any(), arg).Return(calls, nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceSystem, policy.ActionRead).Returns(calls)
+		},
+		"PurgeChatNestedCallPayloads": func(_ *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+			arg := forkdb.PurgeChatNestedCallPayloadsParams{Before: dbtime.Now(), LimitCount: 1000}
+			fdb.EXPECT().PurgeChatNestedCallPayloads(gomock.Any(), arg).Return(int64(5), nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceSystem, policy.ActionDelete).Returns(int64(5))
+		},
 		"ListChatHistoryRows": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			rows := []forkdb.ListChatHistoryRowsRow{{ID: 1, Role: "user", Visibility: "both", CreatedAt: dbtime.Now()}}

@@ -462,6 +462,56 @@ func (f forkQueryMetricsStore) GetChatNoteCall(ctx context.Context, arg forkdb.G
 	return f.s.GetChatNoteCall(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) InsertChatNestedCall(ctx context.Context, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+	defer f.observe(ctx, "InsertChatNestedCall", time.Now())
+	return f.s.InsertChatNestedCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetChatNestedCall(ctx context.Context, arg forkdb.GetChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+	defer f.observe(ctx, "GetChatNestedCall", time.Now())
+	return f.s.GetChatNestedCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetChatNestedCallForUpdate(ctx context.Context, arg forkdb.GetChatNestedCallForUpdateParams) (forkdb.ChatNestedCall, error) {
+	defer f.observe(ctx, "GetChatNestedCallForUpdate", time.Now())
+	return f.s.GetChatNestedCallForUpdate(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) UpdateChatNestedCall(ctx context.Context, arg forkdb.UpdateChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+	defer f.observe(ctx, "UpdateChatNestedCall", time.Now())
+	return f.s.UpdateChatNestedCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) AppendChatNestedCallEvent(ctx context.Context, arg forkdb.AppendChatNestedCallEventParams) (forkdb.ChatNestedCallEvent, error) {
+	defer f.observe(ctx, "AppendChatNestedCallEvent", time.Now())
+	return f.s.AppendChatNestedCallEvent(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetChatNestedCallCursor(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	defer f.observe(ctx, "GetChatNestedCallCursor", time.Now())
+	return f.s.GetChatNestedCallCursor(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) ListChatNestedCalls(ctx context.Context, arg forkdb.ListChatNestedCallsParams) ([]forkdb.ChatNestedCall, error) {
+	defer f.observe(ctx, "ListChatNestedCalls", time.Now())
+	return f.s.ListChatNestedCalls(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ListChatNestedCallEvents(ctx context.Context, arg forkdb.ListChatNestedCallEventsParams) ([]forkdb.ChatNestedCallEvent, error) {
+	defer f.observe(ctx, "ListChatNestedCallEvents", time.Now())
+	return f.s.ListChatNestedCallEvents(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ListChatNestedCallsLeaseExpired(ctx context.Context, arg forkdb.ListChatNestedCallsLeaseExpiredParams) ([]forkdb.ChatNestedCall, error) {
+	defer f.observe(ctx, "ListChatNestedCallsLeaseExpired", time.Now())
+	return f.s.ListChatNestedCallsLeaseExpired(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) PurgeChatNestedCallPayloads(ctx context.Context, arg forkdb.PurgeChatNestedCallPayloadsParams) (int64, error) {
+	defer f.observe(ctx, "PurgeChatNestedCallPayloads", time.Now())
+	return f.s.PurgeChatNestedCallPayloads(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) ListChatHistoryRows(ctx context.Context, chatID uuid.UUID) ([]forkdb.ListChatHistoryRowsRow, error) {
 	defer f.observe(ctx, "ListChatHistoryRows", time.Now())
 	return f.s.ListChatHistoryRows(ctx, chatID)
