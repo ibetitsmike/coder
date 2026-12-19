@@ -279,7 +279,8 @@ func TestChatNestedCallSweepAndPurge(t *testing.T) {
 	live := nestedCallParams(chat, msg, now)
 	oldDone := nestedCallParams(chat, msg, now)
 	oldDone.State = "completed"
-	oldDone.Result = pqtype.NullRawMessage{RawMessage: json.RawMessage(`{"ok":true}`), Valid: true}
+	oldDone.Result = pqtype.NullRawMessage{RawMessage: json.RawMessage(
+		`{"status":"error","content":[{"type":"text","text":"sensitive"}],"error":{"code":"tool_failed","message":"sensitive"}}`), Valid: true}
 	oldDone.LeaseExpiresAt = sql.NullTime{Time: now.Add(-time.Hour), Valid: true}
 	oldDone.FinishedAt = sql.NullTime{Time: now.Add(-30 * 24 * time.Hour), Valid: true}
 	newDone := nestedCallParams(chat, msg, now)
@@ -287,6 +288,13 @@ func TestChatNestedCallSweepAndPurge(t *testing.T) {
 	newDone.FinishedAt = sql.NullTime{Time: now, Valid: true}
 	for _, p := range []forkdb.InsertChatNestedCallParams{expired, live, oldDone, newDone} {
 		_, err := fdb.InsertChatNestedCall(ctx, p)
+		require.NoError(t, err)
+	}
+	for _, p := range []forkdb.InsertChatNestedCallParams{oldDone, newDone} {
+		_, err := fdb.AppendChatNestedCallEvent(ctx, forkdb.AppendChatNestedCallEventParams{
+			ChatID: chat.ID, RequestID: p.RequestID, Seq: 1, State: p.State, Fence: 1, Now: now,
+			Error: pqtype.NullRawMessage{RawMessage: json.RawMessage(`{"code":"tool_failed","message":"sensitive"}`), Valid: true},
+		})
 		require.NoError(t, err)
 	}
 
@@ -306,10 +314,17 @@ func TestChatNestedCallSweepAndPurge(t *testing.T) {
 	got, err := fdb.GetChatNestedCall(ctx, forkdb.GetChatNestedCallParams{RequestID: oldDone.RequestID, ChatID: chat.ID})
 	require.NoError(t, err)
 	require.False(t, got.Input.Valid)
-	require.False(t, got.Result.Valid)
+	require.True(t, got.Result.Valid)
+	require.JSONEq(t, `{"status":"error","error":{"code":"tool_failed"}}`, string(got.Result.RawMessage),
+		"the purge keeps only the outcome of the result")
 	require.True(t, got.PayloadPurgedAt.Valid)
 	require.Equal(t, oldDone.InputDigest, got.InputDigest)
 	require.Equal(t, "completed", got.State)
+	var eventError string
+	require.NoError(t, sqlDB.QueryRowContext(ctx, "SELECT error::text FROM chat_nested_call_events WHERE request_id = $1", oldDone.RequestID).Scan(&eventError))
+	require.JSONEq(t, `{"code":"tool_failed"}`, eventError, "the purge keeps only the code of an event error")
+	require.NoError(t, sqlDB.QueryRowContext(ctx, "SELECT error::text FROM chat_nested_call_events WHERE request_id = $1", newDone.RequestID).Scan(&eventError))
+	require.Contains(t, eventError, "sensitive", "a recent call keeps its event error")
 
 	purged, err = fdb.PurgeChatNestedCallPayloads(ctx, forkdb.PurgeChatNestedCallPayloadsParams{Before: now.Add(-14 * 24 * time.Hour), LimitCount: 1000})
 	require.NoError(t, err)

@@ -422,23 +422,34 @@ func associations(row forkdb.ChatNestedCall) []forkclitool.Association {
 }
 
 // storedResult returns the recorded outcome of a finished call. After the
-// payload purge only the status remains.
+// payload purge only the status and the error code remain, so a failed call
+// still replays as a failure.
 func storedResult(row forkdb.ChatNestedCall) forkclitool.CallResult {
 	var result forkclitool.CallResult
-	if row.Result.Valid && json.Unmarshal(row.Result.RawMessage, &result) == nil {
-		return result
+	if !row.PayloadPurgedAt.Valid {
+		if row.Result.Valid && json.Unmarshal(row.Result.RawMessage, &result) == nil {
+			return result
+		}
+		return uncertainResult(row, "the recorded result is unreadable")
 	}
-	result = forkclitool.CallResult{Version: forkclitool.Version, RequestID: row.RequestID, ToolID: row.ToolID}
-	switch forkclitool.EventState(row.State) {
-	case forkclitool.EventDenied:
-		result.Status = forkclitool.CallDenied
-	case forkclitool.EventCanceled:
-		result.Status = forkclitool.CallCanceled
-	case forkclitool.EventUncertain:
-		result.Status = forkclitool.CallUncertain
-	default:
-		result.Status = forkclitool.CallCompleted
+	var kept struct {
+		Status forkclitool.CallStatus `json:"status"`
+		Error  *struct {
+			Code forkclitool.ErrorCode `json:"code"`
+		} `json:"error"`
 	}
-	result.Notices = []string{"the recorded result was purged"}
+	if !row.Result.Valid || json.Unmarshal(row.Result.RawMessage, &kept) != nil ||
+		kept.Status == "" || outcomeState(kept.Status) != forkclitool.EventState(row.State) {
+		return uncertainResult(row, "the recorded result was purged")
+	}
+	result = forkclitool.CallResult{
+		Version: forkclitool.Version, RequestID: row.RequestID, ToolID: row.ToolID,
+		Status: kept.Status, Notices: []string{"the recorded result was purged"},
+	}
+	if kept.Error != nil && kept.Error.Code != "" {
+		result.Error = forkclitool.NewError(kept.Error.Code, "the recorded error was purged")
+	} else if kept.Status == forkclitool.CallError {
+		result.Error = forkclitool.NewError(forkclitool.ErrorToolFailed, "the recorded error was purged")
+	}
 	return result
 }

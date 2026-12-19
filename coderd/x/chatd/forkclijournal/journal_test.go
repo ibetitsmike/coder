@@ -309,6 +309,69 @@ func TestRedaction(t *testing.T) {
 	require.NotContains(t, string(encoded), "t-secret")
 }
 
+// TestPurgedReplay proves a retry after the payload purge replays the
+// recorded outcome, a failure as a failure, without a dispatch and without
+// the purged content.
+func TestPurgedReplay(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	ok := f.start(`{"q":"sensitive-input"}`, false)
+	claim, err := f.journal.Begin(ctx, ok)
+	require.NoError(t, err)
+	require.NoError(t, f.journal.Finish(ctx, ok.Key, claim.Fence, completed(ok, "sensitive-output")))
+
+	failed := f.start(`{"q":"sensitive-input"}`, false)
+	claim, err = f.journal.Begin(ctx, failed)
+	require.NoError(t, err)
+	failure := forkclitool.CallResult{
+		Version: forkclitool.Version, RequestID: failed.Key.RequestID, ToolID: failed.ToolID,
+		Status: forkclitool.CallError, Error: forkclitool.NewError(forkclitool.ErrorToolFailed, "sensitive-error"),
+	}
+	require.NoError(t, f.journal.Finish(ctx, failed.Key, claim.Fence, failure))
+	before := f.events(ctx, t)
+
+	fdb, err := forkdb.From(f.db)
+	require.NoError(t, err)
+	purged, err := fdb.PurgeChatNestedCallPayloads(ctx, forkdb.PurgeChatNestedCallPayloadsParams{
+		Before: f.clock.Now().Add(time.Hour), LimitCount: 10,
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, purged)
+
+	for _, tc := range []struct {
+		start  forkclijournal.Start
+		status forkclitool.CallStatus
+	}{{ok, forkclitool.CallCompleted}, {failed, forkclitool.CallError}} {
+		for range 2 {
+			claim, err := f.journal.Begin(ctx, tc.start)
+			require.NoError(t, err)
+			require.Equal(t, forkclijournal.Replay, claim.Decision, "a purged call never runs again")
+			require.Equal(t, tc.status, claim.Result.Status)
+			require.Equal(t, tc.start.Key.RequestID, claim.Result.RequestID)
+			require.Equal(t, forkclitool.Version, claim.Result.Version)
+			if tc.status == forkclitool.CallError {
+				require.NotNil(t, claim.Result.Error)
+				require.Equal(t, forkclitool.ErrorToolFailed, claim.Result.Error.Code)
+			} else {
+				require.Nil(t, claim.Result.Error)
+			}
+			encoded, err := json.Marshal(claim.Result)
+			require.NoError(t, err)
+			require.NotContains(t, string(encoded), "sensitive")
+		}
+		row := f.call(ctx, t, tc.start)
+		require.False(t, row.Input.Valid)
+		require.NotContains(t, string(row.Result.RawMessage), "sensitive")
+	}
+	after := f.events(ctx, t)
+	require.Len(t, after, len(before), "a replay appends no event")
+	for _, e := range after {
+		require.NotContains(t, string(e.Error.RawMessage), "sensitive")
+	}
+}
+
 // TestConcurrent proves concurrent calls of one chat get distinct, ordered
 // chat_seq values, and that a request ID sent twice at once runs once.
 func TestConcurrent(t *testing.T) {
