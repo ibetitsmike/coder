@@ -367,6 +367,9 @@ func TestPurgedReplay(t *testing.T) {
 	}
 	after := f.events(ctx, t)
 	require.Len(t, after, len(before), "a replay appends no event")
+	for _, e := range after {
+		require.NotContains(t, string(e.Error.RawMessage), "sensitive")
+	}
 }
 
 // TestConcurrent proves concurrent calls of one chat get distinct, ordered
