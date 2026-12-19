@@ -98,6 +98,18 @@ func (c *forkCLIHookConsumer) recorded() []forkCLIHookEvent {
 // the dispatch.
 func newForkCLIHookTrigger(t *testing.T, respond func(forkCLIHookEvent) (int, string)) (*chathooks.Trigger, *forkCLIHookConsumer) {
 	t.Helper()
+	return newForkCLIEventHookTrigger(t, func(event forkCLIHookEvent) (int, string) {
+		if respond == nil || event.Type != agenthooks.EventPreToolUse {
+			return http.StatusOK, "{}"
+		}
+		return respond(event)
+	})
+}
+
+// newForkCLIEventHookTrigger is newForkCLIHookTrigger with respond called for
+// every event.
+func newForkCLIEventHookTrigger(t *testing.T, respond func(forkCLIHookEvent) (int, string)) (*chathooks.Trigger, *forkCLIHookConsumer) {
+	t.Helper()
 	consumer := &forkCLIHookConsumer{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
@@ -123,10 +135,7 @@ func newForkCLIHookTrigger(t *testing.T, respond func(forkCLIHookEvent) (int, st
 		consumer.mu.Lock()
 		consumer.events = append(consumer.events, event)
 		consumer.mu.Unlock()
-		status, response := http.StatusOK, "{}"
-		if respond != nil && req.Type == agenthooks.EventPreToolUse {
-			status, response = respond(event)
-		}
+		status, response := respond(event)
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(response))
 	}))

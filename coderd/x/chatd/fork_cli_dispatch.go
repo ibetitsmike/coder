@@ -93,9 +93,11 @@ type forkCLISlot interface {
 	// admit waits for the calls this call must follow. call carries the
 	// input the pre tool use hooks left.
 	admit(ctx context.Context, call fantasy.ToolCallContent) (forkCLIAdmission, *forkclitool.Error)
-	// settle frees the slot with the result of the call. Only the first
-	// settle counts.
-	settle(fantasy.ToolResultContent)
+	// settle frees the slot once the call, including its post tool use
+	// hooks, has ended. turnErr is the error that fails the turn, if any,
+	// and is recorded before any call that waits for this one is admitted.
+	// Only the first settle counts.
+	settle(result fantasy.ToolResultContent, turnErr error)
 }
 
 // forkCLIAdmission says how an admitted call runs. ctx runs the call. When
@@ -115,9 +117,9 @@ func (forkCLIFreeSlot) admit(ctx context.Context, _ fantasy.ToolCallContent) (fo
 	return forkCLIAdmission{ctx: ctx}, nil
 }
 
-func (forkCLIFreeSlot) settle(fantasy.ToolResultContent) {}
+func (forkCLIFreeSlot) settle(fantasy.ToolResultContent, error) {}
 
-func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation, schedule forkCLIScheduler) forkCLIOutcome {
+func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation, schedule forkCLIScheduler) (out forkCLIOutcome) {
 	result := forkclitool.CallResult{
 		Version:   forkclitool.Version,
 		RequestID: inv.RequestID,
@@ -147,15 +149,17 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 	if schedule != nil {
 		slot = schedule(tool, call)
 	}
-	// A call that ends without a tool result settles its slot with an
-	// error, so later calls of a halting tool stop, as they do after a
-	// rejected call in a model step.
-	notRun := fantasy.ToolResultContent{
+	// The slot settles when the call returns, after its post tool use hooks,
+	// so a call that waits for this one starts only after it has fully ended
+	// and any turn failure it caused is recorded. A call that ends without a
+	// tool result settles with an error, so later calls of a halting tool
+	// stop, as they do after a rejected call in a model step.
+	settled := fantasy.ToolResultContent{
 		ToolCallID: call.ToolCallID,
 		ToolName:   call.ToolName,
 		Result:     fantasy.ToolResultOutputContentError{Error: xerrors.New("the call did not run")},
 	}
-	defer slot.settle(notRun)
+	defer func() { slot.settle(settled, out.Err) }()
 
 	if _, _, rejected := partitionInvalidToolCalls(d.Env, []fantasy.ToolCallContent{call}); len(rejected) > 0 {
 		return fail(forkclitool.CallError, forkclitool.ErrorInvalidInput, forkCLIResultText(rejected[0].Result))
@@ -167,7 +171,6 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 	if ctx.Err() != nil {
 		return canceled()
 	}
-	out := forkCLIOutcome{}
 	preflight, err := d.Hooks.PreflightPendingToolCalls(ctx, d.HookChat, []fantasy.ToolCallContent{call})
 	// A hook that fails because the caller gave up is a cancellation, not a
 	// hook dispatch failure that fails the turn.
@@ -220,7 +223,7 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 			stopped.HookResults = out.HookResults
 			return stopped
 		}
-		slot.settle(forkCLIToolResult(call, run.content))
+		settled = forkCLIToolResult(call, run.content)
 		content = run.content
 	}
 	if hookErr := chathooks.DispatchFailureFromResults(content); hookErr != nil {

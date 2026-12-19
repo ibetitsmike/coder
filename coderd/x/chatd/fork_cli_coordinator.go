@@ -14,12 +14,23 @@ import (
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 )
 
-// forkCLICoordinator runs the concurrent tool calls of one script. Calls
-// keep the rules of one model step, in the order they arrive: a serial
-// tool's call runs alone after every earlier call settles, calls with the
-// same order key run one after another, and a halting tool stops after one
-// of its calls fails. All calls share one limit. The first turn failure
-// ends every call. It has no caller yet.
+// forkCLICoordinator runs the concurrent tool calls of one script with the
+// rules of one model step. Calls are ordered by when they reserve a slot,
+// which happens after the call is authorized and before its pre tool use
+// hooks run. Calls that reach the server at the same time have no defined
+// order between them, so the order only binds a call to the calls that
+// reserved before it.
+//
+// A serial tool's call waits until every earlier call has ended and blocks
+// every later call until it ends. Calls with the same order key run one
+// after another. A call ends after its post tool use hooks. A halting tool
+// stops after one of its calls fails. All calls share one limit.
+//
+// The first turn failure is recorded before the failing call ends, so no
+// call that waits for it starts. After a turn failure or Close no call is
+// admitted, and running calls are canceled. Calls that do not wait for the
+// failing call may already be running and end as canceled or uncertain. It
+// has no caller yet.
 type forkCLICoordinator struct {
 	dispatcher *forkCLIDispatcher
 	maxCalls   int
@@ -96,16 +107,22 @@ func (c *forkCLICoordinator) Call(ctx context.Context, inv forkCLIInvocation) fo
 	defer context.AfterFunc(c.scope, cancel)()
 
 	out := c.dispatcher.dispatch(callCtx, inv, c.reserve)
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if out.Billed != nil {
+		c.mu.Lock()
 		c.billed = append(c.billed, *out.Billed)
-	}
-	if out.Err != nil && c.err == nil {
-		c.err = out.Err
-		c.stop()
+		c.mu.Unlock()
 	}
 	return out
+}
+
+// fail records the first turn failure and ends the script's calls.
+func (c *forkCLICoordinator) fail(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err == nil {
+		c.err = err
+		c.stop()
+	}
 }
 
 // Err returns the first error that failed the turn.
@@ -195,12 +212,20 @@ func (s *forkCLICoordinatorSlot) admit(ctx context.Context, call fantasy.ToolCal
 			return forkCLIAdmission{}, forkclitool.NewError(forkclitool.ErrorCanceled, "the call was canceled before it started")
 		}
 	}
-	if s.key != "" && s.orderKey(call.Input) != s.key {
+	// A hook that adds, changes or removes the key would move the call to
+	// another queue after its place was taken, so it fails closed.
+	if s.orderKey != nil && s.orderKey(call.Input) != s.key {
 		return forkCLIAdmission{}, forkclitool.NewError(forkclitool.ErrorInvalidInput,
 			"a pre_tool_use hook changed the resource the call is ordered on")
 	}
-	s.admitted = true
 	s.c.mu.Lock()
+	// The call context learns of a turn failure or Close asynchronously,
+	// so the coordinator's own state decides admission.
+	if s.c.closed || s.c.err != nil || s.c.scope.Err() != nil {
+		s.c.mu.Unlock()
+		return forkCLIAdmission{}, forkclitool.NewError(forkclitool.ErrorCanceled, "the script's tool calls have ended")
+	}
+	s.admitted = true
 	prior := slices.Clone(s.c.keyResults[s.key])
 	halted := s.halts && s.c.failed[s.name]
 	s.c.mu.Unlock()
@@ -217,10 +242,14 @@ func (s *forkCLICoordinatorSlot) admit(ctx context.Context, call fantasy.ToolCal
 	return forkCLIAdmission{ctx: ctx}, nil
 }
 
-// settle frees the slot. A call that was not admitted frees it only after
-// the calls it follows settle, so a later call never overtakes them.
-func (s *forkCLICoordinatorSlot) settle(result fantasy.ToolResultContent) {
+// settle frees the slot. A turn failure is recorded first. A call that was
+// not admitted frees its slot only after the calls it follows settle, so a
+// later call never overtakes them.
+func (s *forkCLICoordinatorSlot) settle(result fantasy.ToolResultContent, turnErr error) {
 	s.once.Do(func() {
+		if turnErr != nil {
+			s.c.fail(turnErr)
+		}
 		if s.admitted {
 			s.finish(result)
 			return

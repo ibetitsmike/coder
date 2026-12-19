@@ -13,8 +13,11 @@ import (
 	"charm.land/fantasy"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
+	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
+	"github.com/coder/coder/v2/codersdk/x/agenthooks"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/testutil"
 	"github.com/coder/quartz"
@@ -229,21 +232,224 @@ func TestForkCLICoordinatorCanceledWaiterKeepsOrder(t *testing.T) {
 
 func TestForkCLICoordinatorKeyOverrideFailsClosed(t *testing.T) {
 	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		input string
+	}{
+		{name: "Changed", input: forkCLISubagentInput(uuid.New())},
+		// The original input has no key, so the call took no queue.
+		{name: "Added", input: `{"chat_id":"not-a-uuid"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			override := forkCLISubagentInput(uuid.New())
+			hooks, _ := newForkCLIHookTrigger(t, func(forkCLIHookEvent) (int, string) {
+				return http.StatusOK, `{"permission":{"decision":"allow","input_override":` + override + `}}`
+			})
+			message, _, tools := newForkCLISubagentTools(newForkCLIGate(t), uuid.New(), false)
+			d := newForkCLISubagentDispatcher(t, tools)
+			d.Hooks = hooks
+			c := newForkCLITestCoordinator(t, d, 4)
+
+			outcome := c.Call(ctx, forkCLITestCall(messageAgentToolName, tc.input))
+
+			requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorInvalidInput)
+			require.NoError(t, outcome.Err)
+			require.Empty(t, message.calls())
+		})
+	}
+}
+
+// TestForkCLICoordinatorConcurrentReservations sends calls on one key at the
+// same time. They run one at a time, and each sees the results of exactly
+// the calls that ran before it.
+func TestForkCLICoordinatorConcurrentReservations(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
-	childA, childB := uuid.New(), uuid.New()
-	hooks, _ := newForkCLIHookTrigger(t, func(forkCLIHookEvent) (int, string) {
-		return http.StatusOK, `{"permission":{"decision":"allow","input_override":` + forkCLISubagentInput(childB) + `}}`
+	const calls = 8
+	var (
+		inFlight atomic.Int32
+		overlap  atomic.Bool
+		mu       sync.Mutex
+		ran      []string
+		seen     [][]string
+	)
+	tool := newForkCLITestTool("keyed")
+	tool.run = func(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+		if inFlight.Add(1) > 1 {
+			overlap.Store(true)
+		}
+		defer inFlight.Add(-1)
+		var prior []string
+		for _, result := range chatloop.PriorOrderedToolResults(ctx) {
+			prior = append(prior, result.ToolCallID)
+		}
+		mu.Lock()
+		seen = append(seen, prior)
+		ran = append(ran, call.ID)
+		mu.Unlock()
+		return fantasy.NewTextResponse("ran"), nil
+	}
+	keyed := forkOrderedTool{AgentTool: tool, orderKey: func(string) string { return "k" }}
+	c := newForkCLITestCoordinator(t, newForkCLITestDispatcher(t, nil, keyed), calls)
+
+	var wg sync.WaitGroup
+	for range calls {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			outcome := c.Call(ctx, forkCLITestCall("keyed", `{}`))
+			if outcome.Result.Status != forkclitool.CallCompleted {
+				t.Errorf("call ended %s", outcome.Result.Status)
+			}
+		}()
+	}
+	wg.Wait()
+
+	require.False(t, overlap.Load(), "calls on one key overlapped")
+	require.Len(t, ran, calls)
+	for i, prior := range seen {
+		require.Equal(t, ran[:i], append([]string{}, prior...), "call %d saw the wrong prior results", i)
+	}
+}
+
+// TestForkCLICoordinatorTurnFailureHoldsQueued checks that a call queued
+// behind a call that fails the turn never runs, whether the failure comes
+// from a pre or a post tool use hook.
+func TestForkCLICoordinatorTurnFailureHoldsQueued(t *testing.T) {
+	t.Parallel()
+
+	// failing returns a hook trigger that holds the event of the named tool
+	// until the gate opens and then fails it.
+	failing := func(t *testing.T, ctx context.Context, event agenthooks.EventType, tool string) (*chathooks.Trigger, *forkCLIGate) {
+		var gate *forkCLIGate
+		hooks, _ := newForkCLIEventHookTrigger(t, func(e forkCLIHookEvent) (int, string) {
+			if e.Type == event && e.ToolName == tool {
+				_ = gate.wait(ctx)
+				return http.StatusInternalServerError, ""
+			}
+			return http.StatusOK, "{}"
+		})
+		// The gate is made after the hook server, so it opens before the
+		// server closes.
+		gate = newForkCLIGate(t)
+		return hooks, gate
+	}
+
+	for _, event := range []agenthooks.EventType{agenthooks.EventPreToolUse, agenthooks.EventPostToolUse} {
+		t.Run(string(event)+"Serial", func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			hooks, gate := failing(t, ctx, event, "first")
+			first := newForkCLITestTool("first")
+			serial := forkCLISerialTestTool{newForkCLITestTool("serial")}
+			c := newForkCLITestCoordinator(t, newForkCLITestDispatcher(t, hooks, first, serial), 4)
+
+			firstDone := goForkCLICall(ctx, c, forkCLITestCall("first", `{}`))
+			gate.requireStarted(ctx, t)
+			serialDone := goForkCLICall(ctx, c, forkCLITestCall("serial", `{}`))
+			requireForkCLIState(t, c, func(c *forkCLICoordinator) bool { return c.barrier != nil })
+			gate.open()
+
+			require.Error(t, testutil.RequireReceive(ctx, t, firstDone).Err)
+			requireForkCLIError(t, testutil.RequireReceive(ctx, t, serialDone), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+			require.Error(t, c.Err())
+			require.Empty(t, serial.calls())
+		})
+	}
+
+	t.Run("PostHookKeyed", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		hooks, gate := failing(t, ctx, agenthooks.EventPostToolUse, messageAgentToolName)
+		child := uuid.New()
+		message, wait, tools := newForkCLISubagentTools(gate, uuid.New(), false)
+		d := newForkCLISubagentDispatcher(t, tools)
+		d.Hooks = hooks
+		c := newForkCLITestCoordinator(t, d, 4)
+		key := forkSubagentOrderKey(forkCLISubagentInput(child))
+
+		sent := goForkCLICall(ctx, c, forkCLITestCall(messageAgentToolName, forkCLISubagentInput(child)))
+		gate.requireStarted(ctx, t)
+		first := forkCLIKeyTail(key)(c)
+		waited := goForkCLICall(ctx, c, forkCLITestCall("wait_agent", forkCLISubagentInput(child)))
+		requireForkCLIState(t, c, func(c *forkCLICoordinator) bool { return c.keyTail[key] != first })
+		gate.open()
+
+		require.Error(t, testutil.RequireReceive(ctx, t, sent).Err)
+		requireForkCLIError(t, testutil.RequireReceive(ctx, t, waited), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+		require.Len(t, message.calls(), 1)
+		require.Empty(t, wait.calls())
 	})
-	message, _, tools := newForkCLISubagentTools(newForkCLIGate(t), uuid.New(), false)
-	d := newForkCLISubagentDispatcher(t, tools)
-	d.Hooks = hooks
-	c := newForkCLITestCoordinator(t, d, 4)
+}
 
-	outcome := c.Call(ctx, forkCLITestCall(messageAgentToolName, forkCLISubagentInput(childA)))
+// TestForkCLICoordinatorCloseHoldsQueued checks that a call queued behind a
+// running call does not start after Close, even when the running call ends
+// with a result.
+func TestForkCLICoordinatorCloseHoldsQueued(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	gate := newForkCLIGate(t)
+	first := newForkCLITestTool("first")
+	first.run = func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+		// The call ignores its context, as a tool may.
+		_ = gate.wait(ctx)
+		return fantasy.NewTextResponse("done"), nil
+	}
+	serial := forkCLISerialTestTool{newForkCLITestTool("serial")}
+	c := newForkCLICoordinator(ctx, newForkCLITestDispatcher(t, nil, first, serial), 4)
 
-	requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorInvalidInput)
-	require.NoError(t, outcome.Err)
-	require.Empty(t, message.calls())
+	firstDone := goForkCLICall(ctx, c, forkCLITestCall("first", `{}`))
+	gate.requireStarted(ctx, t)
+	serialDone := goForkCLICall(ctx, c, forkCLITestCall("serial", `{}`))
+	requireForkCLIState(t, c, func(c *forkCLICoordinator) bool { return c.barrier != nil })
+	closed := make(chan forkCLIScopeUsage, 1)
+	go func() { closed <- c.Close() }()
+	requireForkCLIState(t, c, func(c *forkCLICoordinator) bool { return c.closed })
+	gate.open()
+
+	testutil.RequireReceive(ctx, t, closed)
+	testutil.RequireReceive(ctx, t, firstDone)
+	requireForkCLIError(t, testutil.RequireReceive(ctx, t, serialDone), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+	require.Empty(t, serial.calls())
+}
+
+// TestForkCLICoordinatorAdmitAfterEnd checks that admission reads the
+// coordinator's state rather than the call context, which learns of a turn
+// failure or Close only asynchronously.
+func TestForkCLICoordinatorAdmitAfterEnd(t *testing.T) {
+	t.Parallel()
+	serial := forkCLISerialTestTool{newForkCLITestTool("serial")}
+	call := fantasy.ToolCallContent{ToolCallID: uuid.NewString(), ToolName: "serial", Input: `{}`}
+	result := fantasy.ToolResultContent{ToolCallID: call.ToolCallID, ToolName: call.ToolName, Result: fantasy.ToolResultOutputContentText{Text: "ok"}}
+
+	t.Run("TurnFailure", func(t *testing.T) {
+		t.Parallel()
+		c := newForkCLITestCoordinator(t, newForkCLITestDispatcher(t, nil, serial), 4)
+		first := c.reserve(serial, call)
+		next := c.reserve(serial, call)
+
+		first.settle(result, xerrors.New("post_tool_use hook dispatch failed"))
+		_, refusal := next.admit(context.Background(), call)
+
+		require.NotNil(t, refusal)
+		require.Equal(t, forkclitool.ErrorCanceled, refusal.Code)
+		require.Error(t, c.Err())
+	})
+
+	t.Run("Close", func(t *testing.T) {
+		t.Parallel()
+		c := newForkCLITestCoordinator(t, newForkCLITestDispatcher(t, nil, serial), 4)
+		next := c.reserve(serial, call)
+
+		c.Close()
+		_, refusal := next.admit(context.Background(), call)
+
+		require.NotNil(t, refusal)
+		require.Equal(t, forkclitool.ErrorCanceled, refusal.Code)
+	})
 }
 
 func TestForkCLICoordinatorSerialExclusive(t *testing.T) {
