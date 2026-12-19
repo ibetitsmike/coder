@@ -124,6 +124,10 @@ func (c *forkCLICoordinator) Call(ctx context.Context, inv forkCLIInvocation) fo
 	defer context.AfterFunc(c.scope, cancel)()
 
 	out := c.dispatcher.dispatch(callCtx, inv, c.reserve, c.journal)
+	// A replayed turn failure settles no slot, so it fails the turn here.
+	if out.Err != nil {
+		c.fail(out.Err)
+	}
 	if out.Billed != nil {
 		c.mu.Lock()
 		c.billed = append(c.billed, *out.Billed)

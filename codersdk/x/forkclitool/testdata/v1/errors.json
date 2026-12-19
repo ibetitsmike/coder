@@ -13,5 +13,6 @@
   {"code": "grant_expired", "message": "the grant of this bash call expired", "exit_code": 1, "retryable": false},
   {"code": "version_mismatch", "message": "the CLI supports coder-tool/v2 but the workspace needs coder-tool/v1", "exit_code": 1, "retryable": false},
   {"code": "busy", "message": "too many calls run at once", "exit_code": 1, "retryable": true},
-  {"code": "internal", "message": "internal error", "exit_code": 1, "retryable": false}
+  {"code": "internal", "message": "internal error", "exit_code": 1, "retryable": false},
+  {"code": "turn_failed", "message": "the call failed the turn; its effects may already have happened", "exit_code": 1, "retryable": false}
 ]

@@ -119,6 +119,16 @@ func (forkCLIFreeSlot) admit(ctx context.Context, _ fantasy.ToolCallContent) (fo
 
 func (forkCLIFreeSlot) settle(fantasy.ToolResultContent, error) {}
 
+const forkCLITurnFailedMessage = "the call failed the turn; its effects may already have happened"
+
+// errForkCLIReplayedTurnFailure fails the turn of a replayed call that failed
+// the turn when it ran. The journal keeps no more of the original error.
+var errForkCLIReplayedTurnFailure = xerrors.New("a script tool call failed the turn when it ran")
+
+func forkCLIFailedTurn(result forkclitool.CallResult) bool {
+	return result.Status == forkclitool.CallError && result.Error != nil && result.Error.Code == forkclitool.ErrorTurnFailed
+}
+
 // dispatch runs one call. With a journal, the call is claimed after it is
 // authorized and before its hooks run, and its outcome is recorded when it
 // returns.
@@ -152,12 +162,25 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 	if journal != nil {
 		claim, final := journal.begin(ctx, inv)
 		if final != nil {
-			return forkCLIOutcome{Result: *final}
+			out = forkCLIOutcome{Result: *final}
+			// A replay of a call that failed the turn fails it again, so no
+			// later call of the script runs.
+			if forkCLIFailedTurn(*final) {
+				out.Err = errForkCLIReplayedTurnFailure
+			}
+			return out
 		}
 		ctx = claim.ctx
 		// Registered before the slot settles, so it runs after.
 		defer func() { out.Result = claim.finish(out.Result) }()
 	}
+	// A call that failed the turn reads the same on every attempt and keeps
+	// none of the raw error, which may hold hook output.
+	defer func() {
+		if out.Err != nil {
+			out.Result = forkCLIJournalResult(inv, forkclitool.CallError, forkclitool.NewError(forkclitool.ErrorTurnFailed, forkCLITurnFailedMessage))
+		}
+	}()
 
 	call := fantasy.ToolCallContent{
 		ToolCallID: inv.RequestID.String(),
@@ -197,7 +220,6 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 		return canceled()
 	}
 	if err != nil {
-		out = fail(forkclitool.CallError, forkclitool.ErrorInternal, "pre_tool_use hook dispatch failed")
 		out.Err = chathooks.GenerationDispatchError(agenthooks.EventPreToolUse, err)
 		return out
 	}
@@ -207,7 +229,6 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 		return out
 	}
 	if err := validateOverriddenToolInputs(d.Env, preflight); err != nil {
-		out = fail(forkclitool.CallError, forkclitool.ErrorInternal, "pre_tool_use hook returned an invalid input override")
 		out.HookResults = preflight.Results
 		out.Err = err
 		return out
