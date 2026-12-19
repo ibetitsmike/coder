@@ -8,6 +8,8 @@
 package forkclitool
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -203,8 +205,28 @@ type ListResult struct {
 	Tools   []ToolSummary `json:"tools"`
 }
 
+// WhoamiRequest asks for the grant of the connection.
+type WhoamiRequest struct {
+	Version string `json:"version"`
+}
+
+// ListRequest asks for the tools the grant may reach.
+type ListRequest struct {
+	Version string `json:"version"`
+}
+
+// DescribeRequest asks for one tool by its model-facing name. Call then uses
+// the tool ID that List or Describe returned.
+type DescribeRequest struct {
+	Version string `json:"version"`
+	Name    string `json:"name"`
+}
+
 // DescribeResult is the output of `coder tool <name> --help --output json`.
-// InputSchema is the schema the tool accepts, after provider adaptation.
+// InputSchema is the executable schema that dispatch validates the input
+// against, before any provider-family adaptation. For MCP tools it is the
+// server's full schema (#617), not the schema adapted for a model provider
+// (#623), so the CLI can build flags for every field the tool accepts.
 type DescribeResult struct {
 	Version     string          `json:"version"`
 	Tool        ToolSummary     `json:"tool"`
@@ -362,19 +384,28 @@ func (s EventState) Terminal() bool {
 	return s == EventCompleted || s == EventDenied || s == EventCanceled || s == EventUncertain
 }
 
+var eventStates = []EventState{
+	EventStarted, EventAssociated, EventDelivery,
+	EventCompleted, EventDenied, EventCanceled, EventUncertain,
+}
+
 // ValidTransition reports whether next may follow prev for one key; prev is
 // empty for the first event. A call starts once, gains associations and
 // ends with one outcome. A denied call may end before it starts. Delivery
 // records each hand-off of the outcome to the CLI, so a reconnect shows as
-// another attempt.
+// another attempt. An unknown state is never valid on either side.
 func ValidTransition(prev, next EventState) bool {
 	switch {
+	case !slices.Contains(eventStates, next):
+		return false
 	case prev == "":
 		return next == EventStarted || next == EventDenied
 	case prev.Terminal() || prev == EventDelivery:
 		return next == EventDelivery
-	default:
+	case prev == EventStarted || prev == EventAssociated:
 		return next == EventAssociated || next.Terminal()
+	default:
+		return false
 	}
 }
 
@@ -399,4 +430,134 @@ type Event struct {
 type Association struct {
 	Kind string `json:"kind"`
 	ID   string `json:"id"`
+}
+
+// Client is the interface the CLI (#719) calls and the relay (#722) serves.
+// A contract failure, such as a request the relay rejects before dispatch,
+// is returned as *Error. Any other error is a transport failure. A
+// dispatched call always returns a CallResult, whose Status and Error give
+// the outcome. After a transport failure on Call, the CLI sends the same
+// CallRequest again, and the relay answers from the journal (#720) without
+// running the tool again.
+type Client interface {
+	Hello(ctx context.Context, req Hello) (HelloResult, error)
+	Whoami(ctx context.Context, req WhoamiRequest) (Whoami, error)
+	List(ctx context.Context, req ListRequest) (ListResult, error)
+	Describe(ctx context.Context, req DescribeRequest) (DescribeResult, error)
+	Call(ctx context.Context, req CallRequest) (CallResult, error)
+	Cancel(ctx context.Context, req CancelRequest) (CancelResult, error)
+}
+
+// Method names a request on a CLI connection. Each method maps to one
+// Client method, its params type and its result type:
+//
+//	hello:    Hello           -> HelloResult
+//	whoami:   WhoamiRequest   -> Whoami
+//	list:     ListRequest     -> ListResult
+//	describe: DescribeRequest -> DescribeResult
+//	call:     CallRequest     -> CallResult
+//	cancel:   CancelRequest   -> CancelResult
+type Method string
+
+const (
+	MethodHello    Method = "hello"
+	MethodWhoami   Method = "whoami"
+	MethodList     Method = "list"
+	MethodDescribe Method = "describe"
+	MethodCall     Method = "call"
+	MethodCancel   Method = "cancel"
+)
+
+// Methods lists every method in Client order.
+var Methods = []Method{MethodHello, MethodWhoami, MethodList, MethodDescribe, MethodCall, MethodCancel}
+
+// MaxHelloBytes bounds a frame sent before the hello exchange ends, when no
+// negotiated limit applies yet.
+const MaxHelloBytes = 64 << 10
+
+// Frame is one message on a CLI connection. The connection is a
+// bidirectional byte stream on the process-bound local channel (#722). Each
+// frame is one line of compact JSON that ends in a newline.
+//
+// The CLI's first frame must be hello, and it sends no other frame until
+// the hello result arrives. The hello exchange always uses the v1 envelope
+// so that any CLI can learn the relay's version. The relay answers any other
+// frame before hello with a usage error. A frame before hello may not exceed
+// MaxHelloBytes. After hello, a request frame larger than
+// Limits.MaxRequestBytes gets too_large, and a result never exceeds
+// Limits.MaxResultBytes. At most Limits.MaxConcurrentCalls call requests may
+// be in flight, and one more gets busy. Other requests do not count, so a
+// cancel always gets through. Responses may arrive out of order and match
+// their request by ID. A frame the relay cannot decode, or one over the
+// limit, gets an error response with ID 0, and the relay then closes the
+// connection.
+type Frame struct {
+	Version string `json:"version"`
+	// ID correlates a response with its request on one connection. The
+	// CLI picks it, from 1. It is not CallRequest.RequestID, which names
+	// the call across connections and retries. ID 0 is only valid on an
+	// error response to a frame whose ID the relay could not read.
+	ID uint64 `json:"id"`
+	// Method and Params are set on requests only.
+	Method Method          `json:"method,omitempty"`
+	Params json.RawMessage `json:"params,omitempty"`
+	// A response sets exactly one of Result and Error.
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  *Error          `json:"error,omitempty"`
+}
+
+// Request reports whether the frame is a request.
+func (f Frame) Request() bool { return f.Method != "" }
+
+// Validate checks the envelope rules. It does not decode Params or Result.
+func (f Frame) Validate() error {
+	switch {
+	case f.Version != Version:
+		return xerrors.Errorf("frame version %q is not %s", f.Version, Version)
+	case f.ID == 0 && (f.Request() || f.Error == nil):
+		return xerrors.New("frame id must be at least 1")
+	case f.Request():
+		if !slices.Contains(Methods, f.Method) {
+			return xerrors.Errorf("unknown method %q", f.Method)
+		}
+		if len(f.Params) == 0 || f.Result != nil || f.Error != nil {
+			return xerrors.Errorf("request %d needs params and no result or error", f.ID)
+		}
+	default:
+		if f.Params != nil || (f.Result == nil) == (f.Error == nil) {
+			return xerrors.Errorf("response %d needs exactly one of result and error", f.ID)
+		}
+	}
+	return nil
+}
+
+// MarshalFrame encodes a valid frame as one line.
+func MarshalFrame(f Frame) ([]byte, error) {
+	if err := f.Validate(); err != nil {
+		return nil, err
+	}
+	line, err := json.Marshal(f)
+	if err != nil {
+		return nil, xerrors.Errorf("marshal frame: %w", err)
+	}
+	return append(line, '\n'), nil
+}
+
+// UnmarshalFrame decodes one line, with or without its newline. Unknown
+// fields are rejected.
+func UnmarshalFrame(line []byte) (Frame, error) {
+	line = bytes.TrimSuffix(line, []byte("\n"))
+	if bytes.ContainsAny(line, "\r\n") {
+		return Frame{}, xerrors.New("a frame is one line")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(line))
+	decoder.DisallowUnknownFields()
+	var f Frame
+	if err := decoder.Decode(&f); err != nil {
+		return Frame{}, xerrors.Errorf("decode frame: %w", err)
+	}
+	if decoder.More() {
+		return Frame{}, xerrors.New("trailing data after frame")
+	}
+	return f, f.Validate()
 }
