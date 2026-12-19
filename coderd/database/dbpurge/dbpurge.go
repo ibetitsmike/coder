@@ -349,7 +349,7 @@ func (i *instance) purgeTick(ctx context.Context, db database.Store, start time.
 				return xerrors.Errorf("failed to delete old chat debug runs: %w", err)
 			}
 		}
-		purgedChatSecretAnswers, err := i.purgeForkInTx(ctx, tx)
+		purgedChatSecretAnswers, err := i.purgeForkInTx(ctx, tx, start)
 		if err != nil {
 			return err
 		}
