@@ -33,10 +33,12 @@ import (
 // has no caller yet.
 type forkCLICoordinator struct {
 	dispatcher *forkCLIDispatcher
-	maxCalls   int
-	scope      context.Context
-	stop       context.CancelFunc
-	wg         sync.WaitGroup
+	// journal, when set, binds each request ID to one call across retries.
+	journal  *forkCLIJournalScope
+	maxCalls int
+	scope    context.Context
+	stop     context.CancelFunc
+	wg       sync.WaitGroup
 
 	mu       sync.Mutex
 	closed   bool
@@ -67,6 +69,16 @@ func newForkCLICoordinator(ctx context.Context, dispatcher *forkCLIDispatcher, m
 	}
 }
 
+// newForkCLIJournaledCoordinator is newForkCLICoordinator with each call
+// claimed in journal. A retry of a request ID replays the recorded outcome
+// instead of being refused, and a retry of a call that is still running is
+// refused as busy.
+func newForkCLIJournaledCoordinator(ctx context.Context, dispatcher *forkCLIDispatcher, maxCalls int, journal *forkCLIJournalScope) *forkCLICoordinator {
+	c := newForkCLICoordinator(ctx, dispatcher, maxCalls)
+	c.journal = journal
+	return c
+}
+
 func (c *forkCLICoordinator) Call(ctx context.Context, inv forkCLIInvocation) forkCLIOutcome {
 	refuse := func(status forkclitool.CallStatus, code forkclitool.ErrorCode, message string) forkCLIOutcome {
 		return forkCLIOutcome{Result: forkclitool.CallResult{
@@ -82,7 +94,7 @@ func (c *forkCLICoordinator) Call(ctx context.Context, inv forkCLIInvocation) fo
 	case c.closed || c.scope.Err() != nil:
 		c.mu.Unlock()
 		return refuse(forkclitool.CallCanceled, forkclitool.ErrorCanceled, "the script's tool calls have ended")
-	case c.seen[inv.RequestID]:
+	case c.journal == nil && c.seen[inv.RequestID]:
 		c.mu.Unlock()
 		return refuse(forkclitool.CallError, forkclitool.ErrorInvalidInput, "the request ID was already used")
 	case c.inFlight >= c.maxCalls:
@@ -106,7 +118,7 @@ func (c *forkCLICoordinator) Call(ctx context.Context, inv forkCLIInvocation) fo
 	defer cancel()
 	defer context.AfterFunc(c.scope, cancel)()
 
-	out := c.dispatcher.dispatch(callCtx, inv, c.reserve)
+	out := c.dispatcher.dispatch(callCtx, inv, c.reserve, c.journal)
 	if out.Billed != nil {
 		c.mu.Lock()
 		c.billed = append(c.billed, *out.Billed)

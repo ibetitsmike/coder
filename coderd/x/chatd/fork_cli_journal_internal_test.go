@@ -1,0 +1,419 @@
+package chatd
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"charm.land/fantasy"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"cdr.dev/slog/v3/sloggers/slogtest"
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
+	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+	"github.com/coder/coder/v2/testutil"
+	"github.com/coder/quartz"
+)
+
+const forkCLIJournalLease = time.Minute
+
+type forkCLIJournalFixture struct {
+	db      database.Store
+	clock   *quartz.Mock
+	journal *forkclijournal.Journal
+	chat    database.Chat
+	msg     database.ChatMessage
+}
+
+func newForkCLIJournalFixture(t *testing.T) forkCLIJournalFixture {
+	t.Helper()
+	db, _ := dbtestutil.NewDB(t)
+	clock := quartz.NewMock(t)
+	chat := dbgen.Chat(t, db, database.Chat{
+		OrganizationID:    dbgen.Organization(t, db, database.Organization{}).ID,
+		OwnerID:           dbgen.User(t, db, database.User{}).ID,
+		LastModelConfigID: dbgen.ChatModelConfig(t, db, database.ChatModelConfig{}).ID,
+	})
+	msg := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
+	return forkCLIJournalFixture{
+		db:      db,
+		clock:   clock,
+		journal: forkclijournal.New(db, clock, forkCLIJournalLease),
+		chat:    chat,
+		msg:     msg,
+	}
+}
+
+// scope returns the journal scope of one bash call, held by a new worker.
+func (f forkCLIJournalFixture) scope(t *testing.T) *forkCLIJournalScope {
+	return &forkCLIJournalScope{
+		Journal: f.journal,
+		Key: forkclitool.JournalKey{
+			OrganizationID:     f.chat.OrganizationID,
+			ChatID:             f.chat.ID,
+			AssistantMessageID: f.msg.ID,
+			ProviderCallID:     "call_bash",
+		},
+		ActorID:   f.chat.OwnerID,
+		ProcessID: "proc-1",
+		Owner:     uuid.New(),
+		Clock:     f.clock,
+		Logger:    slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
+	}
+}
+
+func (f forkCLIJournalFixture) coordinator(t *testing.T, d *forkCLIDispatcher, scope *forkCLIJournalScope) *forkCLICoordinator {
+	t.Helper()
+	c := newForkCLIJournaledCoordinator(testutil.Context(t, testutil.WaitLong), d, 4, scope)
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+// row returns the journal row of a request ID, or false when there is none.
+func (f forkCLIJournalFixture) row(ctx context.Context, t *testing.T, requestID uuid.UUID) (forkdb.ChatNestedCall, bool) {
+	t.Helper()
+	fdb, err := forkdb.From(f.db)
+	require.NoError(t, err)
+	rows, err := fdb.ListChatNestedCalls(ctx, forkdb.ListChatNestedCallsParams{ChatID: f.chat.ID, LimitCount: 100})
+	require.NoError(t, err)
+	for _, row := range rows {
+		if row.RequestID == requestID {
+			return row, true
+		}
+	}
+	return forkdb.ChatNestedCall{}, false
+}
+
+func TestForkCLIJournalReplay(t *testing.T) {
+	t.Parallel()
+	const secret = "ui-only-secret-value"
+	ctx := testutil.Context(t, testutil.WaitLong)
+	f := newForkCLIJournalFixture(t)
+	hooks, consumer := newForkCLIHookTrigger(t, nil)
+	tool := newForkCLITestTool("plain")
+	tool.run = func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+		resp := fantasy.NewTextResponse("ran plain")
+		resp.Metadata = `{"ui_only":"` + secret + `"}`
+		return resp, nil
+	}
+	d := newForkCLITestDispatcher(t, hooks, tool)
+	c := f.coordinator(t, d, f.scope(t))
+	inv := forkCLITestCall("plain", `{"n":1}`)
+
+	first := c.Call(ctx, inv)
+	require.NoError(t, first.Err)
+	require.Equal(t, forkclitool.CallCompleted, first.Result.Status)
+	require.Equal(t, []forkclitool.Content{{Type: "text", Text: "ran plain"}}, first.Result.Content)
+	require.NotNil(t, first.Billed)
+
+	retry := c.Call(ctx, inv)
+	require.NoError(t, retry.Err)
+	require.Equal(t, first.Result, retry.Result, "a retry replays the recorded outcome")
+	require.Nil(t, retry.Billed, "a replay is not billed")
+	require.Empty(t, retry.HookResults)
+
+	// Another worker that serves a retry of the same bash call replays too.
+	other := f.coordinator(t, d, f.scope(t))
+	require.Equal(t, first.Result, other.Call(ctx, inv).Result)
+
+	require.Len(t, tool.calls(), 1, "the tool ran once")
+	require.Len(t, consumer.recorded(), 2, "pre and post tool use hooks ran once")
+	require.Len(t, c.Close().Billed, 1, "the call is billed once")
+
+	row, ok := f.row(ctx, t, inv.RequestID)
+	require.True(t, ok)
+	require.Equal(t, string(forkclitool.EventCompleted), row.State)
+	require.Equal(t, inv.ToolID, row.ToolID)
+	require.NotContains(t, string(row.Result.RawMessage), secret)
+	require.NotContains(t, string(row.Result.RawMessage), "ui_only")
+}
+
+func TestForkCLIJournalPolicyRecheck(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	f := newForkCLIJournalFixture(t)
+	tool := newForkCLITestTool("plain")
+	d := newForkCLITestDispatcher(t, nil, tool)
+	c := f.coordinator(t, d, f.scope(t))
+	inv := forkCLITestCall("plain", `{}`)
+
+	first := c.Call(ctx, inv)
+	require.Equal(t, forkclitool.CallCompleted, first.Result.Status)
+	stored, ok := f.row(ctx, t, inv.RequestID)
+	require.True(t, ok)
+
+	// The policy changes after the call ran. A retry gets a fresh refusal
+	// and never the stored result.
+	d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityUnknown }
+	refused := c.Call(ctx, inv)
+	requireForkCLIError(t, refused, forkclitool.CallError, forkclitool.ErrorUnavailable)
+
+	d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityScript }
+	d.Env.Tools = nil
+	removed := c.Call(ctx, inv)
+	requireForkCLIError(t, removed, forkclitool.CallError, forkclitool.ErrorUnknownTool)
+
+	row, ok := f.row(ctx, t, inv.RequestID)
+	require.True(t, ok)
+	require.Equal(t, stored.State, row.State, "a refusal does not change the recorded call")
+	require.Equal(t, stored.ResultDigest, row.ResultDigest)
+	require.Equal(t, stored.LastSeq, row.LastSeq)
+
+	d.Env.Tools = []fantasy.AgentTool{tool}
+	require.Equal(t, first.Result, c.Call(ctx, inv).Result, "the allowed retry replays")
+	require.Len(t, tool.calls(), 1)
+}
+
+func TestForkCLIJournalDenials(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Policy", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := newForkCLIJournalFixture(t)
+		tool := newForkCLITestTool("plain")
+		d := newForkCLITestDispatcher(t, nil, tool)
+		d.Classify = nil
+		c := f.coordinator(t, d, f.scope(t))
+		inv := forkCLITestCall("plain", `{}`)
+
+		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorUnavailable)
+		row, ok := f.row(ctx, t, inv.RequestID)
+		require.True(t, ok, "the refusal is recorded")
+		require.Equal(t, string(forkclitool.EventDenied), row.State)
+
+		// A request ID that was refused stays refused when the policy later
+		// allows the tool, so a retry cannot turn a refusal into a run.
+		d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityScript }
+		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallDenied, forkclitool.ErrorUnavailable)
+		require.Empty(t, tool.calls())
+	})
+
+	t.Run("Hook", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := newForkCLIJournalFixture(t)
+		hooks, consumer := newForkCLIHookTrigger(t, func(forkCLIHookEvent) (int, string) {
+			return http.StatusOK, `{"permission":{"decision":"deny","reason":"not here"}}`
+		})
+		tool := newForkCLITestTool("plain")
+		c := f.coordinator(t, newForkCLITestDispatcher(t, hooks, tool), f.scope(t))
+		inv := forkCLITestCall("plain", `{}`)
+
+		denied := c.Call(ctx, inv)
+		requireForkCLIError(t, denied, forkclitool.CallDenied, forkclitool.ErrorDenied)
+		require.Equal(t, denied.Result, c.Call(ctx, inv).Result)
+		require.Len(t, consumer.recorded(), 1, "the hook is not asked again on a retry")
+		require.Empty(t, tool.calls())
+		row, ok := f.row(ctx, t, inv.RequestID)
+		require.True(t, ok)
+		require.Equal(t, string(forkclitool.EventDenied), row.State)
+	})
+}
+
+func TestForkCLIJournalBinding(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OtherInput", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := newForkCLIJournalFixture(t)
+		tool := newForkCLITestTool("plain")
+		c := f.coordinator(t, newForkCLITestDispatcher(t, nil, tool), f.scope(t))
+		inv := forkCLITestCall("plain", `{"n":1}`)
+		require.Equal(t, forkclitool.CallCompleted, c.Call(ctx, inv).Result.Status)
+
+		changed := inv
+		changed.Input = json.RawMessage(`{"n":2}`)
+		requireForkCLIError(t, c.Call(ctx, changed), forkclitool.CallError, forkclitool.ErrorInvalidInput)
+		require.Equal(t, []string{`{"n":1}`}, tool.calls())
+	})
+
+	t.Run("UnknownMessage", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := newForkCLIJournalFixture(t)
+		hooks, consumer := newForkCLIHookTrigger(t, nil)
+		tool := newForkCLITestTool("plain")
+		scope := f.scope(t)
+		scope.Key.AssistantMessageID = f.msg.ID + 1000
+		c := f.coordinator(t, newForkCLITestDispatcher(t, hooks, tool), scope)
+		inv := forkCLITestCall("plain", `{}`)
+
+		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorInvalidInput)
+		require.Empty(t, tool.calls(), "a call the journal cannot bind does not run")
+		require.Empty(t, consumer.recorded())
+	})
+
+	t.Run("NoToolID", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := newForkCLIJournalFixture(t)
+		tool := newForkCLITestTool("plain")
+		c := f.coordinator(t, newForkCLITestDispatcher(t, nil, tool), f.scope(t))
+		inv := forkCLITestCall("plain", `{}`)
+		inv.ToolID = ""
+
+		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorInvalidInput)
+		require.Empty(t, tool.calls())
+	})
+
+	t.Run("Canceled", func(t *testing.T) {
+		t.Parallel()
+		f := newForkCLIJournalFixture(t)
+		tool := newForkCLITestTool("plain")
+		d := newForkCLITestDispatcher(t, nil, tool)
+		ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitLong))
+		cancel()
+		inv := forkCLITestCall("plain", `{}`)
+
+		requireForkCLIError(t, d.dispatch(ctx, inv, nil, f.scope(t)), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+		require.Empty(t, tool.calls())
+		_, ok := f.row(testutil.Context(t, testutil.WaitLong), t, inv.RequestID)
+		require.False(t, ok, "a call canceled before the journal took it leaves no record")
+	})
+}
+
+func TestForkCLIJournalBusy(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	f := newForkCLIJournalFixture(t)
+	gate := newForkCLIGate(t)
+	tool := newForkCLITestTool("plain")
+	tool.run = func(ctx context.Context, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+		if err := gate.wait(ctx); err != nil {
+			return fantasy.ToolResponse{}, err
+		}
+		return fantasy.NewTextResponse("ran plain"), nil
+	}
+	d := newForkCLITestDispatcher(t, nil, tool)
+	c := f.coordinator(t, d, f.scope(t))
+	other := f.coordinator(t, d, f.scope(t))
+	inv := forkCLITestCall("plain", `{}`)
+
+	running := goForkCLICall(ctx, c, inv)
+	gate.requireStarted(ctx, t)
+	requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorBusy)
+	requireForkCLIError(t, other.Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorBusy)
+	gate.open()
+
+	var first forkCLIOutcome
+	select {
+	case first = <-running:
+	case <-ctx.Done():
+		t.Fatal("the call did not end")
+	}
+	require.Equal(t, forkclitool.CallCompleted, first.Result.Status)
+	require.Equal(t, first.Result, other.Call(ctx, inv).Result)
+	require.Len(t, tool.calls(), 1)
+}
+
+func TestForkCLIJournalLostLease(t *testing.T) {
+	t.Parallel()
+
+	// start runs a call whose lease runs out before its first renewal and
+	// lets another worker take it over.
+	start := func(t *testing.T) (context.Context, forkCLIJournalFixture, *forkCLIGate, forkCLITestTool, <-chan forkCLIOutcome, func() forkCLIOutcome) {
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := newForkCLIJournalFixture(t)
+		trap := f.clock.Trap().TickerFunc("forkCLIJournal", "renew")
+		t.Cleanup(trap.Close)
+		gate := newForkCLIGate(t)
+		tool := newForkCLITestTool("plain")
+		tool.run = func(ctx context.Context, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			if err := gate.wait(ctx); err != nil {
+				return fantasy.ToolResponse{}, err
+			}
+			return fantasy.NewTextResponse("ran plain"), nil
+		}
+		d := newForkCLITestDispatcher(t, nil, tool)
+		scope := f.scope(t)
+		scope.RenewEvery = 2 * forkCLIJournalLease
+		inv := forkCLITestCall("plain", `{}`)
+
+		running := goForkCLICall(ctx, f.coordinator(t, d, scope), inv)
+		trap.MustWait(ctx).MustRelease(ctx)
+		gate.requireStarted(ctx, t)
+		f.clock.Advance(forkCLIJournalLease + time.Second).MustWait(ctx)
+
+		other := f.coordinator(t, d, f.scope(t))
+		lost := other.Call(ctx, inv)
+		requireForkCLIError(t, lost, forkclitool.CallUncertain, forkclitool.ErrorUncertain)
+		retry := func() forkCLIOutcome {
+			row, ok := f.row(ctx, t, inv.RequestID)
+			require.True(t, ok)
+			require.Equal(t, string(forkclitool.EventUncertain), row.State)
+			return other.Call(ctx, inv)
+		}
+		require.Equal(t, lost.Result, retry().Result)
+		return ctx, f, gate, tool, running, retry
+	}
+	wait := func(ctx context.Context, t *testing.T, running <-chan forkCLIOutcome) forkCLIOutcome {
+		t.Helper()
+		select {
+		case out := <-running:
+			return out
+		case <-ctx.Done():
+			t.Fatal("the call did not end")
+			return forkCLIOutcome{}
+		}
+	}
+
+	t.Run("Renewal", func(t *testing.T) {
+		t.Parallel()
+		ctx, f, _, tool, running, retry := start(t)
+		lost := retry()
+
+		// The renewal fails, which stops the call.
+		f.clock.Advance(forkCLIJournalLease - time.Second).MustWait(ctx)
+		requireForkCLIError(t, wait(ctx, t, running), forkclitool.CallUncertain, forkclitool.ErrorUncertain)
+		require.Equal(t, lost.Result, retry().Result, "the takeover's outcome stands")
+		require.Len(t, tool.calls(), 1)
+	})
+
+	t.Run("Finish", func(t *testing.T) {
+		t.Parallel()
+		ctx, _, gate, tool, running, retry := start(t)
+		lost := retry()
+
+		// The tool completes before the renewal notices. Its outcome cannot
+		// be recorded, so the call is uncertain although the tool completed.
+		gate.open()
+		requireForkCLIError(t, wait(ctx, t, running), forkclitool.CallUncertain, forkclitool.ErrorUncertain)
+		require.Equal(t, lost.Result, retry().Result, "the takeover's outcome stands")
+		require.Len(t, tool.calls(), 1)
+	})
+}
+
+func TestForkCLIJournalReconcile(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	f := newForkCLIJournalFixture(t)
+	tool := newForkCLITestTool("plain")
+	scope := f.scope(t)
+	inv := forkCLITestCall("plain", `{}`)
+
+	// A worker claimed the call, linked a child to it and was lost.
+	start := scope.start(inv)
+	start.Owner = uuid.New()
+	claimed, err := f.journal.Begin(ctx, start)
+	require.NoError(t, err)
+	require.NoError(t, f.journal.Associate(ctx, start.Key, claimed.Fence, forkclitool.Association{Kind: "chat", ID: uuid.NewString()}))
+	f.clock.Advance(forkCLIJournalLease + time.Second).MustWait(ctx)
+
+	c := f.coordinator(t, newForkCLITestDispatcher(t, nil, tool), scope)
+	outcome := c.Call(ctx, inv)
+	requireForkCLIError(t, outcome, forkclitool.CallUncertain, forkclitool.ErrorUncertain)
+	require.Empty(t, tool.calls(), "a lost call that created work does not run again")
+	require.Equal(t, outcome.Result, c.Call(ctx, inv).Result)
+	row, ok := f.row(ctx, t, inv.RequestID)
+	require.True(t, ok)
+	require.Equal(t, string(forkclitool.EventUncertain), row.State)
+}

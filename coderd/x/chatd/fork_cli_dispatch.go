@@ -84,7 +84,7 @@ type forkCLIOutcome struct {
 }
 
 func (d *forkCLIDispatcher) Dispatch(ctx context.Context, inv forkCLIInvocation) forkCLIOutcome {
-	return d.dispatch(ctx, inv, nil)
+	return d.dispatch(ctx, inv, nil, nil)
 }
 
 // forkCLISlot is the place of an authorized call among the calls of one
@@ -119,7 +119,10 @@ func (forkCLIFreeSlot) admit(ctx context.Context, _ fantasy.ToolCallContent) (fo
 
 func (forkCLIFreeSlot) settle(fantasy.ToolResultContent, error) {}
 
-func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation, schedule forkCLIScheduler) (out forkCLIOutcome) {
+// dispatch runs one call. With a journal, the call is claimed after it is
+// authorized and before its hooks run, and its outcome is recorded when it
+// returns.
+func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation, schedule forkCLIScheduler, journal *forkCLIJournalScope) (out forkCLIOutcome) {
 	result := forkclitool.CallResult{
 		Version:   forkclitool.Version,
 		RequestID: inv.RequestID,
@@ -135,9 +138,19 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 	}
 	tool, refusal := d.authorize(inv.ToolName)
 	if refusal != nil {
+		journal.deny(ctx, inv, refusal)
 		result.Status = forkclitool.CallError
 		result.Error = refusal
 		return forkCLIOutcome{Result: result}
+	}
+	if journal != nil {
+		claim, final := journal.begin(ctx, inv)
+		if final != nil {
+			return forkCLIOutcome{Result: *final}
+		}
+		ctx = claim.ctx
+		// Registered before the slot settles, so it runs after.
+		defer func() { out.Result = claim.finish(out.Result) }()
 	}
 
 	call := fantasy.ToolCallContent{
