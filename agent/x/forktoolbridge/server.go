@@ -29,7 +29,8 @@ const (
 	maxSocketPath = 100
 	// helloTimeout bounds how long a connection may wait before hello.
 	helloTimeout = 10 * time.Second
-	// writeTimeout bounds one response write.
+	// writeTimeout bounds one response write. A write that misses it closes
+	// the connection.
 	writeTimeout = 10 * time.Second
 	// maxReadRequests bounds whoami, list and describe requests in flight
 	// on one connection.
@@ -210,10 +211,13 @@ func (s *Server) admit(nc *net.UnixConn) {
 		_ = nc.Close()
 		return
 	}
-	c := &conn{s: s, nc: nc, peer: peer, reads: make(chan struct{}, maxReadRequests)}
+	ctx, cancel := context.WithCancel(s.ctx)
+	c := &conn{s: s, nc: nc, peer: peer, ctx: ctx, cancel: cancel,
+		reads: make(chan struct{}, maxReadRequests), replies: make(chan struct{}, maxReadRequests)}
 	s.mu.Lock()
 	if s.closed || len(s.conns) >= s.cfg.MaxConns {
 		s.mu.Unlock()
+		cancel()
 		c.closeWith(forkclitool.NewError(forkclitool.ErrorBusy, "too many connections"))
 		return
 	}
@@ -227,12 +231,19 @@ type conn struct {
 	s    *Server
 	nc   *net.UnixConn
 	peer Peer
-	wmu  sync.Mutex
+	// ctx ends with the connection or the Server.
+	ctx    context.Context
+	cancel context.CancelFunc
+	wmu    sync.Mutex
 	// hmu orders new handlers against shutdown.
 	hmu      sync.Mutex
 	handlers sync.WaitGroup
 	// reads holds this connection's request slots.
 	reads chan struct{}
+	// replies bounds the handlers that are running or waiting to write.
+	// It has a slot for each request slot, so the reader waits for it only
+	// while responses are not being read.
+	replies chan struct{}
 }
 
 // shutdown runs after the Server context ends. It waits for the handlers,
@@ -249,6 +260,7 @@ var errFrameTooLarge = xerrors.New("frame too large")
 func (c *conn) serve() {
 	defer func() {
 		_ = c.nc.Close()
+		c.cancel()
 		c.handlers.Wait()
 		c.s.mu.Lock()
 		delete(c.s.conns, c)
@@ -304,20 +316,29 @@ func (c *conn) acquire(slots chan struct{}, frame forkclitool.Frame) {
 	}
 }
 
-// run handles frame in a new goroutine. The slot is free before the
-// response is written, so a client may send its next request at once.
+// run handles frame in a new goroutine. The request slot is free before
+// the response is written, so a client may send its next request at once.
+// The reply slot is held until the response is written.
 func (c *conn) run(slots chan struct{}, frame forkclitool.Frame) {
+	select {
+	case c.replies <- struct{}{}:
+	case <-c.ctx.Done():
+		<-slots
+		return
+	}
 	c.hmu.Lock()
 	if c.s.ctx.Err() != nil {
 		c.hmu.Unlock()
 		<-slots
 		c.respondError(frame.ID, forkclitool.NewError(forkclitool.ErrorGrantExpired, "the binding has ended"))
+		<-c.replies
 		return
 	}
 	c.handlers.Add(1)
 	c.hmu.Unlock()
 	go func() {
 		defer c.handlers.Done()
+		defer func() { <-c.replies }()
 		result, cerr := c.handle(frame)
 		<-slots
 		if cerr != nil && cerr.Code == forkclitool.ErrorUnavailable && c.s.ctx.Err() != nil {
@@ -348,7 +369,7 @@ func (c *conn) hello(frame forkclitool.Frame) bool {
 
 // handle decodes and forwards one request.
 func (c *conn) handle(frame forkclitool.Frame) (any, *forkclitool.Error) {
-	ctx := c.s.ctx
+	ctx := c.ctx
 	up := c.s.cfg.Upstream
 	switch frame.Method {
 	case forkclitool.MethodWhoami:
@@ -440,7 +461,9 @@ func (c *conn) write(frame forkclitool.Frame) {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	_ = c.nc.SetWriteDeadline(time.Now().Add(writeTimeout))
-	_, _ = c.nc.Write(line)
+	if _, err := c.nc.Write(line); err != nil {
+		_ = c.nc.Close()
+	}
 }
 
 // readLine reads one newline-terminated frame of at most limit bytes.

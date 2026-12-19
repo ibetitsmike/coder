@@ -29,14 +29,36 @@ var testLimits = forkclitool.Limits{
 }
 
 // fakeUpstream answers whoami and fails list and describe.
-type fakeUpstream struct{}
+type fakeUpstream struct {
+	whoamiCalls atomic.Int64
+	// whoamiVersion, when set, is the version whoami answers with.
+	whoamiVersion string
+	// whoamiCtx, when set, receives the context of each whoami, which then
+	// waits for it to end.
+	whoamiCtx chan context.Context
+}
 
 func newFakeUpstream() *fakeUpstream {
 	return &fakeUpstream{}
 }
 
-func (*fakeUpstream) Whoami(context.Context, forkclitool.WhoamiRequest) (forkclitool.Whoami, error) {
+func (f *fakeUpstream) Whoami(ctx context.Context, _ forkclitool.WhoamiRequest) (forkclitool.Whoami, error) {
+	f.whoamiCalls.Add(1)
+	if f.whoamiCtx != nil {
+		f.whoamiCtx <- ctx
+		<-ctx.Done()
+		return forkclitool.Whoami{}, ctx.Err()
+	}
+	if f.whoamiVersion != "" {
+		return forkclitool.Whoami{Version: f.whoamiVersion}, nil
+	}
 	return forkclitool.Whoami{Version: forkclitool.Version}, nil
+}
+
+// fake returns the fakeUpstream of cfg, to set it up before Serve.
+func fake(cfg *forktoolbridge.Config) *fakeUpstream {
+	//nolint:forcetypeassert // The harness always uses a fakeUpstream.
+	return cfg.Upstream.(*fakeUpstream)
 }
 
 func (*fakeUpstream) List(context.Context, forkclitool.ListRequest) (forkclitool.ListResult, error) {
@@ -269,6 +291,86 @@ func TestPeerCheckedOnEveryRequest(t *testing.T) {
 	})
 	r := rejected.dial(t)
 	r.requireClosed()
+}
+
+func TestDisconnectCancelsRequests(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(cfg *forktoolbridge.Config) {
+		cfg.MaxConns = 1
+		fake(cfg).whoamiCtx = make(chan context.Context, 1)
+	})
+	c := h.dial(t)
+	c.hello()
+	c.send(forkclitool.MethodWhoami, forkclitool.WhoamiRequest{Version: forkclitool.Version})
+	ctx := testutil.RequireReceive(testutil.Context(t, testutil.WaitShort), t, h.upstream.whoamiCtx)
+	require.NoError(t, c.conn.Close())
+	testutil.TryReceive(testutil.Context(t, testutil.WaitShort), t, ctx.Done())
+
+	// The closed connection no longer counts against MaxConns.
+	hello, err := forkclitool.MarshalFrame(forkclitool.Frame{
+		Version: forkclitool.Version, ID: 1, Method: forkclitool.MethodHello,
+		Params: json.RawMessage(`{"versions":["` + forkclitool.Version + `"]}`),
+	})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		next, err := net.Dial("unix", h.path)
+		if err != nil {
+			return false
+		}
+		defer next.Close()
+		_ = next.SetDeadline(time.Now().Add(testutil.WaitShort))
+		if _, err := next.Write(hello); err != nil {
+			return false
+		}
+		line, err := bufio.NewReader(next).ReadBytes('\n')
+		if err != nil {
+			return false
+		}
+		frame, err := forkclitool.UnmarshalFrame(line)
+		return err == nil && frame.ID == 1 && frame.Error == nil
+	}, testutil.WaitShort, testutil.IntervalFast)
+}
+
+func TestSlowReaderStopsReading(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(cfg *forktoolbridge.Config) {
+		// One result is larger than the socket buffers, so the first
+		// response write blocks until the client reads.
+		cfg.Limits.MaxResultBytes = 1 << 20
+		fake(cfg).whoamiVersion = strings.Repeat("v", 1<<19)
+	})
+	c := h.dial(t)
+	c.hello()
+
+	// maxReplies is the server's reply slot count, maxReadRequests.
+	const maxReplies = 4
+	const total uint64 = 20
+	var requests []byte
+	for i := range total {
+		line, err := forkclitool.MarshalFrame(forkclitool.Frame{
+			Version: forkclitool.Version, ID: i + 100, Method: forkclitool.MethodWhoami,
+			Params: json.RawMessage(`{"version":"` + forkclitool.Version + `"}`),
+		})
+		require.NoError(t, err)
+		requests = append(requests, line...)
+	}
+	written := make(chan error, 1)
+	go func() {
+		_, err := c.conn.Write(requests)
+		written <- err
+	}()
+
+	// While nothing reads the responses, the server stops taking requests
+	// once every reply slot waits to write.
+	require.Eventually(t, func() bool { return h.upstream.whoamiCalls.Load() >= maxReplies }, testutil.WaitShort, testutil.IntervalFast)
+	require.Never(t, func() bool { return h.upstream.whoamiCalls.Load() > maxReplies }, testutil.IntervalSlow, testutil.IntervalFast)
+	for range total {
+		frame := c.read()
+		if frame.Error != nil {
+			require.Equal(t, forkclitool.ErrorBusy, frame.Error.Code)
+		}
+	}
+	require.NoError(t, testutil.RequireReceive(testutil.Context(t, testutil.WaitShort), t, written))
 }
 
 func TestConnectionCap(t *testing.T) {
