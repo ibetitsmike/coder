@@ -12,12 +12,20 @@ import (
 	fantasyopenai "charm.land/fantasy/providers/openai"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"cdr.dev/slog/v3"
+	agentproto "github.com/coder/coder/v2/agent/proto"
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbfake"
+	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/coderd/x/chatd/mcpclient"
+	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 )
 
@@ -510,4 +518,205 @@ func TestForkCLIProjectionWire(t *testing.T) {
 			require.Equal(t, "integer", bash.Parameters.Properties["async_after_ms"].Type)
 		})
 	}
+}
+
+// TestForkCLICatalogTurnStates builds real turns of workflow steps and of
+// detached and stopped workspaces, and checks that the catalog keeps the
+// tools, dispositions and restrictions of each turn.
+func TestForkCLICatalogTurnStates(t *testing.T) {
+	t.Parallel()
+
+	turn := func(t *testing.T, server *Server, db database.Store, chatID uuid.UUID) (turnEnvironment, map[string]forkCLICatalogEntry) {
+		t.Helper()
+		ctx := chatdTestContext(t)
+		chat, err := db.GetChatByID(ctx, chatID)
+		require.NoError(t, err)
+		messages, err := db.GetChatMessagesByChatID(ctx, database.GetChatMessagesByChatIDParams{ChatID: chatID})
+		require.NoError(t, err)
+		env, err := server.buildTurnEnvironment(ctx, generationPrepareInput{Chat: chat, Messages: messages})
+		require.NoError(t, err)
+		t.Cleanup(env.Close)
+		requireForkCLIProjection(t, env, nil)
+		entries := forkCLIEntriesByName(buildForkCLICatalog(env, nil))
+		return env, entries
+	}
+	requireBash := func(t *testing.T, env turnEnvironment, restricted bool) {
+		t.Helper()
+		projection := buildForkCLICatalog(env, nil).project()
+		require.Equal(t, forkCLIBashToolName, projection.Tools[0].Info().Name)
+		require.Equal(t, restricted, strings.Contains(projection.Tools[0].Info().Description, "no shell"))
+	}
+	noWorkspaceMCP := func(t *testing.T, entries map[string]forkCLICatalogEntry) {
+		t.Helper()
+		for name, entry := range entries {
+			require.NotEqual(t, forkCLISourceWorkspaceMCP, entry.Source, name)
+		}
+	}
+	workflowTools := []string{"run_workflow", "await_workflow", "list_workflows"}
+
+	t.Run("Workflow", func(t *testing.T) {
+		t.Parallel()
+		db, ps := dbtestutil.NewDB(t)
+		server := newInternalTestServer(t, db, ps,
+			withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkWorkflows}),
+			withInternalTestServerTransportFactory(&aibridgeTestFactory{}))
+		user, org, model := seedInternalChatDeps(t, db)
+		ctx := chatdTestContext(t)
+		root, err := server.CreateChat(ctx, CreateOptions{
+			OrganizationID:     org.ID,
+			OwnerID:            user.ID,
+			Title:              "workflow root",
+			ModelConfigID:      model.ID,
+			InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("hello")},
+		})
+		require.NoError(t, err)
+
+		// The root starts and awaits runs, outside any script.
+		_, rootEntries := turn(t, server, db, root.ID)
+		for _, name := range workflowTools {
+			require.Equal(t, forkCLIStandaloneCLI, rootEntries[name].Disposition, name)
+		}
+		require.NotContains(t, rootEntries, workflowReportToolName)
+
+		runID := uuid.New()
+		for i, stepType := range []string{subagentTypeGeneral, subagentTypeExplore} {
+			step, _, err := createWorkflowStepChat(ctx, server, root, model.ID, runID,
+				workflowStepID(runID, "k", i), stepSpec{Prompt: "inspect the repo", Type: stepType})
+			require.NoError(t, err)
+			env, entries := turn(t, server, db, step.ID)
+
+			// workflow_report ends the step, so it stays a standalone
+			// builtin even though the step chat stores it as a dynamic tool.
+			report := entries[workflowReportToolName]
+			require.Equal(t, "builtin:"+workflowReportToolName, report.ID, stepType)
+			require.Equal(t, forkCLIStandaloneCLI, report.Disposition, stepType)
+			require.Contains(t, env.StopAfterTools, workflowReportToolName, stepType)
+			for _, name := range workflowTools {
+				require.NotContains(t, entries, name, stepType)
+			}
+			for name, entry := range entries {
+				require.NotEqual(t, forkCLISourceDynamic, entry.Source, name)
+			}
+			if stepType == subagentTypeExplore {
+				require.ElementsMatch(t, []string{"read_file", chattool.ExecuteToolName, "process_output", workflowReportToolName},
+					slices.Collect(maps.Keys(entries)))
+			}
+			requireBash(t, env, false)
+		}
+	})
+
+	t.Run("Detached", func(t *testing.T) {
+		t.Parallel()
+		db, ps := dbtestutil.NewDB(t)
+		server := newInternalTestServer(t, db, ps, withInternalTestServerTransportFactory(&aibridgeTestFactory{}))
+		user, org, model := seedInternalChatDeps(t, db)
+		ctx := chatdTestContext(t)
+		create := func(parent uuid.NullUUID, mode database.NullChatMode) uuid.UUID {
+			created, err := chatstate.CreateChat(ctx, db, ps, chatstate.CreateChatInput{
+				OrganizationID: org.ID, OwnerID: user.ID, ParentChatID: parent, RootChatID: parent, Mode: mode,
+				LastModelConfigID: model.ID, Title: "detached", ClientType: database.ChatClientTypeApi,
+				InitialMessages: []chatstate.Message{{Role: database.ChatMessageRoleUser, Content: mustMarshalText(t, "hello"), Visibility: database.ChatMessageVisibilityBoth, ModelConfigID: uuid.NullUUID{UUID: model.ID, Valid: true}, CreatedBy: uuid.NullUUID{UUID: user.ID, Valid: true}, ContentVersion: chatprompt.CurrentContentVersion}},
+			})
+			require.NoError(t, err)
+			require.False(t, created.Chat.WorkspaceID.Valid)
+			return created.Chat.ID
+		}
+		root := create(uuid.NullUUID{}, database.NullChatMode{})
+		parent := uuid.NullUUID{UUID: root, Valid: true}
+
+		// A detached root can still create and start a workspace.
+		env, entries := turn(t, server, db, root)
+		for _, name := range []string{"create_workspace", "start_workspace"} {
+			require.Equal(t, forkCLIStandaloneCLI, entries[name].Disposition, name)
+		}
+		require.Equal(t, forkCLIWorkspaceCLI, entries["list_templates"].Disposition)
+		require.Equal(t, forkCLIShell, entries[chattool.ExecuteToolName].Disposition)
+		noWorkspaceMCP(t, entries)
+		requireBash(t, env, false)
+
+		// A delegated chat cannot, and Explore keeps its allowlist.
+		env, entries = turn(t, server, db, create(parent, database.NullChatMode{}))
+		for _, name := range []string{"create_workspace", "start_workspace", "list_templates"} {
+			require.NotContains(t, entries, name)
+		}
+		noWorkspaceMCP(t, entries)
+		requireBash(t, env, false)
+
+		env, entries = turn(t, server, db, create(parent, database.NullChatMode{ChatMode: database.ChatModeExplore, Valid: true}))
+		require.ElementsMatch(t, []string{"read_file", chattool.ExecuteToolName, "process_output"}, slices.Collect(maps.Keys(entries)))
+		requireBash(t, env, false)
+	})
+
+	t.Run("StoppedWorkspace", func(t *testing.T) {
+		t.Parallel()
+		f := newAgentDefinitionsFixture(t,
+			codersdk.Experiments{codersdk.ExperimentForkAgentDefinitions},
+			func(database.ChatModelConfig) map[string]string {
+				return map[string]string{
+					"reader":    agentDefinitionMarkdown("name: reader\nreadonly: true", "Read only."),
+					"no-writes": agentDefinitionMarkdown("name: no-writes\ndisallowed_tools: [write_file]", "No writes."),
+				}
+			},
+			withInternalTestServerTransportFactory(&aibridgeTestFactory{}))
+		reader, err := f.spawn(t, spawnAgentArgs{Type: "reader"})
+		require.NoError(t, err)
+		noWrites, err := f.spawn(t, spawnAgentArgs{Type: "no-writes"})
+		require.NoError(t, err)
+		explore, err := f.spawn(t, spawnAgentArgs{Type: subagentTypeExplore})
+		require.NoError(t, err)
+
+		ctx := chatdTestContext(t)
+		// A root that pinned a workspace MCP server before the stop.
+		mcpBody, err := protojson.Marshal(&agentproto.MCPServerBody{ServerName: "workspace", Tools: []*agentproto.MCPTool{{Name: "echo"}}})
+		require.NoError(t, err)
+		seedAgentContext(ctx, t, f.db, f.root.AgentID.UUID, "workspace", []byte("workspace"),
+			database.WorkspaceAgentContextBodyKindMcpServer, mcpBody)
+		mcpRoot, err := f.server.CreateChat(ctx, CreateOptions{
+			OrganizationID:     f.root.OrganizationID,
+			OwnerID:            f.root.OwnerID,
+			WorkspaceID:        f.root.WorkspaceID,
+			BuildID:            f.root.BuildID,
+			AgentID:            f.root.AgentID,
+			Title:              "mcp root",
+			ModelConfigID:      f.root.LastModelConfigID,
+			InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("hello")},
+		})
+		require.NoError(t, err)
+
+		workspace, err := f.db.GetWorkspaceByID(ctx, f.root.WorkspaceID.UUID)
+		require.NoError(t, err)
+		dbfake.WorkspaceBuild(t, f.db, workspace.WorkspaceTable()).
+			Seed(database.WorkspaceBuild{BuildNumber: 2, Transition: database.WorkspaceTransitionStop}).
+			Do()
+
+		// The stopped root keeps its tools and can start the workspace.
+		env, entries := turn(t, f.server, f.db, f.root.ID)
+		require.Equal(t, forkCLIStandaloneCLI, entries["start_workspace"].Disposition)
+		require.Equal(t, forkCLIShell, entries[chattool.ExecuteToolName].Disposition)
+		requireBash(t, env, false)
+
+		env, entries = turn(t, f.server, f.db, mcpRoot.ID)
+		// The pinned server stays deferred: the catalog lists it without a
+		// find_tools activation.
+		require.Equal(t, forkCLIWorkspaceCLI, entries["workspace__echo"].Disposition)
+		require.True(t, env.AllowInactiveTools["workspace__echo"])
+		require.NotEmpty(t, env.ActiveTools)
+		require.NotContains(t, env.ActiveTools, "workspace__echo")
+		requireBash(t, env, false)
+
+		// A read-only child has no shell, so bash runs only coder tool.
+		env, entries = turn(t, f.server, f.db, reader.ID)
+		require.Equal(t, []string{"read_file"}, slices.Collect(maps.Keys(entries)))
+		require.Equal(t, forkCLIWorkspaceCLI, entries["read_file"].Disposition)
+		requireBash(t, env, true)
+
+		env, entries = turn(t, f.server, f.db, noWrites.ID)
+		require.NotContains(t, entries, "write_file")
+		require.Equal(t, forkCLIWorkspaceCLI, entries["edit_files"].Disposition)
+		requireBash(t, env, false)
+
+		env, entries = turn(t, f.server, f.db, explore.ID)
+		require.ElementsMatch(t, []string{"read_file", chattool.ExecuteToolName, "process_output"}, slices.Collect(maps.Keys(entries)))
+		requireBash(t, env, false)
+	})
 }
