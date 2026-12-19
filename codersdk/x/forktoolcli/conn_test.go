@@ -1,0 +1,381 @@
+package forktoolcli_test
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+	"github.com/coder/coder/v2/codersdk/x/forktoolcli"
+	"github.com/coder/coder/v2/codersdk/x/forktoolcli/forktoolclitest"
+	"github.com/coder/coder/v2/testutil"
+)
+
+var testClient = forkclitool.ClientInfo{Name: "coder", Version: "test"}
+
+func fixture[T any](t *testing.T, name string) T {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "forkclitool", "testdata", "v1", name+".json"))
+	require.NoError(t, err)
+	var value T
+	require.NoError(t, json.Unmarshal(raw, &value))
+	return value
+}
+
+func connect(t *testing.T, bridge *forktoolclitest.Bridge) *forktoolcli.Conn {
+	t.Helper()
+	dial, err := forktoolcli.BridgeDialer(forktoolclitest.Listen(t, bridge))
+	require.NoError(t, err)
+	conn, err := forktoolcli.Connect(testutil.Context(t, testutil.WaitShort), dial, testClient)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+func TestConnRoundTrip(t *testing.T) {
+	t.Parallel()
+	whoami := fixture[forkclitool.Whoami](t, "whoami")
+	list := fixture[forkclitool.ListResult](t, "list")
+	describe := fixture[forkclitool.DescribeResult](t, "describe_mcp")
+	call := fixture[struct {
+		Request forkclitool.CallRequest `json:"request"`
+		Result  forkclitool.CallResult  `json:"result"`
+	}](t, "call")
+
+	conn := connect(t, &forktoolclitest.Bridge{
+		Capabilities: []forkclitool.Capability{forkclitool.CapabilityCancel, forkclitool.CapabilityAsync},
+		Whoami: func(context.Context, forkclitool.WhoamiRequest) (forkclitool.Whoami, error) {
+			return whoami, nil
+		},
+		List: func(context.Context, forkclitool.ListRequest) (forkclitool.ListResult, error) {
+			return list, nil
+		},
+		Describe: func(_ context.Context, req forkclitool.DescribeRequest) (forkclitool.DescribeResult, error) {
+			if req.Name != describe.Tool.Name {
+				return forkclitool.DescribeResult{}, forkclitool.NewError(forkclitool.ErrorUnknownTool, "no tool named "+req.Name)
+			}
+			return describe, nil
+		},
+		Call: func(_ context.Context, req forkclitool.CallRequest) (forkclitool.CallResult, error) {
+			require.Equal(t, call.Request.RequestID, req.RequestID)
+			require.JSONEq(t, string(call.Request.Input), string(req.Input))
+			return call.Result, nil
+		},
+	})
+	ctx := testutil.Context(t, testutil.WaitShort)
+
+	negotiated, ok := conn.Negotiated()
+	require.True(t, ok)
+	require.Equal(t, []forkclitool.Capability{forkclitool.CapabilityCancel}, negotiated.Capabilities)
+
+	gotWhoami, err := conn.Whoami(ctx, forkclitool.WhoamiRequest{Version: forkclitool.Version})
+	require.NoError(t, err)
+	require.Equal(t, whoami, gotWhoami)
+
+	gotList, err := conn.List(ctx, forkclitool.ListRequest{Version: forkclitool.Version})
+	require.NoError(t, err)
+	require.Equal(t, list, gotList)
+
+	gotDescribe, err := conn.Describe(ctx, forkclitool.DescribeRequest{Version: forkclitool.Version, Name: "docs__search"})
+	require.NoError(t, err)
+	require.JSONEq(t, string(describe.InputSchema), string(gotDescribe.InputSchema))
+
+	_, err = conn.Describe(ctx, forkclitool.DescribeRequest{Version: forkclitool.Version, Name: "read_fil"})
+	cerr := contractError(t, err)
+	require.Equal(t, forkclitool.ErrorUnknownTool, cerr.Code)
+
+	gotCall, err := conn.Call(ctx, call.Request)
+	require.NoError(t, err)
+	require.Equal(t, call.Result.Attachments, gotCall.Attachments)
+	require.Equal(t, call.Result.Notices, gotCall.Notices)
+}
+
+func contractError(t *testing.T, err error) *forkclitool.Error {
+	t.Helper()
+	cerr, ok := errors.AsType[*forkclitool.Error](err)
+	require.True(t, ok, "want a contract error, got %v", err)
+	return cerr
+}
+
+func TestBridgeDialer(t *testing.T) {
+	t.Parallel()
+
+	_, err := forktoolcli.BridgeDialer("")
+	require.ErrorIs(t, err, forktoolcli.ErrNoBridge)
+	require.ErrorContains(t, err, "never uses a Coder login")
+
+	for _, address := range []string{"tcp:127.0.0.1:1", "/tmp/b.sock", "unix:relative/b.sock"} {
+		_, err := forktoolcli.BridgeDialer(address)
+		require.Error(t, err, address)
+		require.ErrorContains(t, err, forktoolcli.EnvBridge)
+	}
+
+	missing := filepath.Join(t.TempDir(), "gone.sock")
+	dial, err := forktoolcli.BridgeDialer("unix:" + missing)
+	require.NoError(t, err)
+	_, err = dial(testutil.Context(t, testutil.WaitShort))
+	require.ErrorContains(t, err, missing)
+}
+
+// pipe connects a Conn to a server side the test drives frame by frame.
+type pipe struct {
+	t      *testing.T
+	ctx    context.Context
+	conn   *forktoolcli.Conn
+	server net.Conn
+	reader *bufio.Reader
+}
+
+func newPipe(t *testing.T) *pipe {
+	t.Helper()
+	client, server := net.Pipe()
+	// A client that never sends or never reads fails the test instead of
+	// hanging it.
+	require.NoError(t, server.SetDeadline(time.Now().Add(testutil.WaitShort)))
+	p := &pipe{
+		t:      t,
+		ctx:    testutil.Context(t, testutil.WaitShort),
+		conn:   forktoolcli.NewConn(client),
+		server: server,
+		reader: bufio.NewReader(server),
+	}
+	t.Cleanup(func() {
+		_ = server.Close()
+		_ = p.conn.Close()
+	})
+	return p
+}
+
+func (p *pipe) read() forkclitool.Frame {
+	p.t.Helper()
+	line, err := p.reader.ReadBytes('\n')
+	require.NoError(p.t, err)
+	frame, err := forkclitool.UnmarshalFrame(line)
+	require.NoError(p.t, err)
+	return frame
+}
+
+func (p *pipe) write(line string) {
+	p.t.Helper()
+	_, err := p.server.Write([]byte(line))
+	require.NoError(p.t, err)
+}
+
+func (p *pipe) respond(id uint64, result any) {
+	p.t.Helper()
+	raw, err := json.Marshal(result)
+	require.NoError(p.t, err)
+	line, err := forkclitool.MarshalFrame(forkclitool.Frame{Version: forkclitool.Version, ID: id, Result: raw})
+	require.NoError(p.t, err)
+	p.write(string(line))
+}
+
+// hello runs the hello exchange with the given limits.
+func (p *pipe) hello(limits forkclitool.Limits) {
+	p.t.Helper()
+	done := make(chan error, 1)
+	go func() {
+		_, err := p.conn.Hello(p.ctx, forkclitool.Hello{Versions: []string{forkclitool.Version}})
+		done <- err
+	}()
+	frame := p.read()
+	require.Equal(p.t, forkclitool.MethodHello, frame.Method)
+	p.respond(frame.ID, forkclitool.HelloResult{Version: forkclitool.Version, Capabilities: []forkclitool.Capability{}, Limits: limits})
+	require.NoError(p.t, testutil.TryReceive(p.ctx, p.t, done))
+}
+
+// whoami sends a whoami request and returns a receiver for its error.
+func (p *pipe) whoami() func() error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := p.conn.Whoami(p.ctx, forkclitool.WhoamiRequest{Version: forkclitool.Version})
+		done <- err
+	}()
+	return func() error { return testutil.TryReceive(p.ctx, p.t, done) }
+}
+
+func TestConnFraming(t *testing.T) {
+	t.Parallel()
+	limits := forkclitool.Limits{MaxRequestBytes: 512, MaxResultBytes: 1024, MaxConcurrentCalls: 1, CallTimeoutMS: 1000}
+
+	t.Run("HelloFirst", func(t *testing.T) {
+		t.Parallel()
+		p := newPipe(t)
+		require.ErrorContains(t, p.whoami()(), "hello")
+	})
+
+	t.Run("InvalidHello", func(t *testing.T) {
+		t.Parallel()
+		zero := []func(*forkclitool.Limits){
+			func(l *forkclitool.Limits) { l.MaxRequestBytes = 0 },
+			func(l *forkclitool.Limits) { l.MaxResultBytes = 0 },
+			func(l *forkclitool.Limits) { l.MaxConcurrentCalls = 0 },
+			func(l *forkclitool.Limits) { l.CallTimeoutMS = 0 },
+		}
+		for _, mutate := range zero {
+			p := newPipe(t)
+			bad := limits
+			mutate(&bad)
+			done := make(chan error, 1)
+			go func() {
+				_, err := p.conn.Hello(p.ctx, forkclitool.Hello{Versions: []string{forkclitool.Version}})
+				done <- err
+			}()
+			frame := p.read()
+			p.respond(frame.ID, forkclitool.HelloResult{Version: forkclitool.Version, Limits: bad})
+			require.ErrorContains(t, testutil.TryReceive(p.ctx, t, done), "invalid limits", "%+v", bad)
+		}
+	})
+
+	t.Run("RequestTooLarge", func(t *testing.T) {
+		t.Parallel()
+		p := newPipe(t)
+		p.hello(limits)
+		_, err := p.conn.Call(p.ctx, forkclitool.CallRequest{
+			Version: forkclitool.Version, RequestID: uuid.New(), ToolID: "builtin:read_file",
+			Input: json.RawMessage(`{"path":"` + strings.Repeat("a", 600) + `"}`),
+		})
+		cerr := contractError(t, err)
+		require.Equal(t, forkclitool.ErrorTooLarge, cerr.Code)
+		require.Equal(t, forkclitool.ExitUsage, cerr.ExitCode)
+
+		// The connection stays usable, because nothing was sent.
+		done := p.whoami()
+		p.respond(p.read().ID, forkclitool.Whoami{Version: forkclitool.Version})
+		require.NoError(t, done())
+	})
+
+	t.Run("ResultTooLarge", func(t *testing.T) {
+		t.Parallel()
+		p := newPipe(t)
+		p.hello(limits)
+		done := p.whoami()
+		frame := p.read()
+		result, err := json.Marshal(forkclitool.Whoami{Version: strings.Repeat("v", int(limits.MaxResultBytes+forkclitool.MaxHelloBytes))})
+		require.NoError(t, err)
+		line, err := forkclitool.MarshalFrame(forkclitool.Frame{Version: forkclitool.Version, ID: frame.ID, Result: result})
+		require.NoError(t, err)
+		// The client stops reading mid-frame, so the write fails.
+		go func() { _, _ = p.server.Write(line) }()
+		require.ErrorContains(t, done(), "larger than")
+	})
+
+	t.Run("StalledWrite", func(t *testing.T) {
+		t.Parallel()
+		p := newPipe(t)
+		p.hello(limits)
+		// The bridge never reads the request.
+		ctx, cancel := context.WithTimeout(p.ctx, testutil.IntervalFast)
+		defer cancel()
+		_, err := p.conn.Whoami(ctx, forkclitool.WhoamiRequest{Version: forkclitool.Version})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+
+	t.Run("TruncatedFrame", func(t *testing.T) {
+		t.Parallel()
+		p := newPipe(t)
+		p.hello(limits)
+		done := p.whoami()
+		p.read()
+		p.write(`{"version":"coder-tool/v1","id":2`)
+		require.NoError(t, p.server.Close())
+		require.ErrorContains(t, done(), "inside a frame")
+	})
+
+	t.Run("ConnectionError", func(t *testing.T) {
+		t.Parallel()
+		p := newPipe(t)
+		p.hello(limits)
+		done := p.whoami()
+		p.read()
+		p.write(`{"version":"coder-tool/v1","id":0,"error":{"code":"usage","message":"unreadable frame","exit_code":2,"retryable":false}}` + "\n")
+		cerr := contractError(t, done())
+		require.Equal(t, forkclitool.ErrorUsage, cerr.Code)
+	})
+
+	t.Run("UnknownID", func(t *testing.T) {
+		t.Parallel()
+		p := newPipe(t)
+		p.hello(limits)
+		done := p.whoami()
+		p.read()
+		p.respond(9, forkclitool.Whoami{})
+		require.ErrorContains(t, done(), "never sent")
+	})
+
+	t.Run("OutOfOrder", func(t *testing.T) {
+		t.Parallel()
+		p := newPipe(t)
+		p.hello(limits)
+		first := make(chan forkclitool.DescribeResult, 1)
+		second := make(chan forkclitool.DescribeResult, 1)
+		describe := func(name string, out chan<- forkclitool.DescribeResult) {
+			result, err := p.conn.Describe(p.ctx, forkclitool.DescribeRequest{Version: forkclitool.Version, Name: name})
+			assert.NoError(t, err)
+			out <- result
+		}
+		go describe("a", first)
+		a := p.read()
+		go describe("b", second)
+		b := p.read()
+		p.respond(b.ID, forkclitool.DescribeResult{Description: "b"})
+		p.respond(a.ID, forkclitool.DescribeResult{Description: "a"})
+		require.Equal(t, "a", testutil.TryReceive(p.ctx, t, first).Description)
+		require.Equal(t, "b", testutil.TryReceive(p.ctx, t, second).Description)
+	})
+}
+
+func TestConnCancel(t *testing.T) {
+	t.Parallel()
+	started := make(chan uuid.UUID, 1)
+	var canceled atomic.Bool
+	release := make(chan struct{})
+	conn := connect(t, &forktoolclitest.Bridge{
+		Capabilities: []forkclitool.Capability{forkclitool.CapabilityCancel},
+		Limits:       forkclitool.Limits{MaxRequestBytes: 1 << 20, MaxResultBytes: 1 << 20, MaxConcurrentCalls: 1, CallTimeoutMS: 1000},
+		Call: func(ctx context.Context, req forkclitool.CallRequest) (forkclitool.CallResult, error) {
+			started <- req.RequestID
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return forkclitool.CallResult{Version: forkclitool.Version, RequestID: req.RequestID, Status: forkclitool.CallCanceled}, nil
+		},
+		Cancel: func(_ context.Context, req forkclitool.CancelRequest) (forkclitool.CancelResult, error) {
+			canceled.Store(true)
+			close(release)
+			return forkclitool.CancelResult{Version: forkclitool.Version, RequestID: req.RequestID, Status: forkclitool.CallCanceled}, nil
+		},
+	})
+	ctx := testutil.Context(t, testutil.WaitShort)
+	callCtx, cancelCall := context.WithCancel(ctx)
+	requestID := uuid.New()
+	done := make(chan error, 1)
+	go func() {
+		_, err := conn.Call(callCtx, forkclitool.CallRequest{
+			Version: forkclitool.Version, RequestID: requestID, ToolID: "builtin:wait_agent", Input: json.RawMessage(`{}`),
+		})
+		done <- err
+	}()
+	require.Equal(t, requestID, testutil.TryReceive(ctx, t, started))
+	cancelCall()
+	require.ErrorIs(t, testutil.TryReceive(ctx, t, done), context.Canceled)
+
+	// The call still holds the only call slot, and a cancel gets through.
+	result, err := conn.Cancel(ctx, forkclitool.CancelRequest{Version: forkclitool.Version, RequestID: requestID, Reason: forkclitool.CancelSignal})
+	require.NoError(t, err)
+	require.Equal(t, forkclitool.CallCanceled, result.Status)
+	require.True(t, canceled.Load())
+}
