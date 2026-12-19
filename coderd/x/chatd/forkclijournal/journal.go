@@ -408,6 +408,16 @@ func outcomeState(status forkclitool.CallStatus) forkclitool.EventState {
 	}
 }
 
+func knownStatus(status forkclitool.CallStatus) bool {
+	switch status {
+	case forkclitool.CallCompleted, forkclitool.CallError, forkclitool.CallDenied,
+		forkclitool.CallCanceled, forkclitool.CallUncertain:
+		return true
+	default:
+		return false
+	}
+}
+
 func uncertainResult(row forkdb.ChatNestedCall, why string) forkclitool.CallResult {
 	return forkclitool.CallResult{
 		Version: forkclitool.Version, RequestID: row.RequestID, ToolID: row.ToolID,
@@ -439,7 +449,7 @@ func storedResult(row forkdb.ChatNestedCall) forkclitool.CallResult {
 		} `json:"error"`
 	}
 	if !row.Result.Valid || json.Unmarshal(row.Result.RawMessage, &kept) != nil ||
-		kept.Status == "" || outcomeState(kept.Status) != forkclitool.EventState(row.State) {
+		!knownStatus(kept.Status) || outcomeState(kept.Status) != forkclitool.EventState(row.State) {
 		return uncertainResult(row, "the recorded result was purged")
 	}
 	result = forkclitool.CallResult{
