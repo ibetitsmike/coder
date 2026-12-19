@@ -8322,6 +8322,103 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v2/chats/fork/{chat}/nested-calls": {
+            "get": {
+                "description": "Returns a page of the calls that commands of the chat made\nthrough the coder tool CLI, with the cursor to watch after.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "List the nested calls of a chat",
+                "operationId": "list-the-nested-calls-of-a-chat",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat ID",
+                        "name": "chat",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Next page of the page before",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatNestedCallSnapshot"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/chats/fork/{chat}/nested-calls/watch": {
+            "get": {
+                "description": "Streams the nested call events of the chat after a cursor\nover a websocket, in order.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Watch the nested calls of a chat",
+                "operationId": "watch-the-nested-calls-of-a-chat",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat ID",
+                        "name": "chat",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Cursor to stream events after",
+                        "name": "after",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatNestedCallEvent"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
         "/api/v2/chats/fork/{chat}/pinned-skills": {
             "get": {
                 "produces": [
@@ -29332,6 +29429,85 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ChatNestedCall": {
+            "type": "object",
+            "properties": {
+                "associations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/forkclitool.Association"
+                    }
+                },
+                "created_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "deliveries": {
+                    "type": "integer"
+                },
+                "finished_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "input": {
+                    "description": "Input is empty after the retention purge cleared it.",
+                    "type": "object"
+                },
+                "key": {
+                    "$ref": "#/definitions/forkclitool.JournalKey"
+                },
+                "result": {
+                    "description": "Result is empty while the call is open. After the retention purge it\nkeeps only the status and the error code.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/forkclitool.CallResult"
+                        }
+                    ]
+                },
+                "rewritten_by": {
+                    "type": "string"
+                },
+                "seq": {
+                    "type": "integer"
+                },
+                "state": {
+                    "$ref": "#/definitions/forkclitool.EventState"
+                },
+                "tool_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "codersdk.ChatNestedCallEvent": {
+            "type": "object",
+            "properties": {
+                "cursor": {
+                    "type": "integer"
+                },
+                "event": {
+                    "$ref": "#/definitions/forkclitool.Event"
+                }
+            }
+        },
+        "codersdk.ChatNestedCallSnapshot": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/codersdk.ChatNestedCall"
+                    }
+                },
+                "cursor": {
+                    "description": "Cursor is the position to watch events after. Every page of one\nsnapshot carries the cursor of its first page, and a page shows each\ncall at that cursor or after it, so a watch after Cursor misses no\nchange of a call.",
+                    "type": "integer"
+                },
+                "next_page": {
+                    "description": "NextPage reads the next page. It is empty on the last page.",
+                    "type": "string"
+                }
+            }
+        },
         "codersdk.ChatPersonalModelOverride": {
             "type": "object",
             "properties": {
@@ -44081,6 +44257,232 @@ const docTemplate = `{
                 "tokenBucketBytesPerSecond": {
                     "description": "TokenBucketBytesPerSecond is how many bytes per second the\nserver says it will accept, including all framing bytes.\n\nZero means unspecified. There might be a limit, but the\nclient need not try to respect it.",
                     "type": "integer"
+                }
+            }
+        },
+        "forkclitool.Association": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                }
+            }
+        },
+        "forkclitool.Attachment": {
+            "type": "object",
+            "properties": {
+                "file_id": {
+                    "type": "string"
+                },
+                "media_type": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "forkclitool.CallResult": {
+            "type": "object",
+            "properties": {
+                "attachments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/forkclitool.Attachment"
+                    }
+                },
+                "content": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/forkclitool.Content"
+                    }
+                },
+                "error": {
+                    "$ref": "#/definitions/forkclitool.Error"
+                },
+                "notices": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "request_id": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/forkclitool.CallStatus"
+                },
+                "tool_id": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "forkclitool.CallStatus": {
+            "type": "string",
+            "enum": [
+                "completed",
+                "error",
+                "denied",
+                "canceled",
+                "uncertain"
+            ],
+            "x-enum-varnames": [
+                "CallCompleted",
+                "CallError",
+                "CallDenied",
+                "CallCanceled",
+                "CallUncertain"
+            ]
+        },
+        "forkclitool.Content": {
+            "type": "object",
+            "properties": {
+                "json": {
+                    "type": "object"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "forkclitool.Error": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "$ref": "#/definitions/forkclitool.ErrorCode"
+                },
+                "exit_code": {
+                    "type": "integer"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "retryable": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "forkclitool.ErrorCode": {
+            "type": "string",
+            "enum": [
+                "usage",
+                "unknown_tool",
+                "invalid_input",
+                "too_large",
+                "standalone_required",
+                "tool_failed",
+                "denied",
+                "unavailable",
+                "canceled",
+                "timeout",
+                "uncertain",
+                "grant_expired",
+                "version_mismatch",
+                "busy",
+                "internal"
+            ],
+            "x-enum-varnames": [
+                "ErrorUsage",
+                "ErrorUnknownTool",
+                "ErrorInvalidInput",
+                "ErrorTooLarge",
+                "ErrorStandalone",
+                "ErrorToolFailed",
+                "ErrorDenied",
+                "ErrorUnavailable",
+                "ErrorCanceled",
+                "ErrorTimeout",
+                "ErrorUncertain",
+                "ErrorGrantExpired",
+                "ErrorVersionMismatch",
+                "ErrorBusy",
+                "ErrorInternal"
+            ]
+        },
+        "forkclitool.Event": {
+            "type": "object",
+            "properties": {
+                "association": {
+                    "$ref": "#/definitions/forkclitool.Association"
+                },
+                "at": {
+                    "type": "string"
+                },
+                "attempt": {
+                    "description": "Attempt counts deliveries of the result to the CLI, from 1.",
+                    "type": "integer"
+                },
+                "error": {
+                    "$ref": "#/definitions/forkclitool.Error"
+                },
+                "key": {
+                    "$ref": "#/definitions/forkclitool.JournalKey"
+                },
+                "rewritten_by": {
+                    "description": "RewrittenBy names the hook that rewrote the input, if any.",
+                    "type": "string"
+                },
+                "seq": {
+                    "type": "integer"
+                },
+                "state": {
+                    "$ref": "#/definitions/forkclitool.EventState"
+                },
+                "tool_id": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "forkclitool.EventState": {
+            "type": "string",
+            "enum": [
+                "started",
+                "associated",
+                "delivery",
+                "completed",
+                "denied",
+                "canceled",
+                "uncertain"
+            ],
+            "x-enum-varnames": [
+                "EventStarted",
+                "EventAssociated",
+                "EventDelivery",
+                "EventCompleted",
+                "EventDenied",
+                "EventCanceled",
+                "EventUncertain"
+            ]
+        },
+        "forkclitool.JournalKey": {
+            "type": "object",
+            "properties": {
+                "assistant_message_id": {
+                    "type": "integer"
+                },
+                "chat_id": {
+                    "type": "string"
+                },
+                "organization_id": {
+                    "type": "string"
+                },
+                "provider_call_id": {
+                    "type": "string"
+                },
+                "request_id": {
+                    "type": "string"
                 }
             }
         },

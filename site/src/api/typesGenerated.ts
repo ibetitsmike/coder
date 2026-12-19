@@ -3962,6 +3962,84 @@ export interface ChatModelVercelProviderOptions {
 	readonly extra_body?: Record<string, unknown>;
 }
 
+// From codersdk/fork_chat_nested_calls.go
+/**
+ * ChatNestedCall is one call that a command of the chat made through the
+ * coder tool CLI, with its stored payloads. The payloads are bounded and
+ * redacted before storage.
+ */
+export interface ChatNestedCall {
+	// external type "github.com/coder/coder/v2/codersdk/x/forkclitool.JournalKey", to include this type the package must be explicitly included in the parsing
+	readonly key: unknown;
+	readonly tool_id: string;
+	readonly rewritten_by?: string;
+	// this is likely an enum in an external package "github.com/coder/coder/v2/codersdk/x/forkclitool.EventState"
+	readonly state: string;
+	readonly seq: number;
+	// external type "github.com/coder/coder/v2/codersdk/x/forkclitool.Association", to include this type the package must be explicitly included in the parsing
+	readonly associations: readonly unknown[];
+	/**
+	 * Input is empty after the retention purge cleared it.
+	 */
+	readonly input?: Record<string, string>;
+	/**
+	 * Result is empty while the call is open. After the retention purge it
+	 * keeps only the status and the error code.
+	 */
+	// external type "github.com/coder/coder/v2/codersdk/x/forkclitool.CallResult", to include this type the package must be explicitly included in the parsing
+	readonly result?: unknown;
+	readonly deliveries: number;
+	readonly created_at: string;
+	readonly finished_at?: string;
+}
+
+// From codersdk/fork_chat_nested_calls.go
+/**
+ * ChatNestedCallEvent is one event of the nested call stream. Cursor is its
+ * position among the events of the chat.
+ */
+export interface ChatNestedCallEvent {
+	readonly cursor: number;
+	// external type "github.com/coder/coder/v2/codersdk/x/forkclitool.Event", to include this type the package must be explicitly included in the parsing
+	readonly event: unknown;
+}
+
+// From codersdk/fork_chat_nested_calls.go
+/**
+ * ChatNestedCallSnapshot is one page of the nested calls of a chat, in start
+ * order.
+ */
+export interface ChatNestedCallSnapshot {
+	/**
+	 * Cursor is the position to watch events after. Every page of one
+	 * snapshot carries the cursor of its first page, and a page shows each
+	 * call at that cursor or after it, so a watch after Cursor misses no
+	 * change of a call.
+	 */
+	readonly cursor: number;
+	readonly calls: readonly ChatNestedCall[];
+	/**
+	 * NextPage reads the next page. It is empty on the last page.
+	 */
+	readonly next_page?: string;
+}
+
+// From codersdk/fork_chat_nested_calls.go
+/**
+ * ChatNestedCallsRequest selects a page of nested calls. The zero value
+ * reads the first page at the default size.
+ */
+export interface ChatNestedCallsRequest {
+	/**
+	 * Page is the NextPage of the page before.
+	 */
+	readonly Page: string;
+	/**
+	 * Limit is the page size, from 1 to 200. Zero uses the default of 50.
+	 */
+	readonly Limit: number;
+}
+
 // From codersdk/users.go
 /**
  * ChatOverviewSectionIDMaxLength is the longest allowed section ID in a
