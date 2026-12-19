@@ -96,7 +96,7 @@ LIMIT @limit_count::integer;
 -- name: ListChatNestedCallEvents :many
 SELECT e.*
 FROM chat_nested_call_events e
-JOIN chat_nested_calls n ON n.request_id = e.request_id
+JOIN chat_nested_calls n ON n.request_id = e.request_id AND n.chat_id = e.chat_id
 JOIN chat_messages m ON m.id = n.assistant_message_id AND m.chat_id = n.chat_id
 WHERE e.chat_id = @chat_id::uuid AND e.chat_seq > @after_seq::bigint AND NOT m.deleted
 ORDER BY e.chat_seq

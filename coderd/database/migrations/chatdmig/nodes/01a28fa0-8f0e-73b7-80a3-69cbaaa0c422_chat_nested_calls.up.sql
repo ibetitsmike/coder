@@ -52,7 +52,10 @@ CREATE TABLE chat_nested_calls (
     updated_at timestamptz NOT NULL DEFAULT now(),
     finished_at timestamptz,
     payload_purged_at timestamptz,
-    CHECK ((finished_at IS NULL) = (state IN ('started', 'associated')))
+    CHECK ((finished_at IS NULL) = (state IN ('started', 'associated'))),
+    -- The target of the events' foreign key, so an event cannot name the
+    -- call of another chat.
+    UNIQUE (request_id, chat_id)
 );
 
 CREATE INDEX chat_nested_calls_chat_id_idx ON chat_nested_calls (chat_id, created_at, request_id);
@@ -67,7 +70,7 @@ CREATE INDEX chat_nested_calls_purge_idx ON chat_nested_calls (finished_at)
 CREATE TABLE chat_nested_call_events (
     chat_id uuid NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
     chat_seq bigint NOT NULL,
-    request_id uuid NOT NULL REFERENCES chat_nested_calls(request_id) ON DELETE CASCADE,
+    request_id uuid NOT NULL,
     seq bigint NOT NULL CHECK (seq >= 1),
     state text NOT NULL CHECK (state IN ('started', 'associated', 'delivery', 'completed', 'denied', 'canceled', 'uncertain')),
     fence bigint NOT NULL,
@@ -77,7 +80,8 @@ CREATE TABLE chat_nested_call_events (
     error jsonb CHECK (octet_length(error::text) <= 8192),
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (chat_id, chat_seq),
-    UNIQUE (request_id, seq)
+    UNIQUE (request_id, seq),
+    FOREIGN KEY (request_id, chat_id) REFERENCES chat_nested_calls(request_id, chat_id) ON DELETE CASCADE
 );
 
 -- The last chat_seq of each chat. A write takes the row lock, so events of

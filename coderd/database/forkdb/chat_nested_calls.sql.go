@@ -289,7 +289,7 @@ func (q *Queries) InsertChatNestedCall(ctx context.Context, arg InsertChatNested
 const listChatNestedCallEvents = `-- name: ListChatNestedCallEvents :many
 SELECT e.chat_id, e.chat_seq, e.request_id, e.seq, e.state, e.fence, e.attempt, e.association_kind, e.association_id, e.error, e.created_at
 FROM chat_nested_call_events e
-JOIN chat_nested_calls n ON n.request_id = e.request_id
+JOIN chat_nested_calls n ON n.request_id = e.request_id AND n.chat_id = e.chat_id
 JOIN chat_messages m ON m.id = n.assistant_message_id AND m.chat_id = n.chat_id
 WHERE e.chat_id = $1::uuid AND e.chat_seq > $2::bigint AND NOT m.deleted
 ORDER BY e.chat_seq

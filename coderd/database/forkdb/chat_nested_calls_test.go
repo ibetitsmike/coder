@@ -212,6 +212,12 @@ func TestChatNestedCallEvents(t *testing.T) {
 	})
 	require.Error(t, err, "a call's seq is unique")
 
+	other := wakeupTestChat(t, db)
+	_, err = fdb.AppendChatNestedCallEvent(ctx, forkdb.AppendChatNestedCallEventParams{
+		ChatID: other.ID, RequestID: a.RequestID, Seq: 3, State: "delivery", Fence: 1, Now: now,
+	})
+	require.Error(t, err, "an event cannot name the call of another chat")
+
 	cursor, err = fdb.GetChatNestedCallCursor(ctx, chat.ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(3), cursor, "a failed append does not move the cursor")
