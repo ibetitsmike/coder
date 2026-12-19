@@ -116,9 +116,33 @@ func forkCLIKeyTail(key string) func(*forkCLICoordinator) chan struct{} {
 	}
 }
 
-// newForkCLISubagentTools returns message_agent and wait_agent with the
-// order keys of the chat loop. message_agent fails for blockedChat after the
-// gate opens.
+// forkCLISubagentServerID is the server of the synthetic subagent MCP tools.
+var forkCLISubagentServerID = uuid.MustParse("5d6f1c1e-6a39-4b8e-9a51-7c0f2b7d3e10")
+
+// forkCLIOrderedMCPTool is a synthetic MCP tool with the order key of a
+// keyed builtin, and with the wait refusal of wait_agent when wait is set.
+// The builtin subagent tools are standalone, so ordering tests reach the
+// same keys through MCP tools that carry the subagent names.
+type forkCLIOrderedMCPTool struct {
+	forkCLITestMCPTool
+	wait bool
+}
+
+func (forkCLIOrderedMCPTool) ToolCallOrderKey(input string) string {
+	return forkSubagentOrderKey(input)
+}
+
+func (t forkCLIOrderedMCPTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	if t.wait {
+		wait := forkOrderedWaitAgentTool{forkOrderedTool: forkOrderedTool{AgentTool: t.forkCLITestMCPTool, orderKey: forkSubagentOrderKey}}
+		return wait.Run(ctx, call)
+	}
+	return t.forkCLITestMCPTool.Run(ctx, call)
+}
+
+// newForkCLISubagentTools returns MCP tools named message_agent and
+// wait_agent with the order keys of the chat loop. message_agent fails for
+// blockedChat after the gate opens.
 func newForkCLISubagentTools(gate *forkCLIGate, blockedChat uuid.UUID, fail bool) (message, wait forkCLIFakeTool, tools []fantasy.AgentTool) {
 	message = newForkCLITestTool(messageAgentToolName)
 	message.run = func(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
@@ -134,23 +158,21 @@ func newForkCLISubagentTools(gate *forkCLIGate, blockedChat uuid.UUID, fail bool
 	}
 	wait = newForkCLITestTool("wait_agent")
 	tools = []fantasy.AgentTool{
-		forkOrderedTool{AgentTool: message, orderKey: forkSubagentOrderKey},
-		forkOrderedWaitAgentTool{forkOrderedTool: forkOrderedTool{AgentTool: wait, orderKey: forkSubagentOrderKey}},
+		forkCLIOrderedMCPTool{forkCLITestMCPTool: forkCLITestMCPTool{forkCLIFakeTool: message, serverID: forkCLISubagentServerID}},
+		forkCLIOrderedMCPTool{forkCLITestMCPTool: forkCLITestMCPTool{forkCLIFakeTool: wait, serverID: forkCLISubagentServerID}, wait: true},
 	}
 	return message, wait, tools
 }
 
-func forkCLISubagentInput(chatID uuid.UUID) string {
-	return `{"chat_id":"` + chatID.String() + `"}`
+// forkCLISubagentCall calls one of the synthetic subagent MCP tools.
+func forkCLISubagentCall(name, input string) forkCLIInvocation {
+	inv := forkCLITestCall(name, input)
+	inv.ToolID = string(forkclitool.SourceMCP) + ":" + forkCLISubagentServerID.String() + "/" + name
+	return inv
 }
 
-func newForkCLISubagentDispatcher(t *testing.T, tools []fantasy.AgentTool) *forkCLIDispatcher {
-	d := newForkCLITestDispatcher(t, nil, tools...)
-	// Built in subagent tools must stay standalone. The test classifies
-	// them as script tools only to reach the keyed order they carry.
-	delete(d.Env.BuiltinToolNames, messageAgentToolName)
-	delete(d.Env.BuiltinToolNames, "wait_agent")
-	return d
+func forkCLISubagentInput(chatID uuid.UUID) string {
+	return `{"chat_id":"` + chatID.String() + `"}`
 }
 
 func TestForkCLICoordinatorKeyedOrder(t *testing.T) {
@@ -159,17 +181,17 @@ func TestForkCLICoordinatorKeyedOrder(t *testing.T) {
 	gate := newForkCLIGate(t)
 	childA, childB := uuid.New(), uuid.New()
 	message, wait, tools := newForkCLISubagentTools(gate, childA, true)
-	c := newForkCLITestCoordinator(t, newForkCLISubagentDispatcher(t, tools), 4)
+	c := newForkCLITestCoordinator(t, newForkCLITestDispatcher(t, nil, tools...), 4)
 	keyA := forkSubagentOrderKey(forkCLISubagentInput(childA))
 
-	sent := goForkCLICall(ctx, c, forkCLITestCall(messageAgentToolName, forkCLISubagentInput(childA)))
+	sent := goForkCLICall(ctx, c, forkCLISubagentCall(messageAgentToolName, forkCLISubagentInput(childA)))
 	gate.requireStarted(ctx, t)
 	first := forkCLIKeyTail(keyA)(c)
-	waited := goForkCLICall(ctx, c, forkCLITestCall("wait_agent", forkCLISubagentInput(childA)))
+	waited := goForkCLICall(ctx, c, forkCLISubagentCall("wait_agent", forkCLISubagentInput(childA)))
 	requireForkCLIState(t, c, func(c *forkCLICoordinator) bool { return c.keyTail[keyA] != first })
 
 	// A call on another child does not wait for childA.
-	other := c.Call(ctx, forkCLITestCall(messageAgentToolName, forkCLISubagentInput(childB)))
+	other := c.Call(ctx, forkCLISubagentCall(messageAgentToolName, forkCLISubagentInput(childB)))
 	require.Equal(t, forkclitool.CallCompleted, other.Result.Status)
 	require.Empty(t, wait.calls())
 
@@ -183,7 +205,7 @@ func TestForkCLICoordinatorKeyedOrder(t *testing.T) {
 	require.Empty(t, wait.calls())
 
 	// After a message that went through, wait_agent waits.
-	followed := c.Call(ctx, forkCLITestCall("wait_agent", forkCLISubagentInput(childB)))
+	followed := c.Call(ctx, forkCLISubagentCall("wait_agent", forkCLISubagentInput(childB)))
 	require.Equal(t, forkclitool.CallCompleted, followed.Result.Status)
 	require.Len(t, wait.calls(), 1)
 	require.Len(t, message.calls(), 2)
@@ -195,21 +217,21 @@ func TestForkCLICoordinatorCanceledWaiterKeepsOrder(t *testing.T) {
 	gate := newForkCLIGate(t)
 	child := uuid.New()
 	message, wait, tools := newForkCLISubagentTools(gate, child, false)
-	c := newForkCLITestCoordinator(t, newForkCLISubagentDispatcher(t, tools), 4)
+	c := newForkCLITestCoordinator(t, newForkCLITestDispatcher(t, nil, tools...), 4)
 	key := forkSubagentOrderKey(forkCLISubagentInput(child))
 	tail := forkCLIKeyTail(key)
 
-	sent := goForkCLICall(ctx, c, forkCLITestCall(messageAgentToolName, forkCLISubagentInput(child)))
+	sent := goForkCLICall(ctx, c, forkCLISubagentCall(messageAgentToolName, forkCLISubagentInput(child)))
 	gate.requireStarted(ctx, t)
 	first := tail(c)
 	waiterCtx, cancelWaiter := context.WithCancel(ctx)
-	second := goForkCLICall(waiterCtx, c, forkCLITestCall(messageAgentToolName, forkCLISubagentInput(child)))
+	second := goForkCLICall(waiterCtx, c, forkCLISubagentCall(messageAgentToolName, forkCLISubagentInput(child)))
 	requireForkCLIState(t, c, func(c *forkCLICoordinator) bool { return c.keyTail[key] != first })
 	secondSlot := tail(c)
 	cancelWaiter()
 	requireForkCLIError(t, testutil.RequireReceive(ctx, t, second), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
 
-	waited := goForkCLICall(ctx, c, forkCLITestCall("wait_agent", forkCLISubagentInput(child)))
+	waited := goForkCLICall(ctx, c, forkCLISubagentCall("wait_agent", forkCLISubagentInput(child)))
 	requireForkCLIState(t, c, func(c *forkCLICoordinator) bool { return c.keyTail[key] != secondSlot })
 	select {
 	case <-waited:
@@ -249,11 +271,11 @@ func TestForkCLICoordinatorKeyOverrideFailsClosed(t *testing.T) {
 				return http.StatusOK, `{"permission":{"decision":"allow","input_override":` + override + `}}`
 			})
 			message, _, tools := newForkCLISubagentTools(newForkCLIGate(t), uuid.New(), false)
-			d := newForkCLISubagentDispatcher(t, tools)
+			d := newForkCLITestDispatcher(t, nil, tools...)
 			d.Hooks = hooks
 			c := newForkCLITestCoordinator(t, d, 4)
 
-			outcome := c.Call(ctx, forkCLITestCall(messageAgentToolName, tc.input))
+			outcome := c.Call(ctx, forkCLISubagentCall(messageAgentToolName, tc.input))
 
 			requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorInvalidInput)
 			require.NoError(t, outcome.Err)
@@ -276,7 +298,7 @@ func TestForkCLICoordinatorConcurrentReservations(t *testing.T) {
 		ran      []string
 		seen     [][]string
 	)
-	tool := newForkCLITestTool("keyed")
+	tool := newForkCLITestTool("read_template")
 	tool.run = func(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 		if inFlight.Add(1) > 1 {
 			overlap.Store(true)
@@ -300,7 +322,7 @@ func TestForkCLICoordinatorConcurrentReservations(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			outcome := c.Call(ctx, forkCLITestCall("keyed", `{}`))
+			outcome := c.Call(ctx, forkCLITestCall("read_template", `{}`))
 			if outcome.Result.Status != forkclitool.CallCompleted {
 				t.Errorf("call ended %s", outcome.Result.Status)
 			}
@@ -342,14 +364,14 @@ func TestForkCLICoordinatorTurnFailureHoldsQueued(t *testing.T) {
 		t.Run(string(event)+"Serial", func(t *testing.T) {
 			t.Parallel()
 			ctx := testutil.Context(t, testutil.WaitLong)
-			hooks, gate := failing(t, ctx, event, "first")
-			first := newForkCLITestTool("first")
-			serial := forkCLISerialTestTool{newForkCLITestTool("serial")}
+			hooks, gate := failing(t, ctx, event, "write_file")
+			first := newForkCLITestTool("write_file")
+			serial := forkCLISerialTestTool{newForkCLITestTool("todo_write")}
 			c := newForkCLITestCoordinator(t, newForkCLITestDispatcher(t, hooks, first, serial), 4)
 
-			firstDone := goForkCLICall(ctx, c, forkCLITestCall("first", `{}`))
+			firstDone := goForkCLICall(ctx, c, forkCLITestCall("write_file", `{}`))
 			gate.requireStarted(ctx, t)
-			serialDone := goForkCLICall(ctx, c, forkCLITestCall("serial", `{}`))
+			serialDone := goForkCLICall(ctx, c, forkCLITestCall("todo_write", `{}`))
 			requireForkCLIState(t, c, func(c *forkCLICoordinator) bool { return c.barrier != nil })
 			gate.open()
 
@@ -366,15 +388,15 @@ func TestForkCLICoordinatorTurnFailureHoldsQueued(t *testing.T) {
 		hooks, gate := failing(t, ctx, agenthooks.EventPostToolUse, messageAgentToolName)
 		child := uuid.New()
 		message, wait, tools := newForkCLISubagentTools(gate, uuid.New(), false)
-		d := newForkCLISubagentDispatcher(t, tools)
+		d := newForkCLITestDispatcher(t, nil, tools...)
 		d.Hooks = hooks
 		c := newForkCLITestCoordinator(t, d, 4)
 		key := forkSubagentOrderKey(forkCLISubagentInput(child))
 
-		sent := goForkCLICall(ctx, c, forkCLITestCall(messageAgentToolName, forkCLISubagentInput(child)))
+		sent := goForkCLICall(ctx, c, forkCLISubagentCall(messageAgentToolName, forkCLISubagentInput(child)))
 		gate.requireStarted(ctx, t)
 		first := forkCLIKeyTail(key)(c)
-		waited := goForkCLICall(ctx, c, forkCLITestCall("wait_agent", forkCLISubagentInput(child)))
+		waited := goForkCLICall(ctx, c, forkCLISubagentCall("wait_agent", forkCLISubagentInput(child)))
 		requireForkCLIState(t, c, func(c *forkCLICoordinator) bool { return c.keyTail[key] != first })
 		gate.open()
 
@@ -392,18 +414,18 @@ func TestForkCLICoordinatorCloseHoldsQueued(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
 	gate := newForkCLIGate(t)
-	first := newForkCLITestTool("first")
+	first := newForkCLITestTool("write_file")
 	first.run = func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
 		// The call ignores its context, as a tool may.
 		_ = gate.wait(ctx)
 		return fantasy.NewTextResponse("done"), nil
 	}
-	serial := forkCLISerialTestTool{newForkCLITestTool("serial")}
+	serial := forkCLISerialTestTool{newForkCLITestTool("todo_write")}
 	c := newForkCLICoordinator(ctx, newForkCLITestDispatcher(t, nil, first, serial), 4)
 
-	firstDone := goForkCLICall(ctx, c, forkCLITestCall("first", `{}`))
+	firstDone := goForkCLICall(ctx, c, forkCLITestCall("write_file", `{}`))
 	gate.requireStarted(ctx, t)
-	serialDone := goForkCLICall(ctx, c, forkCLITestCall("serial", `{}`))
+	serialDone := goForkCLICall(ctx, c, forkCLITestCall("todo_write", `{}`))
 	requireForkCLIState(t, c, func(c *forkCLICoordinator) bool { return c.barrier != nil })
 	closed := make(chan forkCLIScopeUsage, 1)
 	go func() { closed <- c.Close() }()
@@ -421,8 +443,8 @@ func TestForkCLICoordinatorCloseHoldsQueued(t *testing.T) {
 // failure or Close only asynchronously.
 func TestForkCLICoordinatorAdmitAfterEnd(t *testing.T) {
 	t.Parallel()
-	serial := forkCLISerialTestTool{newForkCLITestTool("serial")}
-	call := fantasy.ToolCallContent{ToolCallID: uuid.NewString(), ToolName: "serial", Input: `{}`}
+	serial := forkCLISerialTestTool{newForkCLITestTool("todo_write")}
+	call := fantasy.ToolCallContent{ToolCallID: uuid.NewString(), ToolName: "todo_write", Input: `{}`}
 	result := fantasy.ToolResultContent{ToolCallID: call.ToolCallID, ToolName: call.ToolName, Result: fantasy.ToolResultOutputContentText{Text: "ok"}}
 
 	t.Run("TurnFailure", func(t *testing.T) {
@@ -463,7 +485,7 @@ func TestForkCLICoordinatorSerialExclusive(t *testing.T) {
 			return fantasy.NewTextResponse(name), nil
 		}
 	}
-	first := newForkCLITestTool("first")
+	first := newForkCLITestTool("write_file")
 	first.run = func(ctx context.Context, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 		if err := gate.wait(ctx); err != nil {
 			return fantasy.ToolResponse{}, err
@@ -471,17 +493,17 @@ func TestForkCLICoordinatorSerialExclusive(t *testing.T) {
 		log.add("first")
 		return fantasy.NewTextResponse("first"), nil
 	}
-	serial := forkCLISerialTestTool{newForkCLITestTool("serial")}
+	serial := forkCLISerialTestTool{newForkCLITestTool("todo_write")}
 	serial.run = logged("serial")
-	later := newForkCLITestTool("later")
+	later := newForkCLITestTool("list_templates")
 	later.run = logged("later")
 	c := newForkCLITestCoordinator(t, newForkCLITestDispatcher(t, nil, first, serial, later), 4)
 
-	firstDone := goForkCLICall(ctx, c, forkCLITestCall("first", `{}`))
+	firstDone := goForkCLICall(ctx, c, forkCLITestCall("write_file", `{}`))
 	gate.requireStarted(ctx, t)
-	serialDone := goForkCLICall(ctx, c, forkCLITestCall("serial", `{}`))
+	serialDone := goForkCLICall(ctx, c, forkCLITestCall("todo_write", `{}`))
 	requireForkCLIState(t, c, func(c *forkCLICoordinator) bool { return c.barrier != nil })
-	laterDone := goForkCLICall(ctx, c, forkCLITestCall("later", `{}`))
+	laterDone := goForkCLICall(ctx, c, forkCLITestCall("list_templates", `{}`))
 	requireForkCLIState(t, c, func(c *forkCLICoordinator) bool { return len(c.shared) == 1 })
 	require.Empty(t, log.all())
 
@@ -497,7 +519,7 @@ func TestForkCLICoordinatorSharedLimit(t *testing.T) {
 	ctx := testutil.Context(t, testutil.WaitLong)
 	gates := []*forkCLIGate{newForkCLIGate(t), newForkCLIGate(t)}
 	var runs atomic.Int32
-	tool := newForkCLITestTool("plain")
+	tool := newForkCLITestTool("todo_read")
 	tool.run = func(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 		runs.Add(1)
 		var args struct{ Gate int }
@@ -511,13 +533,13 @@ func TestForkCLICoordinatorSharedLimit(t *testing.T) {
 	}
 	c := newForkCLITestCoordinator(t, newForkCLITestDispatcher(t, nil, tool), 2)
 
-	held := forkCLITestCall("plain", `{"gate":1}`)
+	held := forkCLITestCall("todo_read", `{"gate":1}`)
 	firstDone := goForkCLICall(ctx, c, held)
-	secondDone := goForkCLICall(ctx, c, forkCLITestCall("plain", `{"gate":2}`))
+	secondDone := goForkCLICall(ctx, c, forkCLITestCall("todo_read", `{"gate":2}`))
 	gates[0].requireStarted(ctx, t)
 	gates[1].requireStarted(ctx, t)
 
-	extra := forkCLITestCall("plain", `{}`)
+	extra := forkCLITestCall("todo_read", `{}`)
 	busy := c.Call(ctx, extra)
 	requireForkCLIError(t, busy, forkclitool.CallError, forkclitool.ErrorBusy)
 	require.True(t, busy.Result.Error.Retryable)
@@ -538,30 +560,30 @@ func TestForkCLICoordinatorTurnFailureEndsCalls(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
 	hooks, _ := newForkCLIHookTrigger(t, func(event forkCLIHookEvent) (int, string) {
-		if event.ToolName == "broken" {
+		if event.ToolName == "read_skill_file" {
 			return http.StatusInternalServerError, ""
 		}
 		return http.StatusOK, "{}"
 	})
 	gate := newForkCLIGate(t)
-	running := newForkCLITestTool("running")
+	running := newForkCLITestTool("process_output")
 	running.run = func(ctx context.Context, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 		if err := gate.wait(ctx); err != nil {
 			return fantasy.ToolResponse{}, err
 		}
 		return fantasy.NewTextResponse("done"), nil
 	}
-	broken := newForkCLITestTool("broken")
+	broken := newForkCLITestTool("read_skill_file")
 	c := newForkCLITestCoordinator(t, newForkCLITestDispatcher(t, hooks, running, broken), 4)
 
-	runningDone := goForkCLICall(ctx, c, forkCLITestCall("running", `{}`))
+	runningDone := goForkCLICall(ctx, c, forkCLITestCall("process_output", `{}`))
 	gate.requireStarted(ctx, t)
-	failed := c.Call(ctx, forkCLITestCall("broken", `{}`))
+	failed := c.Call(ctx, forkCLITestCall("read_skill_file", `{}`))
 
 	require.Error(t, failed.Err)
 	require.ErrorIs(t, c.Err(), failed.Err)
 	requireForkCLIError(t, testutil.RequireReceive(ctx, t, runningDone), forkclitool.CallUncertain, forkclitool.ErrorUncertain)
-	requireForkCLIError(t, c.Call(ctx, forkCLITestCall("running", `{}`)), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+	requireForkCLIError(t, c.Call(ctx, forkCLITestCall("process_output", `{}`)), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
 	require.Len(t, running.calls(), 1)
 	require.Empty(t, broken.calls())
 }
@@ -570,7 +592,7 @@ func TestForkCLICoordinatorHalting(t *testing.T) {
 	t.Parallel()
 
 	newTool := func() forkCLIHaltingTestTool {
-		tool := forkCLIHaltingTestTool{forkCLISerialTestTool{newForkCLITestTool("act")}}
+		tool := forkCLIHaltingTestTool{forkCLISerialTestTool{newForkCLITestTool("process_signal")}}
 		tool.params = map[string]any{"step": map[string]any{"type": "string"}}
 		tool.required = []string{"step"}
 		return tool
@@ -590,9 +612,9 @@ func TestForkCLICoordinatorHalting(t *testing.T) {
 		}
 		c := newForkCLITestCoordinator(t, newForkCLITestDispatcher(t, nil, tool), 4)
 
-		first := c.Call(ctx, forkCLITestCall("act", `{"step":"1"}`))
+		first := c.Call(ctx, forkCLITestCall("process_signal", `{"step":"1"}`))
 		requireForkCLIError(t, first, forkclitool.CallError, forkclitool.ErrorToolFailed)
-		requireHalted(t, c.Call(ctx, forkCLITestCall("act", `{"step":"2"}`)))
+		requireHalted(t, c.Call(ctx, forkCLITestCall("process_signal", `{"step":"2"}`)))
 		require.Len(t, tool.calls(), 1)
 	})
 
@@ -609,8 +631,8 @@ func TestForkCLICoordinatorHalting(t *testing.T) {
 		tool := newTool()
 		c := newForkCLITestCoordinator(t, newForkCLITestDispatcher(t, hooks, tool), 4)
 
-		requireForkCLIError(t, c.Call(ctx, forkCLITestCall("act", `{"step":"1"}`)), forkclitool.CallDenied, forkclitool.ErrorDenied)
-		requireHalted(t, c.Call(ctx, forkCLITestCall("act", `{"step":"2"}`)))
+		requireForkCLIError(t, c.Call(ctx, forkCLITestCall("process_signal", `{"step":"1"}`)), forkclitool.CallDenied, forkclitool.ErrorDenied)
+		requireHalted(t, c.Call(ctx, forkCLITestCall("process_signal", `{"step":"2"}`)))
 		require.Empty(t, tool.calls())
 	})
 
@@ -620,8 +642,8 @@ func TestForkCLICoordinatorHalting(t *testing.T) {
 		tool := newTool()
 		c := newForkCLITestCoordinator(t, newForkCLITestDispatcher(t, nil, tool), 4)
 
-		requireForkCLIError(t, c.Call(ctx, forkCLITestCall("act", `{}`)), forkclitool.CallError, forkclitool.ErrorInvalidInput)
-		requireHalted(t, c.Call(ctx, forkCLITestCall("act", `{"step":"2"}`)))
+		requireForkCLIError(t, c.Call(ctx, forkCLITestCall("process_signal", `{}`)), forkclitool.CallError, forkclitool.ErrorInvalidInput)
+		requireHalted(t, c.Call(ctx, forkCLITestCall("process_signal", `{"step":"2"}`)))
 		require.Empty(t, tool.calls())
 	})
 
@@ -631,10 +653,10 @@ func TestForkCLICoordinatorHalting(t *testing.T) {
 		tool := newTool()
 		d := newForkCLITestDispatcher(t, nil, tool)
 		failed := newForkCLITestCoordinator(t, d, 4)
-		requireForkCLIError(t, failed.Call(ctx, forkCLITestCall("act", `{}`)), forkclitool.CallError, forkclitool.ErrorInvalidInput)
+		requireForkCLIError(t, failed.Call(ctx, forkCLITestCall("process_signal", `{}`)), forkclitool.CallError, forkclitool.ErrorInvalidInput)
 
 		fresh := newForkCLITestCoordinator(t, d, 4)
-		require.Equal(t, forkclitool.CallCompleted, fresh.Call(ctx, forkCLITestCall("act", `{"step":"1"}`)).Result.Status)
+		require.Equal(t, forkclitool.CallCompleted, fresh.Call(ctx, forkCLITestCall("process_signal", `{"step":"1"}`)).Result.Status)
 	})
 }
 
@@ -642,7 +664,7 @@ func TestForkCLICoordinatorClose(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
 	gate := newForkCLIGate(t)
-	tool := newForkCLITestTool("plain")
+	tool := newForkCLITestTool("todo_read")
 	tool.run = func(ctx context.Context, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 		if err := gate.wait(ctx); err != nil {
 			return fantasy.ToolResponse{}, err
@@ -651,12 +673,12 @@ func TestForkCLICoordinatorClose(t *testing.T) {
 	}
 	c := newForkCLICoordinator(ctx, newForkCLITestDispatcher(t, nil, tool), 4)
 
-	running := goForkCLICall(ctx, c, forkCLITestCall("plain", `{}`))
+	running := goForkCLICall(ctx, c, forkCLITestCall("todo_read", `{}`))
 	gate.requireStarted(ctx, t)
 	c.Close()
 
 	requireForkCLIError(t, testutil.RequireReceive(ctx, t, running), forkclitool.CallUncertain, forkclitool.ErrorUncertain)
-	requireForkCLIError(t, c.Call(ctx, forkCLITestCall("plain", `{}`)), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+	requireForkCLIError(t, c.Call(ctx, forkCLITestCall("todo_read", `{}`)), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
 	require.NoError(t, c.Err())
 	require.Len(t, tool.calls(), 1)
 }
@@ -686,7 +708,7 @@ func TestForkCLICoordinatorUsage(t *testing.T) {
 		ctx := testutil.Context(t, testutil.WaitShort)
 		clock := quartz.NewMock(t)
 		start := clock.Now()
-		tool := newForkCLITestTool("plain")
+		tool := newForkCLITestTool("todo_read")
 		tool.run = func(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			var args struct{ Seconds int }
 			_ = json.Unmarshal([]byte(call.Input), &args)
@@ -696,15 +718,15 @@ func TestForkCLICoordinatorUsage(t *testing.T) {
 		hooks, _ := newForkCLIHookTrigger(t, func(forkCLIHookEvent) (int, string) {
 			return http.StatusOK, `{"permission":{"decision":"deny","reason":"no"}}`
 		})
-		denied := newForkCLITestTool("denied")
+		denied := newForkCLITestTool("read_skill")
 		d := newForkCLITestDispatcher(t, nil, tool, denied)
 		d.Clock = clock
 		c := newForkCLICoordinator(ctx, d, 4)
 
-		require.Equal(t, forkclitool.CallCompleted, c.Call(ctx, forkCLITestCall("plain", `{"seconds":2}`)).Result.Status)
-		require.Equal(t, forkclitool.CallCompleted, c.Call(ctx, forkCLITestCall("plain", `{"seconds":3}`)).Result.Status)
+		require.Equal(t, forkclitool.CallCompleted, c.Call(ctx, forkCLITestCall("todo_read", `{"seconds":2}`)).Result.Status)
+		require.Equal(t, forkclitool.CallCompleted, c.Call(ctx, forkCLITestCall("todo_read", `{"seconds":3}`)).Result.Status)
 		d.Hooks = hooks
-		require.Equal(t, forkclitool.CallDenied, c.Call(ctx, forkCLITestCall("denied", `{}`)).Result.Status)
+		require.Equal(t, forkclitool.CallDenied, c.Call(ctx, forkCLITestCall("read_skill", `{}`)).Result.Status)
 		usage := c.Close()
 
 		require.Len(t, usage.Billed, 2)

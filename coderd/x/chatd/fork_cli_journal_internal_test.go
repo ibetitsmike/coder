@@ -90,7 +90,7 @@ func (f forkCLIJournalFixture) bound(t *testing.T) *forkCLIJournalScope {
 func TestForkCLIJournalConstructor(t *testing.T) {
 	t.Parallel()
 	f := newForkCLIJournalFixture(t)
-	d := newForkCLITestDispatcher(t, nil, newForkCLITestTool("plain"))
+	d := newForkCLITestDispatcher(t, nil, newForkCLITestTool("todo_read"))
 
 	for name, scope := range map[string]func() *forkCLIJournalScope{
 		"NoScope": func() *forkCLIJournalScope { return nil },
@@ -135,20 +135,20 @@ func TestForkCLIJournalReplay(t *testing.T) {
 	ctx := testutil.Context(t, testutil.WaitLong)
 	f := newForkCLIJournalFixture(t)
 	hooks, consumer := newForkCLIHookTrigger(t, nil)
-	tool := newForkCLITestTool("plain")
+	tool := newForkCLITestTool("todo_read")
 	tool.run = func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
-		resp := fantasy.NewTextResponse("ran plain")
+		resp := fantasy.NewTextResponse("ran todo_read")
 		resp.Metadata = `{"ui_only":"` + secret + `"}`
 		return resp, nil
 	}
 	d := newForkCLITestDispatcher(t, hooks, tool)
 	c := f.coordinator(t, d, f.scope(t))
-	inv := forkCLITestCall("plain", `{"n":1}`)
+	inv := forkCLITestCall("todo_read", `{"n":1}`)
 
 	first := c.Call(ctx, inv)
 	require.NoError(t, first.Err)
 	require.Equal(t, forkclitool.CallCompleted, first.Result.Status)
-	require.Equal(t, []forkclitool.Content{{Type: "text", Text: "ran plain"}}, first.Result.Content)
+	require.Equal(t, []forkclitool.Content{{Type: "text", Text: "ran todo_read"}}, first.Result.Content)
 	require.NotNil(t, first.Billed)
 
 	retry := c.Call(ctx, inv)
@@ -187,10 +187,10 @@ func TestForkCLIJournalPolicyRecheck(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
 	f := newForkCLIJournalFixture(t)
-	tool := newForkCLITestTool("plain")
+	tool := newForkCLITestTool("todo_read")
 	d := newForkCLITestDispatcher(t, nil, tool)
 	c := f.coordinator(t, d, f.scope(t))
-	inv := forkCLITestCall("plain", `{}`)
+	inv := forkCLITestCall("todo_read", `{}`)
 
 	first := c.Call(ctx, inv)
 	require.Equal(t, forkclitool.CallCompleted, first.Result.Status)
@@ -227,11 +227,11 @@ func TestForkCLIJournalDenials(t *testing.T) {
 		ctx := testutil.Context(t, testutil.WaitLong)
 		f := newForkCLIJournalFixture(t)
 		hooks, consumer := newForkCLIHookTrigger(t, nil)
-		tool := newForkCLITestTool("plain")
+		tool := newForkCLITestTool("todo_read")
 		d := newForkCLITestDispatcher(t, hooks, tool)
 		d.Classify = nil
 		c := f.coordinator(t, d, f.scope(t))
-		inv := forkCLITestCall("plain", `{}`)
+		inv := forkCLITestCall("todo_read", `{}`)
 
 		first := c.Call(ctx, inv)
 		requireForkCLIError(t, first, forkclitool.CallDenied, forkclitool.ErrorUnavailable)
@@ -270,9 +270,9 @@ func TestForkCLIJournalDenials(t *testing.T) {
 		hooks, consumer := newForkCLIHookTrigger(t, func(forkCLIHookEvent) (int, string) {
 			return http.StatusOK, `{"permission":{"decision":"deny","reason":"not here"}}`
 		})
-		tool := newForkCLITestTool("plain")
+		tool := newForkCLITestTool("todo_read")
 		c := f.coordinator(t, newForkCLITestDispatcher(t, hooks, tool), f.scope(t))
-		inv := forkCLITestCall("plain", `{}`)
+		inv := forkCLITestCall("todo_read", `{}`)
 
 		denied := c.Call(ctx, inv)
 		requireForkCLIError(t, denied, forkclitool.CallDenied, forkclitool.ErrorDenied)
@@ -335,13 +335,13 @@ func TestForkCLIJournalTurnFailure(t *testing.T) {
 				}
 				return http.StatusOK, "{}"
 			})
-			tool := newForkCLITestTool("plain")
+			tool := newForkCLITestTool("todo_read")
 			tool.run = func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
 				return fantasy.NewTextResponse(secret), nil
 			}
 			d := newForkCLITestDispatcher(t, hooks, tool)
 			c := f.coordinator(t, d, f.scope(t))
-			inv := forkCLITestCall("plain", `{}`)
+			inv := forkCLITestCall("todo_read", `{}`)
 
 			first := c.Call(ctx, inv)
 			require.Error(t, first.Err)
@@ -376,7 +376,7 @@ func TestForkCLIJournalTurnFailure(t *testing.T) {
 			require.ErrorIs(t, replayed.Err, errForkCLIReplayedTurnFailure)
 			require.ErrorIs(t, other.Err(), replayed.Err)
 			require.NotContains(t, replayed.Result.Error.Message, secret)
-			next := forkCLITestCall("plain", `{"n":2}`)
+			next := forkCLITestCall("todo_read", `{"n":2}`)
 			requireForkCLIError(t, other.Call(ctx, next), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
 
 			require.Len(t, tool.calls(), tc.ran, "the replay runs no tool")
@@ -396,13 +396,13 @@ func TestForkCLIJournalTurnFailure(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
 		f := newForkCLIJournalFixture(t)
-		tool := newForkCLITestTool("plain")
+		tool := newForkCLITestTool("todo_read")
 		tool.run = func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			return fantasy.NewTextErrorResponse("the tool broke"), nil
 		}
 		d := newForkCLITestDispatcher(t, nil, tool)
 		c := f.coordinator(t, d, f.scope(t))
-		inv := forkCLITestCall("plain", `{}`)
+		inv := forkCLITestCall("todo_read", `{}`)
 
 		first := c.Call(ctx, inv)
 		require.NoError(t, first.Err)
@@ -415,7 +415,7 @@ func TestForkCLIJournalTurnFailure(t *testing.T) {
 		require.NoError(t, replayed.Err)
 		requireForkCLIError(t, replayed, forkclitool.CallError, forkclitool.ErrorToolFailed)
 		require.NoError(t, other.Err())
-		requireForkCLIError(t, other.Call(ctx, forkCLITestCall("plain", `{"n":2}`)), forkclitool.CallError, forkclitool.ErrorToolFailed)
+		requireForkCLIError(t, other.Call(ctx, forkCLITestCall("todo_read", `{"n":2}`)), forkclitool.CallError, forkclitool.ErrorToolFailed)
 		require.Len(t, tool.calls(), 2, "the next call runs")
 	})
 
@@ -425,8 +425,8 @@ func TestForkCLIJournalTurnFailure(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
 		f := newForkCLIJournalFixture(t)
-		inv := forkCLITestCall("plain", `{}`)
-		tool := newForkCLITestTool("plain")
+		inv := forkCLITestCall("todo_read", `{}`)
+		tool := newForkCLITestTool("todo_read")
 		other := f.coordinator(t, newForkCLITestDispatcher(t, nil, tool), f.scope(t))
 		takeover := make(chan forkCLIOutcome, 1)
 		hooks, _ := newForkCLIEventHookTrigger(t, func(event forkCLIHookEvent) (int, string) {
@@ -448,7 +448,7 @@ func TestForkCLIJournalTurnFailure(t *testing.T) {
 		requireForkCLIError(t, first, forkclitool.CallUncertain, forkclitool.ErrorUncertain)
 		require.Error(t, first.Err)
 		require.ErrorIs(t, c.Err(), first.Err)
-		requireForkCLIError(t, c.Call(ctx, forkCLITestCall("plain", `{"n":2}`)), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+		requireForkCLIError(t, c.Call(ctx, forkCLITestCall("todo_read", `{"n":2}`)), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
 		require.Len(t, tool.calls(), 1)
 	})
 }
@@ -460,9 +460,9 @@ func TestForkCLIJournalBinding(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
 		f := newForkCLIJournalFixture(t)
-		tool := newForkCLITestTool("plain")
+		tool := newForkCLITestTool("todo_read")
 		c := f.coordinator(t, newForkCLITestDispatcher(t, nil, tool), f.scope(t))
-		inv := forkCLITestCall("plain", `{"n":1}`)
+		inv := forkCLITestCall("todo_read", `{"n":1}`)
 		require.Equal(t, forkclitool.CallCompleted, c.Call(ctx, inv).Result.Status)
 
 		changed := inv
@@ -476,11 +476,11 @@ func TestForkCLIJournalBinding(t *testing.T) {
 		ctx := testutil.Context(t, testutil.WaitLong)
 		f := newForkCLIJournalFixture(t)
 		hooks, consumer := newForkCLIHookTrigger(t, nil)
-		tool := newForkCLITestTool("plain")
+		tool := newForkCLITestTool("todo_read")
 		scope := f.scope(t)
 		scope.Key.AssistantMessageID = f.msg.ID + 1000
 		c := f.coordinator(t, newForkCLITestDispatcher(t, hooks, tool), scope)
-		inv := forkCLITestCall("plain", `{}`)
+		inv := forkCLITestCall("todo_read", `{}`)
 
 		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorInvalidInput)
 		require.Empty(t, tool.calls(), "a call the journal cannot bind does not run")
@@ -491,9 +491,9 @@ func TestForkCLIJournalBinding(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
 		f := newForkCLIJournalFixture(t)
-		tool := newForkCLITestTool("plain")
+		tool := newForkCLITestTool("todo_read")
 		c := f.coordinator(t, newForkCLITestDispatcher(t, nil, tool), f.scope(t))
-		inv := forkCLITestCall("plain", `{}`)
+		inv := forkCLITestCall("todo_read", `{}`)
 		inv.ToolID = ""
 
 		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorInvalidInput)
@@ -503,11 +503,11 @@ func TestForkCLIJournalBinding(t *testing.T) {
 	t.Run("Canceled", func(t *testing.T) {
 		t.Parallel()
 		f := newForkCLIJournalFixture(t)
-		tool := newForkCLITestTool("plain")
+		tool := newForkCLITestTool("todo_read")
 		d := newForkCLITestDispatcher(t, nil, tool)
 		ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitLong))
 		cancel()
-		inv := forkCLITestCall("plain", `{}`)
+		inv := forkCLITestCall("todo_read", `{}`)
 
 		requireForkCLIError(t, d.dispatch(ctx, inv, nil, f.bound(t)), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
 		require.Empty(t, tool.calls())
@@ -521,17 +521,17 @@ func TestForkCLIJournalBusy(t *testing.T) {
 	ctx := testutil.Context(t, testutil.WaitLong)
 	f := newForkCLIJournalFixture(t)
 	gate := newForkCLIGate(t)
-	tool := newForkCLITestTool("plain")
+	tool := newForkCLITestTool("todo_read")
 	tool.run = func(ctx context.Context, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 		if err := gate.wait(ctx); err != nil {
 			return fantasy.ToolResponse{}, err
 		}
-		return fantasy.NewTextResponse("ran plain"), nil
+		return fantasy.NewTextResponse("ran todo_read"), nil
 	}
 	d := newForkCLITestDispatcher(t, nil, tool)
 	c := f.coordinator(t, d, f.scope(t))
 	other := f.coordinator(t, d, f.scope(t))
-	inv := forkCLITestCall("plain", `{}`)
+	inv := forkCLITestCall("todo_read", `{}`)
 
 	running := goForkCLICall(ctx, c, inv)
 	gate.requireStarted(ctx, t)
@@ -561,17 +561,17 @@ func TestForkCLIJournalLostLease(t *testing.T) {
 		trap := f.clock.Trap().TickerFunc("forkCLIJournal", "renew")
 		t.Cleanup(trap.Close)
 		gate := newForkCLIGate(t)
-		tool := newForkCLITestTool("plain")
+		tool := newForkCLITestTool("todo_read")
 		tool.run = func(ctx context.Context, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			if err := gate.wait(ctx); err != nil {
 				return fantasy.ToolResponse{}, err
 			}
-			return fantasy.NewTextResponse("ran plain"), nil
+			return fantasy.NewTextResponse("ran todo_read"), nil
 		}
 		d := newForkCLITestDispatcher(t, nil, tool)
 		scope := f.scope(t)
 		scope.RenewEvery = 2 * forkCLIJournalLease
-		inv := forkCLITestCall("plain", `{}`)
+		inv := forkCLITestCall("todo_read", `{}`)
 
 		running := goForkCLICall(ctx, f.coordinator(t, d, scope), inv)
 		trap.MustWait(ctx).MustRelease(ctx)
@@ -631,9 +631,9 @@ func TestForkCLIJournalReconcile(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
 	f := newForkCLIJournalFixture(t)
-	tool := newForkCLITestTool("plain")
+	tool := newForkCLITestTool("todo_read")
 	scope := f.scope(t)
-	inv := forkCLITestCall("plain", `{}`)
+	inv := forkCLITestCall("todo_read", `{}`)
 
 	// A worker claimed the call, linked a child to it and was lost.
 	start := scope.start(inv)
