@@ -380,7 +380,7 @@ func finishFenced(ctx context.Context, tx forkdb.Store, row forkdb.ChatNestedCal
 func appendEvent(ctx context.Context, tx forkdb.Store, row forkdb.ChatNestedCall, state forkclitool.EventState, attempt int, a *forkclitool.Association, cerr *forkclitool.Error, now time.Time) error {
 	params := forkdb.AppendChatNestedCallEventParams{
 		ChatID: row.ChatID, RequestID: row.RequestID, Seq: row.LastSeq, State: string(state),
-		Fence: row.Fence, Attempt: int32(attempt), Now: now, //nolint:gosec // attempt is a small delivery count.
+		Fence: row.Fence, Attempt: int32(attempt), Now: now, //nolint:gosec // attempt is at most maxDeliveryEvents.
 	}
 	if a != nil {
 		params.AssociationKind, params.AssociationID = a.Kind, a.ID

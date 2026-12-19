@@ -1,0 +1,191 @@
+package forkclijournal_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
+	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+	"github.com/coder/coder/v2/testutil"
+)
+
+// TestReconcile proves a lost call with associations is reconciled instead
+// of run again, and that the lost owner cannot add to it.
+func TestReconcile(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	spawn := f.start(`{"prompt":"x"}`, true)
+	first, err := f.journal.Begin(ctx, spawn)
+	require.NoError(t, err)
+	child := forkclitool.Association{Kind: "chat", ID: uuid.NewString()}
+	require.NoError(t, f.journal.Associate(ctx, spawn.Key, first.Fence, child))
+	require.NoError(t, f.journal.Associate(ctx, spawn.Key, first.Fence, child), "a repeated association is one")
+	f.clock.Advance(2 * time.Minute)
+	claim, err := f.journal.Begin(ctx, spawn)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.Reconcile, claim.Decision)
+	require.Equal(t, []forkclitool.Association{child}, claim.Associations)
+	require.ErrorIs(t, f.journal.Associate(ctx, spawn.Key, first.Fence, child), forkclijournal.ErrFenced)
+	require.NoError(t, f.journal.Finish(ctx, spawn.Key, claim.Fence, completed(spawn, "child done")))
+	require.ErrorIs(t, f.journal.Associate(ctx, spawn.Key, claim.Fence, child), forkclijournal.ErrFenced, "a finished call takes no association")
+
+	events := f.events(ctx, t)
+	require.Equal(t, []forkclitool.EventState{"started", "associated", "completed"}, states(events, spawn.Key.RequestID))
+	require.Equal(t, child.ID, events[1].AssociationID)
+}
+
+// TestCancel proves a cancel fences out the running worker, ends a call that
+// may have had its effect uncertain, and leaves a finished call alone.
+func TestCancel(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	safe := f.start(`{}`, true)
+	safeClaim, err := f.journal.Begin(ctx, safe)
+	require.NoError(t, err)
+	unsafe := f.start(`{}`, false)
+	_, err = f.journal.Begin(ctx, unsafe)
+	require.NoError(t, err)
+	done := f.start(`{}`, false)
+	doneClaim, err := f.journal.Begin(ctx, done)
+	require.NoError(t, err)
+	require.NoError(t, f.journal.Finish(ctx, done.Key, doneClaim.Fence, completed(done, "ok")))
+
+	for s, want := range map[*forkclijournal.Start]forkclitool.CallStatus{
+		&safe: forkclitool.CallCanceled, &unsafe: forkclitool.CallUncertain, &done: forkclitool.CallCompleted,
+	} {
+		status, err := f.journal.Cancel(ctx, s.Key, forkclitool.CancelTurnInterrupt)
+		require.NoError(t, err)
+		require.Equal(t, want, status)
+	}
+	require.ErrorIs(t, f.journal.Finish(ctx, safe.Key, safeClaim.Fence, completed(safe, "late")), forkclijournal.ErrFenced)
+	claim, err := f.journal.Begin(ctx, safe)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.Replay, claim.Decision)
+	require.Equal(t, forkclitool.ErrorCanceled, claim.Result.Error.Code)
+	f.events(ctx, t)
+}
+
+// TestDeliver proves each hand-off of an outcome is counted, and that only
+// the first few become events.
+func TestDeliver(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	s := f.start(`{}`, true)
+	_, err := f.journal.Deliver(ctx, s.Key)
+	require.ErrorIs(t, err, forkclijournal.ErrNotFound)
+	claim, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	_, err = f.journal.Deliver(ctx, s.Key)
+	require.Error(t, err, "an open call has nothing to deliver")
+	require.NoError(t, f.journal.Finish(ctx, s.Key, claim.Fence, completed(s, "ok")))
+
+	for want := 1; want <= 10; want++ {
+		got, err := f.journal.Deliver(ctx, s.Key)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	events := f.events(ctx, t)
+	got := states(events, s.Key.RequestID)
+	require.Len(t, got, 2+8, "delivery events stop at eight")
+	require.EqualValues(t, 8, events[len(events)-1].Attempt)
+	require.EqualValues(t, 10, f.call(ctx, t, s).Deliveries)
+}
+
+// TestSweep proves the sweep ends calls whose owner and CLI are both gone,
+// after the grace a reconnect gets.
+func TestSweep(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	safe := f.start(`{}`, true)
+	_, err := f.journal.Begin(ctx, safe)
+	require.NoError(t, err)
+	unsafe := f.start(`{}`, false)
+	_, err = f.journal.Begin(ctx, unsafe)
+	require.NoError(t, err)
+
+	f.clock.Advance(90 * time.Second)
+	ended, err := f.journal.Sweep(ctx, time.Minute, 10)
+	require.NoError(t, err)
+	require.Zero(t, ended, "a reconnect still has time to retry")
+	f.clock.Advance(time.Minute)
+	ended, err = f.journal.Sweep(ctx, time.Minute, 10)
+	require.NoError(t, err)
+	require.Equal(t, 2, ended)
+
+	_, calls, err := f.journal.Snapshot(ctx, f.chat.ID, 10)
+	require.NoError(t, err)
+	got := map[uuid.UUID]forkclitool.EventState{}
+	for _, c := range calls {
+		got[c.Key.RequestID] = c.State
+		require.NotNil(t, c.FinishedAt)
+	}
+	require.Equal(t, forkclitool.EventCanceled, got[safe.Key.RequestID])
+	require.Equal(t, forkclitool.EventUncertain, got[unsafe.Key.RequestID])
+}
+
+// TestRead proves the snapshot and the event stream agree, that the stream
+// resumes from a cursor, and that both hide secrets.
+func TestRead(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	s := f.start(`{"name":"ws","api_key":"sk-secret"}`, false)
+	claim, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	f.clock.Advance(time.Second)
+	open := f.start(`{}`, true)
+	_, err = f.journal.Begin(ctx, open)
+	require.NoError(t, err)
+
+	cursor, calls, err := f.journal.Snapshot(ctx, f.chat.ID, 10)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, cursor)
+	require.Len(t, calls, 2)
+	require.Equal(t, s.Key, calls[0].Key)
+	require.NotContains(t, string(calls[0].Input), "sk-secret")
+	require.Nil(t, calls[0].Result, "an open call has no result")
+	require.Nil(t, calls[0].FinishedAt)
+
+	failure := forkclitool.NewError(forkclitool.ErrorToolFailed, "boom")
+	result := completed(s, "ok")
+	result.Status, result.Error = forkclitool.CallError, failure
+	require.NoError(t, f.journal.Finish(ctx, s.Key, claim.Fence, result))
+	_, err = f.journal.Deliver(ctx, s.Key)
+	require.NoError(t, err)
+
+	events, next, err := f.journal.Events(ctx, f.chat.ID, cursor, 10)
+	require.NoError(t, err)
+	require.EqualValues(t, 4, next)
+	require.Len(t, events, 2)
+	require.Equal(t, s.Key, events[0].Key)
+	require.Equal(t, forkclitool.EventCompleted, events[0].State)
+	require.Equal(t, forkclitool.ErrorToolFailed, events[0].Error.Code)
+	require.Equal(t, forkclitool.EventDelivery, events[1].State)
+	require.Equal(t, 1, events[1].Attempt)
+	require.Equal(t, s.ToolID, events[1].ToolID)
+
+	events, again, err := f.journal.Events(ctx, f.chat.ID, next, 10)
+	require.NoError(t, err)
+	require.Empty(t, events)
+	require.Equal(t, next, again, "an empty read keeps the cursor")
+
+	cursor, calls, err = f.journal.Snapshot(ctx, f.chat.ID, 10)
+	require.NoError(t, err)
+	require.Equal(t, next, cursor)
+	require.NotNil(t, calls[0].Result)
+	require.Equal(t, forkclitool.CallError, calls[0].Result.Status)
+	require.Equal(t, 1, calls[0].Deliveries)
+	require.NotNil(t, calls[0].FinishedAt)
+}
