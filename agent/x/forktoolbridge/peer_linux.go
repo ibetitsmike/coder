@@ -19,6 +19,7 @@ import (
 type SessionVerifier struct {
 	root procID
 	uid  uint32
+	stat func(pid int) (procStat, error)
 }
 
 type procID struct {
@@ -34,14 +35,18 @@ type procStat struct {
 // NewSessionVerifier binds a verifier to rootPID, which must lead its
 // session.
 func NewSessionVerifier(rootPID int) (*SessionVerifier, error) {
-	st, err := readStat(rootPID)
+	return bindSessionVerifier(rootPID, uint32(os.Geteuid()), readStat) //nolint:gosec // G115: euid is never negative.
+}
+
+func bindSessionVerifier(rootPID int, uid uint32, stat func(int) (procStat, error)) (*SessionVerifier, error) {
+	st, err := stat(rootPID)
 	if err != nil {
 		return nil, err
 	}
 	if st.session != rootPID {
 		return nil, xerrors.New("the root process does not lead its session")
 	}
-	return &SessionVerifier{root: procID{pid: rootPID, start: st.start}, uid: uint32(os.Geteuid())}, nil //nolint:gosec // G115: euid is never negative.
+	return &SessionVerifier{root: procID{pid: rootPID, start: st.start}, uid: uid, stat: stat}, nil
 }
 
 func (v *SessionVerifier) Verify(conn *net.UnixConn) (Peer, error) {
@@ -60,14 +65,19 @@ func (v *SessionVerifier) Verify(conn *net.UnixConn) (Peer, error) {
 	if err != nil {
 		return nil, xerrors.Errorf("peer credentials: %w", err)
 	}
-	if cred.Uid != v.uid || cred.Pid <= 0 {
+	return v.admit(cred.Uid, int(cred.Pid))
+}
+
+// admit decides on a peer from its socket credentials.
+func (v *SessionVerifier) admit(uid uint32, pid int) (Peer, error) {
+	if uid != v.uid || pid <= 0 {
 		return nil, xerrors.New("the peer is not the agent user")
 	}
-	st, err := readStat(int(cred.Pid))
+	st, err := v.stat(pid)
 	if err != nil {
 		return nil, err
 	}
-	peer := &sessionPeer{v: v, id: procID{pid: int(cred.Pid), start: st.start}}
+	peer := &sessionPeer{v: v, id: procID{pid: pid, start: st.start}}
 	if err := peer.Check(); err != nil {
 		return nil, err
 	}
@@ -82,14 +92,14 @@ type sessionPeer struct {
 // Check confirms that the root still runs and leads its session, and that
 // the peer is the same process and still in it.
 func (p *sessionPeer) Check() error {
-	root, err := readStat(p.v.root.pid)
+	root, err := p.v.stat(p.v.root.pid)
 	if err != nil {
 		return err
 	}
 	if root.start != p.v.root.start || root.session != p.v.root.pid {
 		return xerrors.New("the root process has changed")
 	}
-	st, err := readStat(p.id.pid)
+	st, err := p.v.stat(p.id.pid)
 	if err != nil {
 		return err
 	}
