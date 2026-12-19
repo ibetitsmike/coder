@@ -11,6 +11,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -556,7 +558,7 @@ func UnmarshalFrame(line []byte) (Frame, error) {
 	if err := decoder.Decode(&f); err != nil {
 		return Frame{}, xerrors.Errorf("decode frame: %w", err)
 	}
-	if decoder.More() {
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return Frame{}, xerrors.New("trailing data after frame")
 	}
 	return f, f.Validate()
