@@ -168,8 +168,15 @@ func TestForkCLICatalog(t *testing.T) {
 	t.Run("EmptyActiveListsEveryTool", func(t *testing.T) {
 		t.Parallel()
 
-		catalog := buildForkCLICatalog(turnEnvironment{Tools: []fantasy.AgentTool{forkCLITool("read_file"), forkCLITool("attach_file")}}, nil)
+		catalog := buildForkCLICatalog(turnEnvironment{
+			Tools:              []fantasy.AgentTool{forkCLITool("read_file"), forkCLITool("attach_file")},
+			AllowInactiveTools: map[string]bool{"read_file": true},
+		}, nil)
 		require.Equal(t, []string{"read_file", "attach_file"}, forkCLIEntryNames(catalog))
+		// An empty active list makes every tool active, so none is deferred.
+		for _, entry := range catalog.Entries {
+			require.False(t, entry.Deferred, entry.Name)
+		}
 		projection := catalog.project()
 		require.Equal(t, []string{"bash", "attach_file"}, forkCLIDefinitionNames(projection.definitions()))
 		require.Contains(t, projection.Tools[0].Info().Description, "no shell")
@@ -203,13 +210,65 @@ func TestForkCLICatalog(t *testing.T) {
 		// function tool of the same name stays callable.
 		search := forkCLITool("web_search")
 		catalog = buildForkCLICatalog(turnEnvironment{
-			Tools:         []fantasy.AgentTool{search},
-			ProviderTools: []chatloop.ProviderTool{forkCLIWebSearch()},
+			Tools:            []fantasy.AgentTool{search},
+			ProviderTools:    []chatloop.ProviderTool{forkCLIWebSearch()},
+			DynamicToolNames: map[string]bool{"web_search": true},
 		}, nil)
 		require.Len(t, catalog.Entries, 1)
 		require.Same(t, search, catalog.Entries[0].Tool)
-		require.Equal(t, "builtin:web_search", catalog.Entries[0].ID)
-		require.Equal(t, forkCLIWorkspaceCLI, catalog.Entries[0].Disposition)
+		require.Equal(t, "dynamic:web_search", catalog.Entries[0].ID)
+		require.Equal(t, forkCLIStandaloneCLI, catalog.Entries[0].Disposition)
+	})
+
+	t.Run("EveryBuiltinIsClassified", func(t *testing.T) {
+		t.Parallel()
+
+		require.ElementsMatch(t, slices.Collect(maps.Keys(forkToolDeclarations)),
+			slices.Collect(maps.Keys(forkCLIBuiltinDispositions)),
+			"a builtin needs an explicit Bash CLI disposition")
+
+		// A builtin without a decision fails closed.
+		catalog := buildForkCLICatalog(turnEnvironment{Tools: []fantasy.AgentTool{forkCLITool("new_builtin")}}, nil)
+		require.Equal(t, forkCLIUnavailable, catalog.Entries[0].Disposition)
+		require.Empty(t, catalog.project().definitions())
+	})
+
+	t.Run("AuthorityBeyondTheChatIsStandalone", func(t *testing.T) {
+		t.Parallel()
+
+		// These act on the owner's other chats, automations,
+		// notifications or project memory, or change the turn's binding.
+		names := []string{
+			spawnAgentToolName, taskToolName, messageAgentToolName, "interrupt_agent", "archive_agent",
+			"list_agents", "acp_spawn_agent", "acp_message_agent", "acp_interrupt_agent",
+			"manage_automations", "schedule_wakeup", "notify_user", "message_family_chat",
+			"list_family_chats", "search_chats", "read_chat_transcript", "run_workflow", "list_workflows",
+			chattool.ReadMemoryToolName, chattool.SaveMemoryToolName, chattool.DeleteMemoryToolName,
+			chattool.ConsolidateMemoryToolName, "create_workspace", "start_workspace", "stop_workspace",
+			"new_context", "wait_agent", "wait_for_events", "await_workflow", workflowReportToolName,
+		}
+		tools := make([]fantasy.AgentTool, 0, len(names))
+		for _, name := range names {
+			tools = append(tools, forkCLITool(name))
+		}
+		catalog := buildForkCLICatalog(turnEnvironment{Tools: tools}, nil)
+		require.Len(t, catalog.Entries, len(names))
+		for _, entry := range catalog.Entries {
+			require.Equal(t, forkCLIStandaloneCLI, entry.Disposition, entry.Name)
+		}
+	})
+
+	t.Run("TurnPolicyMakesWorkspaceToolStandalone", func(t *testing.T) {
+		t.Parallel()
+
+		entries := forkCLIEntriesByName(buildForkCLICatalog(turnEnvironment{
+			Tools:              []fantasy.AgentTool{forkCLITool("read_file"), forkCLITool("todo_write"), forkCLITool("process_list")},
+			StopAfterTools:     map[string]struct{}{"todo_write": {}},
+			ExclusiveToolNames: map[string]bool{"process_list": true},
+		}, nil))
+		require.Equal(t, forkCLIWorkspaceCLI, entries["read_file"].Disposition)
+		require.Equal(t, forkCLIStandaloneCLI, entries["todo_write"].Disposition)
+		require.Equal(t, forkCLIStandaloneCLI, entries["process_list"].Disposition)
 	})
 
 	t.Run("WorkspaceMCPIDSurvivesRenames", func(t *testing.T) {
@@ -316,6 +375,10 @@ func requireForkCLIProjection(t *testing.T, env turnEnvironment, sources map[uui
 	var hasShell, hasCLI, hasAttach bool
 	var computer []string
 	for _, entry := range catalog.Entries {
+		if entry.Source == forkCLISourceBuiltin {
+			_, ok := forkCLIBuiltinDispositions[entry.Name]
+			require.True(t, ok, "builtin %q has no Bash CLI disposition", entry.Name)
+		}
 		switch {
 		case entry.Name == "inline__echo" && sources != nil:
 			require.Equal(t, forkCLISourceMCPInline, entry.Source)

@@ -55,13 +55,76 @@ const (
 	forkCLIUnavailable forkCLIDisposition = "unavailable"
 )
 
-// forkCLIStandaloneTools are builtins that end or redirect the turn.
-var forkCLIStandaloneTools = map[string]bool{
-	askUserQuestionToolName: true,
-	"propose_plan":          true,
-	"create_workspace":      true,
-	"start_workspace":       true,
-	"stop_workspace":        true,
+// forkCLIBuiltinDispositions classifies every builtin in
+// forkToolDeclarations. A builtin that is not listed is unavailable, so a
+// new builtin reaches the CLI only by an explicit decision here. A tool
+// that acts beyond this chat and its workspace, for example on the owner's
+// other chats, automations or project memory, is standalone: a script must
+// not run it as a side effect (#717 item 4).
+var forkCLIBuiltinDispositions = map[string]forkCLIDisposition{
+	chattool.ExecuteToolName: forkCLIShell,
+	"attach_file":            forkCLINative,
+	// The CLI lists deferred tools itself, so the model never searches.
+	chattool.FindToolsName: forkCLIUnavailable,
+	// This chat and its workspace.
+	"read_file":                  forkCLIWorkspaceCLI,
+	"write_file":                 forkCLIWorkspaceCLI,
+	"edit_files":                 forkCLIWorkspaceCLI,
+	"process_output":             forkCLIWorkspaceCLI,
+	"process_list":               forkCLIWorkspaceCLI,
+	"process_signal":             forkCLIWorkspaceCLI,
+	"list_templates":             forkCLIWorkspaceCLI,
+	"read_template":              forkCLIWorkspaceCLI,
+	chattool.OpenPreviewToolName: forkCLIWorkspaceCLI,
+	"read_skill":                 forkCLIWorkspaceCLI,
+	"read_skill_file":            forkCLIWorkspaceCLI,
+	"todo_write":                 forkCLIWorkspaceCLI,
+	"todo_read":                  forkCLIWorkspaceCLI,
+	viewImageToolName:            forkCLIWorkspaceCLI,
+	chatNotesToolName:            forkCLIWorkspaceCLI,
+	chatHistoryToolName:          forkCLIWorkspaceCLI,
+	listSubagentModelsToolName:   forkCLIWorkspaceCLI,
+	// Control flow: these pause, end or redirect the turn.
+	askUserQuestionToolName: forkCLIStandaloneCLI,
+	"propose_plan":          forkCLIStandaloneCLI,
+	"new_context":           forkCLIStandaloneCLI,
+	"advisor":               forkCLIStandaloneCLI,
+	"wait_agent":            forkCLIStandaloneCLI,
+	"acp_wait_agent":        forkCLIStandaloneCLI,
+	"wait_for_events":       forkCLIStandaloneCLI,
+	"await_workflow":        forkCLIStandaloneCLI,
+	workflowReportToolName:  forkCLIStandaloneCLI,
+	// Workspace lifecycle: these change the turn's binding.
+	"create_workspace": forkCLIStandaloneCLI,
+	"start_workspace":  forkCLIStandaloneCLI,
+	"stop_workspace":   forkCLIStandaloneCLI,
+	// Beyond this chat: other chats, the owner's automations and
+	// notifications, and project memory.
+	spawnAgentToolName:                 forkCLIStandaloneCLI,
+	taskToolName:                       forkCLIStandaloneCLI,
+	messageAgentToolName:               forkCLIStandaloneCLI,
+	"interrupt_agent":                  forkCLIStandaloneCLI,
+	"archive_agent":                    forkCLIStandaloneCLI,
+	"list_agents":                      forkCLIStandaloneCLI,
+	"acp_spawn_agent":                  forkCLIStandaloneCLI,
+	"acp_message_agent":                forkCLIStandaloneCLI,
+	"acp_interrupt_agent":              forkCLIStandaloneCLI,
+	"manage_automations":               forkCLIStandaloneCLI,
+	"schedule_wakeup":                  forkCLIStandaloneCLI,
+	"notify_user":                      forkCLIStandaloneCLI,
+	"message_family_chat":              forkCLIStandaloneCLI,
+	"list_family_chats":                forkCLIStandaloneCLI,
+	"search_chats":                     forkCLIStandaloneCLI,
+	"read_chat_transcript":             forkCLIStandaloneCLI,
+	"run_workflow":                     forkCLIStandaloneCLI,
+	"list_workflows":                   forkCLIStandaloneCLI,
+	chattool.ReadMemoryToolName:        forkCLIStandaloneCLI,
+	chattool.SaveMemoryToolName:        forkCLIStandaloneCLI,
+	chattool.DeleteMemoryToolName:      forkCLIStandaloneCLI,
+	chattool.ConsolidateMemoryToolName: forkCLIStandaloneCLI,
+	// Provider tools: a function tool of these names is not a builtin.
+	"computer":   forkCLIUnavailable,
+	"web_search": forkCLIUnavailable,
 }
 
 type forkCLICatalogEntry struct {
@@ -106,8 +169,10 @@ func buildForkCLICatalog(env turnEnvironment, mcpSources map[uuid.UUID]forkCLISo
 	}
 	for _, tool := range env.Tools {
 		name := tool.Info().Name
-		deferred := env.AllowInactiveTools[name] && !slices.Contains(env.ActiveTools, name)
-		if !deferred && len(env.ActiveTools) > 0 && !slices.Contains(env.ActiveTools, name) {
+		// An empty active list makes every tool active, as in chatloop.
+		active := len(env.ActiveTools) == 0 || slices.Contains(env.ActiveTools, name)
+		deferred := !active && env.AllowInactiveTools[name]
+		if !active && !deferred {
 			continue
 		}
 		entry := forkCLICatalogEntry{Name: name, Source: forkCLISourceBuiltin, Deferred: deferred, Tool: tool}
@@ -161,24 +226,22 @@ func buildForkCLICatalog(env turnEnvironment, mcpSources map[uuid.UUID]forkCLISo
 }
 
 func forkCLIDispositionOf(env turnEnvironment, entry forkCLICatalogEntry) forkCLIDisposition {
-	_, stopsTurn := env.StopAfterTools[entry.Name]
 	switch {
 	case entry.Source == forkCLISourceDynamic:
 		return forkCLIStandaloneCLI
 	case entry.Source != forkCLISourceBuiltin:
 		return forkCLIWorkspaceCLI
-	case entry.Name == chattool.FindToolsName:
-		// The CLI lists deferred tools itself, so the model never searches.
-		return forkCLIUnavailable
-	case entry.Name == "attach_file":
-		return forkCLINative
-	case entry.Name == chattool.ExecuteToolName:
-		return forkCLIShell
-	case stopsTurn, env.ExclusiveToolNames[entry.Name], forkCLIStandaloneTools[entry.Name]:
-		return forkCLIStandaloneCLI
-	default:
-		return forkCLIWorkspaceCLI
 	}
+	disposition, ok := forkCLIBuiltinDispositions[entry.Name]
+	if !ok {
+		return forkCLIUnavailable
+	}
+	// A turn can make a workspace tool end the turn or run alone.
+	_, stopsTurn := env.StopAfterTools[entry.Name]
+	if disposition == forkCLIWorkspaceCLI && (stopsTurn || env.ExclusiveToolNames[entry.Name]) {
+		return forkCLIStandaloneCLI
+	}
+	return disposition
 }
 
 // forkCLIUnwrapTool returns the tool a secret answer wrapper hides, so the
