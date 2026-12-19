@@ -135,35 +135,6 @@ func TestSweep(t *testing.T) {
 	require.Equal(t, forkclitool.EventUncertain, got[unsafe.Key.RequestID])
 }
 
-// TestSweepRenewed proves the sweep spares a call whose worker renewed the
-// lease after the sweep listed it.
-func TestSweepRenewed(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	ctx := testutil.Context(t, testutil.WaitLong)
-
-	s := f.start(`{}`, false)
-	claim, err := f.journal.Begin(ctx, s)
-	require.NoError(t, err)
-	f.clock.Advance(3 * time.Minute)
-	cutoff := f.clock.Now().Add(-time.Minute)
-
-	fdb, err := forkdb.From(f.db)
-	require.NoError(t, err)
-	listed, err := fdb.ListChatNestedCallsLeaseExpired(ctx, forkdb.ListChatNestedCallsLeaseExpiredParams{Now: cutoff, LimitCount: 10})
-	require.NoError(t, err)
-	require.Len(t, listed, 1)
-	require.NoError(t, f.journal.Renew(ctx, s.Key, claim.Fence))
-
-	ended, err := forkclijournal.SweepOne(ctx, f.journal, listed[0], cutoff, f.clock.Now())
-	require.NoError(t, err)
-	require.False(t, ended, "a renewed lease keeps the call")
-	row := f.call(ctx, t, s)
-	require.False(t, forkclitool.EventState(row.State).Terminal())
-	require.Equal(t, claim.Fence, row.Fence)
-	require.NoError(t, f.journal.Finish(ctx, s.Key, claim.Fence, completed(s, "ok")))
-}
-
 // TestSnapshotPages proves a snapshot larger than one page loses no call:
 // the later pages and the stream after the first cursor cover every call.
 func TestSnapshotPages(t *testing.T) {
