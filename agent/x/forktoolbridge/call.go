@@ -143,6 +143,9 @@ func (s *Server) forward(cl *call) {
 		if !errors.As(err, &cl.cerr) {
 			cl.cerr = forkclitool.NewError(forkclitool.ErrorUncertain, "the call may have run, and its outcome is unknown")
 		}
+	} else if raw, err := json.Marshal(result); err != nil || int64(len(raw)) > s.cfg.Limits.MaxResultBytes {
+		// A result that cannot be sent is not kept for a resend.
+		cl.cerr = forkclitool.NewError(forkclitool.ErrorUncertain, "the call ran, and its result exceeds the result limit")
 	} else {
 		cl.result = result
 	}
