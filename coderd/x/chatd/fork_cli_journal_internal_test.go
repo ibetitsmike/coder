@@ -555,7 +555,7 @@ func TestForkCLIJournalLostLease(t *testing.T) {
 
 	// start runs a call whose lease runs out before its first renewal and
 	// lets another worker take it over.
-	start := func(t *testing.T) (context.Context, forkCLIJournalFixture, *forkCLIGate, forkCLITestTool, <-chan forkCLIOutcome, func() forkCLIOutcome) {
+	start := func(t *testing.T) (context.Context, forkCLIJournalFixture, *forkCLIGate, forkCLIFakeTool, <-chan forkCLIOutcome, func() forkCLIOutcome) {
 		ctx := testutil.Context(t, testutil.WaitLong)
 		f := newForkCLIJournalFixture(t)
 		trap := f.clock.Trap().TickerFunc("forkCLIJournal", "renew")
