@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/testutil"
@@ -188,4 +189,21 @@ func TestRead(t *testing.T) {
 	require.Equal(t, forkclitool.CallError, calls[0].Result.Status)
 	require.Equal(t, 1, calls[0].Deliveries)
 	require.NotNil(t, calls[0].FinishedAt)
+
+	fdb, err := forkdb.From(f.db)
+	require.NoError(t, err)
+	_, err = fdb.PurgeChatNestedCallPayloads(ctx, forkdb.PurgeChatNestedCallPayloadsParams{Before: f.clock.Now().Add(time.Hour), LimitCount: 10})
+	require.NoError(t, err)
+	_, calls, err = f.journal.Snapshot(ctx, f.chat.ID, 10)
+	require.NoError(t, err)
+	require.Nil(t, calls[0].Input, "the purge clears the input")
+	require.Equal(t, forkclitool.CallError, calls[0].Result.Status, "a purged failure still reads as a failure")
+	require.Equal(t, forkclitool.ErrorToolFailed, calls[0].Result.Error.Code)
+	events, _, err = f.journal.Events(ctx, f.chat.ID, 0, 10)
+	require.NoError(t, err)
+	for _, e := range events {
+		if e.Error != nil {
+			require.NotContains(t, e.Error.Message, "boom")
+		}
+	}
 }

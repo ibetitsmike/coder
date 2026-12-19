@@ -20,8 +20,8 @@ type Call struct {
 	State        forkclitool.EventState
 	Seq          int64
 	Associations []forkclitool.Association
-	// Input and Result are nil when the call is open or the payload purge
-	// cleared them.
+	// Input is nil when the payload purge cleared it. Result is nil while
+	// the call is open, and keeps only the outcome after the purge.
 	Input      json.RawMessage
 	Result     *forkclitool.CallResult
 	Deliveries int
