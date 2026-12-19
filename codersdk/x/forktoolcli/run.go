@@ -2,6 +2,7 @@ package forktoolcli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -119,11 +120,17 @@ func (r runner) run(ctx context.Context, args []string) int {
 			if err != nil {
 				return r.failCtx(ctx, err)
 			}
+			if err := checkVersion("whoami", whoami.Version); err != nil {
+				return r.fail(err)
+			}
 			return r.write(WriteWhoami(r.env.Stdout, options.Output, whoami))
 		}
 		list, err := conn.List(ctx, forkclitool.ListRequest{Version: forkclitool.Version})
 		if err != nil {
 			return r.failCtx(ctx, err)
+		}
+		if err := checkVersion("list", list.Version); err != nil {
+			return r.fail(err)
 		}
 		if options.Output == OutputText && len(ListedTools(list).Tools) == 0 {
 			r.printf("no tools are available")
@@ -144,6 +151,9 @@ func (r runner) tool(ctx context.Context, invocation Invocation) int {
 	if err != nil {
 		return r.failCtx(ctx, err)
 	}
+	if err := checkDescribe(invocation.Tool, describe); err != nil {
+		return r.fail(err)
+	}
 	if !describe.Tool.Disposition.Listed() {
 		return r.fail(usageError("%s cannot be called through coder tool (disposition %s)", invocation.Tool, describe.Tool.Disposition))
 	}
@@ -154,9 +164,9 @@ func (r runner) tool(ctx context.Context, invocation Invocation) int {
 	if !slices.Contains(hello.Capabilities, forkclitool.CapabilityStdin) {
 		inputs.Stdin = nil
 	}
-	call, err := ParseCall(describe.InputSchema, invocation.Args, inputs)
+	call, err := interruptibleParse(ctx, describe.InputSchema, invocation.Args, inputs)
 	if err != nil {
-		return r.fail(err)
+		return r.failCtx(ctx, err)
 	}
 	if call.Help {
 		return r.write(WriteToolHelp(r.env.Stdout, call.Output, describe))
@@ -175,8 +185,12 @@ func (r runner) tool(ctx context.Context, invocation Invocation) int {
 	for attempt := 1; ; attempt++ {
 		result, timedOut, err := callOnce(ctx, conn, req, timeout)
 		switch {
+		case err == nil && result.Version != forkclitool.Version:
+			return r.lost(xerrors.Errorf("the bridge answered the call with version %q, not %s", result.Version, forkclitool.Version))
 		case err == nil && result.RequestID != req.RequestID:
 			return r.lost(xerrors.Errorf("the bridge answered request %s instead of %s", result.RequestID, req.RequestID))
+		case err == nil && result.ToolID != req.ToolID:
+			return r.lost(xerrors.Errorf("the bridge answered for tool %q instead of %s", result.ToolID, req.ToolID))
 		case err == nil:
 			if werr := WriteResult(r.env.Stdout, r.env.Stderr, call.Output, result); werr != nil {
 				return r.write(werr)
@@ -210,6 +224,56 @@ func (r runner) tool(ctx context.Context, invocation Invocation) int {
 			r.printf("the bridge connection closed before the call could be sent again (%s); the call was not dispatched", connErr)
 			return r.fail(cerr)
 		}
+	}
+}
+
+// checkVersion rejects a result of another contract version.
+func checkVersion(method, version string) error {
+	if version != forkclitool.Version {
+		return xerrors.Errorf("the bridge answered %s with version %q, not %s", method, version, forkclitool.Version)
+	}
+	return nil
+}
+
+// checkDescribe rejects a describe result for another tool, or one whose
+// tool ID does not name the tool, before any call is sent.
+func checkDescribe(name string, describe forkclitool.DescribeResult) error {
+	if err := checkVersion("describe", describe.Version); err != nil {
+		return err
+	}
+	if describe.Tool.Name != name {
+		return xerrors.Errorf("the bridge described %q instead of %q", describe.Tool.Name, name)
+	}
+	id, err := forkclitool.ParseToolID(describe.Tool.ID)
+	if err != nil {
+		return xerrors.Errorf("the bridge described %q: %w", name, err)
+	}
+	if id.Source != describe.Tool.Source || id.Name != describe.Tool.Name {
+		return xerrors.Errorf("the bridge described %q with tool id %s, which does not match source %q", name, describe.Tool.ID, describe.Tool.Source)
+	}
+	return nil
+}
+
+// interruptibleParse gives up on an input that blocks past an interrupt,
+// such as a pipe whose writer stays open. The read itself runs on until
+// it ends or the process exits.
+// TODO(#719): restricted mode reads no host input, so it can call
+// ParseCall directly instead of leaving a blocked read behind.
+func interruptibleParse(ctx context.Context, schema json.RawMessage, args []string, inputs Inputs) (Call, error) {
+	type parsed struct {
+		call Call
+		err  error
+	}
+	done := make(chan parsed, 1)
+	go func() {
+		call, err := ParseCall(schema, args, inputs)
+		done <- parsed{call: call, err: err}
+	}()
+	select {
+	case p := <-done:
+		return p.call, p.err
+	case <-ctx.Done():
+		return Call{}, ctx.Err()
 	}
 }
 
@@ -268,6 +332,10 @@ func (r runner) cancel(ctx context.Context, conn *Conn, requestID uuid.UUID, rea
 	switch {
 	case err != nil:
 		r.printf("%s, and the cancel failed (%s); the outcome of the call is unknown", what, err)
+	case result.Version != forkclitool.Version:
+		r.printf("%s, and the bridge answered the cancel with version %q, not %s; the outcome of the call is unknown", what, result.Version, forkclitool.Version)
+	case result.RequestID != requestID:
+		r.printf("%s, and the bridge answered the cancel for request %s instead of %s; the outcome of the call is unknown", what, result.RequestID, requestID)
 	case result.Status == forkclitool.CallCanceled:
 		r.printf("%s; the call was canceled", what)
 	case result.Status == forkclitool.CallCompleted:

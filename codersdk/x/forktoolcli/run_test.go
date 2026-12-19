@@ -854,3 +854,166 @@ func TestRunCancel(t *testing.T) {
 		require.Equal(t, []forkclitool.CancelRequest{{Version: forkclitool.Version, RequestID: requestID, Reason: forkclitool.CancelTimeout}}, cancels)
 	})
 }
+
+func TestRunValidate(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Describe", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name   string
+			edit   func(*forkclitool.DescribeResult)
+			stderr string
+		}{
+			{name: "Version", edit: func(d *forkclitool.DescribeResult) { d.Version = "0.9" }, stderr: `the bridge answered describe with version "0.9"`},
+			{name: "Name", edit: func(d *forkclitool.DescribeResult) { d.Tool.Name = "other" }, stderr: `the bridge described "other" instead of "search"`},
+			{name: "InvalidID", edit: func(d *forkclitool.DescribeResult) { d.Tool.ID = "search" }, stderr: `the bridge described "search": `},
+			{name: "IDSource", edit: func(d *forkclitool.DescribeResult) { d.Tool.ID = "mcp:" + uuid.NewString() + "/search" }, stderr: `/search, which does not match source "builtin"`},
+			{name: "IDName", edit: func(d *forkclitool.DescribeResult) { d.Tool.ID = "builtin:other" }, stderr: `with tool id builtin:other`},
+		} {
+			h := newHarness(t, completed("never"))
+			h.bridge.Describe = func(context.Context, forkclitool.DescribeRequest) (forkclitool.DescribeResult, error) {
+				describe := runTools["search"]
+				tc.edit(&describe)
+				return describe, nil
+			}
+			for _, args := range [][]string{{"search", "--query", "a"}, {"search", "--help"}} {
+				out := run(t, h.env(), args...)
+				require.Equal(t, forkclitool.ExitToolError, out.code, tc.name)
+				require.Empty(t, out.stdout, tc.name)
+				require.Contains(t, out.stderr, tc.stderr, tc.name)
+			}
+			_, calls, _ := h.recorded()
+			require.Empty(t, calls, tc.name)
+		}
+	})
+
+	t.Run("WhoamiAndList", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, nil)
+		h.bridge.Whoami = func(context.Context, forkclitool.WhoamiRequest) (forkclitool.Whoami, error) {
+			whoami := fixture[forkclitool.Whoami](t, "whoami")
+			whoami.Version = "0.9"
+			return whoami, nil
+		}
+		h.bridge.List = func(context.Context, forkclitool.ListRequest) (forkclitool.ListResult, error) {
+			return forkclitool.ListResult{Version: "0.9", Tools: []forkclitool.ToolSummary{runTools["search"].Tool}}, nil
+		}
+		for _, method := range []string{"whoami", "list"} {
+			out := run(t, h.env(), method)
+			require.Equal(t, forkclitool.ExitToolError, out.code, method)
+			require.Empty(t, out.stdout, method)
+			require.Equal(t, "coder tool: the bridge answered "+method+" with version \"0.9\", not "+forkclitool.Version+"\n", out.stderr)
+		}
+	})
+
+	t.Run("CallResult", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name   string
+			edit   func(*forkclitool.CallResult)
+			stderr string
+		}{
+			{name: "Version", edit: func(r *forkclitool.CallResult) { r.Version = "0.9" }, stderr: `the bridge answered the call with version "0.9", not ` + forkclitool.Version},
+			{name: "ToolID", edit: func(r *forkclitool.CallResult) { r.ToolID = "builtin:ask" }, stderr: `the bridge answered for tool "builtin:ask" instead of builtin:search`},
+		} {
+			h := newHarness(t, func(ctx context.Context, attempt int, req forkclitool.CallRequest) (forkclitool.CallResult, error) {
+				result, err := completed("other")(ctx, attempt, req)
+				tc.edit(&result)
+				return result, err
+			})
+			out := run(t, h.env(), "search", "--query", "a")
+			require.Equal(t, forkclitool.ExitToolError, out.code, tc.name)
+			require.Empty(t, out.stdout, tc.name)
+			require.Contains(t, out.stderr, tc.stderr+"; the outcome of the call is unknown, so it was not sent again", tc.name)
+			dials, calls, cancels := h.recorded()
+			require.Equal(t, 1, dials, tc.name)
+			require.Len(t, calls, 1, tc.name)
+			require.Empty(t, cancels, tc.name)
+		}
+	})
+
+	t.Run("CancelResult", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name   string
+			edit   func(*forkclitool.CancelResult)
+			stderr string
+		}{
+			{name: "Version", edit: func(r *forkclitool.CancelResult) { r.Version = "0.9" }, stderr: `interrupted, and the bridge answered the cancel with version "0.9", not ` + forkclitool.Version},
+			{name: "RequestID", edit: func(r *forkclitool.CancelResult) { r.RequestID = uuid.New() }, stderr: "interrupted, and the bridge answered the cancel for request "},
+		} {
+			started := make(chan uuid.UUID, 1)
+			release := make(chan struct{})
+			h := newHarness(t, func(ctx context.Context, _ int, req forkclitool.CallRequest) (forkclitool.CallResult, error) {
+				started <- req.RequestID
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				return forkclitool.CallResult{Version: forkclitool.Version, RequestID: req.RequestID, ToolID: req.ToolID, Status: forkclitool.CallCanceled}, nil
+			})
+			h.bridge.Cancel = func(_ context.Context, req forkclitool.CancelRequest) (forkclitool.CancelResult, error) {
+				close(release)
+				result := forkclitool.CancelResult{Version: forkclitool.Version, RequestID: req.RequestID, Status: forkclitool.CallCanceled}
+				tc.edit(&result)
+				return result, nil
+			}
+			ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitMedium))
+			done := make(chan runOutput, 1)
+			go func() { done <- runCtx(ctx, h.env(), "search", "--query", "a") }()
+			testutil.RequireReceive(testutil.Context(t, testutil.WaitMedium), t, started)
+			cancel()
+			out := testutil.RequireReceive(testutil.Context(t, testutil.WaitMedium), t, done)
+			require.Equal(t, forkclitool.ExitToolError, out.code, tc.name)
+			require.Empty(t, out.stdout, tc.name)
+			require.Contains(t, out.stderr, tc.stderr, tc.name)
+			require.True(t, strings.HasSuffix(out.stderr, "; the outcome of the call is unknown\n"), out.stderr)
+			require.NotContains(t, out.stderr, "the call was canceled", tc.name)
+			_, calls, _ := h.recorded()
+			require.Len(t, calls, 1, tc.name)
+		}
+	})
+}
+
+func TestRunInterruptBlockedInput(t *testing.T) {
+	t.Parallel()
+	// The writer of a real pipe stays open, so the read of --json - never
+	// ends. An interrupt still ends the command, and no call is sent.
+	h := newHarness(t, completed("never"))
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = writer.Close()
+		_ = reader.Close()
+	})
+	_, err = writer.WriteString(`{"query":`)
+	require.NoError(t, err)
+	reading := make(chan struct{})
+	env := h.env()
+	env.Inputs.Stdin = &signalReader{Reader: reader, reading: reading}
+	ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitMedium))
+	done := make(chan runOutput, 1)
+	go func() { done <- runCtx(ctx, env, "search", "--json", "-") }()
+	testutil.TryReceive(testutil.Context(t, testutil.WaitShort), t, reading)
+	cancel()
+	out := testutil.RequireReceive(testutil.Context(t, testutil.WaitShort), t, done)
+	require.Equal(t, forkclitool.ExitToolError, out.code)
+	require.Empty(t, out.stdout)
+	require.Equal(t, "coder tool: interrupted\n", out.stderr)
+	_, calls, cancels := h.recorded()
+	require.Empty(t, calls)
+	require.Empty(t, cancels)
+}
+
+// signalReader closes reading on its first read.
+type signalReader struct {
+	io.Reader
+	once    sync.Once
+	reading chan struct{}
+}
+
+func (r *signalReader) Read(p []byte) (int, error) {
+	r.once.Do(func() { close(r.reading) })
+	return r.Reader.Read(p)
+}
