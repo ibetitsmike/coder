@@ -869,7 +869,14 @@ func TestRunValidate(t *testing.T) {
 			{name: "Name", edit: func(d *forkclitool.DescribeResult) { d.Tool.Name = "other" }, stderr: `the bridge described "other" instead of "search"`},
 			{name: "InvalidID", edit: func(d *forkclitool.DescribeResult) { d.Tool.ID = "search" }, stderr: `the bridge described "search": `},
 			{name: "IDSource", edit: func(d *forkclitool.DescribeResult) { d.Tool.ID = "mcp:" + uuid.NewString() + "/search" }, stderr: `/search, which does not match source "builtin"`},
-			{name: "IDName", edit: func(d *forkclitool.DescribeResult) { d.Tool.ID = "builtin:other" }, stderr: `with tool id builtin:other`},
+			{name: "IDName", edit: func(d *forkclitool.DescribeResult) { d.Tool.ID = "builtin:other" }, stderr: `with tool id builtin:other, which names another tool`},
+			{name: "DynamicIDName", edit: func(d *forkclitool.DescribeResult) {
+				d.Tool.ID, d.Tool.Source = "dynamic:other", forkclitool.SourceDynamic
+			}, stderr: `with tool id dynamic:other, which names another tool`},
+			{name: "ProviderIDName", edit: func(d *forkclitool.DescribeResult) {
+				d.Tool.ID, d.Tool.Source = "provider:other", forkclitool.SourceProvider
+			}, stderr: `with tool id provider:other, which names another tool`},
+			{name: "BuiltinScope", edit: func(d *forkclitool.DescribeResult) { d.Tool.ID = "builtin:x/search" }, stderr: `builtin ids have no scope`},
 		} {
 			h := newHarness(t, completed("never"))
 			h.bridge.Describe = func(context.Context, forkclitool.DescribeRequest) (forkclitool.DescribeResult, error) {
@@ -1016,4 +1023,119 @@ type signalReader struct {
 func (r *signalReader) Read(p []byte) (int, error) {
 	r.once.Do(func() { close(r.reading) })
 	return r.Reader.Read(p)
+}
+
+func TestRunMCPNames(t *testing.T) {
+	t.Parallel()
+	// An MCP tool ID carries the name the server listed. The display name
+	// is sanitized, truncated or prefixed, so it can differ.
+	serverID := uuid.NewString()
+	for _, tc := range []struct {
+		source forkclitool.Source
+		scope  string
+	}{
+		{source: forkclitool.SourceMCP, scope: serverID},
+		{source: forkclitool.SourceMCPInline, scope: serverID},
+		{source: forkclitool.SourceMCPInternal, scope: serverID},
+		{source: forkclitool.SourceMCPWorkspace, scope: "github"},
+	} {
+		t.Run(string(tc.source), func(t *testing.T) {
+			t.Parallel()
+			const display = "srv__search_files_by_patt"
+			id := string(tc.source) + ":" + tc.scope + "/search.files-by pattern"
+			mcpDescribe := func(id string) forkclitool.DescribeResult {
+				return forkclitool.DescribeResult{
+					Version:     forkclitool.Version,
+					Tool:        forkclitool.ToolSummary{ID: id, Name: display, Source: tc.source, Disposition: forkclitool.DispositionWorkspaceCLI, Summary: "Search files."},
+					InputSchema: json.RawMessage(testSchema),
+				}
+			}
+			serve := func(h *harness, describe forkclitool.DescribeResult) {
+				h.bridge.Describe = func(_ context.Context, req forkclitool.DescribeRequest) (forkclitool.DescribeResult, error) {
+					if req.Name != display {
+						return forkclitool.DescribeResult{}, forkclitool.NewError(forkclitool.ErrorUnknownTool, "no tool named "+req.Name)
+					}
+					return describe, nil
+				}
+			}
+
+			t.Run("HelpAndCall", func(t *testing.T) {
+				t.Parallel()
+				h := newHarness(t, completed("found"))
+				serve(h, mcpDescribe(id))
+				out := run(t, h.env(), display, "--help")
+				require.Equal(t, forkclitool.ExitOK, out.code, out.stderr)
+				require.Contains(t, out.stdout, "Usage: coder tool "+display+" [flags]")
+				require.Empty(t, out.stderr)
+
+				out = run(t, h.env(), display, "--query", "a")
+				require.Equal(t, forkclitool.ExitOK, out.code, out.stderr)
+				require.Equal(t, "found\n", out.stdout)
+				require.Empty(t, out.stderr)
+				_, calls, _ := h.recorded()
+				require.Len(t, calls, 1)
+				require.Equal(t, id, calls[0].ToolID, "the call names the exact described ID")
+			})
+
+			t.Run("ResultForDisplayName", func(t *testing.T) {
+				t.Parallel()
+				// The result must name the exact ID, not one built from the
+				// display name.
+				wrong := string(tc.source) + ":" + tc.scope + "/" + display
+				h := newHarness(t, func(ctx context.Context, attempt int, req forkclitool.CallRequest) (forkclitool.CallResult, error) {
+					result, err := completed("other")(ctx, attempt, req)
+					result.ToolID = wrong
+					return result, err
+				})
+				serve(h, mcpDescribe(id))
+				out := run(t, h.env(), display, "--query", "a")
+				require.Equal(t, forkclitool.ExitToolError, out.code)
+				require.Empty(t, out.stdout)
+				require.Contains(t, out.stderr, "the bridge answered for tool \""+wrong+"\" instead of "+id+"; the outcome of the call is unknown, so it was not sent again")
+				_, calls, _ := h.recorded()
+				require.Len(t, calls, 1)
+			})
+
+			t.Run("Rejected", func(t *testing.T) {
+				t.Parallel()
+				other := forkclitool.SourceMCP
+				if tc.source == forkclitool.SourceMCP {
+					other = forkclitool.SourceMCPInline
+				}
+				cases := []struct {
+					name   string
+					edit   func(*forkclitool.DescribeResult)
+					stderr string
+				}{
+					{name: "NoScope", edit: func(d *forkclitool.DescribeResult) { d.Tool.ID = string(tc.source) + ":search" }, stderr: "ids need <scope>/<name>"},
+					{name: "EmptyScope", edit: func(d *forkclitool.DescribeResult) { d.Tool.ID = string(tc.source) + ":/search" }, stderr: "ids need <scope>/<name>"},
+					{name: "EmptyName", edit: func(d *forkclitool.DescribeResult) { d.Tool.ID = string(tc.source) + ":" + tc.scope + "/" }, stderr: "ids need <scope>/<name>"},
+					{name: "UnknownSource", edit: func(d *forkclitool.DescribeResult) { d.Tool.ID = "mcpx:" + tc.scope + "/search" }, stderr: "invalid tool id"},
+					{name: "SourceMismatch", edit: func(d *forkclitool.DescribeResult) { d.Tool.Source = other }, stderr: "which does not match source \"" + string(other) + "\""},
+					{name: "DisplayName", edit: func(d *forkclitool.DescribeResult) { d.Tool.Name = "search" }, stderr: "the bridge described \"search\" instead of \"" + display + "\""},
+				}
+				if tc.source != forkclitool.SourceMCPWorkspace {
+					cases = append(cases, struct {
+						name   string
+						edit   func(*forkclitool.DescribeResult)
+						stderr string
+					}{name: "ScopeNotServerID", edit: func(d *forkclitool.DescribeResult) { d.Tool.ID = string(tc.source) + ":github/search" }, stderr: "scope must be a server config id"})
+				}
+				for _, c := range cases {
+					describe := mcpDescribe(id)
+					c.edit(&describe)
+					h := newHarness(t, completed("never"))
+					serve(h, describe)
+					for _, args := range [][]string{{display, "--query", "a"}, {display, "--help"}} {
+						out := run(t, h.env(), args...)
+						require.Equal(t, forkclitool.ExitToolError, out.code, c.name)
+						require.Empty(t, out.stdout, c.name)
+						require.Contains(t, out.stderr, c.stderr, c.name)
+					}
+					_, calls, _ := h.recorded()
+					require.Empty(t, calls, c.name)
+				}
+			})
+		})
+	}
 }

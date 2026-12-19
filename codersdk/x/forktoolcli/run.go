@@ -236,7 +236,7 @@ func checkVersion(method, version string) error {
 }
 
 // checkDescribe rejects a describe result for another tool, or one whose
-// tool ID does not name the tool, before any call is sent.
+// tool ID is not a valid ID of the tool's source, before any call is sent.
 func checkDescribe(name string, describe forkclitool.DescribeResult) error {
 	if err := checkVersion("describe", describe.Version); err != nil {
 		return err
@@ -248,8 +248,17 @@ func checkDescribe(name string, describe forkclitool.DescribeResult) error {
 	if err != nil {
 		return xerrors.Errorf("the bridge described %q: %w", name, err)
 	}
-	if id.Source != describe.Tool.Source || id.Name != describe.Tool.Name {
+	if id.Source != describe.Tool.Source {
 		return xerrors.Errorf("the bridge described %q with tool id %s, which does not match source %q", name, describe.Tool.ID, describe.Tool.Source)
+	}
+	// An MCP tool ID carries the name the server listed, while the
+	// display name is sanitized, truncated or prefixed. The other sources
+	// name the tool in their ID.
+	switch id.Source {
+	case forkclitool.SourceBuiltin, forkclitool.SourceDynamic, forkclitool.SourceProvider:
+		if id.Name != name {
+			return xerrors.Errorf("the bridge described %q with tool id %s, which names another tool", name, describe.Tool.ID)
+		}
 	}
 	return nil
 }
