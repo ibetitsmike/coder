@@ -325,6 +325,82 @@ func TestConnFraming(t *testing.T) {
 		require.NoError(t, done())
 	})
 
+	t.Run("UnsolicitedHelloResult", func(t *testing.T) {
+		t.Parallel()
+		p := newPipe(t)
+		// ID 2 was never sent, whether the loop reads it before or
+		// after the hello request.
+		p.respond(2, forkclitool.HelloResult{Version: forkclitool.Version, Capabilities: []forkclitool.Capability{}, Limits: limits})
+		_, err := p.conn.Hello(p.ctx, forkclitool.Hello{Versions: []string{forkclitool.Version}})
+		require.ErrorContains(t, err, "never sent")
+		_, ok := p.conn.Negotiated()
+		require.False(t, ok)
+	})
+
+	t.Run("LateHelloResult", func(t *testing.T) {
+		t.Parallel()
+		// A cancel that lands before the hello write returns closes the
+		// connection first, so the scenario repeats until the late answer
+		// reaches an open connection.
+		for range 20 {
+			p := newPipe(t)
+			ctx, cancel := context.WithCancel(p.ctx)
+			hello := make(chan error, 1)
+			go func() {
+				_, err := p.conn.Hello(ctx, forkclitool.Hello{Versions: []string{forkclitool.Version}})
+				hello <- err
+			}()
+			id := p.read().ID
+			cancel()
+			require.ErrorIs(t, testutil.TryReceive(p.ctx, t, hello), context.Canceled)
+			result, err := json.Marshal(forkclitool.HelloResult{Version: forkclitool.Version, Capabilities: []forkclitool.Capability{}, Limits: limits})
+			require.NoError(t, err)
+			line, err := forkclitool.MarshalFrame(forkclitool.Frame{Version: forkclitool.Version, ID: id, Result: result})
+			require.NoError(t, err)
+			if _, err := p.server.Write(line); err != nil {
+				continue
+			}
+			var whoamiErr error
+			require.Eventually(t, func() bool {
+				ctx, cancel := context.WithTimeout(p.ctx, testutil.IntervalFast)
+				defer cancel()
+				_, whoamiErr = p.conn.Whoami(ctx, forkclitool.WhoamiRequest{Version: forkclitool.Version})
+				return whoamiErr == nil || !strings.Contains(whoamiErr.Error(), "must finish")
+			}, testutil.WaitShort, testutil.IntervalFast)
+			_, ok := p.conn.Negotiated()
+			require.False(t, ok, "an abandoned hello set the limits")
+			if strings.Contains(whoamiErr.Error(), "write the hello request") {
+				continue
+			}
+			// The abandoned hello's answer ends the connection.
+			require.ErrorContains(t, whoamiErr, "abandoned")
+			return
+		}
+		t.Fatal("every late hello answer met a closed connection")
+	})
+
+	t.Run("RepeatedHelloResult", func(t *testing.T) {
+		t.Parallel()
+		p := newPipe(t)
+		hello := make(chan error, 1)
+		go func() {
+			_, err := p.conn.Hello(p.ctx, forkclitool.Hello{Versions: []string{forkclitool.Version}})
+			hello <- err
+		}()
+		id := p.read().ID
+		p.respond(id, forkclitool.HelloResult{Version: forkclitool.Version, Capabilities: []forkclitool.Capability{}, Limits: limits})
+		wider := limits
+		wider.MaxRequestBytes *= 4
+		p.respond(id, forkclitool.HelloResult{Version: forkclitool.Version, Capabilities: []forkclitool.Capability{}, Limits: wider})
+		require.NoError(t, testutil.TryReceive(p.ctx, t, hello))
+		done := p.whoami()
+		p.respond(p.read().ID, forkclitool.Whoami{Version: forkclitool.Version})
+		require.NoError(t, done())
+		negotiated, ok := p.conn.Negotiated()
+		require.True(t, ok)
+		require.Equal(t, limits, negotiated.Limits)
+	})
+
 	t.Run("WaitForWriterHonorsContext", func(t *testing.T) {
 		t.Parallel()
 		p := newPipe(t)

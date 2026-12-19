@@ -302,8 +302,16 @@ func (c *Conn) deliver(line []byte) error {
 	if frame.ID > c.nextID {
 		return xerrors.Errorf("the bridge answered request %d, which was never sent", frame.ID)
 	}
-	if c.hello == nil && frame.ID != c.helloID {
-		return xerrors.Errorf("the bridge answered request %d before hello", frame.ID)
+	response, ok := c.pending[frame.ID]
+	if c.hello == nil {
+		if frame.ID != c.helloID {
+			return xerrors.Errorf("the bridge answered request %d before hello", frame.ID)
+		}
+		if !ok {
+			// Limits come only from the answer to a hello that still
+			// waits for it.
+			return xerrors.New("the bridge answered hello after it was abandoned")
+		}
 	}
 	if c.hello == nil && frame.Error == nil {
 		// The next frame may already be as large as the negotiated
@@ -315,7 +323,6 @@ func (c *Conn) deliver(line []byte) error {
 		c.maxFrame.Store(hello.Limits.MaxResultBytes + frameOverhead)
 		c.hello = &hello
 	}
-	response, ok := c.pending[frame.ID]
 	if !ok {
 		// The request was abandoned when its context ended.
 		return nil
