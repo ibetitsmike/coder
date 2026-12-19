@@ -1,6 +1,7 @@
 package forkclijournal_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -186,10 +187,12 @@ func TestSnapshotPages(t *testing.T) {
 		fences = append(fences, claim.Fence)
 	}
 
-	_, calls, next, err := f.journal.Snapshot(ctx, f.chat.ID, forkclijournal.Page{}, 0)
-	require.Error(t, err)
-	require.Nil(t, calls)
-	require.Nil(t, next)
+	for _, limit := range []int32{0, forkclijournal.MaxSnapshotLimit + 1, math.MaxInt32} {
+		_, calls, next, err := f.journal.Snapshot(ctx, f.chat.ID, forkclijournal.Page{}, limit)
+		require.Error(t, err, limit)
+		require.Nil(t, calls)
+		require.Nil(t, next)
+	}
 
 	cursor, first, next, err := f.journal.Snapshot(ctx, f.chat.ID, forkclijournal.Page{}, 2)
 	require.NoError(t, err)
@@ -266,6 +269,8 @@ func TestRead(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 4, next)
 	require.Len(t, events, 2)
+	require.Equal(t, cursor+1, events[0].Cursor)
+	require.Equal(t, next, events[1].Cursor)
 	require.Equal(t, s.Key, events[0].Key)
 	require.Equal(t, forkclitool.EventCompleted, events[0].State)
 	require.Equal(t, forkclitool.ErrorToolFailed, events[0].Error.Code)

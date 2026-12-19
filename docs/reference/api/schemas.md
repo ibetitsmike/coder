@@ -5497,6 +5497,191 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 | `top_logprobs`        | integer                                                                                          | false    |              |             |
 | `user`                | string                                                                                           | false    |              |             |
 
+## codersdk.ChatNestedCall
+
+```json
+{
+  "associations": [
+    {
+      "id": "string",
+      "kind": "string"
+    }
+  ],
+  "created_at": "2019-08-24T14:15:22Z",
+  "deliveries": 0,
+  "finished_at": "2019-08-24T14:15:22Z",
+  "input": {},
+  "key": {
+    "assistant_message_id": 0,
+    "chat_id": "string",
+    "organization_id": "string",
+    "provider_call_id": "string",
+    "request_id": "string"
+  },
+  "result": {
+    "attachments": [
+      {
+        "file_id": "string",
+        "media_type": "string",
+        "name": "string"
+      }
+    ],
+    "content": [
+      {
+        "json": {},
+        "text": "string",
+        "type": "string"
+      }
+    ],
+    "error": {
+      "code": "usage",
+      "exit_code": 0,
+      "message": "string",
+      "retryable": true
+    },
+    "notices": [
+      "string"
+    ],
+    "request_id": "string",
+    "status": "completed",
+    "tool_id": "string",
+    "version": "string"
+  },
+  "rewritten_by": "string",
+  "seq": 0,
+  "state": "started",
+  "tool_id": "string"
+}
+```
+
+### Properties
+
+| Name           | Type                                                        | Required | Restrictions | Description                                                                                                    |
+|----------------|-------------------------------------------------------------|----------|--------------|----------------------------------------------------------------------------------------------------------------|
+| `associations` | array of [forkclitool.Association](#forkclitoolassociation) | false    |              |                                                                                                                |
+| `created_at`   | string                                                      | false    |              |                                                                                                                |
+| `deliveries`   | integer                                                     | false    |              |                                                                                                                |
+| `finished_at`  | string                                                      | false    |              |                                                                                                                |
+| `input`        | object                                                      | false    |              | Input is empty after the retention purge cleared it.                                                           |
+| `key`          | [forkclitool.JournalKey](#forkclitooljournalkey)            | false    |              |                                                                                                                |
+| `result`       | [forkclitool.CallResult](#forkclitoolcallresult)            | false    |              | Result is empty while the call is open. After the retention purge it keeps only the status and the error code. |
+| `rewritten_by` | string                                                      | false    |              |                                                                                                                |
+| `seq`          | integer                                                     | false    |              |                                                                                                                |
+| `state`        | [forkclitool.EventState](#forkclitooleventstate)            | false    |              |                                                                                                                |
+| `tool_id`      | string                                                      | false    |              |                                                                                                                |
+
+## codersdk.ChatNestedCallEvent
+
+```json
+{
+  "cursor": 0,
+  "event": {
+    "association": {
+      "id": "string",
+      "kind": "string"
+    },
+    "at": "string",
+    "attempt": 0,
+    "error": {
+      "code": "usage",
+      "exit_code": 0,
+      "message": "string",
+      "retryable": true
+    },
+    "key": {
+      "assistant_message_id": 0,
+      "chat_id": "string",
+      "organization_id": "string",
+      "provider_call_id": "string",
+      "request_id": "string"
+    },
+    "rewritten_by": "string",
+    "seq": 0,
+    "state": "started",
+    "tool_id": "string",
+    "version": "string"
+  }
+}
+```
+
+### Properties
+
+| Name     | Type                                   | Required | Restrictions | Description |
+|----------|----------------------------------------|----------|--------------|-------------|
+| `cursor` | integer                                | false    |              |             |
+| `event`  | [forkclitool.Event](#forkclitoolevent) | false    |              |             |
+
+## codersdk.ChatNestedCallSnapshot
+
+```json
+{
+  "calls": [
+    {
+      "associations": [
+        {
+          "id": "string",
+          "kind": "string"
+        }
+      ],
+      "created_at": "2019-08-24T14:15:22Z",
+      "deliveries": 0,
+      "finished_at": "2019-08-24T14:15:22Z",
+      "input": {},
+      "key": {
+        "assistant_message_id": 0,
+        "chat_id": "string",
+        "organization_id": "string",
+        "provider_call_id": "string",
+        "request_id": "string"
+      },
+      "result": {
+        "attachments": [
+          {
+            "file_id": "string",
+            "media_type": "string",
+            "name": "string"
+          }
+        ],
+        "content": [
+          {
+            "json": {},
+            "text": "string",
+            "type": "string"
+          }
+        ],
+        "error": {
+          "code": "usage",
+          "exit_code": 0,
+          "message": "string",
+          "retryable": true
+        },
+        "notices": [
+          "string"
+        ],
+        "request_id": "string",
+        "status": "completed",
+        "tool_id": "string",
+        "version": "string"
+      },
+      "rewritten_by": "string",
+      "seq": 0,
+      "state": "started",
+      "tool_id": "string"
+    }
+  ],
+  "cursor": 0,
+  "next_page": "string"
+}
+```
+
+### Properties
+
+| Name        | Type                                                        | Required | Restrictions | Description                                                                                                                                                                                                               |
+|-------------|-------------------------------------------------------------|----------|--------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `calls`     | array of [codersdk.ChatNestedCall](#codersdkchatnestedcall) | false    |              |                                                                                                                                                                                                                           |
+| `cursor`    | integer                                                     | false    |              | Cursor is the position to watch events after. Every page of one snapshot carries the cursor of its first page, and a page shows each call at that cursor or after it, so a watch after Cursor misses no change of a call. |
+| `next_page` | string                                                      | false    |              | Next page reads the next page. It is empty on the last page.                                                                                                                                                              |
+
 ## codersdk.ChatPersonalModelOverride
 
 ```json
@@ -24203,6 +24388,235 @@ Deprecated: use `shareable_workspace_owners` instead|
 Zero means unspecified. There might be a limit, but the client need not try to respect it.|
 |`tokenBucketBytesPerSecond`|integer|false||Tokenbucketbytespersecond is how many bytes per second the server says it will accept, including all framing bytes.
 Zero means unspecified. There might be a limit, but the client need not try to respect it.|
+
+## forkclitool.Association
+
+```json
+{
+  "id": "string",
+  "kind": "string"
+}
+```
+
+### Properties
+
+| Name   | Type   | Required | Restrictions | Description |
+|--------|--------|----------|--------------|-------------|
+| `id`   | string | false    |              |             |
+| `kind` | string | false    |              |             |
+
+## forkclitool.Attachment
+
+```json
+{
+  "file_id": "string",
+  "media_type": "string",
+  "name": "string"
+}
+```
+
+### Properties
+
+| Name         | Type   | Required | Restrictions | Description |
+|--------------|--------|----------|--------------|-------------|
+| `file_id`    | string | false    |              |             |
+| `media_type` | string | false    |              |             |
+| `name`       | string | false    |              |             |
+
+## forkclitool.CallResult
+
+```json
+{
+  "attachments": [
+    {
+      "file_id": "string",
+      "media_type": "string",
+      "name": "string"
+    }
+  ],
+  "content": [
+    {
+      "json": {},
+      "text": "string",
+      "type": "string"
+    }
+  ],
+  "error": {
+    "code": "usage",
+    "exit_code": 0,
+    "message": "string",
+    "retryable": true
+  },
+  "notices": [
+    "string"
+  ],
+  "request_id": "string",
+  "status": "completed",
+  "tool_id": "string",
+  "version": "string"
+}
+```
+
+### Properties
+
+| Name          | Type                                                      | Required | Restrictions | Description |
+|---------------|-----------------------------------------------------------|----------|--------------|-------------|
+| `attachments` | array of [forkclitool.Attachment](#forkclitoolattachment) | false    |              |             |
+| `content`     | array of [forkclitool.Content](#forkclitoolcontent)       | false    |              |             |
+| `error`       | [forkclitool.Error](#forkclitoolerror)                    | false    |              |             |
+| `notices`     | array of string                                           | false    |              |             |
+| `request_id`  | string                                                    | false    |              |             |
+| `status`      | [forkclitool.CallStatus](#forkclitoolcallstatus)          | false    |              |             |
+| `tool_id`     | string                                                    | false    |              |             |
+| `version`     | string                                                    | false    |              |             |
+
+## forkclitool.CallStatus
+
+```json
+"completed"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                                                |
+|---------------------------------------------------------|
+| `canceled`, `completed`, `denied`, `error`, `uncertain` |
+
+## forkclitool.Content
+
+```json
+{
+  "json": {},
+  "text": "string",
+  "type": "string"
+}
+```
+
+### Properties
+
+| Name   | Type   | Required | Restrictions | Description |
+|--------|--------|----------|--------------|-------------|
+| `json` | object | false    |              |             |
+| `text` | string | false    |              |             |
+| `type` | string | false    |              |             |
+
+## forkclitool.Error
+
+```json
+{
+  "code": "usage",
+  "exit_code": 0,
+  "message": "string",
+  "retryable": true
+}
+```
+
+### Properties
+
+| Name        | Type                                           | Required | Restrictions | Description |
+|-------------|------------------------------------------------|----------|--------------|-------------|
+| `code`      | [forkclitool.ErrorCode](#forkclitoolerrorcode) | false    |              |             |
+| `exit_code` | integer                                        | false    |              |             |
+| `message`   | string                                         | false    |              |             |
+| `retryable` | boolean                                        | false    |              |             |
+
+## forkclitool.ErrorCode
+
+```json
+"usage"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                                                                                                                                                                                                          |
+|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `busy`, `canceled`, `denied`, `grant_expired`, `internal`, `invalid_input`, `standalone_required`, `timeout`, `too_large`, `tool_failed`, `unavailable`, `uncertain`, `unknown_tool`, `usage`, `version_mismatch` |
+
+## forkclitool.Event
+
+```json
+{
+  "association": {
+    "id": "string",
+    "kind": "string"
+  },
+  "at": "string",
+  "attempt": 0,
+  "error": {
+    "code": "usage",
+    "exit_code": 0,
+    "message": "string",
+    "retryable": true
+  },
+  "key": {
+    "assistant_message_id": 0,
+    "chat_id": "string",
+    "organization_id": "string",
+    "provider_call_id": "string",
+    "request_id": "string"
+  },
+  "rewritten_by": "string",
+  "seq": 0,
+  "state": "started",
+  "tool_id": "string",
+  "version": "string"
+}
+```
+
+### Properties
+
+| Name           | Type                                               | Required | Restrictions | Description                                                 |
+|----------------|----------------------------------------------------|----------|--------------|-------------------------------------------------------------|
+| `association`  | [forkclitool.Association](#forkclitoolassociation) | false    |              |                                                             |
+| `at`           | string                                             | false    |              |                                                             |
+| `attempt`      | integer                                            | false    |              | Attempt counts deliveries of the result to the CLI, from 1. |
+| `error`        | [forkclitool.Error](#forkclitoolerror)             | false    |              |                                                             |
+| `key`          | [forkclitool.JournalKey](#forkclitooljournalkey)   | false    |              |                                                             |
+| `rewritten_by` | string                                             | false    |              | Rewritten by names the hook that rewrote the input, if any. |
+| `seq`          | integer                                            | false    |              |                                                             |
+| `state`        | [forkclitool.EventState](#forkclitooleventstate)   | false    |              |                                                             |
+| `tool_id`      | string                                             | false    |              |                                                             |
+| `version`      | string                                             | false    |              |                                                             |
+
+## forkclitool.EventState
+
+```json
+"started"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                                                                            |
+|-------------------------------------------------------------------------------------|
+| `associated`, `canceled`, `completed`, `delivery`, `denied`, `started`, `uncertain` |
+
+## forkclitool.JournalKey
+
+```json
+{
+  "assistant_message_id": 0,
+  "chat_id": "string",
+  "organization_id": "string",
+  "provider_call_id": "string",
+  "request_id": "string"
+}
+```
+
+### Properties
+
+| Name                   | Type    | Required | Restrictions | Description |
+|------------------------|---------|----------|--------------|-------------|
+| `assistant_message_id` | integer | false    |              |             |
+| `chat_id`              | string  | false    |              |             |
+| `organization_id`      | string  | false    |              |             |
+| `provider_call_id`     | string  | false    |              |             |
+| `request_id`           | string  | false    |              |             |
 
 ## health.Code
 
