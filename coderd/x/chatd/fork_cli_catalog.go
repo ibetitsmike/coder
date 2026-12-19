@@ -91,7 +91,8 @@ type forkCLICatalog struct {
 // buildForkCLICatalog lists every tool env can dispatch. mcpSources names
 // the source of inline and internal MCP server IDs; other IDs are org
 // configs. A later tool with the same name replaces an earlier one, and a
-// provider runner replaces a function tool, as in chatloop dispatch.
+// provider runner replaces a function tool, as in chatloop dispatch. A
+// provider tool without a runner never replaces a function tool.
 func buildForkCLICatalog(env turnEnvironment, mcpSources map[uuid.UUID]forkCLISource) forkCLICatalog {
 	catalog := forkCLICatalog{Version: forkCLIToolContractVersion}
 	index := make(map[string]int)
@@ -110,7 +111,10 @@ func buildForkCLICatalog(env turnEnvironment, mcpSources map[uuid.UUID]forkCLISo
 			continue
 		}
 		entry := forkCLICatalogEntry{Name: name, Source: forkCLISourceBuiltin, Deferred: deferred, Tool: tool}
-		server, isWorkspaceMCP := forkCLIUnwrapTool(tool).(interface{ ServerName() string })
+		server, isWorkspaceMCP := forkCLIUnwrapTool(tool).(interface {
+			ServerName() string
+			ForkRoutingName() string
+		})
 		switch mcp, isMCP := tool.(mcpclient.MCPToolIdentifier); {
 		case isMCP:
 			entry.ServerID = mcp.MCPServerConfigID()
@@ -122,7 +126,9 @@ func buildForkCLICatalog(env turnEnvironment, mcpSources map[uuid.UUID]forkCLISo
 		case isWorkspaceMCP:
 			entry.Server = server.ServerName()
 			entry.Source = forkCLISourceWorkspaceMCP
-			entry.ID = string(entry.Source) + ":" + entry.Server + "/" + name
+			// The model-facing name of a workspace MCP tool can change with
+			// the inventory, so the ID uses the routing name.
+			entry.ID = string(entry.Source) + ":" + entry.Server + "/" + server.ForkRoutingName()
 		case env.DynamicToolNames[name]:
 			entry.Source = forkCLISourceDynamic
 			entry.ID = string(entry.Source) + ":" + name
@@ -143,6 +149,10 @@ func buildForkCLICatalog(env turnEnvironment, mcpSources map[uuid.UUID]forkCLISo
 		if provider.Runner != nil {
 			entry.Name = provider.Runner.Info().Name
 			entry.Disposition = forkCLIComputerAction
+		} else if _, ok := index[entry.Name]; ok {
+			// Dispatch skips a provider tool without a runner, so a function
+			// tool of the same name stays callable.
+			continue
 		}
 		entry.ID = string(entry.Source) + ":" + entry.Name
 		add(entry)

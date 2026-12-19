@@ -35,6 +35,8 @@ type forkCLITestWorkspaceTool struct {
 
 func (t *forkCLITestWorkspaceTool) ServerName() string { return t.server }
 
+func (t *forkCLITestWorkspaceTool) ForkRoutingName() string { return t.name }
+
 func forkCLITool(name string) fantasy.AgentTool {
 	return &dynamicTool{name: name, description: name}
 }
@@ -196,6 +198,44 @@ func TestForkCLICatalog(t *testing.T) {
 		require.Same(t, client, entries["dup"].Tool)
 		require.Equal(t, "provider:computer", entries["computer"].ID)
 		require.Equal(t, forkCLIComputerAction, entries["computer"].Disposition)
+
+		// Dispatch skips a provider tool without a runner, so the
+		// function tool of the same name stays callable.
+		search := forkCLITool("web_search")
+		catalog = buildForkCLICatalog(turnEnvironment{
+			Tools:         []fantasy.AgentTool{search},
+			ProviderTools: []chatloop.ProviderTool{forkCLIWebSearch()},
+		}, nil)
+		require.Len(t, catalog.Entries, 1)
+		require.Same(t, search, catalog.Entries[0].Tool)
+		require.Equal(t, "builtin:web_search", catalog.Entries[0].ID)
+		require.Equal(t, forkCLIWorkspaceCLI, catalog.Entries[0].Disposition)
+	})
+
+	t.Run("WorkspaceMCPIDSurvivesRenames", func(t *testing.T) {
+		t.Parallel()
+
+		idOf := func(names ...string) map[string]string {
+			infos := make([]workspacesdk.MCPToolInfo, 0, len(names))
+			for _, name := range names {
+				infos = append(infos, workspacesdk.MCPToolInfo{Name: name})
+			}
+			catalog := buildForkCLICatalog(turnEnvironment{Tools: chattool.NewWorkspaceMCPTools(infos, nil)}, nil)
+			out := make(map[string]string, len(catalog.Entries))
+			for _, entry := range catalog.Entries {
+				out[entry.Name] = entry.ID
+			}
+			return out
+		}
+		before := idOf("ws__a_b")
+		require.Equal(t, map[string]string{"ws__a_b": "mcp_workspace:ws/ws__a_b"}, before)
+		// A new tool takes the model-facing name of the old one, which
+		// moves to a suffix. The old tool keeps its ID.
+		after := idOf("ws__a_b", "ws__a.b")
+		require.Equal(t, map[string]string{
+			"ws__a_b":   "mcp_workspace:ws/ws__a.b",
+			"ws__a_b_2": "mcp_workspace:ws/ws__a_b",
+		}, after)
 	})
 
 	t.Run("PolicyDeniesAttach", func(t *testing.T) {
