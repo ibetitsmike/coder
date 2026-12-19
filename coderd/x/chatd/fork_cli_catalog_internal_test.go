@@ -10,11 +10,14 @@ import (
 
 	"charm.land/fantasy"
 	fantasyopenai "charm.land/fantasy/providers/openai"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"cdr.dev/slog/v3"
+	"cdr.dev/slog/v3/sloggers/slogtest"
 	agentproto "github.com/coder/coder/v2/agent/proto"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbfake"
@@ -27,6 +30,7 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd/mcpclient"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
+	"github.com/coder/coder/v2/testutil"
 )
 
 type forkCLITestTool struct {
@@ -35,6 +39,17 @@ type forkCLITestTool struct {
 }
 
 func (t *forkCLITestTool) MCPServerConfigID() uuid.UUID { return t.configID }
+
+// forkCLITestRemoteTool is an MCP tool whose server listed it as the part
+// of its name after the slug.
+type forkCLITestRemoteTool struct{ forkCLITestTool }
+
+func (t *forkCLITestRemoteTool) ForkOriginalName() string {
+	if _, original, ok := strings.Cut(t.name, "__"); ok {
+		return original
+	}
+	return t.name
+}
 
 type forkCLITestWorkspaceTool struct {
 	dynamicTool
@@ -50,7 +65,7 @@ func forkCLITool(name string) fantasy.AgentTool {
 }
 
 func forkCLIMCPTool(name string, configID uuid.UUID) fantasy.AgentTool {
-	return &forkCLITestTool{dynamicTool: dynamicTool{name: name}, configID: configID}
+	return &forkCLITestRemoteTool{forkCLITestTool{dynamicTool: dynamicTool{name: name}, configID: configID}}
 }
 
 func forkCLIComputer() chatloop.ProviderTool {
@@ -144,12 +159,12 @@ func TestForkCLICatalog(t *testing.T) {
 			{"builtin:propose_plan", forkCLISourceBuiltin, forkCLIStandaloneCLI, false},
 			{"builtin:advisor", forkCLISourceBuiltin, forkCLIStandaloneCLI, false},
 			{"builtin:find_tools", forkCLISourceBuiltin, forkCLIUnavailable, false},
-			{"mcp:" + orgID.String() + "/org__echo", forkCLISourceMCP, forkCLIWorkspaceCLI, false},
-			{"mcp_inline:" + inlineID.String() + "/inline__echo", forkCLISourceMCPInline, forkCLIWorkspaceCLI, false},
-			{"mcp_internal:" + internalID.String() + "/internal__echo", forkCLISourceMCPInternal, forkCLIWorkspaceCLI, false},
-			{"mcp:" + orgID.String() + "/org__deferred", forkCLISourceMCP, forkCLIWorkspaceCLI, true},
+			{"mcp:" + orgID.String() + "/echo", forkCLISourceMCP, forkCLIWorkspaceCLI, false},
+			{"mcp_inline:" + inlineID.String() + "/echo", forkCLISourceMCPInline, forkCLIWorkspaceCLI, false},
+			{"mcp_internal:" + internalID.String() + "/echo", forkCLISourceMCPInternal, forkCLIWorkspaceCLI, false},
+			{"mcp:" + orgID.String() + "/deferred", forkCLISourceMCP, forkCLIWorkspaceCLI, true},
 			{"mcp_workspace:workspace/workspace__echo", forkCLISourceWorkspaceMCP, forkCLIWorkspaceCLI, false},
-			{"mcp:" + orgID.String() + "/org__secret", forkCLISourceMCP, forkCLIWorkspaceCLI, false},
+			{"mcp:" + orgID.String() + "/secret", forkCLISourceMCP, forkCLIWorkspaceCLI, false},
 			{"dynamic:client_tool", forkCLISourceDynamic, forkCLIStandaloneCLI, false},
 			{"provider:web_search", forkCLISourceProvider, forkCLIUnavailable, false},
 			{"provider:computer", forkCLISourceProvider, forkCLIComputerAction, false},
@@ -226,6 +241,76 @@ func TestForkCLICatalog(t *testing.T) {
 		require.Same(t, search, catalog.Entries[0].Tool)
 		require.Equal(t, "dynamic:web_search", catalog.Entries[0].ID)
 		require.Equal(t, forkCLIStandaloneCLI, catalog.Entries[0].Disposition)
+	})
+
+	t.Run("RemoteMCPIdentity", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := testutil.Context(t, testutil.WaitLong)
+		logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
+		configID := uuid.New()
+		// connect lists the tools of one MCP server config under slug, as a
+		// turn does.
+		connect := func(slug string, names ...string) []fantasy.AgentTool {
+			srv := mcp.NewServer(&mcp.Implementation{Name: "identity", Version: "1.0.0"}, nil)
+			for _, name := range names {
+				mcp.AddTool(srv, &mcp.Tool{Name: name, InputSchema: &jsonschema.Schema{Type: "object"}},
+					func(context.Context, *mcp.CallToolRequest, map[string]any) (*mcp.CallToolResult, any, error) {
+						return &mcp.CallToolResult{}, nil, nil
+					})
+			}
+			tools, _, cleanup := mcpclient.ConnectInProcess(ctx, logger, []mcpclient.InProcessServer{{ID: configID, Slug: slug, Server: srv}})
+			t.Cleanup(cleanup)
+			require.Len(t, tools, len(names))
+			return tools
+		}
+		entries := func(tools ...fantasy.AgentTool) []forkCLICatalogEntry {
+			return buildForkCLICatalog(turnEnvironment{Tools: tools}, nil).Entries
+		}
+		prefix := "mcp:" + configID.String() + "/"
+
+		// Renaming the server slug changes the model-facing name, not the ID.
+		before, after := entries(connect("old-slug", "echo")...), entries(connect("new.slug", "echo")...)
+		require.Equal(t, "old-slug__echo", before[0].Name)
+		require.Equal(t, "new_slug__echo", after[0].Name)
+		require.Equal(t, prefix+"echo", before[0].ID)
+		require.Equal(t, before[0].ID, after[0].ID)
+		require.Equal(t, forkCLIWorkspaceCLI, after[0].Disposition)
+
+		// Sanitization and truncation give distinct tools one model-facing
+		// name. Their IDs stay distinct and keep the names the server listed.
+		long := strings.Repeat("x", 70)
+		for _, originals := range [][]string{{"a.b", "a_b"}, {long + "1", long + "2"}} {
+			listed := connect("srv", originals...)
+			require.Equal(t, listed[0].Info().Name, listed[1].Info().Name)
+			first, second := entries(listed[0])[0], entries(listed[1])[0]
+			require.ElementsMatch(t, []string{prefix + originals[0], prefix + originals[1]}, []string{first.ID, second.ID})
+			// Dispatch keeps the last tool of a name, and the catalog keeps
+			// that tool's ID.
+			both := entries(listed...)
+			require.Len(t, both, 1)
+			require.Same(t, listed[1], both[0].Tool)
+			require.Equal(t, second.ID, both[0].ID)
+		}
+
+		// The secret answer wrapper keeps the identity of the tool it wraps.
+		wrapped := connect("old-slug", "echo")[0]
+		secret := entries(secretAnswerMCPTool{
+			secretAnswerTool: secretAnswerTool{AgentTool: wrapped},
+			mcp:              wrapped.(mcpclient.MCPToolIdentifier),
+		})[0]
+		require.Equal(t, before[0].ID, secret.ID)
+		require.Equal(t, before[0].Name, secret.Name)
+		require.Equal(t, forkCLIWorkspaceCLI, secret.Disposition)
+
+		// Without the name the server listed, the model-facing name is no
+		// stable ID, so the tool is unavailable.
+		anonymous := &forkCLITestTool{dynamicTool: dynamicTool{name: "srv__echo"}, configID: configID}
+		catalog := buildForkCLICatalog(turnEnvironment{Tools: []fantasy.AgentTool{anonymous}}, nil)
+		require.Len(t, catalog.Entries, 1)
+		require.Empty(t, catalog.Entries[0].ID)
+		require.Equal(t, forkCLIUnavailable, catalog.Entries[0].Disposition)
+		require.Empty(t, catalog.project().definitions())
 	})
 
 	t.Run("EveryBuiltinIsClassified", func(t *testing.T) {
@@ -394,6 +479,13 @@ func requireForkCLIProjection(t *testing.T, env turnEnvironment, sources map[uui
 			require.Equal(t, "mcp_workspace:workspace/workspace__echo", entry.ID)
 		case entry.Provider != nil && entry.Provider.Runner == nil:
 			require.Equal(t, forkCLIUnavailable, entry.Disposition, entry.Name)
+		}
+		// A remote MCP ID uses the name the server listed, not the
+		// model-facing name.
+		if _, ok := entry.Tool.(mcpclient.MCPToolIdentifier); ok {
+			original, ok := forkCLIUnwrapTool(entry.Tool).(interface{ ForkOriginalName() string })
+			require.True(t, ok, entry.Name)
+			require.Equal(t, string(entry.Source)+":"+entry.ServerID.String()+"/"+original.ForkOriginalName(), entry.ID)
 		}
 		switch entry.Disposition {
 		case forkCLIShell:

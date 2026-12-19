@@ -128,7 +128,9 @@ var forkCLIBuiltinDispositions = map[string]forkCLIDisposition{
 }
 
 type forkCLICatalogEntry struct {
-	// ID is stable across turns for the same tool of the same source.
+	// ID is stable across turns for the same tool of the same source. It
+	// is empty, and the tool unavailable, when the source gives the tool no
+	// stable identity.
 	ID string
 	// Name is the model-facing name in the current registry.
 	Name   string
@@ -187,7 +189,11 @@ func buildForkCLICatalog(env turnEnvironment, mcpSources map[uuid.UUID]forkCLISo
 			if source, ok := mcpSources[entry.ServerID]; ok {
 				entry.Source = source
 			}
-			entry.ID = string(entry.Source) + ":" + entry.ServerID.String() + "/" + name
+			// The model-facing name carries the server slug and is sanitized
+			// and truncated, so the ID uses the name the server listed.
+			if original, ok := forkCLIUnwrapTool(tool).(interface{ ForkOriginalName() string }); ok && original.ForkOriginalName() != "" {
+				entry.ID = string(entry.Source) + ":" + entry.ServerID.String() + "/" + original.ForkOriginalName()
+			}
 		case isWorkspaceMCP:
 			entry.Server = server.ServerName()
 			entry.Source = forkCLISourceWorkspaceMCP
@@ -227,6 +233,8 @@ func buildForkCLICatalog(env turnEnvironment, mcpSources map[uuid.UUID]forkCLISo
 
 func forkCLIDispositionOf(env turnEnvironment, entry forkCLICatalogEntry) forkCLIDisposition {
 	switch {
+	case entry.ID == "":
+		return forkCLIUnavailable
 	case entry.Source == forkCLISourceDynamic:
 		return forkCLIStandaloneCLI
 	case entry.Source != forkCLISourceBuiltin:
