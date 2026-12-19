@@ -81,13 +81,15 @@ RETURNING *;
 -- name: GetChatNestedCallCursor :one
 SELECT COALESCE((SELECT last_seq FROM chat_nested_call_cursors WHERE chat_id = @chat_id::uuid), 0)::bigint;
 
--- ListChatNestedCalls returns the calls of a chat in start order, without
--- the calls of deleted messages.
+-- ListChatNestedCalls returns the calls of a chat in start order after a
+-- page position, without the calls of deleted messages. The first page
+-- passes the zero time and the nil UUID.
 -- name: ListChatNestedCalls :many
 SELECT n.*
 FROM chat_nested_calls n
 JOIN chat_messages m ON m.id = n.assistant_message_id AND m.chat_id = n.chat_id
 WHERE n.chat_id = @chat_id::uuid AND NOT m.deleted
+    AND (n.created_at, n.request_id) > (@after_created_at::timestamptz, @after_request_id::uuid)
 ORDER BY n.created_at, n.request_id
 LIMIT @limit_count::integer;
 

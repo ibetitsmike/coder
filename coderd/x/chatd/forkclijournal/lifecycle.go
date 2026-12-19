@@ -1,0 +1,160 @@
+package forkclijournal
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"time"
+
+	"golang.org/x/xerrors"
+
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+)
+
+const (
+	// maxAssociations matches the check on chat_nested_calls.associations.
+	maxAssociations = 16
+	// maxDeliveryEvents bounds the delivery events of one call. Later
+	// deliveries only count in deliveries.
+	maxDeliveryEvents = 8
+)
+
+// Associate links an open call to a child, run or process it created.
+func (j *Journal) Associate(ctx context.Context, key forkclitool.JournalKey, fence int64, a forkclitool.Association) error {
+	if a.Kind == "" || len(a.Kind) > 64 || a.ID == "" || len(a.ID) > 256 {
+		return xerrors.New("invalid nested call association")
+	}
+	return forkdb.InTx(j.db, func(_ database.Store, tx forkdb.Store) error {
+		now := j.clock.Now()
+		row, err := lockFenced(ctx, tx, key, fence)
+		if err != nil {
+			return err
+		}
+		if forkclitool.EventState(row.State).Terminal() {
+			return ErrFenced
+		}
+		assocs := associations(row)
+		if slices.Contains(assocs, a) {
+			return nil
+		}
+		if len(assocs) >= maxAssociations {
+			return xerrors.New("nested call has too many associations")
+		}
+		encoded, err := json.Marshal(append(assocs, a))
+		if err != nil {
+			return xerrors.Errorf("encode associations: %w", err)
+		}
+		params := sameParams(row, now)
+		params.State = string(forkclitool.EventAssociated)
+		params.Associations = encoded
+		params.LastSeq = row.LastSeq + 1
+		updated, err := tx.UpdateChatNestedCall(ctx, params)
+		if err != nil {
+			return xerrors.Errorf("associate nested call: %w", err)
+		}
+		return appendEvent(ctx, tx, updated, forkclitool.EventAssociated, 0, &a, nil, now)
+	}, nil)
+}
+
+// Cancel ends an open call for reason and returns the call's status. It
+// moves the fence, so the worker that runs the call cannot record a result
+// after it. A call that is not replay safe may have had its effect, so it
+// ends uncertain. A finished call keeps its status.
+func (j *Journal) Cancel(ctx context.Context, key forkclitool.JournalKey, reason forkclitool.CancelReason) (forkclitool.CallStatus, error) {
+	var status forkclitool.CallStatus
+	err := forkdb.InTx(j.db, func(_ database.Store, tx forkdb.Store) error {
+		row, err := lockKey(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		if !forkclitool.EventState(row.State).Terminal() {
+			row, err = endLost(ctx, tx, row, "canceled: "+string(reason), j.clock.Now())
+			if err != nil {
+				return err
+			}
+		}
+		status = storedResult(row).Status
+		return nil
+	}, nil)
+	return status, err
+}
+
+// Deliver records one hand-off of the outcome to the CLI and returns its
+// attempt number, from 1.
+func (j *Journal) Deliver(ctx context.Context, key forkclitool.JournalKey) (int, error) {
+	var attempt int
+	err := forkdb.InTx(j.db, func(_ database.Store, tx forkdb.Store) error {
+		row, err := lockKey(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		if !forkclitool.EventState(row.State).Terminal() {
+			return xerrors.New("nested call has no outcome to deliver")
+		}
+		now := j.clock.Now()
+		attempt = int(row.Deliveries) + 1
+		params := sameParams(row, now)
+		params.Deliveries = row.Deliveries + 1
+		if attempt <= maxDeliveryEvents {
+			params.LastSeq = row.LastSeq + 1
+		}
+		updated, err := tx.UpdateChatNestedCall(ctx, params)
+		if err != nil {
+			return xerrors.Errorf("count nested call delivery: %w", err)
+		}
+		if attempt > maxDeliveryEvents {
+			return nil
+		}
+		return appendEvent(ctx, tx, updated, forkclitool.EventDelivery, attempt, nil, nil, now)
+	}, nil)
+	return attempt, err
+}
+
+// Sweep ends open calls whose lease expired more than grace ago, after a
+// worker or agent loss when no retry came. It returns how many it ended.
+func (j *Journal) Sweep(ctx context.Context, grace time.Duration, limit int32) (int, error) {
+	now := j.clock.Now()
+	fdb, err := forkdb.From(j.db)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := fdb.ListChatNestedCallsLeaseExpired(ctx, forkdb.ListChatNestedCallsLeaseExpiredParams{
+		Now: now.Add(-grace), LimitCount: limit,
+	})
+	if err != nil {
+		return 0, xerrors.Errorf("list expired nested calls: %w", err)
+	}
+	ended := 0
+	for _, r := range rows {
+		ok, err := j.sweepOne(ctx, r, now.Add(-grace), now)
+		if err != nil {
+			return ended, xerrors.Errorf("sweep nested call %s: %w", r.RequestID, err)
+		}
+		if ok {
+			ended++
+		}
+	}
+	return ended, nil
+}
+
+// sweepOne ends the call that the sweep listed as r, unless it moved on
+// since the list: a takeover, an outcome, or a renewal that the list missed.
+func (j *Journal) sweepOne(ctx context.Context, r forkdb.ChatNestedCall, cutoff, now time.Time) (bool, error) {
+	ended := false
+	err := forkdb.InTx(j.db, func(_ database.Store, tx forkdb.Store) error {
+		row, err := tx.GetChatNestedCallForUpdate(ctx, forkdb.GetChatNestedCallForUpdateParams{RequestID: r.RequestID, ChatID: r.ChatID})
+		if err != nil {
+			return err
+		}
+		if row.Fence != r.Fence || forkclitool.EventState(row.State).Terminal() ||
+			!row.LeaseExpiresAt.Valid || row.LeaseExpiresAt.Time.After(cutoff) {
+			return nil
+		}
+		_, err = endLost(ctx, tx, row, "the worker or agent was lost", now)
+		ended = err == nil
+		return err
+	}, nil)
+	return ended, err
+}
