@@ -1,0 +1,355 @@
+package forkclijournal_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
+	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+	"github.com/coder/coder/v2/testutil"
+	"github.com/coder/quartz"
+)
+
+type fixture struct {
+	db      database.Store
+	clock   *quartz.Mock
+	journal *forkclijournal.Journal
+	chat    database.Chat
+	msg     database.ChatMessage
+}
+
+func newFixture(t *testing.T) fixture {
+	t.Helper()
+	db, _ := dbtestutil.NewDB(t)
+	clock := quartz.NewMock(t)
+	chat := dbgen.Chat(t, db, database.Chat{
+		OrganizationID:    dbgen.Organization(t, db, database.Organization{}).ID,
+		OwnerID:           dbgen.User(t, db, database.User{}).ID,
+		LastModelConfigID: dbgen.ChatModelConfig(t, db, database.ChatModelConfig{}).ID,
+	})
+	msg := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
+	return fixture{db: db, clock: clock, journal: forkclijournal.New(db, clock, time.Minute), chat: chat, msg: msg}
+}
+
+func (f fixture) start(input string, replaySafe bool) forkclijournal.Start {
+	return forkclijournal.Start{
+		Key: forkclitool.JournalKey{
+			OrganizationID:     f.chat.OrganizationID,
+			ChatID:             f.chat.ID,
+			AssistantMessageID: f.msg.ID,
+			ProviderCallID:     "call_bash",
+			RequestID:          uuid.New(),
+		},
+		ActorID:    f.chat.OwnerID,
+		ProcessID:  "proc-1",
+		ToolID:     "coder:list_templates",
+		Input:      json.RawMessage(input),
+		ReplaySafe: replaySafe,
+		Owner:      uuid.New(),
+	}
+}
+
+func completed(s forkclijournal.Start, text string) forkclitool.CallResult {
+	return forkclitool.CallResult{
+		Version: forkclitool.Version, RequestID: s.Key.RequestID, ToolID: s.ToolID,
+		Status: forkclitool.CallCompleted, Content: []forkclitool.Content{{Type: "text", Text: text}},
+	}
+}
+
+// events returns the chat's events and checks that chat_seq has no gap and
+// that each call's events follow the contract's transitions.
+func (f fixture) events(ctx context.Context, t *testing.T) []forkdb.ChatNestedCallEvent {
+	t.Helper()
+	fdb, err := forkdb.From(f.db)
+	require.NoError(t, err)
+	events, err := fdb.ListChatNestedCallEvents(ctx, forkdb.ListChatNestedCallEventsParams{ChatID: f.chat.ID, LimitCount: 1000})
+	require.NoError(t, err)
+	cursor, err := fdb.GetChatNestedCallCursor(ctx, f.chat.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, len(events), cursor, "chat_seq has no gap")
+	last := map[uuid.UUID]forkdb.ChatNestedCallEvent{}
+	for i, e := range events {
+		require.EqualValues(t, i+1, e.ChatSeq)
+		prev, ok := last[e.RequestID]
+		require.Equal(t, prev.Seq+1, e.Seq, "seq grows by one per call")
+		var prevState forkclitool.EventState
+		if ok {
+			prevState = forkclitool.EventState(prev.State)
+		}
+		require.True(t, forkclitool.ValidTransition(prevState, forkclitool.EventState(e.State)), "%s after %s", e.State, prevState)
+		last[e.RequestID] = e
+	}
+	return events
+}
+
+func (f fixture) call(ctx context.Context, t *testing.T, s forkclijournal.Start) forkdb.ChatNestedCall {
+	t.Helper()
+	fdb, err := forkdb.From(f.db)
+	require.NoError(t, err)
+	row, err := fdb.GetChatNestedCall(ctx, forkdb.GetChatNestedCallParams{RequestID: s.Key.RequestID, ChatID: s.Key.ChatID})
+	require.NoError(t, err)
+	return row
+}
+
+func states(events []forkdb.ChatNestedCallEvent, requestID uuid.UUID) []forkclitool.EventState {
+	var out []forkclitool.EventState
+	for _, e := range events {
+		if e.RequestID == requestID {
+			out = append(out, forkclitool.EventState(e.State))
+		}
+	}
+	return out
+}
+
+// TestReplay proves a retry of a finished call returns the recorded result
+// without a dispatch, and that the journal leaves the transcript alone.
+func TestReplay(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	before, err := f.db.GetChatByID(ctx, f.chat.ID)
+	require.NoError(t, err)
+
+	s := f.start(`{"q":1}`, false)
+	claim, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.Dispatch, claim.Decision)
+	result := completed(s, "two templates")
+	require.NoError(t, f.journal.Finish(ctx, s.Key, claim.Fence, result))
+	require.NoError(t, f.journal.Finish(ctx, s.Key, claim.Fence, result), "a repeat of the outcome is accepted")
+	other := completed(s, "three templates")
+	require.ErrorIs(t, f.journal.Finish(ctx, s.Key, claim.Fence, other), forkclijournal.ErrConflict)
+
+	for range 2 {
+		claim, err = f.journal.Begin(ctx, s)
+		require.NoError(t, err)
+		require.Equal(t, forkclijournal.Replay, claim.Decision)
+		require.Equal(t, result, claim.Result)
+	}
+	events := f.events(ctx, t)
+	require.Equal(t, []forkclitool.EventState{"started", "completed"}, states(events, s.Key.RequestID))
+
+	after, err := f.db.GetChatByID(ctx, f.chat.ID)
+	require.NoError(t, err)
+	require.Equal(t, before.HistoryVersion, after.HistoryVersion, "the journal does not change history_version")
+	msgs, err := f.db.GetChatMessagesByChatID(ctx, database.GetChatMessagesByChatIDParams{ChatID: f.chat.ID})
+	require.NoError(t, err)
+	require.Len(t, msgs, 1, "the journal adds no chat message")
+}
+
+// TestBinding proves a request ID binds one immutable call, and that two
+// identical calls with their own request IDs are two calls.
+func TestBinding(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	s := f.start(`{"q":1}`, true)
+	_, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	for name, change := range map[string]func(*forkclijournal.Start){
+		"input":         func(s *forkclijournal.Start) { s.Input = json.RawMessage(`{"q":2}`) },
+		"tool":          func(s *forkclijournal.Start) { s.ToolID = "coder:delete_workspace" },
+		"provider call": func(s *forkclijournal.Start) { s.Key.ProviderCallID = "call_other" },
+		"actor":         func(s *forkclijournal.Start) { s.ActorID = uuid.New() },
+		"process":       func(s *forkclijournal.Start) { s.ProcessID = "proc-2" },
+	} {
+		changed := s
+		change(&changed)
+		_, err := f.journal.Begin(ctx, changed)
+		require.ErrorIs(t, err, forkclijournal.ErrBindingMismatch, name)
+	}
+
+	twin := s
+	twin.Key.RequestID = uuid.New()
+	claim, err := f.journal.Begin(ctx, twin)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.Dispatch, claim.Decision, "an identical call is a new call")
+
+	user := dbgen.ChatMessage(t, f.db, database.ChatMessage{ChatID: f.chat.ID, Role: database.ChatMessageRoleUser})
+	wrong := f.start(`{}`, true)
+	wrong.Key.AssistantMessageID = user.ID
+	_, err = f.journal.Begin(ctx, wrong)
+	require.ErrorIs(t, err, forkclijournal.ErrNotFound)
+	require.Equal(t, forkclitool.ErrorInvalidInput, forkclijournal.CallError(err).Code)
+}
+
+// TestTakeover proves a live lease makes a retry busy, that a replay safe
+// call is dispatched again after its owner is lost, and that the lost
+// owner's late result is fenced out.
+func TestTakeover(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	s := f.start(`{"q":1}`, true)
+	first, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	_, err = f.journal.Begin(ctx, s)
+	require.ErrorIs(t, err, forkclijournal.ErrBusy)
+	require.True(t, forkclijournal.CallError(err).Retryable)
+
+	f.clock.Advance(30 * time.Second)
+	require.NoError(t, f.journal.Renew(ctx, s.Key, first.Fence))
+	f.clock.Advance(45 * time.Second)
+	_, err = f.journal.Begin(ctx, s)
+	require.ErrorIs(t, err, forkclijournal.ErrBusy, "a renewed lease holds")
+
+	f.clock.Advance(time.Minute)
+	second, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.Dispatch, second.Decision)
+	require.Equal(t, first.Fence+1, second.Fence)
+
+	require.ErrorIs(t, f.journal.Finish(ctx, s.Key, first.Fence, completed(s, "late")), forkclijournal.ErrFenced)
+	require.ErrorIs(t, f.journal.Renew(ctx, s.Key, first.Fence), forkclijournal.ErrFenced)
+	require.NoError(t, f.journal.Finish(ctx, s.Key, second.Fence, completed(s, "new owner")))
+	claim, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	require.Equal(t, "new owner", claim.Result.Content[0].Text)
+}
+
+// TestLostEffect proves a lost call that is not replay safe ends uncertain
+// and never runs again.
+func TestLostEffect(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	unsafe := f.start(`{"name":"ws"}`, false)
+	first, err := f.journal.Begin(ctx, unsafe)
+	require.NoError(t, err)
+	// The worker crashes after the effect and before the result.
+	f.clock.Advance(2 * time.Minute)
+	for range 2 {
+		claim, err := f.journal.Begin(ctx, unsafe)
+		require.NoError(t, err)
+		require.Equal(t, forkclijournal.Replay, claim.Decision, "an uncertain call never runs again")
+		require.Equal(t, forkclitool.CallUncertain, claim.Result.Status)
+		require.False(t, claim.Result.Error.Retryable)
+	}
+	require.ErrorIs(t, f.journal.Finish(ctx, unsafe.Key, first.Fence, completed(unsafe, "late")), forkclijournal.ErrFenced)
+
+	events := f.events(ctx, t)
+	require.Equal(t, []forkclitool.EventState{"started", "uncertain"}, states(events, unsafe.Key.RequestID))
+}
+
+// TestDeny proves a call refused before it started is recorded once.
+func TestDeny(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	s := f.start(`{}`, false)
+	cerr := forkclitool.NewError(forkclitool.ErrorDenied, "plan mode")
+	result, err := f.journal.Deny(ctx, s, cerr)
+	require.NoError(t, err)
+	require.Equal(t, forkclitool.CallDenied, result.Status)
+	again, err := f.journal.Deny(ctx, s, cerr)
+	require.NoError(t, err)
+	require.Equal(t, result, again)
+	claim, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.Replay, claim.Decision)
+	events := f.events(ctx, t)
+	require.Equal(t, []forkclitool.EventState{"denied"}, states(events, s.Key.RequestID))
+	var cerrGot forkclitool.Error
+	require.NoError(t, json.Unmarshal(events[0].Error.RawMessage, &cerrGot))
+	require.Equal(t, forkclitool.ErrorDenied, cerrGot.Code)
+}
+
+// TestRedaction proves stored payloads drop secrets and stay bounded, while
+// the digest of the raw input still binds a retry.
+func TestRedaction(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	s := f.start(`{"name":"ws","api_key":"sk-secret"}`, true)
+	claim, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	result := completed(s, strings.Repeat("x", 300<<10))
+	result.Content = append(result.Content, forkclitool.Content{Type: "json", JSON: json.RawMessage(`{"token":"t-secret"}`)})
+	result.Error = forkclitool.NewError(forkclitool.ErrorToolFailed, strings.Repeat("e", 4<<10))
+	require.NoError(t, f.journal.Finish(ctx, s.Key, claim.Fence, result))
+
+	_, err = f.journal.Begin(ctx, s)
+	require.NoError(t, err, "the raw input still binds the retry")
+	row := f.call(ctx, t, s)
+	require.NotContains(t, string(row.Input.RawMessage), "sk-secret")
+	require.Contains(t, string(row.Input.RawMessage), `"name"`)
+	var stored forkclitool.CallResult
+	require.NoError(t, json.Unmarshal(row.Result.RawMessage, &stored))
+	require.Empty(t, stored.Content, "an oversized result keeps only its status")
+	require.Contains(t, stored.Notices[0], "not stored")
+	require.Len(t, stored.Error.Message, 1<<10)
+
+	small := f.start(`{}`, true)
+	claim, err = f.journal.Begin(ctx, small)
+	require.NoError(t, err)
+	secret := completed(small, "ok")
+	secret.Content = append(secret.Content, forkclitool.Content{Type: "json", JSON: json.RawMessage(`{"token":"t-secret"}`)})
+	require.NoError(t, f.journal.Finish(ctx, small.Key, claim.Fence, secret))
+	claim, err = f.journal.Begin(ctx, small)
+	require.NoError(t, err)
+	encoded, err := json.Marshal(claim.Result)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "t-secret")
+}
+
+// TestConcurrent proves concurrent calls of one chat get distinct, ordered
+// chat_seq values, and that a request ID sent twice at once runs once.
+func TestConcurrent(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	const scripts = 8
+	var wg sync.WaitGroup
+	dup := f.start(`{}`, true)
+	decisions := make(chan error, scripts)
+	for i := range scripts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s := f.start(`{}`, true)
+			if i%2 == 0 {
+				s = dup
+			}
+			claim, err := f.journal.Begin(ctx, s)
+			if err == nil {
+				err = f.journal.Finish(ctx, s.Key, claim.Fence, completed(s, "ok"))
+			}
+			if s.Key.RequestID == dup.Key.RequestID {
+				decisions <- err
+			} else {
+				assert.NoError(t, err)
+			}
+		}()
+	}
+	wg.Wait()
+	close(decisions)
+	ran := 0
+	for err := range decisions {
+		if err == nil {
+			ran++
+			continue
+		}
+		require.ErrorIs(t, err, forkclijournal.ErrBusy)
+	}
+	require.GreaterOrEqual(t, ran, 1)
+	events := f.events(ctx, t)
+	require.Equal(t, []forkclitool.EventState{"started", "completed"}, states(events, dup.Key.RequestID), "the duplicate ran once")
+}
