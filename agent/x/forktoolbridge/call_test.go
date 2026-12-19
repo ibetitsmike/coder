@@ -263,12 +263,23 @@ func TestCallFailures(t *testing.T) {
 	require.False(t, frame.Error.Retryable)
 	require.NotContains(t, frame.Error.Message, "link down")
 
-	id = c.send(forkclitool.MethodCall, newCall(`{}`))
+	bigCall := newCall(`{}`)
+	id = c.send(forkclitool.MethodCall, bigCall)
 	testutil.TryReceive(ctx, t, h.upstream.callCtx)
 	big := completed()
 	big.result.Content = []forkclitool.Content{{Type: "text", Text: strings.Repeat("x", int(testLimits.MaxResultBytes))}}
 	h.upstream.release <- big
-	c.requireError(id, forkclitool.ErrorUncertain)
+	// The oversized result is checked when the call ends, so only a small
+	// error is kept, and a resend gets it without a second run.
+	requireRan := func(id uint64) {
+		t.Helper()
+		frame := c.read()
+		require.Equal(t, id, frame.ID)
+		require.Equal(t, forkclitool.ErrorUncertain, frame.Error.Code)
+		require.Contains(t, frame.Error.Message, "the call ran")
+	}
+	requireRan(id)
+	requireRan(c.send(forkclitool.MethodCall, bigCall))
 
 	invalid := newCall(`{}`)
 	invalid.ToolID = "not a tool"
