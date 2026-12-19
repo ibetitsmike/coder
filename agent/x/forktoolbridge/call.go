@@ -83,7 +83,15 @@ func (c *conn) handleCall(params json.RawMessage) (any, *forkclitool.Error) {
 		return nil, cerr
 	}
 	// forward returns once the Server context ends, so this wait is bounded.
-	<-cl.done
+	// A closed connection stops waiting, and the call goes on for a resend.
+	select {
+	case <-cl.done:
+	case <-c.ctx.Done():
+		if c.s.ctx.Err() == nil {
+			return nil, forkclitool.NewError(forkclitool.ErrorUncertain, "the connection closed before the call ended")
+		}
+		<-cl.done
+	}
 	if cl.cerr != nil {
 		return nil, cl.cerr
 	}
@@ -121,7 +129,8 @@ func (s *Server) startCall(req forkclitool.CallRequest) (*call, *forkclitool.Err
 }
 
 // forward runs a call on the Server's context, so a closed connection does
-// not cancel it.
+// not cancel it. A retryable error means the call did not run, so its
+// RequestID is forgotten and a resend forwards it again.
 func (s *Server) forward(cl *call) {
 	defer s.wg.Done()
 	ctx, cancel := context.WithCancel(s.ctx)
@@ -141,10 +150,16 @@ func (s *Server) forward(cl *call) {
 
 	s.mu.Lock()
 	s.inFlight--
-	s.finished = append(s.finished, id)
-	if len(s.finished) > retainedResults {
-		s.calls[s.finished[0]] = forgotten
-		s.finished = s.finished[1:]
+	if cl.cerr != nil && cl.cerr.Code.Retryable() {
+		if s.calls[id] == cl {
+			delete(s.calls, id)
+		}
+	} else {
+		s.finished = append(s.finished, id)
+		if len(s.finished) > retainedResults {
+			s.calls[s.finished[0]] = forgotten
+			s.finished = s.finished[1:]
+		}
 	}
 	s.mu.Unlock()
 	close(cl.done)

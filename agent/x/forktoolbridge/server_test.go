@@ -35,6 +35,13 @@ type fakeUpstream struct {
 	cancels atomic.Int32
 	callCtx chan context.Context
 	release chan callOutcome
+	// whoamiCalls counts whoami requests.
+	whoamiCalls atomic.Int64
+	// whoamiVersion, when set, is the version whoami answers with.
+	whoamiVersion string
+	// whoamiCtx, when set, receives the context of each whoami, which then
+	// waits for it to end.
+	whoamiCtx chan context.Context
 }
 
 type callOutcome struct {
@@ -46,8 +53,23 @@ func newFakeUpstream() *fakeUpstream {
 	return &fakeUpstream{callCtx: make(chan context.Context, 8), release: make(chan callOutcome)}
 }
 
-func (*fakeUpstream) Whoami(context.Context, forkclitool.WhoamiRequest) (forkclitool.Whoami, error) {
+func (f *fakeUpstream) Whoami(ctx context.Context, _ forkclitool.WhoamiRequest) (forkclitool.Whoami, error) {
+	f.whoamiCalls.Add(1)
+	if f.whoamiCtx != nil {
+		f.whoamiCtx <- ctx
+		<-ctx.Done()
+		return forkclitool.Whoami{}, ctx.Err()
+	}
+	if f.whoamiVersion != "" {
+		return forkclitool.Whoami{Version: f.whoamiVersion}, nil
+	}
 	return forkclitool.Whoami{Version: forkclitool.Version}, nil
+}
+
+// fake returns the fakeUpstream of cfg, to set it up before Serve.
+func fake(cfg *forktoolbridge.Config) *fakeUpstream {
+	//nolint:forcetypeassert // The harness always uses a fakeUpstream.
+	return cfg.Upstream.(*fakeUpstream)
 }
 
 func (*fakeUpstream) List(context.Context, forkclitool.ListRequest) (forkclitool.ListResult, error) {
@@ -58,11 +80,11 @@ func (*fakeUpstream) Describe(context.Context, forkclitool.DescribeRequest) (for
 	return forkclitool.DescribeResult{}, forkclitool.NewError(forkclitool.ErrorUnknownTool, "no such tool")
 }
 
-func (u *fakeUpstream) Call(ctx context.Context, req forkclitool.CallRequest) (forkclitool.CallResult, error) {
-	u.calls.Add(1)
-	u.callCtx <- ctx
+func (f *fakeUpstream) Call(ctx context.Context, req forkclitool.CallRequest) (forkclitool.CallResult, error) {
+	f.calls.Add(1)
+	f.callCtx <- ctx
 	select {
-	case out := <-u.release:
+	case out := <-f.release:
 		if out.err == nil {
 			out.result.RequestID = req.RequestID
 		}
@@ -72,8 +94,8 @@ func (u *fakeUpstream) Call(ctx context.Context, req forkclitool.CallRequest) (f
 	}
 }
 
-func (u *fakeUpstream) Cancel(_ context.Context, req forkclitool.CancelRequest) (forkclitool.CancelResult, error) {
-	u.cancels.Add(1)
+func (f *fakeUpstream) Cancel(_ context.Context, req forkclitool.CancelRequest) (forkclitool.CancelResult, error) {
+	f.cancels.Add(1)
 	return forkclitool.CancelResult{Version: forkclitool.Version, RequestID: req.RequestID, Status: forkclitool.CallCanceled}, nil
 }
 
@@ -134,6 +156,37 @@ func newHarness(t *testing.T, mutate func(*forktoolbridge.Config)) *harness {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = h.server.Close() })
 	return h
+}
+
+// dialAdmitted dials until a connection is admitted, and returns it after
+// its hello.
+func (h *harness) dialAdmitted(t *testing.T) *client {
+	t.Helper()
+	var admitted *client
+	require.Eventually(t, func() bool {
+		conn, err := net.Dial("unix", h.path)
+		if err != nil {
+			return false
+		}
+		c := &client{t: t, conn: conn, r: bufio.NewReader(conn), limits: h.limits}
+		raw, _ := json.Marshal(forkclitool.Hello{Versions: []string{forkclitool.Version}})
+		line, _ := forkclitool.MarshalFrame(forkclitool.Frame{Version: forkclitool.Version, ID: 1, Method: forkclitool.MethodHello, Params: raw})
+		_ = conn.SetDeadline(time.Now().Add(testutil.WaitShort))
+		if _, err := conn.Write(line); err == nil {
+			if line, err = c.r.ReadBytes('\n'); err == nil {
+				if frame, err := forkclitool.UnmarshalFrame(line); err == nil && frame.ID == 1 && frame.Error == nil {
+					_ = conn.SetDeadline(time.Time{})
+					admitted = c
+					return true
+				}
+			}
+		}
+		_ = conn.Close()
+		return false
+	}, testutil.WaitShort, testutil.IntervalFast)
+	t.Cleanup(func() { _ = admitted.conn.Close() })
+	admitted.next = 1
+	return admitted
 }
 
 type client struct {
@@ -299,6 +352,66 @@ func TestPeerCheckedOnEveryRequest(t *testing.T) {
 	})
 	r := rejected.dial(t)
 	r.requireClosed()
+}
+
+func TestDisconnectCancelsRequests(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(cfg *forktoolbridge.Config) {
+		cfg.MaxConns = 1
+		fake(cfg).whoamiCtx = make(chan context.Context, 1)
+	})
+	c := h.dial(t)
+	c.hello()
+	c.send(forkclitool.MethodWhoami, forkclitool.WhoamiRequest{Version: forkclitool.Version})
+	ctx := testutil.RequireReceive(testutil.Context(t, testutil.WaitShort), t, h.upstream.whoamiCtx)
+	require.NoError(t, c.conn.Close())
+	testutil.TryReceive(testutil.Context(t, testutil.WaitShort), t, ctx.Done())
+
+	// The closed connection no longer counts against MaxConns.
+	h.dialAdmitted(t)
+}
+
+func TestSlowReaderStopsReading(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(cfg *forktoolbridge.Config) {
+		// One result is larger than the socket buffers, so the first
+		// response write blocks until the client reads.
+		cfg.Limits.MaxResultBytes = 1 << 20
+		fake(cfg).whoamiVersion = strings.Repeat("v", 1<<19)
+	})
+	c := h.dial(t)
+	c.hello()
+
+	// maxReplies is the server's reply slot count for whoami, which is
+	// maxReadRequests.
+	const maxReplies = 4
+	const total uint64 = 20
+	var requests []byte
+	for i := range total {
+		line, err := forkclitool.MarshalFrame(forkclitool.Frame{
+			Version: forkclitool.Version, ID: i + 100, Method: forkclitool.MethodWhoami,
+			Params: json.RawMessage(`{"version":"` + forkclitool.Version + `"}`),
+		})
+		require.NoError(t, err)
+		requests = append(requests, line...)
+	}
+	written := make(chan error, 1)
+	go func() {
+		_, err := c.conn.Write(requests)
+		written <- err
+	}()
+
+	// While nothing reads the responses, the server stops taking requests
+	// once every reply slot waits to write.
+	require.Eventually(t, func() bool { return h.upstream.whoamiCalls.Load() >= maxReplies }, testutil.WaitShort, testutil.IntervalFast)
+	require.Never(t, func() bool { return h.upstream.whoamiCalls.Load() > maxReplies }, testutil.IntervalSlow, testutil.IntervalFast)
+	for range total {
+		frame := c.read()
+		if frame.Error != nil {
+			require.Equal(t, forkclitool.ErrorBusy, frame.Error.Code)
+		}
+	}
+	require.NoError(t, testutil.RequireReceive(testutil.Context(t, testutil.WaitShort), t, written))
 }
 
 func TestConnectionCap(t *testing.T) {
