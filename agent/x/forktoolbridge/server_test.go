@@ -42,6 +42,9 @@ type fakeUpstream struct {
 	// whoamiCtx, when set, receives the context of each whoami, which then
 	// waits for it to end.
 	whoamiCtx chan context.Context
+	// cancelCtx, when set, receives the context of each cancel, which then
+	// waits for it to end.
+	cancelCtx chan context.Context
 }
 
 type callOutcome struct {
@@ -94,8 +97,13 @@ func (f *fakeUpstream) Call(ctx context.Context, req forkclitool.CallRequest) (f
 	}
 }
 
-func (f *fakeUpstream) Cancel(_ context.Context, req forkclitool.CancelRequest) (forkclitool.CancelResult, error) {
+func (f *fakeUpstream) Cancel(ctx context.Context, req forkclitool.CancelRequest) (forkclitool.CancelResult, error) {
 	f.cancels.Add(1)
+	if f.cancelCtx != nil {
+		f.cancelCtx <- ctx
+		<-ctx.Done()
+		return forkclitool.CancelResult{}, ctx.Err()
+	}
 	return forkclitool.CancelResult{Version: forkclitool.Version, RequestID: req.RequestID, Status: forkclitool.CallCanceled}, nil
 }
 

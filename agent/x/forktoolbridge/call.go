@@ -61,7 +61,7 @@ func (c *conn) handleCancel(params json.RawMessage) (any, *forkclitool.Error) {
 	if req.RequestID == uuid.Nil || !slices.Contains(cancelReasons, req.Reason) {
 		return nil, forkclitool.NewError(forkclitool.ErrorUsage, "invalid cancel request")
 	}
-	return readResult(c.s.cfg.Upstream.Cancel(c.s.ctx, req))
+	return readResult(c.s.cfg.Upstream.Cancel(c.ctx, req))
 }
 
 func (c *conn) handleCall(params json.RawMessage) (any, *forkclitool.Error) {

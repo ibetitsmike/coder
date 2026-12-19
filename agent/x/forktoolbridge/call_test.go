@@ -1,6 +1,7 @@
 package forktoolbridge_test
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"strings"
@@ -213,6 +214,25 @@ func TestClosedConnectionLeavesCallRunning(t *testing.T) {
 	require.Equal(t, id, frame.ID)
 	require.Nil(t, frame.Error)
 	require.EqualValues(t, 1, h.upstream.calls.Load())
+}
+
+func TestDisconnectCancelsCancel(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(cfg *forktoolbridge.Config) {
+		cfg.MaxConns = 1
+		fake(cfg).cancelCtx = make(chan context.Context, 1)
+	})
+	c := h.dial(t)
+	c.hello()
+	c.send(forkclitool.MethodCancel, forkclitool.CancelRequest{
+		Version: forkclitool.Version, RequestID: uuid.New(), Reason: forkclitool.CancelSignal,
+	})
+	ctx := testutil.RequireReceive(testutil.Context(t, testutil.WaitShort), t, h.upstream.cancelCtx)
+	require.NoError(t, c.conn.Close())
+	testutil.TryReceive(testutil.Context(t, testutil.WaitShort), t, ctx.Done())
+
+	// The closed connection no longer counts against MaxConns.
+	h.dialAdmitted(t)
 }
 
 func TestCallFailures(t *testing.T) {
