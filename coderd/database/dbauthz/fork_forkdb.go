@@ -394,6 +394,87 @@ func (f *forkQuerier) GetChatNoteCall(ctx context.Context, arg forkdb.GetChatNot
 	return f.db.GetChatNoteCall(ctx, arg)
 }
 
+// AppendChatNestedCallEvent authorizes as an update of the owning chat.
+func (f *forkQuerier) AppendChatNestedCallEvent(ctx context.Context, arg forkdb.AppendChatNestedCallEventParams) (forkdb.ChatNestedCallEvent, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatNestedCallEvent{}, err
+	}
+	return f.db.AppendChatNestedCallEvent(ctx, arg)
+}
+
+// GetChatNestedCall authorizes through the owning chat.
+func (f *forkQuerier) GetChatNestedCall(ctx context.Context, arg forkdb.GetChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return forkdb.ChatNestedCall{}, err
+	}
+	return f.db.GetChatNestedCall(ctx, arg)
+}
+
+// GetChatNestedCallCursor authorizes through the owning chat.
+func (f *forkQuerier) GetChatNestedCallCursor(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {
+		return 0, err
+	}
+	return f.db.GetChatNestedCallCursor(ctx, chatID)
+}
+
+// GetChatNestedCallForUpdate locks the call for a write, so it authorizes as
+// an update of the owning chat.
+func (f *forkQuerier) GetChatNestedCallForUpdate(ctx context.Context, arg forkdb.GetChatNestedCallForUpdateParams) (forkdb.ChatNestedCall, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatNestedCall{}, err
+	}
+	return f.db.GetChatNestedCallForUpdate(ctx, arg)
+}
+
+// InsertChatNestedCall authorizes as an update of the owning chat.
+func (f *forkQuerier) InsertChatNestedCall(ctx context.Context, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatNestedCall{}, err
+	}
+	return f.db.InsertChatNestedCall(ctx, arg)
+}
+
+// ListChatNestedCallEvents authorizes through the owning chat.
+func (f *forkQuerier) ListChatNestedCallEvents(ctx context.Context, arg forkdb.ListChatNestedCallEventsParams) ([]forkdb.ChatNestedCallEvent, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatNestedCallEvents(ctx, arg)
+}
+
+// ListChatNestedCalls authorizes through the owning chat.
+func (f *forkQuerier) ListChatNestedCalls(ctx context.Context, arg forkdb.ListChatNestedCallsParams) ([]forkdb.ChatNestedCall, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatNestedCalls(ctx, arg)
+}
+
+// ListChatNestedCallsLeaseExpired reads calls of every chat, so it is
+// system-only.
+func (f *forkQuerier) ListChatNestedCallsLeaseExpired(ctx context.Context, arg forkdb.ListChatNestedCallsLeaseExpiredParams) ([]forkdb.ChatNestedCall, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceSystem); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatNestedCallsLeaseExpired(ctx, arg)
+}
+
+func (f *forkQuerier) PurgeChatNestedCallPayloads(ctx context.Context, arg forkdb.PurgeChatNestedCallPayloadsParams) (int64, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionDelete, rbac.ResourceSystem); err != nil {
+		return 0, err
+	}
+	return f.db.PurgeChatNestedCallPayloads(ctx, arg)
+}
+
+// UpdateChatNestedCall authorizes as an update of the owning chat.
+func (f *forkQuerier) UpdateChatNestedCall(ctx context.Context, arg forkdb.UpdateChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatNestedCall{}, err
+	}
+	return f.db.UpdateChatNestedCall(ctx, arg)
+}
+
 // GetChatTodosByChatID authorizes through the owning chat.
 func (f *forkQuerier) GetChatTodosByChatID(ctx context.Context, chatID uuid.UUID) (forkdb.ChatTodo, error) {
 	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {
