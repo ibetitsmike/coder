@@ -3,6 +3,7 @@ package forkclitool_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -72,7 +73,8 @@ func requireStrict[T any](t *testing.T, raw []byte) T {
 	decoder.DisallowUnknownFields()
 	var value T
 	require.NoError(t, decoder.Decode(&value))
-	require.False(t, decoder.More(), "trailing data")
+	_, err := decoder.Token()
+	require.ErrorIs(t, err, io.EOF, "trailing data")
 	encoded, err := json.Marshal(value)
 	require.NoError(t, err)
 	require.JSONEq(t, string(raw), string(encoded))
@@ -297,7 +299,14 @@ func TestFixtures(t *testing.T) {
 			_, err := forkclitool.UnmarshalFrame([]byte(line))
 			require.Error(t, err, line)
 		}
-		_, err := forkclitool.MarshalFrame(forkclitool.Frame{Version: forkclitool.Version, ID: 1})
+		const valid = `{"version":"coder-tool/v1","id":1,"result":{}}`
+		_, err := forkclitool.UnmarshalFrame([]byte(valid + " \n"))
+		require.NoError(t, err)
+		for _, trailing := range []string{"]", "}", " ]", "{}", "1"} {
+			_, err := forkclitool.UnmarshalFrame([]byte(valid + trailing))
+			require.ErrorContains(t, err, "trailing data", trailing)
+		}
+		_, err = forkclitool.MarshalFrame(forkclitool.Frame{Version: forkclitool.Version, ID: 1})
 		require.Error(t, err)
 	})
 

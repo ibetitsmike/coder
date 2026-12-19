@@ -227,6 +227,8 @@
     "{\"version\":\"coder-tool/v1\",\"id\":1,\"params\":{},\"result\":{}}",
     "{\"version\":\"coder-tool/v1\",\"id\":1,\"result\":{},\"token\":\"x\"}",
     "{\"version\":\"coder-tool/v1\",\n\"id\":1,\"result\":{}}",
-    "{\"version\":\"coder-tool/v1\",\"id\":1,\"result\":{}}{\"version\":\"coder-tool/v1\",\"id\":2,\"result\":{}}"
+    "{\"version\":\"coder-tool/v1\",\"id\":1,\"result\":{}}{\"version\":\"coder-tool/v1\",\"id\":2,\"result\":{}}",
+    "{\"version\":\"coder-tool/v1\",\"id\":1,\"result\":{}}]",
+    "{\"version\":\"coder-tool/v1\",\"id\":1,\"result\":{}}}"
   ]
 }
