@@ -28,8 +28,14 @@ var testLimits = forkclitool.Limits{
 	CallTimeoutMS:      60_000,
 }
 
-// fakeUpstream answers whoami and fails list and describe.
+// fakeUpstream records forwarded requests. Calls block on release until the
+// test sends a result.
 type fakeUpstream struct {
+	calls   atomic.Int32
+	cancels atomic.Int32
+	callCtx chan context.Context
+	release chan callOutcome
+	// whoamiCalls counts whoami requests.
 	whoamiCalls atomic.Int64
 	// whoamiVersion, when set, is the version whoami answers with.
 	whoamiVersion string
@@ -38,8 +44,13 @@ type fakeUpstream struct {
 	whoamiCtx chan context.Context
 }
 
+type callOutcome struct {
+	result forkclitool.CallResult
+	err    error
+}
+
 func newFakeUpstream() *fakeUpstream {
-	return &fakeUpstream{}
+	return &fakeUpstream{callCtx: make(chan context.Context, 8), release: make(chan callOutcome)}
 }
 
 func (f *fakeUpstream) Whoami(ctx context.Context, _ forkclitool.WhoamiRequest) (forkclitool.Whoami, error) {
@@ -67,6 +78,25 @@ func (*fakeUpstream) List(context.Context, forkclitool.ListRequest) (forkclitool
 
 func (*fakeUpstream) Describe(context.Context, forkclitool.DescribeRequest) (forkclitool.DescribeResult, error) {
 	return forkclitool.DescribeResult{}, forkclitool.NewError(forkclitool.ErrorUnknownTool, "no such tool")
+}
+
+func (f *fakeUpstream) Call(ctx context.Context, req forkclitool.CallRequest) (forkclitool.CallResult, error) {
+	f.calls.Add(1)
+	f.callCtx <- ctx
+	select {
+	case out := <-f.release:
+		if out.err == nil {
+			out.result.RequestID = req.RequestID
+		}
+		return out.result, out.err
+	case <-ctx.Done():
+		return forkclitool.CallResult{}, ctx.Err()
+	}
+}
+
+func (f *fakeUpstream) Cancel(_ context.Context, req forkclitool.CancelRequest) (forkclitool.CancelResult, error) {
+	f.cancels.Add(1)
+	return forkclitool.CancelResult{Version: forkclitool.Version, RequestID: req.RequestID, Status: forkclitool.CallCanceled}, nil
 }
 
 // fakeVerifier admits every peer. Setting deny fails each later Check.
@@ -126,6 +156,37 @@ func newHarness(t *testing.T, mutate func(*forktoolbridge.Config)) *harness {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = h.server.Close() })
 	return h
+}
+
+// dialAdmitted dials until a connection is admitted, and returns it after
+// its hello.
+func (h *harness) dialAdmitted(t *testing.T) *client {
+	t.Helper()
+	var admitted *client
+	require.Eventually(t, func() bool {
+		conn, err := net.Dial("unix", h.path)
+		if err != nil {
+			return false
+		}
+		c := &client{t: t, conn: conn, r: bufio.NewReader(conn), limits: h.limits}
+		raw, _ := json.Marshal(forkclitool.Hello{Versions: []string{forkclitool.Version}})
+		line, _ := forkclitool.MarshalFrame(forkclitool.Frame{Version: forkclitool.Version, ID: 1, Method: forkclitool.MethodHello, Params: raw})
+		_ = conn.SetDeadline(time.Now().Add(testutil.WaitShort))
+		if _, err := conn.Write(line); err == nil {
+			if line, err = c.r.ReadBytes('\n'); err == nil {
+				if frame, err := forkclitool.UnmarshalFrame(line); err == nil && frame.ID == 1 && frame.Error == nil {
+					_ = conn.SetDeadline(time.Time{})
+					admitted = c
+					return true
+				}
+			}
+		}
+		_ = conn.Close()
+		return false
+	}, testutil.WaitShort, testutil.IntervalFast)
+	t.Cleanup(func() { _ = admitted.conn.Close() })
+	admitted.next = 1
+	return admitted
 }
 
 type client struct {
@@ -307,28 +368,7 @@ func TestDisconnectCancelsRequests(t *testing.T) {
 	testutil.TryReceive(testutil.Context(t, testutil.WaitShort), t, ctx.Done())
 
 	// The closed connection no longer counts against MaxConns.
-	hello, err := forkclitool.MarshalFrame(forkclitool.Frame{
-		Version: forkclitool.Version, ID: 1, Method: forkclitool.MethodHello,
-		Params: json.RawMessage(`{"versions":["` + forkclitool.Version + `"]}`),
-	})
-	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		next, err := net.Dial("unix", h.path)
-		if err != nil {
-			return false
-		}
-		defer next.Close()
-		_ = next.SetDeadline(time.Now().Add(testutil.WaitShort))
-		if _, err := next.Write(hello); err != nil {
-			return false
-		}
-		line, err := bufio.NewReader(next).ReadBytes('\n')
-		if err != nil {
-			return false
-		}
-		frame, err := forkclitool.UnmarshalFrame(line)
-		return err == nil && frame.ID == 1 && frame.Error == nil
-	}, testutil.WaitShort, testutil.IntervalFast)
+	h.dialAdmitted(t)
 }
 
 func TestSlowReaderStopsReading(t *testing.T) {
@@ -342,7 +382,8 @@ func TestSlowReaderStopsReading(t *testing.T) {
 	c := h.dial(t)
 	c.hello()
 
-	// maxReplies is the server's reply slot count, maxReadRequests.
+	// maxReplies is the server's reply slot count for whoami, which is
+	// maxReadRequests.
 	const maxReplies = 4
 	const total uint64 = 20
 	var requests []byte
