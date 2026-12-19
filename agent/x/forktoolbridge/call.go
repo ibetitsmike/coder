@@ -16,7 +16,8 @@ import (
 
 const (
 	// maxCancelRequests bounds cancel requests in flight on one connection.
-	// The reader waits for a slot, so a cancel is never rejected as busy.
+	// Cancels have their own slots, so calls in flight never make a cancel
+	// busy. One more cancel is busy, so the reader never waits.
 	maxCancelRequests = 4
 	// maxCalls bounds the calls one Server starts, so the request IDs it
 	// remembers stay bounded.
