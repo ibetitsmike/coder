@@ -918,7 +918,7 @@ func TestBuildTurnEnvironmentToolPolicy(t *testing.T) {
 		database.WorkspaceAgentContextBodyKindAcpHarness, acpBody)
 	parent := dbgen.Chat(t, db, database.Chat{OrganizationID: org.ID, OwnerID: user.ID, LastModelConfigID: modelConfig.ID})
 	// Children load inline MCP servers from the root chat; this one does not allow sub-agents.
-	dbgen.ChatMCPServer(t, db, database.ChatMCPServer{ChatID: parent.ID, Slug: "inline", Url: echoURL})
+	parentInline := dbgen.ChatMCPServer(t, db, database.ChatMCPServer{ChatID: parent.ID, Slug: "inline", Url: echoURL})
 	// A stored enabled=false must not remove the advisor from root chats.
 	advisorConfig, err := json.Marshal(codersdk.AdvisorConfig{Enabled: false, MaxUsesPerRun: 3, MaxOutputTokens: 1024})
 	require.NoError(t, err)
@@ -1115,8 +1115,9 @@ func TestBuildTurnEnvironmentToolPolicy(t *testing.T) {
 			}
 			created, err := chatstate.CreateChat(ctx, db, ps, input)
 			require.NoError(t, err)
+			inlineID := parentInline.ID
 			if !tt.child {
-				dbgen.ChatMCPServer(t, db, database.ChatMCPServer{ChatID: created.Chat.ID, Slug: "inline", Url: echoURL})
+				inlineID = dbgen.ChatMCPServer(t, db, database.ChatMCPServer{ChatID: created.Chat.ID, Slug: "inline", Url: echoURL}).ID
 			}
 
 			chat, messages := created.Chat, created.InitialMessages
@@ -1206,6 +1207,7 @@ func TestBuildTurnEnvironmentToolPolicy(t *testing.T) {
 			} else {
 				require.Empty(t, env.ExclusiveToolNames)
 			}
+			requireForkCLIProjection(t, env, map[uuid.UUID]forkCLISource{inlineID: forkCLISourceMCPInline}, offered)
 
 			var system strings.Builder
 			for _, message := range env.Prompt {
