@@ -112,8 +112,19 @@ func (d *forkCLIDispatcher) Dispatch(ctx context.Context, inv forkCLIInvocation)
 		return fail(forkclitool.CallError, forkclitool.ErrorInvalidInput, forkCLIResultText(rejected[0].Result))
 	}
 
+	canceled := func() forkCLIOutcome {
+		return fail(forkclitool.CallCanceled, forkclitool.ErrorCanceled, "the call was canceled before it started")
+	}
+	if ctx.Err() != nil {
+		return canceled()
+	}
 	out := forkCLIOutcome{}
 	preflight, err := d.Hooks.PreflightPendingToolCalls(ctx, d.HookChat, []fantasy.ToolCallContent{call})
+	// A hook that fails because the caller gave up is a cancellation, not a
+	// hook dispatch failure that fails the turn.
+	if err != nil && ctx.Err() != nil {
+		return canceled()
+	}
 	if err != nil {
 		out = fail(forkclitool.CallError, forkclitool.ErrorInternal, "pre_tool_use hook dispatch failed")
 		out.Err = chathooks.GenerationDispatchError(agenthooks.EventPreToolUse, err)

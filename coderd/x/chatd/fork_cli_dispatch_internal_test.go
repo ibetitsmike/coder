@@ -608,6 +608,44 @@ func TestForkCLIDispatchCancel(t *testing.T) {
 		require.Nil(t, outcome.Billed)
 	})
 
+	t.Run("BeforeStartWithHooks", func(t *testing.T) {
+		t.Parallel()
+		hooks, consumer := newForkCLIHookTrigger(t, nil)
+		tool := newForkCLITestTool("plain")
+		d := newForkCLITestDispatcher(t, hooks, tool)
+		ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitShort))
+		cancel()
+
+		outcome := d.Dispatch(ctx, forkCLITestCall("plain", `{}`))
+
+		requireForkCLIError(t, outcome, forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+		require.NoError(t, outcome.Err)
+		require.Empty(t, consumer.recorded())
+		require.Empty(t, tool.calls())
+	})
+
+	t.Run("DuringPreToolUseHook", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitShort))
+		release := make(chan struct{})
+		hooks, consumer := newForkCLIHookTrigger(t, func(forkCLIHookEvent) (int, string) {
+			cancel()
+			<-release
+			return http.StatusOK, "{}"
+		})
+		t.Cleanup(func() { close(release) })
+		tool := newForkCLITestTool("plain")
+		d := newForkCLITestDispatcher(t, hooks, tool)
+
+		outcome := d.Dispatch(ctx, forkCLITestCall("plain", `{}`))
+
+		requireForkCLIError(t, outcome, forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+		require.NoError(t, outcome.Err)
+		require.Len(t, consumer.recorded(), 1)
+		require.Empty(t, tool.calls())
+		require.Nil(t, outcome.Billed)
+	})
+
 	t.Run("AfterStart", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitShort))
