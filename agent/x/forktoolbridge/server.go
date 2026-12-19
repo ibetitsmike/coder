@@ -331,12 +331,7 @@ func (c *conn) serve() {
 		case !hello:
 			c.respondError(frame.ID, forkclitool.NewError(forkclitool.ErrorUsage, "the first request must be hello"))
 		case frame.Method == forkclitool.MethodCancel:
-			select {
-			case c.cancels.requests <- struct{}{}:
-			case <-c.s.ctx.Done():
-				return
-			}
-			c.run(c.cancels, frame)
+			c.acquire(c.cancels, frame)
 		case frame.Method == forkclitool.MethodCall:
 			c.acquire(c.calls, frame)
 		default:

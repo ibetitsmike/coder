@@ -218,19 +218,31 @@ func TestClosedConnectionLeavesCallRunning(t *testing.T) {
 
 func TestDisconnectCancelsCancel(t *testing.T) {
 	t.Parallel()
+	// maxCancels is the server's cancel slot count per connection.
+	const maxCancels = 4
 	h := newHarness(t, func(cfg *forktoolbridge.Config) {
 		cfg.MaxConns = 1
-		fake(cfg).cancelCtx = make(chan context.Context, 1)
+		fake(cfg).cancelCtx = make(chan context.Context, maxCancels)
 	})
 	c := h.dial(t)
 	c.hello()
-	c.send(forkclitool.MethodCancel, forkclitool.CancelRequest{
-		Version: forkclitool.Version, RequestID: uuid.New(), Reason: forkclitool.CancelSignal,
-	})
-	ctx := testutil.RequireReceive(testutil.Context(t, testutil.WaitShort), t, h.upstream.cancelCtx)
-	require.NoError(t, c.conn.Close())
-	testutil.TryReceive(testutil.Context(t, testutil.WaitShort), t, ctx.Done())
+	cancel := func() uint64 {
+		return c.send(forkclitool.MethodCancel, forkclitool.CancelRequest{
+			Version: forkclitool.Version, RequestID: uuid.New(), Reason: forkclitool.CancelSignal,
+		})
+	}
+	var pending []context.Context
+	for range maxCancels {
+		cancel()
+		pending = append(pending, testutil.RequireReceive(testutil.Context(t, testutil.WaitShort), t, h.upstream.cancelCtx))
+	}
+	// The reader answers one more cancel instead of waiting for a slot.
+	c.requireError(cancel(), forkclitool.ErrorBusy)
 
+	require.NoError(t, c.conn.Close())
+	for _, ctx := range pending {
+		testutil.TryReceive(testutil.Context(t, testutil.WaitShort), t, ctx.Done())
+	}
 	// The closed connection no longer counts against MaxConns.
 	h.dialAdmitted(t)
 }
