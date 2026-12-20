@@ -167,6 +167,8 @@ The send puts every comment first, in chip order, then the rest of the message i
 The pending message shows each comment from its payload until the server returns the stored part.
 
 With the experiment on, an edit of a sent message restores each decodable comment as a chip and leaves its `text` out of the draft.
+The chip keeps that `text` for the clipboard: a copy or cut puts it in the plain text, and a chip not sent yet puts its quote and comment there in the form below.
+A paste into the composer uses the copied chip, not the plain text, so the comment is not added twice.
 With the experiment off, the edit keeps the `text` as plain text, so the server gets no `inline-comment` input part.
 With the experiment off, the composer turns each chip, such as one of a draft saved while the experiment was on, into plain text the user sees before sending: the quote as a Markdown block quote, a blank line, then the comment.
 It converts only once the experiment list is known: the dashboard renders the composer after the list loads, and a composer outside a dashboard keeps its chips.

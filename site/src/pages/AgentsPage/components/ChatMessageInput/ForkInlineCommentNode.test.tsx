@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { QueryClientProvider } from "react-query";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Experiment } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import {
@@ -85,6 +85,10 @@ beforeAll(() => {
 });
 
 describe("ForkInlineCommentNode", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
 	it("sends comments first, in the order they were added", async () => {
 		const user = userEvent.setup();
 		const { inputRef } = renderInput();
@@ -194,6 +198,61 @@ describe("ForkInlineCommentNode", () => {
 				{ type: "text", text: "Use staging." },
 			]);
 		});
+	});
+
+	it("copies a sent comment as its fallback and pastes it back once", async () => {
+		// Lexical's clipboard handlers check these jsdom-missing classes.
+		vi.stubGlobal("ClipboardEvent", class ClipboardEvent extends Event {});
+		vi.stubGlobal("DragEvent", class DragEvent extends MouseEvent {});
+		const user = userEvent.setup();
+		const [comment, note] = MockInlineCommentWithNote.content ?? [];
+		const payload = getEditableContentPayload([comment, note], {
+			forkInlineComments: true,
+		});
+		const { inputRef } = renderInput({
+			initialValue: payload.text,
+			initialEditorState: payload.editorState,
+		});
+		await user.click(
+			screen.getByRole("textbox", { name: "Chat message input" }),
+		);
+		await user.keyboard("{Control>}a{/Control}");
+		const copied = await user.copy();
+		expect(copied?.getData("text/plain")).toBe(
+			"Comment fallback text.\n\n\n\nShip it after that.",
+		);
+
+		act(() => inputRef.current?.clear());
+		await user.paste(copied);
+		await waitFor(() => {
+			expect(requestContent(inputRef)).toEqual([
+				{
+					type: "inline-comment",
+					inline_comment:
+						comment?.type === "text" ? comment.payload : undefined,
+				},
+				{ type: "text", text: "\nShip it after that." },
+			]);
+		});
+	});
+
+	it("cuts a new comment as its quote and comment", async () => {
+		vi.stubGlobal("ClipboardEvent", class ClipboardEvent extends Event {});
+		vi.stubGlobal("DragEvent", class DragEvent extends MouseEvent {});
+		const user = userEvent.setup();
+		const { inputRef } = renderInput();
+		await user.click(
+			screen.getByRole("textbox", { name: "Chat message input" }),
+		);
+		await user.paste("Ship it.");
+		act(() => inputRef.current?.addInlineComment(MockInlineCommentPayload));
+		await user.keyboard("{Control>}a{/Control}");
+		const cut = await user.cut();
+
+		expect(cut?.getData("text/plain")).toBe(
+			"> Use staging.\n\nWhy not prod?\n\nShip it.",
+		);
+		await waitFor(() => expect(requestContent(inputRef)).toEqual([]));
 	});
 
 	it("edits the fallback text when the experiment is off", () => {
