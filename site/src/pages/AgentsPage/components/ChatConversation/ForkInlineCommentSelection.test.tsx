@@ -136,6 +136,23 @@ describe("ForkInlineCommentSelection", () => {
 		]);
 	});
 
+	it("leaves the selection and focus to a native copy while Comment shows", async () => {
+		renderReplies();
+		select(otherText, "Deploy");
+		await screen.findByRole("button", { name: "Comment" });
+
+		const isCopyAllowed = fireEvent.copy(textNode(otherText));
+		expect({
+			isCopyAllowed,
+			selected: document.getSelection()?.toString(),
+			focused: document.activeElement,
+		}).toEqual({
+			isCopyAllowed: true,
+			selected: "Deploy",
+			focused: document.body,
+		});
+	});
+
 	it("adds comments across replies in the order they were made", async () => {
 		const { addInlineComment } = renderReplies();
 		select(sourceText, "Use staging.");

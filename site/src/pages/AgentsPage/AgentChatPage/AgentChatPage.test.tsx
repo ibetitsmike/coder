@@ -1375,19 +1375,24 @@ describe("AgentChatPage", () => {
 			const { router } = renderChatPage(MockChat);
 			return { router, createChatMessage, user: userEvent.setup() };
 		};
-		const openComment = async (user: ReturnType<typeof userEvent.setup>) => {
-			const text = "Use staging. The fallback is prod.";
+		const openComment = async (
+			user: ReturnType<typeof userEvent.setup>,
+			{ text = "Use staging. The fallback is prod.", comment = "Why?" } = {},
+		) => {
 			const node = (await screen.findByText(text)).firstChild;
 			if (!node) {
 				throw new Error("no reply text");
 			}
+			const start = text.indexOf("Use staging.");
 			act(() => {
-				document.getSelection()?.setBaseAndExtent(node, 0, node, 12);
+				document
+					.getSelection()
+					?.setBaseAndExtent(node, start, node, start + "Use staging.".length);
 				document.dispatchEvent(new Event("selectionchange"));
 			});
 			// A click keeps the selection that userEvent's pointer would clear.
 			fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
-			await user.type(screen.getByPlaceholderText("Add a comment..."), "Why?");
+			await user.type(screen.getByPlaceholderText("Add a comment..."), comment);
 		};
 		const send = async (user: ReturnType<typeof userEvent.setup>) => {
 			// Lexical does not handle userEvent keystrokes in jsdom; a paste goes
@@ -1397,14 +1402,27 @@ describe("AgentChatPage", () => {
 			await user.click(screen.getByRole("button", { name: "Send" }));
 		};
 
-		it("sends the comment with the message", async () => {
+		it("sends comments on both occurrences of a span in one turn, in the order made", async () => {
 			const { createChatMessage, user } = renderCommentChat();
+			await openComment(user, {
+				text: "If staging is down, Use staging. again later.",
+				comment: "And here?",
+			});
+			await user.keyboard("{Enter}");
 			await openComment(user);
 			await user.keyboard("{Enter}");
 			await send(user);
 
 			await waitFor(() => expect(createChatMessage).toHaveBeenCalledTimes(1));
 			expect(createChatMessage.mock.calls[0]?.[1].content).toEqual([
+				{
+					type: "inline-comment",
+					inline_comment: {
+						...MockInlineCommentPayload,
+						occurrence: 2,
+						comment: "And here?",
+					},
+				},
 				{
 					type: "inline-comment",
 					inline_comment: { ...MockInlineCommentPayload, comment: "Why?" },
