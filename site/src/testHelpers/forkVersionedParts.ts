@@ -1,4 +1,5 @@
 import type {
+	ChatInlineCommentPayload,
 	ChatMessage,
 	ChatMessagePart,
 	ChatPartOrigin,
@@ -86,19 +87,73 @@ export const MockUnknownOriginAnswer = versionedMessage([
 	originText("operator" as ChatPartOrigin),
 ]);
 
+const inlineCommentPart = (
+	text: string,
+	payload: Partial<ChatInlineCommentPayload> = {},
+): ChatTextPart => ({
+	type: "text",
+	text,
+	kind: "inline-comment",
+	kind_version: 1,
+	payload: {
+		source_message_id: MockInlineCommentSource.id,
+		source_part_index: 0,
+		occurrence: 1,
+		quote: "Use staging.",
+		comment: "Why not prod?",
+		...payload,
+	},
+	origin: "user",
+});
+
+/** The assistant reply that the inline comments quote, twice on one span. */
+export const MockInlineCommentSource: ChatMessage = {
+	...MockChatMessage,
+	id: 7,
+	role: "assistant",
+	content: [
+		{
+			type: "text",
+			text: "Use staging. The fallback is prod.\n\nIf staging is down, Use staging. again later.",
+		},
+	],
+};
+
 export const MockInlineComment = versionedMessage([
+	inlineCommentPart(
+		"Comment on message 7:\n> Use staging, the fallback.\n\nWhy not prod?",
+	),
+]);
+
+/**
+ * Comments on both occurrences of one span and on a reply that is not
+ * loaded, in the order the user sent them.
+ */
+export const MockInlineComments = versionedMessage([
+	inlineCommentPart("First fallback text.\n"),
+	inlineCommentPart("Second fallback text.\n", {
+		occurrence: 2,
+		comment: "And this one?",
+	}),
+	inlineCommentPart("Third fallback text.\n", {
+		source_message_id: 99,
+		quote: "Restart the server.",
+		comment: "Is that safe?",
+	}),
+]);
+
+/** A comment followed by a note of the user's own. */
+export const MockInlineCommentWithNote = versionedMessage([
+	inlineCommentPart("Comment fallback text.\n"),
+	{ type: "text", text: "\nShip it after that.", origin: "user" },
+]);
+
+/** An inline comment followed by a note that starts with indented code. */
+export const MockInlineCommentWithCodeNote = versionedMessage([
+	inlineCommentPart("Comment fallback text.\n"),
 	{
 		type: "text",
-		text: "Comment on message 7:\n> Use staging, the fallback.\n\nWhy not prod?",
-		kind: "inline-comment",
-		kind_version: 1,
-		payload: {
-			source_message_id: 7,
-			source_part_index: 0,
-			occurrence: 1,
-			quote: "Use staging.",
-			comment: "Why not prod?",
-		},
+		text: "\n    echo first\n    echo second",
 		origin: "user",
 	},
 ]);

@@ -1,4 +1,4 @@
-import type { Meta, StoryObj } from "@storybook/react-vite";
+import type { Decorator, Meta, StoryObj } from "@storybook/react-vite";
 import { fn } from "storybook/test";
 import { defaultUrlTransform } from "streamdown";
 import type { ChatMessage } from "#/api/typesGenerated";
@@ -11,6 +11,9 @@ import {
 	MockDeclinedAnswer,
 	MockEnvelopeLookalike,
 	MockInlineComment,
+	MockInlineCommentSource,
+	MockInlineComments,
+	MockInlineCommentWithNote,
 	MockLegacyAnswer,
 	MockMismatchedAnswer,
 	MockMixedOriginAnswer,
@@ -23,6 +26,7 @@ import {
 	MockUserAgentEnvelope,
 } from "#/testHelpers/forkVersionedParts";
 import { withDashboardProvider } from "#/testHelpers/storybook";
+import { ForkInlineCommentSourcesProvider } from "./ForkInlineCommentSources";
 import { deriveMessageDisplayState } from "./messageHelpers";
 import { parseMessageContent } from "./messageParsing";
 import { UserMessageContent } from "./UserMessageContent";
@@ -125,6 +129,45 @@ export const DeclinedAnswer: Story = {
 
 export const InlineComment: Story = {
 	args: messageArgs(MockInlineComment),
+};
+
+/** Several comments render in the order sent, each after its quote. */
+export const InlineComments: Story = {
+	args: messageArgs(MockInlineComments),
+};
+
+/** Gives a comment the timeline's sources, with the quoted reply loaded. */
+const withInlineCommentSources: Decorator = (Story) => (
+	<ForkInlineCommentSourcesProvider
+		entries={[{ message: MockInlineCommentSource }]}
+		scrollToMessage={fn(() => true)}
+	>
+		<Story />
+	</ForkInlineCommentSourcesProvider>
+);
+
+/**
+ * In a timeline, a comment whose reply is loaded offers a jump. The third
+ * quotes a reply that is not loaded, so it offers none.
+ */
+export const InlineCommentsWithSource: Story = {
+	args: messageArgs(MockInlineComments),
+	decorators: [withInlineCommentSources],
+};
+
+/** Text after the comments renders as the message body. */
+export const InlineCommentWithNote: Story = {
+	args: messageArgs(MockInlineCommentWithNote),
+};
+
+/**
+ * With the experiment off, comments render from their text, and a timeline
+ * with the quoted reply loaded offers no jump.
+ */
+export const InlineCommentsOff: Story = {
+	args: messageArgs(MockInlineComments),
+	parameters: { experiments: ["fork-family-messages"] },
+	decorators: [withInlineCommentSources],
 };
 
 /** With the experiment off, an answer renders from its text. */

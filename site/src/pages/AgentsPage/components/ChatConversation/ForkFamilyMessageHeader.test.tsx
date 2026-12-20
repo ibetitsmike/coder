@@ -24,6 +24,9 @@ import {
 	MockDeclinedAnswer,
 	MockEnvelopeLookalike,
 	MockInlineComment,
+	MockInlineComments,
+	MockInlineCommentWithCodeNote,
+	MockInlineCommentWithNote,
 	MockLegacyAnswer,
 	MockMismatchedAnswer,
 	MockMixedOriginAnswer,
@@ -211,7 +214,59 @@ describe("useForkFamilyMessage versioned parts", () => {
 		expect(splitAsyncAnswer).not.toHaveBeenCalled();
 		expect(result.isAsyncAnswer).toBe(false);
 		expect(result.label).toBe("Comment on a quote");
-		expect(blockText(result.blocks)).toBe("> Use staging.\n\nWhy not prod?");
+		expect(result.comments).toEqual([
+			expect.objectContaining({
+				quote: "Use staging.",
+				comment: "Why not prod?",
+			}),
+		]);
+		// An empty block keeps the body from falling back to the whole text.
+		expect(result.blocks).toEqual([{ type: "response", text: "" }]);
+	});
+
+	it("reads several inline comments in the order they were sent", () => {
+		const { result, splitAsyncAnswer } = readUserMessage(MockInlineComments);
+
+		expect(splitAsyncAnswer).not.toHaveBeenCalled();
+		expect(result.label).toBe("Comments on quotes");
+		expect(
+			result.comments?.map(({ source_message_id, occurrence, comment }) => ({
+				source_message_id,
+				occurrence,
+				comment,
+			})),
+		).toEqual([
+			{ source_message_id: 7, occurrence: 1, comment: "Why not prod?" },
+			{ source_message_id: 7, occurrence: 2, comment: "And this one?" },
+			{ source_message_id: 99, occurrence: 1, comment: "Is that safe?" },
+		]);
+		expect(blockText(result.blocks)).not.toContain("fallback text");
+	});
+
+	it("keeps the note after an inline comment as the body", () => {
+		const { result } = readUserMessage(MockInlineCommentWithNote);
+
+		expect(result.comments).toHaveLength(1);
+		expect(blockText(result.blocks)).toBe("Ship it after that.");
+	});
+
+	it("keeps the indentation of a code note after an inline comment", () => {
+		const { result } = readUserMessage(MockInlineCommentWithCodeNote);
+
+		expect(blockText(result.blocks)).toBe("    echo first\n    echo second");
+	});
+
+	it("reads inline comments from their text with the experiment off", () => {
+		const { result } = readUserMessage(MockInlineComments, [
+			"fork-family-messages",
+		]);
+
+		expect(result.label).toBeUndefined();
+		expect(result.comments).toBeUndefined();
+		const text = blockText(result.blocks);
+		expect(countOf(text, "First fallback text.")).toBe(1);
+		expect(countOf(text, "Second fallback text.")).toBe(1);
+		expect(countOf(text, "Third fallback text.")).toBe(1);
 	});
 
 	it.each([

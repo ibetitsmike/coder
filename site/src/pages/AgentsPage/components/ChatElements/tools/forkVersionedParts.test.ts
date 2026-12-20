@@ -8,7 +8,6 @@ import {
 	decodeForkInlineComment,
 	decodeForkQuestionAnswer,
 	getForkAnswerBody,
-	getForkInlineCommentMarkdown,
 	getForkMessageOrigin,
 	getForkMessageParts,
 	getForkOriginLabel,
@@ -319,6 +318,62 @@ describe("getForkMessageParts", () => {
 		).toBe("question-answer");
 	});
 
+	it("reads the inline comments that lead a message, in order", () => {
+		const second = commentPart({
+			text: "Second fallback.",
+			payload: {
+				source_message_id: 9,
+				source_part_index: 2,
+				occurrence: 3,
+				quote: "Use staging.",
+				comment: "And here?",
+			},
+		});
+		const payload = getForkMessageParts([
+			commentPart(),
+			second,
+			{ type: "text", text: "A note.", origin: "user" },
+			commentPart(),
+		]).payload;
+		expect(payload).toEqual({
+			kind: "inline-comment",
+			text: `${commentPart().text}Second fallback.`,
+			comments: [
+				expect.objectContaining({ source_message_id: 7, occurrence: 1 }),
+				expect.objectContaining({
+					source_message_id: 9,
+					source_part_index: 2,
+					occurrence: 3,
+					comment: "And here?",
+				}),
+			],
+		});
+	});
+
+	it("ends the inline comments at an attachment", () => {
+		const payload = getForkMessageParts([
+			commentPart(),
+			{
+				type: "file",
+				media_type: "image/png",
+				file_id: "5f8b6a52-3c1e-4c6f-9d6e-2b7a1c0e4f12",
+			},
+			commentPart(),
+		]).payload;
+		expect(payload?.kind === "inline-comment" && payload.comments).toHaveLength(
+			1,
+		);
+	});
+
+	it("reads no inline comment after ordinary text", () => {
+		expect(
+			getForkMessageParts([
+				{ type: "text", text: "Before.", origin: "user" },
+				commentPart(),
+			]).payload,
+		).toBeUndefined();
+	});
+
 	it("reads every origin once, in order", () => {
 		const text = (origin: ChatPartOrigin): ChatMessagePart => ({
 			type: "text",
@@ -352,17 +407,5 @@ describe("payload text", () => {
 		expect(getForkAnswerBody({ tool_call_id: "c", declined: true })).toBe(
 			"Declined to answer.",
 		);
-	});
-
-	it("quotes each line of a comment's quote", () => {
-		expect(
-			getForkInlineCommentMarkdown({
-				source_message_id: 7,
-				source_part_index: 0,
-				occurrence: 1,
-				quote: "One.\nTwo.",
-				comment: "Why?",
-			}),
-		).toBe("> One.\n> Two.\n\nWhy?");
 	});
 });
