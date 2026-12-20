@@ -409,6 +409,13 @@ Set `organization_id`, which is required, and optionally `workspace_id`, `model_
       "end_line": 0,
       "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
       "file_name": "string",
+      "inline_comment": {
+        "comment": "string",
+        "occurrence": 0,
+        "quote": "string",
+        "source_message_id": 0,
+        "source_part_index": 0
+      },
       "skill_name": "string",
       "skill_source": "personal",
       "start_line": 0,
@@ -3693,6 +3700,13 @@ Only the chat owner can send messages, and setting `inline_mcp_servers` requires
       "end_line": 0,
       "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
       "file_name": "string",
+      "inline_comment": {
+        "comment": "string",
+        "occurrence": 0,
+        "quote": "string",
+        "source_message_id": 0,
+        "source_part_index": 0
+      },
       "skill_name": "string",
       "skill_source": "personal",
       "start_line": 0,
@@ -4013,6 +4027,13 @@ Only the chat owner can edit messages, and only user messages can be edited. The
       "end_line": 0,
       "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
       "file_name": "string",
+      "inline_comment": {
+        "comment": "string",
+        "occurrence": 0,
+        "quote": "string",
+        "source_message_id": 0,
+        "source_part_index": 0
+      },
       "skill_name": "string",
       "skill_source": "personal",
       "start_line": 0,
@@ -4329,6 +4350,13 @@ Only the chat owner can edit queued messages.
       "end_line": 0,
       "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
       "file_name": "string",
+      "inline_comment": {
+        "comment": "string",
+        "occurrence": 0,
+        "quote": "string",
+        "source_message_id": 0,
+        "source_part_index": 0
+      },
       "skill_name": "string",
       "skill_source": "personal",
       "start_line": 0,

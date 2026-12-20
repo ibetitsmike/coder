@@ -3410,12 +3410,17 @@ export interface ChatInputPart {
 	 */
 	readonly skill_source?: ChatSkillSource;
 	readonly skill_name?: string;
+	/**
+	 * Fork: set only when Type is ChatInputPartTypeInlineComment.
+	 */
+	readonly inline_comment?: ChatInlineCommentPayload;
 }
 
 // From codersdk/chats.go
 export type ChatInputPartType =
 	| "file"
 	| "file-reference"
+	| "inline-comment"
 	| "skill-invocation"
 	| "text"
 	| "workspace-file-reference";
@@ -3423,6 +3428,7 @@ export type ChatInputPartType =
 export const ChatInputPartTypes: ChatInputPartType[] = [
 	"file",
 	"file-reference",
+	"inline-comment",
 	"skill-invocation",
 	"text",
 	"workspace-file-reference",

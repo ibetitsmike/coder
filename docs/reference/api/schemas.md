@@ -3869,6 +3869,28 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 |----------|----------|
 | `role`   | `read`   |
 
+## codersdk.ChatInlineCommentPayload
+
+```json
+{
+  "comment": "string",
+  "occurrence": 0,
+  "quote": "string",
+  "source_message_id": 0,
+  "source_part_index": 0
+}
+```
+
+### Properties
+
+| Name                | Type    | Required | Restrictions | Description                                                             |
+|---------------------|---------|----------|--------------|-------------------------------------------------------------------------|
+| `comment`           | string  | false    |              | The user's comment on the span.                                         |
+| `occurrence`        | integer | false    |              | Which occurrence of the quote in the source part it is, counted from 1. |
+| `quote`             | string  | false    |              | The span as it was when the comment was written.                        |
+| `source_message_id` | integer | false    |              | The message that holds the quoted span.                                 |
+| `source_part_index` | integer | false    |              | The index of the quoted part in the source message.                     |
+
 ## codersdk.ChatInputPart
 
 ```json
@@ -3877,6 +3899,13 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
   "end_line": 0,
   "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
   "file_name": "string",
+  "inline_comment": {
+    "comment": "string",
+    "occurrence": 0,
+    "quote": "string",
+    "source_message_id": 0,
+    "source_part_index": 0
+  },
   "skill_name": "string",
   "skill_source": "personal",
   "start_line": 0,
@@ -3892,22 +3921,23 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 ### Properties
 
-| Name                          | Type                                                     | Required | Restrictions | Description                                                                                                                                             |
-|-------------------------------|----------------------------------------------------------|----------|--------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `content`                     | string                                                   | false    |              | The code content from the diff that was commented on.                                                                                                   |
-| `end_line`                    | integer                                                  | false    |              |                                                                                                                                                         |
-| `file_id`                     | string                                                   | false    |              |                                                                                                                                                         |
-| `file_name`                   | string                                                   | false    |              | The following fields are only set when Type is ChatInputPartTypeFileReference.                                                                          |
-| `skill_name`                  | string                                                   | false    |              |                                                                                                                                                         |
-| `skill_source`                | [codersdk.ChatSkillSource](#codersdkchatskillsource)     | false    |              | The following fields are only set when Type is ChatInputPartTypeSkillInvocation. The server loads the skill as the chat owner when the message is sent. |
-| `start_line`                  | integer                                                  | false    |              |                                                                                                                                                         |
-| `text`                        | string                                                   | false    |              |                                                                                                                                                         |
-| `type`                        | [codersdk.ChatInputPartType](#codersdkchatinputparttype) | false    |              |                                                                                                                                                         |
-| `workspace_file_media_type`   | string                                                   | false    |              |                                                                                                                                                         |
-| `workspace_file_name`         | string                                                   | false    |              |                                                                                                                                                         |
-| `workspace_file_path`         | string                                                   | false    |              | The following fields are only set when Type is ChatInputPartTypeWorkspaceFileReference.                                                                 |
-| `workspace_file_size`         | integer                                                  | false    |              |                                                                                                                                                         |
-| `workspace_file_workspace_id` | string                                                   | false    |              | The workspace the file was uploaded to, as returned by the upload endpoint. It must match the chat's currently bound workspace.                         |
+| Name                          | Type                                                                   | Required | Restrictions | Description                                                                                                                                             |
+|-------------------------------|------------------------------------------------------------------------|----------|--------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `content`                     | string                                                                 | false    |              | The code content from the diff that was commented on.                                                                                                   |
+| `end_line`                    | integer                                                                | false    |              |                                                                                                                                                         |
+| `file_id`                     | string                                                                 | false    |              |                                                                                                                                                         |
+| `file_name`                   | string                                                                 | false    |              | The following fields are only set when Type is ChatInputPartTypeFileReference.                                                                          |
+| `inline_comment`              | [codersdk.ChatInlineCommentPayload](#codersdkchatinlinecommentpayload) | false    |              | Fork: set only when Type is ChatInputPartTypeInlineComment.                                                                                             |
+| `skill_name`                  | string                                                                 | false    |              |                                                                                                                                                         |
+| `skill_source`                | [codersdk.ChatSkillSource](#codersdkchatskillsource)                   | false    |              | The following fields are only set when Type is ChatInputPartTypeSkillInvocation. The server loads the skill as the chat owner when the message is sent. |
+| `start_line`                  | integer                                                                | false    |              |                                                                                                                                                         |
+| `text`                        | string                                                                 | false    |              |                                                                                                                                                         |
+| `type`                        | [codersdk.ChatInputPartType](#codersdkchatinputparttype)               | false    |              |                                                                                                                                                         |
+| `workspace_file_media_type`   | string                                                                 | false    |              |                                                                                                                                                         |
+| `workspace_file_name`         | string                                                                 | false    |              |                                                                                                                                                         |
+| `workspace_file_path`         | string                                                                 | false    |              | The following fields are only set when Type is ChatInputPartTypeWorkspaceFileReference.                                                                 |
+| `workspace_file_size`         | integer                                                                | false    |              |                                                                                                                                                         |
+| `workspace_file_workspace_id` | string                                                                 | false    |              | The workspace the file was uploaded to, as returned by the upload endpoint. It must match the chat's currently bound workspace.                         |
 
 ## codersdk.ChatInputPartType
 
@@ -3919,9 +3949,9 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 #### Enumerated Values
 
-| Value(s)                                                                         |
-|----------------------------------------------------------------------------------|
-| `file`, `file-reference`, `skill-invocation`, `text`, `workspace-file-reference` |
+| Value(s)                                                                                           |
+|----------------------------------------------------------------------------------------------------|
+| `file`, `file-reference`, `inline-comment`, `skill-invocation`, `text`, `workspace-file-reference` |
 
 ## codersdk.ChatMessage
 
@@ -7637,6 +7667,13 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "end_line": 0,
       "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
       "file_name": "string",
+      "inline_comment": {
+        "comment": "string",
+        "occurrence": 0,
+        "quote": "string",
+        "source_message_id": 0,
+        "source_part_index": 0
+      },
       "skill_name": "string",
       "skill_source": "personal",
       "start_line": 0,
@@ -8186,6 +8223,13 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "end_line": 0,
       "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
       "file_name": "string",
+      "inline_comment": {
+        "comment": "string",
+        "occurrence": 0,
+        "quote": "string",
+        "source_message_id": 0,
+        "source_part_index": 0
+      },
       "skill_name": "string",
       "skill_source": "personal",
       "start_line": 0,
@@ -10923,6 +10967,13 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
       "end_line": 0,
       "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
       "file_name": "string",
+      "inline_comment": {
+        "comment": "string",
+        "occurrence": 0,
+        "quote": "string",
+        "source_message_id": 0,
+        "source_part_index": 0
+      },
       "skill_name": "string",
       "skill_source": "personal",
       "start_line": 0,
@@ -11142,6 +11193,13 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
       "end_line": 0,
       "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
       "file_name": "string",
+      "inline_comment": {
+        "comment": "string",
+        "occurrence": 0,
+        "quote": "string",
+        "source_message_id": 0,
+        "source_part_index": 0
+      },
       "skill_name": "string",
       "skill_source": "personal",
       "start_line": 0,

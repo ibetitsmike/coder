@@ -140,6 +140,13 @@ func TestForkBuildQuestionAnswers(t *testing.T) {
 				require.False(t, isAnswer && answer.Secret, "%s part %d is not secret", name, i)
 				require.NotContains(t, part.Text, "hunter2", "%s part %d", name, i)
 				require.NotContains(t, string(part.Payload), "hunter2", "%s part %d", name, i)
+				if i == 1 && name == "User" {
+					// coderd builds the user's inline comments, so they
+					// stay; TestForkInlineComments covers them.
+					_, ok := codersdk.DecodeChatInlineComment(part)
+					require.True(t, ok, "%s part %d", name, i)
+					continue
+				}
 				if i > 0 {
 					require.Empty(t, part.Kind, "%s part %d", name, i)
 					require.Empty(t, part.Payload, "%s part %d", name, i)
