@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
+	"golang.org/x/xerrors"
 	"tailscale.com/tailcfg"
 
 	"cdr.dev/slog/v3/sloggers/slogtest"
@@ -369,10 +370,10 @@ func TestAgent_ReconnectingPTYUpgrade_Fallback(t *testing.T) {
 		// Read in the init message.
 		rawLen := make([]byte, 2)
 		if _, err := io.ReadFull(conn, rawLen); err != nil {
-			return fmt.Errorf("reconnecting PTY fallback listener read init length failed: %w", err)
+			return xerrors.Errorf("reconnecting PTY fallback listener read init length failed: %w", err)
 		}
 		if _, err := io.ReadFull(conn, make([]byte, binary.LittleEndian.Uint16(rawLen))); err != nil {
-			return fmt.Errorf("reconnecting PTY fallback listener read init message failed: %w", err)
+			return xerrors.Errorf("reconnecting PTY fallback listener read init message failed: %w", err)
 		}
 		// Reply with some bytes.
 		_, err := conn.Write([]byte("hello world"))
