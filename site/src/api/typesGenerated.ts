@@ -6879,6 +6879,7 @@ export type Experiment =
 	| "fork-cursor-skills"
 	| "fork-family-messages"
 	| "fork-html-attachments"
+	| "fork-mcp-schema-compat"
 	| "fork-nested-subagents"
 	| "fork-pinned-skills"
 	| "fork-plugin-packs"
@@ -6983,6 +6984,7 @@ export const Experiments: Experiment[] = [
 	"fork-cursor-skills",
 	"fork-family-messages",
 	"fork-html-attachments",
+	"fork-mcp-schema-compat",
 	"fork-nested-subagents",
 	"fork-pinned-skills",
 	"fork-plugin-packs",
