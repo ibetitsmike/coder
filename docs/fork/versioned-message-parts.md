@@ -48,6 +48,8 @@ Version 1 defines two kinds. Their payloads are `codersdk.ChatQuestionAnswerPayl
 The payload holds `tool_call_id`, the answer `body`, and `declined` when the user declined to answer.
 The fallback starts with the line `Answer to ask_user_question call <id>:`, which the tool tells the model to expect, followed by the body.
 Code that retires a pending question reads the payload, and reads the prefix of legacy rows that have no payload.
+A declined answer without a body gets `codersdk.ChatDeclinedAnswerReport`, so its fallback and its decoded body still say that the user declined.
+A declined answer that carries its own report keeps it.
 
 Only the server builds a `question-answer` part, in `coderd/x/chatd/fork_question_answers.go`.
 On every insert path, it first turns each incoming versioned part into plain text, after it redacts a protected answer, so a part that a caller built is never stored as a kind.
@@ -163,18 +165,19 @@ The deploy finished.
 
 Whether content is treated as instructions or as information is a policy, separate from the origin: the origin records a fact, and the policy maps it to a treatment.
 
-| Origin                    | Treatment      | Why                                                             |
-|---------------------------|----------------|-----------------------------------------------------------------|
-| `user` or none (legacy)   | no marker      | The owner's own text, as before this contract.                  |
-| `automation`              | `instructions` | The owner wrote the prompt when configuring the automation.     |
-| `delegation`              | `instructions` | The parent assigned the task on a path only the server takes.   |
-| `agent`                   | `information`  | Another chat's message is a report or a request, not an order.  |
-| `external`                | `information`  | Integrations and imported data are never instructions.          |
-| a value the reader lacks  | `information`  | It is read as `external`.                                       |
+| Origin                   | Treatment      | Why                                                            |
+|--------------------------|----------------|----------------------------------------------------------------|
+| `user` or none (legacy)  | no marker      | The owner's own text, as before this contract.                 |
+| `automation`             | `instructions` | The owner wrote the prompt when configuring the automation.    |
+| `delegation`             | `instructions` | The parent assigned the task on a path only the server takes.  |
+| `agent`                  | `information`  | Another chat's message is a report or a request, not an order. |
+| `external`               | `information`  | Integrations and imported data are never instructions.         |
+| a value the reader lacks | `information`  | It is read as `external`.                                      |
 
 An `agent` message stays information even when it comes from the parent, because only the `delegation` path carries a delegated task.
 External content is always information and is never presented as the user's instructions.
 The server escapes text that imitates the marker in every text part of the model input, including `user` and legacy text that it doesn't wrap, so no part can close its own marker or forge another one.
+The same escape covers the text the server builds from attachments, such as synthetic pastes and inlined text files, including their filenames, and from file and workspace file references, invoked skills, workspace context files and hook context.
 The escape changes only the `<` of a marker lookalike, so legacy text that has none reaches the model unchanged.
 A part with origin `user`, and a legacy part without an origin, reaches the model unwrapped.
 
@@ -182,17 +185,17 @@ A part with origin `user`, and a legacy part without an origin, reaches the mode
 
 The helpers in `coderd/x/chatd/fork_part_origins.go` stamp the parts of each insert path just before the server marshals them:
 
-| Path                                                    | Origin                                                                           |
-|---------------------------------------------------------|----------------------------------------------------------------------------------|
-| The chats API: create, send, edit, edit queued          | `user`                                                                           |
-| A plugin chat host call, through the chats API          | `external`                                                                       |
-| A chat automation run                                   | `automation` for its header and prompt, `external` for the events part          |
-| A `/loop` wake-up                                       | `automation` for the prompt, `external` for the event it reports                |
-| A `schedule_wakeup` or `wait_for_events` wake-up        | `agent` for the prompt, `external` for the event it reports                     |
-| `spawn_agent` task, `message_agent` message             | `delegation`                                                                     |
-| `message_family_chat`                                   | `agent`                                                                          |
-| The memory index and the todo list snapshot             | `agent`                                                                          |
-| The message that ends a workflow run                    | `external`                                                                       |
+| Path                                             | Origin                                                                 |
+|--------------------------------------------------|------------------------------------------------------------------------|
+| The chats API: create, send, edit, edit queued   | `user`                                                                 |
+| A plugin chat host call, through the chats API   | `external`                                                             |
+| A chat automation run                            | `automation` for its header and prompt, `external` for the events part |
+| A `/loop` wake-up                                | `automation` for the prompt, `external` for the event it reports       |
+| A `schedule_wakeup` or `wait_for_events` wake-up | `agent` for the prompt, `external` for the event it reports            |
+| `spawn_agent` task, `message_agent` message      | `delegation`                                                           |
+| `message_family_chat`                            | `agent`                                                                |
+| The memory index and the todo list snapshot      | `agent`                                                                |
+| The message that ends a workflow run             | `external`                                                             |
 
 A send or create without a server origin, such as one from the chats API, is `user`, and the server replaces any origin its parts carry.
 An edit is `user` as well.

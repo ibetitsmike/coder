@@ -30086,6 +30086,7 @@
 				"fork-compaction-recovery",
 				"fork-task-tool",
 				"fork-tool-ordering",
+				"fork-mcp-schema-compat",
 				"fork-chat-scratch",
 				"fork-versioned-parts"
 			],
@@ -30153,6 +30154,7 @@
 				"",
 				"",
 				"",
+				"",
 				""
 			],
 			"x-enum-varnames": [
@@ -30196,6 +30198,7 @@
 				"ExperimentForkCompactionRecovery",
 				"ExperimentForkTaskTool",
 				"ExperimentForkToolOrdering",
+				"ExperimentForkMCPSchemaCompat",
 				"ExperimentForkChatScratch",
 				"ExperimentForkVersionedParts"
 			]
