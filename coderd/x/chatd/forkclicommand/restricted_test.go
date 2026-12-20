@@ -42,19 +42,23 @@ func TestParseInvocationMatchesCLI(t *testing.T) {
 		{"HelpShort", "coder tool -h", []string{"-h"}, forktoolcli.Invocation{Kind: forktoolcli.KindHelp, Args: []string{}}},
 		{"HelpSubcommand", "coder tool help", []string{"help"}, forktoolcli.Invocation{Kind: forktoolcli.KindHelp, Args: []string{}}},
 		{
-			"HelpTopic", "coder tool help create_workspace", []string{"help", "create_workspace"},
+			"HelpTopic", "coder tool help create_workspace",
+			[]string{"help", "create_workspace"},
 			forktoolcli.Invocation{Kind: forktoolcli.KindTool, Tool: "create_workspace", Args: []string{"--help"}},
 		},
 		{
-			"List", `coder tool list --output 'json'`, []string{"list", "--output", "json"},
+			"List", `coder tool list --output 'json'`,
+			[]string{"list", "--output", "json"},
 			forktoolcli.Invocation{Kind: forktoolcli.KindList, Args: []string{"--output", "json"}},
 		},
 		{
-			"Whoami", "coder tool whoami --output=text", []string{"whoami", "--output=text"},
+			"Whoami", "coder tool whoami --output=text",
+			[]string{"whoami", "--output=text"},
 			forktoolcli.Invocation{Kind: forktoolcli.KindWhoami, Args: []string{"--output=text"}},
 		},
 		{
-			"Tool", `coder tool "create_workspace" --name dev`, []string{"create_workspace", "--name", "dev"},
+			"Tool", `coder tool "create_workspace" --name dev`,
+			[]string{"create_workspace", "--name", "dev"},
 			forktoolcli.Invocation{Kind: forktoolcli.KindTool, Tool: "create_workspace", Args: []string{"--name", "dev"}},
 		},
 	} {
@@ -173,7 +177,8 @@ func TestParseCallMatchesCLI(t *testing.T) {
 		{
 			// Help never reads input, so it works even with a refused source.
 			"HelpIgnoresSource", "coder tool make --json - -h",
-			[]string{"make", "--json", "-", "-h"}, "", true,
+			[]string{"make", "--json", "-", "-h"},
+			"", true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
