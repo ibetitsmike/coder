@@ -2568,7 +2568,7 @@ func TestActiveServer_InterruptionBehavior(t *testing.T) {
 		parts := chatToolParts(ctx, t, db, chat.ID)
 		call := requireToolCallPart(t, parts, "read_file")
 		require.Equal(t, "interrupt-tool-1", call.ToolCallID)
-		require.Empty(t, call.Args)
+		require.JSONEq(t, `{"path":"main.go"}`, string(call.Args))
 		require.Nil(t, call.CreatedAt, "incomplete streamed call should not have a durable call timestamp")
 		result := requireToolResultPart(t, parts, "read_file")
 		require.Equal(t, "interrupt-tool-1", result.ToolCallID)
