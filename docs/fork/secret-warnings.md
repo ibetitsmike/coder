@@ -34,6 +34,9 @@ The last three kinds count only when the value looks random: it must have enough
 An assigned value doesn't count when it names a variable or a setting, such as `process.env.API_KEY`, `$TOKEN` or `config.db.password`, or when it is a placeholder, such as `changeme` or `example`.
 UUIDs, commit hashes, checksums, chat IDs and other identifiers don't count.
 
+The check reads the text you type or paste into the editor.
+It doesn't read the quote or the note of an inline comment chip that the `fork-versioned-parts` experiment adds, or the content of a file reference chip.
+
 ## What happens
 
 When the text looks like it holds a credential:

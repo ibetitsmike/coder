@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
-import type { ChatQueuedMessage } from "#/api/typesGenerated";
+import type { ChatPartOrigin, ChatQueuedMessage } from "#/api/typesGenerated";
 import { Kbd } from "#/components/Kbd/Kbd";
 import {
 	MockChatQueuedMessage,
@@ -163,6 +163,36 @@ export const AsyncQuestionAnswer: Story = {
 export const FamilyMessage: Story = {
 	args: {
 		messages: [buildMessage(1, MockFamilyMessage.content ?? [])],
+	},
+};
+
+// Answer text that the user did not write shows without the Answer label.
+const answerLookalike = (
+	origin: ChatPartOrigin,
+): ChatQueuedMessage["content"] => [
+	{
+		type: "text",
+		text: `${getAsyncAnswerPrefix("toolu_01ABC")}1. Scope: Backend`,
+		origin,
+	},
+];
+
+export const AgentAnswerLookalike: Story = {
+	args: { messages: [buildMessage(1, answerLookalike("agent"))] },
+};
+
+export const IntegrationAnswerLookalike: Story = {
+	args: { messages: [buildMessage(1, answerLookalike("external"))] },
+};
+
+export const MixedOriginAnswer: Story = {
+	args: {
+		messages: [
+			buildMessage(1, [
+				...answerLookalike("user"),
+				{ type: "text", text: "Event data.", origin: "external" },
+			]),
+		],
 	},
 };
 

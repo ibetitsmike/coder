@@ -779,6 +779,20 @@ type ChatMessagePart struct {
 	// Identifies the workspace whose filesystem holds the uploaded bytes.
 	// References are only readable while the chat stays bound to that workspace.
 	WorkspaceFileWorkspaceID uuid.UUID `json:"workspace_file_workspace_id" format:"uuid" variants:"workspace-file-reference"`
+	// The following fields make a text part a versioned part of the fork, and
+	// its text the plain text fallback. docs/fork/versioned-message-parts.md
+	// describes them.
+
+	// The structured payload kind.
+	Kind ChatPartKind `json:"kind,omitempty" variants:"text?"`
+	// The payload version of the kind, starting at 1.
+	KindVersion int `json:"kind_version,omitempty" variants:"text?"`
+	// The payload of the kind at the version, as raw JSON.
+	Payload json.RawMessage `json:"payload,omitempty" variants:"text?"`
+	// Who the content came from. Only the server sets it.
+	Origin ChatPartOrigin `json:"origin,omitempty" variants:"text?"`
+	// Who may see the part. Empty means shared.
+	Audience ChatPartAudience `json:"audience,omitempty" variants:"text?"`
 }
 
 // StripInternal removes internal-only fields that must not be
@@ -944,6 +958,8 @@ type ChatInputPart struct {
 	// as the chat owner when the message is sent.
 	SkillSource ChatSkillSource `json:"skill_source,omitempty"`
 	SkillName   string          `json:"skill_name,omitempty"`
+	// Fork: set only when Type is ChatInputPartTypeInlineComment.
+	InlineComment *ChatInlineCommentPayload `json:"inline_comment,omitempty"`
 }
 
 // SubmitToolResultsRequest is the body for POST /chats/{id}/tool-results.

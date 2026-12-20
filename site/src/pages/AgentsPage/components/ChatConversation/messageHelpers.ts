@@ -2,8 +2,12 @@ import type * as TypesGen from "#/api/typesGenerated";
 import { getAttachmentHref } from "../../utils/chatAttachments";
 import { asRecord } from "../ChatElements/runtimeTypeUtils";
 import { parseFamilyMessage } from "../ChatElements/tools/forkFamilyMessage";
+import {
+	type ForkMessageParts,
+	getForkMessageParts,
+} from "../ChatElements/tools/forkVersionedParts";
 import { shouldRenderTool } from "../ChatElements/tools/toolVisibility";
-import { parseAsyncAnswerContent } from "./messageParsing";
+import { getAsyncAnswerCopyText } from "./messageParsing";
 import type {
 	MergedTool,
 	ParsedMessageContent,
@@ -35,6 +39,7 @@ export type MessageDisplayState = {
 	/** The message text, without an async answer's prefix line. */
 	copyText: string;
 	needsAssistantBottomSpacer: boolean;
+	forkParts: ForkMessageParts;
 };
 
 type MessageEntryInput = {
@@ -195,14 +200,16 @@ export const deriveMessageDisplayState = ({
 
 	const { hasThinkingOnlyContent, endsWithResponseBlock } =
 		getRenderableContentState(parsed);
+	const forkParts = getForkMessageParts(isUser ? message.content : undefined);
 	// Envelope parsing is not gated here because only the
 	// fork-family-messages experiment produces envelopes.
-	const familyMessage = isUser
-		? parseFamilyMessage(parsed.markdown)
-		: undefined;
+	const familyMessage =
+		isUser && forkParts.mayBeFamilyMessage
+			? parseFamilyMessage(parsed.markdown)
+			: undefined;
 	const copyText =
 		familyMessage?.body ??
-		(isUser ? parseAsyncAnswerContent(message.content)?.body : undefined) ??
+		(isUser ? getAsyncAnswerCopyText(message.content) : undefined) ??
 		parsed.markdown;
 
 	// The copy action row renders below the whole message, so assistant
@@ -235,6 +242,7 @@ export const deriveMessageDisplayState = ({
 		hasCopyableContent,
 		copyText,
 		needsAssistantBottomSpacer,
+		forkParts,
 	};
 };
 
