@@ -4,7 +4,7 @@ import type React from "react";
 import { QueryClientProvider } from "react-query";
 import { defaultUrlTransform } from "streamdown";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatMessage } from "#/api/typesGenerated";
+import type { ChatMessage, Experiment } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import { MockChatMessage } from "#/testHelpers/chatEntities";
 import {
@@ -64,16 +64,18 @@ const sourceText = sourcePart?.type === "text" ? sourcePart.text : "";
 const renderTimeline = ({
 	renderedSource = <p>{sourceText}</p>,
 	isSourceRendered = true,
+	experiments = dashboard.experiments,
 }: {
 	renderedSource?: React.ReactNode;
 	isSourceRendered?: boolean;
+	experiments?: Experiment[];
 } = {}) => {
 	const scrollToMessage = vi.fn(() => true);
 	const [sourceEntry] = parseMessagesWithMergedTools([MockInlineCommentSource]);
 	const [block] = sourceEntry.parsed.blocks;
 	const parsed = parseMessageContent(MockInlineComments.content);
-	renderComponent(
-		<DashboardContext.Provider value={dashboard}>
+	const { container } = renderComponent(
+		<DashboardContext.Provider value={{ ...dashboard, experiments }}>
 			<ForkInlineCommentSourcesProvider
 				entries={[{ message: MockInlineCommentSource }]}
 				scrollToMessage={scrollToMessage}
@@ -102,7 +104,7 @@ const renderTimeline = ({
 			</ForkInlineCommentSourcesProvider>
 		</DashboardContext.Provider>,
 	);
-	return { scrollToMessage };
+	return { scrollToMessage, container };
 };
 
 afterEach(() => {
@@ -190,6 +192,29 @@ describe("ForkInlineCommentList", () => {
 			expect.anything(),
 		);
 		expect(window.getSelection()?.toString()).toBe("");
+	});
+
+	it("shows a comment on an unloaded message without a jump", () => {
+		renderTimeline();
+
+		// Message 99 is not among the loaded messages.
+		expect(screen.getByText("Restart the server.")).toBeInTheDocument();
+		expect(screen.getByText("Is that safe?")).toBeInTheDocument();
+		expect(screen.getAllByRole("button", { name: "Go to quote" })).toHaveLength(
+			2,
+		);
+	});
+
+	it("tags no reply and shows no jump with the experiment off", () => {
+		const { container } = renderTimeline({ experiments: [] });
+
+		expect(
+			container.querySelector("[data-fork-source-message]"),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Go to quote" }),
+		).not.toBeInTheDocument();
+		expect(screen.getByText(/First fallback text\./)).toBeInTheDocument();
 	});
 });
 
