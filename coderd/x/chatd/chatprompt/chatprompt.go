@@ -1307,7 +1307,7 @@ func partsToMessageParts(
 			// the pasted content visible to every provider.
 			if IsSyntheticPaste(name, mediaType) {
 				result = append(result, fantasy.TextPart{
-					Text:            formatSyntheticPasteText(name, data),
+					Text:            forkEscapePartMarkers(formatSyntheticPasteText(name, data)),
 					ProviderOptions: opts,
 				})
 				continue
@@ -1348,7 +1348,7 @@ func partsToMessageParts(
 					slog.F("media_type", mediaType),
 				)
 				result = append(result, fantasy.TextPart{
-					Text:            formatInlinedFileText(name, data),
+					Text:            forkEscapePartMarkers(formatInlinedFileText(name, data)),
 					ProviderOptions: opts,
 				})
 				continue
@@ -1362,11 +1362,11 @@ func partsToMessageParts(
 		case codersdk.ChatMessagePartTypeFileReference:
 			// LLMs don't understand file-reference natively.
 			result = append(result, fantasy.TextPart{
-				Text: fileReferencePartToText(part),
+				Text: forkEscapePartMarkers(fileReferencePartToText(part)),
 			})
 		case codersdk.ChatMessagePartTypeWorkspaceFileReference:
 			result = append(result, fantasy.TextPart{
-				Text: workspaceFilePartToText(part, chatWorkspaceID),
+				Text: forkEscapePartMarkers(workspaceFilePartToText(part, chatWorkspaceID)),
 			})
 		case codersdk.ChatMessagePartTypeSkillInvocation:
 			result = append(result, fantasy.TextPart{
