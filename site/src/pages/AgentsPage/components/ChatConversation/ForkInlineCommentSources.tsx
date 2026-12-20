@@ -145,7 +145,7 @@ export const ForkInlineCommentList: React.FC<{
 					isForkQuoteSourceLoaded(sources?.entries ?? [], comment);
 				return (
 					<div key={index} className="flex flex-col items-start gap-1">
-						<blockquote className="m-0 whitespace-pre-wrap border-0 border-l-2 border-solid border-border-default pl-2 text-content-secondary">
+						<blockquote className="m-0 whitespace-pre-wrap border-0 border-l-2 border-solid border-border-secondary pl-2 text-content-secondary">
 							{comment.quote}
 						</blockquote>
 						<p className="m-0 whitespace-pre-wrap">{comment.comment}</p>
