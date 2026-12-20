@@ -272,6 +272,41 @@ describe("forkQuoteFromRange", () => {
 		]).toEqual([first, 4, second, 6]);
 	});
 
+	// An emoji is two UTF-16 units, as DOM offsets count them.
+	it("quotes and finds an emoji in a quote across paragraphs", () => {
+		const first = new Text("😀One");
+		const second = new Text("Two");
+		const element = block(paragraph(first), paragraph(second));
+		const candidate = quoteOf(span(first, 0, second, 3), "😀One\n\nTwo");
+		expect(candidate).toMatchObject({ quote: "😀One\n\nTwo", occurrence: 1 });
+		const range = findAgain(element, candidate);
+		expect([
+			range?.startContainer,
+			range?.startOffset,
+			range?.endContainer,
+			range?.endOffset,
+		]).toEqual([first, 0, second, 3]);
+	});
+
+	it("counts a quote across paragraphs after an emoji", () => {
+		const middle = new Text("Two One");
+		const last = new Text("Two");
+		const element = block(
+			paragraph("😀 One"),
+			paragraph(middle),
+			paragraph(last),
+		);
+		const candidate = quoteOf(span(middle, 4, last, 3), "One\n\nTwo");
+		expect(candidate).toMatchObject({ quote: "One\n\nTwo", occurrence: 2 });
+		const range = findAgain(element, candidate);
+		expect([
+			range?.startContainer,
+			range?.startOffset,
+			range?.endContainer,
+			range?.endOffset,
+		]).toEqual([middle, 4, last, 3]);
+	});
+
 	it("quotes the browser's text across a line break and a soft wrap", () => {
 		const hard = new Text("Hard line");
 		const after = new Text("break");
@@ -327,10 +362,12 @@ describe("forkQuoteFromRange", () => {
 			occurrence: 1,
 		});
 		const range = findAgain(element, candidate);
-		expect([range?.startContainer, range?.endContainer]).toEqual([
-			lines[0],
-			lines[1],
-		]);
+		expect([
+			range?.startContainer,
+			range?.startOffset,
+			range?.endContainer,
+			range?.endOffset,
+		]).toEqual([lines[0], 0, lines[1], 10]);
 		expect(quoteOf(span(lines[2], 2, lines[2], 8))?.occurrence).toBe(3);
 	});
 

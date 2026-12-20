@@ -194,7 +194,9 @@ const keyOfRun = ({ nodes, breaks }: Run): QuoteKey => {
 			space = start;
 		}
 		previousBlock = block;
-		for (const [index, char] of Array.from(node.data).entries()) {
+		// Index by UTF-16 unit, as DOM offsets and string indexes count.
+		for (let index = 0; index < node.data.length; index++) {
+			const char = node.data[index];
 			if (whitespace.test(char)) {
 				space ??= start + index;
 				continue;
@@ -248,11 +250,26 @@ export const findForkQuoteRange = (
 		return undefined;
 	}
 	const { starts } = keys[match.run];
-	return rangeInRun(
-		runs[match.run].nodes,
-		starts[match.start],
-		starts[match.start + quoteKey.length - 1] + 1,
-	);
+	const text = texts[match.run];
+	let start = starts[match.start];
+	let end = starts[match.start + quoteKey.length - 1] + 1;
+	// The key drops the quote's edge whitespace, such as a code line's
+	// indentation. Take back as much of it as the text holds there.
+	for (
+		let lead = quote.length - quote.trimStart().length;
+		lead > 0 && start > 0 && whitespace.test(text[start - 1]);
+		lead--
+	) {
+		start--;
+	}
+	for (
+		let trail = quote.length - quote.trimEnd().length;
+		trail > 0 && end < text.length && whitespace.test(text[end]);
+		trail--
+	) {
+		end++;
+	}
+	return rangeInRun(runs[match.run].nodes, start, end);
 };
 
 const runText = (nodes: readonly Text[]) =>

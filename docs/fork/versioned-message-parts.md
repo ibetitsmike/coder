@@ -146,6 +146,7 @@ A quote matches only inside one run of text in one DOM root, because a browser r
 So the occurrence counts matches run by run, and a quote that crosses the edge of a code block matches nothing.
 When a run's joined text holds the quote exactly, as it holds an older quote, the jump matches the quote exactly.
 Otherwise the jump ignores differences in whitespace and treats the edges of paragraphs, list items, table cells, code lines and line breaks as whitespace, because the browser's selected text has a newline or tab there that the joined text lacks.
+The jump then also selects the whitespace at the quote's start and end where the joined text holds it, such as a code line's indentation.
 The code is in `site/src/pages/AgentsPage/components/ChatConversation/forkInlineComments.ts` and `ForkInlineCommentSources.tsx`.
 
 A comment in the timeline shows a Go to quote button only when the quoted reply is loaded and its part at `source_part_index` is `text`.
