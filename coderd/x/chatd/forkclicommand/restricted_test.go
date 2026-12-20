@@ -73,8 +73,14 @@ func TestParseInvocationMatchesCLI(t *testing.T) {
 			require.Equal(t, tc.want.Tool, got.Tool)
 			require.ElementsMatch(t, tc.want.Args, got.Args)
 
-			if got.Kind != forktoolcli.KindTool {
-				options, err := forktoolcli.ParseOptions(got.Args)
+			switch got.Kind {
+			case forktoolcli.KindHelp:
+				// The CLI shows help for any help invocation and ignores its flags.
+				options, err := forkclicommand.ParseOptions(got)
+				require.NoError(t, err)
+				require.True(t, options.Help)
+			case forktoolcli.KindList, forktoolcli.KindWhoami:
+				options, err := forkclicommand.ParseOptions(got)
 				require.NoError(t, err)
 				cliOptions, err := forktoolcli.ParseOptions(cli.Args)
 				require.NoError(t, err)
@@ -87,9 +93,18 @@ func TestParseInvocationMatchesCLI(t *testing.T) {
 		t.Parallel()
 		invocation, err := forkclicommand.ParseInvocation("coder tool list --output json")
 		require.NoError(t, err)
-		options, err := forktoolcli.ParseOptions(invocation.Args)
+		options, err := forkclicommand.ParseOptions(invocation)
 		require.NoError(t, err)
 		require.Equal(t, forktoolcli.OutputJSON, options.Output)
+	})
+
+	t.Run("OptionsHelp", func(t *testing.T) {
+		t.Parallel()
+		invocation, err := forkclicommand.ParseInvocation("coder tool whoami --help --nope")
+		require.NoError(t, err)
+		options, err := forkclicommand.ParseOptions(invocation)
+		require.NoError(t, err)
+		require.True(t, options.Help)
 	})
 }
 
@@ -207,15 +222,14 @@ func TestParseCallRefusesHostInput(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		command string
-		want    string
 	}{
-		{"Stdin", "coder tool make --json -", "stdin cannot be read"},
-		{"StdinEquals", "coder tool make --json=-", "stdin cannot be read"},
-		{"StdinWithFlags", "coder tool make --name dev --json -", "stdin cannot be read"},
-		{"File", "coder tool make --json @secret-input.json", "files cannot be read"},
-		{"FileEquals", "coder tool make --json=@/etc/secret-path", "files cannot be read"},
-		{"QuotedFile", `coder tool make --json '@/etc/secret-path'`, "files cannot be read"},
-		{"BareAt", "coder tool make --json @", "files cannot be read"},
+		{"Stdin", "coder tool make --json -"},
+		{"StdinEquals", "coder tool make --json=-"},
+		{"StdinWithFlags", "coder tool make --name dev --json -"},
+		{"File", "coder tool make --json @secret-input.json"},
+		{"FileEquals", "coder tool make --json=@/etc/secret-path"},
+		{"QuotedFile", `coder tool make --json '@/etc/secret-path'`},
+		{"BareAt", "coder tool make --json @"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -223,12 +237,14 @@ func TestParseCallRefusesHostInput(t *testing.T) {
 			require.NoError(t, err)
 			_, err = forkclicommand.ParseCall(schema, invocation)
 			requireCode(t, err, forkclitool.ErrorUsage)
-			require.ErrorContains(t, err, tc.want)
+			require.ErrorContains(t, err, "--json - and --json @file are not available here")
 			require.NotContains(t, err.Error(), "secret")
 		})
 	}
 }
 
+// TestParseCallRejects checks that a bad tool command fails with the same
+// error code as the CLI, and with fixed guidance instead of its message.
 func TestParseCallRejects(t *testing.T) {
 	t.Parallel()
 	schema := json.RawMessage(restrictedSchema)
@@ -239,21 +255,21 @@ func TestParseCallRejects(t *testing.T) {
 		code    forkclitool.ErrorCode
 		want    string
 	}{
-		{"MalformedJSON", `coder tool make --json '{"name":'`, forkclitool.ErrorUsage, "must hold a JSON object"},
-		{"NotAnObject", `coder tool make --json '["dev"]'`, forkclitool.ErrorUsage, "must hold a JSON object"},
-		{"TrailingJSON", `coder tool make --json '{} {}'`, forkclitool.ErrorUsage, "data after the JSON object"},
-		{"EmptyJSON", `coder tool make --json ''`, forkclitool.ErrorUsage, "is empty"},
-		{"RepeatedJSON", `coder tool make --json '{}' --json '{}'`, forkclitool.ErrorUsage, "more than once"},
-		{"UnknownFlag", "coder tool make --nope", forkclitool.ErrorUsage, "unknown flag --nope"},
-		{"Positional", "coder tool make dev", forkclitool.ErrorUsage, "unexpected argument"},
-		{"MissingValue", "coder tool make --name", forkclitool.ErrorUsage, "needs a value"},
-		{"BadInteger", "coder tool make --count three", forkclitool.ErrorUsage, "must be an integer"},
-		{"JSONOnlyField", `coder tool make --two\ words x`, forkclitool.ErrorUsage, "set only through --json"},
+		{"MalformedJSON", `coder tool make --json '{"name":'`, forkclitool.ErrorUsage, "one inline --json object"},
+		{"NotAnObject", `coder tool make --json '["dev"]'`, forkclitool.ErrorUsage, "one inline --json object"},
+		{"TrailingJSON", `coder tool make --json '{} {}'`, forkclitool.ErrorUsage, "one inline --json object"},
+		{"EmptyJSON", `coder tool make --json ''`, forkclitool.ErrorUsage, "one inline --json object"},
+		{"RepeatedJSON", `coder tool make --json '{}' --json '{}'`, forkclitool.ErrorUsage, "one inline --json object"},
+		{"UnknownFlag", "coder tool make --nope", forkclitool.ErrorUsage, "coder tool <tool> --help"},
+		{"Positional", "coder tool make dev", forkclitool.ErrorUsage, "coder tool <tool> --help"},
+		{"MissingValue", "coder tool make --name", forkclitool.ErrorUsage, "--<field> flags"},
+		{"BadInteger", "coder tool make --count three", forkclitool.ErrorUsage, "--<field> flags"},
+		{"JSONOnlyField", `coder tool make --two\ words x`, forkclitool.ErrorUsage, "one inline --json object"},
 		{
 			// The inline source is bounded like an unnegotiated CLI input.
 			"InlineTooLarge",
 			`coder tool make --json '{"name":"` + strings.Repeat("a", forkclitool.MaxHelloBytes) + `"}'`,
-			forkclitool.ErrorTooLarge, "larger than",
+			forkclitool.ErrorTooLarge, "inline --json input is larger than 65536 bytes",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -269,7 +285,7 @@ func TestParseCallRejects(t *testing.T) {
 			cliInvocation, err := forktoolcli.ParseInvocation(args)
 			require.NoError(t, err)
 			_, cliErr := forktoolcli.ParseCall(schema, cliInvocation.Args, forktoolcli.Inputs{})
-			require.EqualError(t, callErr, cliErr.Error())
+			requireCode(t, cliErr, tc.code)
 		})
 	}
 
@@ -287,12 +303,53 @@ func TestParseCallRejects(t *testing.T) {
 		require.NoError(t, err)
 		_, err = forkclicommand.ParseCall(json.RawMessage(`{"type":"array"}`), invocation)
 		requireCode(t, err, forkclitool.ErrorInternal)
+		require.ErrorContains(t, err, "the tool's input schema cannot be turned into flags")
+	})
+}
+
+// TestParseOptionsRejects checks that bad list and whoami flags fail with the
+// CLI's error code and fixed guidance.
+func TestParseOptionsRejects(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		command string
+	}{
+		{"UnknownFlag", "coder tool list --nope"},
+		{"BadOutput", "coder tool whoami --output yaml"},
+		{"MissingOutput", "coder tool list --output"},
+		{"Positional", "coder tool whoami me"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			invocation, err := forkclicommand.ParseInvocation(tc.command)
+			require.NoError(t, err)
+			_, err = forkclicommand.ParseOptions(invocation)
+			requireCode(t, err, forkclitool.ErrorUsage)
+			require.ErrorContains(t, err, "list and whoami take only --output text|json and --help")
+
+			args, err := forkclicommand.Parse(tc.command)
+			require.NoError(t, err)
+			cliInvocation, err := forktoolcli.ParseInvocation(args)
+			require.NoError(t, err)
+			_, cliErr := forktoolcli.ParseOptions(cliInvocation.Args)
+			requireCode(t, cliErr, forkclitool.ErrorUsage)
+		})
+	}
+
+	t.Run("NotDiscovery", func(t *testing.T) {
+		t.Parallel()
+		invocation, err := forkclicommand.ParseInvocation("coder tool make --name dev")
+		require.NoError(t, err)
+		_, err = forkclicommand.ParseOptions(invocation)
+		requireCode(t, err, forkclitool.ErrorInternal)
 	})
 }
 
 // TestParseInvocationRejects checks that compound or malformed commands and
 // misplaced flags fail before any schema is needed, without quoting the
-// command.
+// command. Syntax errors keep their position.
 func TestParseInvocationRejects(t *testing.T) {
 	t.Parallel()
 
@@ -311,14 +368,117 @@ func TestParseInvocationRejects(t *testing.T) {
 		{"Assignment", `SECRET=1 coder tool make`, "environment assignment"},
 		{"Unterminated", `coder tool make --json '{"name":"secret"}`, "not valid shell syntax"},
 		{"Glob", `coder tool make --name secret*`, "unquoted"},
-		{"FlagBeforeTool", `coder tool --json '{"name":"secret"}' make`, "must follow a subcommand or a tool name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			_, err := forkclicommand.ParseInvocation(tc.command)
 			requireCode(t, err, forkclitool.ErrorUsage)
 			require.ErrorContains(t, err, tc.want)
+			require.ErrorContains(t, err, " at 1:")
 			require.NotContains(t, err.Error(), "secret")
+		})
+	}
+
+	t.Run("FlagBeforeTool", func(t *testing.T) {
+		t.Parallel()
+		command := `coder tool --json '{"name":"secret"}' make`
+		_, err := forkclicommand.ParseInvocation(command)
+		requireCode(t, err, forkclitool.ErrorUsage)
+		require.ErrorContains(t, err, "coder tool list, coder tool whoami or coder tool <tool> [flags]")
+		require.NotContains(t, err.Error(), "secret")
+
+		args, err := forkclicommand.Parse(command)
+		require.NoError(t, err)
+		_, cliErr := forktoolcli.ParseInvocation(args)
+		requireCode(t, cliErr, forkclitool.ErrorUsage)
+	})
+}
+
+// sentinel stands for user arguments and schema contents that an error must
+// never echo. The CLI's own error quotes it in each case below, so the check
+// proves that the wrapper drops it.
+const sentinel = "SENTINEL"
+
+// sentinelSchema is a valid schema with a sentinel in a field that can be set
+// only through --json.
+const sentinelSchema = `{
+	"type": "object",
+	"properties": {
+		"name":     {"type": "string"},
+		"count":    {"type": "integer"},
+		"verbose":  {"type": "boolean"},
+		"metadata": {"type": "object"},
+		"SENTINEL words": {"type": "string"}
+	}
+}`
+
+func TestRestrictedErrorsOmitArguments(t *testing.T) {
+	t.Parallel()
+
+	type stage int
+	const (
+		invocationStage stage = iota
+		optionsStage
+		callStage
+	)
+
+	for _, tc := range []struct {
+		name    string
+		stage   stage
+		schema  string
+		command string
+		code    forkclitool.ErrorCode
+		// echoes is whether the CLI's own error quotes the sentinel.
+		echoes bool
+	}{
+		{"FirstTokenEquals", invocationStage, "", "coder tool --json=SENTINEL make", forkclitool.ErrorUsage, true},
+		{"FirstTokenFlag", invocationStage, "", "coder tool --SENTINEL", forkclitool.ErrorUsage, true},
+		{"FirstTokenOutput", invocationStage, "", "coder tool --output=SENTINEL", forkclitool.ErrorUsage, true},
+		{"ListOutput", optionsStage, "", "coder tool list --output SENTINEL", forkclitool.ErrorUsage, true},
+		{"ListOutputEquals", optionsStage, "", "coder tool list --output=SENTINEL", forkclitool.ErrorUsage, true},
+		{"ListFlag", optionsStage, "", "coder tool list --SENTINEL", forkclitool.ErrorUsage, true},
+		{"WhoamiPositional", optionsStage, "", "coder tool whoami SENTINEL", forkclitool.ErrorUsage, true},
+		{"Positional", callStage, sentinelSchema, "coder tool make SENTINEL", forkclitool.ErrorUsage, true},
+		{"UnknownFlag", callStage, sentinelSchema, "coder tool make --SENTINEL", forkclitool.ErrorUsage, true},
+		{"UnknownFlagEquals", callStage, sentinelSchema, "coder tool make --SENTINEL=x", forkclitool.ErrorUsage, true},
+		{"BadOutput", callStage, sentinelSchema, "coder tool make --output SENTINEL", forkclitool.ErrorUsage, true},
+		{"BadInteger", callStage, sentinelSchema, "coder tool make --count SENTINEL", forkclitool.ErrorUsage, true},
+		{"BadIntegerEquals", callStage, sentinelSchema, "coder tool make --count=SENTINEL", forkclitool.ErrorUsage, true},
+		{"BadBoolean", callStage, sentinelSchema, "coder tool make --verbose=SENTINEL", forkclitool.ErrorUsage, true},
+		{"BadObject", callStage, sentinelSchema, "coder tool make --metadata SENTINEL", forkclitool.ErrorUsage, true},
+		{"MalformedJSON", callStage, sentinelSchema, `coder tool make --json '{"name":SENTINEL}'`, forkclitool.ErrorUsage, false},
+		{"JSONOnlyField", callStage, sentinelSchema, `coder tool make --SENTINEL\ words x`, forkclitool.ErrorUsage, true},
+		{"FileSource", callStage, sentinelSchema, "coder tool make --json @SENTINEL", forkclitool.ErrorUsage, false},
+		{"BadSchemaType", callStage, `{"type":"SENTINEL"}`, "coder tool make", forkclitool.ErrorInternal, true},
+		{"BadSchemaJSON", callStage, `{"type":SENTINEL}`, "coder tool make", forkclitool.ErrorInternal, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			args, err := forkclicommand.Parse(tc.command)
+			require.NoError(t, err)
+
+			var got, cli error
+			invocation, got := forkclicommand.ParseInvocation(tc.command)
+			cliInvocation, cli := forktoolcli.ParseInvocation(args)
+			switch tc.stage {
+			case invocationStage:
+			case optionsStage:
+				require.NoError(t, got)
+				require.NoError(t, cli)
+				_, got = forkclicommand.ParseOptions(invocation)
+				_, cli = forktoolcli.ParseOptions(cliInvocation.Args)
+			case callStage:
+				require.NoError(t, got)
+				require.NoError(t, cli)
+				_, got = forkclicommand.ParseCall(json.RawMessage(tc.schema), invocation)
+				_, cli = forktoolcli.ParseCall(json.RawMessage(tc.schema), cliInvocation.Args, forktoolcli.Inputs{})
+			}
+			requireCode(t, cli, tc.code)
+			requireCode(t, got, tc.code)
+			require.NotContains(t, strings.ToLower(got.Error()), strings.ToLower(sentinel))
+			if tc.echoes {
+				require.Contains(t, cli.Error(), sentinel)
+			}
 		})
 	}
 }
