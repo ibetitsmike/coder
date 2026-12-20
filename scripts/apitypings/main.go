@@ -212,7 +212,7 @@ func DiscriminatedChatMessagePart(ts *guts.Typescript) {
 	// we can copy type information from the original interface.
 	fieldMap := make(map[string]*bindings.PropertySignature, len(iface.Fields))
 	for _, f := range iface.Fields {
-		if f.Name == "result" {
+		if f.Name == "result" || f.Name == "payload" {
 			unknown := bindings.KeywordUnknown
 			f.Type = &unknown
 		}

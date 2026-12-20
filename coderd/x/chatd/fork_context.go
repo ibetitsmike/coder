@@ -206,7 +206,7 @@ func (p *Server) todoSnapshotMessage(ctx context.Context, chat database.Chat, pr
 	if err != nil {
 		return chatstate.Message{}, false, err
 	}
-	message, err := forkContextTextMessage(chat, text)
+	message, err := forkContextPartsMessage(chat, p.forkStampContextOrigins([]codersdk.ChatMessagePart{codersdk.ChatMessageText(text)}))
 	if err != nil {
 		return chatstate.Message{}, false, xerrors.Errorf("marshal todo snapshot: %w", err)
 	}
@@ -233,9 +233,12 @@ func forkContextDeferred(chat database.Chat, promptRows []database.ChatMessage) 
 
 // forkContextTextMessage returns a model-only user message that holds text.
 func forkContextTextMessage(chat database.Chat, text string) (chatstate.Message, error) {
-	content, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{
-		codersdk.ChatMessageText(text),
-	})
+	return forkContextPartsMessage(chat, []codersdk.ChatMessagePart{codersdk.ChatMessageText(text)})
+}
+
+// forkContextPartsMessage returns a model-only user message that holds parts.
+func forkContextPartsMessage(chat database.Chat, parts []codersdk.ChatMessagePart) (chatstate.Message, error) {
+	content, err := chatprompt.MarshalParts(parts)
 	if err != nil {
 		return chatstate.Message{}, err
 	}
