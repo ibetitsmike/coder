@@ -1,9 +1,9 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createRef } from "react";
+import { createRef, useState } from "react";
 import { QueryClientProvider } from "react-query";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Experiment } from "#/api/typesGenerated";
+import type { ChatMessagePart, Experiment } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import {
 	MockAppearanceConfig,
@@ -17,12 +17,48 @@ import {
 	MockInlineCommentWithNote,
 } from "#/testHelpers/forkVersionedParts";
 import { createTestQueryClient } from "#/testHelpers/renderHelpers";
+import { useConversationEditingState } from "../../hooks/useConversationEditingState";
+import {
+	type ComposerMode,
+	deriveComposerTarget,
+} from "../../hooks/useQueuedMessageEdit";
 import { DEFAULT_AGENT_CHAT_SEND_SHORTCUT } from "../../utils/agentChatSendShortcut";
 import { buildChatInputContent } from "../../utils/chatInputContent";
-import { getChipNodes } from "../../utils/draftStorage";
+import {
+	draftInputStorageKeyPrefix,
+	getChipNodes,
+	parseStoredDraft,
+} from "../../utils/draftStorage";
 import { getEditableContentPayload } from "../ChatConversation/messageParsing";
 import { buildPendingContent } from "../ChatConversation/pendingContent";
 import { ChatMessageInput, type ChatMessageInputRef } from "./ChatMessageInput";
+
+// Null renders without a dashboard, so the experiment list is unknown.
+const withDashboard = (
+	children: React.ReactNode,
+	experiments: Experiment[] | null = ["fork-versioned-parts"],
+	queryClient = createTestQueryClient(),
+) => (
+	<QueryClientProvider client={queryClient}>
+		{experiments ? (
+			<DashboardContext.Provider
+				value={{
+					entitlements: MockEntitlements,
+					experiments,
+					appearance: MockAppearanceConfig,
+					buildInfo: MockBuildInfo,
+					organizations: [MockDefaultOrganization],
+					showOrganizations: false,
+					canViewOrganizationSettings: false,
+				}}
+			>
+				{children}
+			</DashboardContext.Provider>
+		) : (
+			children
+		)}
+	</QueryClientProvider>
+);
 
 const renderInput = (
 	props: Partial<React.ComponentProps<typeof ChatMessageInput>> = {},
@@ -30,43 +66,71 @@ const renderInput = (
 ) => {
 	const inputRef = createRef<ChatMessageInputRef>();
 	const onChange = vi.fn();
-	const input = (
-		<ChatMessageInput
-			placeholder="Type a message..."
-			initialValue=""
-			onEnter={vi.fn()}
-			sendShortcut={DEFAULT_AGENT_CHAT_SEND_SHORTCUT}
-			disabled={false}
-			hasWorkspace={false}
-			aria-label="Chat message input"
-			{...props}
-			onChange={onChange}
-			ref={inputRef}
-		/>
-	);
-	// Null renders without a dashboard, so the experiment list is unknown.
 	render(
-		<QueryClientProvider client={createTestQueryClient()}>
-			{experiments ? (
-				<DashboardContext.Provider
-					value={{
-						entitlements: MockEntitlements,
-						experiments,
-						appearance: MockAppearanceConfig,
-						buildInfo: MockBuildInfo,
-						organizations: [MockDefaultOrganization],
-						showOrganizations: false,
-						canViewOrganizationSettings: false,
-					}}
-				>
-					{input}
-				</DashboardContext.Provider>
-			) : (
-				input
-			)}
-		</QueryClientProvider>,
+		withDashboard(
+			<ChatMessageInput
+				placeholder="Type a message..."
+				initialValue=""
+				onEnter={vi.fn()}
+				sendShortcut={DEFAULT_AGENT_CHAT_SEND_SHORTCUT}
+				disabled={false}
+				hasWorkspace={false}
+				aria-label="Chat message input"
+				{...props}
+				onChange={onChange}
+				ref={inputRef}
+			/>,
+			experiments,
+		),
 	);
 	return { inputRef, onChange };
+};
+
+const queuedEditChatID = "chat-queued-edit";
+
+// Wires the editing hook to the editor as the page does. The Edit button
+// begins an edit of queued row 5.
+const QueuedEdit: React.FC<{
+	markedID: number | null;
+	content: readonly ChatMessagePart[];
+}> = ({ markedID, content }) => {
+	const [chatInputRef] = useState(() => createRef<ChatMessageInputRef>());
+	const [inputValueRef] = useState(() => ({ current: "" }));
+	const [composerMode, setComposerMode] = useState<ComposerMode>("follow");
+	const target = deriveComposerTarget(composerMode, markedID, true);
+	const editing = useConversationEditingState({
+		chatID: queuedEditChatID,
+		onSend: async () => {},
+		chatInputRef,
+		inputValueRef,
+		composerMode,
+		setComposerMode,
+		target,
+		targetContent: target ? content : undefined,
+	});
+	return (
+		<>
+			<button
+				type="button"
+				onClick={() => setComposerMode({ kind: "queued", id: 5 })}
+			>
+				Edit
+			</button>
+			<ChatMessageInput
+				ref={chatInputRef}
+				aria-label="Chat message input"
+				placeholder="Type a message..."
+				initialValue={editing.editorInitialValue}
+				initialEditorState={editing.initialEditorState}
+				remountKey={editing.remountKey}
+				onChange={editing.handleContentChange}
+				onEnter={vi.fn()}
+				sendShortcut={DEFAULT_AGENT_CHAT_SEND_SHORTCUT}
+				disabled={false}
+				hasWorkspace={false}
+			/>
+		</>
+	);
 };
 
 const requestContent = (
@@ -234,6 +298,52 @@ describe("ForkInlineCommentNode", () => {
 				{ type: "text", text: "\nShip it after that." },
 			]);
 		});
+	});
+
+	it("gives the pre-edit draft back when a saved queued edit with a sent comment ends", async () => {
+		const user = userEvent.setup();
+		const key = `${draftInputStorageKeyPrefix}${queuedEditChatID}`;
+		localStorage.setItem(key, "pre-edit draft");
+		const content = MockInlineCommentWithNote.content ?? [];
+		const queryClient = createTestQueryClient();
+		const ui = (markedID: number | null) =>
+			withDashboard(
+				<QueuedEdit markedID={markedID} content={content} />,
+				undefined,
+				queryClient,
+			);
+
+		const first = render(ui(5));
+		await user.click(screen.getByRole("button", { name: "Edit" }));
+		await user.click(
+			screen.getByRole("textbox", { name: "Chat message input" }),
+		);
+		await user.paste(" edit");
+		await waitFor(() => {
+			expect(localStorage.getItem(`${key}.queued.5`)).not.toBeNull();
+		});
+		first.unmount();
+
+		// A reload opens the marked row with its saved edit, then the row leaves.
+		const second = render(ui(null));
+		await act(async () => second.rerender(ui(5)));
+		await waitFor(() => {
+			expect(
+				screen.getByRole("textbox", { name: "Chat message input" }).textContent,
+			).toContain(" edit");
+		});
+		await act(async () => second.rerender(ui(null)));
+
+		await waitFor(() => {
+			expect(
+				screen.getByRole("textbox", { name: "Chat message input" }).textContent,
+			).toBe("pre-edit draft");
+		});
+		expect(parseStoredDraft(localStorage.getItem(key)).text).toBe(
+			"pre-edit draft",
+		);
+		second.unmount();
+		localStorage.clear();
 	});
 
 	it("cuts a new comment as its quote and comment", async () => {

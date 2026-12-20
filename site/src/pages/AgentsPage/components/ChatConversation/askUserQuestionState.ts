@@ -85,7 +85,9 @@ export const deriveAskUserQuestionState = (
 			continue;
 		}
 
-		const asyncAnswer = parseAsyncAnswerContent(message.content);
+		const asyncAnswer = parseAsyncAnswerContent(message.content, {
+			afterInlineComments: true,
+		});
 		if (asyncAnswer) {
 			const answeredTool = latestToolById.get(asyncAnswer.toolCallId);
 			if (answeredTool) {
@@ -137,7 +139,9 @@ export const deriveAskUserQuestionState = (
 		if (isPendingRowID(queuedMessage.id)) {
 			continue;
 		}
-		const asyncAnswer = parseAsyncAnswerContent(queuedMessage.content);
+		const asyncAnswer = parseAsyncAnswerContent(queuedMessage.content, {
+			afterInlineComments: true,
+		});
 		const answeredTool =
 			asyncAnswer && latestToolById.get(asyncAnswer.toolCallId);
 		if (

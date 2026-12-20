@@ -35,9 +35,10 @@ import {
 } from "./FileReferenceChip";
 import { useFileReferenceSpacing } from "./FileReferenceNode";
 
-// text is the fallback of a stored part, kept so a copy of the chip has it.
+// fallbackText is the fallback of a stored part, kept so a copy of the chip
+// has it. It is not named text, which draft storage reads as typed text.
 type SerializedForkInlineCommentNode = Spread<
-	{ comment: ChatInlineCommentPayload; text?: string },
+	{ comment: ChatInlineCommentPayload; fallbackText?: string },
 	SerializedLexicalNode
 >;
 
@@ -75,14 +76,14 @@ export class ForkInlineCommentNode extends DecoratorNode<React.ReactNode> {
 			type: "fork-inline-comment",
 			version: 1,
 			comment: this.__comment,
-			...(this.__text === undefined ? {} : { text: this.__text }),
+			...(this.__text === undefined ? {} : { fallbackText: this.__text }),
 		};
 	}
 
 	static importJSON(
 		json: SerializedForkInlineCommentNode,
 	): ForkInlineCommentNode {
-		return new ForkInlineCommentNode(json.comment, json.text);
+		return new ForkInlineCommentNode(json.comment, json.fallbackText);
 	}
 
 	getTextContent(): string {
@@ -224,8 +225,10 @@ export const forkInlineCommentClipboardText = (
 	if (node.type !== ForkInlineCommentNode.getType()) {
 		return undefined;
 	}
-	const { comment, text } = node as SerializedForkInlineCommentNode;
-	return (text ?? forkInlineCommentText(comment)) + (next ? "\n\n" : "");
+	const { comment, fallbackText } = node as SerializedForkInlineCommentNode;
+	return (
+		(fallbackText ?? forkInlineCommentText(comment)) + (next ? "\n\n" : "")
+	);
 };
 
 /** Returns a chip for a sent inline-comment part, so an edit keeps it. */

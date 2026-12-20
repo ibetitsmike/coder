@@ -8,6 +8,7 @@ import {
 } from "../ChatElements/tools/asyncAnswer";
 import { parseFamilyMessage } from "../ChatElements/tools/forkFamilyMessage";
 import {
+	forkLeadingInlineCommentCount,
 	forkWithoutInlineComments,
 	getForkMessageOrigin,
 	isForkUserOrigin,
@@ -450,19 +451,24 @@ type AsyncAnswerContent = AsyncAnswer & {
 /**
  * Reads an async answer from its message parts. The joined message text
  * cannot show where the call ID ends when a chip follows the prefix line,
- * so only the first part is parsed.
+ * so only the first part is parsed. afterInlineComments parses the first
+ * part after the inline comments that lead an edited answer.
  */
 export const parseAsyncAnswerContent = (
 	content: readonly TypesGen.ChatMessagePart[] | undefined,
+	{ afterInlineComments = false }: { afterInlineComments?: boolean } = {},
 ): AsyncAnswerContent | undefined => {
-	const firstPart = content?.at(0);
+	const answerIndex = afterInlineComments
+		? forkLeadingInlineCommentCount(content)
+		: 0;
+	const firstPart = content?.at(answerIndex);
 	const answer =
 		firstPart?.type === "text" ? parseAsyncAnswer(firstPart.text) : undefined;
 	// Text that another chat or an integration sent is never an answer.
 	if (!answer || !isForkUserOrigin(getForkMessageOrigin(content))) {
 		return undefined;
 	}
-	const body = answer.body + getMessageText(content?.slice(1));
+	const body = answer.body + getMessageText(content?.slice(answerIndex + 1));
 	return {
 		toolCallId: answer.toolCallId,
 		body,
