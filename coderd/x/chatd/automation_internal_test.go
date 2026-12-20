@@ -336,6 +336,7 @@ func TestBuildTurnEnvironmentManageAutomations(t *testing.T) {
 			prepared, err := server.buildTurnEnvironment(ctx, generationPrepareInput{Chat: chat, Messages: created.InitialMessages})
 			require.NoError(t, err)
 			t.Cleanup(prepared.Close)
+			requireForkCLIProjection(t, prepared, nil)
 			offered := false
 			for _, tool := range prepared.Tools {
 				offered = offered || tool.Info().Name == chatautomation.ToolName

@@ -1,0 +1,33 @@
+{
+  "version": "coder-tool/v1",
+  "tool": {
+    "id": "mcp:66666666-6666-4666-8666-666666666666/docs__search",
+    "name": "docs__search",
+    "source": "mcp",
+    "disposition": "workspace_cli",
+    "summary": "Search the docs.",
+    "deferred": true
+  },
+  "description": "Search the docs by query, with optional filters.",
+  "input_schema": {
+    "type": "object",
+    "$defs": {
+      "filter": {
+        "type": "object",
+        "properties": {
+          "field": {"type": "string", "pattern": "^[a-z_]+$"},
+          "value": {"anyOf": [{"type": "string"}, {"type": "integer"}]}
+        },
+        "required": ["field", "value"],
+        "additionalProperties": false
+      }
+    },
+    "properties": {
+      "query": {"type": "string", "minLength": 1},
+      "filters": {"type": "array", "items": {"$ref": "#/$defs/filter"}},
+      "limit": {"type": "integer", "minimum": 1, "maximum": 50}
+    },
+    "required": ["query"],
+    "additionalProperties": false
+  }
+}
