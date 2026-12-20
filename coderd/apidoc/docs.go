@@ -29393,12 +29393,14 @@ const docTemplate = `{
             "enum": [
                 "user",
                 "automation",
+                "delegation",
                 "agent",
                 "external"
             ],
             "x-enum-varnames": [
                 "ChatPartOriginUser",
                 "ChatPartOriginAutomation",
+                "ChatPartOriginDelegation",
                 "ChatPartOriginAgent",
                 "ChatPartOriginExternal"
             ]

@@ -32,15 +32,27 @@ var chatPartKindVersions = map[ChatPartKind]int{
 	ChatPartKindInlineComment:  1,
 }
 
-// ChatPartOrigin is who the content of a part came from. Only the server
-// sets it.
+// ChatPartOrigin is who the content of a part came from, and on which server
+// path. Only the server sets it.
 type ChatPartOrigin string
 
 const (
-	ChatPartOriginUser       ChatPartOrigin = "user"
+	// ChatPartOriginUser is the chat owner, through a client of the API.
+	ChatPartOriginUser ChatPartOrigin = "user"
+	// ChatPartOriginAutomation is prompt text that the owner configured, such
+	// as the prompt of a chat automation or a wake-up. Data that a trigger
+	// imports, such as an event payload, is external.
 	ChatPartOriginAutomation ChatPartOrigin = "automation"
-	ChatPartOriginAgent      ChatPartOrigin = "agent"
-	ChatPartOriginExternal   ChatPartOrigin = "external"
+	// ChatPartOriginDelegation is the task that the parent chat delegated to
+	// this chat, through spawn_agent or message_agent.
+	ChatPartOriginDelegation ChatPartOrigin = "delegation"
+	// ChatPartOriginAgent is any other message from another chat, such as a
+	// family or peer message, or a report a child relays.
+	ChatPartOriginAgent ChatPartOrigin = "agent"
+	// ChatPartOriginExternal is an integration, or data that a trigger
+	// imports, such as a plugin, a webhook, an MCP event or a pull request
+	// event.
+	ChatPartOriginExternal ChatPartOrigin = "external"
 )
 
 // ChatPartAudience is who may see a part. The row visibility of the message
@@ -232,7 +244,7 @@ func (p *ChatMessagePart) PartOrigin() ChatPartOrigin {
 	switch p.Origin {
 	case "":
 		return ""
-	case ChatPartOriginUser, ChatPartOriginAutomation, ChatPartOriginAgent, ChatPartOriginExternal:
+	case ChatPartOriginUser, ChatPartOriginAutomation, ChatPartOriginDelegation, ChatPartOriginAgent, ChatPartOriginExternal:
 		return p.Origin
 	default:
 		return ChatPartOriginExternal

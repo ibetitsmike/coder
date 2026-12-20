@@ -340,4 +340,15 @@ func TestChatPartOriginUnknown(t *testing.T) {
 	part := codersdk.ChatMessagePart{Type: codersdk.ChatMessagePartTypeText, Text: "t", Origin: "owner"}
 	require.Equal(t, codersdk.ChatPartOriginExternal, part.PartOrigin(),
 		"an origin this build doesn't know is the least trusted origin")
+
+	for _, origin := range []codersdk.ChatPartOrigin{
+		codersdk.ChatPartOriginUser,
+		codersdk.ChatPartOriginAutomation,
+		codersdk.ChatPartOriginDelegation,
+		codersdk.ChatPartOriginAgent,
+		codersdk.ChatPartOriginExternal,
+	} {
+		part.Origin = origin
+		require.Equal(t, origin, part.PartOrigin(), "a known origin reads as itself")
+	}
 }
