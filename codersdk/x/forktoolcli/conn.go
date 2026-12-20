@@ -14,6 +14,7 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"golang.org/x/xerrors"
 
@@ -22,6 +23,11 @@ import (
 
 // frameOverhead is the room a response frame needs around its result.
 const frameOverhead = forkclitool.MaxHelloBytes
+
+// writeGrace is how long a write may run on after its context ends. A
+// frame that finishes in time keeps the connection, so an interrupted
+// call can still be canceled on it.
+const writeGrace = time.Second
 
 // errHelloFirst reports a request before the hello exchange ended.
 var errHelloFirst = xerrors.New("the hello exchange must finish before any other request")
@@ -68,6 +74,15 @@ func (c *Conn) Close() error {
 	c.fail(xerrors.New("bridge connection closed"))
 	<-c.done
 	return nil
+}
+
+// Err returns the error that ended the connection, or nil while it is
+// open. A request that fails with a *forkclitool.Error while Err is nil
+// got that error from the bridge, or was refused before it was sent.
+func (c *Conn) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
 }
 
 // Negotiated returns the hello result, or false before it arrived.
@@ -203,22 +218,21 @@ func (c *Conn) roundTrip(ctx context.Context, method forkclitool.Method, params,
 		c.mu.Unlock()
 		return ctx.Err()
 	}
-	// A bridge that stops reading must not hold the caller past its
+	// A bridge that stops reading must not hold the caller long past its
 	// context. A partly written frame breaks the stream, so the
 	// connection closes.
-	var watchMu sync.Mutex
-	writing := true
+	written := make(chan struct{})
 	stopWatch := context.AfterFunc(ctx, func() {
-		watchMu.Lock()
-		defer watchMu.Unlock()
-		if writing {
+		timer := time.NewTimer(writeGrace)
+		defer timer.Stop()
+		select {
+		case <-written:
+		case <-timer.C:
 			c.fail(xerrors.Errorf("write the %s request: %w", method, ctx.Err()))
 		}
 	})
 	_, err = c.rwc.Write(line)
-	watchMu.Lock()
-	writing = false
-	watchMu.Unlock()
+	close(written)
 	stopWatch()
 	c.writer <- struct{}{}
 	if err != nil {
