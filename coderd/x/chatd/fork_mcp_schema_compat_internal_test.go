@@ -1,15 +1,20 @@
 package chatd
 
 import (
+	"context"
 	"testing"
 
 	"charm.land/fantasy"
+	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
+	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/coderd/x/chatd/forkmcpschema"
+	"github.com/coder/coder/v2/coderd/x/chatd/mcpclient"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/testutil"
@@ -75,6 +80,50 @@ func TestForkAdaptMCPTool(t *testing.T) {
 		adapted, reason := forkAdaptMCPTool(tool, forkmcpschema.FamilyGoogle)
 		require.Empty(t, reason)
 		require.Same(t, tool, adapted)
+	})
+
+	// The provider copy must keep the identity the CLI catalog reads and
+	// the original schema.
+	t.Run("KeepsCLICatalogIdentity", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		schema := map[string]any{
+			"type":       "object",
+			"$defs":      map[string]any{"a": map[string]any{"type": "string"}},
+			"properties": map[string]any{"a": map[string]any{"$ref": "#/$defs/a"}},
+		}
+		srv := mcp.NewServer(&mcp.Implementation{Name: "compat", Version: "1.0.0"}, nil)
+		srv.AddTool(&mcp.Tool{Name: "echo", InputSchema: schema},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return &mcp.CallToolResult{}, nil
+			})
+		logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
+		remote, _, cleanup := mcpclient.ConnectInProcess(ctx, logger,
+			[]mcpclient.InProcessServer{{ID: uuid.New(), Slug: "srv", Server: srv}})
+		t.Cleanup(cleanup)
+		require.Len(t, remote, 1)
+
+		entries := func(tool fantasy.AgentTool) []forkCLICatalogEntry {
+			out := buildForkCLICatalog(turnEnvironment{Tools: []fantasy.AgentTool{tool}}, nil).Entries
+			for i := range out {
+				out[i].Tool = nil
+			}
+			return out
+		}
+		for _, tool := range []fantasy.AgentTool{remote[0], forkWorkspaceSchemaTool(t, schema)} {
+			adapted, reason := forkAdaptMCPTool(tool, forkmcpschema.FamilyOpenAI)
+			require.Empty(t, reason)
+			require.NotSame(t, tool, adapted)
+			original, ok := tool.(forkSchemaTool)
+			require.True(t, ok)
+			copied, ok := adapted.(forkSchemaTool)
+			require.True(t, ok)
+			require.Equal(t, original.ForkInputSchema(), copied.ForkInputSchema())
+			want := entries(tool)
+			require.Len(t, want, 1)
+			require.NotEmpty(t, want[0].ID)
+			require.Equal(t, want, entries(adapted))
+		}
 	})
 }
 
