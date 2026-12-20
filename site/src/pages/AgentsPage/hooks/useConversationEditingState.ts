@@ -15,6 +15,7 @@ import {
 	getAsyncAnswerPrefix,
 	parseAsyncAnswer,
 } from "../components/ChatElements/tools/asyncAnswer";
+import { useForkExperiment } from "../components/ChatElements/tools/forkToolUtils";
 import {
 	getForkMessageOrigin,
 	isForkUserOrigin,
@@ -178,6 +179,7 @@ export function useConversationEditingState(deps: {
 		targetContent,
 		onLoadedTargetChange,
 	} = deps;
+	const forkInlineComments = useForkExperiment("fork-versioned-parts");
 
 	const draftStorageKey = `${draftInputStorageKeyPrefix}${chatID}`;
 	// Holds the SavedQueuedEdit of an open queued edit, so typed text survives
@@ -384,7 +386,9 @@ export function useConversationEditingState(deps: {
 			return;
 		}
 
-		const payload = getEditableContentPayload(targetContent);
+		const payload = getEditableContentPayload(targetContent, {
+			forkInlineComments,
+		});
 		// An edit keeps the answer prefix only of the user's own answer.
 		const asyncAnswer = isForkUserOrigin(getForkMessageOrigin(targetContent))
 			? parseAsyncAnswer(payload.text)

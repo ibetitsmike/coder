@@ -4,6 +4,7 @@ import {
 	MockChatMessage,
 	MockChatQueuedMessage,
 } from "#/testHelpers/chatEntities";
+import { MockInlineComments } from "#/testHelpers/forkVersionedParts";
 import { deriveAskUserQuestionState } from "./askUserQuestionState";
 import { parseMessagesWithMergedTools } from "./messageParsing";
 import { MockAsyncQuestionResult } from "./storyFixtures";
@@ -180,6 +181,31 @@ describe("deriveAskUserQuestionState", () => {
 		});
 
 		expect(delivered.isLatestAnswered).toBe(true);
+		expect(responseTo(delivered, "async-call")).toBe(
+			answerMessage("async-call"),
+		);
+		expect(responseTo(queuedAnswer, "async-call")).toBe(
+			answerMessage("async-call"),
+		);
+	});
+
+	it("answers an async question that inline comments precede", () => {
+		const content: ChatMessage["content"] = [
+			...(MockInlineComments.content?.slice(0, 2) ?? []),
+			{ type: "text", text: answerMessage("async-call"), origin: "user" },
+		];
+		const messages = questionStep("async-call", { async: true });
+
+		const delivered = derive([
+			...messages,
+			{ ...MockChatMessage, id: nextMessageId++, role: "user", content },
+		]);
+		const queuedAnswer = derive(messages, {
+			queuedMessages: [{ ...MockChatQueuedMessage, content }],
+		});
+
+		expect(delivered.isLatestAnswered).toBe(true);
+		expect(delivered.openAsyncQuestion).toBeUndefined();
 		expect(responseTo(delivered, "async-call")).toBe(
 			answerMessage("async-call"),
 		);

@@ -214,6 +214,30 @@ export const decodeForkInlineComment = (
 };
 
 /**
+ * Returns the content without its decodable inline-comment parts, whose text
+ * an edit leaves out because it restores them as chips.
+ */
+export const forkWithoutInlineComments = (
+	content: readonly ChatMessagePart[] | undefined,
+): readonly ChatMessagePart[] | undefined =>
+	content?.filter(
+		(part) => part.type !== "text" || !decodeForkInlineComment(part),
+	);
+
+/**
+ * Counts the decodable inline-comment parts that lead the content, which a
+ * send puts ahead of the rest of the message.
+ */
+export const forkLeadingInlineCommentCount = (
+	content: readonly ChatMessagePart[] | undefined,
+): number => {
+	const index = (content ?? []).findIndex(
+		(part) => part.type !== "text" || !decodeForkInlineComment(part),
+	);
+	return index < 0 ? (content?.length ?? 0) : index;
+};
+
+/**
  * The payload of a message's first text part, or of the run of inline-comment
  * parts that leads the message, with the text it replaces.
  */
