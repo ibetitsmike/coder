@@ -94,10 +94,18 @@ func ChatSecretAnswerReport(toolCallID string) string {
 	return "The user gave a secret answer. Write {{secret:" + toolCallID + "}} where the value belongs in execute, write_file or edit_files input."
 }
 
+// ChatDeclinedAnswerReport is the body of a declined question-answer part
+// that carries no report of its own, so its fallback still says that the
+// user declined.
+func ChatDeclinedAnswerReport() string {
+	return "The user declined to answer. Continue without the answer, or ask again if you need it."
+}
+
 // NewChatQuestionAnswerPart builds a question-answer part. Its fallback is the
 // legacy answer text, so a reader without the contract still retires the
 // question. A secret answer takes no body: the builder writes
-// ChatSecretAnswerReport instead.
+// ChatSecretAnswerReport instead. A declined answer without a body gets
+// ChatDeclinedAnswerReport.
 func NewChatQuestionAnswerPart(payload ChatQuestionAnswerPayload) (ChatMessagePart, error) {
 	if payload.ToolCallID == "" || strings.ContainsAny(payload.ToolCallID, "\r\n") {
 		return ChatMessagePart{}, xerrors.New("tool call ID must be one non-empty line")
@@ -107,6 +115,9 @@ func NewChatQuestionAnswerPart(payload ChatQuestionAnswerPayload) (ChatMessagePa
 			return ChatMessagePart{}, xerrors.New("a secret answer takes no body and can't be declined")
 		}
 		payload.Body = ChatSecretAnswerReport(payload.ToolCallID)
+	}
+	if payload.Declined && strings.TrimSpace(payload.Body) == "" {
+		payload.Body = ChatDeclinedAnswerReport()
 	}
 	text := ChatQuestionAnswerPrefix + payload.ToolCallID + ":"
 	if payload.Body != "" {
@@ -150,7 +161,8 @@ func newVersionedPart(kind ChatPartKind, payload any, text string) (ChatMessageP
 // DecodeChatQuestionAnswer returns the payload of a question-answer part, or
 // false when a reader must render the part from its fallback. The body of a
 // secret payload is always ChatSecretAnswerReport, whatever the row holds, and
-// a secret payload that is also declined is not decoded.
+// a secret payload that is also declined is not decoded. A declined payload
+// without a body decodes with ChatDeclinedAnswerReport.
 func DecodeChatQuestionAnswer(p ChatMessagePart) (ChatQuestionAnswerPayload, bool) {
 	var payload ChatQuestionAnswerPayload
 	if !decodeVersionedPart(p, ChatPartKindQuestionAnswer, &payload) || payload.ToolCallID == "" {
@@ -161,6 +173,9 @@ func DecodeChatQuestionAnswer(p ChatMessagePart) (ChatQuestionAnswerPayload, boo
 			return ChatQuestionAnswerPayload{}, false
 		}
 		payload.Body = ChatSecretAnswerReport(payload.ToolCallID)
+	}
+	if payload.Declined && strings.TrimSpace(payload.Body) == "" {
+		payload.Body = ChatDeclinedAnswerReport()
 	}
 	return payload, true
 }

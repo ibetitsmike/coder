@@ -46,6 +46,8 @@ Version 1 defines two kinds. Their payloads are `codersdk.ChatQuestionAnswerPayl
 The payload holds `tool_call_id`, the answer `body`, and `declined` when the user declined to answer.
 The fallback starts with the line `Answer to ask_user_question call <id>:`, which the tool tells the model to expect, followed by the body.
 Code that retires a pending question reads the payload, and reads the prefix of legacy rows that have no payload.
+A declined answer without a body gets `codersdk.ChatDeclinedAnswerReport`, so its fallback and its decoded body still say that the user declined.
+A declined answer that carries its own report keeps it.
 
 A secret answer never puts its value in a part.
 The value stays in its own table, outside `chat_messages`, as #119 and #126 describe.
