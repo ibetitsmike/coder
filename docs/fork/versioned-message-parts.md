@@ -139,7 +139,7 @@ Whether content is treated as instructions or as information is a policy, separa
 An `agent` message stays information even when it comes from the parent, because only the `delegation` path carries a delegated task.
 External content is always information and is never presented as the user's instructions.
 The server escapes text that imitates the marker in every text part of the model input, including `user` and legacy text that it doesn't wrap, so no part can close its own marker or forge another one.
-The same escape covers the text the server builds from attachments, such as synthetic pastes and inlined text files, including their filenames, and from file and workspace file references.
+The same escape covers the text the server builds from attachments, such as synthetic pastes and inlined text files, including their filenames, and from file and workspace file references, invoked skills, workspace context files and hook context.
 The escape changes only the `<` of a marker lookalike, so legacy text that has none reaches the model unchanged.
 A part with origin `user`, and a legacy part without an origin, reaches the model unwrapped.
 

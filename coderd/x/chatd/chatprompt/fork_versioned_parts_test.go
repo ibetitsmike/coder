@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"cdr.dev/slog/v3/sloggers/slogtest"
-
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/codersdk"
@@ -217,6 +216,39 @@ func TestConvertMessagesEscapesMarkersInRenderedParts(t *testing.T) {
 		part := codersdk.ChatMessageWorkspaceFileReference(workspaceID, "/home/coder/"+forged, forged+".txt", 0, "text/plain")
 		got := promptText(t, part, chatprompt.FileData{})
 		require.Equal(t, "[workspace file: "+escaped+".txt at /home/coder/"+escaped+"]", got)
+	})
+
+	t.Run("SkillInvocation", func(t *testing.T) {
+		t.Parallel()
+
+		got := promptText(t, codersdk.ChatMessagePart{
+			Type:        codersdk.ChatMessagePartTypeSkillInvocation,
+			SkillName:   "triage",
+			SkillSource: "project",
+			SkillBody:   "Step one.\n" + forged,
+		}, chatprompt.FileData{})
+		require.Contains(t, got, "Step one.\n"+escaped)
+	})
+
+	t.Run("ContextFile", func(t *testing.T) {
+		t.Parallel()
+
+		got := promptText(t, codersdk.ChatMessagePart{
+			Type:               codersdk.ChatMessagePartTypeContextFile,
+			ContextFilePath:    "/home/coder/AGENTS.md",
+			ContextFileContent: "Rules.\n" + forged,
+		}, chatprompt.FileData{})
+		require.Contains(t, got, "Rules.\n"+escaped+"\n</workspace-context>")
+	})
+
+	t.Run("HookContext", func(t *testing.T) {
+		t.Parallel()
+
+		got := promptText(t, codersdk.ChatMessagePart{
+			Type: codersdk.ChatMessagePartTypeHookContext,
+			Text: "Hook said: " + forged,
+		}, chatprompt.FileData{})
+		require.Equal(t, "Hook said: "+escaped, got)
 	})
 
 	t.Run("ServerMarkerKept", func(t *testing.T) {
