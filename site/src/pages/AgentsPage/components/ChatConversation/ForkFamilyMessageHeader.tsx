@@ -5,6 +5,7 @@
 
 import type React from "react";
 import type { ChatInlineCommentPayload } from "#/api/typesGenerated";
+import { parseAsyncAnswer } from "../ChatElements/tools/asyncAnswer";
 import { ForkChatLink } from "../ChatElements/tools/ForkChatLink";
 import {
 	type FamilyMessage,
@@ -77,8 +78,10 @@ export const ForkMessageHeader: React.FC<{
 
 // An answer replaces the first block only when that block is exactly the
 // part's text. Inline comments replace the start of the first block that is
-// exactly their parts' text, and the rest of the block stays as the body. So
-// the message shows each part once, from its payload or from its text.
+// exactly their parts' text, and the rest of the block stays as the body. An
+// edited answer keeps its prefix line after the comments, so that body can
+// still be an answer. So the message shows each part once, from its payload or
+// from its text.
 const renderForkPayload = (
 	blocks: readonly UserInlineRenderBlock[],
 	parts: ForkMessageParts,
@@ -105,10 +108,12 @@ const renderForkPayload = (
 		return undefined;
 	}
 	// Drop only blank lines, so a note that opens with indented code keeps it.
-	const remainder = firstBlock.text
+	const rest = firstBlock.text
 		.slice(payload.text.length)
 		.replace(/^(?:[ \t]*\r?\n)+/, "")
 		.trimEnd();
+	const answer = rest ? parseAsyncAnswer(rest) : undefined;
+	const remainder = answer?.body ?? rest;
 	// An empty block list renders the whole message from its text, so a
 	// message of comments alone keeps an empty block.
 	const bodyBlocks =
@@ -116,7 +121,7 @@ const renderForkPayload = (
 			? [{ ...firstBlock, text: remainder }, ...restBlocks]
 			: restBlocks;
 	return {
-		isAsyncAnswer: false,
+		isAsyncAnswer: Boolean(answer),
 		label:
 			payload.comments.length === 1
 				? "Comment on a quote"

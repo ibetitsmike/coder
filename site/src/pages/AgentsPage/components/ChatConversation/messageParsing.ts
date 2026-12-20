@@ -476,6 +476,23 @@ export const parseAsyncAnswerContent = (
 	};
 };
 
+/**
+ * The copy text of an async answer: the text of the inline comments that lead
+ * an edited answer, then the body without its prefix line.
+ */
+export const getAsyncAnswerCopyText = (
+	content: readonly TypesGen.ChatMessagePart[] | undefined,
+): string | undefined => {
+	const answer = parseAsyncAnswerContent(content, {
+		afterInlineComments: true,
+	});
+	return (
+		answer &&
+		getMessageText(content?.slice(0, forkLeadingInlineCommentCount(content))) +
+			answer.body
+	);
+};
+
 export const getEditableContentPayload = (
 	allContent: readonly TypesGen.ChatMessagePart[] | undefined,
 	{ forkInlineComments = false }: { forkInlineComments?: boolean } = {},

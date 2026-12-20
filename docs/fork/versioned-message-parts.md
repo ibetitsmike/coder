@@ -171,6 +171,7 @@ The chip keeps that `text` for the clipboard: a copy or cut puts it in the plain
 A paste into the composer uses the copied chip, not the plain text, so the comment is not added twice.
 A saved draft stores that `text` as `fallbackText`, so the draft's typed text leaves it out, and a saved edit that ends unchanged gives the earlier draft back.
 An answer that follows the leading comments still answers its question, whether it was delivered or is queued, so the question dock stays closed.
+The timeline shows it as an answer under the comments, without its prefix line, and its copy text is the comments' `text` then the answer body.
 With the experiment off, the edit keeps the `text` as plain text, so the server gets no `inline-comment` input part.
 With the experiment off, the composer turns each chip, such as one of a draft saved while the experiment was on, into plain text the user sees before sending: the quote as a Markdown block quote, a blank line, then the comment.
 It converts only once the experiment list is known: the dashboard renders the composer after the list loads, and a composer outside a dashboard keeps its chips.

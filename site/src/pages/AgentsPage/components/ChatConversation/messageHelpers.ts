@@ -7,7 +7,7 @@ import {
 	getForkMessageParts,
 } from "../ChatElements/tools/forkVersionedParts";
 import { shouldRenderTool } from "../ChatElements/tools/toolVisibility";
-import { parseAsyncAnswerContent } from "./messageParsing";
+import { getAsyncAnswerCopyText } from "./messageParsing";
 import type {
 	MergedTool,
 	ParsedMessageContent,
@@ -209,7 +209,7 @@ export const deriveMessageDisplayState = ({
 			: undefined;
 	const copyText =
 		familyMessage?.body ??
-		(isUser ? parseAsyncAnswerContent(message.content)?.body : undefined) ??
+		(isUser ? getAsyncAnswerCopyText(message.content) : undefined) ??
 		parsed.markdown;
 
 	// The copy action row renders below the whole message, so assistant
