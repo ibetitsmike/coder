@@ -154,6 +154,7 @@ func (r *RootCmd) CoreSubcommands() []*serpent.Command {
 
 		// Hidden
 		r.connectCmd(),
+		r.forkTool(),
 		gitssh(),
 		r.pluginHost(),
 		r.support(),
