@@ -1,0 +1,124 @@
+# Versioned message parts
+
+This page is the design of versioned chat message parts in this fork's `main`, tracked in issue #597.
+It is for a developer who adds a structured part to Coder Agents chats, such as a question answer or a comment on a reply.
+Like the other pages in `docs/fork`, it isn't in `docs/manifest.json`.
+
+A question answer, a comment on a reply, an automation prompt and a message from another agent or an integration are not the same as instructions the user typed.
+A client that does not know a part, and a deployment that turns its experiment off, still need a readable transcript and accurate model context.
+Versioned parts carry that information in the stored message, so no reader has to guess it from text.
+
+Status: the part fields, kinds, builders and decoders in `codersdk` are in place.
+Reader filtering, the provenance marker, the write paths, the experiment and the web UI renderer come in later pull requests of #597.
+Until then, this page describes the intended behavior of those parts.
+
+## The part
+
+A versioned part is a stored `text` part, `codersdk.ChatMessagePart`, with five optional fields:
+
+```json
+{
+  "type": "text",
+  "text": "Answer to ask_user_question call call_1:\nUse the staging cluster.",
+  "kind": "question-answer",
+  "kind_version": 1,
+  "payload": { "tool_call_id": "call_1", "body": "Use the staging cluster." },
+  "origin": "user",
+  "audience": "shared"
+}
+```
+
+- `text` is the plain text fallback. It is complete on its own: it says what the part is and holds everything the model needs.
+- `kind` names the structured payload. It is empty on a plain text part that only records origin or audience.
+- `kind_version` is the payload version of the kind, starting at 1. A change that an older reader would misread gets a new version.
+- `payload` is the structured payload of the kind at that version, as raw JSON. Readers keep it unchanged when they copy a part.
+- `origin` is who the content came from. Only the server sets it. See [Provenance](#provenance).
+- `audience` is who may see the part: `shared` (the default), `user` or `model`. See [Audience](#audience).
+
+The part stays `type: "text"` so that a reader without this contract, such as upstream code or an old client, reads `text` and ignores the other fields.
+A new part type would be dropped by those readers, and the transcript and the model would lose the content.
+
+## Kinds
+
+Version 1 defines two kinds. Their payloads are `codersdk.ChatQuestionAnswerPayload` and `codersdk.ChatInlineCommentPayload`.
+
+`question-answer` answers an `ask_user_question` call.
+The payload holds `tool_call_id`, the answer `body`, and `declined` when the user declined to answer.
+The fallback starts with the line `Answer to ask_user_question call <id>:`, which the tool tells the model to expect, followed by the body.
+Code that retires a pending question reads the payload, and reads the prefix of legacy rows that have no payload.
+A declined answer without a body gets `codersdk.ChatDeclinedAnswerReport`, so its fallback and its decoded body still say that the user declined.
+A declined answer that carries its own report keeps it.
+
+A secret answer never puts its value in a part.
+The value stays in its own table, outside `chat_messages`, as #119 and #126 describe.
+The part sets `secret`, and its body is always `codersdk.ChatSecretAnswerReport`, a report the server defines that tells the model to write `{{secret:<id>}}` where the value belongs.
+The builder rejects a secret answer that has a body or is also declined, so no caller text reaches the payload or the fallback.
+The decoder replaces the stored body of a secret payload with the report and doesn't decode a secret payload that is also declined.
+
+`inline-comment` is a comment on a span of an earlier message, for the selection UI in #598.
+The payload holds the verbatim `quote`, the `comment`, the `source_message_id` and `source_part_index` of the quoted message, and the `occurrence` of the quote in that part, counted from 1, so a repeated span stays unambiguous.
+The quote is saved when the comment is written, so edits, reloads and compaction keep it.
+The fallback names the source message, quotes each line of the span after `>` and a space, and then gives the comment, so the model reads the three as distinct information.
+
+## Readers
+
+A reader renders a part exactly once, from either the payload or the fallback:
+
+1. A part outside the reader's audience is skipped.
+2. A part without `kind`, with a kind the reader doesn't know, with `kind_version` 0, with a version above the highest it knows, or with a payload it can't decode is rendered from `text`.
+3. Otherwise the reader may render the payload instead of `text`.
+
+A reader never renders both, so a known part does not appear twice, and an unknown part still appears once.
+With the experiment off, the web UI renders every part from `text`.
+
+The model always gets `text`, with the provenance marker below.
+The server writes `text` as the model's view of the part, so the model does not need a renderer per kind.
+
+## Audience
+
+The message row already has a visibility: `both`, `user` or `model`.
+Every reader of `chat_messages`, including code that predates this contract, filters rows by it.
+So the server writes a part whose audience is `user` or `model` only in a row with the same visibility, and checks that with `codersdk.ValidateChatPartAudience`.
+A row with visibility `both` holds only `shared` parts.
+
+A reader that knows the contract also checks each part:
+
+- `shared` parts follow the row.
+- `user` parts are left out of model prompts and of transcripts that another chat's model reads.
+- `model` parts are left out of every client response.
+- A part with an audience value the reader doesn't know is left out of both, because it could be stricter than any value the reader knows.
+
+An older reader enforces the audience through the row, and a newer reader enforces it twice.
+
+## Provenance
+
+`origin` is one of:
+
+- `user`: the chat owner, through a client of the API.
+- `automation`: a chat automation, a wake-up or another trigger the owner configured.
+- `agent`: another chat, such as a parent, a child or a family member.
+- `external`: an integration, such as a plugin, a webhook, an MCP event or a pull request poller.
+
+Only the server sets `origin`, on the code path that inserts the message.
+`codersdk.ChatInputPart` has no `origin`, so a client can't send one, and the server overwrites the origin of every text part it inserts.
+Text that imitates an envelope, such as a line that looks like a relayed agent message, stays text: server code reads `origin`, not the text, to decide where a message came from.
+A legacy row has no origin, and readers treat it as they did before this contract.
+A reader treats an origin value it doesn't know as `external`, the least trusted value.
+
+In model input, a part whose origin isn't `user` is wrapped in a marker that names its origin and how to treat it.
+Whether content is treated as instructions or as information is a policy, separate from the origin: the origin records a fact, and the policy maps it to a treatment.
+External content is always information and is never presented as the user's instructions.
+The server escapes text that imitates the marker inside a part, so a part can't close its own marker or forge another one.
+
+## Experiment
+
+The `fork-versioned-parts` experiment controls writing the five fields and rendering payloads in the web UI.
+With it off, the server writes plain text parts as upstream does, and every reader renders `text`.
+Turning it off does not change rows written while it was on: their audience and origin still apply, because dropping them would expose content to a reader it was not meant for.
+
+## Adding a kind or a version
+
+1. Add the kind and its highest version to `codersdk/fork_chat_message_parts.go`, with a payload type and a builder that writes the fallback.
+2. Write the fallback so it is complete without the payload.
+3. Add a renderer to the web UI behind the experiment.
+4. Test the part with the experiment on and off, from a legacy row, at an unknown version and with a forged origin.

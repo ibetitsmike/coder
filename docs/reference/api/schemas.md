@@ -3933,6 +3933,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     {
       "args": {},
       "args_delta": "string",
+      "audience": "shared",
       "completed_at": "2019-08-24T14:15:22Z",
       "content": "string",
       "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -3950,15 +3951,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "hook_rewritten": true,
       "is_error": true,
       "is_media": true,
+      "kind": "question-answer",
+      "kind_version": 0,
       "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
       "media_type": "string",
       "name": "string",
       "narration": true,
+      "origin": "user",
       "parsed_commands": [
         [
           "string"
         ]
       ],
+      "payload": {},
       "provider_executed": true,
       "reasoning_delta": "string",
       "result": {},
@@ -4022,6 +4027,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 {
   "args": {},
   "args_delta": "string",
+  "audience": "shared",
   "completed_at": "2019-08-24T14:15:22Z",
   "content": "string",
   "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -4039,15 +4045,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
   "hook_rewritten": true,
   "is_error": true,
   "is_media": true,
+  "kind": "question-answer",
+  "kind_version": 0,
   "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
   "media_type": "string",
   "name": "string",
   "narration": true,
+  "origin": "user",
   "parsed_commands": [
     [
       "string"
     ]
   ],
+  "payload": {},
   "provider_executed": true,
   "reasoning_delta": "string",
   "result": {},
@@ -4079,6 +4089,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 |--------------------------------|--------------------------------------------------------------|----------|--------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `args`                         | object                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `args_delta`                   | string                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
+| `audience`                     | [codersdk.ChatPartAudience](#codersdkchatpartaudience)       | false    |              | Who may see the part. Empty means shared.                                                                                                                                                                                                                                                                                                                                                     |
 | `completed_at`                 | string                                                       | false    |              | The time a reasoning part finished streaming, so reasoning duration can be computed as completed_at minus created_at. For interrupted reasoning, this is the interruption time. Absent when reasoning timestamp data was not recorded (e.g. messages persisted before this feature was added).                                                                                                |
 | `content`                      | string                                                       | false    |              | The code content from the diff that was commented on.                                                                                                                                                                                                                                                                                                                                         |
 | `context_file_agent_id`        | string                                                       | false    |              | The workspace agent that provided this context file. Used to detect when the agent changes (e.g. workspace rebuilt) so instruction files can be re-persisted with fresh content.                                                                                                                                                                                                              |
@@ -4096,11 +4107,15 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 | `hook_rewritten`               | boolean                                                      | false    |              | Indicates that a lifecycle hook replaced model-proposed tool input.                                                                                                                                                                                                                                                                                                                           |
 | `is_error`                     | boolean                                                      | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `is_media`                     | boolean                                                      | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
+| `kind`                         | [codersdk.ChatPartKind](#codersdkchatpartkind)               | false    |              | The structured payload kind.                                                                                                                                                                                                                                                                                                                                                                  |
+| `kind_version`                 | integer                                                      | false    |              | The payload version of the kind, starting at 1.                                                                                                                                                                                                                                                                                                                                               |
 | `mcp_server_config_id`         | string                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `media_type`                   | string                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `name`                         | string                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `narration`                    | boolean                                                      | false    |              | Marks assistant text that the model labeled as commentary on its work rather than its answer. Only providers that label their output set it.                                                                                                                                                                                                                                                  |
+| `origin`                       | [codersdk.ChatPartOrigin](#codersdkchatpartorigin)           | false    |              | Who the content came from. Only the server sets it.                                                                                                                                                                                                                                                                                                                                           |
 | `parsed_commands`              | array of array                                               | false    |              | Holds parsed programs from an execute tool call's shell command, one entry per simple command in source order. Each entry is [program] or [program, arg] where arg is the first non-flag positional argument. Program names are normalized to their base name (e.g. /usr/bin/go becomes go). Only populated when `tool_name` is "execute" and the command parses successfully. Nil otherwise. |
+| `payload`                      | object                                                       | false    |              | The payload of the kind at the version, as raw JSON.                                                                                                                                                                                                                                                                                                                                          |
 | `provider_executed`            | boolean                                                      | false    |              | Indicates the tool call was executed by the provider (e.g. Anthropic computer use).                                                                                                                                                                                                                                                                                                           |
 | `reasoning_delta`              | string                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `result`                       | object                                                       | false    |              | The tool output, which can be any JSON value.                                                                                                                                                                                                                                                                                                                                                 |
@@ -4191,6 +4206,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         {
           "args": {},
           "args_delta": "string",
+          "audience": "shared",
           "completed_at": "2019-08-24T14:15:22Z",
           "content": "string",
           "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -4208,15 +4224,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
           "hook_rewritten": true,
           "is_error": true,
           "is_media": true,
+          "kind": "question-answer",
+          "kind_version": 0,
           "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
           "media_type": "string",
           "name": "string",
           "narration": true,
+          "origin": "user",
           "parsed_commands": [
             [
               "string"
             ]
           ],
+          "payload": {},
           "provider_executed": true,
           "reasoning_delta": "string",
           "result": {},
@@ -4266,6 +4286,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         {
           "args": {},
           "args_delta": "string",
+          "audience": "shared",
           "completed_at": "2019-08-24T14:15:22Z",
           "content": "string",
           "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -4283,15 +4304,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
           "hook_rewritten": true,
           "is_error": true,
           "is_media": true,
+          "kind": "question-answer",
+          "kind_version": 0,
           "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
           "media_type": "string",
           "name": "string",
           "narration": true,
+          "origin": "user",
           "parsed_commands": [
             [
               "string"
             ]
           ],
+          "payload": {},
           "provider_executed": true,
           "reasoning_delta": "string",
           "result": {},
@@ -5456,6 +5481,48 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 | `top_logprobs`        | integer                                                                                          | false    |              |             |
 | `user`                | string                                                                                           | false    |              |             |
 
+## codersdk.ChatPartAudience
+
+```json
+"shared"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                  |
+|---------------------------|
+| `model`, `shared`, `user` |
+
+## codersdk.ChatPartKind
+
+```json
+"question-answer"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                            |
+|-------------------------------------|
+| `inline-comment`, `question-answer` |
+
+## codersdk.ChatPartOrigin
+
+```json
+"user"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                                  |
+|-------------------------------------------|
+| `agent`, `automation`, `external`, `user` |
+
 ## codersdk.ChatPersonalModelOverride
 
 ```json
@@ -6036,6 +6103,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     {
       "args": {},
       "args_delta": "string",
+      "audience": "shared",
       "completed_at": "2019-08-24T14:15:22Z",
       "content": "string",
       "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -6053,15 +6121,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "hook_rewritten": true,
       "is_error": true,
       "is_media": true,
+      "kind": "question-answer",
+      "kind_version": 0,
       "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
       "media_type": "string",
       "name": "string",
       "narration": true,
+      "origin": "user",
       "parsed_commands": [
         [
           "string"
         ]
       ],
+      "payload": {},
       "provider_executed": true,
       "reasoning_delta": "string",
       "result": {},
@@ -6239,6 +6311,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       {
         "args": {},
         "args_delta": "string",
+        "audience": "shared",
         "completed_at": "2019-08-24T14:15:22Z",
         "content": "string",
         "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -6256,15 +6329,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         "hook_rewritten": true,
         "is_error": true,
         "is_media": true,
+        "kind": "question-answer",
+        "kind_version": 0,
         "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
         "media_type": "string",
         "name": "string",
         "narration": true,
+        "origin": "user",
         "parsed_commands": [
           [
             "string"
           ]
         ],
+        "payload": {},
         "provider_executed": true,
         "reasoning_delta": "string",
         "result": {},
@@ -6311,6 +6388,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     "part": {
       "args": {},
       "args_delta": "string",
+      "audience": "shared",
       "completed_at": "2019-08-24T14:15:22Z",
       "content": "string",
       "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -6328,15 +6406,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "hook_rewritten": true,
       "is_error": true,
       "is_media": true,
+      "kind": "question-answer",
+      "kind_version": 0,
       "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
       "media_type": "string",
       "name": "string",
       "narration": true,
+      "origin": "user",
       "parsed_commands": [
         [
           "string"
         ]
       ],
+      "payload": {},
       "provider_executed": true,
       "reasoning_delta": "string",
       "result": {},
@@ -6371,6 +6453,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         {
           "args": {},
           "args_delta": "string",
+          "audience": "shared",
           "completed_at": "2019-08-24T14:15:22Z",
           "content": "string",
           "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -6388,15 +6471,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
           "hook_rewritten": true,
           "is_error": true,
           "is_media": true,
+          "kind": "question-answer",
+          "kind_version": 0,
           "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
           "media_type": "string",
           "name": "string",
           "narration": true,
+          "origin": "user",
           "parsed_commands": [
             [
               "string"
             ]
           ],
+          "payload": {},
           "provider_executed": true,
           "reasoning_delta": "string",
           "result": {},
@@ -6498,6 +6585,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
   "part": {
     "args": {},
     "args_delta": "string",
+    "audience": "shared",
     "completed_at": "2019-08-24T14:15:22Z",
     "content": "string",
     "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -6515,15 +6603,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     "hook_rewritten": true,
     "is_error": true,
     "is_media": true,
+    "kind": "question-answer",
+    "kind_version": 0,
     "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
     "media_type": "string",
     "name": "string",
     "narration": true,
+    "origin": "user",
     "parsed_commands": [
       [
         "string"
       ]
     ],
+    "payload": {},
     "provider_executed": true,
     "reasoning_delta": "string",
     "result": {},
@@ -7607,6 +7699,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       {
         "args": {},
         "args_delta": "string",
+        "audience": "shared",
         "completed_at": "2019-08-24T14:15:22Z",
         "content": "string",
         "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -7624,15 +7717,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         "hook_rewritten": true,
         "is_error": true,
         "is_media": true,
+        "kind": "question-answer",
+        "kind_version": 0,
         "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
         "media_type": "string",
         "name": "string",
         "narration": true,
+        "origin": "user",
         "parsed_commands": [
           [
             "string"
           ]
         ],
+        "payload": {},
         "provider_executed": true,
         "reasoning_delta": "string",
         "result": {},
@@ -7681,6 +7778,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         {
           "args": {},
           "args_delta": "string",
+          "audience": "shared",
           "completed_at": "2019-08-24T14:15:22Z",
           "content": "string",
           "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -7698,15 +7796,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
           "hook_rewritten": true,
           "is_error": true,
           "is_media": true,
+          "kind": "question-answer",
+          "kind_version": 0,
           "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
           "media_type": "string",
           "name": "string",
           "narration": true,
+          "origin": "user",
           "parsed_commands": [
             [
               "string"
             ]
           ],
+          "payload": {},
           "provider_executed": true,
           "reasoning_delta": "string",
           "result": {},
@@ -7756,6 +7858,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       {
         "args": {},
         "args_delta": "string",
+        "audience": "shared",
         "completed_at": "2019-08-24T14:15:22Z",
         "content": "string",
         "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -7773,15 +7876,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         "hook_rewritten": true,
         "is_error": true,
         "is_media": true,
+        "kind": "question-answer",
+        "kind_version": 0,
         "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
         "media_type": "string",
         "name": "string",
         "narration": true,
+        "origin": "user",
         "parsed_commands": [
           [
             "string"
           ]
         ],
+        "payload": {},
         "provider_executed": true,
         "reasoning_delta": "string",
         "result": {},
@@ -10859,6 +10966,7 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
       {
         "args": {},
         "args_delta": "string",
+        "audience": "shared",
         "completed_at": "2019-08-24T14:15:22Z",
         "content": "string",
         "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -10876,15 +10984,19 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
         "hook_rewritten": true,
         "is_error": true,
         "is_media": true,
+        "kind": "question-answer",
+        "kind_version": 0,
         "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
         "media_type": "string",
         "name": "string",
         "narration": true,
+        "origin": "user",
         "parsed_commands": [
           [
             "string"
           ]
         ],
+        "payload": {},
         "provider_executed": true,
         "reasoning_delta": "string",
         "result": {},
@@ -10933,6 +11045,7 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
         {
           "args": {},
           "args_delta": "string",
+          "audience": "shared",
           "completed_at": "2019-08-24T14:15:22Z",
           "content": "string",
           "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -10950,15 +11063,19 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
           "hook_rewritten": true,
           "is_error": true,
           "is_media": true,
+          "kind": "question-answer",
+          "kind_version": 0,
           "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
           "media_type": "string",
           "name": "string",
           "narration": true,
+          "origin": "user",
           "parsed_commands": [
             [
               "string"
             ]
           ],
+          "payload": {},
           "provider_executed": true,
           "reasoning_delta": "string",
           "result": {},
