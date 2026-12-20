@@ -9,9 +9,9 @@ A client that does not know a part, and a deployment that turns its experiment o
 Versioned parts carry that information in the stored message, so no reader has to guess it from text.
 
 Status: the part fields, kinds, builders and decoders in `codersdk` are in place, and so are the readers in API responses, transcripts and model prompts.
-The experiment is in place, and the server stamps `origin` on the paths that [Origin assignment](#origin-assignment) lists.
-The write paths of the kinds and the web UI renderer come in later pull requests of #597.
-Until then, this page describes the intended behavior of those parts.
+The experiment is in place, the server stamps `origin` on the paths that [Origin assignment](#origin-assignment) lists, and it writes question answers as `question-answer` parts.
+The web UI renderer comes in a later pull request of #597, and the selection UI of #598 writes `inline-comment` parts.
+Until then, this page describes the intended behavior of those parts in the web UI.
 
 ## The part
 
@@ -49,6 +49,12 @@ The fallback starts with the line `Answer to ask_user_question call <id>:`, whic
 Code that retires a pending question reads the payload, and reads the prefix of legacy rows that have no payload.
 A declined answer without a body gets `codersdk.ChatDeclinedAnswerReport`, so its fallback and its decoded body still say that the user declined.
 A declined answer that carries its own report keeps it.
+
+Only the server builds a `question-answer` part, in `coderd/x/chatd/fork_question_answers.go`.
+On every insert path, it first turns each incoming versioned part into plain text, after it redacts a protected answer, so a part that a caller built is never stored as a kind.
+Then, on a path whose origin is `user`, it turns a text part that is exactly an answer, the prefix line and an optional body, into a `question-answer` part with the same `text`.
+So the transcript and the model read the same text as before, and text of any other origin stays text, even when it looks like an answer.
+Only the server's own report of a secret answer, or of the decline of a secret question, sets `secret` or `declined`, and only when the text of the part is exactly that report.
 
 A secret answer never puts its value in a part.
 The value stays in its own table, outside `chat_messages`, as #119 and #126 describe.
