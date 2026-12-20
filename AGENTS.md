@@ -75,7 +75,7 @@ Docs use `pnpm run format-docs` and `pnpm run lint-docs`. Frontend commands live
 - **Database changes:** edit `coderd/database/queries/*.sql`, run `make gen`, update `enterprise/audit/table.go` for audit errors, then run `make gen` again.
 - **New resources:** scope every new resource to an organization (`organization_id` column, organization-scoped RBAC and routes), never deployment-wide.
 - **OAuth2:** return RFC-compliant errors with `httpapi.WriteOAuth2Error(...)`. Public endpoints that need system access use `dbauthz.AsSystemRestricted`.
-- **Chatd:** when a change affects the documented architecture, update the affected sections of [coderd/x/chatd/ARCHITECTURE.md](coderd/x/chatd/ARCHITECTURE.md) in the same PR.
+- **Chatd:** when a change affects the documented architecture, update the affected sections of [coderd/x/chatd/ARCHITECTURE.md](coderd/x/chatd/ARCHITECTURE.md) in the same PR. Reviewers check that the architecture update matches the implementation, regardless of who wrote it.
 - **Public API:** add the required Swagger annotations for new public HTTP endpoints.
 - **Transactions:** keep `InTx` work on the transaction handle. Prefer explicit database-to-SDK converters.
 - **Concurrent tests:** call `t.Parallel()`, use unique identifiers, and do not use `time.Sleep` to mask timing problems.
