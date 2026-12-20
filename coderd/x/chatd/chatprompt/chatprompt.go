@@ -1307,7 +1307,7 @@ func partsToMessageParts(
 			// the pasted content visible to every provider.
 			if IsSyntheticPaste(name, mediaType) {
 				result = append(result, fantasy.TextPart{
-					Text:            formatSyntheticPasteText(name, data),
+					Text:            forkEscapePartMarkers(formatSyntheticPasteText(name, data)),
 					ProviderOptions: opts,
 				})
 				continue
@@ -1348,7 +1348,7 @@ func partsToMessageParts(
 					slog.F("media_type", mediaType),
 				)
 				result = append(result, fantasy.TextPart{
-					Text:            formatInlinedFileText(name, data),
+					Text:            forkEscapePartMarkers(formatInlinedFileText(name, data)),
 					ProviderOptions: opts,
 				})
 				continue
@@ -1362,15 +1362,15 @@ func partsToMessageParts(
 		case codersdk.ChatMessagePartTypeFileReference:
 			// LLMs don't understand file-reference natively.
 			result = append(result, fantasy.TextPart{
-				Text: fileReferencePartToText(part),
+				Text: forkEscapePartMarkers(fileReferencePartToText(part)),
 			})
 		case codersdk.ChatMessagePartTypeWorkspaceFileReference:
 			result = append(result, fantasy.TextPart{
-				Text: workspaceFilePartToText(part, chatWorkspaceID),
+				Text: forkEscapePartMarkers(workspaceFilePartToText(part, chatWorkspaceID)),
 			})
 		case codersdk.ChatMessagePartTypeSkillInvocation:
 			result = append(result, fantasy.TextPart{
-				Text: skillInvocationPartToText(part, chatWorkspaceID),
+				Text: forkEscapePartMarkers(skillInvocationPartToText(part, chatWorkspaceID)),
 			})
 		case codersdk.ChatMessagePartTypeContextFile:
 			if part.ContextFileContent == "" {
@@ -1397,14 +1397,14 @@ func partsToMessageParts(
 			_, _ = sb.WriteString("\n")
 			_, _ = sb.WriteString(part.ContextFileContent)
 			_, _ = sb.WriteString("\n</workspace-context>")
-			result = append(result, fantasy.TextPart{Text: sb.String()})
+			result = append(result, fantasy.TextPart{Text: forkEscapePartMarkers(sb.String())})
 		case codersdk.ChatMessagePartTypeHookContext:
 			// Lifecycle hook model context rides inside the user
 			// message and is sent to the model as plain text.
 			if strings.TrimSpace(part.Text) == "" {
 				continue
 			}
-			result = append(result, fantasy.TextPart{Text: part.Text})
+			result = append(result, fantasy.TextPart{Text: forkEscapePartMarkers(part.Text)})
 		case codersdk.ChatMessagePartTypeHookNotice:
 			// Client-only hook notice, never sent to the model.
 			continue
