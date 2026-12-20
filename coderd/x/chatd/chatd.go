@@ -498,6 +498,7 @@ type SendMessageOptions struct {
 	forkAdmit func(ctx context.Context, store database.Store, sent chatstate.SendMessageResult) error
 	// AutomationID is the chat automation whose run sends the message.
 	AutomationID uuid.NullUUID
+	forkOrigin   codersdk.ChatPartOrigin // fork: the server path's part origin
 	// BeforeSend, when set, runs first in the transaction that sends the
 	// message, under the chat row lock and after the prompt-submit hooks,
 	// with the locked chat. Its error is returned as is and sends nothing.
@@ -801,6 +802,7 @@ func (p *Server) CreateChat(ctx context.Context, opts CreateOptions) (database.C
 	}
 	initialMessages = append(initialMessages, systemMessage(workspaceAwarenessContent, opts.ModelConfigID))
 	if len(contentParts) > 0 {
+		contentParts = p.forkStampCreateOrigins(opts, submittedParts, contentParts)
 		userContent, marshalErr := chatprompt.MarshalParts(contentParts)
 		if marshalErr != nil {
 			return database.Chat{}, xerrors.Errorf("marshal initial user content: %w", marshalErr)

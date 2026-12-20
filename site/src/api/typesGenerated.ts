@@ -6882,6 +6882,7 @@ export type Experiment =
 	| "fork-task-tool"
 	| "fork-token-budget"
 	| "fork-tool-ordering"
+	| "fork-versioned-parts"
 	| "fork-view-image"
 	| "fork-workflows"
 	| "mcp-server-http"
@@ -6986,6 +6987,7 @@ export const Experiments: Experiment[] = [
 	"fork-task-tool",
 	"fork-token-budget",
 	"fork-tool-ordering",
+	"fork-versioned-parts",
 	"fork-view-image",
 	"fork-workflows",
 	"mcp-server-http",
