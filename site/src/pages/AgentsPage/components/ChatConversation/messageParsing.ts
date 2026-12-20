@@ -426,8 +426,9 @@ export const getMessageText = (
 // would add a second one.
 const withoutAsyncAnswerPrefix = (
 	content: readonly TypesGen.ChatMessagePart[],
+	answerIndex = 0,
 ): readonly TypesGen.ChatMessagePart[] => {
-	const firstPart = content.at(0);
+	const firstPart = answerIndex < 0 ? undefined : content.at(answerIndex);
 	if (firstPart?.type !== "text") {
 		return content;
 	}
@@ -435,7 +436,9 @@ const withoutAsyncAnswerPrefix = (
 		? parseAsyncAnswer(firstPart.text)
 		: undefined;
 	return answer
-		? [{ ...firstPart, text: answer.body }, ...content.slice(1)]
+		? content.map((part, index) =>
+				index === answerIndex ? { ...firstPart, text: answer.body } : part,
+			)
 		: content;
 };
 
@@ -501,9 +504,13 @@ export const getEditableContentPayload = (
 				(block) =>
 					block.type === "skill-invocation" || block.type === "file-reference",
 			)
-				? serializeMessageDraft(withoutAsyncAnswerPrefix(allContent ?? []), {
-						forkInlineComments,
-					})
+				? serializeMessageDraft(
+						withoutAsyncAnswerPrefix(
+							allContent ?? [],
+							firstPart ? (allContent?.indexOf(firstPart) ?? -1) : -1,
+						),
+						{ forkInlineComments },
+					)
 				: undefined,
 	};
 };

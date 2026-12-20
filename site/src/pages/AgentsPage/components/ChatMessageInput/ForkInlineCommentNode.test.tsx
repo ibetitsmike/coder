@@ -164,6 +164,38 @@ describe("ForkInlineCommentNode", () => {
 		});
 	});
 
+	it("drops the answer prefix of an answer that follows a comment", async () => {
+		const [comment] = MockInlineComments.content ?? [];
+		const payload = getEditableContentPayload(
+			[
+				comment,
+				{
+					type: "text",
+					text: "Answer to ask_user_question call call_1:\nUse staging.",
+					origin: "user",
+				},
+			],
+			{ forkInlineComments: true },
+		);
+		expect(payload.text).toBe(
+			"Answer to ask_user_question call call_1:\nUse staging.",
+		);
+
+		const { inputRef } = renderInput({
+			initialValue: payload.text,
+			initialEditorState: payload.editorState,
+		});
+		await waitFor(() => {
+			expect(inputRef.current?.getContentParts()).toEqual([
+				{
+					type: "inline-comment",
+					comment: comment?.type === "text" ? comment.payload : undefined,
+				},
+				{ type: "text", text: "Use staging." },
+			]);
+		});
+	});
+
 	it("edits the fallback text when the experiment is off", () => {
 		const content = MockInlineComments.content ?? [];
 		expect(getEditableContentPayload(content)).toEqual({
