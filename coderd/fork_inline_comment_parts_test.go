@@ -98,21 +98,17 @@ func TestForkInlineCommentParts(t *testing.T) {
 
 		both := database.ChatMessageVisibilityBoth
 		assistant := database.ChatMessageRoleAssistant
+		const repeated, source = "Use Postgres.", "Use Postgres. Then Use Postgres."
+		require.Equal(t, 2, strings.Count(source, repeated), "the source holds the quote twice")
 		first := forkInsertChatMessage(ctx, t, db, chat, modelConfig.ID, assistant, both,
 			codersdk.ChatMessageReasoning("thinking"),
-			codersdk.ChatMessageText("Use Postgres. Then, use Postgres."),
+			codersdk.ChatMessageText(source),
 		)
 		second := forkInsertChatMessage(ctx, t, db, chat, modelConfig.ID, assistant, both,
 			codersdk.ChatMessageText("Deploy on Friday."),
 		)
 		markdown := forkInsertChatMessage(ctx, t, db, chat, modelConfig.ID, assistant, both,
 			codersdk.ChatMessageText("Use **bold** text."),
-		)
-		ownUser := forkInsertChatMessage(ctx, t, db, chat, modelConfig.ID, database.ChatMessageRoleUser, both,
-			codersdk.ChatMessageText("A question."),
-		)
-		modelOnly := forkInsertChatMessage(ctx, t, db, chat, modelConfig.ID, assistant, database.ChatMessageVisibilityModel,
-			codersdk.ChatMessageText("Hidden."),
 		)
 		otherReply := forkInsertChatMessage(ctx, t, db, other, modelConfig.ID, assistant, both,
 			codersdk.ChatMessageText("Elsewhere."),
@@ -122,8 +118,8 @@ func TestForkInlineCommentParts(t *testing.T) {
 		// of one part and one on rendered Markdown, and a note after them,
 		// in one turn.
 		want := []codersdk.ChatInlineCommentPayload{
-			{SourceMessageID: first.ID, SourcePartIndex: 1, Occurrence: 1, Quote: "Use Postgres.", Comment: "Why Postgres?"},
-			{SourceMessageID: first.ID, SourcePartIndex: 1, Occurrence: 2, Quote: "Use Postgres.", Comment: "Again?"},
+			{SourceMessageID: first.ID, SourcePartIndex: 1, Occurrence: 1, Quote: repeated, Comment: "Why Postgres?"},
+			{SourceMessageID: first.ID, SourcePartIndex: 1, Occurrence: 2, Quote: repeated, Comment: "Again?"},
 			{SourceMessageID: second.ID, SourcePartIndex: 0, Occurrence: 1, Quote: "Deploy on Friday.", Comment: "Not on Friday."},
 			{SourceMessageID: markdown.ID, SourcePartIndex: 0, Occurrence: 1, Quote: "bold text", Comment: "Plain is fine."},
 		}
@@ -193,6 +189,12 @@ func TestForkInlineCommentParts(t *testing.T) {
 		reply := forkInsertChatMessage(ctx, t, db, fresh, modelConfig.ID, assistant, both,
 			codersdk.ChatMessageReasoning("thinking"),
 			codersdk.ChatMessageText("Answer."),
+		)
+		ownUser := forkInsertChatMessage(ctx, t, db, fresh, modelConfig.ID, database.ChatMessageRoleUser, both,
+			codersdk.ChatMessageText("A question."),
+		)
+		modelOnly := forkInsertChatMessage(ctx, t, db, fresh, modelConfig.ID, assistant, database.ChatMessageVisibilityModel,
+			codersdk.ChatMessageText("Hidden."),
 		)
 		deleted := forkInsertChatMessage(ctx, t, db, fresh, modelConfig.ID, assistant, both, codersdk.ChatMessageText("Gone."))
 		//nolint:gocritic // The test removes a reply as a rewind does.
