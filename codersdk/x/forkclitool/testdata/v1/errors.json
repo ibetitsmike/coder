@@ -1,0 +1,17 @@
+[
+  {"code": "usage", "message": "unknown flag --pathh", "exit_code": 2, "retryable": false},
+  {"code": "unknown_tool", "message": "no tool named read_fil", "exit_code": 2, "retryable": false},
+  {"code": "invalid_input", "message": "path is required", "exit_code": 2, "retryable": false},
+  {"code": "too_large", "message": "the request is larger than 1048576 bytes", "exit_code": 2, "retryable": false},
+  {"code": "standalone_required", "message": "ask_user_question must be the only command of a bash call", "exit_code": 2, "retryable": false},
+  {"code": "tool_failed", "message": "open /missing: no such file or directory", "exit_code": 1, "retryable": false},
+  {"code": "denied", "message": "this chat's policy does not allow write_file", "exit_code": 1, "retryable": false},
+  {"code": "unavailable", "message": "the docs MCP server is unavailable", "exit_code": 1, "retryable": true},
+  {"code": "canceled", "message": "the call was canceled", "exit_code": 1, "retryable": false},
+  {"code": "timeout", "message": "the call ran longer than 600000 ms", "exit_code": 1, "retryable": false},
+  {"code": "uncertain", "message": "the call may have run; it is not retried", "exit_code": 1, "retryable": false},
+  {"code": "grant_expired", "message": "the grant of this bash call expired", "exit_code": 1, "retryable": false},
+  {"code": "version_mismatch", "message": "the CLI supports coder-tool/v2 but the workspace needs coder-tool/v1", "exit_code": 1, "retryable": false},
+  {"code": "busy", "message": "too many calls run at once", "exit_code": 1, "retryable": true},
+  {"code": "internal", "message": "internal error", "exit_code": 1, "retryable": false}
+]
