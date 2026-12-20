@@ -25,7 +25,7 @@ import {
 	useChatSelector,
 	type useChatStore,
 } from "../components/ChatConversation/chatStore";
-
+import { ForkInlineCommentSelection } from "../components/ChatConversation/ForkInlineCommentSelection";
 import { QueuedForCapacityCallout } from "../components/ChatConversation/QueuedForCapacityCallout";
 import type { EditingTarget } from "../components/ChatConversation/types";
 import { DesktopPanelContext } from "../components/ChatElements/tools/DesktopPanelContext";
@@ -765,6 +765,10 @@ export const AgentChatPageView: React.FC<AgentChatPageViewProps> = ({
 								previewAccess,
 							}}
 						>
+							<ForkInlineCommentSelection
+								chatInputRef={editing.chatInputRef}
+								isReadOnly={isArchived || isOtherUserReadOnly}
+							/>
 							<ChatPageTimeline
 								organizationId={organizationId}
 								store={store}

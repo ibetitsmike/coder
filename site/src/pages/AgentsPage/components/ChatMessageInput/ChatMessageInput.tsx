@@ -70,9 +70,9 @@ import {
 } from "./FileReferenceNode";
 import { ForkAgentMentionPlugin } from "./ForkAgentMentionPlugin";
 import {
-	$insertForkInlineComment,
 	ForkInlineCommentNode,
 	ForkInlineCommentTextPlugin,
+	forkAddInlineComment,
 } from "./ForkInlineCommentNode";
 import { IOSBackspacePlugin } from "./iosBackspace";
 import {
@@ -629,7 +629,10 @@ export type ChatMessageInputRef = {
 	 * editor is not added again.
 	 */
 	insertSkill: (source: SkillSource, name: string) => void;
-	/** Fork: adds an inline-comment chip after the comments already added. */
+	/**
+	 * Fork: adds an inline-comment chip after the comments already added,
+	 * then focuses the editor.
+	 */
 	addInlineComment: (comment: TypesGen.ChatInlineCommentPayload) => void;
 	removeSkills: (sources: readonly SkillSource[]) => void;
 	/** Serialize the editor content, including chips, for restoreEditorState. */
@@ -1268,9 +1271,8 @@ const ChatMessageInput = ({
 					editor.getRootElement()?.focus({ preventScroll: true });
 				});
 			},
-			addInlineComment: (comment) => {
-				editorRef.current?.update(() => $insertForkInlineComment(comment));
-			},
+			addInlineComment: (comment) =>
+				forkAddInlineComment(editorRef.current, comment),
 			getEditorState: () =>
 				JSON.stringify(editorRef.current?.getEditorState().toJSON() ?? null),
 			restoreEditorState: (serializedEditorState: string, appendText = "") => {

@@ -12,7 +12,7 @@ Status: the part fields, kinds, builders and decoders in `codersdk` are in place
 The experiment is in place, the server stamps `origin` on the paths that [Origin assignment](#origin-assignment) lists, and it writes question answers as `question-answer` parts.
 The web UI renders both kinds and the origin of a message, as [Web UI](#web-ui) describes.
 The server writes `inline-comment` parts from the `inline-comment` input part that #598 adds, as [Kinds](#kinds) describes.
-The selection UI of #598 that sends them is not in place yet.
+The selection UI of #598 that sends them is in place, as [Comment on a selection](#comment-on-a-selection) describes.
 
 ## The part
 
@@ -144,7 +144,9 @@ A client counts a comment's `source_part_index` and `occurrence` the same way: t
 The rendered text includes the text in open shadow roots, such as a fenced code block's viewer, in page order, and skips style and script text.
 A quote matches only inside one run of text in one DOM root, because a browser range can't span two roots.
 So the occurrence counts matches run by run, and a quote that crosses the edge of a code block matches nothing.
-The lines of a code block render without newlines between them, so a quote across lines matches only without those newlines.
+When a run's joined text holds the quote exactly, as it holds an older quote, the jump matches the quote exactly.
+Otherwise the jump ignores differences in whitespace and treats the edges of paragraphs, list items, table cells, code lines and line breaks as whitespace, because the browser's selected text has a newline or tab there that the joined text lacks.
+The jump then also selects the whitespace at the quote's start and end where the joined text holds it, such as a code line's indentation.
 The code is in `site/src/pages/AgentsPage/components/ChatConversation/forkInlineComments.ts` and `ForkInlineCommentSources.tsx`.
 
 A comment in the timeline shows a Go to quote button only when the quoted reply is loaded and its part at `source_part_index` is `text`.
@@ -158,6 +160,20 @@ The button does one of these:
 A long reply scrolls to the start of its row, not to the quote.
 A collapsed working block scrolls into view but doesn't open, so the quote stays hidden until the user opens it.
 With the experiment off, the timeline marks nothing and shows no button.
+
+#### Comment on a selection
+
+With the experiment on, selecting text inside one marked block of a reply, by pointer or touch, shows a Comment button under the selection, in `site/src/pages/AgentsPage/components/ChatConversation/ForkInlineCommentSelection.tsx`.
+The button doesn't change the selection, so copy works as before.
+The button opens a comment form, and the submit adds the comment to the composer as a chip, after the chips already there, and focuses the composer so the user can go on writing.
+The quote is the browser's selected text, the text that copy puts on the clipboard, with its indentation, spaces, line breaks and table tabs, so a code fragment keeps its shape.
+The `occurrence` is counted as the jump counts it, run by run with overlapping matches, so the jump selects the same span.
+When the selection doesn't hold the quote at the place where the jump would match it, the page shows no button rather than send a different text.
+A selection that leaves the block, crosses two runs or two DOM roots, such as the edge of a code block, or holds only whitespace shows no button.
+A selection that holds a whole code block also shows no button.
+An end in a code block's shadow root that holds none of the block's shown text counts as the block's edge, so a triple click on the paragraph before a code block quotes that paragraph.
+A browser with `getComposedRanges` maps a selection inside a code block's shadow root to its text; without it the selection maps to the code block as a whole, which crosses runs and shows no button.
+A read-only chat, such as an archived chat or another user's chat, shows no button, and with the experiment off the page shows no button.
 
 #### Composer
 
