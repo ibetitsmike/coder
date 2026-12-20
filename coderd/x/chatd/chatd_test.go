@@ -2568,7 +2568,7 @@ func TestActiveServer_InterruptionBehavior(t *testing.T) {
 		parts := chatToolParts(ctx, t, db, chat.ID)
 		call := requireToolCallPart(t, parts, "read_file")
 		require.Equal(t, "interrupt-tool-1", call.ToolCallID)
-		require.Empty(t, call.Args)
+		require.JSONEq(t, `{"path":"main.go"}`, string(call.Args))
 		require.Nil(t, call.CreatedAt, "incomplete streamed call should not have a durable call timestamp")
 		result := requireToolResultPart(t, parts, "read_file")
 		require.Equal(t, "interrupt-tool-1", result.ToolCallID)
@@ -10817,7 +10817,6 @@ func TestInterruptChatPersistsPartialResponse(t *testing.T) {
 	// Set up a mock OpenAI that streams a partial response and then
 	// blocks until the request context is canceled (simulating an
 	// interrupt mid-stream).
-	chunksDelivered := make(chan struct{})
 	openAIURL := chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
 		if !req.Stream {
 			return chattest.OpenAINonStreamingResponse("title")
@@ -10825,16 +10824,8 @@ func TestInterruptChatPersistsPartialResponse(t *testing.T) {
 		chunks := make(chan chattest.OpenAIChunk, 1)
 		go func() {
 			defer close(chunks)
-			// Send two partial text chunks so there is meaningful
-			// content to persist.
 			for _, c := range chattest.OpenAITextChunks("hello world") {
 				chunks <- c
-			}
-			// Signal that chunks have been written to the HTTP response.
-			select {
-			case <-chunksDelivered:
-			default:
-				close(chunksDelivered)
 			}
 			// Block until interrupt cancels the context.
 			<-req.Context().Done()
@@ -10869,17 +10860,29 @@ func TestInterruptChatPersistsPartialResponse(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Wait for the mock to finish sending chunks.
-	testutil.Eventually(ctx, t, func(ctx context.Context) bool {
+	// The interrupt persists only parts that chatd has already buffered.
+	// A chunk handed to the mock may not have reached chatd yet, so wait
+	// for the streamed assistant text itself.
+	_, events, cancelSub, ok := server.Subscribe(ctx, chat.ID, nil, 0, 0)
+	require.True(t, ok)
+	t.Cleanup(cancelSub)
+	var streamedText string
+	for !strings.Contains(streamedText, "hello world") {
 		select {
-		case <-chunksDelivered:
-			return true
-		default:
-			return false
+		case <-ctx.Done():
+			require.FailNowf(t, "timed out waiting for streamed assistant text", "got %q", streamedText)
+		case event, eventsOK := <-events:
+			require.True(t, eventsOK, "chat stream closed before the assistant text arrived")
+			if event.Type == codersdk.ChatStreamEventTypeMessagePart &&
+				event.MessagePart != nil &&
+				event.MessagePart.Role == codersdk.ChatMessageRoleAssistant &&
+				event.MessagePart.Part.Type == codersdk.ChatMessagePartTypeText {
+				streamedText += event.MessagePart.Part.Text
+			}
 		}
-	}, testutil.IntervalFast)
+	}
 
-	// Now interrupt the chat. The provider has sent partial content.
+	// Now interrupt the chat. chatd has buffered the partial content.
 	updated, _, _ := server.InterruptChat(ctx, chat)
 	require.Equal(t, database.ChatStatusInterrupting, updated.Status)
 
