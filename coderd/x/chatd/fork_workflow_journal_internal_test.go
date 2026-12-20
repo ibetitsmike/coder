@@ -16,12 +16,16 @@ import (
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/testutil"
@@ -92,6 +96,57 @@ func holdJournalWriteToken(t *testing.T, run *workflowRun) func() {
 	}
 	t.Cleanup(release)
 	return release
+}
+
+// logWriteGateStore holds the journal write of the logs at seq until
+// release closes, the way a slow database holds the last write of a run.
+// entered receives once when the write is held.
+type logWriteGateStore struct {
+	forkdb.Store
+	seq     int64
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s *logWriteGateStore) SetWorkflowRunLogs(ctx context.Context, arg forkdb.SetWorkflowRunLogsParams) error {
+	if arg.ForkSeq == s.seq {
+		select {
+		case s.entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return s.Store.SetWorkflowRunLogs(ctx, arg)
+}
+
+// holdLogWrite installs a logWriteGateStore for seq as the journal store of
+// server's db, before the run starts, while no goroutine reads server.db.
+// The returned release lets the write through; the cleanup releases it too,
+// so a test that fails early does not leave the run's writer blocked.
+func holdLogWrite(t *testing.T, server *Server, seq int64) (*logWriteGateStore, func()) {
+	t.Helper()
+	inner, err := forkdb.From(server.db)
+	require.NoError(t, err)
+	gate := &logWriteGateStore{
+		Store:   inner,
+		seq:     seq,
+		entered: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
+	server.db = dbauthz.New(
+		&forkDBSwap{Store: server.db, fdb: gate},
+		rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry()),
+		slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
+		nil,
+	)
+	var once sync.Once
+	release := func() { once.Do(func() { close(gate.release) }) }
+	t.Cleanup(release)
+	return gate, release
 }
 
 const journalReviewScript = reviewSchemaStarlark + `
@@ -1227,29 +1282,49 @@ def main(args):
 	})
 
 	// A script that logs in a loop keeps a single write in flight, so its
-	// journal column ends capped like the result.
+	// journal column ends capped like the result. The terminal status lands
+	// before the final log write, so a completed row alone does not mean the
+	// column is final: the run closes done after that write. The gate holds
+	// the write of the last line to pin that order.
 	t.Run("CappedLikeTheResult", func(t *testing.T) {
 		t.Parallel()
 		f := newForkWorkflowFixture(t)
 		ctx := chatdTestContext(t)
 		parent := f.parentStatus(ctx, t, database.ChatStatusRunning)
-		run := f.start(ctx, t, parent, runWorkflowArgs{Script: `
+		const lines = 80
+		gate, release := holdLogWrite(t, f.server, lines)
+		run := f.start(ctx, t, parent, runWorkflowArgs{Script: fmt.Sprintf(`
 def main(args):
-    for i in range(80):
-        log("line %d" % i)
+    for i in range(%d):
+        log("line %%d" %% i)
     return {}
-`})
+`, lines)})
+		testutil.RequireReceive(ctx, t, gate.entered)
+		select {
+		case <-run.done:
+			t.Fatal("the run closed before its final log write landed")
+		default:
+		}
+		release()
+		testutil.TryReceive(ctx, t, run.done)
+
 		fdb := forkWorkflowDB(t, f.db)
-		testutil.Eventually(ctx, t, func(context.Context) bool {
-			row, err := fdb.GetWorkflowRun(ctx, run.id)
-			return err == nil && row.Status == workflowStatusCompleted
-		}, testutil.IntervalFast)
 		row, err := fdb.GetWorkflowRun(ctx, run.id)
 		require.NoError(t, err)
-		logs, _, _ := restoreWorkflowLogs(row.Logs)
-		require.Len(t, logs, maxWorkflowLogs, "the journal keeps the capped lines")
-		assert.Equal(t, "line 30", logs[0], "the retained lines are the last ones")
-		assert.Equal(t, "line 79", logs[len(logs)-1])
+		require.Equal(t, workflowStatusCompleted, row.Status, row.Error)
+		want := make([]string, 0, maxWorkflowLogs)
+		for i := lines - maxWorkflowLogs; i < lines; i++ {
+			want = append(want, fmt.Sprintf("line %d", i))
+		}
+		logs, seq, _ := restoreWorkflowLogs(row.Logs)
+		assert.Equal(t, want, logs, "the journal keeps the last lines in order")
+		assert.EqualValues(t, lines, seq, "the final write carries the last line")
+		require.True(t, row.Result.Valid)
+		var snapshot struct {
+			Logs []string `json:"logs"`
+		}
+		require.NoError(t, json.Unmarshal(row.Result.RawMessage, &snapshot))
+		assert.Equal(t, want, snapshot.Logs, "the result keeps the same lines")
 	})
 }
 
