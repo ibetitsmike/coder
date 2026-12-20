@@ -148,14 +148,14 @@ A part with origin `user`, and a legacy part without an origin, reaches the mode
 
 The helpers in `coderd/x/chatd/fork_part_origins.go` stamp the parts of each insert path just before the server marshals them:
 
-| Path                                                    | Origin                                                                            |
-|---------------------------------------------------------|-----------------------------------------------------------------------------------|
-| The chats API: create, send, edit, edit queued          | `user`                                                                            |
-| A chat automation run                                   | `automation` for its header and prompt, `external` for the events part           |
-| A wake-up                                               | `automation` for the scheduled prompt, `external` for the event it reports       |
-| `spawn_agent` task, `message_agent` message             | `delegation`                                                                      |
-| `message_family_chat`                                   | `agent`                                                                           |
-| The message that ends a workflow run                    | `external`                                                                        |
+| Path                                           | Origin                                                                     |
+|------------------------------------------------|----------------------------------------------------------------------------|
+| The chats API: create, send, edit, edit queued | `user`                                                                     |
+| A chat automation run                          | `automation` for its header and prompt, `external` for the events part     |
+| A wake-up                                      | `automation` for the scheduled prompt, `external` for the event it reports |
+| `spawn_agent` task, `message_agent` message    | `delegation`                                                               |
+| `message_family_chat`                          | `agent`                                                                    |
+| The message that ends a workflow run           | `external`                                                                 |
 
 A send or create without a server origin, such as one from the chats API or a plugin through it, is `user`, and the server replaces any origin its parts carry.
 An edit is `user` as well.
