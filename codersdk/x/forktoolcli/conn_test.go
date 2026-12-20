@@ -136,6 +136,24 @@ type pipe struct {
 	conn   *forktoolcli.Conn
 	server net.Conn
 	reader *bufio.Reader
+	// wrote receives after a client write returns.
+	wrote chan struct{}
+}
+
+// wroteConn reports each finished write, so a test can end a context
+// after the frame left instead of racing the write.
+type wroteConn struct {
+	net.Conn
+	wrote chan struct{}
+}
+
+func (c *wroteConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	select {
+	case c.wrote <- struct{}{}:
+	default:
+	}
+	return n, err
 }
 
 func newPipe(t *testing.T) *pipe {
@@ -144,12 +162,14 @@ func newPipe(t *testing.T) *pipe {
 	// A client that never sends or never reads fails the test instead of
 	// hanging it.
 	require.NoError(t, server.SetDeadline(time.Now().Add(testutil.WaitShort)))
+	wrote := make(chan struct{}, 1)
 	p := &pipe{
 		t:      t,
 		ctx:    testutil.Context(t, testutil.WaitShort),
-		conn:   forktoolcli.NewConn(client),
+		conn:   forktoolcli.NewConn(&wroteConn{Conn: client, wrote: wrote}),
 		server: server,
 		reader: bufio.NewReader(server),
+		wrote:  wrote,
 	}
 	t.Cleanup(func() {
 		_ = server.Close()
@@ -340,8 +360,8 @@ func TestConnFraming(t *testing.T) {
 	t.Run("LateHelloResult", func(t *testing.T) {
 		t.Parallel()
 		// A cancel that lands before the hello write returns closes the
-		// connection first, so the scenario repeats until the late answer
-		// reaches an open connection.
+		// connection first. The cancel waits for the write, and the
+		// scenario repeats in case it still wins the race.
 		for range 20 {
 			p := newPipe(t)
 			ctx, cancel := context.WithCancel(p.ctx)
@@ -351,6 +371,7 @@ func TestConnFraming(t *testing.T) {
 				hello <- err
 			}()
 			id := p.read().ID
+			testutil.TryReceive(p.ctx, t, p.wrote)
 			cancel()
 			require.ErrorIs(t, testutil.TryReceive(p.ctx, t, hello), context.Canceled)
 			result, err := json.Marshal(forkclitool.HelloResult{Version: forkclitool.Version, Capabilities: []forkclitool.Capability{}, Limits: limits})
