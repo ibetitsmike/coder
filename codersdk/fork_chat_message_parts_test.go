@@ -60,15 +60,66 @@ func TestChatQuestionAnswerPart(t *testing.T) {
 	t.Run("Declined", func(t *testing.T) {
 		t.Parallel()
 
+		report := codersdk.ChatDeclinedAnswerReport()
+		for name, body := range map[string]string{"Empty": "", "Whitespace": " \n\t"} {
+			part, err := codersdk.NewChatQuestionAnswerPart(codersdk.ChatQuestionAnswerPayload{
+				ToolCallID: "call_2",
+				Body:       body,
+				Declined:   true,
+			})
+			require.NoError(t, err, name)
+			require.Equal(t, "Answer to ask_user_question call call_2:\n"+report, part.Text, name)
+
+			data, err := json.Marshal(part)
+			require.NoError(t, err, name)
+			var stored codersdk.ChatMessagePart
+			require.NoError(t, json.Unmarshal(data, &stored), name)
+			payload, ok := codersdk.DecodeChatQuestionAnswer(stored)
+			require.True(t, ok, name)
+			require.Equal(t, codersdk.ChatQuestionAnswerPayload{ToolCallID: "call_2", Body: report, Declined: true}, payload, name)
+		}
+	})
+
+	t.Run("DeclinedKeepsReport", func(t *testing.T) {
+		t.Parallel()
+
+		const report = "The user declined to give a secret answer."
 		part, err := codersdk.NewChatQuestionAnswerPart(codersdk.ChatQuestionAnswerPayload{
 			ToolCallID: "call_2",
+			Body:       report,
 			Declined:   true,
 		})
 		require.NoError(t, err)
-		require.Equal(t, "Answer to ask_user_question call call_2:", part.Text)
+		require.Equal(t, "Answer to ask_user_question call call_2:\n"+report, part.Text)
 		payload, ok := codersdk.DecodeChatQuestionAnswer(part)
 		require.True(t, ok)
-		require.True(t, payload.Declined)
+		require.Equal(t, codersdk.ChatQuestionAnswerPayload{ToolCallID: "call_2", Body: report, Declined: true}, payload)
+	})
+
+	t.Run("DeclinedDecodeStoredWithoutBody", func(t *testing.T) {
+		t.Parallel()
+
+		part := codersdk.ChatMessagePart{
+			Type:        codersdk.ChatMessagePartTypeText,
+			Text:        "Answer to ask_user_question call call_6:",
+			Kind:        codersdk.ChatPartKindQuestionAnswer,
+			KindVersion: 1,
+			Payload:     json.RawMessage(`{"tool_call_id":"call_6","declined":true}`),
+		}
+		payload, ok := codersdk.DecodeChatQuestionAnswer(part)
+		require.True(t, ok)
+		require.Equal(t, codersdk.ChatQuestionAnswerPayload{ToolCallID: "call_6", Body: codersdk.ChatDeclinedAnswerReport(), Declined: true}, payload)
+	})
+
+	t.Run("EmptyAnswer", func(t *testing.T) {
+		t.Parallel()
+
+		part, err := codersdk.NewChatQuestionAnswerPart(codersdk.ChatQuestionAnswerPayload{ToolCallID: "call_7"})
+		require.NoError(t, err)
+		require.Equal(t, "Answer to ask_user_question call call_7:", part.Text)
+		payload, ok := codersdk.DecodeChatQuestionAnswer(part)
+		require.True(t, ok)
+		require.Equal(t, codersdk.ChatQuestionAnswerPayload{ToolCallID: "call_7"}, payload)
 	})
 
 	t.Run("InvalidToolCallID", func(t *testing.T) {

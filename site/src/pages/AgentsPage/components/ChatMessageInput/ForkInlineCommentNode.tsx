@@ -35,26 +35,30 @@ import {
 } from "./FileReferenceChip";
 import { useFileReferenceSpacing } from "./FileReferenceNode";
 
+// fallbackText is the fallback of a stored part, kept so a copy of the chip
+// has it. It is not named text, which draft storage reads as typed text.
 type SerializedForkInlineCommentNode = Spread<
-	{ comment: ChatInlineCommentPayload },
+	{ comment: ChatInlineCommentPayload; fallbackText?: string },
 	SerializedLexicalNode
 >;
 
 /** A comment on a quote of a reply, which sends as an inline-comment part. */
 export class ForkInlineCommentNode extends DecoratorNode<React.ReactNode> {
 	__comment: ChatInlineCommentPayload;
+	__text: string | undefined;
 
 	static getType(): string {
 		return "fork-inline-comment";
 	}
 
 	static clone(node: ForkInlineCommentNode): ForkInlineCommentNode {
-		return new ForkInlineCommentNode(node.__comment, node.__key);
+		return new ForkInlineCommentNode(node.__comment, node.__text, node.__key);
 	}
 
-	constructor(comment: ChatInlineCommentPayload, key?: NodeKey) {
+	constructor(comment: ChatInlineCommentPayload, text?: string, key?: NodeKey) {
 		super(key);
 		this.__comment = comment;
+		this.__text = text;
 	}
 
 	createDOM(): HTMLElement {
@@ -68,13 +72,18 @@ export class ForkInlineCommentNode extends DecoratorNode<React.ReactNode> {
 	}
 
 	exportJSON(): SerializedForkInlineCommentNode {
-		return { type: "fork-inline-comment", version: 1, comment: this.__comment };
+		return {
+			type: "fork-inline-comment",
+			version: 1,
+			comment: this.__comment,
+			...(this.__text === undefined ? {} : { fallbackText: this.__text }),
+		};
 	}
 
 	static importJSON(
 		json: SerializedForkInlineCommentNode,
 	): ForkInlineCommentNode {
-		return new ForkInlineCommentNode(json.comment);
+		return new ForkInlineCommentNode(json.comment, json.fallbackText);
 	}
 
 	getTextContent(): string {
@@ -166,6 +175,10 @@ export function $insertForkInlineComment(comment: ChatInlineCommentPayload) {
 	}
 }
 
+/** The quote as a Markdown block quote, a blank line, then the comment. */
+const forkInlineCommentText = ({ quote, comment }: ChatInlineCommentPayload) =>
+	[...quote.split("\n").map((line) => `> ${line}`), "", comment].join("\n");
+
 /**
  * With the experiment off, turns each comment chip, such as one of a draft
  * saved while it was on, into plain text the user can see and send: the quote
@@ -182,9 +195,7 @@ export const ForkInlineCommentTextPlugin: React.FC = () => {
 			return;
 		}
 		return editor.registerNodeTransform(ForkInlineCommentNode, (node) => {
-			const { quote, comment } = node.__comment;
-			const lines = [...quote.split("\n").map((line) => `> ${line}`), ""];
-			lines.push(...comment.split("\n"));
+			const lines = forkInlineCommentText(node.__comment).split("\n");
 			if (node.getNextSibling()) {
 				lines.push("", "");
 			}
@@ -202,11 +213,31 @@ export const ForkInlineCommentTextPlugin: React.FC = () => {
 	return null;
 };
 
+/**
+ * The plain text of a copied or cut chip: the stored part's fallback, or the
+ * quote and comment of a chip not sent yet, with a blank line before the
+ * node that follows. Undefined for any other node.
+ */
+export const forkInlineCommentClipboardText = (
+	node: SerializedLexicalNode,
+	next: SerializedLexicalNode | undefined,
+): string | undefined => {
+	if (node.type !== ForkInlineCommentNode.getType()) {
+		return undefined;
+	}
+	const { comment, fallbackText } = node as SerializedForkInlineCommentNode;
+	return (
+		(fallbackText ?? forkInlineCommentText(comment)) + (next ? "\n\n" : "")
+	);
+};
+
 /** Returns a chip for a sent inline-comment part, so an edit keeps it. */
 export const $forkInlineCommentNodeFromPart = (
 	part: ChatMessagePart,
 ): ForkInlineCommentNode | undefined => {
-	const comment =
-		part.type === "text" ? decodeForkInlineComment(part) : undefined;
-	return comment ? new ForkInlineCommentNode(comment) : undefined;
+	if (part.type !== "text") {
+		return undefined;
+	}
+	const comment = decodeForkInlineComment(part);
+	return comment ? new ForkInlineCommentNode(comment, part.text) : undefined;
 };

@@ -32955,6 +32955,7 @@ const docTemplate = `{
                 "fork-compaction-recovery",
                 "fork-task-tool",
                 "fork-tool-ordering",
+                "fork-mcp-schema-compat",
                 "fork-chat-scratch",
                 "fork-versioned-parts"
             ],
@@ -33022,6 +33023,7 @@ const docTemplate = `{
                 "",
                 "",
                 "",
+                "",
                 ""
             ],
             "x-enum-varnames": [
@@ -33065,6 +33067,7 @@ const docTemplate = `{
                 "ExperimentForkCompactionRecovery",
                 "ExperimentForkTaskTool",
                 "ExperimentForkToolOrdering",
+                "ExperimentForkMCPSchemaCompat",
                 "ExperimentForkChatScratch",
                 "ExperimentForkVersionedParts"
             ]

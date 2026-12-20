@@ -163,6 +163,16 @@ export const MockInlineCommentWithCodeNote = versionedMessage([
 	},
 ]);
 
+/** An edited answer, which keeps its prefix line, after an inline comment. */
+export const MockInlineCommentBeforeAnswer = versionedMessage([
+	inlineCommentPart("Comment fallback text.\n"),
+	{
+		type: "text",
+		text: "Answer to ask_user_question call call_1:\nUse the text body.",
+		origin: "user",
+	},
+]);
+
 /** A user answer joined with text an integration sent. */
 export const MockMixedOriginAnswer = versionedMessage([
 	{

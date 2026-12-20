@@ -225,6 +225,19 @@ export const forkWithoutInlineComments = (
 	);
 
 /**
+ * Counts the decodable inline-comment parts that lead the content, which a
+ * send puts ahead of the rest of the message.
+ */
+export const forkLeadingInlineCommentCount = (
+	content: readonly ChatMessagePart[] | undefined,
+): number => {
+	const index = (content ?? []).findIndex(
+		(part) => part.type !== "text" || !decodeForkInlineComment(part),
+	);
+	return index < 0 ? (content?.length ?? 0) : index;
+};
+
+/**
  * The payload of a message's first text part, or of the run of inline-comment
  * parts that leads the message, with the text it replaces.
  */

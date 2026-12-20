@@ -24,6 +24,7 @@ import {
 	MockDeclinedAnswer,
 	MockEnvelopeLookalike,
 	MockInlineComment,
+	MockInlineCommentBeforeAnswer,
 	MockInlineComments,
 	MockInlineCommentWithCodeNote,
 	MockInlineCommentWithNote,
@@ -254,6 +255,20 @@ describe("useForkFamilyMessage versioned parts", () => {
 		const { result } = readUserMessage(MockInlineCommentWithCodeNote);
 
 		expect(blockText(result.blocks)).toBe("    echo first\n    echo second");
+	});
+
+	it("reads an edited answer after an inline comment as an answer", () => {
+		const { result, displayState } = readUserMessage(
+			MockInlineCommentBeforeAnswer,
+		);
+
+		expect(result.isAsyncAnswer).toBe(true);
+		expect(result.label).toBe("Comment on a quote");
+		expect(result.comments).toHaveLength(1);
+		expect(blockText(result.blocks)).toBe("Use the text body.");
+		expect(displayState.copyText).toBe(
+			"Comment fallback text.\nUse the text body.",
+		);
 	});
 
 	it("reads inline comments from their text with the experiment off", () => {
