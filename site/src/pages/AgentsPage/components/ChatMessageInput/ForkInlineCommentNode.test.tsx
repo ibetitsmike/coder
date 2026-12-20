@@ -93,8 +93,8 @@ const queuedEditChatID = "chat-queued-edit";
 const QueuedEdit: React.FC<{
 	markedID: number | null;
 	content: readonly ChatMessagePart[];
-}> = ({ markedID, content }) => {
-	const [chatInputRef] = useState(() => createRef<ChatMessageInputRef>());
+	chatInputRef: React.RefObject<ChatMessageInputRef | null>;
+}> = ({ markedID, content, chatInputRef }) => {
 	const [inputValueRef] = useState(() => ({ current: "" }));
 	const [composerMode, setComposerMode] = useState<ComposerMode>("follow");
 	const target = deriveComposerTarget(composerMode, markedID, true);
@@ -306,9 +306,14 @@ describe("ForkInlineCommentNode", () => {
 		localStorage.setItem(key, "pre-edit draft");
 		const content = MockInlineCommentWithNote.content ?? [];
 		const queryClient = createTestQueryClient();
+		const inputRef = createRef<ChatMessageInputRef>();
 		const ui = (markedID: number | null) =>
 			withDashboard(
-				<QueuedEdit markedID={markedID} content={content} />,
+				<QueuedEdit
+					markedID={markedID}
+					content={content}
+					chatInputRef={inputRef}
+				/>,
 				undefined,
 				queryClient,
 			);
@@ -328,16 +333,12 @@ describe("ForkInlineCommentNode", () => {
 		const second = render(ui(null));
 		await act(async () => second.rerender(ui(5)));
 		await waitFor(() => {
-			expect(
-				screen.getByRole("textbox", { name: "Chat message input" }).textContent,
-			).toContain(" edit");
+			expect(inputRef.current?.getValue()).toContain(" edit");
 		});
 		await act(async () => second.rerender(ui(null)));
 
 		await waitFor(() => {
-			expect(
-				screen.getByRole("textbox", { name: "Chat message input" }).textContent,
-			).toBe("pre-edit draft");
+			expect(inputRef.current?.getValue()).toBe("pre-edit draft");
 		});
 		expect(parseStoredDraft(localStorage.getItem(key)).text).toBe(
 			"pre-edit draft",
