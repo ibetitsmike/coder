@@ -40,8 +40,8 @@ func usageAt(pos syntax.Pos, what string) *forkclitool.Error {
 // Parse returns the arguments that follow `coder tool` in command. It accepts
 // exactly one simple command whose words are plain, single-quoted or
 // double-quoted literals, so inline JSON works when it is quoted. Use
-// forktoolcli.ParseCall with empty Inputs on the result, so neither --json -
-// nor --json @file can read the host.
+// ParseInvocation and ParseCall to parse the result like the CLI does, so
+// neither --json - nor --json @file can read the host.
 func Parse(command string) ([]string, error) {
 	if len(command) > MaxCommandBytes {
 		return nil, forkclitool.NewError(forkclitool.ErrorTooLarge,
