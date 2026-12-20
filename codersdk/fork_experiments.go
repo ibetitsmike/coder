@@ -30,6 +30,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkCompactionRecovery,
 	ExperimentForkTaskTool,
 	ExperimentForkToolOrdering,
+	ExperimentForkMCPSchemaCompat,
 	ExperimentForkChatScratch,
 }
 
@@ -125,6 +126,12 @@ const ExperimentForkTaskTool Experiment = "fork-task-tool"
 // failure.
 const ExperimentForkToolOrdering Experiment = "fork-tool-ordering"
 
+// ExperimentForkMCPSchemaCompat sends each MCP tool to the model with an
+// input schema the provider accepts, with local $ref pointers inlined. A tool
+// whose schema cannot be converted is left out of the step, and the user sees
+// a notice that names it.
+const ExperimentForkMCPSchemaCompat Experiment = "fork-mcp-schema-compat"
+
 // ExperimentForkChatScratch gives each chat its own scratch directory in the
 // workspace and points TMPDIR of the commands that the chat runs at it, so
 // chats that share a workspace do not overwrite each other's temporary files.
@@ -135,6 +142,7 @@ const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
 var forkExperimentDisplayNames = map[Experiment]string{
 	ExperimentForkHTMLAttachments: "Fork HTML Attachments",
 	ExperimentForkAPNsPush:        "Fork APNs Push",
+	ExperimentForkMCPSchemaCompat: "Fork MCP Schema Compat",
 }
 
 // forkExperimentDisplayName returns the display name of a fork experiment
