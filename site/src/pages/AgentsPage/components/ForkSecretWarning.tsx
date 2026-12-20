@@ -7,31 +7,47 @@ import type React from "react";
 import { useRef, useState } from "react";
 import type { ChatBusyBehavior } from "#/api/typesGenerated";
 import { Button } from "#/components/Button/Button";
-import { useForkSecretWarningsEnabled } from "../hooks/useForkSecretGuards";
+import {
+	forkInlineCommentText,
+	forkSecretReviewText,
+	useForkSecretWarningsEnabled,
+} from "../hooks/useForkSecretGuards";
 import {
 	forkSecretLabels,
 	hasForkSecret,
 	scanForkSecrets,
 } from "../utils/forkSecretScan";
+import type { ChatMessageInputRef } from "./ChatMessageInput/ChatMessageInput";
 
 type HeldSend = {
-	/** The trimmed text the user reviews. */
+	/** The trimmed text and inline comments the user reviews. */
 	text: string;
 	busyBehavior?: ChatBusyBehavior;
 };
 
 type ForkSecretWarningState = {
-	/** The kinds of credentials the editor text seems to hold, never values. */
+	/** The kinds of credentials the message seems to hold, never values. */
 	labels: readonly string[];
+	/** Whether the editor text, which the editor highlights, holds one. */
+	inText: boolean;
+	/** Whether an inline comment, which has no highlight, holds one. */
+	inComment: boolean;
 	/** The send waiting for Edit or Send anyway, if any. */
 	held: HeldSend | null;
-	/** Rescans after every editor change. An edit drops a held send. */
-	onContentChange: (content: string) => void;
 	/**
-	 * Returns true and holds the send when text looks like it holds a
-	 * credential and the user has not chosen Send anyway for exactly it.
+	 * Rescans the text and the inline comments of the serialized editor state
+	 * after every editor change. An edit of either drops a held send.
 	 */
-	holdsSend: (text: string, busyBehavior?: ChatBusyBehavior) => boolean;
+	onContentChange: (content: string, editorState?: string) => void;
+	/**
+	 * Returns true and holds the send when the editor's text or an inline
+	 * comment looks like it holds a credential and the user has not chosen
+	 * Send anyway for exactly them.
+	 */
+	holdsSend: (
+		editor: Pick<ChatMessageInputRef, "getValue" | "getEditorState"> | null,
+		busyBehavior?: ChatBusyBehavior,
+	) => boolean;
 	/** Drops the held send without sending. */
 	release: () => void;
 	/** Sends the held text once through submit, skipping the warning. */
@@ -44,26 +60,41 @@ const sameLabels = (a: readonly string[], b: readonly string[]) =>
 export const useForkSecretWarning = (): ForkSecretWarningState => {
 	const enabled = useForkSecretWarningsEnabled();
 	const [labels, setLabels] = useState<readonly string[]>([]);
+	const [inText, setInText] = useState(false);
+	const [inComment, setInComment] = useState(false);
 	const [held, setHeld] = useState<HeldSend | null>(null);
 	// Set only while sendAnyway runs submit, so the override covers that one
 	// send of the reviewed text and nothing typed or sent later.
 	const approvedTextRef = useRef<string | null>(null);
 
-	const onContentChange = (content: string) => {
+	const onContentChange = (content: string, editorState?: string) => {
 		if (!enabled) {
 			return;
 		}
-		const next = forkSecretLabels(scanForkSecrets(content));
+		const review = forkSecretReviewText(content, editorState);
+		const next = forkSecretLabels(scanForkSecrets(review));
 		setLabels((prev) => (sameLabels(prev, next) ? prev : next));
-		const trimmed = content.trim();
-		setHeld((prev) => (prev && prev.text !== trimmed ? null : prev));
+		setInText(hasForkSecret(content));
+		setInComment(hasForkSecret(forkInlineCommentText(editorState)));
+		setHeld((prev) => (prev && prev.text !== review ? null : prev));
 	};
 
-	const holdsSend = (text: string, busyBehavior?: ChatBusyBehavior) => {
-		if (!enabled || approvedTextRef.current === text || !hasForkSecret(text)) {
+	const holdsSend = (
+		editor: Pick<ChatMessageInputRef, "getValue" | "getEditorState"> | null,
+		busyBehavior?: ChatBusyBehavior,
+	) => {
+		const review = forkSecretReviewText(
+			editor?.getValue() ?? "",
+			editor?.getEditorState(),
+		);
+		if (
+			!enabled ||
+			approvedTextRef.current === review ||
+			!hasForkSecret(review)
+		) {
 			return false;
 		}
-		setHeld({ text, busyBehavior });
+		setHeld({ text: review, busyBehavior });
 		return true;
 	};
 
@@ -84,6 +115,8 @@ export const useForkSecretWarning = (): ForkSecretWarningState => {
 
 	return {
 		labels: enabled ? labels : [],
+		inText: enabled && inText,
+		inComment: enabled && inComment,
 		held: enabled ? held : null,
 		onContentChange,
 		holdsSend,
@@ -114,6 +147,12 @@ export const ForkSecretWarning: React.FC<ForkSecretWarningProps> = ({
 		return null;
 	}
 	const kinds = warning.labels.join(", ");
+	const where =
+		warning.inComment && warning.inText
+			? "It is highlighted below or in an inline comment, and is"
+			: warning.inComment
+				? "It is in an inline comment and is"
+				: "It is highlighted below and is";
 	return (
 		<div
 			role="status"
@@ -123,7 +162,7 @@ export const ForkSecretWarning: React.FC<ForkSecretWarningProps> = ({
 			<span className="flex-1">
 				{warning.held
 					? `This message looks like it contains a credential${kinds ? ` (${kinds})` : ""}. Edit it, or send it anyway.`
-					: `This message looks like it contains a credential (${kinds}). It is highlighted below and is not saved as a draft.`}
+					: `This message looks like it contains a credential (${kinds}). ${where} not saved as a draft.`}
 			</span>
 			{warning.held && (
 				<>

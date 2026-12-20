@@ -4,11 +4,72 @@
 // value reaches storage, logs, telemetry or the network through them.
 
 import { useForkExperiment } from "../components/ChatElements/tools/forkToolUtils";
+import { ForkInlineCommentNode } from "../components/ChatMessageInput/ForkInlineCommentNode";
 import { parseStoredDraft } from "../utils/draftStorage";
 import { hasForkSecret } from "../utils/forkSecretScan";
 
 export const useForkSecretWarningsEnabled = (): boolean =>
 	useForkExperiment("fork-secret-warnings");
+
+const collectInlineComments = (node: unknown, out: string[]) => {
+	if (typeof node !== "object" || node === null) {
+		return;
+	}
+	const { type, comment, children } = node as Record<string, unknown>;
+	if (
+		type === ForkInlineCommentNode.getType() &&
+		typeof comment === "object" &&
+		comment !== null
+	) {
+		const { quote, comment: note } = comment as Record<string, unknown>;
+		for (const value of [quote, note]) {
+			if (typeof value === "string" && value.trim()) {
+				out.push(value.trim());
+			}
+		}
+	}
+	if (Array.isArray(children)) {
+		for (const child of children) {
+			collectInlineComments(child, out);
+		}
+	}
+};
+
+/**
+ * The quote and note of every inline comment chip in a serialized editor
+ * state, in document order, split by blank lines. Chips have no editor text, so
+ * the plain text checks miss them. File reference chips are not read: they
+ * hold file content, not text the user wrote.
+ */
+export const forkInlineCommentText = (
+	editorState: string | null | undefined,
+): string => {
+	if (!editorState) {
+		return "";
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(editorState);
+	} catch {
+		return "";
+	}
+	const out: string[] = [];
+	collectInlineComments((parsed as { root?: unknown } | null)?.root, out);
+	return out.join("\n\n");
+};
+
+/**
+ * The text a user reviews before it leaves the editor: the trimmed editor
+ * text, then the inline comments. It keys a held send, so a change to either
+ * drops a Send anyway.
+ */
+export const forkSecretReviewText = (
+	text: string,
+	editorState: string | null | undefined,
+): string =>
+	[text.trim(), forkInlineCommentText(editorState)]
+		.filter(Boolean)
+		.join("\n\n");
 
 /**
  * Returns a check for a draft about to go to local storage, a serialized
@@ -17,7 +78,13 @@ export const useForkSecretWarningsEnabled = (): boolean =>
  */
 export const useForkSecretDraftGuard = (): ((draft: string) => boolean) => {
 	const enabled = useForkSecretWarningsEnabled();
-	return (draft) => enabled && hasForkSecret(parseStoredDraft(draft).text);
+	return (draft) => {
+		if (!enabled) {
+			return false;
+		}
+		const { text, editorState } = parseStoredDraft(draft);
+		return hasForkSecret(forkSecretReviewText(text, editorState));
+	};
 };
 
 /**

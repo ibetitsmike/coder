@@ -10,15 +10,20 @@ import { createRef } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { AppProviders } from "#/AppProviders";
-import type { Experiment } from "#/api/typesGenerated";
+import type { ChatMessagePart, Experiment } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import {
 	MockAppearanceConfig,
 	MockBuildInfo,
 	MockEntitlements,
 } from "#/testHelpers/entities";
+import {
+	MockInlineCommentPayload,
+	MockInlineCommentWithNote,
+} from "#/testHelpers/forkVersionedParts";
 import fixtures from "../utils/forkSecretFixtures.json";
 import { AgentChatInput, type ChatMessageInputRef } from "./AgentChatInput";
+import { getEditableContentPayload } from "./ChatConversation/messageParsing";
 import { forkSecretHighlightName } from "./ChatMessageInput/ForkSecretHighlightPlugin";
 
 // Synthetic values from the fixtures, joined at run time so the source holds
@@ -256,5 +261,142 @@ describe("fork-secret-warnings composer", () => {
 		await waitFor(() =>
 			expect(highlights.has(forkSecretHighlightName)).toBe(false),
 		);
+	});
+});
+
+describe("fork-secret-warnings with inline comments", () => {
+	const on: Experiment[] = ["fork-secret-warnings", "fork-versioned-parts"];
+	const secretComment = { ...MockInlineCommentPayload, comment: githubMessage };
+	const addComment = async (
+		inputRef: React.RefObject<ChatMessageInputRef | null>,
+		comment = secretComment,
+	) => {
+		const before = inputRef.current?.getContentParts().length ?? 0;
+		act(() => inputRef.current?.addInlineComment(comment));
+		await waitFor(() =>
+			expect(inputRef.current?.getContentParts()).toHaveLength(before + 1),
+		);
+	};
+
+	it("warns about a note without its value and holds the send", async () => {
+		const user = userEvent.setup();
+		const { onSend, inputRef } = renderComposer(on);
+		await typeMessage(user, inputRef, "Ship it.");
+		await addComment(inputRef);
+
+		const status = await screen.findByRole("status");
+		expect(status.textContent).toContain("GitHub token");
+		expect(status.textContent).toContain("in an inline comment");
+		expect(status.textContent).not.toContain(githubValue);
+		expect(status.textContent).not.toContain(githubValue.slice(4, 12));
+
+		await user.click(screen.getByRole("textbox", { name: "Chat message" }));
+		await user.keyboard("{Enter}");
+		expect(onSend).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Edit" }));
+		expect(onSend).not.toHaveBeenCalled();
+		expect(inputRef.current?.getContentParts()).toEqual([
+			{ type: "inline-comment", comment: secretComment },
+			{ type: "text", text: "Ship it." },
+		]);
+	});
+
+	it("sends once with Send anyway, in order and without a copy", async () => {
+		const user = userEvent.setup();
+		const { onSend, inputRef } = renderComposer(on);
+		await typeMessage(user, inputRef, "Ship it.");
+		await addComment(inputRef);
+
+		await user.keyboard("{Enter}");
+		await user.click(screen.getByRole("button", { name: "Send anyway" }));
+		expect(onSend).toHaveBeenCalledTimes(1);
+		expect(onSend).toHaveBeenCalledWith("Ship it.", undefined);
+		expect(inputRef.current?.getContentParts()).toEqual([
+			{ type: "inline-comment", comment: secretComment },
+			{ type: "text", text: "Ship it." },
+		]);
+
+		await user.click(screen.getByRole("textbox", { name: "Chat message" }));
+		await user.keyboard("{Enter}");
+		expect(onSend).toHaveBeenCalledTimes(1);
+	});
+
+	it("drops a held send when the comment is removed", async () => {
+		const user = userEvent.setup();
+		const { onSend, inputRef } = renderComposer(on);
+		await typeMessage(user, inputRef, "Ship it.");
+		await addComment(inputRef);
+		await user.keyboard("{Enter}");
+		expect(screen.getByRole("button", { name: "Send anyway" })).toBeVisible();
+
+		await user.click(screen.getByRole("button", { name: "Remove comment" }));
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("button", { name: "Send anyway" }),
+			).not.toBeInTheDocument(),
+		);
+		await user.click(screen.getByRole("textbox", { name: "Chat message" }));
+		await user.keyboard("{Enter}");
+		expect(onSend).toHaveBeenCalledTimes(1);
+		expect(onSend).toHaveBeenCalledWith("Ship it.", undefined);
+	});
+
+	it("drops a held send of a text value when a comment is added", async () => {
+		const user = userEvent.setup();
+		const { onSend, inputRef } = renderComposer(on);
+		await typeMessage(user, inputRef, githubMessage);
+		await user.keyboard("{Enter}");
+		expect(screen.getByRole("button", { name: "Send anyway" })).toBeVisible();
+
+		await addComment(inputRef, MockInlineCommentPayload);
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("button", { name: "Send anyway" }),
+			).not.toBeInTheDocument(),
+		);
+		await user.click(screen.getByRole("textbox", { name: "Chat message" }));
+		await user.keyboard("{Enter}");
+		expect(onSend).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Send anyway" }));
+		expect(onSend).toHaveBeenCalledTimes(1);
+	});
+
+	it("holds a restored draft whose comment holds a value", async () => {
+		const user = userEvent.setup();
+		const [commentPart, notePart] = MockInlineCommentWithNote.content ?? [];
+		const secretPart = {
+			...commentPart,
+			payload: secretComment,
+		} as ChatMessagePart;
+		const payload = getEditableContentPayload([secretPart, notePart], {
+			forkInlineComments: true,
+		});
+		const { onSend, inputRef } = renderComposer(on, {
+			initialValue: payload.text,
+			initialEditorState: payload.editorState,
+		});
+		await waitFor(() =>
+			expect(inputRef.current?.getContentParts()[0]).toEqual({
+				type: "inline-comment",
+				comment: secretComment,
+			}),
+		);
+
+		await user.click(screen.getByRole("textbox", { name: "Chat message" }));
+		await user.keyboard("{Enter}");
+		expect(onSend).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "Send anyway" })).toBeVisible();
+	});
+
+	it("sends a benign comment right away", async () => {
+		const user = userEvent.setup();
+		const { onSend, inputRef } = renderComposer(on);
+		await typeMessage(user, inputRef, "Ship it.");
+		await addComment(inputRef, MockInlineCommentPayload);
+
+		await user.click(screen.getByRole("textbox", { name: "Chat message" }));
+		await user.keyboard("{Enter}");
+		expect(onSend).toHaveBeenCalledTimes(1);
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 	});
 });

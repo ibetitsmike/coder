@@ -35,17 +35,19 @@ An assigned value doesn't count when it names a variable or a setting, such as `
 UUIDs, commit hashes, checksums, chat IDs and other identifiers don't count.
 
 The check reads the text you type or paste into the editor.
-It doesn't read the quote or the note of an inline comment chip that the `fork-versioned-parts` experiment adds, or the content of a file reference chip.
+It also reads the quote and the note of each inline comment chip that the `fork-versioned-parts` experiment adds, since both are sent with the message.
+It doesn't read the content of a file reference chip or the answer to an agent's question.
 
 ## What happens
 
 When the text looks like it holds a credential:
 
 - The composer highlights each value in place and names the kinds it found above the editor.
+  A value in an inline comment can't be highlighted in the chip, so the warning says it is in an inline comment.
   The warning never repeats a value.
 - The draft isn't saved to the browser's local storage.
   The composer keeps the last draft it saved before the credential appeared, and saves again once the text no longer holds one.
-  This covers the draft of a new chat, the draft of an open chat and the draft of an earlier message you edit.
+  This covers the draft of a new chat, the draft of an open chat, the draft of an earlier message you edit and a queued message you edit, including the inline comments in each.
 - A large paste that holds a credential stays in the editor as text instead of becoming a file attachment, so nothing is uploaded before you review it.
 - Sending holds the message and offers **Edit** and **Send anyway**.
 
@@ -53,8 +55,8 @@ When the text looks like it holds a credential:
 The text stays in the editor, so you can remove the value and send again.
 
 **Send anyway** sends the text you reviewed one time.
-It applies only to that text.
-Any change to the text drops the held message, and the next send asks again.
+It applies only to that text and its inline comments.
+Any change to the text or to an inline comment, including adding or removing one, drops the held message, and the next send asks again.
 A later message that holds a credential also asks again.
 
 With the experiment off, the composer behaves like upstream Coder.

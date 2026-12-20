@@ -779,7 +779,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		setHasContent(Boolean(content.trim()));
 		setHasChips(hasChipsInEditor);
 		setInvisibleCharCount(countInvisibleCharacters(content));
-		forkSecretWarning.onContentChange(content);
+		forkSecretWarning.onContentChange(content, serializedEditorState);
 		onContentChange(content, serializedEditorState, hasChipsInEditor);
 	};
 
@@ -852,7 +852,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		) {
 			return;
 		}
-		if (forkSecretWarning.holdsSend(text, busyBehavior)) {
+		if (forkSecretWarning.holdsSend(internalRef.current, busyBehavior)) {
 			return;
 		}
 

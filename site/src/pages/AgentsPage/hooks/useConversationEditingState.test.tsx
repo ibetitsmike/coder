@@ -22,11 +22,16 @@ import {
 	MockBuildInfo,
 	MockEntitlements,
 } from "#/testHelpers/entities";
+import {
+	MockInlineCommentPayload,
+	MockInlineCommentWithNote,
+} from "#/testHelpers/forkVersionedParts";
 import { createTestQueryClient } from "#/testHelpers/renderHelpers";
 import type { ChatMessageInputRef } from "../components/AgentChatInput";
 import type { EditingTarget } from "../components/ChatConversation/types";
 import { ChatMessageInput } from "../components/ChatMessageInput/ChatMessageInput";
 import { FileReferenceNode } from "../components/ChatMessageInput/FileReferenceNode";
+import { ForkInlineCommentNode } from "../components/ChatMessageInput/ForkInlineCommentNode";
 import { SkillInvocationNode } from "../components/ChatMessageInput/SkillInvocationNode";
 import type { PendingAttachment } from "../components/ChatPageContent";
 import { DEFAULT_AGENT_CHAT_SEND_SHORTCUT } from "../utils/agentChatSendShortcut";
@@ -2224,6 +2229,128 @@ describe("useConversationEditingState", () => {
 			await type(oneLineSecret);
 			expect(storedText()).toBe(oneLineSecret);
 			unmount();
+		});
+
+		describe("with inline comments", () => {
+			const withComments: Experiment[] = [
+				"fork-secret-warnings",
+				"fork-versioned-parts",
+			];
+			const secretComment = {
+				...MockInlineCommentPayload,
+				comment: `Use ${oneLineSecret} here.`,
+			};
+			const secretQuote = {
+				...MockInlineCommentPayload,
+				quote: oneLineSecret,
+			};
+			const commentPart = (
+				payload: typeof MockInlineCommentPayload,
+			): ChatMessagePart => {
+				const part = MockInlineCommentWithNote.content?.[0];
+				if (!part || part.type !== "text") {
+					throw new Error("the mock holds no inline comment part");
+				}
+				return { ...part, payload };
+			};
+			const storedComments = () =>
+				getChipNodes(
+					parseStoredDraft(localStorage.getItem(expectedKey)).editorState,
+				).length;
+
+			it.each([
+				["note", secretComment],
+				["quote", secretQuote],
+			])(
+				"keeps the last stored draft when the comment %s looks like a credential",
+				async (_where, payload) => {
+					const { unmount, current, type } = renderEditingWithEditor({
+						experiments: withComments,
+					});
+					await type("deploy");
+					const saved = localStorage.getItem(expectedKey);
+					expect(storedText()).toBe("deploy");
+
+					await act(async () =>
+						current().chatInputRef.current?.addInlineComment(payload),
+					);
+					await type(" now");
+					expect(localStorage.getItem(expectedKey)).toBe(saved);
+					expect(localStorage.getItem(expectedKey)).not.toContain(
+						oneLineSecret,
+					);
+					unmount();
+				},
+			);
+
+			it("stores a draft whose comment is benign with its comment", async () => {
+				const { unmount, current, type } = renderEditingWithEditor({
+					experiments: withComments,
+				});
+				await type("deploy");
+				await act(async () =>
+					current().chatInputRef.current?.addInlineComment(
+						MockInlineCommentPayload,
+					),
+				);
+				await type(" now");
+				expect(storedComments()).toBe(1);
+				expect(localStorage.getItem(expectedKey)).toContain(
+					MockInlineCommentPayload.comment,
+				);
+				unmount();
+			});
+
+			it("keeps no queued edit restored with a credential in its comment", async () => {
+				const queuedKey = `${expectedKey}.queued.7`;
+				const { unmount, editorText, beginEdit, type } =
+					renderEditingWithEditor({ experiments: withComments });
+				await beginEdit(7, [
+					commentPart(secretComment),
+					{ type: "text", text: "queued text" },
+				]);
+				expect(editorText()).toContain("queued text");
+				await type(" edit");
+				expect(editorText()).toContain("queued text edit");
+				expect(localStorage.getItem(queuedKey)).toBeNull();
+				unmount();
+			});
+
+			it("saves a queued edit restored with a benign comment", async () => {
+				const queuedKey = `${expectedKey}.queued.7`;
+				const { unmount, beginEdit, type } = renderEditingWithEditor({
+					experiments: withComments,
+				});
+				await beginEdit(7, [
+					commentPart(MockInlineCommentPayload),
+					{ type: "text", text: "queued text" },
+				]);
+				await type(" edit");
+				const saved = localStorage.getItem(queuedKey);
+				expect(saved).toContain("queued text edit");
+				// The editor state, not the base parts, holds the chip node.
+				expect(saved).toContain(ForkInlineCommentNode.getType());
+				unmount();
+			});
+
+			it("Cancel gives the unstored comment back to the editor without storing it", async () => {
+				const { unmount, current, contentParts, beginEdit, type } =
+					renderEditingWithEditor({ experiments: withComments });
+				await type("deploy");
+				const saved = localStorage.getItem(expectedKey);
+				await act(async () =>
+					current().chatInputRef.current?.addInlineComment(secretComment),
+				);
+				await beginEdit(7, "queued text");
+
+				await act(async () => current().handleCancelEdit());
+				expect(current().editingTarget).toBeNull();
+				expect(
+					contentParts().filter((part) => part.type === "inline-comment"),
+				).toHaveLength(1);
+				expect(localStorage.getItem(expectedKey)).toBe(saved);
+				unmount();
+			});
 		});
 	});
 });
