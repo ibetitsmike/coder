@@ -142,9 +142,25 @@ const ForkInlineCommentChip: React.FC<{
 
 /**
  * Adds a comment chip after the comments that lead the first paragraph, so
- * the chips show in the order the message sends them.
+ * the chips show in the order the message sends them, then focuses the
+ * editor so the user can go on writing the message.
  */
-export function $insertForkInlineComment(comment: ChatInlineCommentPayload) {
+export function forkAddInlineComment(
+	editor: LexicalEditor | null,
+	comment: ChatInlineCommentPayload,
+) {
+	if (!editor) {
+		return;
+	}
+	editor.update(() => $insertForkInlineComment(comment));
+	// Lexical restores the selection but does not move DOM focus when the
+	// editor was blurred.
+	editor.focus(() => {
+		editor.getRootElement()?.focus({ preventScroll: true });
+	});
+}
+
+function $insertForkInlineComment(comment: ChatInlineCommentPayload) {
 	const root = $getRoot();
 	const firstBlock = root.getFirstChild();
 	const paragraph = $isParagraphNode(firstBlock)

@@ -163,8 +163,9 @@ With the experiment off, the timeline marks nothing and shows no button.
 
 With the experiment on, selecting text inside one marked block of a reply, by pointer or touch, shows a Comment button under the selection, in `site/src/pages/AgentsPage/components/ChatConversation/ForkInlineCommentSelection.tsx`.
 The button doesn't change the selection, so copy works as before.
-The button opens a comment form, and the submit adds the comment to the composer as a chip, after the chips already there.
-The quote is the selected text without leading or trailing whitespace.
+The button opens a comment form, and the submit adds the comment to the composer as a chip, after the chips already there, and focuses the composer so the user can go on writing.
+The quote is the selected text exactly as rendered, with its indentation, spaces and line breaks, so a code fragment keeps its shape.
+Only the check for a selection of nothing but whitespace ignores whitespace.
 The `occurrence` is counted as the jump counts it, run by run with overlapping matches, so the jump selects the same span.
 A selection that leaves the block, crosses two runs or two DOM roots, such as the edge of a code block, or holds only whitespace shows no button.
 A selection that holds a whole code block also shows no button.

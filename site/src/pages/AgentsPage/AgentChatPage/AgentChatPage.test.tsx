@@ -1377,17 +1377,21 @@ describe("AgentChatPage", () => {
 		};
 		const openComment = async (
 			user: ReturnType<typeof userEvent.setup>,
-			{ text = "Use staging. The fallback is prod.", comment = "Why?" } = {},
+			{
+				text = "Use staging. The fallback is prod.",
+				quote = "Use staging.",
+				comment = "Why?",
+			} = {},
 		) => {
 			const node = (await screen.findByText(text)).firstChild;
 			if (!node) {
 				throw new Error("no reply text");
 			}
-			const start = text.indexOf("Use staging.");
+			const start = text.indexOf(quote);
 			act(() => {
 				document
 					.getSelection()
-					?.setBaseAndExtent(node, start, node, start + "Use staging.".length);
+					?.setBaseAndExtent(node, start, node, start + quote.length);
 				document.dispatchEvent(new Event("selectionchange"));
 			});
 			// A click keeps the selection that userEvent's pointer would clear.
@@ -1429,6 +1433,53 @@ describe("AgentChatPage", () => {
 				},
 				{ type: "text", text: "hello" },
 			]);
+		});
+
+		it("sends each selected span verbatim, with its spaces, in the order made", async () => {
+			const { createChatMessage, user } = renderCommentChat();
+			// Trimmed, this quote would be the second "Use staging.".
+			await openComment(user, {
+				text: "If staging is down, Use staging. again later.",
+				quote: " Use staging.",
+				comment: "And here?",
+			});
+			await user.keyboard("{Enter}");
+			await openComment(user, { quote: "Use staging. " });
+			await user.keyboard("{Enter}");
+			await send(user);
+
+			await waitFor(() => expect(createChatMessage).toHaveBeenCalledTimes(1));
+			expect(createChatMessage.mock.calls[0]?.[1].content).toEqual([
+				{
+					type: "inline-comment",
+					inline_comment: {
+						...MockInlineCommentPayload,
+						quote: " Use staging.",
+						comment: "And here?",
+					},
+				},
+				{
+					type: "inline-comment",
+					inline_comment: {
+						...MockInlineCommentPayload,
+						quote: "Use staging. ",
+						comment: "Why?",
+					},
+				},
+				{ type: "text", text: "hello" },
+			]);
+		});
+
+		it("returns focus to the composer after adding a comment", async () => {
+			const { user } = renderCommentChat();
+			await openComment(user);
+			await user.keyboard("{Enter}");
+
+			await waitFor(() =>
+				expect(
+					screen.getByRole("textbox", { name: "Chat message" }),
+				).toHaveFocus(),
+			);
 		});
 
 		it("drops an open comment when the user switches chats", async () => {

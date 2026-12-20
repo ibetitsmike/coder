@@ -327,7 +327,8 @@ const pointsInOneRoot = (
 
 /**
  * Returns the quote that range selects in a reply's response block, with
- * the occurrence that findForkQuoteRange counts for it. It returns
+ * the occurrence that findForkQuoteRange counts for it. The quote is the
+ * selected text as rendered, with its whitespace. It returns
  * undefined when the range leaves the block, crosses into or passes through
  * another DOM root such as a code block, or selects only whitespace.
  */
@@ -372,18 +373,16 @@ export const forkQuoteFromRange = (
 				return inRoot !== undefined && rangeHolds(live, inRoot);
 			}),
 	);
-	const selected = text.slice(start, end);
-	const quote = selected.trim();
-	if (!quote || reachesPastRun) {
+	const quote = text.slice(start, end);
+	if (!quote.trim() || reachesPastRun) {
 		return undefined;
 	}
-	const quoteStart = start + selected.indexOf(quote);
 	let occurrence = 0;
 	for (const run of runs.slice(0, runIndex)) {
 		occurrence += Array.from(matchStarts(runText(run), quote)).length;
 	}
 	for (const matchStart of matchStarts(text, quote)) {
-		if (matchStart > quoteStart) {
+		if (matchStart > start) {
 			break;
 		}
 		occurrence++;

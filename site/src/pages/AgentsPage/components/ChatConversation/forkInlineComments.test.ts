@@ -219,16 +219,38 @@ describe("forkQuoteFromRange", () => {
 		expect(range?.startContainer).toBe(second);
 	});
 
-	it("quotes the rendered text of a Markdown selection, trimmed", () => {
+	it("quotes the rendered text of a Markdown selection verbatim", () => {
 		const first = new Text("Use ");
 		const last = new Text("Next");
 		const strong = document.createElement("strong");
 		strong.append("staging");
 		block(paragraph(first, strong, ". "), paragraph(last));
 		expect(forkQuoteFromRange(span(first, 0, last, 0))).toMatchObject({
-			quote: "Use staging.",
+			quote: "Use staging. ",
 			occurrence: 1,
 		});
+	});
+
+	it("keeps the indentation and line end of a code selection and finds it again", () => {
+		const code = new Text("return a\n  return a\n}");
+		const element = block(paragraph("Then:"), codeBlock(code));
+		const candidate = forkQuoteFromRange(span(code, 9, code, 20));
+		expect(candidate).toEqual({
+			source_message_id: 7,
+			source_part_index: 2,
+			quote: "  return a\n",
+			occurrence: 1,
+		});
+		const range = findForkQuoteRange(
+			element,
+			candidate?.quote ?? "",
+			candidate?.occurrence ?? 0,
+		);
+		expect({
+			container: range?.startContainer,
+			offset: range?.startOffset,
+			text: range?.toString(),
+		}).toEqual({ container: code, offset: 9, text: "  return a\n" });
 	});
 
 	it("counts overlapping matches as findForkQuoteRange does", () => {
