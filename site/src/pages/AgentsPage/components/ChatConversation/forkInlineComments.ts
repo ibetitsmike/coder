@@ -73,11 +73,12 @@ export const isForkQuoteSourceLoaded = (
 const unrenderedElements = new Set(["script", "style", "template"]);
 
 /**
- * Appends the text nodes that node renders, in order. It enters open shadow
- * roots, such as the one of a fenced code block's viewer, and slots.
+ * Appends the text nodes and line breaks that node renders, in order. It
+ * enters open shadow roots, such as the one of a fenced code block's
+ * viewer, and slots.
  */
-const collectRenderedText = (node: Node, nodes: Text[]) => {
-	if (node instanceof Text) {
+const collectRenderedText = (node: Node, nodes: (Text | HTMLBRElement)[]) => {
+	if (node instanceof Text || node instanceof HTMLBRElement) {
 		nodes.push(node);
 		return;
 	}
@@ -98,52 +99,160 @@ const collectRenderedText = (node: Node, nodes: Text[]) => {
 	}
 };
 
+/** The text nodes of one DOM root, and those that a line break precedes. */
+type Run = { nodes: Text[]; breaks: Set<Text> };
+
 /**
  * Returns the text nodes that root renders, split into runs where the text
  * moves to another DOM root, such as a code block's shadow root. A range
  * can't span two roots, so a quote matches only within a run.
  */
-const collectRenderedRuns = (root: Node): Text[][] => {
-	const nodes: Text[] = [];
-	collectRenderedText(root, nodes);
-	const runs: Text[][] = [];
+const collectRenderedRuns = (root: Node): Run[] => {
+	const items: (Text | HTMLBRElement)[] = [];
+	collectRenderedText(root, items);
+	const runs: Run[] = [];
 	let runRoot: Node | undefined;
-	for (const node of nodes) {
-		const nodeRoot = node.getRootNode();
+	let afterBreak = false;
+	for (const item of items) {
+		if (item instanceof HTMLBRElement) {
+			afterBreak = true;
+			continue;
+		}
+		const nodeRoot = item.getRootNode();
 		if (nodeRoot !== runRoot) {
-			runs.push([]);
+			runs.push({ nodes: [], breaks: new Set() });
 			runRoot = nodeRoot;
 		}
-		runs.at(-1)?.push(node);
+		const run = runs[runs.length - 1];
+		run.nodes.push(item);
+		if (afterBreak) {
+			run.breaks.add(item);
+			afterBreak = false;
+		}
 	}
 	return runs;
+};
+
+/**
+ * The text that quotes match on, with where each of its characters starts
+ * in the joined text of a run. Every run of whitespace becomes one space,
+ * and so does each edge between blocks, table cells or lines, where the
+ * browser's selected text has a line break or a tab that no text node holds.
+ */
+type QuoteKey = { text: string; starts: number[] };
+
+const whitespace = /\s/;
+
+/** Returns the key of text, as the user selected or copied it. */
+const keyOfText = (text: string) => text.trim().split(/\s+/).join(" ");
+
+const isInlineDisplay = (display: string) =>
+	display === "" || display === "contents" || display.startsWith("inline");
+
+const keyOfRun = ({ nodes, breaks }: Run): QuoteKey => {
+	const displays = new Map<Element, string>();
+	const displayOf = (el: Element) => {
+		let display = displays.get(el);
+		if (display === undefined) {
+			display = getComputedStyle(el).display;
+			displays.set(el, display);
+		}
+		return display;
+	};
+	// Returns the element that lays out node's line, its nearest block, or
+	// undefined when node is hidden.
+	const blockOf = (node: Text): Node | undefined => {
+		let block: Node | undefined;
+		for (let el = node.parentElement; el; el = el.parentElement) {
+			const display = displayOf(el);
+			if (display === "none") {
+				return undefined;
+			}
+			if (!block && !isInlineDisplay(display)) {
+				block = el;
+			}
+		}
+		return block ?? node.getRootNode();
+	};
+	const key: QuoteKey = { text: "", starts: [] };
+	let offset = 0;
+	let previousBlock: Node | undefined;
+	// Where the whitespace that the next character follows starts.
+	let space: number | undefined;
+	for (const node of nodes) {
+		const start = offset;
+		offset += node.data.length;
+		const block = blockOf(node);
+		if (!block) {
+			continue;
+		}
+		if (
+			previousBlock &&
+			(block !== previousBlock || breaks.has(node)) &&
+			space === undefined
+		) {
+			space = start;
+		}
+		previousBlock = block;
+		for (const [index, char] of Array.from(node.data).entries()) {
+			if (whitespace.test(char)) {
+				space ??= start + index;
+				continue;
+			}
+			if (space !== undefined && key.text) {
+				key.text += " ";
+				key.starts.push(space);
+			}
+			space = undefined;
+			key.text += char;
+			key.starts.push(start + index);
+		}
+	}
+	return key;
 };
 
 /**
  * Finds the occurrence-th match of quote, counting from 1 and counting
  * overlapping matches, in the text that root renders, and returns its range.
  * The count goes through the runs of collectRenderedRuns in order, so a
- * quote across a code block's edge matches nothing.
+ * quote across a code block's edge matches nothing. A quote that the joined
+ * text nodes hold matches exactly, as every quote did before keys. Any other
+ * quote matches where its key does, so the text the browser gives for a
+ * selection across paragraphs, line breaks or table cells matches too.
  */
 export const findForkQuoteRange = (
 	root: Node,
 	quote: string,
 	occurrence: number,
 ): Range | undefined => {
-	if (!quote || occurrence < 1) {
+	const quoteKey = keyOfText(quote);
+	if (!quoteKey || occurrence < 1) {
 		return undefined;
 	}
-	let seen = 0;
-	for (const nodes of collectRenderedRuns(root)) {
-		const text = runText(nodes);
-		for (const start of matchStarts(text, quote)) {
-			seen++;
-			if (seen === occurrence) {
-				return rangeInRun(nodes, start, start + quote.length);
-			}
-		}
+	const runs = collectRenderedRuns(root);
+	const texts = runs.map(({ nodes }) => runText(nodes));
+	if (texts.some((text) => text.includes(quote))) {
+		const match = nthMatch(texts, quote, occurrence);
+		return (
+			match &&
+			rangeInRun(runs[match.run].nodes, match.start, match.start + quote.length)
+		);
 	}
-	return undefined;
+	const keys = runs.map(keyOfRun);
+	const match = nthMatch(
+		keys.map(({ text }) => text),
+		quoteKey,
+		occurrence,
+	);
+	if (!match) {
+		return undefined;
+	}
+	const { starts } = keys[match.run];
+	return rangeInRun(
+		runs[match.run].nodes,
+		starts[match.start],
+		starts[match.start + quoteKey.length - 1] + 1,
+	);
 };
 
 const runText = (nodes: readonly Text[]) =>
@@ -159,6 +268,44 @@ function* matchStarts(text: string, quote: string) {
 		yield start;
 	}
 }
+
+/** Returns the occurrence-th match of quote in texts, counting from 1. */
+const nthMatch = (
+	texts: readonly string[],
+	quote: string,
+	occurrence: number,
+) => {
+	let seen = 0;
+	for (const [run, text] of texts.entries()) {
+		for (const start of matchStarts(text, quote)) {
+			seen++;
+			if (seen === occurrence) {
+				return { run, start };
+			}
+		}
+	}
+	return undefined;
+};
+
+/** Returns which match of quote in texts starts at start of texts[run]. */
+const occurrenceAt = (
+	texts: readonly string[],
+	quote: string,
+	run: number,
+	start: number,
+) => {
+	let occurrence = 0;
+	for (const text of texts.slice(0, run)) {
+		occurrence += Array.from(matchStarts(text, quote)).length;
+	}
+	for (const matchStart of matchStarts(texts[run], quote)) {
+		if (matchStart > start) {
+			break;
+		}
+		occurrence++;
+	}
+	return occurrence;
+};
 
 /** An inline comment's reference to a quote, without the comment. */
 export type ForkQuoteCandidate = Omit<ChatInlineCommentPayload, "comment">;
@@ -257,7 +404,7 @@ const pointInBase = (
 	point: BoundaryPoint,
 	side: "start" | "end",
 	base: Node,
-	runs: readonly (readonly Text[])[],
+	runs: readonly Run[],
 ): BoundaryPoint | undefined => {
 	const root = point.container.getRootNode();
 	if (root === base) {
@@ -275,7 +422,7 @@ const pointInBase = (
 		part.setEnd(point.container, point.offset);
 	}
 	const holdsText = runs.some((run) =>
-		run.some((node) => {
+		run.nodes.some((node) => {
 			const inRoot = nodeInRoot(node, root);
 			return (
 				inRoot !== undefined && rangeHolds(part, inRoot) && isDisplayed(node)
@@ -297,7 +444,7 @@ const pointInBase = (
 const pointsInOneRoot = (
 	range: AbstractRange,
 	base: Node,
-	runs: readonly (readonly Text[])[],
+	runs: readonly Run[],
 ): AbstractRange | undefined => {
 	if (range.startContainer.getRootNode() === range.endContainer.getRootNode()) {
 		return range;
@@ -327,13 +474,16 @@ const pointsInOneRoot = (
 
 /**
  * Returns the quote that range selects in a reply's response block, with
- * the occurrence that findForkQuoteRange counts for it. The quote is the
- * selected text as rendered, with its whitespace. It returns
- * undefined when the range leaves the block, crosses into or passes through
- * another DOM root such as a code block, or selects only whitespace.
+ * the occurrence that findForkQuoteRange counts for it. The quote is
+ * selectedText, the text the browser gives for the selection, unchanged.
+ * It returns undefined when the range leaves the block, crosses into or
+ * passes through another DOM root such as a code block, or selects only
+ * whitespace. It also returns undefined when the range does not hold
+ * selectedText as findForkQuoteRange matches it.
  */
 export const forkQuoteFromRange = (
 	source: AbstractRange,
+	selectedText: string,
 ): ForkQuoteCandidate | undefined => {
 	const marker = sourceMarker(source.startContainer);
 	if (!marker || sourceMarker(source.endContainer) !== marker) {
@@ -344,15 +494,14 @@ export const forkQuoteFromRange = (
 	if (!range) {
 		return undefined;
 	}
-	const runIndex = runs.findIndex((nodes) => {
+	const runIndex = runs.findIndex(({ nodes }) => {
 		const start = offsetInRun(nodes, range.startContainer, range.startOffset);
 		return start !== undefined && start < runText(nodes).length;
 	});
-	const nodes = runs[runIndex];
+	const nodes = runs[runIndex]?.nodes;
 	if (!nodes) {
 		return undefined;
 	}
-	const text = runText(nodes);
 	const start = offsetInRun(nodes, range.startContainer, range.startOffset);
 	const end = offsetInRun(nodes, range.endContainer, range.endOffset);
 	if (start === undefined || end === undefined) {
@@ -368,29 +517,50 @@ export const forkQuoteFromRange = (
 	const reachesPastRun = runs.some(
 		(run, index) =>
 			index !== runIndex &&
-			run.some((node) => {
+			run.nodes.some((node) => {
 				const inRoot = nodeInRoot(node, root);
 				return inRoot !== undefined && rangeHolds(live, inRoot);
 			}),
 	);
-	const quote = text.slice(start, end);
-	if (!quote.trim() || reachesPastRun) {
+	const quoteKey = keyOfText(selectedText);
+	if (!quoteKey || reachesPastRun) {
 		return undefined;
 	}
-	let occurrence = 0;
-	for (const run of runs.slice(0, runIndex)) {
-		occurrence += Array.from(matchStarts(runText(run), quote)).length;
-	}
-	for (const matchStart of matchStarts(text, quote)) {
-		if (matchStart > start) {
-			break;
+	// Match as findForkQuoteRange will: exactly when the joined text nodes
+	// hold the quote, else by key. Either way the range must hold the quote,
+	// so a quote that the jump would not find again is never sent.
+	const texts = runs.map(({ nodes }) => runText(nodes));
+	let occurrence: number;
+	if (texts.some((text) => text.includes(selectedText))) {
+		if (texts[runIndex].slice(start, end) !== selectedText) {
+			return undefined;
 		}
-		occurrence++;
+		occurrence = occurrenceAt(texts, selectedText, runIndex, start);
+	} else {
+		const keys = runs.map(keyOfRun);
+		const key = keys[runIndex];
+		const keyIndex = (offset: number) => {
+			const index = key.starts.findIndex((s) => s >= offset);
+			return index < 0 ? key.text.length : index;
+		};
+		let keyStart = keyIndex(start);
+		if (key.text[keyStart] === " ") {
+			keyStart++;
+		}
+		if (key.text.slice(keyStart, keyIndex(end)).trimEnd() !== quoteKey) {
+			return undefined;
+		}
+		occurrence = occurrenceAt(
+			keys.map(({ text }) => text),
+			quoteKey,
+			runIndex,
+			keyStart,
+		);
 	}
 	return {
 		source_message_id: Number(marker.dataset.forkSourceMessage),
 		source_part_index: Number(marker.dataset.forkSourcePart),
-		quote,
+		quote: selectedText,
 		occurrence,
 	};
 };
@@ -426,10 +596,10 @@ export const forkQuoteFromSelection = (
 		collectShadowRoots(marker, shadowRoots);
 		const [composed] = selection.getComposedRanges({ shadowRoots });
 		if (composed) {
-			return forkQuoteFromRange(composed);
+			return forkQuoteFromRange(composed, selection.toString());
 		}
 	}
-	return forkQuoteFromRange(range);
+	return forkQuoteFromRange(range, selection.toString());
 };
 
 /** Returns the range from start to end of the joined text of nodes. */

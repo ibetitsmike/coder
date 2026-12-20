@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ChatMessage } from "#/api/typesGenerated";
 import { MockChatMessage } from "#/testHelpers/chatEntities";
 import {
+	type ForkQuoteCandidate,
 	findForkQuoteRange,
 	forkQuoteFromRange,
 	forkQuoteFromSelection,
@@ -175,7 +176,7 @@ describe("findForkQuoteRange", () => {
 describe("forkQuoteFromRange", () => {
 	// The fixtures keep references to the nodes they select, as the browser
 	// hands them to a selection.
-	const block = (...children: Node[]) => {
+	const block = (...children: (Node | string)[]) => {
 		const element = document.createElement("div");
 		element.dataset.forkSourceMessage = "7";
 		element.dataset.forkSourcePart = "2";
@@ -200,11 +201,28 @@ describe("forkQuoteFromRange", () => {
 		endOffset: number,
 	) =>
 		new StaticRange({ startContainer, startOffset, endContainer, endOffset });
+	// Quotes range with the text the browser gives for it, which is the
+	// joined text of its nodes unless a rendered separator lies in it.
+	const quoteOf = (range: StaticRange, selectedText?: string) => {
+		if (selectedText !== undefined) {
+			return forkQuoteFromRange(range, selectedText);
+		}
+		const live = document.createRange();
+		live.setStart(range.startContainer, range.startOffset);
+		live.setEnd(range.endContainer, range.endOffset);
+		return forkQuoteFromRange(range, live.toString());
+	};
+	const findAgain = (root: Node, candidate?: ForkQuoteCandidate) =>
+		findForkQuoteRange(
+			root,
+			candidate?.quote ?? "",
+			candidate?.occurrence ?? 0,
+		);
 
 	it("tells a repeated span from the first one and finds it again", () => {
 		const second = new Text("Use staging. again");
 		const element = block(paragraph("Use staging. Then"), paragraph(second));
-		const candidate = forkQuoteFromRange(span(second, 0, second, 12));
+		const candidate = quoteOf(span(second, 0, second, 12));
 		expect(candidate).toEqual({
 			source_message_id: 7,
 			source_part_index: 2,
@@ -225,27 +243,142 @@ describe("forkQuoteFromRange", () => {
 		const strong = document.createElement("strong");
 		strong.append("staging");
 		block(paragraph(first, strong, ". "), paragraph(last));
-		expect(forkQuoteFromRange(span(first, 0, last, 0))).toMatchObject({
+		expect(quoteOf(span(first, 0, last, 0))).toMatchObject({
 			quote: "Use staging. ",
 			occurrence: 1,
 		});
 	});
 
+	// Each case is the text Chromium gives for the selection of the real
+	// Response component, where the separator is in no text node.
+	it("quotes the browser's text across paragraphs and finds it again", () => {
+		const first = new Text("One bold para.");
+		const second = new Text("Second");
+		const element = block(paragraph(first), "\n", paragraph(second));
+		const candidate = quoteOf(
+			span(first, 4, second, 6),
+			"bold para.\n\nSecond",
+		);
+		expect(candidate).toMatchObject({
+			quote: "bold para.\n\nSecond",
+			occurrence: 1,
+		});
+		const range = findAgain(element, candidate);
+		expect([
+			range?.startContainer,
+			range?.startOffset,
+			range?.endContainer,
+			range?.endOffset,
+		]).toEqual([first, 4, second, 6]);
+	});
+
+	it("quotes the browser's text across a line break and a soft wrap", () => {
+		const hard = new Text("Hard line");
+		const after = new Text("break");
+		const soft = new Text("Soft\nwrap");
+		const element = block(
+			paragraph(hard, document.createElement("br"), after),
+			paragraph(soft),
+		);
+		const lineBreak = quoteOf(span(hard, 0, after, 5), "Hard line\nbreak");
+		expect(lineBreak?.quote).toBe("Hard line\nbreak");
+		expect(findAgain(element, lineBreak)?.endContainer).toBe(after);
+		const wrap = quoteOf(span(soft, 0, soft, 9), "Soft wrap");
+		expect(wrap?.quote).toBe("Soft wrap");
+		expect(findAgain(element, wrap)?.toString()).toBe("Soft\nwrap");
+	});
+
+	it("quotes the browser's text across table cells and rows", () => {
+		const table = document.createElement("table");
+		table.innerHTML =
+			"<tbody><tr><td>c1</td><td>c2</td></tr><tr><td>d1</td><td>c1</td></tr></tbody>";
+		const element = block(table);
+		const [c1, c2, d1] = Array.from(
+			table.querySelectorAll("td"),
+			(cell) => cell.firstChild as Text,
+		);
+		const cells = quoteOf(span(c1, 0, c2, 2), "c1\tc2");
+		expect(cells).toMatchObject({ quote: "c1\tc2", occurrence: 1 });
+		expect(findAgain(element, cells)?.endContainer).toBe(c2);
+		const rows = quoteOf(span(c2, 0, d1, 2), "c2\nd1");
+		expect(rows).toMatchObject({ quote: "c2\nd1", occurrence: 1 });
+		expect(findAgain(element, rows)?.startContainer).toBe(c2);
+	});
+
+	it("quotes the browser's text across code lines and finds it again", () => {
+		const lines = ["  if x {", "    return", "  if x {"].map(
+			(line) => new Text(line),
+		);
+		const host = document.createElement("div");
+		host.attachShadow({ mode: "open" }).append(
+			...lines.map((line) => {
+				const element = document.createElement("div");
+				element.append(line);
+				return element;
+			}),
+		);
+		const element = block(paragraph("if x {"), host);
+		const candidate = quoteOf(
+			span(lines[0], 0, lines[1], 10),
+			"  if x {\n    return",
+		);
+		expect(candidate).toMatchObject({
+			quote: "  if x {\n    return",
+			occurrence: 1,
+		});
+		const range = findAgain(element, candidate);
+		expect([range?.startContainer, range?.endContainer]).toEqual([
+			lines[0],
+			lines[1],
+		]);
+		expect(quoteOf(span(lines[2], 2, lines[2], 8))?.occurrence).toBe(3);
+	});
+
+	it("quotes nothing when the browser's text is not the selected text", () => {
+		const text = new Text("Use staging. Then");
+		block(paragraph(text));
+		expect(quoteOf(span(text, 0, text, 12), "Use staging!")).toBeUndefined();
+		expect(quoteOf(span(text, 0, text, 12), "Use staging. T")).toBeUndefined();
+	});
+
+	it("quotes nothing that the jump would find elsewhere exactly", () => {
+		const list = document.createElement("ul");
+		list.innerHTML = "<li>c1</li><li>c2</li>";
+		const [one, two] = Array.from(
+			list.querySelectorAll("li"),
+			(item) => item.firstChild as Text,
+		);
+		const code = new Text("c1\nc2");
+		block(list, codeBlock(code));
+		// The code block's text holds the browser's text for the list.
+		expect(quoteOf(span(one, 0, two, 2), "c1\nc2")).toBeUndefined();
+		expect(quoteOf(span(code, 0, code, 5))).toMatchObject({
+			quote: "c1\nc2",
+			occurrence: 1,
+		});
+	});
+
+	it("still finds quotes stored as joined text nodes", () => {
+		const table = document.createElement("table");
+		table.innerHTML = "<tbody><tr><td>c1</td><td>c2</td></tr></tbody>";
+		const element = block(table, paragraph("bold para."), paragraph("Second"));
+		expect(findForkQuoteRange(element, "c1c2", 1)?.toString()).toBe("c1c2");
+		expect(findForkQuoteRange(element, "bold para.Second", 1)?.toString()).toBe(
+			"bold para.Second",
+		);
+	});
+
 	it("keeps the indentation and line end of a code selection and finds it again", () => {
 		const code = new Text("return a\n  return a\n}");
 		const element = block(paragraph("Then:"), codeBlock(code));
-		const candidate = forkQuoteFromRange(span(code, 9, code, 20));
+		const candidate = quoteOf(span(code, 9, code, 20));
 		expect(candidate).toEqual({
 			source_message_id: 7,
 			source_part_index: 2,
 			quote: "  return a\n",
 			occurrence: 1,
 		});
-		const range = findForkQuoteRange(
-			element,
-			candidate?.quote ?? "",
-			candidate?.occurrence ?? 0,
-		);
+		const range = findAgain(element, candidate);
 		expect({
 			container: range?.startContainer,
 			offset: range?.startOffset,
@@ -256,7 +389,7 @@ describe("forkQuoteFromRange", () => {
 	it("counts overlapping matches as findForkQuoteRange does", () => {
 		const text = new Text("aaa");
 		block(paragraph(text));
-		expect(forkQuoteFromRange(span(text, 1, text, 3))).toMatchObject({
+		expect(quoteOf(span(text, 1, text, 3))).toMatchObject({
 			quote: "aa",
 			occurrence: 2,
 		});
@@ -269,7 +402,7 @@ describe("forkQuoteFromRange", () => {
 			codeBlock(new Text("Run make.")),
 			paragraph(after),
 		);
-		const candidate = forkQuoteFromRange(span(after, 0, after, 9));
+		const candidate = quoteOf(span(after, 0, after, 9));
 		expect(candidate?.occurrence).toBe(3);
 		expect(
 			findForkQuoteRange(element, "Run make.", candidate?.occurrence ?? 0)
@@ -280,7 +413,7 @@ describe("forkQuoteFromRange", () => {
 	it("quotes a selection inside a code block", () => {
 		const code = new Text("Run make. twice");
 		block(paragraph("Run make."), codeBlock(code));
-		expect(forkQuoteFromRange(span(code, 0, code, 9))).toMatchObject({
+		expect(quoteOf(span(code, 0, code, 9))).toMatchObject({
 			quote: "Run make.",
 			occurrence: 2,
 		});
@@ -291,8 +424,10 @@ describe("forkQuoteFromRange", () => {
 		const code = new Text("make");
 		const after = new Text("Then");
 		block(paragraph(before), codeBlock(code), paragraph(after));
-		expect(forkQuoteFromRange(span(before, 0, code, 2))).toBeUndefined();
-		expect(forkQuoteFromRange(span(before, 0, after, 4))).toBeUndefined();
+		expect(quoteOf(span(before, 0, code, 2), "Run make.\nma")).toBeUndefined();
+		expect(
+			quoteOf(span(before, 0, after, 4), "Run make.\nmake\nThen"),
+		).toBeUndefined();
 	});
 
 	it("quotes nothing through a code block that ends the selection", () => {
@@ -302,17 +437,21 @@ describe("forkQuoteFromRange", () => {
 		const element = block(paragraph(before), host, paragraph(after));
 		// The browser ends a selection at a block's boundary or at the start
 		// of the next paragraph; both hold the whole code block.
-		expect(forkQuoteFromRange(span(before, 0, element, 2))).toBeUndefined();
-		expect(forkQuoteFromRange(span(before, 0, after, 0))).toBeUndefined();
+		expect(
+			quoteOf(span(before, 0, element, 2), "Run make.\nmake"),
+		).toBeUndefined();
+		expect(
+			quoteOf(span(before, 0, after, 0), "Run make.\nmake\n"),
+		).toBeUndefined();
 		// Up to the code block, into its host as a triple click ends, or
 		// from just after it, the quote stands.
-		expect(forkQuoteFromRange(span(before, 0, element, 1))).toMatchObject({
+		expect(quoteOf(span(before, 0, element, 1))).toMatchObject({
 			quote: "Run make.",
 		});
-		expect(forkQuoteFromRange(span(before, 0, host, 0))).toMatchObject({
+		expect(quoteOf(span(before, 0, host, 0))).toMatchObject({
 			quote: "Run make.",
 		});
-		expect(forkQuoteFromRange(span(element, 2, after, 4))).toMatchObject({
+		expect(quoteOf(span(element, 2, after, 4))).toMatchObject({
 			quote: "Then",
 		});
 	});
@@ -336,15 +475,15 @@ describe("forkQuoteFromRange", () => {
 		const element = block(paragraph(before), host, paragraph(after));
 		// Computed styles need the block in the document.
 		document.body.append(element);
-		expect(forkQuoteFromRange(span(before, 0, line, 0))).toMatchObject({
-			quote: "Run make.",
+		expect(quoteOf(span(before, 0, line, 0), "Run make.\n")).toMatchObject({
+			quote: "Run make.\n",
 			occurrence: 1,
 		});
-		expect(forkQuoteFromRange(span(code, 4, after, 4))).toMatchObject({
-			quote: "Then",
+		expect(quoteOf(span(code, 4, after, 4), "\nThen")).toMatchObject({
+			quote: "\nThen",
 		});
-		expect(forkQuoteFromRange(span(before, 0, code, 1))).toBeUndefined();
-		expect(forkQuoteFromRange(span(code, 3, after, 4))).toBeUndefined();
+		expect(quoteOf(span(before, 0, code, 1), "Run make.\nm")).toBeUndefined();
+		expect(quoteOf(span(code, 3, after, 4), "e\nThen")).toBeUndefined();
 		element.remove();
 	});
 
@@ -355,14 +494,14 @@ describe("forkQuoteFromRange", () => {
 		document
 			.createElement("div")
 			.append(block(paragraph(one)), block(paragraph(two)), paragraph(plain));
-		expect(forkQuoteFromRange(span(one, 0, two, 3))).toBeUndefined();
-		expect(forkQuoteFromRange(span(plain, 0, plain, 5))).toBeUndefined();
+		expect(quoteOf(span(one, 0, two, 3))).toBeUndefined();
+		expect(quoteOf(span(plain, 0, plain, 5))).toBeUndefined();
 	});
 
 	it("quotes nothing for whitespace", () => {
 		const text = new Text("One  two");
 		block(paragraph(text));
-		expect(forkQuoteFromRange(span(text, 3, text, 5))).toBeUndefined();
+		expect(quoteOf(span(text, 3, text, 5))).toBeUndefined();
 	});
 });
 
