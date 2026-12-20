@@ -40,14 +40,15 @@ const (
 	// ChatPartOriginUser is the chat owner, through a client of the API.
 	ChatPartOriginUser ChatPartOrigin = "user"
 	// ChatPartOriginAutomation is prompt text that the owner configured, such
-	// as the prompt of a chat automation or a wake-up. Data that a trigger
-	// imports, such as an event payload, is external.
+	// as the prompt of a chat automation or a /loop wake-up. Data that a
+	// trigger imports, such as an event payload, is external.
 	ChatPartOriginAutomation ChatPartOrigin = "automation"
 	// ChatPartOriginDelegation is the task that the parent chat delegated to
 	// this chat, through spawn_agent or message_agent.
 	ChatPartOriginDelegation ChatPartOrigin = "delegation"
-	// ChatPartOriginAgent is any other message from another chat, such as a
-	// family or peer message, or a report a child relays.
+	// ChatPartOriginAgent is other text a model wrote, such as a family or
+	// peer message, a report a child relays, the prompt of a wake-up the model
+	// scheduled, or the chat's memory index and todo list.
 	ChatPartOriginAgent ChatPartOrigin = "agent"
 	// ChatPartOriginExternal is an integration, or data that a trigger
 	// imports, such as a plugin, a webhook, an MCP event or a pull request

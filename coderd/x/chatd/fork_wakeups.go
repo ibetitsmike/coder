@@ -231,8 +231,8 @@ func (p *Server) sendWakeupPrompt(ctx context.Context, chat database.Chat, wakeu
 	_, err = p.SendMessage(ownerCtx, SendMessageOptions{
 		ChatID:     chat.ID,
 		CreatedBy:  chat.OwnerID,
-		Content:    p.forkWakeupContent(delivery),
-		forkOrigin: codersdk.ChatPartOriginAutomation,
+		Content:    p.forkWakeupContent(forkWakeupOrigin(wakeup), delivery),
+		forkOrigin: forkWakeupOrigin(wakeup),
 		// Queue admits the message on an idle chat; forkAdmit rejects a
 		// send that would queue.
 		BusyBehavior: SendMessageBusyBehaviorQueue,

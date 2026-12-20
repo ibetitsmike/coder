@@ -148,20 +148,33 @@ A part with origin `user`, and a legacy part without an origin, reaches the mode
 
 The helpers in `coderd/x/chatd/fork_part_origins.go` stamp the parts of each insert path just before the server marshals them:
 
-| Path                                           | Origin                                                                     |
-|------------------------------------------------|----------------------------------------------------------------------------|
-| The chats API: create, send, edit, edit queued | `user`                                                                     |
-| A chat automation run                          | `automation` for its header and prompt, `external` for the events part     |
-| A wake-up                                      | `automation` for the scheduled prompt, `external` for the event it reports |
-| `spawn_agent` task, `message_agent` message    | `delegation`                                                               |
-| `message_family_chat`                          | `agent`                                                                    |
-| The message that ends a workflow run           | `external`                                                                 |
+| Path                                             | Origin                                                                 |
+|--------------------------------------------------|------------------------------------------------------------------------|
+| The chats API: create, send, edit, edit queued   | `user`                                                                 |
+| A plugin chat host call, through the chats API   | `external`                                                             |
+| A chat automation run                            | `automation` for its header and prompt, `external` for the events part |
+| A `/loop` wake-up                                | `automation` for the prompt, `external` for the event it reports       |
+| A `schedule_wakeup` or `wait_for_events` wake-up | `agent` for the prompt, `external` for the event it reports            |
+| `spawn_agent` task, `message_agent` message      | `delegation`                                                           |
+| `message_family_chat`                            | `agent`                                                                |
+| The memory index and the todo list snapshot      | `agent`                                                                |
+| The message that ends a workflow run             | `external`                                                             |
 
-A send or create without a server origin, such as one from the chats API or a plugin through it, is `user`, and the server replaces any origin its parts carry.
+A send or create without a server origin, such as one from the chats API, is `user`, and the server replaces any origin its parts carry.
 An edit is `user` as well.
-A path that stamps its parts first, such as an automation run, keeps those origins.
+No request field, header or text in a part chooses the origin.
+The plugin host serves the chat host calls of a plugin on a context that only server code can mark, so the messages they send, create or edit are `external`, though they act as the linked user.
+A path that stamps its parts first, such as an automation run, keeps those origins, but a stamped part is never more trusted than the origin of its path.
 A prompt-submit hook can replace the parts of a message after they were stamped, so a text part without an origin gets the least trusted of the path's origin and the origins of the submitted parts.
 A hook that merges an automation prompt with its event data therefore makes one `external` part, never a trusted one.
+
+A model chooses the prompt of a `schedule_wakeup` or `wait_for_events` wake-up, so that prompt is `agent`, and only a `/loop` the owner typed is `automation`.
+A `/loop` command in a message whose origin is `delegation`, `agent` or `external` stays text and schedules nothing, because a loop would deliver its prompt as `automation`.
+With the experiment off, `/loop` parses as before.
+
+The memory index and the todo list are model-only user rows that the server composes from what a model wrote, so they are `agent`.
+The server leaves its own text without an origin, as a legacy row reads: system rows, compaction summaries, the scratch guidance, the pinned skills list, token budget requests and the model context a hook adds.
+The first message of an isolated subagent is the delegated task, which the delegation path stamps, and the worktree notice is a system row.
 
 ## Experiment
 
