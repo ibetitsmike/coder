@@ -1,0 +1,14 @@
+{
+  "anthropic": {
+    "error": "#/properties/item/$ref: $id is not supported"
+  },
+  "bedrock": {
+    "error": "#/properties/item/$ref: $id is not supported"
+  },
+  "google": {
+    "error": "#/properties/item/$ref: $id is not supported"
+  },
+  "openai-compat": {
+    "error": "#/properties/item/$ref: $id is not supported"
+  }
+}
