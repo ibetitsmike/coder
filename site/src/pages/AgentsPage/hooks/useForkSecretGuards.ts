@@ -11,23 +11,22 @@ import { hasForkSecret } from "../utils/forkSecretScan";
 export const useForkSecretWarningsEnabled = (): boolean =>
 	useForkExperiment("fork-secret-warnings");
 
+// Reads one field of a parsed JSON value, or undefined.
+const field = (value: unknown, key: string): unknown =>
+	typeof value === "object" && value !== null
+		? Object.getOwnPropertyDescriptor(value, key)?.value
+		: undefined;
+
 const collectInlineComments = (node: unknown, out: string[]) => {
-	if (typeof node !== "object" || node === null) {
-		return;
-	}
-	const { type, comment, children } = node as Record<string, unknown>;
-	if (
-		type === ForkInlineCommentNode.getType() &&
-		typeof comment === "object" &&
-		comment !== null
-	) {
-		const { quote, comment: note } = comment as Record<string, unknown>;
-		for (const value of [quote, note]) {
+	const comment = field(node, "comment");
+	if (field(node, "type") === ForkInlineCommentNode.getType()) {
+		for (const value of [field(comment, "quote"), field(comment, "comment")]) {
 			if (typeof value === "string" && value.trim()) {
 				out.push(value.trim());
 			}
 		}
 	}
+	const children = field(node, "children");
 	if (Array.isArray(children)) {
 		for (const child of children) {
 			collectInlineComments(child, out);
@@ -54,7 +53,7 @@ export const forkInlineCommentText = (
 		return "";
 	}
 	const out: string[] = [];
-	collectInlineComments((parsed as { root?: unknown } | null)?.root, out);
+	collectInlineComments(field(parsed, "root"), out);
 	return out.join("\n\n");
 };
 

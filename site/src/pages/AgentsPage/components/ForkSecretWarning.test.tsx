@@ -364,10 +364,13 @@ describe("fork-secret-warnings with inline comments", () => {
 	it("holds a restored draft whose comment holds a value", async () => {
 		const user = userEvent.setup();
 		const [commentPart, notePart] = MockInlineCommentWithNote.content ?? [];
-		const secretPart = {
+		if (commentPart?.type !== "text" || !notePart) {
+			throw new Error("the mock holds no inline comment and note");
+		}
+		const secretPart: ChatMessagePart = {
 			...commentPart,
 			payload: secretComment,
-		} as ChatMessagePart;
+		};
 		const payload = getEditableContentPayload([secretPart, notePart], {
 			forkInlineComments: true,
 		});
