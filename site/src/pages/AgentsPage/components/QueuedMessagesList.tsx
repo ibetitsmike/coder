@@ -70,8 +70,7 @@ export const getQueuedMessageInfo = (
 				(previewParts.length > 0 && part.text?.includes("\n")))
 		) {
 			const familyMessage =
-				previewParts.length === 0 &&
-				mayBeForkFamilyMessage(getForkMessageOrigin(message.content))
+				previewParts.length === 0 && mayBeForkFamilyMessage(message.content)
 					? parseFamilyMessage(part.text)
 					: undefined;
 			previewParts.push({

@@ -6,6 +6,7 @@ import type {
 } from "#/api/typesGenerated";
 import { MockChatMessage } from "#/testHelpers/chatEntities";
 import { MockFamilyMessage } from "#/testHelpers/forkFamilyMessages";
+import { forkEnvelopeThenNote } from "#/testHelpers/forkVersionedParts";
 import { getSubagentDescriptor } from "../ChatElements/tools/subagentDescriptor";
 import {
 	buildSubagentMaps,
@@ -136,6 +137,28 @@ describe("getEditableContentPayload origin", () => {
 			getEditableContentPayload([{ ...envelope, origin: "user" }]).text,
 		).toBe(envelope.text);
 	});
+
+	it.each([
+		["agent parts", "agent", "agent", true],
+		["legacy parts", undefined, undefined, true],
+		["a user part after an agent part", "agent", "user", false],
+		["an agent part after a user part", "user", "agent", false],
+		["an agent part after an automation", "automation", "agent", false],
+		["a legacy part after an agent part", "agent", undefined, false],
+		["an agent part after a legacy part", undefined, "agent", false],
+	] as const)(
+		"edits an envelope followed by %s",
+		(_, first, second, isBody) => {
+			const text = getEditableContentPayload(
+				forkEnvelopeThenNote(first, second).content,
+			).text;
+			expect(text).toMatch(
+				isBody
+					? /^Ship it\.$/
+					: /^<agent-message from_chat_id=[\s\S]*\nMore\.$/,
+			);
+		},
+	);
 });
 
 describe("getEditableContentPayload", () => {

@@ -10,8 +10,9 @@ Versioned parts carry that information in the stored message, so no reader has t
 
 Status: the part fields, kinds, builders and decoders in `codersdk` are in place, and so are the readers in API responses, transcripts and model prompts.
 The experiment is in place, the server stamps `origin` on the paths that [Origin assignment](#origin-assignment) lists, and it writes question answers as `question-answer` parts.
-The web UI renderer comes in a later pull request of #597, and the selection UI of #598 writes `inline-comment` parts.
-Until then, this page describes the intended behavior of those parts in the web UI.
+The web UI renders both kinds and the origin of a message, as [Web UI](#web-ui) describes.
+The selection UI of #598 will write `inline-comment` parts.
+Until then no path writes them, because the server turns every incoming versioned part into plain text.
 
 ## The part
 
@@ -89,6 +90,36 @@ They apply the audience and redaction rules whether the experiment is on or off.
 
 The model always gets `text`, with the provenance marker below.
 The server writes `text` as the model's view of the part, so the model does not need a renderer per kind.
+
+### Web UI
+
+The web UI reads parts in `site/src/pages/AgentsPage/components/ChatElements/tools/forkVersionedParts.ts`.
+It renders the payload of a message's first text part only when the experiment is on, the part decodes, and the first rendered block is exactly the part's `text`.
+Otherwise it renders the blocks from `text`, so the content appears once either way.
+
+- A `question-answer` payload shows under the Answer label.
+  A secret answer shows a fixed notice, never the stored text, and a declined answer says so.
+- An `inline-comment` payload shows the quote as a Markdown quote, then the comment.
+- With the experiment on, a message with any origin other than `user` shows one label that names every origin its text parts record, in order, such as "From an automation and an integration".
+
+A message can hold more than one part, with these limits:
+
+- An attachment or another part that isn't text doesn't block the payload of the first text part.
+- Adjacent text parts join one rendered block.
+  When text comes before a versioned part, or two versioned parts follow each other, the block isn't the part's `text`, so every part renders once from its `text`.
+- Only the first text part's payload renders.
+  A later versioned part renders from its `text`.
+- The label belongs to the message, not to each part, so it doesn't say which origin wrote which line.
+
+The web UI reads `origin`, not the text, whether the experiment is on or off.
+The answer checks below use the least trusted origin of the message's text parts, so one external part keeps the whole message from reading as the user's.
+Text whose origin isn't `user` is never shown as an answer, never gets the answer prefix back when the user edits it, and never answers a specific question.
+It still ends a blocking question without a response, as any later message does.
+Whether text is a family message envelope depends on who wrote it, not on how far to trust it, so the least trusted origin doesn't decide it.
+Text is read as an envelope only when every text part has origin `agent`, or, as in a legacy row, no text part has an origin.
+Text the user typed that looks like an envelope stays text, and so does an envelope whose parts mix the agent's text with the user's, an automation's or a legacy part's.
+The timeline, the copy text, the queue preview and the edit draft apply the same rule.
+A legacy row has no origin and otherwise reads as before this contract.
 
 ## Audience
 

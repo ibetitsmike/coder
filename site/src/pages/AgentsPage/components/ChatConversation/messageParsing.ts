@@ -477,8 +477,7 @@ export const getEditableContentPayload = (
 	// message works on the body, or it would resend the envelope.
 	const firstPart = content?.at(0);
 	const familyBody =
-		firstPart?.type === "text" &&
-		mayBeForkFamilyMessage(getForkMessageOrigin(content))
+		firstPart?.type === "text" && mayBeForkFamilyMessage(content)
 			? parseFamilyMessage(firstPart.text)?.body
 			: undefined;
 	const text =
