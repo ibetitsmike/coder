@@ -50,6 +50,13 @@ func chatPartTreatmentFor(origin codersdk.ChatPartOrigin) chatPartTreatment {
 // provenance marker.
 var chatPartMarkerLookalike = regexp.MustCompile(`(?i)<\s*(/?)\s*message-part`)
 
+// forkEscapePartMarkers escapes text that imitates a provenance marker. It
+// applies to every text the model input holds that the server didn't build
+// as a marker, including text rendered from attachments and references.
+func forkEscapePartMarkers(text string) string {
+	return chatPartMarkerLookalike.ReplaceAllString(text, "&lt;${1}message-part")
+}
+
 // forkModelParts returns the parts of a message as a model prompt may hold
 // them, as docs/fork/versioned-message-parts.md describes. It drops parts
 // whose audience excludes the model, redacts protected question answers
@@ -69,7 +76,7 @@ func forkModelParts(parts []codersdk.ChatMessagePart) []codersdk.ChatMessagePart
 		}
 		// User and legacy text is escaped too: unwrapped text must not
 		// open a marker that claims another origin.
-		part.Text = chatPartMarkerLookalike.ReplaceAllString(part.Text, "&lt;${1}message-part")
+		part.Text = forkEscapePartMarkers(part.Text)
 		if origin := part.PartOrigin(); origin != "" && origin != codersdk.ChatPartOriginUser {
 			part.Text = `<message-part origin="` + string(origin) + `" treatment="` + string(chatPartTreatmentFor(origin)) + `">` + "\n" + part.Text + "\n</message-part>"
 		}
