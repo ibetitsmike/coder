@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -84,7 +85,7 @@ type forkCLIOutcome struct {
 }
 
 func (d *forkCLIDispatcher) Dispatch(ctx context.Context, inv forkCLIInvocation) forkCLIOutcome {
-	return d.dispatch(ctx, inv, nil)
+	return d.dispatch(ctx, inv, nil, nil)
 }
 
 // forkCLISlot is the place of an authorized call among the calls of one
@@ -108,8 +109,10 @@ type forkCLIAdmission struct {
 }
 
 // forkCLIScheduler reserves a slot for an authorized call before its pre
-// tool use hooks run, so calls keep the order in which they arrived.
-type forkCLIScheduler func(fantasy.AgentTool, fantasy.ToolCallContent) forkCLISlot
+// tool use hooks run, so calls keep the order in which they arrived. replayed
+// is set for a journal replay, which takes a slot only to settle the recorded
+// outcome, and gets a free slot when the request ID already has one.
+type forkCLIScheduler func(tool fantasy.AgentTool, call fantasy.ToolCallContent, replayed bool) forkCLISlot
 
 type forkCLIFreeSlot struct{}
 
@@ -119,7 +122,20 @@ func (forkCLIFreeSlot) admit(ctx context.Context, _ fantasy.ToolCallContent) (fo
 
 func (forkCLIFreeSlot) settle(fantasy.ToolResultContent, error) {}
 
-func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation, schedule forkCLIScheduler) (out forkCLIOutcome) {
+const forkCLITurnFailedMessage = "the call failed the turn; its effects may already have happened"
+
+// errForkCLIReplayedTurnFailure fails the turn of a replayed call that failed
+// the turn when it ran. The journal keeps no more of the original error.
+var errForkCLIReplayedTurnFailure = xerrors.New("a script tool call failed the turn when it ran")
+
+func forkCLIFailedTurn(result forkclitool.CallResult) bool {
+	return result.Status == forkclitool.CallError && result.Error != nil && result.Error.Code == forkclitool.ErrorTurnFailed
+}
+
+// dispatch runs one call. With a journal, the call is claimed after it is
+// authorized and before its hooks run, and its outcome is recorded when it
+// returns.
+func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation, schedule forkCLIScheduler, journal *forkCLIJournalScope) (out forkCLIOutcome) {
 	result := forkclitool.CallResult{
 		Version:   forkclitool.Version,
 		RequestID: inv.RequestID,
@@ -137,8 +153,40 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 	if refusal != nil {
 		result.Status = forkclitool.CallError
 		result.Error = refusal
+		if journal != nil {
+			// A journaled refusal reads as the denial it is recorded as, so
+			// a replay of it is the same result. It is always this fresh
+			// refusal, never what the journal holds for the request ID.
+			result.Status = forkclitool.CallDenied
+			journal.deny(ctx, inv, refusal)
+		}
 		return forkCLIOutcome{Result: result}
 	}
+	if journal != nil {
+		claim, final, dispatched := journal.begin(ctx, inv)
+		if final != nil {
+			out = forkCLIOutcome{Result: *final}
+			// A replay of a call that failed the turn fails it again, so no
+			// later call of the script runs.
+			if forkCLIFailedTurn(*final) {
+				out.Err = errForkCLIReplayedTurnFailure
+			}
+			if dispatched && schedule != nil {
+				forkCLIRestoreSlot(ctx, d.Logger, schedule, tool, inv, out)
+			}
+			return out
+		}
+		ctx = claim.ctx
+		// Registered before the slot settles, so it runs after.
+		defer func() { out.Result = claim.finish(out.Result) }()
+	}
+	// A call that failed the turn reads the same on every attempt and keeps
+	// none of the raw error, which may hold hook output.
+	defer func() {
+		if out.Err != nil {
+			out.Result = forkCLIJournalResult(inv, forkclitool.CallError, forkclitool.NewError(forkclitool.ErrorTurnFailed, forkCLITurnFailedMessage))
+		}
+	}()
 
 	call := fantasy.ToolCallContent{
 		ToolCallID: inv.RequestID.String(),
@@ -147,7 +195,7 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 	}
 	var slot forkCLISlot = forkCLIFreeSlot{}
 	if schedule != nil {
-		slot = schedule(tool, call)
+		slot = schedule(tool, call, false)
 	}
 	// The slot settles when the call returns, after its post tool use hooks,
 	// so a call that waits for this one starts only after it has fully ended
@@ -178,7 +226,6 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 		return canceled()
 	}
 	if err != nil {
-		out = fail(forkclitool.CallError, forkclitool.ErrorInternal, "pre_tool_use hook dispatch failed")
 		out.Err = chathooks.GenerationDispatchError(agenthooks.EventPreToolUse, err)
 		return out
 	}
@@ -188,7 +235,6 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 		return out
 	}
 	if err := validateOverriddenToolInputs(d.Env, preflight); err != nil {
-		out = fail(forkclitool.CallError, forkclitool.ErrorInternal, "pre_tool_use hook returned an invalid input override")
 		out.HookResults = preflight.Results
 		out.Err = err
 		return out
@@ -236,6 +282,51 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 	}
 	out.Result = forkCLICallResult(result, content)
 	return out
+}
+
+// forkCLIRestoreSlot settles the recorded outcome of a replayed call in a
+// slot of its own, so the script's calls see it as a model step would: a
+// failure halts a halting tool and the result joins the prior results of its
+// order key. Nothing runs, so no hook fires and nothing is billed. The
+// recorded outcome is returned whether or not the slot admits it. A recorded
+// turn failure settles without waiting for admission, so the turn fails at
+// once, as a live hook failure does, and the slot still frees only after the
+// calls it follows.
+func forkCLIRestoreSlot(ctx context.Context, logger slog.Logger, schedule forkCLIScheduler, tool fantasy.AgentTool, inv forkCLIInvocation, out forkCLIOutcome) {
+	call := fantasy.ToolCallContent{
+		ToolCallID: inv.RequestID.String(),
+		ToolName:   inv.ToolName,
+		Input:      string(inv.Input),
+	}
+	slot := schedule(tool, call, true)
+	if out.Err == nil {
+		if _, refusal := slot.admit(ctx, call); refusal != nil {
+			logger.Debug(ctx, "a replayed script tool call settled without admission", slog.F("code", refusal.Code))
+		}
+	}
+	slot.settle(forkCLIReplayedToolResult(call, out.Result), out.Err)
+}
+
+// forkCLIReplayedToolResult is the tool result a recorded outcome settles
+// with. Only a completed call settles text; every other outcome settles an
+// error, as it does when the call runs. A purged outcome holds only the fixed
+// text the journal left.
+func forkCLIReplayedToolResult(call fantasy.ToolCallContent, result forkclitool.CallResult) fantasy.ToolResultContent {
+	settled := fantasy.ToolResultContent{ToolCallID: call.ToolCallID, ToolName: call.ToolName}
+	if result.Status == forkclitool.CallCompleted {
+		var text strings.Builder
+		for _, content := range result.Content {
+			text.WriteString(content.Text)
+		}
+		settled.Result = fantasy.ToolResultOutputContentText{Text: text.String()}
+		return settled
+	}
+	message := "the call failed"
+	if result.Error != nil && result.Error.Message != "" {
+		message = result.Error.Message
+	}
+	settled.Result = fantasy.ToolResultOutputContentError{Error: xerrors.New(message)}
+	return settled
 }
 
 type forkCLIExecution struct {

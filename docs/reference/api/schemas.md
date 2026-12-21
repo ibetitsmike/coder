@@ -24666,9 +24666,9 @@ Zero means unspecified. There might be a limit, but the client need not try to r
 
 #### Enumerated Values
 
-| Value(s)                                                                                                                                                                                                          |
-|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `busy`, `canceled`, `denied`, `grant_expired`, `internal`, `invalid_input`, `standalone_required`, `timeout`, `too_large`, `tool_failed`, `unavailable`, `uncertain`, `unknown_tool`, `usage`, `version_mismatch` |
+| Value(s)                                                                                                                                                                                                                         |
+|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `busy`, `canceled`, `denied`, `grant_expired`, `internal`, `invalid_input`, `standalone_required`, `timeout`, `too_large`, `tool_failed`, `turn_failed`, `unavailable`, `uncertain`, `unknown_tool`, `usage`, `version_mismatch` |
 
 ## forkclitool.Event
 

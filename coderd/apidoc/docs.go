@@ -44505,7 +44505,8 @@ const docTemplate = `{
                 "grant_expired",
                 "version_mismatch",
                 "busy",
-                "internal"
+                "internal",
+                "turn_failed"
             ],
             "x-enum-varnames": [
                 "ErrorUsage",
@@ -44522,7 +44523,8 @@ const docTemplate = `{
                 "ErrorGrantExpired",
                 "ErrorVersionMismatch",
                 "ErrorBusy",
-                "ErrorInternal"
+                "ErrorInternal",
+                "ErrorTurnFailed"
             ]
         },
         "forkclitool.Event": {

@@ -524,7 +524,7 @@ func TestForkCLIDispatchHookOverride(t *testing.T) {
 		outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestCall("read_file", `{"path":"/a"}`))
 
 		require.Error(t, outcome.Err)
-		requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorInternal)
+		requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorTurnFailed)
 		require.Empty(t, tool.calls())
 		require.Len(t, consumer.recorded(), 1)
 	})
@@ -540,7 +540,10 @@ func TestForkCLIDispatchHookDispatchFailure(t *testing.T) {
 
 	outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestCall("plain", `{}`))
 
-	requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorInternal)
+	requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorTurnFailed)
+	require.Equal(t, forkCLITurnFailedMessage, outcome.Result.Error.Message, "the result keeps none of the raw error")
+	require.False(t, outcome.Result.Error.Retryable)
+	require.Equal(t, forkclitool.ExitToolError, outcome.Result.Error.ExitCode)
 	require.Error(t, outcome.Err)
 	require.Equal(t, codersdk.ChatErrorKindHookDispatchFailed, chaterror.Classify(outcome.Err).Kind)
 	require.Empty(t, tool.calls())

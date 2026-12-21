@@ -41309,7 +41309,8 @@
 				"grant_expired",
 				"version_mismatch",
 				"busy",
-				"internal"
+				"internal",
+				"turn_failed"
 			],
 			"x-enum-varnames": [
 				"ErrorUsage",
@@ -41326,7 +41327,8 @@
 				"ErrorGrantExpired",
 				"ErrorVersionMismatch",
 				"ErrorBusy",
-				"ErrorInternal"
+				"ErrorInternal",
+				"ErrorTurnFailed"
 			]
 		},
 		"forkclitool.Event": {
