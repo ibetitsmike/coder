@@ -63,7 +63,7 @@ func TestForkCLIShellHooksOncePerCall(t *testing.T) {
 		return http.StatusOK, "{}"
 	})
 	shell := newForkCLIShellHooks(hooks)
-	first, second := newForkCLITestTool("first"), newForkCLITestTool("second")
+	first, second := newForkCLITestTool("write_file"), newForkCLITestTool("edit_files")
 	d := newForkCLITestDispatcher(t, hooks, first, second)
 	d.HookChat = shell.Chat
 	call := forkCLIBashCall(`{"command":"./run.sh","description":"Run the script"}`)
@@ -75,7 +75,7 @@ func TestForkCLIShellHooksOncePerCall(t *testing.T) {
 	require.Len(t, pre.HookResults, 1)
 
 	c := newForkCLICoordinator(ctx, d, 4)
-	inner := []forkCLIInvocation{forkCLITestCall("first", `{}`), forkCLITestCall("second", `{}`)}
+	inner := []forkCLIInvocation{forkCLITestCall("write_file", `{}`), forkCLITestCall("edit_files", `{}`)}
 	done := []<-chan forkCLIOutcome{goForkCLICall(ctx, c, inner[0]), goForkCLICall(ctx, c, inner[1])}
 	for _, ch := range done {
 		outcome := testutil.RequireReceive(ctx, t, ch)
@@ -127,7 +127,7 @@ func TestForkCLIShellHooksExecuteMatcher(t *testing.T) {
 		if event.ToolName == chattool.ExecuteToolName && strings.Contains(event.Input, "rm -rf") {
 			return http.StatusOK, `{"permission":{"decision":"deny","reason":"no deletes"}}`
 		}
-		if event.ToolName == "second" {
+		if event.ToolName == "edit_files" {
 			return http.StatusOK, `{"permission":{"decision":"deny","reason":"not second"}}`
 		}
 		return http.StatusOK, "{}"
@@ -151,14 +151,14 @@ func TestForkCLIShellHooksExecuteMatcher(t *testing.T) {
 		ctx := testutil.Context(t, testutil.WaitShort)
 		hooks, consumer := newForkCLIHookTrigger(t, policy)
 		shell := newForkCLIShellHooks(hooks)
-		second := newForkCLITestTool("second")
+		second := newForkCLITestTool("edit_files")
 		d := newForkCLITestDispatcher(t, hooks, second)
 		call := forkCLIBashCall(`{"command":"./run.sh","description":"Run"}`)
 
 		pre := shell.Pre(ctx, call)
 		require.NoError(t, pre.Err)
 		require.Nil(t, pre.Result)
-		outcome := d.Dispatch(ctx, forkCLITestCall("second", `{}`))
+		outcome := d.Dispatch(ctx, forkCLITestCall("edit_files", `{}`))
 		requireForkCLIError(t, outcome, forkclitool.CallDenied, forkclitool.ErrorDenied)
 		_, err := shell.Post(ctx, fantasy.ToolResultContent{
 			ToolCallID: call.ToolCallID, ToolName: call.ToolName,
@@ -169,7 +169,7 @@ func TestForkCLIShellHooksExecuteMatcher(t *testing.T) {
 		events := consumer.recorded()
 		require.Len(t, events, 3)
 		require.Equal(t, chattool.ExecuteToolName, events[0].ToolName)
-		require.Equal(t, "second", events[1].ToolName)
+		require.Equal(t, "edit_files", events[1].ToolName)
 		require.Equal(t, chattool.ExecuteToolName, events[2].ToolName)
 		require.Equal(t, agenthooks.EventPostToolUse, events[2].Type)
 		require.Empty(t, second.calls())
