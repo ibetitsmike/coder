@@ -49,6 +49,9 @@ import (
 const (
 	forkCLIRedactionMarker     = "Zq7f3a9c2e5b1d4a60Xw"
 	forkCLIRedactionToolCallID = "call_secret"
+	// forkCLIRedactionUIOnly is a nonsecret value a tool puts only in its
+	// user-visible projection.
+	forkCLIRedactionUIOnly = "UiOnly4Kp8Vt2Rm6Sentinel"
 )
 
 var forkCLIRedactionPlaceholder = secretPlaceholder(forkCLIRedactionToolCallID)
@@ -271,6 +274,53 @@ func (r *forkCLIRedaction) requireNoSecret(t *testing.T, model forkCLIParityMode
 	requireForkCLINoSecret(t, "logs", strings.Join(r.logs.recorded(), "\n"))
 }
 
+// journaled returns two journaled coordinators of one assistant message:
+// the worker that runs calls first and another that serves their retries.
+func (r *forkCLIRedaction) journaled(t *testing.T) (first, retry *forkCLICoordinator) {
+	t.Helper()
+	ctx := chatdTestContext(t)
+	msg := dbgen.ChatMessage(t, r.server.db, database.ChatMessage{ChatID: r.chat.ID, Role: database.ChatMessageRoleAssistant})
+	coordinator := func() *forkCLICoordinator {
+		c, err := newForkCLIJournaledCoordinator(ctx, r.cli, forkCLITestGrant(t, r.cli), 4, &forkCLIJournalScope{
+			Store: r.server.db,
+			Lease: forkCLIJournalLease,
+			Key: forkclitool.JournalKey{
+				OrganizationID:     r.chat.OrganizationID,
+				ChatID:             r.chat.ID,
+				AssistantMessageID: msg.ID,
+				ProviderCallID:     r.cli.Scope.ParentCallID,
+			},
+			ActorID:   r.chat.OwnerID,
+			AgentID:   r.chat.AgentID.UUID,
+			ProcessID: r.cli.Scope.ProcessID,
+			Owner:     uuid.New(),
+			Clock:     quartz.NewReal(),
+			Logger:    r.cli.Logger,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	return coordinator(), coordinator()
+}
+
+// journal returns the journaled calls of the chat of r and the JSON of
+// those rows and their events.
+func (r *forkCLIRedaction) journal(t *testing.T) ([]forkdb.ChatNestedCall, string) {
+	t.Helper()
+	ctx := chatdTestContext(t)
+	fdb, err := forkdb.From(r.server.db)
+	require.NoError(t, err)
+	rows, err := fdb.ListChatNestedCalls(ctx, forkdb.ListChatNestedCallsParams{ChatID: r.chat.ID, LimitCount: 100})
+	require.NoError(t, err)
+	events, err := fdb.ListChatNestedCallEvents(ctx, forkdb.ListChatNestedCallEventsParams{ChatID: r.chat.ID, LimitCount: 100})
+	require.NoError(t, err)
+	require.NotEmpty(t, events)
+	stored := forkCLIRedactionJSON(t, map[string]any{"rows": rows, "events": events})
+	require.Contains(t, stored, forkCLIRedactionPlaceholder, "the journal is searched as text")
+	return rows, stored
+}
+
 // requireForkCLIPreToolInput requires the pre_tool_use event of effects to
 // carry input, which holds the placeholder rather than the value.
 func requireForkCLIPreToolInput(t *testing.T, effects forkCLIParityEffects, input string) {
@@ -382,8 +432,9 @@ func TestForkCLIDispatchRedaction(t *testing.T) {
 	})
 
 	// A user-only projection in result metadata reaches the model path's
-	// client metadata scrubbed and never reaches a script. Attachments are
-	// dropped on both paths.
+	// client metadata scrubbed. Its UI-only field reaches no model-visible
+	// text, script, hook, log or journal row. Attachments are dropped on
+	// both paths.
 	t.Run("UIOnlyMetadata", func(t *testing.T) {
 		t.Parallel()
 		r := newForkCLIRedaction(t, echoed)
@@ -394,18 +445,46 @@ func TestForkCLIDispatchRedaction(t *testing.T) {
 			if attach {
 				return chattool.WithAttachments(resp, chattool.AttachmentMetadata{FileID: fileID, MediaType: "image/png", Name: forkCLIRedactionMarker + ".png"}), nil
 			}
-			return chattool.WithUserResult(resp, map[string]string{"shown": forkCLIRedactionMarker}), nil
+			return chattool.WithUserResult(resp, map[string]string{"shown": forkCLIRedactionMarker, "ui_only": forkCLIRedactionUIOnly}), nil
 		})
 		input := `{"q":"` + forkCLIRedactionPlaceholder + `"}`
+		requireNoUIOnly := func(surface, s string) {
+			t.Helper()
+			require.NotContains(t, s, forkCLIRedactionUIOnly, "%s holds the UI-only field", surface)
+		}
 
 		model, modelEffects, cli, cliEffects := r.bothID(t, probe.name, probeID, input)
 		requireForkCLIParitySuccess(t, model, modelEffects, cli, cliEffects)
 		require.Equal(t, []forkclitool.Content{{Type: "text", Text: "shown " + forkCLIRedactionPlaceholder}}, cli.Result.Content)
 		userResult, err := chattool.UserResultFromMetadata(model.Result.ClientMetadata)
 		require.NoError(t, err)
-		require.JSONEq(t, `{"shown":"`+forkCLIRedactionPlaceholder+`"}`, string(userResult))
+		require.JSONEq(t, `{"shown":"`+forkCLIRedactionPlaceholder+`","ui_only":"`+forkCLIRedactionUIOnly+`"}`, string(userResult))
+		modelText, _ := forkCLIParityModelText(t, model.Result)
+		requireNoUIOnly("model-visible text", modelText)
+		requireNoUIOnly("model error", forkCLIRedactionErr(model.Err))
+		requireNoUIOnly("script result", forkCLIRedactionJSON(t, cli.Result))
+		requireNoUIOnly("script hook results", forkCLIRedactionJSON(t, cli.HookResults))
+		requireNoUIOnly("script error", forkCLIRedactionErr(cli.Err))
+		requireNoUIOnly("model hook events", forkCLIRedactionJSON(t, modelEffects.Hooks))
+		requireNoUIOnly("script hook events", forkCLIRedactionJSON(t, cliEffects.Hooks))
 		require.NotContains(t, forkCLIRedactionJSON(t, cli.Result), "user_result")
 		r.requireNoSecret(t, model, modelEffects, cli, cliEffects)
+
+		first, retry := r.journaled(t)
+		inv := forkCLITestCallID(probeID, input)
+		journaled := first.Call(chatdTestContext(t), inv)
+		require.NoError(t, journaled.Err)
+		require.Equal(t, cli.Result.Content, journaled.Result.Content)
+		rows, stored := r.journal(t)
+		require.Len(t, rows, 1)
+		requireNoUIOnly("journal", stored)
+		requireForkCLINoSecret(t, "journal", stored)
+		replayed := retry.Call(chatdTestContext(t), inv)
+		require.NoError(t, replayed.Err)
+		require.Equal(t, journaled.Result, replayed.Result, "a retry replays the stored result")
+		requireNoUIOnly("replayed result", forkCLIRedactionJSON(t, replayed.Result))
+		requireNoUIOnly("logs", strings.Join(r.logs.recorded(), "\n"))
+		require.Len(t, probe.calls(), 3, "a replay does not run the probe")
 
 		attach = true
 		model, modelEffects, cli, cliEffects = r.bothID(t, probe.name, probeID, input)
@@ -418,7 +497,7 @@ func TestForkCLIDispatchRedaction(t *testing.T) {
 		r.requireNoSecret(t, model, modelEffects, cli, cliEffects)
 
 		calls := probe.calls()
-		require.Len(t, calls, 4)
+		require.Len(t, calls, 5)
 		for _, call := range calls {
 			require.JSONEq(t, input, call, "the probe keeps the placeholder")
 		}
@@ -431,32 +510,7 @@ func TestForkCLIDispatchRedaction(t *testing.T) {
 		t.Parallel()
 		r := newForkCLIRedaction(t, echoed)
 		ctx := chatdTestContext(t)
-		msg := dbgen.ChatMessage(t, r.server.db, database.ChatMessage{ChatID: r.chat.ID, Role: database.ChatMessageRoleAssistant})
-		scope := func() *forkCLIJournalScope {
-			return &forkCLIJournalScope{
-				Store: r.server.db,
-				Lease: forkCLIJournalLease,
-				Key: forkclitool.JournalKey{
-					OrganizationID:     r.chat.OrganizationID,
-					ChatID:             r.chat.ID,
-					AssistantMessageID: msg.ID,
-					ProviderCallID:     r.cli.Scope.ParentCallID,
-				},
-				ActorID:   r.chat.OwnerID,
-				AgentID:   r.chat.AgentID.UUID,
-				ProcessID: r.cli.Scope.ProcessID,
-				Owner:     uuid.New(),
-				Clock:     quartz.NewReal(),
-				Logger:    r.cli.Logger,
-			}
-		}
-		coordinator := func() *forkCLICoordinator {
-			c, err := newForkCLIJournaledCoordinator(ctx, r.cli, forkCLITestGrant(t, r.cli), 4, scope())
-			require.NoError(t, err)
-			t.Cleanup(func() { c.Close() })
-			return c
-		}
-		first, retry := coordinator(), coordinator()
+		first, retry := r.journaled(t)
 		calls := []forkCLIInvocation{
 			forkCLITestCall("write_file", `{"path":"/home/coder/a.txt","content":"`+forkCLIRedactionPlaceholder+`"}`),
 			forkCLITestCall("read_file", `{"path":"/home/coder/a.txt"}`),
@@ -480,17 +534,9 @@ func TestForkCLIDispatchRedaction(t *testing.T) {
 			}
 		}
 
-		fdb, err := forkdb.From(r.server.db)
-		require.NoError(t, err)
-		rows, err := fdb.ListChatNestedCalls(ctx, forkdb.ListChatNestedCallsParams{ChatID: r.chat.ID, LimitCount: 100})
-		require.NoError(t, err)
+		rows, stored := r.journal(t)
 		require.Len(t, rows, len(calls))
-		events, err := fdb.ListChatNestedCallEvents(ctx, forkdb.ListChatNestedCallEventsParams{ChatID: r.chat.ID, LimitCount: 100})
-		require.NoError(t, err)
-		require.NotEmpty(t, events)
-		stored := forkCLIRedactionJSON(t, map[string]any{"rows": rows, "events": events})
 		requireForkCLINoSecret(t, "journal", stored)
-		require.Contains(t, stored, forkCLIRedactionPlaceholder, "the journal is searched as text")
 		var inputs, results int
 		for _, row := range rows {
 			if strings.Contains(string(row.Input.RawMessage), forkCLIRedactionPlaceholder) {
