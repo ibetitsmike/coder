@@ -49,23 +49,6 @@ const renderReplies = () => {
 	return { addInlineComment };
 };
 
-/** Selects quote in the paragraph that shows text, as a user would. */
-const select = (text: string, quote: string, fromIndex = 0) => {
-	const node = screen.getByText(text, {
-		normalizer: (value) => value,
-	}).firstChild;
-	if (!node) {
-		throw new Error(`no text node for ${text}`);
-	}
-	const start = text.indexOf(quote, fromIndex);
-	act(() => {
-		document
-			.getSelection()
-			?.setBaseAndExtent(node, start, node, start + quote.length);
-		document.dispatchEvent(new Event("selectionchange"));
-	});
-};
-
 const textNode = (text: string) => {
 	const node = screen.getByText(text, {
 		normalizer: (value) => value,
@@ -74,6 +57,26 @@ const textNode = (text: string) => {
 		throw new Error(`no text node for ${text}`);
 	}
 	return node;
+};
+
+/**
+ * Selects quote in the paragraph that shows text, as a user would, and
+ * waits for jsdom to report it. A second, synthetic report could land
+ * after the frame that read the first one and schedule a frame that
+ * holdFrames cannot hold.
+ */
+const select = async (text: string, quote: string, fromIndex = 0) => {
+	const node = textNode(text);
+	const start = text.indexOf(quote, fromIndex);
+	await act(async () => {
+		const reported = new Promise((resolve) =>
+			document.addEventListener("selectionchange", resolve, { once: true }),
+		);
+		document
+			.getSelection()
+			?.setBaseAndExtent(node, start, node, start + quote.length);
+		await reported;
+	});
 };
 
 /** Holds animation frames until release runs the ones not cancelled. */
@@ -125,7 +128,7 @@ afterEach(() => {
 describe("ForkInlineCommentSelection", () => {
 	it("comments on the selected occurrence of a repeated span", async () => {
 		const { addInlineComment } = renderReplies();
-		select(sourceText, "Use staging.", 1);
+		await select(sourceText, "Use staging.", 1);
 
 		// A click keeps the selection that userEvent's pointer would clear.
 		fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
@@ -138,7 +141,7 @@ describe("ForkInlineCommentSelection", () => {
 
 	it("leaves the selection and focus to a native copy while Comment shows", async () => {
 		renderReplies();
-		select(otherText, "Deploy");
+		await select(otherText, "Deploy");
 		await screen.findByRole("button", { name: "Comment" });
 
 		const isCopyAllowed = fireEvent.copy(textNode(otherText));
@@ -155,10 +158,10 @@ describe("ForkInlineCommentSelection", () => {
 
 	it("adds comments across replies in the order they were made", async () => {
 		const { addInlineComment } = renderReplies();
-		select(sourceText, "Use staging.");
+		await select(sourceText, "Use staging.");
 		fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
 		await writeComment("Why not prod?");
-		select(otherText, "Friday");
+		await select(otherText, "Friday");
 		fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
 		await writeComment("Too late?");
 
@@ -178,7 +181,7 @@ describe("ForkInlineCommentSelection", () => {
 
 	it("keeps the quote when a tap clears the selection", async () => {
 		const { addInlineComment } = renderReplies();
-		select(otherText, "Deploy");
+		await select(otherText, "Deploy");
 		fireEvent.pointerDown(
 			await screen.findByRole("button", { name: "Comment" }),
 			{ pointerType: "touch" },
@@ -245,7 +248,7 @@ describe("ForkInlineCommentSelection", () => {
 
 	it("quotes the selection a press ends before it is reported", async () => {
 		const { addInlineComment } = renderReplies();
-		select(otherText, "Deploy");
+		await select(otherText, "Deploy");
 		const button = await screen.findByRole("button", { name: "Comment" });
 		const node = screen.getByText(otherText).firstChild;
 		if (!node) {
@@ -275,7 +278,7 @@ describe("ForkInlineCommentSelection", () => {
 
 	it("drops the quote when the selection grows past the reply before the frame", async () => {
 		const { addInlineComment } = renderReplies();
-		select(otherText, "Deploy");
+		await select(otherText, "Deploy");
 		const button = await screen.findByRole("button", { name: "Comment" });
 		const frames = holdFrames();
 		act(() => {
@@ -295,7 +298,7 @@ describe("ForkInlineCommentSelection", () => {
 		fireEvent.click(button);
 		frames.release();
 
-		select(otherText, "Friday");
+		await select(otherText, "Friday");
 		fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
 		await writeComment("Too late?");
 		expect(addInlineComment.mock.calls).toEqual([
@@ -313,7 +316,7 @@ describe("ForkInlineCommentSelection", () => {
 
 	it("keeps the quote when a tap collapses the selection before the frame", async () => {
 		const { addInlineComment } = renderReplies();
-		select(otherText, "Deploy");
+		await select(otherText, "Deploy");
 		const button = await screen.findByRole("button", { name: "Comment" });
 		const frames = holdFrames();
 		act(() => {
@@ -340,7 +343,7 @@ describe("ForkInlineCommentSelection", () => {
 
 	it("reads no selection while writing or after a cancel", async () => {
 		const { addInlineComment } = renderReplies();
-		select(otherText, "Deploy");
+		await select(otherText, "Deploy");
 		fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
 		const input = screen.getByPlaceholderText("Add a comment...");
 		await userEvent.setup().type(input, "No");
@@ -361,7 +364,7 @@ describe("ForkInlineCommentSelection", () => {
 
 	it("adds nothing when the comment is cancelled", async () => {
 		const { addInlineComment } = renderReplies();
-		select(otherText, "Deploy");
+		await select(otherText, "Deploy");
 		fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
 		const user = userEvent.setup();
 		await user.type(screen.getByPlaceholderText("Add a comment..."), "No");
