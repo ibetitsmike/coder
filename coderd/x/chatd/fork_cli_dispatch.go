@@ -95,6 +95,14 @@ type forkCLIOutcome struct {
 	Billed *chatloop.BilledInterval
 	// Err fails the turn, as a hook dispatch failure does for a model call.
 	Err error
+	// touchedPaths are the paths a started call of a built-in file tool
+	// read, wrote or edited, from the input it ran with after its pre tool
+	// use hooks, in the form touchedFilePaths reads from a model call's
+	// transcript row. They are server-only evidence for a later turn's
+	// scoped rules, and how they become durable is #729's to decide. This
+	// field is never serialized, logged, journaled or prompted, though the
+	// same strings can appear in the call's input, hooks or output.
+	touchedPaths []string
 }
 
 // Dispatch runs one call under grant, which the server issued for the bash
@@ -300,6 +308,9 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, grant forkclitool.Gran
 	} else {
 		run := d.execute(admission.ctx, snap.env, tool, call)
 		out.Billed = run.billed
+		if run.started {
+			out.touchedPaths = forkCLITouchedFilePaths(entry, call.Input)
+		}
 		if run.err != nil {
 			if run.started {
 				out.Result = result
