@@ -197,7 +197,11 @@ func wakeupRunKey(wakeup forkdb.ChatWakeup) string {
 // event must not have changed. Its run only counts against the caps: the
 // watch row keeps it from being delivered twice.
 type wakeupDelivery struct {
+	// text is the prompt the wake-up was scheduled with, and event what
+	// the server reports happened, if anything. forkWakeupContent makes
+	// the message of them.
 	text         string
+	event        string
 	runKey       string
 	finish       func(admittedAt time.Time) wakeupFinish
 	watch        *forkdb.ChatWakeupWatch
@@ -225,9 +229,10 @@ func (p *Server) sendWakeupPrompt(ctx context.Context, chat database.Chat, wakeu
 	// The finish of the admitted attempt, which commits with the message.
 	var finish wakeupFinish
 	_, err = p.SendMessage(ownerCtx, SendMessageOptions{
-		ChatID:    chat.ID,
-		CreatedBy: chat.OwnerID,
-		Content:   []codersdk.ChatMessagePart{codersdk.ChatMessageText(delivery.text)},
+		ChatID:     chat.ID,
+		CreatedBy:  chat.OwnerID,
+		Content:    p.forkWakeupContent(forkWakeupOrigin(wakeup), delivery),
+		forkOrigin: forkWakeupOrigin(wakeup),
 		// Queue admits the message on an idle chat; forkAdmit rejects a
 		// send that would queue.
 		BusyBehavior: SendMessageBusyBehaviorQueue,

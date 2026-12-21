@@ -18,6 +18,7 @@ import {
 } from "./AttachmentBlocks";
 import { groupSequentialReadFileBlocks } from "./blockUtils";
 import { ForkAttachmentPreview } from "./ForkAttachmentPreview";
+import { ForkResponseSource } from "./ForkInlineCommentSources";
 import { ReasoningDisclosure, ResponseBlock } from "./MessageText";
 import type { MergedTool, RenderBlock } from "./types";
 
@@ -143,13 +144,17 @@ export const BlockList: React.FC<BlockListProps> = ({
 				switch (block.type) {
 					case "response":
 						return (
-							<ResponseBlock
+							<ForkResponseSource
 								key={`${keyPrefix}-response-${index}`}
-								text={block.text}
-								isStreaming={isStreaming}
-								streamKey={keyPrefix}
-								urlTransform={urlTransform}
-							/>
+								block={block}
+							>
+								<ResponseBlock
+									text={block.text}
+									isStreaming={isStreaming}
+									streamKey={keyPrefix}
+									urlTransform={urlTransform}
+								/>
+							</ForkResponseSource>
 						);
 					case "thinking":
 						return (

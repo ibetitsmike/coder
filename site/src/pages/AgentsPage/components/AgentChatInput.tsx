@@ -520,6 +520,8 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 			focus: () => internalRef.current?.focus(),
 			getValue: () => internalRef.current?.getValue() ?? "",
 			addFileReference: (ref) => internalRef.current?.addFileReference(ref),
+			addInlineComment: (comment) =>
+				internalRef.current?.addInlineComment(comment),
 			insertSkill: (source, name) =>
 				internalRef.current?.insertSkill(source, name),
 			removeSkills: (sources) => internalRef.current?.removeSkills(sources),

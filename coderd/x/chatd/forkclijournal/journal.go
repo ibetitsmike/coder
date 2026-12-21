@@ -5,8 +5,7 @@
 // before the first dispatch, so a retry replays the recorded outcome instead
 // of running the tool again.
 //
-// The package has no callers until the relay of #722 and the switch of #729
-// land.
+// The package has no callers in production until #729 switches the path on.
 package forkclijournal
 
 import (

@@ -182,6 +182,52 @@ func TestForkChatNestedCallsPermission(t *testing.T) {
 	}
 }
 
+// TestForkChatNestedCallsChatIsolation checks that the snapshot and the watch
+// of one chat show only its own calls, under a cursor of its own, while
+// another chat of the same owner records calls.
+func TestForkChatNestedCallsChatIsolation(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	f := newNestedCallsFixture(t)
+	g := f
+	g.chat = newForkChatTodosChat(t, f.db, f.user)
+	g.msg = dbgen.ChatMessage(t, f.db, database.ChatMessage{ChatID: g.chat.ID, Role: database.ChatMessageRoleAssistant})
+
+	f.begin(ctx, t, f.msg.ID)
+	f.begin(ctx, t, f.msg.ID)
+
+	empty, err := g.client.ChatNestedCalls(ctx, g.chat.ID, codersdk.ChatNestedCallsRequest{})
+	require.NoError(t, err)
+	require.Empty(t, empty.Calls, "another chat's calls do not show")
+	require.Zero(t, empty.Cursor, "each chat has its own cursor")
+
+	own, _ := g.begin(ctx, t, g.msg.ID)
+	snap, err := g.client.ChatNestedCalls(ctx, g.chat.ID, codersdk.ChatNestedCallsRequest{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, snap.Cursor)
+	require.Len(t, snap.Calls, 1)
+	require.Equal(t, own.Key, snap.Calls[0].Key)
+	snap, err = f.client.ChatNestedCalls(ctx, f.chat.ID, codersdk.ChatNestedCallsRequest{})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, snap.Cursor)
+	require.Len(t, snap.Calls, 2)
+
+	events, closer, err := g.client.WatchChatNestedCalls(ctx, g.chat.ID, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = closer.Close() })
+	e := testutil.RequireReceive(ctx, t, events)
+	require.EqualValues(t, 1, e.Cursor)
+	require.Equal(t, own.Key, e.Event.Key)
+
+	// An event of the other chat that commits first does not reach this
+	// watch: the next event it sends is the chat's own.
+	f.begin(ctx, t, f.msg.ID)
+	later, _ := g.begin(ctx, t, g.msg.ID)
+	e = testutil.RequireReceive(ctx, t, events)
+	require.EqualValues(t, 2, e.Cursor)
+	require.Equal(t, later.Key, e.Event.Key)
+}
+
 // TestForkChatNestedCallsChatLifecycle checks that the journal leaves the
 // flat transcript as it was, stays readable in an archived chat, hides the
 // calls of a truncated message and goes with a deleted chat.

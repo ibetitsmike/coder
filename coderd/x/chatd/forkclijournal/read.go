@@ -42,10 +42,12 @@ type Page struct {
 
 // Snapshot returns a page of up to limit calls of a chat, the chat_seq to
 // stream events after, and the position of the next page, nil on the last
-// page. It reads the cursor first, so an event that commits during the read
-// shows in both, and a reader drops it by its seq. A reader streams after
-// the cursor of its first page: a later page shows each call at that cursor
-// or after it, so no call is lost between the pages and the stream.
+// page. It reads the cursor before the calls, so an event that commits
+// between the two reads can show in both, and a reader drops the copy by its
+// seq. An event that commits after the page query shows only in the stream.
+// A reader streams after the cursor of its first page: a later page shows
+// each call at that cursor or after it, so no call is lost between the pages
+// and the stream.
 func (j *Journal) Snapshot(ctx context.Context, chatID uuid.UUID, after Page, limit int32) (int64, []Call, *Page, error) {
 	if limit <= 0 || limit > MaxSnapshotLimit {
 		return 0, nil, nil, xerrors.Errorf("snapshot limit must be between 1 and %d", MaxSnapshotLimit)
