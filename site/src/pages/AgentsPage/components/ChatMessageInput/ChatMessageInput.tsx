@@ -48,6 +48,7 @@ import {
 import { userSkills } from "#/api/queries/userSkills";
 import type * as TypesGen from "#/api/typesGenerated";
 import { coarsePointerMediaQuery } from "#/utils/mobile";
+import { useForkSecretPasteGuard } from "../../hooks/useForkSecretGuards";
 import { enterSendsAgentChatMessage } from "../../utils/agentChatSendShortcut";
 import {
 	resolveSkillTriggers,
@@ -74,6 +75,7 @@ import {
 	ForkInlineCommentTextPlugin,
 	forkAddInlineComment,
 } from "./ForkInlineCommentNode";
+import { ForkSecretHighlightPlugin } from "./ForkSecretHighlightPlugin";
 import { IOSBackspacePlugin } from "./iosBackspace";
 import {
 	createPasteFile,
@@ -202,6 +204,7 @@ const PasteSanitizationPlugin: React.FC<{
 	isSkillAvailable,
 }) {
 	const [editor] = useLexicalComposerContext();
+	const keepsPasteInline = useForkSecretPasteGuard();
 	const plainTextPasteRef = useRef(false);
 	const plainTextPasteTimeoutRef = useRef<number | null>(null);
 
@@ -259,7 +262,8 @@ const PasteSanitizationPlugin: React.FC<{
 							!isPlainTextPaste &&
 							allowTextAttachmentPaste &&
 							onFilePaste &&
-							isLargePaste(text)
+							isLargePaste(text) &&
+							!keepsPasteInline(text)
 						) {
 							event.preventDefault();
 							onFilePaste(createPasteFile(text));
@@ -317,7 +321,8 @@ const PasteSanitizationPlugin: React.FC<{
 						!isPlainTextPaste &&
 						allowTextAttachmentPaste &&
 						onFilePaste &&
-						isLargePaste(text)
+						isLargePaste(text) &&
+						!keepsPasteInline(text)
 					) {
 						event.preventDefault();
 						onFilePaste(createPasteFile(text));
@@ -341,7 +346,13 @@ const PasteSanitizationPlugin: React.FC<{
 			}
 			unregister();
 		};
-	}, [allowTextAttachmentPaste, editor, isSkillAvailable, onFilePaste]);
+	}, [
+		allowTextAttachmentPaste,
+		editor,
+		isSkillAvailable,
+		keepsPasteInline,
+		onFilePaste,
+	]);
 
 	return null;
 };
@@ -1444,6 +1455,7 @@ const ChatMessageInput = ({
 					isExploreAgentType={isExploreAgentType}
 					anchor={skillsMenuAnchor ?? containerElement}
 				/>
+				<ForkSecretHighlightPlugin />
 				<EditableStatePlugin disabled={disabled} />
 				{onFilePaste && acceptFilePasteWhileDisabled && (
 					<LockedFilePastePlugin onFilePaste={onFilePaste} />

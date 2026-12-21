@@ -30291,6 +30291,7 @@
 				"fork-tool-ordering",
 				"fork-mcp-schema-compat",
 				"fork-chat-scratch",
+				"fork-secret-warnings",
 				"fork-versioned-parts"
 			],
 			"x-enum-comments": {
@@ -30358,6 +30359,7 @@
 				"",
 				"",
 				"",
+				"",
 				""
 			],
 			"x-enum-varnames": [
@@ -30403,6 +30405,7 @@
 				"ExperimentForkToolOrdering",
 				"ExperimentForkMCPSchemaCompat",
 				"ExperimentForkChatScratch",
+				"ExperimentForkSecretWarnings",
 				"ExperimentForkVersionedParts"
 			]
 		},

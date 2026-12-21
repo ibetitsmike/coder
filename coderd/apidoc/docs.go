@@ -33133,6 +33133,7 @@ const docTemplate = `{
                 "fork-tool-ordering",
                 "fork-mcp-schema-compat",
                 "fork-chat-scratch",
+                "fork-secret-warnings",
                 "fork-versioned-parts"
             ],
             "x-enum-comments": {
@@ -33200,6 +33201,7 @@ const docTemplate = `{
                 "",
                 "",
                 "",
+                "",
                 ""
             ],
             "x-enum-varnames": [
@@ -33245,6 +33247,7 @@ const docTemplate = `{
                 "ExperimentForkToolOrdering",
                 "ExperimentForkMCPSchemaCompat",
                 "ExperimentForkChatScratch",
+                "ExperimentForkSecretWarnings",
                 "ExperimentForkVersionedParts"
             ]
         },
