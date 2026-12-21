@@ -21,6 +21,11 @@ import (
 type forkCLIShellPlan struct {
 	Preflight forkCLIShellPreflight
 	Decision  forkCLIForegroundDecision
+	// origin and original are the snapshot that made the plan and the call
+	// as the model sent it, before any rewrite, so a plan cannot be used
+	// for another call or snapshot.
+	origin   *forkCLISnapshot
+	original fantasy.ToolCallContent
 }
 
 // preflightShell runs the pre tool use hooks of one bash call under the
@@ -62,7 +67,7 @@ func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShell
 		return nil
 	}
 
-	plan := forkCLIShellPlan{Preflight: hooks.Pre(ctx, call)}
+	plan := forkCLIShellPlan{Preflight: hooks.Pre(ctx, call), origin: s, original: call}
 	if plan.Preflight.Result != nil || plan.Preflight.Err != nil {
 		return plan
 	}
