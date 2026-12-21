@@ -3,6 +3,7 @@ package chatd
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 
@@ -123,8 +124,10 @@ type forkCLIAdmission struct {
 }
 
 // forkCLIScheduler reserves a slot for an authorized call before its pre
-// tool use hooks run, so calls keep the order in which they arrived.
-type forkCLIScheduler func(fantasy.AgentTool, fantasy.ToolCallContent) forkCLISlot
+// tool use hooks run, so calls keep the order in which they arrived. replayed
+// is set for a journal replay, which takes a slot only to settle the recorded
+// outcome, and gets a free slot when the request ID already has one.
+type forkCLIScheduler func(tool fantasy.AgentTool, call fantasy.ToolCallContent, replayed bool) forkCLISlot
 
 type forkCLIFreeSlot struct{}
 
@@ -202,13 +205,16 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, grant forkclitool.Gran
 		return forkCLIOutcome{Result: result}
 	}
 	if journal != nil {
-		claim, final := journal.begin(ctx, inv)
+		claim, final, dispatched := journal.begin(ctx, inv)
 		if final != nil {
 			out = forkCLIOutcome{Result: *final}
 			// A replay of a call that failed the turn fails it again, so no
 			// later call of the script runs.
 			if forkCLIFailedTurn(*final) {
 				out.Err = errForkCLIReplayedTurnFailure
+			}
+			if dispatched && schedule != nil {
+				forkCLIRestoreSlot(ctx, d.Logger, schedule, tool, entry.Name, inv, out)
 			}
 			return out
 		}
@@ -231,7 +237,7 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, grant forkclitool.Gran
 	}
 	var slot forkCLISlot = forkCLIFreeSlot{}
 	if schedule != nil {
-		slot = schedule(tool, call)
+		slot = schedule(tool, call, false)
 	}
 	// The slot settles when the call returns, after its post tool use hooks,
 	// so a call that waits for this one starts only after it has fully ended
@@ -318,6 +324,52 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, grant forkclitool.Gran
 	}
 	out.Result = forkCLICallResult(result, content)
 	return out
+}
+
+// forkCLIRestoreSlot settles the recorded outcome of a replayed call in a
+// slot of its own, so the script's calls see it as a model step would: a
+// failure halts a halting tool and the result joins the prior results of its
+// order key. Nothing runs, so no hook fires and nothing is billed. The
+// recorded outcome is returned whether or not the slot admits it. A recorded
+// turn failure settles without waiting for admission, so the turn fails at
+// once, as a live hook failure does, and the slot still frees only after the
+// calls it follows. name is the model-facing name of the catalog entry the
+// call binds to.
+func forkCLIRestoreSlot(ctx context.Context, logger slog.Logger, schedule forkCLIScheduler, tool fantasy.AgentTool, name string, inv forkCLIInvocation, out forkCLIOutcome) {
+	call := fantasy.ToolCallContent{
+		ToolCallID: inv.RequestID.String(),
+		ToolName:   name,
+		Input:      string(inv.Input),
+	}
+	slot := schedule(tool, call, true)
+	if out.Err == nil {
+		if _, refusal := slot.admit(ctx, call); refusal != nil {
+			logger.Debug(ctx, "a replayed script tool call settled without admission", slog.F("code", refusal.Code))
+		}
+	}
+	slot.settle(forkCLIReplayedToolResult(call, out.Result), out.Err)
+}
+
+// forkCLIReplayedToolResult is the tool result a recorded outcome settles
+// with. Only a completed call settles text; every other outcome settles an
+// error, as it does when the call runs. A purged outcome holds only the fixed
+// text the journal left.
+func forkCLIReplayedToolResult(call fantasy.ToolCallContent, result forkclitool.CallResult) fantasy.ToolResultContent {
+	settled := fantasy.ToolResultContent{ToolCallID: call.ToolCallID, ToolName: call.ToolName}
+	if result.Status == forkclitool.CallCompleted {
+		var text strings.Builder
+		for _, content := range result.Content {
+			text.WriteString(content.Text)
+		}
+		settled.Result = fantasy.ToolResultOutputContentText{Text: text.String()}
+		return settled
+	}
+	message := "the call failed"
+	if result.Error != nil && result.Error.Message != "" {
+		message = result.Error.Message
+	}
+	settled.Result = fantasy.ToolResultOutputContentError{Error: xerrors.New(message)}
+	return settled
 }
 
 type forkCLIExecution struct {

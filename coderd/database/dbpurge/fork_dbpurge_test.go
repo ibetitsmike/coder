@@ -370,7 +370,7 @@ func TestPurgeChatNestedCallPayloads(t *testing.T) {
 	model := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{OrganizationID: org.ID})
 	chat := dbgen.Chat(t, db, database.Chat{OrganizationID: org.ID, OwnerID: owner.ID, LastModelConfigID: model.ID})
 	msg := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
-	finished := func(at time.Time) uuid.UUID {
+	finished := func(at time.Time) forkclijournal.Start {
 		jclk := quartz.NewMock(t)
 		jclk.Set(at)
 		journal := forkclijournal.New(db, jclk, time.Minute)
@@ -388,7 +388,7 @@ func TestPurgeChatNestedCallPayloads(t *testing.T) {
 			Version: forkclitool.Version, RequestID: s.Key.RequestID, ToolID: s.ToolID,
 			Status: forkclitool.CallCompleted, Content: []forkclitool.Content{{Type: "text", Text: "ok"}},
 		}))
-		return s.Key.RequestID
+		return s
 	}
 	old := finished(now.Add(-15 * 24 * time.Hour))
 	recent := finished(now.Add(-13 * 24 * time.Hour))
@@ -404,6 +404,17 @@ func TestPurgeChatNestedCallPayloads(t *testing.T) {
 			`SELECT input IS NOT NULL FROM chat_nested_calls WHERE request_id = $1`, requestID).Scan(&has))
 		return has
 	}
-	require.False(t, hasInput(old), "the purge clears the payload of a call that finished over 14 days ago")
-	require.True(t, hasInput(recent), "the purge keeps the payload of a recent call")
+	require.False(t, hasInput(old.Key.RequestID), "the purge clears the payload of a call that finished over 14 days ago")
+	require.True(t, hasInput(recent.Key.RequestID), "the purge keeps the payload of a recent call")
+
+	journal := forkclijournal.New(db, clk, time.Minute)
+	claim, err := journal.Begin(ctx, old)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.Replay, claim.Decision, "a purged call never runs again")
+	require.Equal(t, forkclitool.CallCompleted, claim.Result.Status, "the purge keeps the outcome")
+	require.NotContains(t, claim.Result.Content, forkclitool.Content{Type: "text", Text: "ok"})
+	claim, err = journal.Begin(ctx, recent)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.Replay, claim.Decision)
+	require.Equal(t, []forkclitool.Content{{Type: "text", Text: "ok"}}, claim.Result.Content, "a recent call replays its result")
 }

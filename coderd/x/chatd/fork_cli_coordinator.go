@@ -31,6 +31,11 @@ import (
 // admitted, and running calls are canceled. Calls that do not wait for the
 // failing call may already be running and end as canceled or uncertain. It
 // has no caller yet.
+//
+// A journal replay of a call that a worker claimed takes a slot of its own
+// and settles the recorded outcome in it, so it halts and adds its prior
+// result as the call did when it ran. A request ID takes at most one slot
+// per coordinator.
 type forkCLICoordinator struct {
 	dispatcher *forkCLIDispatcher
 	// grant is the server's grant for the bash call. Every call is checked
@@ -56,6 +61,9 @@ type forkCLICoordinator struct {
 	keyTail    map[string]chan struct{}
 	keyResults map[string][]fantasy.ToolResultContent
 	failed     map[string]bool
+	// slotted holds the request IDs that took a slot, so a replay of one of
+	// them adds nothing a second time.
+	slotted map[string]bool
 }
 
 func newForkCLICoordinator(ctx context.Context, dispatcher *forkCLIDispatcher, grant forkclitool.Grant, maxCalls int) *forkCLICoordinator {
@@ -70,6 +78,7 @@ func newForkCLICoordinator(ctx context.Context, dispatcher *forkCLIDispatcher, g
 		keyTail:    make(map[string]chan struct{}),
 		keyResults: make(map[string][]fantasy.ToolResultContent),
 		failed:     make(map[string]bool),
+		slotted:    make(map[string]bool),
 	}
 }
 
@@ -134,7 +143,7 @@ func (c *forkCLICoordinator) Call(ctx context.Context, inv forkCLIInvocation) fo
 	defer context.AfterFunc(c.scope, cancel)()
 
 	out := c.dispatcher.dispatch(callCtx, c.grant, inv, c.reserve, c.journal)
-	// A replayed turn failure settles no slot, so it fails the turn here.
+	// A replayed turn failure may settle no slot, so it fails the turn here.
 	if out.Err != nil {
 		c.fail(out.Err)
 	}
@@ -176,7 +185,7 @@ func (c *forkCLICoordinator) Close() forkCLIScopeUsage {
 	return forkCLIScopeUsage{Billed: slices.Clone(c.billed)}
 }
 
-func (c *forkCLICoordinator) reserve(tool fantasy.AgentTool, call fantasy.ToolCallContent) forkCLISlot {
+func (c *forkCLICoordinator) reserve(tool fantasy.AgentTool, call fantasy.ToolCallContent, replayed bool) forkCLISlot {
 	s := &forkCLICoordinatorSlot{c: c, name: call.ToolName, done: make(chan struct{})}
 	if serial, ok := tool.(interface{ SerialToolCalls() bool }); ok {
 		s.serial = serial.SerialToolCalls()
@@ -191,6 +200,12 @@ func (c *forkCLICoordinator) reserve(tool fantasy.AgentTool, call fantasy.ToolCa
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// A replay of a call this coordinator already placed would add its
+	// result twice.
+	if replayed && c.slotted[call.ToolCallID] {
+		return forkCLIFreeSlot{}
+	}
+	c.slotted[call.ToolCallID] = true
 	if c.barrier != nil {
 		s.wait = append(s.wait, c.barrier)
 	}

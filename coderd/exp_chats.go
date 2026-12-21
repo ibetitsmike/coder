@@ -8139,6 +8139,12 @@ func createChatInputFromParts(
 				}
 			}
 			content = append(content, codersdk.ChatMessageSkillInvocation(part.SkillSource, part.SkillName))
+		case string(codersdk.ChatInputPartTypeInlineComment):
+			comment, commentErr := forkInlineCommentInput(ctx, db, chatID, part, fmt.Sprintf("%s[%d]", fieldName, i))
+			if commentErr != nil {
+				return nil, nil, commentErr
+			}
+			content = append(content, comment)
 		default:
 			return nil, nil, &codersdk.Response{
 				Message: "Invalid input part.",
