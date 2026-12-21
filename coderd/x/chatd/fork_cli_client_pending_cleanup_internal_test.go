@@ -55,6 +55,25 @@ func (p forkCLICleanupDB) update(t *testing.T, chatID uuid.UUID, fn func(*chatst
 	return err
 }
 
+// snapshot loads the chat and its queue as a transaction of another chat
+// could receive them.
+func (p forkCLICleanupDB) snapshot(t *testing.T, chatID uuid.UUID) *chatstate.ChatSnapshot {
+	t.Helper()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	queue, err := chatstate.LoadQueueState(ctx, p.db, chatID)
+	require.NoError(t, err)
+	return &chatstate.ChatSnapshot{Chat: p.reload(t, chatID), Queue: queue}
+}
+
+// queued counts the queued messages of the chat.
+func (p forkCLICleanupDB) queued(t *testing.T, chatID uuid.UUID) int64 {
+	t.Helper()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	n, err := p.db.CountChatQueuedMessages(ctx, chatID)
+	require.NoError(t, err)
+	return n
+}
+
 // force writes the execution state of the chat after mutate changes it.
 func (p forkCLICleanupDB) force(t *testing.T, chatID uuid.UUID, mutate func(*database.UpdateChatExecutionStateParams)) {
 	t.Helper()
@@ -336,6 +355,121 @@ func TestForkCLIClientPendingCleanupReconcile(t *testing.T) {
 				require.Equal(t, forkCLIBashToolName, results[0].ToolName)
 				require.True(t, results[0].IsError)
 			}
+		})
+	}
+}
+
+// TestForkCLIClientPendingCleanupForeignSnapshot passes the snapshot of
+// chat B to a transaction that locked chat A, on every path that cancels a
+// pending client call or drops the pending rows. The reads would follow B
+// and the writes would go to A, so each path fails with ErrInvalidState,
+// the upstream writes before the hook roll back, and neither chat changes:
+// state, versions, history, queue, results and rows.
+func TestForkCLIClientPendingCleanupForeignSnapshot(t *testing.T) {
+	t.Parallel()
+	store := newForkCLICleanupDB(t)
+	send := func(busy chatstate.BusyBehavior) func(*testing.T, *chatstate.Tx, *chatstate.ChatSnapshot, database.ChatMessage) error {
+		return func(t *testing.T, tx *chatstate.Tx, snap *chatstate.ChatSnapshot, _ database.ChatMessage) error {
+			_, err := tx.SendMessage(chatstate.SendMessageInput{
+				Snapshot: snap, Message: userTextMessage(t, "next", store.user.ID, store.model.ID),
+				BusyBehavior: busy, MaxQueueSize: codersdk.DefaultChatMaxQueuedMessagesPerChat,
+			})
+			return err
+		}
+	}
+	interrupt := func(_ *testing.T, tx *chatstate.Tx, snap *chatstate.ChatSnapshot, _ database.ChatMessage) error {
+		_, err := tx.Interrupt(chatstate.InterruptInput{Snapshot: snap})
+		return err
+	}
+	for name, tc := range map[string]struct {
+		// prepare moves chat B into the state of the path.
+		prepare func(*testing.T, forkCLICancelFixture)
+		run     func(*testing.T, *chatstate.Tx, *chatstate.ChatSnapshot, database.ChatMessage) error
+	}{
+		"CancelRequiresAction": {
+			run: func(_ *testing.T, tx *chatstate.Tx, snap *chatstate.ChatSnapshot, _ database.ChatMessage) error {
+				_, err := tx.CancelRequiresAction(chatstate.CancelRequiresActionInput{Snapshot: snap})
+				return err
+			},
+		},
+		"InterruptRequiresAction": {run: interrupt},
+		"SendDirect": {
+			prepare: func(t *testing.T, b forkCLICancelFixture) {
+				store.force(t, b.chat.ID, func(p *database.UpdateChatExecutionStateParams) {
+					p.Status = database.ChatStatusWaiting
+					p.RequiresActionDeadlineAt = sql.NullTime{}
+				})
+			},
+			run: send(chatstate.BusyBehaviorSteer),
+		},
+		"Edit": {
+			run: func(t *testing.T, tx *chatstate.Tx, snap *chatstate.ChatSnapshot, user database.ChatMessage) error {
+				raw, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{codersdk.ChatMessageText("edited")})
+				require.NoError(t, err)
+				_, err = tx.EditMessage(chatstate.EditMessageInput{
+					Snapshot: snap, MessageID: user.ID, CreatedBy: store.user.ID, Content: raw,
+				})
+				return err
+			},
+		},
+		"Promote": {
+			prepare: func(t *testing.T, b forkCLICancelFixture) {
+				require.NoError(t, store.send(t, b.chat.ID, chatstate.BusyBehaviorQueue))
+				store.force(t, b.chat.ID, func(p *database.UpdateChatExecutionStateParams) {
+					p.Status = database.ChatStatusError
+					p.RequiresActionDeadlineAt = sql.NullTime{}
+				})
+			},
+			run: send(chatstate.BusyBehaviorQueue),
+		},
+		"UnownedInterrupt": {
+			prepare: func(t *testing.T, b forkCLICancelFixture) {
+				store.force(t, b.chat.ID, func(p *database.UpdateChatExecutionStateParams) {
+					p.Status = database.ChatStatusRunning
+					p.WorkerID, p.RunnerID = uuid.NullUUID{}, uuid.NullUUID{}
+					p.RequiresActionDeadlineAt = sql.NullTime{}
+				})
+			},
+			run: interrupt,
+		},
+		"Reconcile": {
+			prepare: func(t *testing.T, b forkCLICancelFixture) {
+				store.force(t, b.chat.ID, func(p *database.UpdateChatExecutionStateParams) { p.Archived = true })
+			},
+			run: func(_ *testing.T, tx *chatstate.Tx, snap *chatstate.ChatSnapshot, _ database.ChatMessage) error {
+				_, err := tx.ReconcileInvalidState(chatstate.ReconcileInvalidStateInput{Snapshot: snap})
+				return err
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a, user := store.userFixture(t, store.dynamicChat)
+			b := store.cancelFixture(t)
+			if tc.prepare != nil {
+				tc.prepare(t, b)
+			}
+			wantA, wantB := store.reload(t, a.chat.ID), store.reload(t, b.chat.ID)
+			wantRowA, _ := store.row(t, a.msg)
+			wantRowB, _ := store.row(t, b.msg)
+			historyA, historyB := len(store.history(t, a.chat.ID)), len(store.history(t, b.chat.ID))
+			queuedA, queuedB := store.queued(t, a.chat.ID), store.queued(t, b.chat.ID)
+			snapB := store.snapshot(t, b.chat.ID)
+
+			err := store.update(t, a.chat.ID, func(tx *chatstate.Tx, _ *chatstate.ChatSnapshot) error {
+				return tc.run(t, tx, snapB, user)
+			})
+
+			require.ErrorIs(t, err, chatstate.ErrInvalidState)
+			require.ErrorContains(t, err, "another chat")
+			a.requireUnchanged(t, wantA, wantRowA)
+			b.requireUnchanged(t, wantB, wantRowB)
+			require.Len(t, store.history(t, a.chat.ID), historyA)
+			require.Len(t, store.history(t, b.chat.ID), historyB)
+			require.Equal(t, queuedA, store.queued(t, a.chat.ID))
+			require.Equal(t, queuedB, store.queued(t, b.chat.ID))
+			require.Equal(t, 1, store.rows(t, a.chat.ID))
+			require.Equal(t, 1, store.rows(t, b.chat.ID))
 		})
 	}
 }
