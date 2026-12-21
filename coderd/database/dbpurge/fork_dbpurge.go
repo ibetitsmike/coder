@@ -5,6 +5,7 @@ package dbpurge
 
 import (
 	"context"
+	"time"
 
 	"golang.org/x/xerrors"
 
@@ -27,12 +28,19 @@ const forkWorkflowPurgeBatchSize = 100
 // tick deletes.
 const chatUserNotificationsBatchSize = 1000
 
+// chatNestedCallPayloadRetention is how long the input and result of a
+// finished nested call stay. The purge keeps the call, its outcome and its
+// events, so a late retry still replays the outcome.
+const chatNestedCallPayloadRetention = 14 * 24 * time.Hour
+
 // purgeForkInTx MUST BE CALLED WITH A TRANSACTION. It returns how many
 // chat secret answers it purged. It also deletes the wake-up run counts older
 // than 7 days, expired plugin link codes, the closed wake-ups and ended
 // workflow runs older than 30 days, and the notify_user records older than a
 // day, except those of tool calls, which stay until their chat is deleted.
-func (i *instance) purgeForkInTx(ctx context.Context, tx database.Store) (int64, error) {
+// It clears the payloads of nested calls that finished 14 days before the
+// tick at start.
+func (i *instance) purgeForkInTx(ctx context.Context, tx database.Store, start time.Time) (int64, error) {
 	ftx, err := forkdb.From(tx)
 	if err != nil {
 		// Only the mock stores of upstream's purge tests lack fork queries.
@@ -61,6 +69,12 @@ func (i *instance) purgeForkInTx(ctx context.Context, tx database.Store) (int64,
 		}},
 		{"chat user notifications", func(ctx context.Context) (int64, error) {
 			return ftx.DeleteOldChatUserNotifications(ctx, chatUserNotificationsBatchSize)
+		}},
+		{"chat nested call payloads", func(ctx context.Context) (int64, error) {
+			return ftx.PurgeChatNestedCallPayloads(ctx, forkdb.PurgeChatNestedCallPayloadsParams{
+				Before:     start.Add(-chatNestedCallPayloadRetention),
+				LimitCount: forkPurgeBatchSize,
+			})
 		}},
 	} {
 		count, err := purge.run(ctx)

@@ -29,6 +29,9 @@ type Call struct {
 	FinishedAt *time.Time
 }
 
+// MaxSnapshotLimit bounds the calls of one snapshot page.
+const MaxSnapshotLimit = 200
+
 // Page is the position after which a snapshot page starts: the start time
 // and request ID of the last call of the page before. The zero Page is the
 // first page.
@@ -39,13 +42,15 @@ type Page struct {
 
 // Snapshot returns a page of up to limit calls of a chat, the chat_seq to
 // stream events after, and the position of the next page, nil on the last
-// page. It reads the cursor first, so an event that commits during the read
-// shows in both, and a reader drops it by its seq. A reader streams after
-// the cursor of its first page: a later page shows each call at that cursor
-// or after it, so no call is lost between the pages and the stream.
+// page. It reads the cursor before the calls, so an event that commits
+// between the two reads can show in both, and a reader drops the copy by its
+// seq. An event that commits after the page query shows only in the stream.
+// A reader streams after the cursor of its first page: a later page shows
+// each call at that cursor or after it, so no call is lost between the pages
+// and the stream.
 func (j *Journal) Snapshot(ctx context.Context, chatID uuid.UUID, after Page, limit int32) (int64, []Call, *Page, error) {
-	if limit <= 0 {
-		return 0, nil, nil, xerrors.New("snapshot limit must be positive")
+	if limit <= 0 || limit > MaxSnapshotLimit {
+		return 0, nil, nil, xerrors.Errorf("snapshot limit must be between 1 and %d", MaxSnapshotLimit)
 	}
 	fdb, err := forkdb.From(j.db)
 	if err != nil {
@@ -92,9 +97,15 @@ func (j *Journal) Snapshot(ctx context.Context, chatID uuid.UUID, after Page, li
 	return cursor, calls, next, nil
 }
 
+// Entry is an event with its position among the events of the chat.
+type Entry struct {
+	Cursor int64
+	forkclitool.Event
+}
+
 // Events returns the events of a chat after a chat_seq, in order, with the
 // chat_seq to read after next.
-func (j *Journal) Events(ctx context.Context, chatID uuid.UUID, after int64, limit int32) ([]forkclitool.Event, int64, error) {
+func (j *Journal) Events(ctx context.Context, chatID uuid.UUID, after int64, limit int32) ([]Entry, int64, error) {
 	fdb, err := forkdb.From(j.db)
 	if err != nil {
 		return nil, after, err
@@ -104,7 +115,7 @@ func (j *Journal) Events(ctx context.Context, chatID uuid.UUID, after int64, lim
 		return nil, after, xerrors.Errorf("list nested call events: %w", err)
 	}
 	calls := map[uuid.UUID]forkdb.ChatNestedCall{}
-	events := make([]forkclitool.Event, 0, len(rows))
+	events := make([]Entry, 0, len(rows))
 	for _, row := range rows {
 		call, ok := calls[row.RequestID]
 		if !ok {
@@ -133,7 +144,7 @@ func (j *Journal) Events(ctx context.Context, chatID uuid.UUID, after int64, lim
 				event.Error = &cerr
 			}
 		}
-		events = append(events, event)
+		events = append(events, Entry{Cursor: row.ChatSeq, Event: event})
 		after = row.ChatSeq
 	}
 	return events, after, nil
