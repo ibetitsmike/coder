@@ -288,7 +288,10 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 // slot of its own, so the script's calls see it as a model step would: a
 // failure halts a halting tool and the result joins the prior results of its
 // order key. Nothing runs, so no hook fires and nothing is billed. The
-// recorded outcome is returned whether or not the slot admits it.
+// recorded outcome is returned whether or not the slot admits it. A recorded
+// turn failure settles without waiting for admission, so the turn fails at
+// once, as a live hook failure does, and the slot still frees only after the
+// calls it follows.
 func forkCLIRestoreSlot(ctx context.Context, logger slog.Logger, schedule forkCLIScheduler, tool fantasy.AgentTool, inv forkCLIInvocation, out forkCLIOutcome) {
 	call := fantasy.ToolCallContent{
 		ToolCallID: inv.RequestID.String(),
@@ -296,8 +299,10 @@ func forkCLIRestoreSlot(ctx context.Context, logger slog.Logger, schedule forkCL
 		Input:      string(inv.Input),
 	}
 	slot := schedule(tool, call, true)
-	if _, refusal := slot.admit(ctx, call); refusal != nil {
-		logger.Debug(ctx, "a replayed script tool call settled without admission", slog.F("code", refusal.Code))
+	if out.Err == nil {
+		if _, refusal := slot.admit(ctx, call); refusal != nil {
+			logger.Debug(ctx, "a replayed script tool call settled without admission", slog.F("code", refusal.Code))
+		}
 	}
 	slot.settle(forkCLIReplayedToolResult(call, out.Result), out.Err)
 }

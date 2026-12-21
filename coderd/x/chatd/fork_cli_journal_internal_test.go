@@ -882,4 +882,45 @@ func TestForkCLIJournalReplayRestoresState(t *testing.T) {
 			require.Len(t, message.calls(), 1, "message_agent ran once, before the retry")
 		})
 	}
+
+	// A replayed turn failure fails the turn at once, even while a call it is
+	// ordered after still runs, so that call is canceled and nothing later is
+	// admitted.
+	t.Run("TurnFailureBeforePrior", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := newForkCLIJournalFixture(t)
+		hooks, consumer := newForkCLIHookTrigger(t, func(event forkCLIHookEvent) (int, string) {
+			if event.ToolName == "wait_agent" {
+				return http.StatusInternalServerError, "hook down"
+			}
+			return http.StatusOK, "{}"
+		})
+		gate := newForkCLIGate(t)
+		child := uuid.New()
+		message, wait, tools := newForkCLISubagentTools(gate, child, false)
+		d := newForkCLITestDispatcher(t, hooks, tools...)
+		delete(d.Env.BuiltinToolNames, messageAgentToolName)
+		delete(d.Env.BuiltinToolNames, "wait_agent")
+		waited := forkCLITestCall("wait_agent", forkCLISubagentInput(child))
+		first := f.coordinator(t, d, f.scope(t))
+		requireForkCLIError(t, first.Call(ctx, waited), forkclitool.CallError, forkclitool.ErrorTurnFailed)
+		first.Close()
+		hooksRan := len(consumer.recorded())
+
+		c := f.coordinator(t, d, f.scope(t))
+		running := goForkCLICall(ctx, c, forkCLITestCall(messageAgentToolName, forkCLISubagentInput(child)))
+		gate.requireStarted(ctx, t)
+		short := testutil.Context(t, testutil.WaitShort)
+		replayed := testutil.RequireReceive(short, t, goForkCLICall(ctx, c, waited))
+		requireForkCLIError(t, replayed, forkclitool.CallError, forkclitool.ErrorTurnFailed)
+		require.ErrorIs(t, c.Err(), errForkCLIReplayedTurnFailure)
+		canceled := testutil.RequireReceive(short, t, running)
+		require.NotEqual(t, forkclitool.CallCompleted, canceled.Result.Status, "the failed turn cancels the running call")
+		requireForkCLIError(t, c.Call(ctx, forkCLITestCall(messageAgentToolName, forkCLISubagentInput(uuid.New()))), forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+
+		require.Empty(t, wait.calls())
+		require.Len(t, message.calls(), 1)
+		require.Len(t, consumer.recorded(), hooksRan+1, "only the running call's pre hook ran")
+	})
 }
