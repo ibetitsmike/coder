@@ -201,6 +201,7 @@ func (p *Server) sendFamilyMessage(ctx context.Context, sender database.Chat, ar
 		CreatedBy:    target.OwnerID,
 		Content:      []codersdk.ChatMessagePart{codersdk.ChatMessageText(familyMessageEnvelope(sender.ID, sender.Title, body))},
 		BusyBehavior: SendMessageBusyBehaviorSteer,
+		forkOrigin:   codersdk.ChatPartOriginAgent,
 		forkAdmit: func(ctx context.Context, store database.Store, _ chatstate.SendMessageResult) error {
 			txdb, err := forkdb.From(store)
 			if err != nil {
