@@ -344,19 +344,28 @@ SELECT n.request_id, n.organization_id, n.chat_id, n.assistant_message_id, n.pro
 FROM chat_nested_calls n
 JOIN chat_messages m ON m.id = n.assistant_message_id AND m.chat_id = n.chat_id
 WHERE n.chat_id = $1::uuid AND NOT m.deleted
+    AND (n.created_at, n.request_id) > ($2::timestamptz, $3::uuid)
 ORDER BY n.created_at, n.request_id
-LIMIT $2::integer
+LIMIT $4::integer
 `
 
 type ListChatNestedCallsParams struct {
-	ChatID     uuid.UUID `db:"chat_id" json:"chat_id"`
-	LimitCount int32     `db:"limit_count" json:"limit_count"`
+	ChatID         uuid.UUID `db:"chat_id" json:"chat_id"`
+	AfterCreatedAt time.Time `db:"after_created_at" json:"after_created_at"`
+	AfterRequestID uuid.UUID `db:"after_request_id" json:"after_request_id"`
+	LimitCount     int32     `db:"limit_count" json:"limit_count"`
 }
 
-// ListChatNestedCalls returns the calls of a chat in start order, without
-// the calls of deleted messages.
+// ListChatNestedCalls returns the calls of a chat in start order after a
+// page position, without the calls of deleted messages. The first page
+// passes the zero time and the nil UUID.
 func (q *Queries) ListChatNestedCalls(ctx context.Context, arg ListChatNestedCallsParams) ([]ChatNestedCall, error) {
-	rows, err := q.db.QueryContext(ctx, listChatNestedCalls, arg.ChatID, arg.LimitCount)
+	rows, err := q.db.QueryContext(ctx, listChatNestedCalls,
+		arg.ChatID,
+		arg.AfterCreatedAt,
+		arg.AfterRequestID,
+		arg.LimitCount,
+	)
 	if err != nil {
 		return nil, err
 	}
