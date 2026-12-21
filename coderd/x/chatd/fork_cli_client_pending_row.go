@@ -141,10 +141,11 @@ func (s *forkCLISnapshot) clientPendingRow(ctx context.Context, db database.Stor
 // must both name its provider call ID and the digest of its input, the
 // args must be a valid JSON object and the tool must still be a client
 // control action of this snapshot under the same name. A missing marker or
-// row, a row that fails to decrypt and every mismatch are errors, so the
-// caller replays nothing and fabricates no result. It runs no hook and
-// decides no command again: the row records what the preflight decided.
-// No error holds the args. It has no caller yet.
+// row, a marker that a submission claimed, a row that fails to decrypt and
+// every mismatch are errors, so the caller replays nothing and fabricates
+// no result. It runs no hook and decides no command again: the row records
+// what the preflight decided. No error holds the args. It has no caller
+// yet.
 func (s *forkCLISnapshot) reloadClientPending(ctx context.Context, fdb forkdb.Store, chatID uuid.UUID, messages []database.ChatMessage) (forkCLIClientPendingCall, error) {
 	if err := s.pendingChat(chatID); err != nil {
 		return forkCLIClientPendingCall{}, err
@@ -166,6 +167,9 @@ func (s *forkCLISnapshot) reloadClientPending(ctx context.Context, fdb forkdb.St
 	}
 	if subtle.ConstantTimeCompare(marker.OriginalInputDigest, digest) != 1 {
 		return forkCLIClientPendingCall{}, xerrors.New("the pending marker is for another input of the call")
+	}
+	if marker.PostClaimID.Valid {
+		return forkCLIClientPendingCall{}, xerrors.New("the pending call is claimed by a submission")
 	}
 	row, err := fdb.GetChatClientPendingCall(ctx, forkdb.GetChatClientPendingCallParams{ChatID: chatID, AssistantMessageID: messageID})
 	if errors.Is(err, sql.ErrNoRows) {
