@@ -140,7 +140,9 @@ func (b *forkCLIParityBase) mcpServer(t *testing.T, orgID uuid.UUID, slug string
 	srv.AddTool(&mcp.Tool{Name: "echo", InputSchema: map[string]any{"type": "object"}},
 		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			calls.Add(1)
-			return result, nil
+			// The SDK writes to the returned result, so each call gets a copy.
+			copied := *result
+			return &copied, nil
 		})
 	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{Stateless: true}))
@@ -490,16 +492,12 @@ func TestForkCLIDispatchParityBuiltins(t *testing.T) {
 	})
 
 	// An override that fails the tool schema fails the turn on both paths
-	// before the handler runs. A duplicate key fails earlier, when the hook
-	// response is decoded. The CLI does not wrap a schema failure as a hook
-	// dispatch error the way generation.go does, so its error classifies as
-	// generic. That discrepancy is reported on #721.
-	for name, tc := range map[string]struct {
-		body, err string
-		cliKind   codersdk.ChatErrorKind
-	}{
-		"InvalidOverride":      {`{"path":7}`, "hook input override for tool read_file", codersdk.ChatErrorKindGeneric},
-		"DuplicateKeyOverride": {`{"path":"/a","path":"/b"}`, `decode lifecycle hook response: duplicate key "path"`, codersdk.ChatErrorKindHookDispatchFailed},
+	// before the handler runs, as a hook dispatch failure. A duplicate key
+	// fails earlier, when the hook response is decoded. The script sees only
+	// the scrubbed turn failure, not the cause.
+	for name, tc := range map[string]struct{ body, err string }{
+		"InvalidOverride":      {`{"path":7}`, "hook input override for tool read_file"},
+		"DuplicateKeyOverride": {`{"path":"/a","path":"/b"}`, `decode lifecycle hook response: duplicate key "path"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -511,7 +509,9 @@ func TestForkCLIDispatchParityBuiltins(t *testing.T) {
 			require.Error(t, cli.Err)
 			require.ErrorContains(t, model.Err, tc.err)
 			require.ErrorContains(t, cli.Err, tc.err)
-			require.Equal(t, tc.cliKind, chaterror.Classify(cli.Err).Kind)
+			require.Equal(t, codersdk.ChatErrorKindHookDispatchFailed, chaterror.Classify(cli.Err).Kind)
+			require.Equal(t, forkCLITurnFailedMessage, cli.Result.Error.Message)
+			require.NotContains(t, cli.Result.Error.Message, tc.err)
 			require.Equal(t, modelEffects, cliEffects)
 			require.Empty(t, cliEffects.Conn)
 			requireForkCLIHookTypes(t, cliEffects, agenthooks.EventPreToolUse)
