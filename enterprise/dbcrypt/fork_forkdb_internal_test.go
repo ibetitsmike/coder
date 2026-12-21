@@ -445,4 +445,40 @@ func TestChatClientPendingCalls(t *testing.T) {
 		require.NoError(t, err)
 		f.requireStoredEncrypted(t, committed, args)
 	})
+
+	// The marker queries pass through: they read no args, so they work on
+	// an encrypted row and on a row the cipher cannot decrypt.
+	t.Run("Marker", func(t *testing.T) {
+		t.Parallel()
+		f := newPendingCallFixture(t, initCipher(t))
+		encrypted, undecryptable := f.message(t), f.message(t)
+		_, err := f.fcrypt.InsertChatClientPendingCall(ctx, f.params(encrypted, `{"command":"secret-args"}`))
+		require.NoError(t, err)
+		broken := f.params(undecryptable, fakeBase64RandomData(t, 64))
+		broken.ArgsKeyID = sql.NullString{String: f.ciphers[0].HexDigest(), Valid: true}
+		_, err = f.raw.InsertChatClientPendingCall(ctx, broken)
+		require.NoError(t, err)
+
+		for name, msg := range map[string]database.ChatMessage{"encrypted": encrypted, "undecryptable": undecryptable} {
+			pending := f.params(msg, "")
+			marker, err := f.fcrypt.InsertChatClientPendingMarker(ctx, forkdb.InsertChatClientPendingMarkerParams{
+				ChatID:              f.chat.ID,
+				AssistantMessageID:  msg.ID,
+				ProviderCallID:      pending.ProviderCallID,
+				OriginalInputDigest: pending.OriginalInputDigest,
+				Now:                 dbtime.Now(),
+			})
+			require.NoError(t, err, name)
+			got, err := f.fcrypt.GetChatClientPendingMarker(ctx, forkdb.GetChatClientPendingMarkerParams{ChatID: f.chat.ID, AssistantMessageID: msg.ID})
+			require.NoError(t, err, name)
+			require.Equal(t, marker, got, name)
+		}
+
+		n, err := f.fcrypt.DeleteChatClientPendingMarker(ctx, forkdb.DeleteChatClientPendingMarkerParams{ChatID: f.chat.ID, AssistantMessageID: encrypted.ID, ProviderCallID: "call_1"})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+		n, err = f.fcrypt.DeleteChatClientPendingMarkers(ctx, f.chat.ID)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+	})
 }
