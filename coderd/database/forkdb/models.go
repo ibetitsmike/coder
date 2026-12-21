@@ -316,6 +316,16 @@ type ChatClientPendingCall struct {
 	CreatedAt           time.Time `db:"created_at" json:"created_at"`
 }
 
+// Markers of pending client control actions. Not encrypted. Hold no tool name or input, and survive dbcrypt delete.
+type ChatClientPendingMarker struct {
+	ChatID             uuid.UUID `db:"chat_id" json:"chat_id"`
+	AssistantMessageID int64     `db:"assistant_message_id" json:"assistant_message_id"`
+	ProviderCallID     string    `db:"provider_call_id" json:"provider_call_id"`
+	// sha256 of the bash input of the persisted call.
+	OriginalInputDigest []byte    `db:"original_input_digest" json:"original_input_digest"`
+	CreatedAt           time.Time `db:"created_at" json:"created_at"`
+}
+
 // The latest question each descendant chat asked the user with ask_user_question. The question is pending while answered_at is NULL. The transaction that inserts the user message that answers or retires it sets answered_at, and a new question of the chat clears it.
 type ChatDescendantQuestion struct {
 	ChatID     uuid.UUID       `db:"chat_id" json:"chat_id"`

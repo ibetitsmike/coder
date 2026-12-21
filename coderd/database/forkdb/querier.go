@@ -87,6 +87,12 @@ type Querier interface {
 	// deleted messages too. It reads no args, so a row dbcrypt cannot decrypt
 	// does not block it.
 	DeleteChatClientPendingCalls(ctx context.Context, chatID uuid.UUID) (int64, error)
+	// DeleteChatClientPendingMarker removes a marker. It also removes the marker
+	// of a deleted message, so cleanup works after an edit.
+	DeleteChatClientPendingMarker(ctx context.Context, arg DeleteChatClientPendingMarkerParams) (int64, error)
+	// DeleteChatClientPendingMarkers removes every marker of a chat, those of
+	// deleted messages too.
+	DeleteChatClientPendingMarkers(ctx context.Context, chatID uuid.UUID) (int64, error)
 	DeleteChatExcludedPluginPack(ctx context.Context, arg DeleteChatExcludedPluginPackParams) error
 	DeleteChatFamilyMessagesBefore(ctx context.Context, arg DeleteChatFamilyMessagesBeforeParams) error
 	// DeleteChatNote deletes a note and returns the number of deleted notes.
@@ -167,6 +173,10 @@ type Querier interface {
 	// GetChatClientPendingCall returns the pending row of an assistant message
 	// of the chat, and no row once the message is deleted.
 	GetChatClientPendingCall(ctx context.Context, arg GetChatClientPendingCallParams) (ChatClientPendingCall, error)
+	// GetChatClientPendingMarker returns the marker of an assistant message of
+	// the chat, and no row once the message is deleted. It does not need the
+	// pending row, so it still returns the marker after the payload is gone.
+	GetChatClientPendingMarker(ctx context.Context, arg GetChatClientPendingMarkerParams) (ChatClientPendingMarker, error)
 	GetChatFamilyMessageRecipient(ctx context.Context, arg GetChatFamilyMessageRecipientParams) (uuid.UUID, error)
 	GetChatNestedCall(ctx context.Context, arg GetChatNestedCallParams) (ChatNestedCall, error)
 	GetChatNestedCallCursor(ctx context.Context, chatID uuid.UUID) (int64, error)
@@ -295,6 +305,14 @@ type Querier interface {
 	// message holds a pending row already or does not qualify, and the caller
 	// reads the row back to tell a retry from a conflict.
 	InsertChatClientPendingCall(ctx context.Context, arg InsertChatClientPendingCallParams) (ChatClientPendingCall, error)
+	// InsertChatClientPendingMarker records the marker of a pending client
+	// control action. It inserts only when a pending row of a live assistant
+	// message of the chat names the same provider call and original input
+	// digest. It reads no args, so it needs no dbcrypt key. It never overwrites:
+	// it returns no row when the message holds a marker already or no pending
+	// row matches, and the caller reads the marker back to tell a retry from a
+	// conflict.
+	InsertChatClientPendingMarker(ctx context.Context, arg InsertChatClientPendingMarkerParams) (ChatClientPendingMarker, error)
 	// Turns off a pack of the chat's organization for the chat. It returns no
 	// row for a pack that does not exist or is in another organization.
 	InsertChatExcludedPluginPack(ctx context.Context, arg InsertChatExcludedPluginPackParams) (ChatExcludedPluginPack, error)

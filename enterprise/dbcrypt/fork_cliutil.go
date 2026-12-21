@@ -262,7 +262,9 @@ func chatClientPendingCallsNotEncryptedWith(ctx context.Context, sqlDB *sql.DB, 
 // forkDeleteEncryptedSecrets deletes the encrypted chat secret answers, since
 // an answer is only usable for a day and the user answers again. It deletes
 // the encrypted chat client pending calls too, since no other input may
-// stand in for the effective input of a call. It clears
+// stand in for the effective input of a call. It keeps their
+// chat_client_pending_markers, which hold no secret, so the chat still knows
+// the call was pending. It clears
 // encrypted plugin configs instead of deleting the plugins, like upstream
 // clears ai_providers.settings, so an admin sets the config again. Bumping
 // updated_at restarts running plugins with the cleared config.

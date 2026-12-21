@@ -509,6 +509,39 @@ func (f *forkQuerier) InsertChatClientPendingCall(ctx context.Context, arg forkd
 	return f.db.InsertChatClientPendingCall(ctx, arg)
 }
 
+// DeleteChatClientPendingMarker authorizes as an update of the owning chat.
+func (f *forkQuerier) DeleteChatClientPendingMarker(ctx context.Context, arg forkdb.DeleteChatClientPendingMarkerParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.DeleteChatClientPendingMarker(ctx, arg)
+}
+
+// DeleteChatClientPendingMarkers authorizes as an update of the owning chat.
+func (f *forkQuerier) DeleteChatClientPendingMarkers(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, chatID); err != nil {
+		return 0, err
+	}
+	return f.db.DeleteChatClientPendingMarkers(ctx, chatID)
+}
+
+// GetChatClientPendingMarker requires update access to the owning chat, like
+// the pending row it marks, because only the chat state transitions read it.
+func (f *forkQuerier) GetChatClientPendingMarker(ctx context.Context, arg forkdb.GetChatClientPendingMarkerParams) (forkdb.ChatClientPendingMarker, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatClientPendingMarker{}, err
+	}
+	return f.db.GetChatClientPendingMarker(ctx, arg)
+}
+
+// InsertChatClientPendingMarker authorizes as an update of the owning chat.
+func (f *forkQuerier) InsertChatClientPendingMarker(ctx context.Context, arg forkdb.InsertChatClientPendingMarkerParams) (forkdb.ChatClientPendingMarker, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatClientPendingMarker{}, err
+	}
+	return f.db.InsertChatClientPendingMarker(ctx, arg)
+}
+
 // GetChatTodosByChatID authorizes through the owning chat.
 func (f *forkQuerier) GetChatTodosByChatID(ctx context.Context, chatID uuid.UUID) (forkdb.ChatTodo, error) {
 	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {

@@ -28,8 +28,9 @@ func (db *dbCrypt) ForkWrap(s forkdb.Store) forkdb.Store {
 // forkCrypt encrypts plugins.config, chat_secret_answers.value and
 // chat_client_pending_calls.args. Queries that return no secret pass through
 // the embedded store, for example RenewPluginLeases, which returns only ids
-// and updated_at, and the DeleteChatClientPendingCall and
-// DeleteChatClientPendingCalls deletes.
+// and updated_at, the DeleteChatClientPendingCall and
+// DeleteChatClientPendingCalls deletes, and every chat_client_pending_markers
+// query, since a marker holds no tool name or input.
 type forkCrypt struct {
 	crypt *dbCrypt
 	forkdb.Store

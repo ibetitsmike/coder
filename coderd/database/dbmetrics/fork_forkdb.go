@@ -482,6 +482,26 @@ func (f forkQueryMetricsStore) InsertChatClientPendingCall(ctx context.Context, 
 	return f.s.InsertChatClientPendingCall(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) DeleteChatClientPendingMarker(ctx context.Context, arg forkdb.DeleteChatClientPendingMarkerParams) (int64, error) {
+	defer f.observe(ctx, "DeleteChatClientPendingMarker", time.Now())
+	return f.s.DeleteChatClientPendingMarker(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) DeleteChatClientPendingMarkers(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	defer f.observe(ctx, "DeleteChatClientPendingMarkers", time.Now())
+	return f.s.DeleteChatClientPendingMarkers(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) GetChatClientPendingMarker(ctx context.Context, arg forkdb.GetChatClientPendingMarkerParams) (forkdb.ChatClientPendingMarker, error) {
+	defer f.observe(ctx, "GetChatClientPendingMarker", time.Now())
+	return f.s.GetChatClientPendingMarker(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) InsertChatClientPendingMarker(ctx context.Context, arg forkdb.InsertChatClientPendingMarkerParams) (forkdb.ChatClientPendingMarker, error) {
+	defer f.observe(ctx, "InsertChatClientPendingMarker", time.Now())
+	return f.s.InsertChatClientPendingMarker(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) InsertChatNestedCall(ctx context.Context, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
 	defer f.observe(ctx, "InsertChatNestedCall", time.Now())
 	return f.s.InsertChatNestedCall(ctx, arg)

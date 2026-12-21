@@ -319,6 +319,9 @@ func TestChatClientPendingCallsKeyCommands(t *testing.T) {
 		f := newDeleteFixture(t)
 		encryptedChatID := insertPendingCalls(t, f.rawDB, f.sqlDB, f.cryptDBA, args, 2)
 		plainChatID := insertPendingCalls(t, f.rawDB, f.sqlDB, f.rawDB, args, 2)
+		markPendingCalls(t, f.sqlDB, encryptedChatID)
+		markPendingCalls(t, f.sqlDB, plainChatID)
+		require.Equal(t, 2, rawPendingMarkers(t, f.sqlDB, encryptedChatID))
 
 		f.delete(t)
 
@@ -329,5 +332,28 @@ func TestChatClientPendingCallsKeyCommands(t *testing.T) {
 		for _, call := range plain {
 			require.Equal(t, args, call.Args)
 		}
+		// The markers hold no secret, so they survive and tell the chat
+		// that the encrypted payload is gone.
+		require.Equal(t, 2, rawPendingMarkers(t, f.sqlDB, encryptedChatID))
+		require.Equal(t, 2, rawPendingMarkers(t, f.sqlDB, plainChatID))
 	})
+}
+
+// markPendingCalls stores a marker for every pending call of the chat,
+// including the calls of deleted messages.
+func markPendingCalls(t *testing.T, sqlDB *sql.DB, chatID uuid.UUID) {
+	t.Helper()
+	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO chat_client_pending_markers
+		(chat_id, assistant_message_id, provider_call_id, original_input_digest)
+		SELECT chat_id, assistant_message_id, provider_call_id, original_input_digest
+		FROM chat_client_pending_calls WHERE chat_id = $1`, chatID)
+	require.NoError(t, err)
+}
+
+// rawPendingMarkers counts the stored markers of the chat.
+func rawPendingMarkers(t *testing.T, sqlDB *sql.DB, chatID uuid.UUID) (n int) {
+	t.Helper()
+	require.NoError(t, sqlDB.QueryRowContext(t.Context(),
+		"SELECT count(*) FROM chat_client_pending_markers WHERE chat_id = $1", chatID).Scan(&n))
+	return n
 }

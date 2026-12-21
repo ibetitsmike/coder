@@ -309,6 +309,36 @@ func (mr *MockStoreMockRecorder) DeleteChatClientPendingCalls(ctx, chatID any) *
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteChatClientPendingCalls", reflect.TypeOf((*MockStore)(nil).DeleteChatClientPendingCalls), ctx, chatID)
 }
 
+// DeleteChatClientPendingMarker mocks base method.
+func (m *MockStore) DeleteChatClientPendingMarker(ctx context.Context, arg forkdb.DeleteChatClientPendingMarkerParams) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteChatClientPendingMarker", ctx, arg)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteChatClientPendingMarker indicates an expected call of DeleteChatClientPendingMarker.
+func (mr *MockStoreMockRecorder) DeleteChatClientPendingMarker(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteChatClientPendingMarker", reflect.TypeOf((*MockStore)(nil).DeleteChatClientPendingMarker), ctx, arg)
+}
+
+// DeleteChatClientPendingMarkers mocks base method.
+func (m *MockStore) DeleteChatClientPendingMarkers(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteChatClientPendingMarkers", ctx, chatID)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteChatClientPendingMarkers indicates an expected call of DeleteChatClientPendingMarkers.
+func (mr *MockStoreMockRecorder) DeleteChatClientPendingMarkers(ctx, chatID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteChatClientPendingMarkers", reflect.TypeOf((*MockStore)(nil).DeleteChatClientPendingMarkers), ctx, chatID)
+}
+
 // DeleteChatExcludedPluginPack mocks base method.
 func (m *MockStore) DeleteChatExcludedPluginPack(ctx context.Context, arg forkdb.DeleteChatExcludedPluginPackParams) error {
 	m.ctrl.T.Helper()
@@ -758,6 +788,21 @@ func (m *MockStore) GetChatClientPendingCall(ctx context.Context, arg forkdb.Get
 func (mr *MockStoreMockRecorder) GetChatClientPendingCall(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatClientPendingCall", reflect.TypeOf((*MockStore)(nil).GetChatClientPendingCall), ctx, arg)
+}
+
+// GetChatClientPendingMarker mocks base method.
+func (m *MockStore) GetChatClientPendingMarker(ctx context.Context, arg forkdb.GetChatClientPendingMarkerParams) (forkdb.ChatClientPendingMarker, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatClientPendingMarker", ctx, arg)
+	ret0, _ := ret[0].(forkdb.ChatClientPendingMarker)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatClientPendingMarker indicates an expected call of GetChatClientPendingMarker.
+func (mr *MockStoreMockRecorder) GetChatClientPendingMarker(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatClientPendingMarker", reflect.TypeOf((*MockStore)(nil).GetChatClientPendingMarker), ctx, arg)
 }
 
 // GetChatFamilyMessageRecipient mocks base method.
@@ -1613,6 +1658,21 @@ func (m *MockStore) InsertChatClientPendingCall(ctx context.Context, arg forkdb.
 func (mr *MockStoreMockRecorder) InsertChatClientPendingCall(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertChatClientPendingCall", reflect.TypeOf((*MockStore)(nil).InsertChatClientPendingCall), ctx, arg)
+}
+
+// InsertChatClientPendingMarker mocks base method.
+func (m *MockStore) InsertChatClientPendingMarker(ctx context.Context, arg forkdb.InsertChatClientPendingMarkerParams) (forkdb.ChatClientPendingMarker, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InsertChatClientPendingMarker", ctx, arg)
+	ret0, _ := ret[0].(forkdb.ChatClientPendingMarker)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// InsertChatClientPendingMarker indicates an expected call of InsertChatClientPendingMarker.
+func (mr *MockStoreMockRecorder) InsertChatClientPendingMarker(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertChatClientPendingMarker", reflect.TypeOf((*MockStore)(nil).InsertChatClientPendingMarker), ctx, arg)
 }
 
 // InsertChatExcludedPluginPack mocks base method.
