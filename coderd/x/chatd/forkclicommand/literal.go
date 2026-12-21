@@ -111,6 +111,44 @@ func Parse(command string) ([]string, error) {
 	return args[2:], nil
 }
 
+// CalledTools returns the third word of every command in command, at any
+// depth, whose first three words are the literals coder, tool and that word.
+// It lets a caller reject a tool that must run alone when it appears inside
+// a larger command. It never admits anything: a call through another
+// program or a name built by expansion is not found, so the dispatcher must
+// still refuse such a tool. A command that does not parse, or is longer than
+// MaxCommandBytes, has none, so a caller must refuse those on its own.
+func CalledTools(command string) []string {
+	if len(command) > MaxCommandBytes {
+		return nil
+	}
+	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
+	file, err := parser.Parse(strings.NewReader(command), "")
+	if err != nil {
+		return nil
+	}
+	var names []string
+	syntax.Walk(file, func(node syntax.Node) bool {
+		call, ok := node.(*syntax.CallExpr)
+		if !ok || len(call.Args) < 3 {
+			return true
+		}
+		var words [3]string
+		for i := range words {
+			word, err := literal(call.Args[i])
+			if err != nil {
+				return true
+			}
+			words[i] = word
+		}
+		if words[0] == "coder" && words[1] == "tool" {
+			names = append(names, words[2])
+		}
+		return true
+	})
+	return names
+}
+
 func errorPos(err error) syntax.Pos {
 	if perr, ok := errors.AsType[syntax.ParseError](err); ok {
 		return perr.Pos
