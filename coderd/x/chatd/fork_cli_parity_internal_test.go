@@ -118,10 +118,10 @@ type forkCLIParityBase struct {
 	conn   *forkCLIParityConn
 }
 
-func newForkCLIParityBase(t *testing.T) *forkCLIParityBase {
+func newForkCLIParityBase(t *testing.T, opts ...internalTestServerOpt) *forkCLIParityBase {
 	t.Helper()
 	db, ps := dbtestutil.NewDB(t)
-	server := newInternalTestServer(t, db, ps, withInternalTestServerTransportFactory(&aibridgeTestFactory{}))
+	server := newInternalTestServer(t, db, ps, append([]internalTestServerOpt{withInternalTestServerTransportFactory(&aibridgeTestFactory{})}, opts...)...)
 	server.mcpHTTPClient = mcpclient.NewHTTPClient(nil, safedial.WithAllowedPrefixes(netip.MustParsePrefix("127.0.0.0/8")))
 	user, org, model := seedInternalChatDeps(t, db)
 	b := &forkCLIParityBase{server: server, db: db, user: user, org: org, model: model, conn: &forkCLIParityConn{}}
@@ -159,8 +159,18 @@ func (b *forkCLIParityBase) mcpServer(t *testing.T, orgID uuid.UUID, slug string
 
 func (b *forkCLIParityBase) rootChat(t *testing.T, planMode database.NullChatPlanMode, mcpServerIDs ...uuid.UUID) database.Chat {
 	t.Helper()
+	return b.rootChatWith(t, planMode, nil, mcpServerIDs...)
+}
+
+// rootChatWith runs seed on the new workspace agent before the chat is
+// created, so the chat pins what seed stores for the agent.
+func (b *forkCLIParityBase) rootChatWith(t *testing.T, planMode database.NullChatPlanMode, seed func(database.WorkspaceAgent), mcpServerIDs ...uuid.UUID) database.Chat {
+	t.Helper()
 	ctx := chatdTestContext(t)
 	workspace, build, agent := seedWorkspaceBinding(t, b.db, b.user.ID)
+	if seed != nil {
+		seed(agent)
+	}
 	opts := CreateOptions{
 		OrganizationID:     b.org.ID,
 		OwnerID:            b.user.ID,
@@ -253,16 +263,28 @@ type forkCLIParityModelOutcome struct {
 // full generation and commit path.
 func (p *forkCLIParity) runModel(t *testing.T, name, input string) forkCLIParityModelOutcome {
 	t.Helper()
+	results, outcome := p.runModelCalls(t, fantasy.ToolCallContent{ToolCallID: forkCLIParityModelCallID, ToolName: name, Input: input})
+	outcome.Result = results[forkCLIParityModelCallID]
+	return outcome
+}
+
+// runModelCalls runs calls as one model step, as runModel does, and returns
+// the result of each call by ID. The outcome's Result is unset.
+func (p *forkCLIParity) runModelCalls(t *testing.T, calls ...fantasy.ToolCallContent) (map[string]fantasy.ToolResultContent, forkCLIParityModelOutcome) {
+	t.Helper()
 	ctx := chatdTestContext(t)
 	starter := &taskStarter{server: p.server, opts: chatWorkerOptions{
 		Logger: slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
 		Clock:  quartz.NewReal(),
 	}}
 	startInput := chatWorkerTaskStartInput{ChatID: p.chat.ID}
-	content := []fantasy.Content{fantasy.ToolCallContent{ToolCallID: forkCLIParityModelCallID, ToolName: name, Input: input}}
+	content := make([]fantasy.Content, 0, len(calls))
+	for _, call := range calls {
+		content = append(content, call)
+	}
 	preflight, err := starter.admitStepToolCalls(ctx, startInput, p.env, content)
 	if err != nil {
-		return forkCLIParityModelOutcome{Err: err}
+		return nil, forkCLIParityModelOutcome{Err: err}
 	}
 	content = chathooks.ApplyAdmittedToolCalls(content, preflight)
 	pending := chathooks.PendingToolCalls(content)
@@ -322,12 +344,13 @@ func (p *forkCLIParity) runModel(t *testing.T, name, input string) forkCLIParity
 		}
 		chathooks.RestoreToolCallOrder(executed, unanswered)
 	}
+	results := map[string]fantasy.ToolResultContent{}
 	for _, block := range append(content, executed...) {
-		if result, ok := asToolResultContent(block); ok && result.ToolCallID == forkCLIParityModelCallID {
-			outcome.Result = result
+		if result, ok := asToolResultContent(block); ok {
+			results[result.ToolCallID] = result
 		}
 	}
-	return outcome
+	return results, outcome
 }
 
 // runCLI dispatches one script call under a grant minted for it.
