@@ -16,6 +16,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
@@ -347,7 +348,8 @@ func TestForkCLIClientPendingEnterRejects(t *testing.T) {
 // TestForkCLIClientPendingEnterDirectPath keeps the two entries apart.
 // EnterRequiresAction still counts only dynamic tool calls, so a pending
 // row opens nothing on it, and ForkEnterClientPending opens only on a row
-// that names the only outstanding call of the last assistant message.
+// that names the sole unanswered bash call of the last assistant message
+// and carries the digest of its persisted input.
 func TestForkCLIClientPendingEnterDirectPath(t *testing.T) {
 	t.Parallel()
 	store := newForkCLIPendingDB(t)
@@ -366,14 +368,37 @@ func TestForkCLIClientPendingEnterDirectPath(t *testing.T) {
 			return enter(tx, snapshot)
 		})
 	}
-	insert := func(t *testing.T, msg database.ChatMessage, providerCallID string) {
+	insert := func(t *testing.T, msg database.ChatMessage, providerCallID string, digest []byte) {
 		t.Helper()
 		ctx := testutil.Context(t, testutil.WaitShort)
 		_, err := store.fdb.InsertChatClientPendingCall(ctx, forkdb.InsertChatClientPendingCallParams{
 			ChatID: msg.ChatID, AssistantMessageID: msg.ID, ProviderCallID: providerCallID,
-			ToolName: "sdk_tool", Args: `{"name":"a","count":1}`, OriginalInputDigest: forkCLIDigest("x"), Now: time.Now(),
+			ToolName: "sdk_tool", Args: `{"name":"a","count":1}`, OriginalInputDigest: digest, Now: time.Now(),
 		})
 		require.NoError(t, err)
+	}
+	// persisted is the digest of the input of callID as the store holds msg.
+	persisted := func(t *testing.T, msg database.ChatMessage, callID string) []byte {
+		t.Helper()
+		for _, m := range store.history(t, msg.ChatID) {
+			if m.ID != msg.ID {
+				continue
+			}
+			parts, err := chatprompt.ParseContent(m)
+			require.NoError(t, err)
+			for _, part := range parts {
+				if part.Type == codersdk.ChatMessagePartTypeToolCall && part.ToolCallID == callID {
+					return forkCLIDigest(string(part.Args))
+				}
+			}
+		}
+		require.FailNow(t, "the message does not hold the call")
+		return nil
+	}
+	// pin inserts the row of callID with the digest of its persisted input.
+	pin := func(t *testing.T, msg database.ChatMessage, callID string) {
+		t.Helper()
+		insert(t, msg, callID, persisted(t, msg, callID))
 	}
 	sdkCall := func() fantasy.ToolCallContent {
 		return fantasy.ToolCallContent{ToolCallID: uuid.NewString(), ToolName: "sdk_tool", Input: `{"name":"a","count":1}`}
@@ -413,29 +438,50 @@ func TestForkCLIClientPendingEnterDirectPath(t *testing.T) {
 			store.assistant(t, chat.ID, forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand)))
 		}},
 		{name: "RowForOtherCall", setup: func(t *testing.T, chat database.Chat) {
-			msg := store.assistant(t, chat.ID, forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand)))
-			insert(t, msg, "call_else")
+			call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand))
+			msg := store.assistant(t, chat.ID, call)
+			insert(t, msg, "call_else", persisted(t, msg, call.ToolCallID))
 		}},
 		{name: "SecondOutstandingCall", setup: func(t *testing.T, chat database.Chat) {
 			call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand))
 			msg := store.assistant(t, chat.ID, call, otherCall)
-			insert(t, msg, call.ToolCallID)
+			pin(t, msg, call.ToolCallID)
 		}},
 		{name: "SecondDynamicCall", setup: func(t *testing.T, chat database.Chat) {
 			call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand))
 			msg := store.assistant(t, chat.ID, call, sdkCall())
-			insert(t, msg, call.ToolCallID)
+			pin(t, msg, call.ToolCallID)
 		}},
 		{name: "Answered", setup: func(t *testing.T, chat database.Chat) {
 			call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand))
 			msg := store.assistant(t, chat.ID, call)
-			insert(t, msg, call.ToolCallID)
+			pin(t, msg, call.ToolCallID)
 			store.answer(t, chat.ID, call)
+		}},
+		{name: "RowOnLocalCall", setup: func(t *testing.T, chat database.Chat) {
+			pin(t, store.assistant(t, chat.ID, otherCall), otherCall.ToolCallID)
+		}},
+		{name: "RowOnDynamicCall", setup: func(t *testing.T, chat database.Chat) {
+			call := sdkCall()
+			pin(t, store.assistant(t, chat.ID, call), call.ToolCallID)
+		}},
+		{name: "AnsweredSibling", setup: func(t *testing.T, chat database.Chat) {
+			call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand))
+			msg := store.assistant(t, chat.ID, call, otherCall)
+			pin(t, msg, call.ToolCallID)
+			store.answer(t, chat.ID, otherCall)
+		}},
+		{name: "WrongDigest", setup: func(t *testing.T, chat database.Chat) {
+			// The digest of the input the model sent, which jsonb respaces.
+			call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand))
+			msg := store.assistant(t, chat.ID, call)
+			require.NotEqual(t, persisted(t, msg, call.ToolCallID), forkCLIDigest(call.Input))
+			insert(t, msg, call.ToolCallID, forkCLIDigest(call.Input))
 		}},
 		{name: "RowOnEarlierStep", setup: func(t *testing.T, chat database.Chat) {
 			call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand))
 			msg := store.assistant(t, chat.ID, call)
-			insert(t, msg, call.ToolCallID)
+			pin(t, msg, call.ToolCallID)
 			store.answer(t, chat.ID, call)
 			store.assistant(t, chat.ID, forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand)))
 		}},
@@ -444,7 +490,7 @@ func TestForkCLIClientPendingEnterDirectPath(t *testing.T) {
 			store.assistant(t, chat.ID, call)
 			store.answer(t, chat.ID, call)
 			later := store.assistant(t, chat.ID, call)
-			insert(t, later, call.ToolCallID)
+			pin(t, later, call.ToolCallID)
 			store.softDelete(t, later)
 		}},
 	}
@@ -467,7 +513,7 @@ func TestForkCLIClientPendingEnterDirectPath(t *testing.T) {
 		t.Parallel()
 		chat := store.dynamicChat(t, newForkCLISDKTool())
 		call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand))
-		insert(t, store.assistant(t, chat.ID, call), call.ToolCallID)
+		pin(t, store.assistant(t, chat.ID, call), call.ToolCallID)
 		store.run(t, chat.ID)
 		got, err := attempt(t, chat.ID, enterFork)
 		require.NoError(t, err)
@@ -478,7 +524,7 @@ func TestForkCLIClientPendingEnterDirectPath(t *testing.T) {
 		t.Parallel()
 		chat := store.dynamicChat(t, newForkCLISDKTool())
 		call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand))
-		insert(t, store.assistant(t, chat.ID, call), call.ToolCallID)
+		pin(t, store.assistant(t, chat.ID, call), call.ToolCallID)
 		want := store.reload(t, chat.ID)
 		require.NotEqual(t, database.ChatStatusRunning, want.Status)
 		_, err := attempt(t, chat.ID, enterFork)
