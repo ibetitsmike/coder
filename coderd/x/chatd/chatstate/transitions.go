@@ -1464,7 +1464,7 @@ func (tx *Tx) Interrupt(input InterruptInput) (InterruptResult, error) {
 			FinishedInterruption: true,
 		}, nil
 	case StateA0, StateA1, StateA1P:
-		cancels, err := synthesizePendingToolCancellations(tx.ctx, tx.store, chat, reason, true)
+		cancels, err := tx.forkPendingToolCancellations(chat, from, TransitionInterrupt, reason)
 		if err != nil {
 			return InterruptResult{}, err
 		}
@@ -2066,7 +2066,7 @@ func (tx *Tx) CancelRequiresAction(input CancelRequiresActionInput) (CancelRequi
 	if reason == "" {
 		reason = "Tool execution timed out"
 	}
-	cancels, err := synthesizePendingToolCancellations(tx.ctx, tx.store, chat, reason, true)
+	cancels, err := tx.forkPendingToolCancellations(chat, from, TransitionCancelRequiresAction, reason)
 	if err != nil {
 		return CancelRequiresActionResult{}, err
 	}
