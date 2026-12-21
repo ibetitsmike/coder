@@ -20,6 +20,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/database/pubsub"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
@@ -32,6 +33,7 @@ const forkCLIPrivateArg = "private-arg"
 // forkCLIPendingDB is an isolated database with the rows a chat needs.
 type forkCLIPendingDB struct {
 	db    database.Store
+	ps    pubsub.Pubsub
 	fdb   forkdb.Store
 	user  database.User
 	org   database.Organization
@@ -40,11 +42,11 @@ type forkCLIPendingDB struct {
 
 func newForkCLIPendingDB(t *testing.T) *forkCLIPendingDB {
 	t.Helper()
-	db, _ := dbtestutil.NewDB(t)
+	db, ps := dbtestutil.NewDB(t)
 	fdb, err := forkdb.From(db)
 	require.NoError(t, err)
 	user, org, model := seedInternalChatDeps(t, db)
-	return &forkCLIPendingDB{db: db, fdb: fdb, user: user, org: org, model: model}
+	return &forkCLIPendingDB{db: db, ps: ps, fdb: fdb, user: user, org: org, model: model}
 }
 
 func (p *forkCLIPendingDB) chat(t *testing.T) database.Chat {
