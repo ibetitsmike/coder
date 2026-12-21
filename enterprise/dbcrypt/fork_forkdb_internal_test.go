@@ -2,14 +2,18 @@ package dbcrypt
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 )
@@ -212,4 +216,233 @@ func TestChatSecretAnswers(t *testing.T) {
 	require.Len(t, answers, 1)
 	require.Equal(t, value, answers[0].Value)
 	require.Equal(t, "call_1", answers[0].ToolCallID)
+}
+
+// pendingCallFixture holds a chat with an encrypting and a raw fork store
+// over one isolated database. crypt has no cipher when ciphers is empty.
+type pendingCallFixture struct {
+	rawDB   database.Store
+	sqlDB   *sql.DB
+	raw     forkdb.Store
+	fcrypt  forkdb.Store
+	crypt   *dbCrypt
+	ciphers []Cipher
+	chat    database.Chat
+}
+
+func newPendingCallFixture(t *testing.T, ciphers ...Cipher) *pendingCallFixture {
+	t.Helper()
+	rawDB, _, sqlDB := dbtestutil.NewDBWithSQLDB(t)
+	store, err := New(context.Background(), rawDB, ciphers...)
+	require.NoError(t, err)
+	crypt, ok := store.(*dbCrypt)
+	require.True(t, ok)
+	raw, err := forkdb.From(rawDB)
+	require.NoError(t, err)
+	fcrypt, err := forkdb.From(crypt)
+	require.NoError(t, err)
+	org, err := rawDB.GetDefaultOrganization(context.Background())
+	require.NoError(t, err)
+	owner := dbgen.User(t, rawDB, database.User{})
+	model := dbgen.ChatModelConfig(t, rawDB, database.ChatModelConfig{OrganizationID: org.ID})
+	chat := dbgen.Chat(t, rawDB, database.Chat{OrganizationID: org.ID, OwnerID: owner.ID, LastModelConfigID: model.ID})
+	return &pendingCallFixture{rawDB: rawDB, sqlDB: sqlDB, raw: raw, fcrypt: fcrypt, crypt: crypt, ciphers: ciphers, chat: chat}
+}
+
+func (f *pendingCallFixture) message(t *testing.T) database.ChatMessage {
+	t.Helper()
+	return dbgen.ChatMessage(t, f.rawDB, database.ChatMessage{ChatID: f.chat.ID, Role: database.ChatMessageRoleAssistant})
+}
+
+func (f *pendingCallFixture) params(msg database.ChatMessage, args string) forkdb.InsertChatClientPendingCallParams {
+	digest := sha256.Sum256([]byte(`{"command":"coder navigate /"}`))
+	return forkdb.InsertChatClientPendingCallParams{
+		ProviderCallID:      "call_1",
+		ToolName:            "coder_navigate",
+		Args:                args,
+		OriginalInputDigest: digest[:],
+		Now:                 dbtime.Now(),
+		ChatID:              f.chat.ID,
+		AssistantMessageID:  msg.ID,
+	}
+}
+
+func getPendingCall(store forkdb.Store, chatID uuid.UUID, msg database.ChatMessage) (forkdb.ChatClientPendingCall, error) {
+	return store.GetChatClientPendingCall(context.Background(), forkdb.GetChatClientPendingCallParams{ChatID: chatID, AssistantMessageID: msg.ID})
+}
+
+// requireStoredEncrypted checks that the raw row holds args encrypted with
+// the primary cipher.
+func (f *pendingCallFixture) requireStoredEncrypted(t *testing.T, msg database.ChatMessage, args string) {
+	t.Helper()
+	stored, err := getPendingCall(f.raw, f.chat.ID, msg)
+	require.NoError(t, err)
+	require.Equal(t, f.ciphers[0].HexDigest(), stored.ArgsKeyID.String)
+	require.NotEqual(t, args, stored.Args)
+	requireEncryptedEquals(t, f.ciphers[0], stored.Args, args)
+}
+
+func TestChatClientPendingCalls(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// Every valid JSON object keeps its exact bytes, including values that
+	// jsonb rejects, a lone surrogate, duplicate keys and outer spacing.
+	accepted := map[string]string{
+		"spaced":          `{"b": 1,  "a":[2]}`,
+		"escaped nul":     `{"s":"a\u0000b"}`,
+		"huge number":     `{"n":1e200000}`,
+		"lone surrogate":  `{"s":"\ud800"}`,
+		"duplicate keys":  `{"a":1,"a":2}`,
+		"outer spacing":   " \t\r\n{\"a\":\"\\/\"} \n",
+		"exactly 256 KiB": `{"a":"` + strings.Repeat("x", forkdb.MaxChatClientPendingCallArgsBytes-8) + `"}`,
+	}
+
+	t.Run("EncryptedRoundtrip", func(t *testing.T) {
+		t.Parallel()
+		f := newPendingCallFixture(t, initCipher(t))
+		for name, args := range accepted {
+			msg := f.message(t)
+			call, err := f.fcrypt.InsertChatClientPendingCall(ctx, f.params(msg, args))
+			require.NoError(t, err, name)
+			require.Equal(t, args, call.Args, name)
+			require.Equal(t, f.ciphers[0].HexDigest(), call.ArgsKeyID.String, name)
+			f.requireStoredEncrypted(t, msg, args)
+			got, err := getPendingCall(f.fcrypt, f.chat.ID, msg)
+			require.NoError(t, err, name)
+			require.Equal(t, call, got, name)
+		}
+	})
+
+	t.Run("PlaintextRoundtrip", func(t *testing.T) {
+		t.Parallel()
+		f := newPendingCallFixture(t)
+		for name, args := range accepted {
+			msg := f.message(t)
+			params := f.params(msg, args)
+			// A key the caller sets is dropped, so plaintext never claims
+			// one. This key is not in dbcrypt_keys, so keeping it would
+			// fail the insert.
+			params.ArgsKeyID = sql.NullString{String: "caller-key", Valid: true}
+			call, err := f.fcrypt.InsertChatClientPendingCall(ctx, params)
+			require.NoError(t, err, name)
+			require.Equal(t, args, call.Args, name)
+			require.False(t, call.ArgsKeyID.Valid, name)
+			stored, err := getPendingCall(f.raw, f.chat.ID, msg)
+			require.NoError(t, err, name)
+			require.Equal(t, call, stored, name)
+		}
+	})
+
+	// The args are checked before encryption, with or without a cipher,
+	// and the error never holds them.
+	t.Run("InvalidArgs", func(t *testing.T) {
+		t.Parallel()
+		for _, ciphers := range [][]Cipher{{initCipher(t)}, nil} {
+			withCipher := len(ciphers) > 0
+			f := newPendingCallFixture(t, ciphers...)
+			for name, args := range map[string]string{
+				"empty":        ``,
+				"blank":        ` `,
+				"null":         `null`,
+				"array":        `[{"a":1}]`,
+				"string":       `"{}"`,
+				"malformed":    `{"secret":`,
+				"trailing":     `{"secret":1} x`,
+				"invalid utf8": "{\"secret\":\"\xff\"}",
+				"raw nul":      "{\"secret\":\"\x00\"}",
+				"oversized":    `{"secret":"` + strings.Repeat("x", forkdb.MaxChatClientPendingCallArgsBytes-12) + `"}`,
+			} {
+				msg := f.message(t)
+				_, err := f.fcrypt.InsertChatClientPendingCall(ctx, f.params(msg, args))
+				require.ErrorIs(t, err, forkdb.ErrInvalidChatClientPendingCallArgs, "%s, cipher %t", name, withCipher)
+				require.NotContains(t, err.Error(), "secret", name)
+				_, err = getPendingCall(f.raw, f.chat.ID, msg)
+				require.ErrorIs(t, err, sql.ErrNoRows, "%s inserts no row", name)
+			}
+		}
+	})
+
+	t.Run("ConflictAndCleanup", func(t *testing.T) {
+		t.Parallel()
+		f := newPendingCallFixture(t, initCipher(t))
+		msg := f.message(t)
+		const args = `{"command":"first"}`
+		first, err := f.fcrypt.InsertChatClientPendingCall(ctx, f.params(msg, args))
+		require.NoError(t, err)
+
+		// A retry and a conflict return no row, and the first row holds.
+		_, err = f.fcrypt.InsertChatClientPendingCall(ctx, f.params(msg, args))
+		require.ErrorIs(t, err, sql.ErrNoRows, "a retry")
+		_, err = f.fcrypt.InsertChatClientPendingCall(ctx, f.params(msg, `{"command":"second"}`))
+		require.ErrorIs(t, err, sql.ErrNoRows, "a conflict")
+		got, err := getPendingCall(f.fcrypt, f.chat.ID, msg)
+		require.NoError(t, err)
+		require.Equal(t, first, got)
+		f.requireStoredEncrypted(t, msg, args)
+
+		// A deleted message hides its row, and Delete still removes it.
+		_, err = f.sqlDB.ExecContext(ctx, "UPDATE chat_messages SET deleted = true WHERE id = $1", msg.ID)
+		require.NoError(t, err)
+		_, err = getPendingCall(f.fcrypt, f.chat.ID, msg)
+		require.ErrorIs(t, err, sql.ErrNoRows)
+		n, err := f.fcrypt.DeleteChatClientPendingCall(ctx, forkdb.DeleteChatClientPendingCallParams{ChatID: f.chat.ID, AssistantMessageID: msg.ID, ProviderCallID: "call_1"})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+		var left int
+		require.NoError(t, f.sqlDB.QueryRowContext(ctx, "SELECT count(*) FROM chat_client_pending_calls WHERE assistant_message_id = $1", msg.ID).Scan(&left))
+		require.Zero(t, left)
+	})
+
+	// A row the cipher cannot decrypt fails the read, and the error holds
+	// neither the stored bytes nor plaintext.
+	t.Run("DecryptFailure", func(t *testing.T) {
+		t.Parallel()
+		f := newPendingCallFixture(t, initCipher(t))
+		for name, stored := range map[string]string{
+			"wrong ciphertext": fakeBase64RandomData(t, 64),
+			"not base64":       "not-base64!",
+		} {
+			msg := f.message(t)
+			params := f.params(msg, stored)
+			params.ArgsKeyID = sql.NullString{String: f.ciphers[0].HexDigest(), Valid: true}
+			_, err := f.raw.InsertChatClientPendingCall(ctx, params)
+			require.NoError(t, err, name)
+			_, err = getPendingCall(f.fcrypt, f.chat.ID, msg)
+			var derr *DecryptFailedError
+			require.ErrorAs(t, err, &derr, name)
+			require.NotContains(t, err.Error(), stored, name)
+		}
+	})
+
+	t.Run("InTx", func(t *testing.T) {
+		t.Parallel()
+		f := newPendingCallFixture(t, initCipher(t))
+		const args = `{"command":"tx"}`
+		rolledBack, committed := f.message(t), f.message(t)
+		errRollback := xerrors.New("roll back")
+		err := forkdb.InTx(f.crypt, func(_ database.Store, ftx forkdb.Store) error {
+			call, err := ftx.InsertChatClientPendingCall(ctx, f.params(rolledBack, args))
+			require.NoError(t, err)
+			require.Equal(t, args, call.Args)
+			return errRollback
+		}, nil)
+		require.ErrorIs(t, err, errRollback)
+		_, err = getPendingCall(f.raw, f.chat.ID, rolledBack)
+		require.ErrorIs(t, err, sql.ErrNoRows, "a rolled back insert leaves no row")
+
+		err = forkdb.InTx(f.crypt, func(_ database.Store, ftx forkdb.Store) error {
+			if _, err := ftx.InsertChatClientPendingCall(ctx, f.params(committed, args)); err != nil {
+				return err
+			}
+			got, err := getPendingCall(ftx, f.chat.ID, committed)
+			if err != nil {
+				return err
+			}
+			require.Equal(t, args, got.Args)
+			return nil
+		}, nil)
+		require.NoError(t, err)
+		f.requireStoredEncrypted(t, committed, args)
+	})
 }

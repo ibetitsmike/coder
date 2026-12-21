@@ -1,11 +1,14 @@
 package dbcrypt_test
 
 // This file is fork code: it checks that the key commands handle
-// chat_secret_answers and plugins, whose key references would otherwise
-// block revoking the key.
+// chat_secret_answers, plugins and chat_client_pending_calls, whose key
+// references would otherwise block revoking the key.
 
 import (
+	"crypto/sha256"
+	"database/sql"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -15,6 +18,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/enterprise/dbcrypt"
 )
 
 // insertChatSecretAnswers stores n answers with value through store, so they
@@ -193,5 +197,137 @@ func TestPluginConfigsKeyCommands(t *testing.T) {
 		plain := rawPlugins(t, f.rawDB, plainOrgID)
 		require.Len(t, plain, 1)
 		require.Equal(t, config, plain[0].Config)
+	})
+}
+
+// insertPendingCalls stores n pending calls with args through store, so they
+// are encrypted when store is a dbcrypt store, and returns the chat's ID. The
+// message of the first call is deleted afterwards: readers hide its row, but
+// it still references the key.
+func insertPendingCalls(t *testing.T, rawDB database.Store, sqlDB *sql.DB, store database.Store, args string, n int) uuid.UUID {
+	t.Helper()
+	ctx := t.Context()
+	org, err := rawDB.GetDefaultOrganization(ctx)
+	require.NoError(t, err)
+	owner := dbgen.User(t, rawDB, database.User{})
+	model := dbgen.ChatModelConfig(t, rawDB, database.ChatModelConfig{OrganizationID: org.ID})
+	chat := dbgen.Chat(t, rawDB, database.Chat{OrganizationID: org.ID, OwnerID: owner.ID, LastModelConfigID: model.ID})
+	fdb, err := forkdb.From(store)
+	require.NoError(t, err)
+	digest := sha256.Sum256([]byte(`{"command":"coder navigate /"}`))
+	var first int64
+	for i := range n {
+		msg := dbgen.ChatMessage(t, rawDB, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
+		if i == 0 {
+			first = msg.ID
+		}
+		_, err := fdb.InsertChatClientPendingCall(ctx, forkdb.InsertChatClientPendingCallParams{
+			ProviderCallID:      fmt.Sprintf("call_%d", i),
+			ToolName:            "coder_navigate",
+			Args:                args,
+			OriginalInputDigest: digest[:],
+			Now:                 dbtime.Now(),
+			ChatID:              chat.ID,
+			AssistantMessageID:  msg.ID,
+		})
+		require.NoError(t, err)
+	}
+	_, err = sqlDB.ExecContext(ctx, "UPDATE chat_messages SET deleted = true WHERE id = $1", first)
+	require.NoError(t, err)
+	return chat.ID
+}
+
+// rawPendingCalls returns the stored pending calls of the chat, including
+// the rows of deleted messages.
+func rawPendingCalls(t *testing.T, sqlDB *sql.DB, chatID uuid.UUID) []forkdb.ChatClientPendingCall {
+	t.Helper()
+	rows, err := sqlDB.QueryContext(t.Context(),
+		"SELECT assistant_message_id, args, args_key_id FROM chat_client_pending_calls WHERE chat_id = $1 ORDER BY assistant_message_id", chatID)
+	require.NoError(t, err)
+	defer rows.Close()
+	var calls []forkdb.ChatClientPendingCall
+	for rows.Next() {
+		var call forkdb.ChatClientPendingCall
+		require.NoError(t, rows.Scan(&call.AssistantMessageID, &call.Args, &call.ArgsKeyID))
+		calls = append(calls, call)
+	}
+	require.NoError(t, rows.Err())
+	return calls
+}
+
+func TestChatClientPendingCallsKeyCommands(t *testing.T) {
+	t.Parallel()
+	// The largest args, with an escaped U+0000 and spacing that must
+	// survive byte for byte.
+	args := `{ "s":"\u0000", "pad":"` + strings.Repeat("x", forkdb.MaxChatClientPendingCallArgsBytes-26) + `" }`
+	require.Len(t, args, forkdb.MaxChatClientPendingCallArgsBytes)
+
+	t.Run("Rotate", func(t *testing.T) {
+		t.Parallel()
+		f := newRotateFixture(t)
+		// More calls than one page of the key commands.
+		const count = 17
+		chatID := insertPendingCalls(t, f.rawDB, f.sqlDB, f.cryptDBA, args, count)
+
+		f.rotate(t)
+
+		calls := rawPendingCalls(t, f.sqlDB, chatID)
+		require.Len(t, calls, count)
+		for _, call := range calls {
+			require.Equal(t, f.cipherB.HexDigest(), call.ArgsKeyID.String)
+			require.Equal(t, args, decryptRawString(t, f.cipherB, call.Args))
+		}
+	})
+
+	// DecryptErr: a call encrypted with a key that Rotate is not given
+	// fails the rotation, which keeps the row and names no args.
+	t.Run("DecryptErr", func(t *testing.T) {
+		t.Parallel()
+		f := newRotateFixture(t)
+		cipherC := newCipher(t)
+		const args = `{"command":"secret-args"}`
+		chatID := insertPendingCalls(t, f.rawDB, f.sqlDB, f.registerCipher(t, cipherC), args, 1)
+
+		err := f.rotateErr(t)
+		var derr *dbcrypt.DecryptFailedError
+		require.ErrorAs(t, err, &derr)
+		require.NotContains(t, err.Error(), "secret-args")
+
+		calls := rawPendingCalls(t, f.sqlDB, chatID)
+		require.Len(t, calls, 1)
+		require.Equal(t, cipherC.HexDigest(), calls[0].ArgsKeyID.String)
+		require.Equal(t, args, decryptRawString(t, cipherC, calls[0].Args))
+	})
+
+	t.Run("Decrypt", func(t *testing.T) {
+		t.Parallel()
+		f := newDecryptFixture(t)
+		chatID := insertPendingCalls(t, f.rawDB, f.sqlDB, f.cryptDBA, args, 2)
+
+		f.decrypt(t)
+
+		calls := rawPendingCalls(t, f.sqlDB, chatID)
+		require.Len(t, calls, 2)
+		for _, call := range calls {
+			require.False(t, call.ArgsKeyID.Valid)
+			require.Equal(t, args, call.Args)
+		}
+	})
+
+	t.Run("Delete", func(t *testing.T) {
+		t.Parallel()
+		f := newDeleteFixture(t)
+		encryptedChatID := insertPendingCalls(t, f.rawDB, f.sqlDB, f.cryptDBA, args, 2)
+		plainChatID := insertPendingCalls(t, f.rawDB, f.sqlDB, f.rawDB, args, 2)
+
+		f.delete(t)
+
+		requireAllKeysRevoked(f.ctx, t, f.rawDB)
+		require.Empty(t, rawPendingCalls(t, f.sqlDB, encryptedChatID))
+		plain := rawPendingCalls(t, f.sqlDB, plainChatID)
+		require.Len(t, plain, 2)
+		for _, call := range plain {
+			require.Equal(t, args, call.Args)
+		}
 	})
 }

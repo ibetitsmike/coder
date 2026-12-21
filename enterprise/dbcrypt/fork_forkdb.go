@@ -25,9 +25,10 @@ func (db *dbCrypt) ForkWrap(s forkdb.Store) forkdb.Store {
 	return &forkCrypt{crypt: db, Store: s}
 }
 
-// forkCrypt encrypts plugins.config and chat_secret_answers.value. Queries
-// that return no secret pass through the embedded store, for example
-// RenewPluginLeases, which returns only ids and updated_at.
+// forkCrypt encrypts plugins.config, chat_secret_answers.value and
+// chat_client_pending_calls.args. Queries that return no secret pass through
+// the embedded store, for example RenewPluginLeases, which returns only ids
+// and updated_at, and DeleteChatClientPendingCall.
 type forkCrypt struct {
 	crypt *dbCrypt
 	forkdb.Store
@@ -129,6 +130,42 @@ func (db *forkCrypt) InsertChatSecretAnswer(ctx context.Context, params forkdb.I
 		return err
 	}
 	return db.Store.InsertChatSecretAnswer(ctx, params)
+}
+
+// InsertChatClientPendingCall validates the plaintext args before it
+// encrypts them, because the CHECK of the table only bounds the length of
+// ciphertext. It validates without a cipher too, so a caller sees the same
+// error either way. Each insert encrypts with a new nonce, so a caller tells
+// a retry from a conflict by the decrypted args that
+// GetChatClientPendingCall returns, never by the stored bytes.
+func (db *forkCrypt) InsertChatClientPendingCall(ctx context.Context, params forkdb.InsertChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
+	if err := forkdb.ValidateChatClientPendingCallArgs(params.Args); err != nil {
+		return forkdb.ChatClientPendingCall{}, err
+	}
+	// Only encryptField sets the key, so plaintext never claims one.
+	params.ArgsKeyID = sql.NullString{}
+	if err := db.crypt.encryptField(&params.Args, &params.ArgsKeyID); err != nil {
+		return forkdb.ChatClientPendingCall{}, err
+	}
+	call, err := db.Store.InsertChatClientPendingCall(ctx, params)
+	if err != nil {
+		return forkdb.ChatClientPendingCall{}, err
+	}
+	if err := db.crypt.decryptField(&call.Args, call.ArgsKeyID); err != nil {
+		return forkdb.ChatClientPendingCall{}, err
+	}
+	return call, nil
+}
+
+func (db *forkCrypt) GetChatClientPendingCall(ctx context.Context, params forkdb.GetChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
+	call, err := db.Store.GetChatClientPendingCall(ctx, params)
+	if err != nil {
+		return forkdb.ChatClientPendingCall{}, err
+	}
+	if err := db.crypt.decryptField(&call.Args, call.ArgsKeyID); err != nil {
+		return forkdb.ChatClientPendingCall{}, err
+	}
+	return call, nil
 }
 
 func (db *forkCrypt) GetChatSecretAnswersByChatID(ctx context.Context, chatID uuid.UUID) ([]forkdb.ChatSecretAnswer, error) {
