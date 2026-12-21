@@ -4,7 +4,8 @@ package chatstate
 // row of a client control action (#724). chatd's enterClientPending calls it
 // in the transaction that inserts the row, and nothing at runtime calls that
 // yet. forkPendingToolCancellations closes that call on timeout and
-// interrupt.
+// interrupt, and forkDropClientPending drops the row when another
+// transition closes every call.
 
 import (
 	"crypto/sha256"
@@ -72,6 +73,25 @@ func (tx *Tx) ForkEnterClientPending(input EnterRequiresActionInput) (EnterRequi
 // forkClientPendingBashTool is chatd's forkCLIBashToolName. chatstate does
 // not import the chatd runtime, so the name is a literal here.
 const forkClientPendingBashTool = "bash"
+
+// forkDropClientPending deletes every pending client row of chat, in the
+// transaction of the caller. The transitions that close every outstanding
+// call, and ReconcileInvalidState, call it, so no row outlives the
+// requires_action state it parks. It writes no result: the upstream
+// cancellations of the caller stay as they are. It also deletes a row of a
+// deleted message and a row that names another call or input, because
+// these are the paths that recover a chat, and it reads no args, so a row
+// dbcrypt cannot decrypt does not block them.
+func (tx *Tx) forkDropClientPending(chatID uuid.UUID) error {
+	fdb, err := forkdb.From(tx.store)
+	if err != nil {
+		return xerrors.Errorf("fork queries: %w", err)
+	}
+	if _, err := fdb.DeleteChatClientPendingCalls(tx.ctx, chatID); err != nil {
+		return xerrors.Errorf("delete the pending client rows: %w", err)
+	}
+	return nil
+}
 
 // forkClientPendingOutstanding reports whether the last live assistant
 // message of chat holds the call of a pending client row. The row must name

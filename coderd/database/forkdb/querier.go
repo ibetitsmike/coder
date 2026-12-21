@@ -83,6 +83,10 @@ type Querier interface {
 	// DeleteChatClientPendingCall removes a pending row. It also removes the row
 	// of a deleted message, so cleanup works after an edit.
 	DeleteChatClientPendingCall(ctx context.Context, arg DeleteChatClientPendingCallParams) (int64, error)
+	// DeleteChatClientPendingCalls removes every pending row of a chat, those of
+	// deleted messages too. It reads no args, so a row dbcrypt cannot decrypt
+	// does not block it.
+	DeleteChatClientPendingCalls(ctx context.Context, chatID uuid.UUID) (int64, error)
 	DeleteChatExcludedPluginPack(ctx context.Context, arg DeleteChatExcludedPluginPackParams) error
 	DeleteChatFamilyMessagesBefore(ctx context.Context, arg DeleteChatFamilyMessagesBeforeParams) error
 	// DeleteChatNote deletes a note and returns the number of deleted notes.

@@ -711,6 +711,9 @@ func (tx *Tx) sendMessageDirect(chat database.Chat, input SendMessageInput) (Sen
 	if err != nil {
 		return SendMessageResult{}, err
 	}
+	if err := tx.forkDropClientPending(chat.ID); err != nil {
+		return SendMessageResult{}, err
+	}
 	inserted, err := tx.insertMessages(append(cancels, input.Message))
 	if err != nil {
 		return SendMessageResult{}, xerrors.Errorf("insert direct user message: %w", err)
@@ -880,6 +883,9 @@ func (tx *Tx) EditMessage(input EditMessageInput) (EditMessageResult, error) {
 	}
 	cancels, err := synthesizePendingToolCancellations(tx.ctx, tx.store, chat, "Tool execution interrupted by message edit", false)
 	if err != nil {
+		return EditMessageResult{}, err
+	}
+	if err := tx.forkDropClientPending(chat.ID); err != nil {
 		return EditMessageResult{}, err
 	}
 	cancellationMessages, err := tx.insertMessages(cancels)
@@ -1293,6 +1299,9 @@ func (tx *Tx) promoteQueuedRows(chat database.Chat, rows []database.ChatQueuedMe
 	if err != nil {
 		return database.Chat{}, queuedDelivery{}, err
 	}
+	if err := tx.forkDropClientPending(chat.ID); err != nil {
+		return database.Chat{}, queuedDelivery{}, err
+	}
 	d, err := tx.deliverQueuedRows(chat, cancels, rows)
 	if err != nil {
 		return database.Chat{}, queuedDelivery{}, err
@@ -1504,6 +1513,9 @@ func (tx *Tx) finishUnownedInterruption(chat database.Chat, reason string) (unow
 	}
 	cancels, err := synthesizePendingToolCancellations(tx.ctx, tx.store, chat, reason, false)
 	if err != nil {
+		return unownedInterruption{}, err
+	}
+	if err := tx.forkDropClientPending(chat.ID); err != nil {
 		return unownedInterruption{}, err
 	}
 	finished, err := tx.FinishInterruption(FinishInterruptionInput{PartialMessages: cancels})
@@ -2128,6 +2140,9 @@ func (tx *Tx) ReconcileInvalidState(input ReconcileInvalidStateInput) (Reconcile
 	}
 	cancels, err := synthesizePendingToolCancellations(tx.ctx, tx.store, chat, reason, true)
 	if err != nil {
+		return ReconcileInvalidStateResult{}, err
+	}
+	if err := tx.forkDropClientPending(chat.ID); err != nil {
 		return ReconcileInvalidStateResult{}, err
 	}
 	var inserted []database.ChatMessage
