@@ -496,13 +496,7 @@ func TestForkCLIClientPendingCompleteDirect(t *testing.T) {
 func TestForkCLIClientPendingCompleteForeignSnapshot(t *testing.T) {
 	t.Parallel()
 	store := newForkCLICleanupDB(t)
-	snapshot := func(t *testing.T, chatID uuid.UUID) *chatstate.ChatSnapshot {
-		t.Helper()
-		ctx := testutil.Context(t, testutil.WaitShort)
-		queue, err := chatstate.LoadQueueState(ctx, store.db, chatID)
-		require.NoError(t, err)
-		return &chatstate.ChatSnapshot{Chat: store.reload(t, chatID), Queue: queue}
-	}
+	snapshot := store.snapshot
 	t.Run("Complete", func(t *testing.T) {
 		t.Parallel()
 		a, b := store.cancelFixture(t), store.cancelFixture(t)

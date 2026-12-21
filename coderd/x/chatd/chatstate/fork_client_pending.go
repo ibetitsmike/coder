@@ -261,13 +261,18 @@ const forkClientPendingBashTool = "bash"
 // cancellations of the caller stay as they are. It also deletes a row of a
 // deleted message and a row that names another call or input, because
 // these are the paths that recover a chat, and it reads no args, so a row
-// dbcrypt cannot decrypt does not block them.
-func (tx *Tx) forkDropClientPending(chatID uuid.UUID) error {
+// dbcrypt cannot decrypt does not block them. A snapshot of another chat
+// than the locked one fails with [ErrInvalidState], which rolls back the
+// upstream writes of the caller with it.
+func (tx *Tx) forkDropClientPending(chat database.Chat) error {
+	if chat.ID != tx.chatID {
+		return xerrors.Errorf("drop the pending client rows: the snapshot is for another chat: %w", ErrInvalidState)
+	}
 	fdb, err := forkdb.From(tx.store)
 	if err != nil {
 		return xerrors.Errorf("fork queries: %w", err)
 	}
-	if _, err := fdb.DeleteChatClientPendingCalls(tx.ctx, chatID); err != nil {
+	if _, err := fdb.DeleteChatClientPendingCalls(tx.ctx, tx.chatID); err != nil {
 		return xerrors.Errorf("delete the pending client rows: %w", err)
 	}
 	return nil
@@ -367,8 +372,12 @@ func (tx *Tx) forkClientPendingLookup(chat database.Chat) (forkClientPendingCall
 // already, for example after dbcrypt deleted the encrypted rows, and the
 // call is still canceled so the chat cannot stay in requires_action. A row
 // that names another call or input fails closed with [ErrInvalidState] and
-// writes nothing.
+// writes nothing, and so does a snapshot of another chat than the locked
+// one.
 func (tx *Tx) forkPendingToolCancellations(chat database.Chat, from ExecutionState, transition Transition, reason string) ([]Message, error) {
+	if err := tx.forkRequireTxChat(transition, chat, from); err != nil {
+		return nil, err
+	}
 	var pending forkClientPendingCall
 	var ok bool
 	if chat.Status == database.ChatStatusRequiresAction {

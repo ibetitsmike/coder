@@ -711,7 +711,7 @@ func (tx *Tx) sendMessageDirect(chat database.Chat, input SendMessageInput) (Sen
 	if err != nil {
 		return SendMessageResult{}, err
 	}
-	if err := tx.forkDropClientPending(chat.ID); err != nil {
+	if err := tx.forkDropClientPending(chat); err != nil {
 		return SendMessageResult{}, err
 	}
 	inserted, err := tx.insertMessages(append(cancels, input.Message))
@@ -885,7 +885,7 @@ func (tx *Tx) EditMessage(input EditMessageInput) (EditMessageResult, error) {
 	if err != nil {
 		return EditMessageResult{}, err
 	}
-	if err := tx.forkDropClientPending(chat.ID); err != nil {
+	if err := tx.forkDropClientPending(chat); err != nil {
 		return EditMessageResult{}, err
 	}
 	cancellationMessages, err := tx.insertMessages(cancels)
@@ -1299,7 +1299,7 @@ func (tx *Tx) promoteQueuedRows(chat database.Chat, rows []database.ChatQueuedMe
 	if err != nil {
 		return database.Chat{}, queuedDelivery{}, err
 	}
-	if err := tx.forkDropClientPending(chat.ID); err != nil {
+	if err := tx.forkDropClientPending(chat); err != nil {
 		return database.Chat{}, queuedDelivery{}, err
 	}
 	d, err := tx.deliverQueuedRows(chat, cancels, rows)
@@ -1515,7 +1515,7 @@ func (tx *Tx) finishUnownedInterruption(chat database.Chat, reason string) (unow
 	if err != nil {
 		return unownedInterruption{}, err
 	}
-	if err := tx.forkDropClientPending(chat.ID); err != nil {
+	if err := tx.forkDropClientPending(chat); err != nil {
 		return unownedInterruption{}, err
 	}
 	finished, err := tx.FinishInterruption(FinishInterruptionInput{PartialMessages: cancels})
@@ -2145,7 +2145,7 @@ func (tx *Tx) ReconcileInvalidState(input ReconcileInvalidStateInput) (Reconcile
 	if err != nil {
 		return ReconcileInvalidStateResult{}, err
 	}
-	if err := tx.forkDropClientPending(chat.ID); err != nil {
+	if err := tx.forkDropClientPending(chat); err != nil {
 		return ReconcileInvalidStateResult{}, err
 	}
 	var inserted []database.ChatMessage
