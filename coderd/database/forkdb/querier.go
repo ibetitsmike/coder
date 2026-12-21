@@ -32,6 +32,21 @@ type Querier interface {
 	// @wakeup_id narrows the watches when set. The agent stops its output watch
 	// when none does.
 	ChatProcessWatchTakesLines(ctx context.Context, arg ChatProcessWatchTakesLinesParams) (bool, error)
+	// ClaimChatClientPendingMarkerPost writes the post claim of a marker once.
+	// The caller passes a new server generated id. It claims only a marker with
+	// no claim, of a live assistant message of the chat, that names the provider
+	// call and original input digest, while a pending row of that message names
+	// the same call and digest. It reads no args, so it needs no dbcrypt key,
+	// and it stores no result or args. It never overwrites or clears a claim: a
+	// second claim, a mismatch, a deleted message or a missing pending row
+	// returns no row, which means no winner. Concurrent claims wait on the
+	// marker's row lock, so exactly one wins, and a claim that rolls back
+	// leaves the marker unclaimed. It locks the pending row FOR SHARE, so a
+	// delete of the row that commits first makes it claim nothing, and a later
+	// delete waits for it. It takes the pending row before the marker, in the
+	// order the chatstate deletes take them. The nil UUID fails the column
+	// check.
+	ClaimChatClientPendingMarkerPost(ctx context.Context, arg ClaimChatClientPendingMarkerPostParams) (ChatClientPendingMarker, error)
 	// Claims the open process watches of active wake-ups that no exit or loss
 	// ended and that nobody asked the agent about since @recheck_before: those
 	// whose spec rechecked_at, or creation without one, is older. The claim
@@ -87,11 +102,11 @@ type Querier interface {
 	// deleted messages too. It reads no args, so a row dbcrypt cannot decrypt
 	// does not block it.
 	DeleteChatClientPendingCalls(ctx context.Context, chatID uuid.UUID) (int64, error)
-	// DeleteChatClientPendingMarker removes a marker. It also removes the marker
-	// of a deleted message, so cleanup works after an edit.
+	// DeleteChatClientPendingMarker removes a marker, claimed or not. It also
+	// removes the marker of a deleted message, so cleanup works after an edit.
 	DeleteChatClientPendingMarker(ctx context.Context, arg DeleteChatClientPendingMarkerParams) (int64, error)
-	// DeleteChatClientPendingMarkers removes every marker of a chat, those of
-	// deleted messages too.
+	// DeleteChatClientPendingMarkers removes every marker of a chat, claimed or
+	// not, those of deleted messages too.
 	DeleteChatClientPendingMarkers(ctx context.Context, chatID uuid.UUID) (int64, error)
 	DeleteChatExcludedPluginPack(ctx context.Context, arg DeleteChatExcludedPluginPackParams) error
 	DeleteChatFamilyMessagesBefore(ctx context.Context, arg DeleteChatFamilyMessagesBeforeParams) error
