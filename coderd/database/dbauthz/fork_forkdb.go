@@ -509,6 +509,15 @@ func (f *forkQuerier) InsertChatClientPendingCall(ctx context.Context, arg forkd
 	return f.db.InsertChatClientPendingCall(ctx, arg)
 }
 
+// ClaimChatClientPendingMarkerPost authorizes as an update of the owning
+// chat, like the marker it claims.
+func (f *forkQuerier) ClaimChatClientPendingMarkerPost(ctx context.Context, arg forkdb.ClaimChatClientPendingMarkerPostParams) (forkdb.ChatClientPendingMarker, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatClientPendingMarker{}, err
+	}
+	return f.db.ClaimChatClientPendingMarkerPost(ctx, arg)
+}
+
 // DeleteChatClientPendingMarker authorizes as an update of the owning chat.
 func (f *forkQuerier) DeleteChatClientPendingMarker(ctx context.Context, arg forkdb.DeleteChatClientPendingMarkerParams) (int64, error) {
 	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {

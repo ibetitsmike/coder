@@ -337,6 +337,64 @@ func TestChatClientPendingCallsKeyCommands(t *testing.T) {
 		require.Equal(t, 2, rawPendingMarkers(t, f.sqlDB, encryptedChatID))
 		require.Equal(t, 2, rawPendingMarkers(t, f.sqlDB, plainChatID))
 	})
+
+	// DeleteKeepsPostClaim: the delete keeps a claimed marker and its claim,
+	// and a marker whose payload it removed can no longer be claimed.
+	t.Run("DeleteKeepsPostClaim", func(t *testing.T) {
+		t.Parallel()
+		f := newDeleteFixture(t)
+		chatID := insertPendingCalls(t, f.rawDB, f.sqlDB, f.cryptDBA, args, 3)
+		markPendingCalls(t, f.sqlDB, chatID)
+		live := livePendingClaims(t, f.sqlDB, chatID)
+		require.Len(t, live, 2)
+
+		cryptFDB, err := forkdb.From(f.cryptDBA)
+		require.NoError(t, err)
+		claimed := live[0]
+		claimed.PostClaimID = uuid.New()
+		row, err := cryptFDB.ClaimChatClientPendingMarkerPost(f.ctx, claimed)
+		require.NoError(t, err)
+		require.Equal(t, claimed.PostClaimID, row.PostClaimID.UUID)
+
+		f.delete(t)
+
+		requireAllKeysRevoked(f.ctx, t, f.rawDB)
+		require.Empty(t, rawPendingCalls(t, f.sqlDB, chatID))
+		require.Equal(t, 3, rawPendingMarkers(t, f.sqlDB, chatID))
+		var kept uuid.NullUUID
+		require.NoError(t, f.sqlDB.QueryRowContext(f.ctx,
+			"SELECT post_claim_id FROM chat_client_pending_markers WHERE chat_id = $1 AND assistant_message_id = $2",
+			chatID, claimed.AssistantMessageID).Scan(&kept))
+		require.Equal(t, uuid.NullUUID{UUID: claimed.PostClaimID, Valid: true}, kept, "the claim survives the delete")
+
+		rawFDB, err := forkdb.From(f.rawDB)
+		require.NoError(t, err)
+		unclaimed := live[1]
+		unclaimed.PostClaimID = uuid.New()
+		_, err = rawFDB.ClaimChatClientPendingMarkerPost(f.ctx, unclaimed)
+		require.ErrorIs(t, err, sql.ErrNoRows, "a marker without its payload cannot be claimed")
+	})
+}
+
+// livePendingClaims returns claim params, without a claim id, for the
+// markers of the live messages of the chat.
+func livePendingClaims(t *testing.T, sqlDB *sql.DB, chatID uuid.UUID) []forkdb.ClaimChatClientPendingMarkerPostParams {
+	t.Helper()
+	rows, err := sqlDB.QueryContext(t.Context(), `SELECT k.assistant_message_id, k.provider_call_id, k.original_input_digest
+		FROM chat_client_pending_markers k
+		JOIN chat_messages m ON m.id = k.assistant_message_id
+		WHERE k.chat_id = $1 AND NOT m.deleted
+		ORDER BY k.assistant_message_id`, chatID)
+	require.NoError(t, err)
+	defer rows.Close()
+	var claims []forkdb.ClaimChatClientPendingMarkerPostParams
+	for rows.Next() {
+		claim := forkdb.ClaimChatClientPendingMarkerPostParams{ChatID: chatID}
+		require.NoError(t, rows.Scan(&claim.AssistantMessageID, &claim.ProviderCallID, &claim.OriginalInputDigest))
+		claims = append(claims, claim)
+	}
+	require.NoError(t, rows.Err())
+	return claims
 }
 
 // markPendingCalls stores a marker for every pending call of the chat,

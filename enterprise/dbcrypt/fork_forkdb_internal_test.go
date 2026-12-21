@@ -472,6 +472,22 @@ func TestChatClientPendingCalls(t *testing.T) {
 			got, err := f.fcrypt.GetChatClientPendingMarker(ctx, forkdb.GetChatClientPendingMarkerParams{ChatID: f.chat.ID, AssistantMessageID: msg.ID})
 			require.NoError(t, err, name)
 			require.Equal(t, marker, got, name)
+
+			// The claim reads no args, so it passes through for a payload
+			// that cannot be decrypted too.
+			claimID := uuid.New()
+			claimed, err := f.fcrypt.ClaimChatClientPendingMarkerPost(ctx, forkdb.ClaimChatClientPendingMarkerPostParams{
+				PostClaimID:         claimID,
+				ChatID:              f.chat.ID,
+				AssistantMessageID:  msg.ID,
+				ProviderCallID:      pending.ProviderCallID,
+				OriginalInputDigest: pending.OriginalInputDigest,
+			})
+			require.NoError(t, err, name)
+			require.Equal(t, uuid.NullUUID{UUID: claimID, Valid: true}, claimed.PostClaimID, name)
+			got, err = f.fcrypt.GetChatClientPendingMarker(ctx, forkdb.GetChatClientPendingMarkerParams{ChatID: f.chat.ID, AssistantMessageID: msg.ID})
+			require.NoError(t, err, name)
+			require.Equal(t, claimed, got, name)
 		}
 
 		n, err := f.fcrypt.DeleteChatClientPendingMarker(ctx, forkdb.DeleteChatClientPendingMarkerParams{ChatID: f.chat.ID, AssistantMessageID: encrypted.ID, ProviderCallID: "call_1"})

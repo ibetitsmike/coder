@@ -324,6 +324,8 @@ type ChatClientPendingMarker struct {
 	// sha256 of the bash input of the persisted call.
 	OriginalInputDigest []byte    `db:"original_input_digest" json:"original_input_digest"`
 	CreatedAt           time.Time `db:"created_at" json:"created_at"`
+	// The server generated id of the submission that claimed the call before its post_tool_use hooks, or NULL while none has. Written once, never cleared.
+	PostClaimID uuid.NullUUID `db:"post_claim_id" json:"post_claim_id"`
 }
 
 // The latest question each descendant chat asked the user with ask_user_question. The question is pending while answered_at is NULL. The transaction that inserts the user message that answers or retires it sets answered_at, and a new question of the chat clears it.

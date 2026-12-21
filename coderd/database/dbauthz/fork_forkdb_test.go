@@ -261,6 +261,14 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().GetChatClientPendingMarker(gomock.Any(), arg).Return(row, nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(row)
 		},
+		"ClaimChatClientPendingMarkerPost": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.ClaimChatClientPendingMarkerPostParams{PostClaimID: uuid.New(), ChatID: chat.ID, AssistantMessageID: 7, ProviderCallID: "call_1", OriginalInputDigest: make([]byte, 32)}
+			row := testutil.Fake(t, faker, forkdb.ChatClientPendingMarker{ChatID: chat.ID, AssistantMessageID: 7, PostClaimID: uuid.NullUUID{UUID: arg.PostClaimID, Valid: true}})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().ClaimChatClientPendingMarkerPost(gomock.Any(), arg).Return(row, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(row)
+		},
 		"DeleteChatClientPendingMarker": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			arg := forkdb.DeleteChatClientPendingMarkerParams{ChatID: chat.ID, AssistantMessageID: 7, ProviderCallID: "call_1"}
@@ -2043,9 +2051,9 @@ func TestChatClientPendingCallRBAC(t *testing.T) {
 }
 
 // TestChatClientPendingMarkerRBAC proves with real roles that the owner of a
-// chat inserts, reads and deletes the marker of its pending client call, and
-// that neither a user the chat is shared with read-only nor another member of
-// the organization can do any of it.
+// chat inserts, reads, claims and deletes the marker of its pending client
+// call, and that neither a user the chat is shared with read-only nor another
+// member of the organization can do any of it.
 func TestChatClientPendingMarkerRBAC(t *testing.T) {
 	t.Parallel()
 
@@ -2126,6 +2134,22 @@ func TestChatClientPendingMarkerRBAC(t *testing.T) {
 	row, err := fdb.GetChatClientPendingMarker(owner, get)
 	require.NoError(t, err)
 	require.Equal(t, "call_1", row.ProviderCallID)
+	require.False(t, row.PostClaimID.Valid)
+
+	claim := forkdb.ClaimChatClientPendingMarkerPostParams{
+		PostClaimID:         uuid.New(),
+		ChatID:              chat.ID,
+		AssistantMessageID:  msg.ID,
+		ProviderCallID:      "call_1",
+		OriginalInputDigest: digest,
+	}
+	for name, actor := range denied {
+		_, err = fdb.ClaimChatClientPendingMarkerPost(actor, claim)
+		require.True(t, dbauthz.IsNotAuthorizedError(err), "%s claims: %v", name, err)
+	}
+	row, err = fdb.ClaimChatClientPendingMarkerPost(owner, claim)
+	require.NoError(t, err)
+	require.Equal(t, claim.PostClaimID, row.PostClaimID.UUID)
 
 	for name, actor := range denied {
 		_, err = fdb.DeleteChatClientPendingMarker(actor, del)

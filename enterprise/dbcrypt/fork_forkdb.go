@@ -30,7 +30,8 @@ func (db *dbCrypt) ForkWrap(s forkdb.Store) forkdb.Store {
 // the embedded store, for example RenewPluginLeases, which returns only ids
 // and updated_at, the DeleteChatClientPendingCall and
 // DeleteChatClientPendingCalls deletes, and every chat_client_pending_markers
-// query, since a marker holds no tool name or input.
+// query, the post claim too, since a marker holds no tool name, input or
+// result.
 type forkCrypt struct {
 	crypt *dbCrypt
 	forkdb.Store

@@ -116,6 +116,21 @@ func (mr *MockStoreMockRecorder) ChatProcessWatchTakesLines(ctx, arg any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ChatProcessWatchTakesLines", reflect.TypeOf((*MockStore)(nil).ChatProcessWatchTakesLines), ctx, arg)
 }
 
+// ClaimChatClientPendingMarkerPost mocks base method.
+func (m *MockStore) ClaimChatClientPendingMarkerPost(ctx context.Context, arg forkdb.ClaimChatClientPendingMarkerPostParams) (forkdb.ChatClientPendingMarker, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClaimChatClientPendingMarkerPost", ctx, arg)
+	ret0, _ := ret[0].(forkdb.ChatClientPendingMarker)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ClaimChatClientPendingMarkerPost indicates an expected call of ClaimChatClientPendingMarkerPost.
+func (mr *MockStoreMockRecorder) ClaimChatClientPendingMarkerPost(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimChatClientPendingMarkerPost", reflect.TypeOf((*MockStore)(nil).ClaimChatClientPendingMarkerPost), ctx, arg)
+}
+
 // ClaimChatProcessWatchRechecks mocks base method.
 func (m *MockStore) ClaimChatProcessWatchRechecks(ctx context.Context, arg forkdb.ClaimChatProcessWatchRechecksParams) ([]forkdb.ChatWakeupWatch, error) {
 	m.ctrl.T.Helper()

@@ -482,6 +482,11 @@ func (f forkQueryMetricsStore) InsertChatClientPendingCall(ctx context.Context, 
 	return f.s.InsertChatClientPendingCall(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) ClaimChatClientPendingMarkerPost(ctx context.Context, arg forkdb.ClaimChatClientPendingMarkerPostParams) (forkdb.ChatClientPendingMarker, error) {
+	defer f.observe(ctx, "ClaimChatClientPendingMarkerPost", time.Now())
+	return f.s.ClaimChatClientPendingMarkerPost(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) DeleteChatClientPendingMarker(ctx context.Context, arg forkdb.DeleteChatClientPendingMarkerParams) (int64, error) {
 	defer f.observe(ctx, "DeleteChatClientPendingMarker", time.Now())
 	return f.s.DeleteChatClientPendingMarker(ctx, arg)
