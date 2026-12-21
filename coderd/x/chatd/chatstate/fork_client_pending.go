@@ -11,6 +11,7 @@ package chatstate
 // when another transition closes every call.
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
@@ -206,9 +207,7 @@ func (tx *Tx) ForkCompleteClientPending(input ForkCompleteClientPendingInput) (C
 // When the last live assistant message has a pending marker or a pending
 // row, whatever its call, the completion fails with [ErrInvalidState]
 // before any write, and only ForkCompleteClientPending answers the call.
-// The marker is read first: it outlives a payload that dbcrypt deleted, so
-// a call whose row is gone is still refused. A chat whose last assistant
-// message has neither completes as before.
+// A chat whose last assistant message has neither completes as before.
 func (tx *Tx) forkRefuseClientPendingComplete(chat database.Chat, from ExecutionState) error {
 	if err := tx.forkRequireTxChat(TransitionCompleteRequiresAction, chat, from); err != nil {
 		return err
@@ -223,33 +222,95 @@ func (tx *Tx) forkRefuseClientPendingComplete(chat database.Chat, from Execution
 	if err != nil {
 		return xerrors.Errorf("get last assistant message: %w", err)
 	}
-	fdb, err := forkdb.From(tx.store)
+	pending, err := forkHasClientPending(tx.ctx, tx.store, chat.ID, last.ID)
 	if err != nil {
-		return xerrors.Errorf("fork queries: %w", err)
+		return err
 	}
-	refuse := newTransitionErrorWithCause(TransitionCompleteRequiresAction, from, ErrInvalidState,
-		"a pending client call completes only through its row")
-	_, err = fdb.GetChatClientPendingMarker(tx.ctx, forkdb.GetChatClientPendingMarkerParams{
-		ChatID:             chat.ID,
-		AssistantMessageID: last.ID,
+	if pending {
+		return forkClientPendingRefusal(from)
+	}
+	return nil
+}
+
+// ForkRefuseClientPendingPostToolUse keeps the dynamic post_tool_use hooks of
+// SubmitToolResults off a client pending call. SubmitToolResults dispatches
+// those hooks from a read snapshot before it takes the chat lock, so the
+// locked refusal in [Tx.CompleteRequiresAction] comes after the hooks ran.
+// Call it in that snapshot with the ID of the assistant message whose calls
+// the results answer. It fails with the same [ErrInvalidState] as the locked
+// refusal when that message, or the last assistant message of the chat, has
+// a pending marker or a pending row. The second ID covers history whose last
+// assistant message is hidden from the step, so the refusal here is never
+// weaker than the locked one for the same snapshot. A step ID of zero means
+// the history has no assistant message. A chat with neither completes as
+// before.
+func ForkRefuseClientPendingPostToolUse(ctx context.Context, store database.Store, chat database.Chat, stepMessageID int64) error {
+	ids := make([]int64, 0, 2)
+	if stepMessageID != 0 {
+		ids = append(ids, stepMessageID)
+	}
+	last, err := store.GetLastChatMessageByRole(ctx, database.GetLastChatMessageByRoleParams{
+		ChatID: chat.ID,
+		Role:   database.ChatMessageRoleAssistant,
+	})
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return xerrors.Errorf("get last assistant message: %w", err)
+	case last.ID != stepMessageID:
+		ids = append(ids, last.ID)
+	}
+	for _, id := range ids {
+		pending, err := forkHasClientPending(ctx, store, chat.ID, id)
+		if err != nil {
+			return err
+		}
+		if !pending {
+			continue
+		}
+		queue, err := LoadQueueState(ctx, store, chat.ID)
+		if err != nil {
+			return xerrors.Errorf("load queue state: %w", err)
+		}
+		return forkClientPendingRefusal(ClassifyExecutionState(chat, queue, true))
+	}
+	return nil
+}
+
+// forkHasClientPending reports whether the assistant message has a pending
+// marker or a pending row. The marker is read first: it outlives a payload
+// that dbcrypt deleted, so a call whose row is gone still counts.
+func forkHasClientPending(ctx context.Context, store database.Store, chatID uuid.UUID, assistantMessageID int64) (bool, error) {
+	fdb, err := forkdb.From(store)
+	if err != nil {
+		return false, xerrors.Errorf("fork queries: %w", err)
+	}
+	_, err = fdb.GetChatClientPendingMarker(ctx, forkdb.GetChatClientPendingMarkerParams{
+		ChatID:             chatID,
+		AssistantMessageID: assistantMessageID,
 	})
 	if err == nil {
-		return refuse
+		return true, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return xerrors.Errorf("get the pending marker: %w", err)
+		return false, xerrors.Errorf("get the pending marker: %w", err)
 	}
-	_, err = fdb.GetChatClientPendingCall(tx.ctx, forkdb.GetChatClientPendingCallParams{
-		ChatID:             chat.ID,
-		AssistantMessageID: last.ID,
+	_, err = fdb.GetChatClientPendingCall(ctx, forkdb.GetChatClientPendingCallParams{
+		ChatID:             chatID,
+		AssistantMessageID: assistantMessageID,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return xerrors.Errorf("get the pending row: %w", err)
+		return false, xerrors.Errorf("get the pending row: %w", err)
 	}
-	return refuse
+	return true, nil
+}
+
+func forkClientPendingRefusal(from ExecutionState) error {
+	return newTransitionErrorWithCause(TransitionCompleteRequiresAction, from, ErrInvalidState,
+		"a pending client call completes only through its row")
 }
 
 // forkRequireTxChat fails with [ErrInvalidState] when the snapshot is not
