@@ -278,7 +278,7 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, grant forkclitool.Gran
 	}
 	if err := validateOverriddenToolInputs(snap.env, preflight); err != nil {
 		out.HookResults = preflight.Results
-		out.Err = err
+		out.Err = chathooks.GenerationDispatchError(agenthooks.EventPreToolUse, err)
 		return out
 	}
 	out.HookResults = preflight.Results
