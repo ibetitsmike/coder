@@ -69,16 +69,39 @@ func forkCLIClientPendingOriginal(chatID uuid.UUID, messages []database.ChatMess
 	return messageID, call, nil
 }
 
+// pendingChat refuses a chat that is not the chat of this snapshot. The
+// catalog, the policy and the plan belong to that chat, so the row of
+// another chat must not bind or reload under them.
+func (s *forkCLISnapshot) pendingChat(chatID uuid.UUID) error {
+	if s.env.Chat.ID == uuid.Nil {
+		return xerrors.New("the snapshot has no chat")
+	}
+	if chatID != s.env.Chat.ID {
+		return xerrors.New("the chat is not the chat of the snapshot")
+	}
+	return nil
+}
+
 // clientPendingRow builds the pending row of one bash call that
-// preflightShell admitted as a client control action. call is the call as
-// the model sent it, which the plan records. The history comes from db
-// after the assistant message is persisted, so the row binds to the call as
-// the store holds it: the persisted call must be the call of
+// preflightShell admitted as a client control action. chatID must be the
+// chat of the snapshot. call is the call as the model sent it, which the
+// plan records, and assistantMessageID is the assistant message the caller
+// persisted it in. The history comes from db after that message is
+// persisted, so the row binds to the call as the store holds it: the last
+// step must be that message, the persisted call must be the call of
 // forkCLIClientPendingOriginal, with the same ID and name and an input that
 // decodes to the same value, and the digest is taken of the persisted input.
-// The plan is checked as clientPending checks it, and runs no hook again.
-// Nothing is written: the caller inserts the row. It has no caller yet.
-func (s *forkCLISnapshot) clientPendingRow(ctx context.Context, db database.Store, chatID uuid.UUID, call fantasy.ToolCallContent, plan forkCLIShellPlan, now time.Time) (forkdb.InsertChatClientPendingCallParams, error) {
+// So a later step that repeats the command under the same call ID does not
+// inherit the hook output of the plan. The plan is checked as clientPending
+// checks it, and runs no hook again. Nothing is written: the caller inserts
+// the row. The caller must read the history and insert the row in one
+// transaction that fences the history of the chat, for example under
+// GetChatByIDForUpdate, so no step, edit or deletion lands between the read
+// and the insert. It has no caller yet.
+func (s *forkCLISnapshot) clientPendingRow(ctx context.Context, db database.Store, chatID uuid.UUID, assistantMessageID int64, call fantasy.ToolCallContent, plan forkCLIShellPlan, now time.Time) (forkdb.InsertChatClientPendingCallParams, error) {
+	if err := s.pendingChat(chatID); err != nil {
+		return forkdb.InsertChatClientPendingCallParams{}, err
+	}
 	messages, err := db.GetChatMessagesForPromptByChatID(ctx, chatID)
 	if err != nil {
 		return forkdb.InsertChatClientPendingCallParams{}, xerrors.Errorf("get chat history: %w", err)
@@ -86,6 +109,9 @@ func (s *forkCLISnapshot) clientPendingRow(ctx context.Context, db database.Stor
 	messageID, persisted, err := forkCLIClientPendingOriginal(chatID, messages)
 	if err != nil {
 		return forkdb.InsertChatClientPendingCallParams{}, err
+	}
+	if messageID != assistantMessageID {
+		return forkdb.InsertChatClientPendingCallParams{}, xerrors.New("the last step is not the assistant message of the call")
 	}
 	if persisted.ToolCallID != call.ToolCallID || persisted.ToolName != call.ToolName || !forkCLISameJSON(persisted.Input, call.Input) {
 		return forkdb.InsertChatClientPendingCallParams{}, xerrors.New("the persisted call is not the call")
@@ -109,16 +135,19 @@ func (s *forkCLISnapshot) clientPendingRow(ctx context.Context, db database.Stor
 }
 
 // reloadClientPending rebuilds the pending client control action of a chat
-// from its row. messages is the history of chatID as the store returns it.
-// The call must be the persisted call of forkCLIClientPendingOriginal, the
-// row must name its provider call ID and the digest of its input, the args
-// must be a valid JSON object and the tool must still be a client control
-// action of this snapshot under the same name. A missing row, a row that
-// fails to decrypt and every mismatch are errors, so the caller replays
-// nothing and fabricates no result. It runs no hook and decides no command
-// again: the row records what the preflight decided. No error holds the
-// args. It has no caller yet.
+// from its row. chatID must be the chat of the snapshot, and messages is
+// its history as the store returns it. The call must be the persisted call
+// of forkCLIClientPendingOriginal, the row must name its provider call ID
+// and the digest of its input, the args must be a valid JSON object and the
+// tool must still be a client control action of this snapshot under the
+// same name. A missing row, a row that fails to decrypt and every mismatch
+// are errors, so the caller replays nothing and fabricates no result. It
+// runs no hook and decides no command again: the row records what the
+// preflight decided. No error holds the args. It has no caller yet.
 func (s *forkCLISnapshot) reloadClientPending(ctx context.Context, fdb forkdb.Store, chatID uuid.UUID, messages []database.ChatMessage) (forkCLIClientPendingCall, error) {
+	if err := s.pendingChat(chatID); err != nil {
+		return forkCLIClientPendingCall{}, err
+	}
 	messageID, persisted, err := forkCLIClientPendingOriginal(chatID, messages)
 	if err != nil {
 		return forkCLIClientPendingCall{}, err

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"sync/atomic"
 	"testing"
 
 	"charm.land/fantasy"
@@ -112,6 +113,40 @@ func forkCLIPersistedCall(t *testing.T, history []database.ChatMessage) fantasy.
 	return calls[0]
 }
 
+// newForkCLIPendingChatFixture is newForkCLIClientPendingFixture with a
+// snapshot of chat.
+func newForkCLIPendingChatFixture(t *testing.T, sdk *forkCLISDKTool, respond func(forkCLIHookEvent) (int, string), chat database.Chat) forkCLIPreflightFixture {
+	t.Helper()
+	f, d := newForkCLIClientPendingFixture(t, sdk, respond)
+	d.Env.Chat = chat
+	snap, err := d.snapshot()
+	require.NoError(t, err)
+	f.snap = snap
+	return f
+}
+
+// forkCLICountingStore counts the reads of a chat's history.
+type forkCLICountingStore struct {
+	database.Store
+	reads *atomic.Int64
+}
+
+func (s forkCLICountingStore) GetChatMessagesForPromptByChatID(ctx context.Context, chatID uuid.UUID) ([]database.ChatMessage, error) {
+	s.reads.Add(1)
+	return s.Store.GetChatMessagesForPromptByChatID(ctx, chatID)
+}
+
+// forkCLICountingPendingStore counts the reads of a pending row.
+type forkCLICountingPendingStore struct {
+	forkdb.Store
+	reads *atomic.Int64
+}
+
+func (s forkCLICountingPendingStore) GetChatClientPendingCall(ctx context.Context, arg forkdb.GetChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
+	s.reads.Add(1)
+	return s.Store.GetChatClientPendingCall(ctx, arg)
+}
+
 func forkCLIDigest(input string) []byte {
 	digest := sha256.Sum256([]byte(input))
 	return digest[:]
@@ -156,8 +191,8 @@ func TestForkCLIClientPendingRowRoundTrip(t *testing.T) {
 					return http.StatusOK, forkCLIAllowOverride(forkCLIOverrideCommand(t, tc.override))
 				}
 			}
-			f, _ := newForkCLIClientPendingFixture(t, sdk, respond)
 			chat := store.chat(t)
+			f := newForkCLIPendingChatFixture(t, sdk, respond, chat)
 
 			call := forkCLIBashCall(forkCLIShellJSON(t, tc.command))
 			msg := store.assistant(t, chat.ID, call)
@@ -175,7 +210,7 @@ func TestForkCLIClientPendingRowRoundTrip(t *testing.T) {
 			inMemory, err := f.snap.clientPending(forkCLIPendingHistory(t, []fantasy.ToolCallContent{call}), call, plan)
 			require.NoError(t, err)
 
-			params, err := f.snap.clientPendingRow(ctx, store.db, chat.ID, call, plan, dbtime.Now())
+			params, err := f.snap.clientPendingRow(ctx, store.db, chat.ID, msg.ID, call, plan, dbtime.Now())
 			require.NoError(t, err)
 			require.Equal(t, chat.ID, params.ChatID)
 			require.Equal(t, msg.ID, params.AssistantMessageID)
@@ -231,9 +266,10 @@ func TestForkCLIClientPendingRowRejects(t *testing.T) {
 	const command = `coder tool sdk_tool --json '{"name":"` + forkCLIPrivateArg + `","count":2}'`
 	other := fantasy.ToolCallContent{ToolCallID: "call_other", ToolName: "read_file", Input: `{"path":"a"}`}
 	type input struct {
-		chatID uuid.UUID
-		call   fantasy.ToolCallContent
-		plan   forkCLIShellPlan
+		chatID    uuid.UUID
+		messageID int64
+		call      fantasy.ToolCallContent
+		plan      forkCLIShellPlan
 	}
 	cases := []struct {
 		name  string
@@ -243,53 +279,67 @@ func TestForkCLIClientPendingRowRejects(t *testing.T) {
 			store.message(t, chat.ID, database.ChatMessageRoleUser, codersdk.ChatMessageText("hi"))
 		}},
 		{name: "Answered", setup: func(t *testing.T, chat database.Chat, in *input) {
-			store.assistant(t, chat.ID, in.call)
+			in.messageID = store.assistant(t, chat.ID, in.call).ID
 			store.answer(t, chat.ID, in.call)
 		}},
 		{name: "WithLocalCall", setup: func(t *testing.T, chat database.Chat, in *input) {
-			store.assistant(t, chat.ID, in.call, other)
+			in.messageID = store.assistant(t, chat.ID, in.call, other).ID
 		}},
 		{name: "WithAnsweredCall", setup: func(t *testing.T, chat database.Chat, in *input) {
-			store.assistant(t, chat.ID, other, in.call)
+			in.messageID = store.assistant(t, chat.ID, other, in.call).ID
 			store.answer(t, chat.ID, other)
 		}},
 		{name: "LaterStep", setup: func(t *testing.T, chat database.Chat, in *input) {
 			store.assistant(t, chat.ID, in.call)
 			store.answer(t, chat.ID, in.call)
-			store.assistant(t, chat.ID, other)
+			in.messageID = store.assistant(t, chat.ID, other).ID
 		}},
 		{name: "LaterBashStep", setup: func(t *testing.T, chat database.Chat, in *input) {
 			store.assistant(t, chat.ID, in.call)
 			store.answer(t, chat.ID, in.call)
-			store.assistant(t, chat.ID, forkCLIBashCall(in.call.Input))
+			in.messageID = store.assistant(t, chat.ID, forkCLIBashCall(in.call.Input)).ID
+		}},
+		// A later step repeats the command under the same call ID. The
+		// plan belongs to the earlier message, so its hook output must not
+		// bind to the later one.
+		{name: "LaterStepSameCall", setup: func(t *testing.T, chat database.Chat, in *input) {
+			in.messageID = store.assistant(t, chat.ID, in.call).ID
+			store.answer(t, chat.ID, in.call)
+			store.assistant(t, chat.ID, in.call)
+			require.Equal(t, in.call.ToolCallID, forkCLIPersistedCall(t, store.history(t, chat.ID)).ToolCallID)
+		}},
+		{name: "OtherMessageID", setup: func(t *testing.T, chat database.Chat, in *input) {
+			in.messageID = store.assistant(t, chat.ID, in.call).ID + 1
 		}},
 		{name: "Deleted", setup: func(t *testing.T, chat database.Chat, in *input) {
-			store.softDelete(t, store.assistant(t, chat.ID, in.call))
+			msg := store.assistant(t, chat.ID, in.call)
+			in.messageID = msg.ID
+			store.softDelete(t, msg)
 		}},
 		{name: "OtherPersistedInput", setup: func(t *testing.T, chat database.Chat, in *input) {
 			edited := in.call
 			edited.Input = forkCLIShellJSON(t, `coder tool sdk_tool --json '{"name":"z","count":9}'`)
-			store.assistant(t, chat.ID, edited)
+			in.messageID = store.assistant(t, chat.ID, edited).ID
 		}},
 		{name: "OtherPersistedID", setup: func(t *testing.T, chat database.Chat, in *input) {
 			moved := in.call
 			moved.ToolCallID = "call_else"
-			store.assistant(t, chat.ID, moved)
+			in.messageID = store.assistant(t, chat.ID, moved).ID
 		}},
 		{name: "OtherChat", setup: func(t *testing.T, chat database.Chat, in *input) {
-			store.assistant(t, chat.ID, in.call)
+			in.messageID = store.assistant(t, chat.ID, in.call).ID
 			in.chatID = store.chat(t).ID
 		}},
 		{name: "PlanNotFromPreflight", setup: func(t *testing.T, chat database.Chat, in *input) {
-			store.assistant(t, chat.ID, in.call)
+			in.messageID = store.assistant(t, chat.ID, in.call).ID
 			in.plan = forkCLIShellPlan{Preflight: in.plan.Preflight, Decision: in.plan.Decision}
 		}},
 		{name: "PlanForOtherCall", setup: func(t *testing.T, chat database.Chat, in *input) {
-			store.assistant(t, chat.ID, in.call)
+			in.messageID = store.assistant(t, chat.ID, in.call).ID
 			in.plan.Preflight.Call.ToolCallID = "call_else"
 		}},
 		{name: "ServerRouteLabel", setup: func(t *testing.T, chat database.Chat, in *input) {
-			store.assistant(t, chat.ID, in.call)
+			in.messageID = store.assistant(t, chat.ID, in.call).ID
 			in.plan.Decision.Route = forkCLIControlServer
 		}},
 	}
@@ -297,14 +347,14 @@ func TestForkCLIClientPendingRowRejects(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := testutil.Context(t, testutil.WaitLong)
-			f, _ := newForkCLIClientPendingFixture(t, newForkCLISDKTool(), nil)
 			chat := store.chat(t)
+			f := newForkCLIPendingChatFixture(t, newForkCLISDKTool(), nil, chat)
 			call := forkCLIBashCall(forkCLIShellJSON(t, command))
 			in := input{chatID: chat.ID, call: call, plan: f.snap.preflightShell(ctx, f.hooks, forkCLIShellDetached, call)}
 			require.Equal(t, forkCLIControlClient, in.plan.Decision.Route, "the case must start from an admitted client action")
 			tc.setup(t, chat, &in)
 
-			params, err := f.snap.clientPendingRow(ctx, store.db, in.chatID, in.call, in.plan, dbtime.Now())
+			params, err := f.snap.clientPendingRow(ctx, store.db, in.chatID, in.messageID, in.call, in.plan, dbtime.Now())
 
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), forkCLIPrivateArg)
@@ -416,8 +466,8 @@ func TestForkCLIClientPendingReloadRejects(t *testing.T) {
 			require.NoError(t, err)
 			in.messages = store.history(t, e.chat.ID)
 		}},
-		{name: "ToolNotInTurn", mutate: func(t *testing.T, _ env, in *input) {
-			in.snap = newForkCLIPreflightFixture(t, nil, nil).snap
+		{name: "ToolNotInTurn", mutate: func(t *testing.T, e env, in *input) {
+			in.snap = newForkCLIPreflightFixture(t, nil, func(d *forkCLIDispatcher) { d.Env.Chat = e.chat }).snap
 		}},
 		{name: "LocalToolRow", mutate: func(t *testing.T, e env, _ *input) {
 			store.replaceRow(t, e.params, func(p *forkdb.InsertChatClientPendingCallParams) { p.ToolName = "read_file" })
@@ -447,12 +497,12 @@ func TestForkCLIClientPendingReloadRejects(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := testutil.Context(t, testutil.WaitLong)
-			f, _ := newForkCLIClientPendingFixture(t, newForkCLISDKTool(), nil)
 			chat := store.chat(t)
+			f := newForkCLIPendingChatFixture(t, newForkCLISDKTool(), nil, chat)
 			call := forkCLIBashCall(forkCLIShellJSON(t, command))
 			msg := store.assistant(t, chat.ID, call)
 			plan := f.snap.preflightShell(ctx, f.hooks, forkCLIShellDetached, call)
-			params, err := f.snap.clientPendingRow(ctx, store.db, chat.ID, call, plan, dbtime.Now())
+			params, err := f.snap.clientPendingRow(ctx, store.db, chat.ID, msg.ID, call, plan, dbtime.Now())
 			require.NoError(t, err)
 			_, err = store.fdb.InsertChatClientPendingCall(ctx, params)
 			require.NoError(t, err)
@@ -468,6 +518,108 @@ func TestForkCLIClientPendingReloadRejects(t *testing.T) {
 			require.Equal(t, forkCLIClientPendingCall{}, got)
 			require.Len(t, f.consumer.recorded(), 1)
 			requireForkCLINoneRan(t, f.tools)
+		})
+	}
+}
+
+// TestForkCLIClientPendingForeignSnapshot binds and reloads nothing under a
+// snapshot of another chat or of no chat, even when both chats hold the same
+// bash call under the same ID and offer the same dynamic tools. The refusal
+// comes before any read of the store.
+func TestForkCLIClientPendingForeignSnapshot(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	store := newForkCLIPendingDB(t)
+	const command = `coder tool sdk_tool --json '{"name":"` + forkCLIPrivateArg + `","count":2}'`
+	call := forkCLIBashCall(forkCLIShellJSON(t, command))
+	chatA, chatB := store.chat(t), store.chat(t)
+	msgA := store.assistant(t, chatA.ID, call)
+	msgB := store.assistant(t, chatB.ID, call)
+	historyA, historyB := store.history(t, chatA.ID), store.history(t, chatB.ID)
+	require.Equal(t, forkCLIPersistedCall(t, historyA), forkCLIPersistedCall(t, historyB))
+
+	sdk := newForkCLISDKTool()
+	// The three snapshots come from one dispatcher and differ only in the
+	// chat, so they share one catalog and one policy digest. Each has its own
+	// hooks.
+	base, d := newForkCLIClientPendingFixture(t, sdk, nil)
+	bind := func(chat database.Chat) forkCLIPreflightFixture {
+		d.Env.Chat = chat
+		snap, err := d.snapshot()
+		require.NoError(t, err)
+		trigger, consumer := newForkCLIHookTrigger(t, nil)
+		return forkCLIPreflightFixture{snap: snap, tools: base.tools, hooks: newForkCLIShellHooks(trigger), consumer: consumer}
+	}
+	a, b, none := bind(chatA), bind(chatB), bind(database.Chat{})
+	require.Equal(t, uuid.Nil, none.snap.env.Chat.ID)
+	require.Equal(t, a.snap.digest, b.snap.digest)
+	require.Equal(t, a.snap.digest, none.snap.digest)
+	require.Equal(t, a.snap.catalog, b.snap.catalog)
+	t.Cleanup(func() {
+		// The hooks ran once per snapshot, in preflightShell, and no tool
+		// ran.
+		for _, f := range []forkCLIPreflightFixture{a, b, none} {
+			require.Len(t, f.consumer.recorded(), 1)
+		}
+		requireForkCLINoneRan(t, base.tools)
+		require.Empty(t, base.consumer.recorded())
+	})
+
+	// Each chat binds and reloads its own row under its own snapshot.
+	plans := map[uuid.UUID]forkCLIShellPlan{}
+	for _, own := range []struct {
+		f       forkCLIPreflightFixture
+		chat    database.Chat
+		msg     database.ChatMessage
+		history []database.ChatMessage
+	}{{a, chatA, msgA, historyA}, {b, chatB, msgB, historyB}} {
+		plan := own.f.snap.preflightShell(ctx, own.f.hooks, forkCLIShellDetached, call)
+		require.Equal(t, forkCLIControlClient, plan.Decision.Route)
+		plans[own.chat.ID] = plan
+		params, err := own.f.snap.clientPendingRow(ctx, store.db, own.chat.ID, own.msg.ID, call, plan, dbtime.Now())
+		require.NoError(t, err)
+		_, err = store.fdb.InsertChatClientPendingCall(ctx, params)
+		require.NoError(t, err)
+		_, err = own.f.snap.reloadClientPending(ctx, store.fdb, own.chat.ID, own.history)
+		require.NoError(t, err)
+	}
+	nonePlan := none.snap.preflightShell(ctx, none.hooks, forkCLIShellDetached, call)
+	require.Equal(t, forkCLIControlClient, nonePlan.Decision.Route)
+
+	cases := []struct {
+		name    string
+		f       forkCLIPreflightFixture
+		plan    forkCLIShellPlan
+		chatID  uuid.UUID
+		msgID   int64
+		history []database.ChatMessage
+	}{
+		{name: "ChatAOnChatB", f: a, plan: plans[chatA.ID], chatID: chatB.ID, msgID: msgB.ID, history: historyB},
+		{name: "ChatBOnChatA", f: b, plan: plans[chatB.ID], chatID: chatA.ID, msgID: msgA.ID, history: historyA},
+		{name: "NoChatOnChatB", f: none, plan: nonePlan, chatID: chatB.ID, msgID: msgB.ID, history: historyB},
+		{name: "NoChatOnZeroID", f: none, plan: nonePlan, chatID: uuid.Nil, msgID: msgB.ID, history: historyB},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			var reads, rowReads atomic.Int64
+			db := forkCLICountingStore{Store: store.db, reads: &reads}
+			fdb := forkCLICountingPendingStore{Store: store.fdb, reads: &rowReads}
+
+			params, err := tc.f.snap.clientPendingRow(ctx, db, tc.chatID, tc.msgID, call, tc.plan, dbtime.Now())
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), forkCLIPrivateArg)
+			require.Equal(t, forkdb.InsertChatClientPendingCallParams{}, params)
+
+			got, err := tc.f.snap.reloadClientPending(ctx, fdb, tc.chatID, tc.history)
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), forkCLIPrivateArg)
+			require.Equal(t, forkCLIClientPendingCall{}, got)
+
+			// The snapshot's chat is checked before the store is read.
+			require.Zero(t, reads.Load())
+			require.Zero(t, rowReads.Load())
 		})
 	}
 }
