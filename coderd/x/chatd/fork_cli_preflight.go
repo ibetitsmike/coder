@@ -2,11 +2,16 @@ package chatd
 
 import (
 	"context"
+	"io"
+	"slices"
+	"strings"
 
 	"charm.land/fantasy"
 	"golang.org/x/xerrors"
 
+	"github.com/coder/coder/v2/coderd/x/chatd/forkclicommand"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+	"github.com/coder/coder/v2/codersdk/x/forktoolcli"
 )
 
 // forkCLIShellPlan is how one bash call runs after its pre tool use hooks.
@@ -81,16 +86,63 @@ func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShell
 // with the state of the workspace shell, so an old agent gets an explicit
 // compatibility message. The ready decision only picks the message and
 // admits nothing. Discovery, control actions and bootstrap calls, which
-// need no shell, are decided as before.
+// need no shell, are decided as before. A literal bootstrap call that is
+// refused keeps its own refusal, because a shell would not fix it.
 func (s *forkCLISnapshot) admitShell(shell forkCLIShellState, input forkCLIShellInput) forkCLIForegroundDecision {
 	decision := s.admitForeground(shell, input)
 	if decision.Kind != forkCLIForegroundRejected || shell == forkCLIShellReady || !s.permitsShell() {
 		return decision
 	}
-	if s.admitForeground(forkCLIShellReady, input).Kind != forkCLIForegroundScript {
+	if s.admitForeground(forkCLIShellReady, input).Kind != forkCLIForegroundScript || s.bootstrapCandidate(input) {
 		return decision
 	}
 	return forkCLIRejectForeground(forkCLINoShellError(shell))
+}
+
+// bootstrapCandidate reports whether input is one literal call of the
+// bootstrap tool that admitForeground decides without a shell: the bound,
+// listed and active built-in list_templates, with --json read from neither
+// stdin nor a file. It admits nothing.
+func (s *forkCLISnapshot) bootstrapCandidate(input forkCLIShellInput) bool {
+	invocation, err := forkclicommand.ParseInvocation(input.Command)
+	if err != nil || invocation.Kind != forktoolcli.KindTool {
+		return false
+	}
+	i := slices.IndexFunc(s.catalog.Entries, func(e forkCLICatalogEntry) bool { return e.Name == invocation.Tool })
+	if i < 0 || s.refusals[i] != nil || !s.isBootstrap(i) {
+		return false
+	}
+	entry := s.catalog.Entries[i]
+	if bound, refusal := s.bind(entry.ID); refusal != nil || bound != i {
+		return false
+	}
+	if !forkclitool.Disposition(entry.Disposition).Listed() {
+		return false
+	}
+	schema, err := forkCLIInputSchema(entry.Tool)
+	return err == nil && !forkCLIReadsInput(schema, invocation)
+}
+
+// forkCLIReadsInput reports whether parsing the invocation reads --json
+// from stdin or a file, which only a shell can serve. The sources are
+// in-memory stubs, so the parse touches nothing on the host.
+func forkCLIReadsInput(schema []byte, invocation forktoolcli.Invocation) bool {
+	read := false
+	_, _ = forktoolcli.ParseCall(schema, invocation.Args, forktoolcli.Inputs{
+		Stdin: forkCLIReadProbe{read: &read},
+		Open: func(string) (io.ReadCloser, error) {
+			read = true
+			return io.NopCloser(strings.NewReader("{}")), nil
+		},
+	})
+	return read
+}
+
+type forkCLIReadProbe struct{ read *bool }
+
+func (p forkCLIReadProbe) Read([]byte) (int, error) {
+	*p.read = true
+	return 0, io.EOF
 }
 
 func forkCLINoShellError(shell forkCLIShellState) *forkclitool.Error {
