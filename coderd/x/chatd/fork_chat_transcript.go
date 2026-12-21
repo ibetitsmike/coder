@@ -219,7 +219,8 @@ func transcriptFilters(args readChatTranscriptArgs) (roles []codersdk.ChatMessag
 // StripInternal. It reports false when the filters leave nothing of row.
 // User-only rows are skipped: they are projections kept from the model,
 // such as a tool result whose user view holds a subagent's private
-// reasoning while the model gets a separate model-only row. Hook notices
+// reasoning while the model gets a separate model-only row. User-only parts
+// are skipped for the same reason. Hook notices
 // and sources are skipped because they never reach the model. Rows with a
 // call or result of this tool are skipped too, so paging through the
 // calling chat does not return earlier pages again or grow the tail faster
@@ -244,7 +245,7 @@ func transcriptMessage(row database.ChatMessage, roles []codersdk.ChatMessageRol
 		if len(partTypes) > 0 && !slices.Contains(partTypes, part.Type) {
 			continue
 		}
-		if part.Type == codersdk.ChatMessagePartTypeHookNotice || part.Type == codersdk.ChatMessagePartTypeSource {
+		if part.Type == codersdk.ChatMessagePartTypeHookNotice || part.Type == codersdk.ChatMessagePartTypeSource || !part.VisibleToModel() {
 			continue
 		}
 		parts = append(parts, truncateTranscriptPart(part, maxPartBytes))
