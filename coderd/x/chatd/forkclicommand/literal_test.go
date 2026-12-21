@@ -223,6 +223,8 @@ func TestCalledTools(t *testing.T) {
 		{"OtherProgram", "exec coder tool a", nil},
 		{"TooShort", "coder tool", nil},
 		{"Unparseable", "coder tool a (", nil},
+		// Parse refuses an oversized command, so it is not parsed here either.
+		{"TooLarge", "coder tool a --x " + strings.Repeat("a", forkclicommand.MaxCommandBytes), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

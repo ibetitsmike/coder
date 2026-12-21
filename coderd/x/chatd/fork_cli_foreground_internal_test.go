@@ -1,6 +1,7 @@
 package chatd
 
 import (
+	"strings"
 	"testing"
 
 	"charm.land/fantasy"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
+	"github.com/coder/coder/v2/coderd/x/chatd/forkclicommand"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -29,6 +31,10 @@ func newForkCLIForegroundDispatcher(t *testing.T, extra ...string) (*forkCLIDisp
 			tool.params, tool.required = map[string]any{"path": map[string]any{"type": "string"}}, []string{"path"}
 		case askUserQuestionToolName:
 			tool.params, tool.required = map[string]any{"question": map[string]any{"type": "string"}}, []string{"question"}
+		case "client_tool":
+			// The server does not check a client tool's input, so the
+			// control cases call it without the required field.
+			tool.params, tool.required = map[string]any{"name": map[string]any{"type": "string"}}, []string{"name"}
 		}
 		tools = append(tools, tool)
 		all = append(all, tool)
@@ -104,6 +110,10 @@ func TestForkCLIForegroundControl(t *testing.T) {
 		},
 		{"Lifecycle", `coder tool create_workspace --json '{}'`, nil, forkCLIControlServer, "builtin:create_workspace", `{}`},
 		{"ClientTool", `coder tool client_tool --json '{}'`, nil, forkCLIControlClient, "dynamic:client_tool", `{}`},
+		{
+			"ClientToolWrongType", `coder tool client_tool --json '{"name":1}'`, nil, forkCLIControlClient,
+			"dynamic:client_tool", `{"name":1}`,
+		},
 	}
 	for _, turn := range turns {
 		for _, tc := range cases {
@@ -181,6 +191,16 @@ func TestForkCLIForegroundShellRoute(t *testing.T) {
 				}
 			}
 		}},
+		// A deferred execute is listed but not active, so it is no shell.
+		{name: "Deferred", shell: forkCLIShellReady, setup: func(d *forkCLIDispatcher) {
+			d.Env.ActiveTools = []string{"computer"}
+			for _, tool := range d.Env.Tools {
+				if name := tool.Info().Name; name != chattool.ExecuteToolName {
+					d.Env.ActiveTools = append(d.Env.ActiveTools, name)
+				}
+			}
+			d.Env.AllowInactiveTools = map[string]bool{chattool.ExecuteToolName: true}
+		}},
 		{name: "Duplicate", shell: forkCLIShellReady, setup: func(d *forkCLIDispatcher) {
 			d.Env.Tools = append(d.Env.Tools, newForkCLITestTool(chattool.ExecuteToolName))
 		}},
@@ -239,6 +259,10 @@ func TestForkCLIForegroundRejects(t *testing.T) {
 		{"JSONStdin", "coder tool ask_user_question --json -", nil, forkclitool.ErrorUsage},
 		{"JSONFile", "coder tool ask_user_question --json @input.json", nil, forkclitool.ErrorUsage},
 		{"BadFlag", "coder tool ask_user_question --bogus x", nil, forkclitool.ErrorUsage},
+		{"MissingInput", "coder tool ask_user_question", nil, forkclitool.ErrorInvalidInput},
+		{"WrongType", `coder tool ask_user_question --json '{"question":1}'`, nil, forkclitool.ErrorInvalidInput},
+		{"TooLarge", "coder tool ask_user_question --question " + strings.Repeat("a", forkclicommand.MaxCommandBytes), nil, forkclitool.ErrorTooLarge},
+		{"TooLargeScript", "echo " + strings.Repeat("a", forkclicommand.MaxCommandBytes) + "; coder tool create_workspace", nil, forkclitool.ErrorTooLarge},
 	}
 	for name, extra := range map[string][]string{"Shell": {chattool.ExecuteToolName}, "NoShell": nil} {
 		for _, tc := range cases {
@@ -247,6 +271,11 @@ func TestForkCLIForegroundRejects(t *testing.T) {
 				d, tools := newForkCLIForegroundDispatcher(t, extra...)
 				decision := forkCLITestAdmit(t, d, forkCLIShellReady, tc.command, tc.async)
 				requireForkCLIRejected(t, decision, tc.code)
+				if tc.code == forkclitool.ErrorInvalidInput {
+					// The refusal never quotes the input or the validator.
+					require.Equal(t, askUserQuestionToolName+" input does not match its schema; run coder tool "+
+						askUserQuestionToolName+" --help", decision.Refusal.Message)
+				}
 				requireForkCLINoneRan(t, tools)
 			})
 		}

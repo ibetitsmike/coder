@@ -116,8 +116,12 @@ func Parse(command string) ([]string, error) {
 // It lets a caller reject a tool that must run alone when it appears inside
 // a larger command. It never admits anything: a call through another
 // program or a name built by expansion is not found, so the dispatcher must
-// still refuse such a tool. A command that does not parse has none.
+// still refuse such a tool. A command that does not parse, or is longer than
+// MaxCommandBytes, has none, so a caller must refuse those on its own.
 func CalledTools(command string) []string {
+	if len(command) > MaxCommandBytes {
+		return nil
+	}
 	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
 	file, err := parser.Parse(strings.NewReader(command), "")
 	if err != nil {

@@ -3,6 +3,7 @@ package chatd
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/coder/coder/v2/coderd/x/chatd/forkclicommand"
@@ -79,7 +80,13 @@ func forkCLIRejectForeground(err error) forkCLIForegroundDecision {
 // whatever threshold the call sets, so nothing may hand it to the
 // background. Every other command goes to the shell when the turn may use a
 // ready one, and is refused otherwise, so nothing falls through to the host.
+// A command over the size bound is refused before any parse, even with a
+// shell, so it is never a script that hides a control action.
 func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLIShellInput) forkCLIForegroundDecision {
+	if len(input.Command) > forkclicommand.MaxCommandBytes {
+		return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorTooLarge,
+			fmt.Sprintf("the command is longer than %d bytes", forkclicommand.MaxCommandBytes)))
+	}
 	hasShell := shell == forkCLIShellReady && s.permitsShell()
 	invocation, err := forkclicommand.ParseInvocation(input.Command)
 	if err != nil {
@@ -163,6 +170,16 @@ func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLI
 		return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorStandalone,
 			entry.Name+" must run in the foreground; omit async_after_ms 0"))
 	}
+	// The flags parse to JSON but do not prove the input is complete, so a
+	// server handler gets only input that matches its schema. The
+	// validator's message can quote the input, so it is dropped. A client
+	// tool's input is its client's to check.
+	if route == forkCLIControlServer {
+		if err := validateBuiltinToolInput(s.env, entry.Name, call.Input); err != nil {
+			return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorInvalidInput,
+				entry.Name+" input does not match its schema; run coder tool "+entry.Name+" --help"))
+		}
+	}
 	return forkCLIForegroundDecision{
 		Kind:       forkCLIForegroundControl,
 		Invocation: invocation,
@@ -195,11 +212,12 @@ func (s *forkCLISnapshot) controlRoute(i int) (forkCLIControlRoute, bool) {
 	}
 }
 
-// permitsShell reports whether the turn offers exactly one built-in shell
-// tool. The server's shell state must also be ready to use it.
+// permitsShell reports whether the turn offers exactly one active built-in
+// shell tool. A deferred one is not offered until find_tools activates it.
+// The server's shell state must also be ready to use it.
 func (s *forkCLISnapshot) permitsShell() bool {
 	return slices.ContainsFunc(s.catalog.Entries, func(e forkCLICatalogEntry) bool {
-		return e.Disposition == forkCLIShell && e.Source == forkCLISourceBuiltin &&
+		return e.Disposition == forkCLIShell && e.Source == forkCLISourceBuiltin && !e.Deferred &&
 			s.env.BuiltinToolNames[e.Name] && s.names[e.Name] == 1
 	})
 }
