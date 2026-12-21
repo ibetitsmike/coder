@@ -32,6 +32,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkToolOrdering,
 	ExperimentForkMCPSchemaCompat,
 	ExperimentForkChatScratch,
+	ExperimentForkSecretWarnings,
 	ExperimentForkVersionedParts,
 }
 
@@ -137,6 +138,12 @@ const ExperimentForkMCPSchemaCompat Experiment = "fork-mcp-schema-compat"
 // workspace and points TMPDIR of the commands that the chat runs at it, so
 // chats that share a workspace do not overwrite each other's temporary files.
 const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
+
+// ExperimentForkSecretWarnings scans chat text in the browser for values that
+// look like credentials, such as cloud keys, tokens and private keys. A match
+// is highlighted, the draft is not saved, a large paste stays inline instead
+// of becoming an attachment, and sending asks for Edit or Send anyway.
+const ExperimentForkSecretWarnings Experiment = "fork-secret-warnings"
 
 // ExperimentForkVersionedParts makes the server record the origin of every
 // chat message part it inserts, such as the user, an automation or another
