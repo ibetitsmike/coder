@@ -3,9 +3,10 @@ package chatstate
 // This file is fork code: it parks a chat in requires_action on the pending
 // row of a client control action (#724). chatd's enterClientPending calls it
 // in the transaction that inserts the row, and nothing at runtime calls that
-// yet. forkPendingToolCancellations closes that call on timeout and
-// interrupt, and forkDropClientPending drops the row when another
-// transition closes every call.
+// yet. ForkCompleteClientPending answers that call with the client's result,
+// forkPendingToolCancellations closes it on timeout and interrupt, and
+// forkDropClientPending drops the row when another transition closes every
+// call.
 
 import (
 	"crypto/sha256"
@@ -40,6 +41,9 @@ func (tx *Tx) ForkEnterClientPending(input EnterRequiresActionInput) (EnterRequi
 	if err != nil {
 		return EnterRequiresActionResult{}, err
 	}
+	if err := tx.forkRequireTxChat(TransitionEnterRequiresAction, chat, from); err != nil {
+		return EnterRequiresActionResult{}, err
+	}
 	pending, err := tx.forkClientPendingOutstanding(chat)
 	if err != nil {
 		return EnterRequiresActionResult{}, err
@@ -68,6 +72,182 @@ func (tx *Tx) ForkEnterClientPending(input EnterRequiresActionInput) (EnterRequi
 	return EnterRequiresActionResult{
 		RequiresActionDeadlineAt: deadline,
 	}, nil
+}
+
+// ForkCompleteClientPendingInput configures [Tx.ForkCompleteClientPending].
+// ChatID, AssistantMessageID, ProviderCallID, OriginalInputDigest, ToolName
+// and Args are the pending call the caller read and showed its client: the
+// binding of the row, with the name of the dynamic tool and the effective
+// input.
+type ForkCompleteClientPendingInput struct {
+	Snapshot *ChatSnapshot
+
+	CreatedBy     uuid.UUID
+	ModelConfigID uuid.UUID
+
+	ChatID              uuid.UUID
+	AssistantMessageID  int64
+	ProviderCallID      string
+	OriginalInputDigest []byte
+	ToolName            string
+	Args                string
+
+	Results []ToolResultInput
+}
+
+// ForkCompleteClientPending is [Tx.CompleteRequiresAction] for the client
+// control action that ForkEnterClientPending parked. The locked chat must
+// be the chat of the input, its last live assistant message must hold the
+// sole unanswered bash call that ForkEnterClientPending checks, and that
+// message must have a row that names the call and the digest of its
+// persisted input. The row must also be the binding of the input: the same
+// message, provider call ID, digest, tool and args. Results must hold
+// exactly one valid result for that call. Anything else fails before any
+// write, and nothing falls back to the dynamic completion. It deletes the
+// row, which must delete exactly one row, inserts one tool result under the
+// bash name and the provider call ID, with the output and error flag of the
+// result, and returns the chat to running as CompleteRequiresAction does,
+// all in the transaction of the caller. It leaves the queue as it is and
+// runs no hook. No error holds the args.
+func (tx *Tx) ForkCompleteClientPending(input ForkCompleteClientPendingInput) (CompleteRequiresActionResult, error) {
+	chat, from, err := tx.requireFromAllowed(TransitionCompleteRequiresAction, input.Snapshot)
+	if err != nil {
+		return CompleteRequiresActionResult{}, err
+	}
+	invalid := func(message string) error {
+		return newTransitionErrorWithCause(TransitionCompleteRequiresAction, from, ErrInvalidState, message)
+	}
+	if err := tx.forkRequireTxChat(TransitionCompleteRequiresAction, chat, from); err != nil {
+		return CompleteRequiresActionResult{}, err
+	}
+	if chat.ID != input.ChatID {
+		return CompleteRequiresActionResult{}, invalid("the pending client call is for another chat")
+	}
+	pending, ok, err := tx.forkClientPendingLookup(chat)
+	if err != nil {
+		return CompleteRequiresActionResult{}, err
+	}
+	if !ok || !pending.hasRow {
+		return CompleteRequiresActionResult{}, invalid("no pending client call")
+	}
+	if !pending.rowMatches() {
+		return CompleteRequiresActionResult{}, invalid("the pending client row does not match its call")
+	}
+	if pending.messageID != input.AssistantMessageID ||
+		pending.row.ProviderCallID != input.ProviderCallID ||
+		subtle.ConstantTimeCompare(pending.row.OriginalInputDigest, input.OriginalInputDigest) != 1 ||
+		pending.row.ToolName != input.ToolName ||
+		pending.row.Args != input.Args {
+		return CompleteRequiresActionResult{}, invalid("the pending client call is not the submitted call")
+	}
+	calls := map[string]string{pending.call.ToolCallID: forkClientPendingBashTool}
+	if bad := ValidateToolResults(input.Results, calls); bad != nil {
+		return CompleteRequiresActionResult{}, newTransitionErrorWithCause(
+			TransitionCompleteRequiresAction, from, bad,
+			toolResultTransitionMessage(bad.Cause),
+		)
+	}
+	result := input.Results[0]
+	fdb, err := forkdb.From(tx.store)
+	if err != nil {
+		return CompleteRequiresActionResult{}, xerrors.Errorf("fork queries: %w", err)
+	}
+	deleted, err := fdb.DeleteChatClientPendingCall(tx.ctx, forkdb.DeleteChatClientPendingCallParams{
+		ChatID:             chat.ID,
+		AssistantMessageID: pending.messageID,
+		ProviderCallID:     pending.call.ToolCallID,
+	})
+	if err != nil {
+		return CompleteRequiresActionResult{}, xerrors.Errorf("delete the pending row: %w", err)
+	}
+	if deleted != 1 {
+		return CompleteRequiresActionResult{}, xerrors.Errorf("delete the pending row: deleted %d rows, want 1", deleted)
+	}
+	raw, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{{
+		Type:       codersdk.ChatMessagePartTypeToolResult,
+		ToolCallID: pending.call.ToolCallID,
+		ToolName:   forkClientPendingBashTool,
+		Result:     result.Output,
+		IsError:    result.IsError,
+	}})
+	if err != nil {
+		return CompleteRequiresActionResult{}, xerrors.Errorf("marshal tool result: %w", err)
+	}
+	inserted, err := tx.insertMessages([]Message{{
+		Role:           database.ChatMessageRoleTool,
+		Content:        raw,
+		Visibility:     database.ChatMessageVisibilityBoth,
+		CreatedBy:      uuid.NullUUID{UUID: input.CreatedBy, Valid: true},
+		ModelConfigID:  uuid.NullUUID{UUID: input.ModelConfigID, Valid: true},
+		ContentVersion: chatprompt.CurrentContentVersion,
+	}})
+	if err != nil {
+		return CompleteRequiresActionResult{}, xerrors.Errorf("insert tool result: %w", err)
+	}
+	if _, err := tx.applyExecutionState(executionStateUpdate{
+		Status:                   database.ChatStatusRunning,
+		Archived:                 false,
+		WorkerID:                 chat.WorkerID,
+		RunnerID:                 chat.RunnerID,
+		LastError:                chat.LastError,
+		RequiresActionDeadlineAt: sql.NullTime{},
+	}); err != nil {
+		return CompleteRequiresActionResult{}, xerrors.Errorf("set running: %w", err)
+	}
+	return CompleteRequiresActionResult{InsertedMessages: inserted}, nil
+}
+
+// forkRefuseClientPendingComplete keeps [Tx.CompleteRequiresAction] off a
+// row-backed call. The chat API does not reserve the name bash for client
+// tools, so on a chat that declares one, pendingDynamicToolCallIDs counts a
+// row-backed bash call as dynamic, and the direct completion would answer
+// it without the row checks and leave the row. When the last live
+// assistant message has a pending row, whatever its call, the completion
+// fails with [ErrInvalidState] before any write, and only
+// ForkCompleteClientPending answers the call. A chat whose last assistant
+// message has no row completes as before.
+func (tx *Tx) forkRefuseClientPendingComplete(chat database.Chat, from ExecutionState) error {
+	if err := tx.forkRequireTxChat(TransitionCompleteRequiresAction, chat, from); err != nil {
+		return err
+	}
+	last, err := tx.store.GetLastChatMessageByRole(tx.ctx, database.GetLastChatMessageByRoleParams{
+		ChatID: chat.ID,
+		Role:   database.ChatMessageRoleAssistant,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return xerrors.Errorf("get last assistant message: %w", err)
+	}
+	fdb, err := forkdb.From(tx.store)
+	if err != nil {
+		return xerrors.Errorf("fork queries: %w", err)
+	}
+	_, err = fdb.GetChatClientPendingCall(tx.ctx, forkdb.GetChatClientPendingCallParams{
+		ChatID:             chat.ID,
+		AssistantMessageID: last.ID,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return xerrors.Errorf("get the pending row: %w", err)
+	}
+	return newTransitionErrorWithCause(TransitionCompleteRequiresAction, from, ErrInvalidState,
+		"a pending client call completes only through its row")
+}
+
+// forkRequireTxChat fails with [ErrInvalidState] when the snapshot is not
+// the chat that tx locked. loadState trusts the snapshot of the caller, but
+// insertMessages and applyExecutionState write to tx.chatID, so a transition
+// that reads rows and messages through the snapshot chat must check that it
+// is the same chat before it writes.
+func (tx *Tx) forkRequireTxChat(t Transition, chat database.Chat, from ExecutionState) error {
+	if chat.ID != tx.chatID {
+		return newTransitionErrorWithCause(t, from, ErrInvalidState, "the snapshot is for another chat")
+	}
+	return nil
 }
 
 // forkClientPendingBashTool is chatd's forkCLIBashToolName. chatstate does

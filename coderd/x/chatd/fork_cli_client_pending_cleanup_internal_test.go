@@ -2,7 +2,6 @@ package chatd
 
 import (
 	"database/sql"
-	"encoding/json"
 	"testing"
 
 	"charm.land/fantasy"
@@ -87,19 +86,18 @@ func (p forkCLICleanupDB) bashDynamicSDKChat(t *testing.T, sdk *forkCLISDKTool) 
 }
 
 // leftoverFixture is a running chat that still holds the row of an answered
-// call. CompleteRequiresAction on a chat that declares a client tool named
-// bash answers the row-backed call by its raw name and keeps the row.
+// call. CompleteRequiresAction now refuses a row-backed call and
+// ForkCompleteClientPending deletes the row, so the case writes the answer
+// and the running state directly, as a completion from before #724 G7g
+// left them on a chat that declares a client tool named bash.
 func (p forkCLICleanupDB) leftoverFixture(t *testing.T) forkCLICancelFixture {
 	t.Helper()
 	c := p.collisionCancelFixture(t)
-	err := p.update(t, c.chat.ID, func(tx *chatstate.Tx, snapshot *chatstate.ChatSnapshot) error {
-		_, err := tx.CompleteRequiresAction(chatstate.CompleteRequiresActionInput{
-			Snapshot: snapshot, CreatedBy: p.user.ID, ModelConfigID: p.model.ID,
-			Results: []chatstate.ToolResultInput{{ToolCallID: c.call.ToolCallID, Output: json.RawMessage(`"done"`)}},
-		})
-		return err
+	p.answer(t, c.chat.ID, c.call)
+	p.force(t, c.chat.ID, func(params *database.UpdateChatExecutionStateParams) {
+		params.Status = database.ChatStatusRunning
+		params.RequiresActionDeadlineAt = sql.NullTime{}
 	})
-	require.NoError(t, err)
 	require.Equal(t, database.ChatStatusRunning, p.reload(t, c.chat.ID).Status)
 	require.Len(t, p.results(t, c.chat.ID), 1)
 	require.Equal(t, 1, p.rows(t, c.chat.ID), "the case must start from a leftover row")

@@ -1564,6 +1564,9 @@ func (tx *Tx) CompleteRequiresAction(input CompleteRequiresActionInput) (Complet
 	if err != nil {
 		return CompleteRequiresActionResult{}, err
 	}
+	if err := tx.forkRefuseClientPendingComplete(chat, from); err != nil {
+		return CompleteRequiresActionResult{}, err
+	}
 	pending, err := pendingDynamicToolCallIDs(tx.ctx, tx.store, chat)
 	if err != nil {
 		return CompleteRequiresActionResult{}, err
