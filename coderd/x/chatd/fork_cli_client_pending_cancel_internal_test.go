@@ -10,10 +10,12 @@ import (
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
+	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
@@ -31,8 +33,33 @@ type forkCLICancelFixture struct {
 
 func (p *forkCLIPendingDB) cancelFixture(t *testing.T) forkCLICancelFixture {
 	t.Helper()
+	return p.cancelFixtureFrom(t, p.enterFixture(t))
+}
+
+// collisionCancelFixture is cancelFixture on a chat that also declares a
+// client tool named bash, which the chat API does not reserve.
+func (p *forkCLIPendingDB) collisionCancelFixture(t *testing.T) forkCLICancelFixture {
+	t.Helper()
+	sdk := newForkCLISDKTool()
+	return p.cancelFixtureFrom(t, p.enterFixtureOn(t, sdk, p.bashDynamicChat(t, sdk.tool)))
+}
+
+// bashDynamicChat is a chat that declares tools and a client tool named
+// bash.
+func (p *forkCLIPendingDB) bashDynamicChat(t *testing.T, tools ...codersdk.DynamicTool) database.Chat {
+	t.Helper()
+	tools = append(tools, codersdk.DynamicTool{Name: forkCLIBashToolName, InputSchema: json.RawMessage(`{"type":"object"}`)})
+	raw, err := json.Marshal(tools)
+	require.NoError(t, err)
+	return dbgen.Chat(t, p.db, database.Chat{
+		OrganizationID: p.org.ID, OwnerID: p.user.ID, LastModelConfigID: p.model.ID,
+		DynamicTools: pqtype.NullRawMessage{RawMessage: raw, Valid: true},
+	})
+}
+
+func (p *forkCLIPendingDB) cancelFixtureFrom(t *testing.T, e forkCLIEnterFixture) forkCLICancelFixture {
+	t.Helper()
 	ctx := testutil.Context(t, testutil.WaitLong)
-	e := p.enterFixture(t)
 	_, err := e.enter(ctx)
 	require.NoError(t, err)
 	_, ok := p.row(t, e.msg)
@@ -359,6 +386,99 @@ func TestForkCLIClientPendingCancelMismatch(t *testing.T) {
 			c.requireUnchanged(t, want, wantRow)
 		})
 	}
+}
+
+// TestForkCLIClientPendingCancelBashDynamic checks the row before the
+// dynamic shortcut. On a chat that also declares a client tool named bash,
+// a row-backed call is canceled once and loses its row, a stale row fails
+// closed, and a direct dynamic bash call without a row keeps the upstream
+// cancellation.
+func TestForkCLIClientPendingCancelBashDynamic(t *testing.T) {
+	t.Parallel()
+	store := newForkCLIPendingDB(t)
+	t.Run("Timeout", func(t *testing.T) {
+		t.Parallel()
+		c := store.collisionCancelFixture(t)
+		c.expire(t)
+		require.NoError(t, c.timeout(t))
+		c.requireCanceled(t, "Tool execution timed out")
+	})
+	t.Run("Interrupt", func(t *testing.T) {
+		t.Parallel()
+		c := store.collisionCancelFixture(t)
+		result, err := c.interrupt(t)
+		require.NoError(t, err)
+		require.Len(t, result.CancellationMessages, 1)
+		c.requireCanceled(t, "Tool execution interrupted by user")
+	})
+	staleDigest := func(p *forkdb.InsertChatClientPendingCallParams) { p.OriginalInputDigest = forkCLIDigest("other") }
+	t.Run("StaleDigestTimeout", func(t *testing.T) {
+		t.Parallel()
+		c := store.collisionCancelFixture(t)
+		store.replaceRow(t, store.exactRow(t, c.forkCLIEnterFixture), staleDigest)
+		c.expire(t)
+		want := store.reload(t, c.chat.ID)
+		wantRow, _ := store.row(t, c.msg)
+
+		err := c.timeout(t)
+
+		require.ErrorIs(t, err, chatstate.ErrInvalidState)
+		require.NotContains(t, err.Error(), forkCLIPrivateArg)
+		c.requireUnchanged(t, want, wantRow)
+	})
+	t.Run("StaleDigestInterrupt", func(t *testing.T) {
+		t.Parallel()
+		c := store.collisionCancelFixture(t)
+		store.replaceRow(t, store.exactRow(t, c.forkCLIEnterFixture), staleDigest)
+		want := store.reload(t, c.chat.ID)
+		wantRow, _ := store.row(t, c.msg)
+
+		_, err := c.interrupt(t)
+
+		require.ErrorIs(t, err, chatstate.ErrInvalidState)
+		c.requireUnchanged(t, want, wantRow)
+	})
+
+	// enterDirect parks a chat that declares bash on the direct dynamic
+	// path, with no row.
+	enterDirect := func(t *testing.T) (database.Chat, fantasy.ToolCallContent) {
+		t.Helper()
+		ctx := testutil.Context(t, testutil.WaitShort)
+		chat := store.bashDynamicChat(t)
+		call := forkCLIBashCall(`{"command":"echo hi"}`)
+		store.assistant(t, chat.ID, call)
+		store.run(t, chat.ID)
+		_, err := chatstate.NewChatMachine(store.db, store.ps, chat.ID).Update(ctx, func(tx *chatstate.Tx, _ database.Store, snapshot *chatstate.ChatSnapshot) error {
+			_, err := tx.EnterRequiresAction(chatstate.EnterRequiresActionInput{Snapshot: snapshot})
+			return err
+		})
+		require.NoError(t, err)
+		return chat, call
+	}
+	requireDirectCanceled := func(t *testing.T, chat database.Chat, call fantasy.ToolCallContent, n int) {
+		t.Helper()
+		require.Equal(t, 1, n)
+		results := store.results(t, chat.ID)
+		require.Len(t, results, 1)
+		require.Equal(t, call.ToolCallID, results[0].ToolCallID)
+		require.Equal(t, forkCLIBashToolName, results[0].ToolName)
+		require.True(t, results[0].IsError)
+		require.Equal(t, database.ChatStatusRunning, store.reload(t, chat.ID).Status)
+	}
+	t.Run("DirectCancel", func(t *testing.T) {
+		t.Parallel()
+		chat, call := enterDirect(t)
+		result, err := forkCLICancel(t, store, chat.ID)
+		require.NoError(t, err)
+		requireDirectCanceled(t, chat, call, len(result.CancellationMessages))
+	})
+	t.Run("DirectInterrupt", func(t *testing.T) {
+		t.Parallel()
+		chat, call := enterDirect(t)
+		result, err := forkCLIInterrupt(t, store, chat.ID)
+		require.NoError(t, err)
+		requireDirectCanceled(t, chat, call, len(result.CancellationMessages))
+	})
 }
 
 // TestForkCLIClientPendingCancelDirectPath keeps the cancel and the

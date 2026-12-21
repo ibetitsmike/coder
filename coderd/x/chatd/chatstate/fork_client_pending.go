@@ -157,22 +157,26 @@ func (tx *Tx) forkClientPendingLookup(chat database.Chat) (forkClientPendingCall
 // forkPendingToolCancellations is the dynamic only
 // synthesizePendingToolCancellations of [Tx.CancelRequiresAction] and of
 // [Tx.Interrupt] from requires_action. When the chat has a pending dynamic
-// call it returns the upstream cancellations unchanged. Otherwise a
-// requires_action chat whose last assistant message holds one unanswered
-// bash call, the shape ForkEnterClientPending parks, gets one error result
-// for that call, and its pending row is deleted in the same transaction.
-// The row may be gone already, for example after dbcrypt deleted the
-// encrypted rows, and the call is still canceled so the chat cannot stay
-// in requires_action. A row that names another call or input fails closed
-// with [ErrInvalidState] and writes nothing.
+// call it returns the upstream cancellations unchanged. A requires_action
+// chat whose last assistant message holds one unanswered bash call, the
+// shape ForkEnterClientPending parks, gets one error result for that call,
+// and its pending row is deleted in the same transaction. The row is
+// checked first, because a chat may also declare a client tool named bash,
+// and a row-backed call must not pass as a dynamic one. Without a row, a
+// dynamic bash call keeps the upstream cancellation. The row may be gone
+// already, for example after dbcrypt deleted the encrypted rows, and the
+// call is still canceled so the chat cannot stay in requires_action. A row
+// that names another call or input fails closed with [ErrInvalidState] and
+// writes nothing.
 func (tx *Tx) forkPendingToolCancellations(chat database.Chat, from ExecutionState, transition Transition, reason string) ([]Message, error) {
-	cancels, err := synthesizePendingToolCancellations(tx.ctx, tx.store, chat, reason, true)
-	if err != nil || len(cancels) > 0 || chat.Status != database.ChatStatusRequiresAction {
-		return cancels, err
-	}
-	pending, ok, err := tx.forkClientPendingLookup(chat)
-	if err != nil || !ok {
-		return nil, err
+	var pending forkClientPendingCall
+	var ok bool
+	if chat.Status == database.ChatStatusRequiresAction {
+		var err error
+		pending, ok, err = tx.forkClientPendingLookup(chat)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if pending.hasRow {
 		if !pending.rowMatches() {
@@ -193,6 +197,11 @@ func (tx *Tx) forkPendingToolCancellations(chat database.Chat, from ExecutionSta
 		}
 		if deleted != 1 {
 			return nil, xerrors.Errorf("delete the pending row: deleted %d rows, want 1", deleted)
+		}
+	} else {
+		cancels, err := synthesizePendingToolCancellations(tx.ctx, tx.store, chat, reason, true)
+		if err != nil || len(cancels) > 0 || !ok {
+			return cancels, err
 		}
 	}
 	result := codersdk.ChatMessageToolResult(pending.call.ToolCallID, pending.call.ToolName,
