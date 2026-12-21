@@ -545,7 +545,8 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 				cutOff := lateFinalPoll && child.UpdatedAt.After(wakeup.ExpiresAt.Time) && !watch.FailedAt.Valid
 				if !cutOff {
 					next = &wakeupDelivery{
-						text:  fmt.Sprintf("%s\n\nChild agent %q (%s) is done with status %s.", wakeup.Prompt, child.Title, child.ID, child.Status),
+						text:  wakeup.Prompt,
+						event: fmt.Sprintf("Child agent %q (%s) is done with status %s.", child.Title, child.ID, child.Status),
 						watch: &watch,
 						done:  true,
 					}
@@ -565,7 +566,8 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 				var fired pullRequestFired
 				if err := json.Unmarshal(watch.FiredPayload.RawMessage, &fired); err == nil && fired.Text != "" {
 					next = &wakeupDelivery{
-						text:  wakeup.Prompt + "\n\n" + fired.Text,
+						text:  wakeup.Prompt,
+						event: fired.Text,
 						watch: &watch,
 						done:  true,
 					}
@@ -587,7 +589,8 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 			if next == nil && watch.FiredAt.Valid && !cooling && (polled || !watch.FailedAt.Valid) {
 				if text, done := processFiredText(wakeup, watch, event, now, lateFinalPoll); text != "" {
 					next = &wakeupDelivery{
-						text:         wakeup.Prompt + "\n\n" + text,
+						text:         wakeup.Prompt,
+						event:        text,
 						watch:        &watch,
 						done:         done,
 						firedPayload: watch.FiredPayload.RawMessage,
@@ -658,7 +661,8 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 		}
 		// A wake-up never ends in silence on a process it watches.
 		next = &wakeupDelivery{
-			text:   wakeup.Prompt + "\n\n" + notice,
+			text:   wakeup.Prompt,
+			event:  notice,
 			runKey: "ended:" + wakeupRunKey(wakeup),
 			finish: func(admittedAt time.Time) wakeupFinish {
 				finish := eventsWakeupFinish(wakeup, admittedAt, 0, pending, nextPoll(admittedAt, lastRun))
@@ -678,7 +682,7 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 		}
 		// A message that ends the wake-up names the processes it leaves.
 		if notice := processEndedNotice(delivery.finish(now), unended); notice != "" {
-			delivery.text += "\n\n" + notice
+			delivery.event += "\n\n" + notice
 		}
 	}
 	err = p.sendWakeupPrompt(ctx, chat, wakeup, now, delivery)

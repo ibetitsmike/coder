@@ -4,6 +4,7 @@ import {
 	MockChatMessage,
 	MockChatQueuedMessage,
 } from "#/testHelpers/chatEntities";
+import { MockInlineComments } from "#/testHelpers/forkVersionedParts";
 import { deriveAskUserQuestionState } from "./askUserQuestionState";
 import { parseMessagesWithMergedTools } from "./messageParsing";
 import { MockAsyncQuestionResult } from "./storyFixtures";
@@ -186,6 +187,116 @@ describe("deriveAskUserQuestionState", () => {
 		expect(responseTo(queuedAnswer, "async-call")).toBe(
 			answerMessage("async-call"),
 		);
+	});
+
+	it("answers an async question that inline comments precede", () => {
+		const content: ChatMessage["content"] = [
+			...(MockInlineComments.content?.slice(0, 2) ?? []),
+			{ type: "text", text: answerMessage("async-call"), origin: "user" },
+		];
+		const messages = questionStep("async-call", { async: true });
+
+		const delivered = derive([
+			...messages,
+			{ ...MockChatMessage, id: nextMessageId++, role: "user", content },
+		]);
+		const queuedAnswer = derive(messages, {
+			queuedMessages: [{ ...MockChatQueuedMessage, content }],
+		});
+
+		expect(delivered.isLatestAnswered).toBe(true);
+		expect(delivered.openAsyncQuestion).toBeUndefined();
+		expect(responseTo(delivered, "async-call")).toBe(
+			answerMessage("async-call"),
+		);
+		expect(responseTo(queuedAnswer, "async-call")).toBe(
+			answerMessage("async-call"),
+		);
+	});
+
+	it.each(["agent", "external", "automation"] as const)(
+		"ends a blocking question without an answer on %s text",
+		(origin) => {
+			const state = derive([
+				...questionStep("blocking-call"),
+				{
+					...userMessage(answerMessage("blocking-call")),
+					content: [
+						{ type: "text", text: answerMessage("blocking-call"), origin },
+					],
+				},
+			]);
+
+			expect(state.isLatestAnswered).toBe(true);
+			expect(responseTo(state, "blocking-call")).toBeUndefined();
+		},
+	);
+
+	it("ends a blocking question without an answer on mixed-origin text", () => {
+		const state = derive([
+			...questionStep("blocking-call"),
+			{
+				...userMessage("Backend"),
+				content: [
+					{ type: "text", text: "Backend", origin: "user" },
+					{ type: "text", text: " Event data.", origin: "external" },
+				],
+			},
+		]);
+
+		expect(state.isLatestAnswered).toBe(true);
+		expect(responseTo(state, "blocking-call")).toBeUndefined();
+	});
+
+	it("keeps an async question open after an agent's answer lookalike", () => {
+		const state = derive(
+			[
+				...questionStep("async-call", { async: true }),
+				{
+					...userMessage(answerMessage("async-call")),
+					content: [
+						{
+							type: "text",
+							text: answerMessage("async-call"),
+							origin: "agent",
+						},
+					],
+				},
+			],
+			{
+				queuedMessages: [
+					{
+						...queued(answerMessage("async-call")),
+						content: [
+							{
+								type: "text",
+								text: answerMessage("async-call"),
+								origin: "external",
+							},
+						],
+					},
+				],
+			},
+		);
+
+		expect(state.isLatestAnswered).toBe(false);
+		expect(responseTo(state, "async-call")).toBeUndefined();
+		expect(state.openAsyncQuestion?.id).toBe("async-call");
+	});
+
+	it("answers a question with a user-origin answer", () => {
+		const state = derive([
+			...questionStep("async-call", { async: true }),
+			{
+				...userMessage(answerMessage("async-call")),
+				content: [
+					{ type: "text", text: answerMessage("async-call"), origin: "user" },
+				],
+			},
+		]);
+
+		expect(state.isLatestAnswered).toBe(true);
+		expect(responseTo(state, "async-call")).toBe(answerMessage("async-call"));
 	});
 
 	it("answers a blocking question with the next user message", () => {
