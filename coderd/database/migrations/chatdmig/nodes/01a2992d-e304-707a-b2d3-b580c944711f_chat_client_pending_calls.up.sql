@@ -24,11 +24,13 @@ CREATE TABLE chat_client_pending_calls (
     -- that the row belongs to the call the message holds.
     original_input_digest bytea NOT NULL CHECK (octet_length(original_input_digest) = 32),
     created_at timestamptz NOT NULL DEFAULT now(),
-    -- Plaintext must be a JSON object of at most 256 KiB. Ciphertext is
-    -- only bounded, with room for the encoding. CASE keeps the cast away
-    -- from ciphertext.
+    -- Plaintext must be a JSON object of at most 256 KiB. The json cast
+    -- only validates the syntax, so it accepts every valid JSON object,
+    -- including escaped U+0000 and numbers outside the numeric range,
+    -- which jsonb rejects. Ciphertext is only bounded, with room for the
+    -- encoding. CASE keeps the cast away from ciphertext.
     CHECK (CASE WHEN args_key_id IS NULL
-        THEN octet_length(args) <= 262144 AND jsonb_typeof(args::jsonb) = 'object'
+        THEN octet_length(args) <= 262144 AND json_typeof(args::json) = 'object'
         ELSE octet_length(args) BETWEEN 1 AND 524288 END),
     PRIMARY KEY (chat_id, assistant_message_id, provider_call_id),
     -- A client control action must be the only tool call of its step, so an

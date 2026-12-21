@@ -483,12 +483,11 @@ func (f *forkQuerier) DeleteChatClientPendingCall(ctx context.Context, arg forkd
 	return f.db.DeleteChatClientPendingCall(ctx, arg)
 }
 
-// GetChatClientPendingCall authorizes as a read of the owning chat. Unlike
-// secret answers, the args are not kept from chat readers: they are the
-// input of a dynamic tool call, and readers of the chat see the input of
-// the other dynamic tool calls in its messages.
+// GetChatClientPendingCall returns the private effective input that the
+// hooks produced, which the transcript does not show, so like secret answers
+// it requires update access to the owning chat, not read access.
 func (f *forkQuerier) GetChatClientPendingCall(ctx context.Context, arg forkdb.GetChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
-	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
 		return forkdb.ChatClientPendingCall{}, err
 	}
 	return f.db.GetChatClientPendingCall(ctx, arg)

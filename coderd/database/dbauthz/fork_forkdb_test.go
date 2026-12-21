@@ -230,7 +230,7 @@ func TestForkQuerier(t *testing.T) {
 			row := testutil.Fake(t, faker, forkdb.ChatClientPendingCall{ChatID: chat.ID, AssistantMessageID: 7})
 			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
 			fdb.EXPECT().GetChatClientPendingCall(gomock.Any(), arg).Return(row, nil).AnyTimes()
-			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(row)
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(row)
 		},
 		"DeleteChatClientPendingCall": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
@@ -1911,8 +1911,10 @@ func TestSavedWorkflowRBAC(t *testing.T) {
 }
 
 // TestChatClientPendingCallRBAC proves with real roles that the owner of a
-// chat inserts, reads and deletes its pending client call, and that another
-// member of the organization can do none of it.
+// chat inserts, reads and deletes its pending client call, and that neither
+// a user the chat is shared with read-only nor another member of the
+// organization can do any of it. The args are private hook output, so read
+// access to the chat does not reveal them.
 func TestChatClientPendingCallRBAC(t *testing.T) {
 	t.Parallel()
 
@@ -1935,15 +1937,28 @@ func TestChatClientPendingCallRBAC(t *testing.T) {
 		}
 	}
 	ownerUser := dbgen.User(t, store, database.User{})
+	readerUser := dbgen.User(t, store, database.User{})
 	otherUser := dbgen.User(t, store, database.User{})
-	_ = dbgen.OrganizationMember(t, store, database.OrganizationMember{OrganizationID: org.ID, UserID: ownerUser.ID})
-	_ = dbgen.OrganizationMember(t, store, database.OrganizationMember{OrganizationID: org.ID, UserID: otherUser.ID})
+	for _, u := range []database.User{ownerUser, readerUser, otherUser} {
+		_ = dbgen.OrganizationMember(t, store, database.OrganizationMember{OrganizationID: org.ID, UserID: u.ID})
+	}
 	owner := dbauthz.As(ctx, subject(ownerUser.ID))
+	reader := dbauthz.As(ctx, subject(readerUser.ID))
 	other := dbauthz.As(ctx, subject(otherUser.ID))
 
 	model := dbgen.ChatModelConfig(t, store, database.ChatModelConfig{OrganizationID: org.ID})
 	chat := dbgen.Chat(t, store, database.Chat{OrganizationID: org.ID, OwnerID: ownerUser.ID, LastModelConfigID: model.ID})
 	msg := dbgen.ChatMessage(t, store, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
+	err = store.UpdateChatACLByID(ctx, database.UpdateChatACLByIDParams{
+		ID:       chat.ID,
+		UserACL:  database.ChatACL{readerUser.ID.String(): database.ChatACLEntry{Permissions: []policy.Action{policy.ActionRead}}},
+		GroupACL: database.ChatACL{},
+	})
+	require.NoError(t, err)
+	_, err = db.GetChatByID(reader, chat.ID)
+	require.NoError(t, err, "the reader can read the chat")
+	_, err = db.GetChatByID(other, chat.ID)
+	require.True(t, dbauthz.IsNotAuthorizedError(err), "the other member cannot read the chat: %v", err)
 
 	insert := forkdb.InsertChatClientPendingCallParams{
 		ChatID:              chat.ID,
@@ -1957,19 +1972,26 @@ func TestChatClientPendingCallRBAC(t *testing.T) {
 	get := forkdb.GetChatClientPendingCallParams{ChatID: chat.ID, AssistantMessageID: msg.ID}
 	del := forkdb.DeleteChatClientPendingCallParams{ChatID: chat.ID, AssistantMessageID: msg.ID, ProviderCallID: "call_1"}
 
-	_, err = fdb.InsertChatClientPendingCall(other, insert)
-	require.True(t, dbauthz.IsNotAuthorizedError(err), "insert into another user's chat: %v", err)
+	denied := map[string]context.Context{"read-only reader": reader, "other member": other}
+	for name, actor := range denied {
+		_, err = fdb.InsertChatClientPendingCall(actor, insert)
+		require.True(t, dbauthz.IsNotAuthorizedError(err), "%s inserts: %v", name, err)
+	}
 	_, err = fdb.InsertChatClientPendingCall(owner, insert)
 	require.NoError(t, err)
 
-	_, err = fdb.GetChatClientPendingCall(other, get)
-	require.True(t, dbauthz.IsNotAuthorizedError(err), "read another user's chat: %v", err)
+	for name, actor := range denied {
+		_, err = fdb.GetChatClientPendingCall(actor, get)
+		require.True(t, dbauthz.IsNotAuthorizedError(err), "%s reads: %v", name, err)
+	}
 	row, err := fdb.GetChatClientPendingCall(owner, get)
 	require.NoError(t, err)
 	require.Equal(t, insert.Args, row.Args)
 
-	_, err = fdb.DeleteChatClientPendingCall(other, del)
-	require.True(t, dbauthz.IsNotAuthorizedError(err), "delete from another user's chat: %v", err)
+	for name, actor := range denied {
+		_, err = fdb.DeleteChatClientPendingCall(actor, del)
+		require.True(t, dbauthz.IsNotAuthorizedError(err), "%s deletes: %v", name, err)
+	}
 	n, err := fdb.DeleteChatClientPendingCall(owner, del)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)

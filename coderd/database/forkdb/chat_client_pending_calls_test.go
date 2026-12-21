@@ -104,7 +104,8 @@ func TestChatClientPendingCallInsert(t *testing.T) {
 }
 
 // TestChatClientPendingCallArgsCheck proves plaintext args must be a JSON
-// object of at most 256 KiB.
+// object of at most 256 KiB, and that every valid JSON object passes with
+// its bytes kept, including values that jsonb rejects.
 func TestChatClientPendingCallArgsCheck(t *testing.T) {
 	t.Parallel()
 
@@ -123,8 +124,28 @@ func TestChatClientPendingCallArgsCheck(t *testing.T) {
 		require.True(t, database.IsCheckViolation(err), "%s: %v", name, err)
 	}
 
+	malformed := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
+	_, err := fdb.InsertChatClientPendingCall(ctx, pendingCallParams(chat, malformed, `{"a":`))
+	require.Error(t, err, "malformed JSON")
+
+	// jsonb rejects an escaped U+0000 and a number outside the numeric
+	// range. Both are valid JSON, so the row keeps them byte for byte.
+	for name, args := range map[string]string{
+		"escaped nul":  `{"s":"a\u0000b"}`,
+		"huge number":  `{"n":1e200000}`,
+		"both, spaced": `{ "s" : "\u0000", "n" : -1e-200000 }`,
+	} {
+		msg := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
+		row, err := fdb.InsertChatClientPendingCall(ctx, pendingCallParams(chat, msg, args))
+		require.NoError(t, err, name)
+		require.Equal(t, args, row.Args, name)
+		got, err := fdb.GetChatClientPendingCall(ctx, forkdb.GetChatClientPendingCallParams{ChatID: chat.ID, AssistantMessageID: msg.ID})
+		require.NoError(t, err, name)
+		require.Equal(t, args, got.Args, name)
+	}
+
 	msg := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
-	_, err := fdb.InsertChatClientPendingCall(ctx, pendingCallParams(chat, msg, `{"a":"`+strings.Repeat("x", 262144-8)+`"}`))
+	_, err = fdb.InsertChatClientPendingCall(ctx, pendingCallParams(chat, msg, `{"a":"`+strings.Repeat("x", 262144-8)+`"}`))
 	require.NoError(t, err, "an object of exactly 256 KiB")
 }
 
