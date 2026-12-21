@@ -82,11 +82,7 @@ var (
 
 func (h forkCLIShellHooks) Pre(ctx context.Context, call fantasy.ToolCallContent) forkCLIShellPreflight {
 	refuse := func(message string) forkCLIShellPreflight {
-		return forkCLIShellPreflight{Result: &fantasy.ToolResultContent{
-			ToolCallID: call.ToolCallID,
-			ToolName:   call.ToolName,
-			Result:     fantasy.ToolResultOutputContentError{Error: xerrors.New(message)},
-		}}
+		return forkCLIShellPreflight{Result: forkCLIShellRefusal(call, message)}
 	}
 	input, err := forkCLIDecodeShellInput([]byte(call.Input))
 	if err != nil {
@@ -153,6 +149,15 @@ func (h forkCLIShellHooks) Post(ctx context.Context, result fantasy.ToolResultCo
 		return results, chathooks.GenerationDispatchError(agenthooks.EventPostToolUse, err)
 	}
 	return results, nil
+}
+
+// forkCLIShellRefusal is the error result of a bash call that does not run.
+func forkCLIShellRefusal(call fantasy.ToolCallContent, message string) *fantasy.ToolResultContent {
+	return &fantasy.ToolResultContent{
+		ToolCallID: call.ToolCallID,
+		ToolName:   call.ToolName,
+		Result:     fantasy.ToolResultOutputContentError{Error: xerrors.New(message)},
+	}
 }
 
 func (h forkCLIShellHooks) admit(input forkCLIShellInput) error {
