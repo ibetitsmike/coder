@@ -302,6 +302,20 @@ type ChatApnsDevice struct {
 	UpdatedAt     time.Time `db:"updated_at" json:"updated_at"`
 }
 
+// Pending client control actions: the dynamic tool and effective input of a bash call that the client runs. Never written to chat messages.
+type ChatClientPendingCall struct {
+	ChatID             uuid.UUID `db:"chat_id" json:"chat_id"`
+	AssistantMessageID int64     `db:"assistant_message_id" json:"assistant_message_id"`
+	ProviderCallID     string    `db:"provider_call_id" json:"provider_call_id"`
+	ToolName           string    `db:"tool_name" json:"tool_name"`
+	// The exact JSON bytes of the effective input. Encrypted by dbcrypt when args_key_id is set.
+	Args      string         `db:"args" json:"args"`
+	ArgsKeyID sql.NullString `db:"args_key_id" json:"args_key_id"`
+	// sha256 of the bash input of the persisted call.
+	OriginalInputDigest []byte    `db:"original_input_digest" json:"original_input_digest"`
+	CreatedAt           time.Time `db:"created_at" json:"created_at"`
+}
+
 // The latest question each descendant chat asked the user with ask_user_question. The question is pending while answered_at is NULL. The transaction that inserts the user message that answers or retires it sets answered_at, and a new question of the chat clears it.
 type ChatDescendantQuestion struct {
 	ChatID     uuid.UUID       `db:"chat_id" json:"chat_id"`

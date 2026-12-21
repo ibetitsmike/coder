@@ -462,6 +462,21 @@ func (f forkQueryMetricsStore) GetChatNoteCall(ctx context.Context, arg forkdb.G
 	return f.s.GetChatNoteCall(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) DeleteChatClientPendingCall(ctx context.Context, arg forkdb.DeleteChatClientPendingCallParams) (int64, error) {
+	defer f.observe(ctx, "DeleteChatClientPendingCall", time.Now())
+	return f.s.DeleteChatClientPendingCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetChatClientPendingCall(ctx context.Context, arg forkdb.GetChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
+	defer f.observe(ctx, "GetChatClientPendingCall", time.Now())
+	return f.s.GetChatClientPendingCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) InsertChatClientPendingCall(ctx context.Context, arg forkdb.InsertChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
+	defer f.observe(ctx, "InsertChatClientPendingCall", time.Now())
+	return f.s.InsertChatClientPendingCall(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) InsertChatNestedCall(ctx context.Context, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
 	defer f.observe(ctx, "InsertChatNestedCall", time.Now())
 	return f.s.InsertChatNestedCall(ctx, arg)

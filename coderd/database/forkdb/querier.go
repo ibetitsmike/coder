@@ -80,6 +80,9 @@ type Querier interface {
 	// registered again after not_after, so a newer registration survives a
 	// rejection of an older push.
 	DeleteChatAPNsDeviceByToken(ctx context.Context, arg DeleteChatAPNsDeviceByTokenParams) error
+	// DeleteChatClientPendingCall removes a pending row. It also removes the row
+	// of a deleted message, so cleanup works after an edit.
+	DeleteChatClientPendingCall(ctx context.Context, arg DeleteChatClientPendingCallParams) (int64, error)
 	DeleteChatExcludedPluginPack(ctx context.Context, arg DeleteChatExcludedPluginPackParams) error
 	DeleteChatFamilyMessagesBefore(ctx context.Context, arg DeleteChatFamilyMessagesBeforeParams) error
 	// DeleteChatNote deletes a note and returns the number of deleted notes.
@@ -157,6 +160,9 @@ type Querier interface {
 	GetChatAPNsDevice(ctx context.Context, arg GetChatAPNsDeviceParams) (ChatApnsDevice, error)
 	// Lists the devices of a user, for a push.
 	GetChatAPNsDevicesByUserID(ctx context.Context, userID uuid.UUID) ([]ChatApnsDevice, error)
+	// GetChatClientPendingCall returns the pending row of an assistant message
+	// of the chat, and no row once the message is deleted.
+	GetChatClientPendingCall(ctx context.Context, arg GetChatClientPendingCallParams) (ChatClientPendingCall, error)
 	GetChatFamilyMessageRecipient(ctx context.Context, arg GetChatFamilyMessageRecipientParams) (uuid.UUID, error)
 	GetChatNestedCall(ctx context.Context, arg GetChatNestedCallParams) (ChatNestedCall, error)
 	GetChatNestedCallCursor(ctx context.Context, chatID uuid.UUID) (int64, error)
@@ -279,6 +285,12 @@ type Querier interface {
 	// process. The heartbeat leaves updated_at alone, which tells the UI that a
 	// run changed.
 	HeartbeatWorkflowRuns(ctx context.Context, arg HeartbeatWorkflowRunsParams) ([]uuid.UUID, error)
+	// InsertChatClientPendingCall records the pending client control action of
+	// an assistant message. It inserts only for an assistant message of the
+	// chat that is not deleted. It never overwrites: it returns no row when the
+	// message holds a pending row already or does not qualify, and the caller
+	// reads the row back to tell a retry from a conflict.
+	InsertChatClientPendingCall(ctx context.Context, arg InsertChatClientPendingCallParams) (ChatClientPendingCall, error)
 	// Turns off a pack of the chat's organization for the chat. It returns no
 	// row for a pack that does not exist or is in another organization.
 	InsertChatExcludedPluginPack(ctx context.Context, arg InsertChatExcludedPluginPackParams) (ChatExcludedPluginPack, error)
