@@ -200,6 +200,37 @@ func TestParseErrorsOmitCommand(t *testing.T) {
 	}
 }
 
+func TestCalledTools(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		command string
+		want    []string
+	}{
+		{"Sole", "coder tool read_file --path a", []string{"read_file"}},
+		{"Quoted", `'coder' "tool" read_file`, []string{"read_file"}},
+		{"Pipeline", "coder tool a | coder tool b", []string{"a", "b"}},
+		{"Background", "coder tool a &", []string{"a"}},
+		{"Assignment", "X=1 coder tool a", []string{"a"}},
+		{"Subshell", "(cd x && coder tool a)", []string{"a"}},
+		{"Substitution", "echo $(coder tool a)", []string{"a"}},
+		{"Function", "f() { coder tool a; }; f", []string{"a"}},
+		{"Condition", "if true; then coder tool a; fi", []string{"a"}},
+		{"Discovery", "coder tool list", []string{"list"}},
+		{"ExpandedName", "coder tool $T", nil},
+		{"ExpandedCommand", "$C tool a", nil},
+		{"OtherProgram", "exec coder tool a", nil},
+		{"TooShort", "coder tool", nil},
+		{"Unparseable", "coder tool a (", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, forkclicommand.CalledTools(tc.command))
+		})
+	}
+}
+
 func requireCode(t *testing.T, err error, code forkclitool.ErrorCode) {
 	t.Helper()
 	cliErr, ok := errors.AsType[*forkclitool.Error](err)
