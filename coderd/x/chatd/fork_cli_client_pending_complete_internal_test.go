@@ -1,6 +1,7 @@
 package chatd
 
 import (
+	"database/sql"
 	"encoding/json"
 	"sync"
 	"testing"
@@ -485,5 +486,102 @@ func TestForkCLIClientPendingCompleteDirect(t *testing.T) {
 
 		require.Len(t, store.results(t, c.chat.ID), 1)
 		require.Equal(t, database.ChatStatusRunning, store.reload(t, c.chat.ID).Status)
+	})
+}
+
+// TestForkCLIClientPendingCompleteForeignSnapshot passes the snapshot of
+// chat B to a transaction that locked chat A. The reads would follow B and
+// the writes would go to A, so the entry, the completion and the direct
+// guard fail with ErrInvalidState and both chats stay as they were.
+func TestForkCLIClientPendingCompleteForeignSnapshot(t *testing.T) {
+	t.Parallel()
+	store := newForkCLICleanupDB(t)
+	snapshot := func(t *testing.T, chatID uuid.UUID) *chatstate.ChatSnapshot {
+		t.Helper()
+		ctx := testutil.Context(t, testutil.WaitShort)
+		queue, err := chatstate.LoadQueueState(ctx, store.db, chatID)
+		require.NoError(t, err)
+		return &chatstate.ChatSnapshot{Chat: store.reload(t, chatID), Queue: queue}
+	}
+	t.Run("Complete", func(t *testing.T) {
+		t.Parallel()
+		a, b := store.cancelFixture(t), store.cancelFixture(t)
+		wantA, wantB := store.reload(t, a.chat.ID), store.reload(t, b.chat.ID)
+		wantRowA, _ := store.row(t, a.msg)
+		wantRowB, _ := store.row(t, b.msg)
+		pending := b.pending(t)
+		snapB := snapshot(t, b.chat.ID)
+
+		err := store.update(t, a.chat.ID, func(tx *chatstate.Tx, _ *chatstate.ChatSnapshot) error {
+			_, err := tx.ForkCompleteClientPending(chatstate.ForkCompleteClientPendingInput{
+				Snapshot: snapB, CreatedBy: store.user.ID, ModelConfigID: store.model.ID,
+				ChatID:              b.chat.ID,
+				AssistantMessageID:  pending.AssistantMessageID,
+				ProviderCallID:      pending.Client.ToolCallID,
+				OriginalInputDigest: forkCLIClientPendingDigest(pending.Persisted.Input),
+				ToolName:            pending.Client.ToolName,
+				Args:                pending.Client.Args,
+				Results:             []chatstate.ToolResultInput{b.result(`"done"`, false)},
+			})
+			return err
+		})
+
+		require.ErrorIs(t, err, chatstate.ErrInvalidState)
+		require.ErrorContains(t, err, "another chat")
+		a.requireUnchanged(t, wantA, wantRowA)
+		b.requireUnchanged(t, wantB, wantRowB)
+	})
+	t.Run("Enter", func(t *testing.T) {
+		t.Parallel()
+		a, b := store.cancelFixture(t), store.cancelFixture(t)
+		store.force(t, b.chat.ID, func(p *database.UpdateChatExecutionStateParams) {
+			p.Status = database.ChatStatusRunning
+			p.RequiresActionDeadlineAt = sql.NullTime{}
+		})
+		wantA, wantB := store.reload(t, a.chat.ID), store.reload(t, b.chat.ID)
+		wantRowA, _ := store.row(t, a.msg)
+		wantRowB, _ := store.row(t, b.msg)
+		snapB := snapshot(t, b.chat.ID)
+
+		err := store.update(t, a.chat.ID, func(tx *chatstate.Tx, _ *chatstate.ChatSnapshot) error {
+			_, err := tx.ForkEnterClientPending(chatstate.EnterRequiresActionInput{Snapshot: snapB})
+			return err
+		})
+
+		require.ErrorIs(t, err, chatstate.ErrInvalidState)
+		require.ErrorContains(t, err, "another chat")
+		a.requireUnchanged(t, wantA, wantRowA)
+		b.requireUnchanged(t, wantB, wantRowB)
+	})
+	t.Run("Direct", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitShort)
+		a := store.cancelFixture(t)
+		chat := store.bashDynamicChat(t)
+		call := forkCLIBashCall(`{"command":"echo hi"}`)
+		store.assistant(t, chat.ID, call)
+		store.run(t, chat.ID)
+		_, err := chatstate.NewChatMachine(store.db, store.ps, chat.ID).Update(ctx, func(tx *chatstate.Tx, _ database.Store, snapshot *chatstate.ChatSnapshot) error {
+			_, err := tx.EnterRequiresAction(chatstate.EnterRequiresActionInput{Snapshot: snapshot})
+			return err
+		})
+		require.NoError(t, err)
+		wantA, wantB := store.reload(t, a.chat.ID), store.reload(t, chat.ID)
+		wantRowA, _ := store.row(t, a.msg)
+		snapB := snapshot(t, chat.ID)
+
+		err = store.update(t, a.chat.ID, func(tx *chatstate.Tx, _ *chatstate.ChatSnapshot) error {
+			_, err := tx.CompleteRequiresAction(chatstate.CompleteRequiresActionInput{
+				Snapshot: snapB, CreatedBy: store.user.ID, ModelConfigID: store.model.ID,
+				Results: []chatstate.ToolResultInput{{ToolCallID: call.ToolCallID, Output: json.RawMessage(`"done"`)}},
+			})
+			return err
+		})
+
+		require.ErrorIs(t, err, chatstate.ErrInvalidState)
+		require.ErrorContains(t, err, "another chat")
+		a.requireUnchanged(t, wantA, wantRowA)
+		requireForkCLISameState(t, wantB, store.reload(t, chat.ID))
+		require.Empty(t, store.results(t, chat.ID))
 	})
 }

@@ -41,6 +41,9 @@ func (tx *Tx) ForkEnterClientPending(input EnterRequiresActionInput) (EnterRequi
 	if err != nil {
 		return EnterRequiresActionResult{}, err
 	}
+	if err := tx.forkRequireTxChat(TransitionEnterRequiresAction, chat, from); err != nil {
+		return EnterRequiresActionResult{}, err
+	}
 	pending, err := tx.forkClientPendingOutstanding(chat)
 	if err != nil {
 		return EnterRequiresActionResult{}, err
@@ -113,6 +116,9 @@ func (tx *Tx) ForkCompleteClientPending(input ForkCompleteClientPendingInput) (C
 	}
 	invalid := func(message string) error {
 		return newTransitionErrorWithCause(TransitionCompleteRequiresAction, from, ErrInvalidState, message)
+	}
+	if err := tx.forkRequireTxChat(TransitionCompleteRequiresAction, chat, from); err != nil {
+		return CompleteRequiresActionResult{}, err
 	}
 	if chat.ID != input.ChatID {
 		return CompleteRequiresActionResult{}, invalid("the pending client call is for another chat")
@@ -201,6 +207,9 @@ func (tx *Tx) ForkCompleteClientPending(input ForkCompleteClientPendingInput) (C
 // ForkCompleteClientPending answers the call. A chat whose last assistant
 // message has no row completes as before.
 func (tx *Tx) forkRefuseClientPendingComplete(chat database.Chat, from ExecutionState) error {
+	if err := tx.forkRequireTxChat(TransitionCompleteRequiresAction, chat, from); err != nil {
+		return err
+	}
 	last, err := tx.store.GetLastChatMessageByRole(tx.ctx, database.GetLastChatMessageByRoleParams{
 		ChatID: chat.ID,
 		Role:   database.ChatMessageRoleAssistant,
@@ -227,6 +236,18 @@ func (tx *Tx) forkRefuseClientPendingComplete(chat database.Chat, from Execution
 	}
 	return newTransitionErrorWithCause(TransitionCompleteRequiresAction, from, ErrInvalidState,
 		"a pending client call completes only through its row")
+}
+
+// forkRequireTxChat fails with [ErrInvalidState] when the snapshot is not
+// the chat that tx locked. loadState trusts the snapshot of the caller, but
+// insertMessages and applyExecutionState write to tx.chatID, so a transition
+// that reads rows and messages through the snapshot chat must check that it
+// is the same chat before it writes.
+func (tx *Tx) forkRequireTxChat(t Transition, chat database.Chat, from ExecutionState) error {
+	if chat.ID != tx.chatID {
+		return newTransitionErrorWithCause(t, from, ErrInvalidState, "the snapshot is for another chat")
+	}
+	return nil
 }
 
 // forkClientPendingBashTool is chatd's forkCLIBashToolName. chatstate does
