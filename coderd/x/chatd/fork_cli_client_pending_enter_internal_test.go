@@ -87,9 +87,14 @@ func (p *forkCLIPendingDB) row(t *testing.T, msg database.ChatMessage) (forkdb.C
 
 func (p *forkCLIPendingDB) enterFixture(t *testing.T) forkCLIEnterFixture {
 	t.Helper()
-	ctx := testutil.Context(t, testutil.WaitLong)
 	sdk := newForkCLISDKTool()
-	chat := p.dynamicChat(t, sdk)
+	return p.enterFixtureOn(t, sdk, p.dynamicChat(t, sdk))
+}
+
+// enterFixtureOn is enterFixture on chat, which declares sdk.
+func (p *forkCLIPendingDB) enterFixtureOn(t *testing.T, sdk *forkCLISDKTool, chat database.Chat) forkCLIEnterFixture {
+	t.Helper()
+	ctx := testutil.Context(t, testutil.WaitLong)
 	f := newForkCLIPendingChatFixture(t, sdk, nil, chat)
 	call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand))
 	msg := p.assistant(t, chat.ID, call)

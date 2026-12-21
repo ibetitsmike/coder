@@ -3,18 +3,23 @@ package chatstate
 // This file is fork code: it parks a chat in requires_action on the pending
 // row of a client control action (#724). chatd's enterClientPending calls it
 // in the transaction that inserts the row, and nothing at runtime calls that
-// yet.
+// yet. forkPendingToolCancellations closes that call on timeout and
+// interrupt.
 
 import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 
+	"github.com/google/uuid"
 	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/codersdk"
 )
 
@@ -69,25 +74,53 @@ func (tx *Tx) ForkEnterClientPending(input EnterRequiresActionInput) (EnterRequi
 const forkClientPendingBashTool = "bash"
 
 // forkClientPendingOutstanding reports whether the last live assistant
-// message of chat holds the call of a pending client row. As chatd's
-// forkCLIClientPendingOriginal requires, the message must hold exactly one
-// tool call that the provider did not run, counted before answered calls
-// are dropped, and it must be an unanswered bash call with an ID. The row
-// must name that call and the digest of its persisted input.
+// message of chat holds the call of a pending client row. The row must name
+// that call and the digest of its persisted input.
 func (tx *Tx) forkClientPendingOutstanding(chat database.Chat) (bool, error) {
+	pending, ok, err := tx.forkClientPendingLookup(chat)
+	if err != nil || !ok || !pending.hasRow {
+		return false, err
+	}
+	return pending.rowMatches(), nil
+}
+
+// forkClientPendingCall is the sole unanswered bash call of the last live
+// assistant message of a chat and its pending row, if the row exists.
+type forkClientPendingCall struct {
+	messageID int64
+	call      codersdk.ChatMessagePart
+	row       forkdb.ChatClientPendingCall
+	hasRow    bool
+}
+
+// rowMatches reports whether the row names the call and the digest of its
+// persisted input.
+func (p forkClientPendingCall) rowMatches() bool {
+	digest := sha256.Sum256(p.call.Args)
+	return p.row.ProviderCallID == p.call.ToolCallID &&
+		subtle.ConstantTimeCompare(p.row.OriginalInputDigest, digest[:]) == 1
+}
+
+// forkClientPendingLookup reads the call a pending client row can belong
+// to. As chatd's forkCLIClientPendingOriginal requires, the last live
+// assistant message must hold exactly one tool call that the provider did
+// not run, counted before answered calls are dropped, and it must be an
+// unanswered bash call with an ID. It reports false when the history has
+// no such call, and reads the row of that message when it does.
+func (tx *Tx) forkClientPendingLookup(chat database.Chat) (forkClientPendingCall, bool, error) {
 	last, err := tx.store.GetLastChatMessageByRole(tx.ctx, database.GetLastChatMessageByRoleParams{
 		ChatID: chat.ID,
 		Role:   database.ChatMessageRoleAssistant,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return forkClientPendingCall{}, false, nil
 	}
 	if err != nil {
-		return false, xerrors.Errorf("get last assistant message: %w", err)
+		return forkClientPendingCall{}, false, xerrors.Errorf("get last assistant message: %w", err)
 	}
 	parts, answered, err := assistantTurn(tx.ctx, tx.store, last)
 	if err != nil {
-		return false, err
+		return forkClientPendingCall{}, false, err
 	}
 	var calls []codersdk.ChatMessagePart
 	for _, p := range parts {
@@ -96,27 +129,92 @@ func (tx *Tx) forkClientPendingOutstanding(chat database.Chat) (bool, error) {
 		}
 	}
 	if len(calls) != 1 {
-		return false, nil
+		return forkClientPendingCall{}, false, nil
 	}
 	call := calls[0]
 	if call.ToolName != forkClientPendingBashTool || call.ToolCallID == "" || answered[call.ToolCallID] {
-		return false, nil
+		return forkClientPendingCall{}, false, nil
 	}
 	fdb, err := forkdb.From(tx.store)
 	if err != nil {
-		return false, xerrors.Errorf("fork queries: %w", err)
+		return forkClientPendingCall{}, false, xerrors.Errorf("fork queries: %w", err)
 	}
-	row, err := fdb.GetChatClientPendingCall(tx.ctx, forkdb.GetChatClientPendingCallParams{
+	pending := forkClientPendingCall{messageID: last.ID, call: call}
+	pending.row, err = fdb.GetChatClientPendingCall(tx.ctx, forkdb.GetChatClientPendingCallParams{
 		ChatID:             chat.ID,
 		AssistantMessageID: last.ID,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return pending, true, nil
 	}
 	if err != nil {
-		return false, xerrors.Errorf("get the pending row: %w", err)
+		return forkClientPendingCall{}, false, xerrors.Errorf("get the pending row: %w", err)
 	}
-	digest := sha256.Sum256(call.Args)
-	return row.ProviderCallID == call.ToolCallID &&
-		subtle.ConstantTimeCompare(row.OriginalInputDigest, digest[:]) == 1, nil
+	pending.hasRow = true
+	return pending, true, nil
+}
+
+// forkPendingToolCancellations is the dynamic only
+// synthesizePendingToolCancellations of [Tx.CancelRequiresAction] and of
+// [Tx.Interrupt] from requires_action. When the chat has a pending dynamic
+// call it returns the upstream cancellations unchanged. A requires_action
+// chat whose last assistant message holds one unanswered bash call, the
+// shape ForkEnterClientPending parks, gets one error result for that call,
+// and its pending row is deleted in the same transaction. The row is
+// checked first, because a chat may also declare a client tool named bash,
+// and a row-backed call must not pass as a dynamic one. Without a row, a
+// dynamic bash call keeps the upstream cancellation. The row may be gone
+// already, for example after dbcrypt deleted the encrypted rows, and the
+// call is still canceled so the chat cannot stay in requires_action. A row
+// that names another call or input fails closed with [ErrInvalidState] and
+// writes nothing.
+func (tx *Tx) forkPendingToolCancellations(chat database.Chat, from ExecutionState, transition Transition, reason string) ([]Message, error) {
+	var pending forkClientPendingCall
+	var ok bool
+	if chat.Status == database.ChatStatusRequiresAction {
+		var err error
+		pending, ok, err = tx.forkClientPendingLookup(chat)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if pending.hasRow {
+		if !pending.rowMatches() {
+			return nil, newTransitionErrorWithCause(transition, from, ErrInvalidState,
+				"the pending client row does not match its call")
+		}
+		fdb, err := forkdb.From(tx.store)
+		if err != nil {
+			return nil, xerrors.Errorf("fork queries: %w", err)
+		}
+		deleted, err := fdb.DeleteChatClientPendingCall(tx.ctx, forkdb.DeleteChatClientPendingCallParams{
+			ChatID:             chat.ID,
+			AssistantMessageID: pending.messageID,
+			ProviderCallID:     pending.call.ToolCallID,
+		})
+		if err != nil {
+			return nil, xerrors.Errorf("delete the pending row: %w", err)
+		}
+		if deleted != 1 {
+			return nil, xerrors.Errorf("delete the pending row: deleted %d rows, want 1", deleted)
+		}
+	} else {
+		cancels, err := synthesizePendingToolCancellations(tx.ctx, tx.store, chat, reason, true)
+		if err != nil || len(cancels) > 0 || !ok {
+			return cancels, err
+		}
+	}
+	result := codersdk.ChatMessageToolResult(pending.call.ToolCallID, pending.call.ToolName,
+		json.RawMessage(fmt.Sprintf("%q", reason)), true, false)
+	raw, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{result})
+	if err != nil {
+		return nil, xerrors.Errorf("marshal synthetic tool result: %w", err)
+	}
+	return []Message{{
+		Role:           database.ChatMessageRoleTool,
+		Content:        raw,
+		Visibility:     database.ChatMessageVisibilityBoth,
+		ContentVersion: chatprompt.CurrentContentVersion,
+		ModelConfigID:  uuid.NullUUID{UUID: chat.LastModelConfigID, Valid: true},
+	}}, nil
 }
