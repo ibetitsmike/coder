@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -651,4 +652,234 @@ func TestForkCLIJournalReconcile(t *testing.T) {
 	row, ok := f.row(ctx, t, inv.RequestID)
 	require.True(t, ok)
 	require.Equal(t, string(forkclitool.EventUncertain), row.State)
+}
+
+// TestForkCLIJournalReplayRestoresState covers a retry that a worker serves
+// without having run the call. The replay takes the call's place among the
+// script's calls, so later calls halt and read prior results as they do on
+// the worker that ran it. It runs no tool or hook and bills nothing.
+func TestForkCLIJournalReplayRestoresState(t *testing.T) {
+	t.Parallel()
+
+	newTool := func() forkCLIHaltingTestTool {
+		tool := forkCLIHaltingTestTool{forkCLISerialTestTool{newForkCLITestTool("act")}}
+		tool.params = map[string]any{"step": map[string]any{"type": "string"}}
+		tool.required = []string{"step"}
+		return tool
+	}
+	requireHalted := func(t *testing.T, outcome forkCLIOutcome) {
+		t.Helper()
+		requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorToolFailed)
+		require.Equal(t, forkCLIHaltedText, outcome.Result.Error.Message)
+	}
+	requireStoredError := func(t *testing.T, outcome forkCLIOutcome, raw string, purged bool) {
+		t.Helper()
+		requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorToolFailed)
+		if purged {
+			require.Equal(t, "the recorded error was purged", outcome.Result.Error.Message)
+			return
+		}
+		require.Equal(t, raw, outcome.Result.Error.Message)
+	}
+
+	for _, purge := range []bool{false, true} {
+		name := "Halting"
+		if purge {
+			name = "HaltingPurged"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			f := newForkCLIJournalFixture(t)
+			hooks, consumer := newForkCLIHookTrigger(t, nil)
+			tool := newTool()
+			tool.run = func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+				return fantasy.NewTextErrorResponse("missed the button"), nil
+			}
+			d := newForkCLITestDispatcher(t, hooks, tool)
+			inv := forkCLITestCall("act", `{"step":"1"}`)
+			requireStoredError(t, f.coordinator(t, d, f.scope(t)).Call(ctx, inv), "missed the button", false)
+			if purge {
+				f.purge(ctx, t, inv.RequestID)
+			}
+			hooksRan := len(consumer.recorded())
+
+			c := f.coordinator(t, d, f.scope(t))
+			replay := c.Call(ctx, inv)
+			requireStoredError(t, replay, "missed the button", purge)
+			require.Empty(t, replay.HookResults)
+			require.Nil(t, replay.Billed)
+			require.Len(t, consumer.recorded(), hooksRan, "a replay runs no hook")
+
+			requireHalted(t, c.Call(ctx, forkCLITestCall("act", `{"step":"2"}`)))
+			require.Len(t, tool.calls(), 1, "the tool ran once, before the retry")
+			require.Empty(t, c.Close().Billed, "the worker that replayed bills nothing")
+		})
+	}
+
+	for _, linked := range []bool{false, true} {
+		// A lost call ends in the journal on the retry, or, when it linked
+		// work, is reconciled by the worker that retries it.
+		name := "LostCallHalts"
+		if linked {
+			name = "ReconciledCallHalts"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			f := newForkCLIJournalFixture(t)
+			tool := newTool()
+			scope := f.scope(t)
+			inv := forkCLITestCall("act", `{"step":"1"}`)
+			start := scope.start(inv)
+			start.Owner = uuid.New()
+			claimed, err := f.journal.Begin(ctx, start)
+			require.NoError(t, err)
+			if linked {
+				require.NoError(t, f.journal.Associate(ctx, start.Key, claimed.Fence, forkclitool.Association{Kind: "chat", ID: uuid.NewString()}))
+			}
+			f.clock.Advance(forkCLIJournalLease + time.Second).MustWait(ctx)
+
+			c := f.coordinator(t, newForkCLITestDispatcher(t, nil, tool), scope)
+			requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallUncertain, forkclitool.ErrorUncertain)
+			requireHalted(t, c.Call(ctx, forkCLITestCall("act", `{"step":"2"}`)))
+			require.Empty(t, tool.calls(), "a lost call may have run, so later calls halt")
+		})
+	}
+
+	t.Run("HookDenialHalts", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := newForkCLIJournalFixture(t)
+		hooks, consumer := newForkCLIHookTrigger(t, func(event forkCLIHookEvent) (int, string) {
+			if strings.Contains(event.Input, `"1"`) {
+				return http.StatusOK, `{"permission":{"decision":"deny","reason":"not now"}}`
+			}
+			return http.StatusOK, "{}"
+		})
+		tool := newTool()
+		d := newForkCLITestDispatcher(t, hooks, tool)
+		inv := forkCLITestCall("act", `{"step":"1"}`)
+		requireForkCLIError(t, f.coordinator(t, d, f.scope(t)).Call(ctx, inv), forkclitool.CallDenied, forkclitool.ErrorDenied)
+		hooksRan := len(consumer.recorded())
+
+		// A hook denies a call after a worker claimed it, so the call took
+		// its place and halts the tool as it did when it ran.
+		c := f.coordinator(t, d, f.scope(t))
+		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallDenied, forkclitool.ErrorDenied)
+		require.Len(t, consumer.recorded(), hooksRan, "a replay runs no hook")
+		requireHalted(t, c.Call(ctx, forkCLITestCall("act", `{"step":"2"}`)))
+		require.Empty(t, tool.calls())
+	})
+
+	t.Run("CompletedDoesNotHalt", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := newForkCLIJournalFixture(t)
+		tool := newTool()
+		d := newForkCLITestDispatcher(t, nil, tool)
+		inv := forkCLITestCall("act", `{"step":"1"}`)
+		require.Equal(t, forkclitool.CallCompleted, f.coordinator(t, d, f.scope(t)).Call(ctx, inv).Result.Status)
+
+		c := f.coordinator(t, d, f.scope(t))
+		require.Equal(t, forkclitool.CallCompleted, c.Call(ctx, inv).Result.Status)
+		require.Equal(t, forkclitool.CallCompleted, c.Call(ctx, forkCLITestCall("act", `{"step":"2"}`)).Result.Status)
+		require.Len(t, tool.calls(), 2)
+	})
+
+	t.Run("PolicyRefusalDoesNotHalt", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := newForkCLIJournalFixture(t)
+		tool := newTool()
+		d := newForkCLITestDispatcher(t, nil, tool)
+		d.Classify = nil
+		inv := forkCLITestCall("act", `{"step":"1"}`)
+		requireForkCLIError(t, f.coordinator(t, d, f.scope(t)).Call(ctx, inv), forkclitool.CallDenied, forkclitool.ErrorUnavailable)
+
+		// A refusal took no place among the calls, so its replay halts
+		// nothing.
+		d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityScript }
+		c := f.coordinator(t, d, f.scope(t))
+		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallDenied, forkclitool.ErrorUnavailable)
+		require.Equal(t, forkclitool.CallCompleted, c.Call(ctx, forkCLITestCall("act", `{"step":"2"}`)).Result.Status)
+		require.Len(t, tool.calls(), 1)
+	})
+
+	t.Run("JournalRefusalDoesNotHalt", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := newForkCLIJournalFixture(t)
+		gate := newForkCLIGate(t)
+		tool := newTool()
+		tool.run = func(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			if strings.Contains(call.Input, `"1"`) {
+				if err := gate.wait(ctx); err != nil {
+					return fantasy.ToolResponse{}, err
+				}
+			}
+			return fantasy.NewTextResponse("done"), nil
+		}
+		d := newForkCLITestDispatcher(t, nil, tool)
+		inv := forkCLITestCall("act", `{"step":"1"}`)
+		running := goForkCLICall(ctx, f.coordinator(t, d, f.scope(t)), inv)
+		gate.requireStarted(ctx, t)
+
+		// The journal refuses a call that another worker runs. The refusal
+		// says nothing of how that call ends, so it halts nothing.
+		c := f.coordinator(t, d, f.scope(t))
+		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorBusy)
+		require.Equal(t, forkclitool.CallCompleted, c.Call(ctx, forkCLITestCall("act", `{"step":"2"}`)).Result.Status)
+		gate.open()
+		require.Equal(t, forkclitool.CallCompleted, testutil.RequireReceive(ctx, t, running).Result.Status)
+	})
+
+	for _, purge := range []bool{false, true} {
+		name := "OrderedPrior"
+		if purge {
+			name = "OrderedPriorPurged"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			f := newForkCLIJournalFixture(t)
+			gate := newForkCLIGate(t)
+			gate.open()
+			child := uuid.New()
+			message, wait, tools := newForkCLISubagentTools(gate, child, true)
+			d := newForkCLISubagentDispatcher(t, tools)
+			key := forkSubagentOrderKey(forkCLISubagentInput(child))
+			sent := forkCLITestCall(messageAgentToolName, forkCLISubagentInput(child))
+			ran := f.coordinator(t, d, f.scope(t))
+			requireStoredError(t, ran.Call(ctx, sent), "the child is gone", false)
+			if purge {
+				f.purge(ctx, t, sent.RequestID)
+			}
+
+			c := f.coordinator(t, d, f.scope(t))
+			requireStoredError(t, c.Call(ctx, sent), "the child is gone", purge)
+			// A worker that already holds the call's result adds no second
+			// one on a retry.
+			requireStoredError(t, c.Call(ctx, sent), "the child is gone", purge)
+			requireStoredError(t, ran.Call(ctx, sent), "the child is gone", purge)
+			for _, held := range []*forkCLICoordinator{ran, c} {
+				held.mu.Lock()
+				prior := len(held.keyResults[key])
+				held.mu.Unlock()
+				require.Equal(t, 1, prior)
+			}
+
+			refused := c.Call(ctx, forkCLITestCall("wait_agent", forkCLISubagentInput(child)))
+			requireForkCLIError(t, refused, forkclitool.CallError, forkclitool.ErrorToolFailed)
+			require.Contains(t, refused.Result.Error.Message, "did not wait")
+			if purge {
+				require.Contains(t, refused.Result.Error.Message, "the recorded error was purged")
+				require.NotContains(t, refused.Result.Error.Message, "the child is gone")
+			} else {
+				require.Contains(t, refused.Result.Error.Message, "the child is gone")
+			}
+			require.Empty(t, wait.calls())
+			require.Len(t, message.calls(), 1, "message_agent ran once, before the retry")
+		})
+	}
 }

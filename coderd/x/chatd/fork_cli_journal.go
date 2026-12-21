@@ -21,9 +21,11 @@ const forkCLIJournalWriteTimeout = 30 * time.Second
 
 // forkCLIJournalScope binds the script calls of one bash call to the nested
 // call journal. A retry of a request ID replays the recorded outcome and
-// never runs the tool or its hooks again. Authorization runs before the
-// journal is read, so a stored outcome is disclosed only to a call that the
-// current policy allows.
+// never runs the tool or its hooks again. A replay of a call that a worker
+// claimed settles that outcome in a slot of the coordinator that serves the
+// retry, so later calls halt and see prior results as on the worker that ran
+// it. Authorization runs before the journal is read, so a stored outcome is
+// disclosed only to a call that the current policy allows.
 type forkCLIJournalScope struct {
 	Store database.Store
 	// Lease is how long a claim holds a call. Zero is
@@ -127,13 +129,17 @@ type forkCLIJournalClaim struct {
 
 // begin claims a call before its hooks run. A non-nil result ends the call
 // without running it: a replay, a refusal of the journal, or a lost call.
-func (j *forkCLIJournalScope) begin(ctx context.Context, inv forkCLIInvocation) (*forkCLIJournalClaim, *forkclitool.CallResult) {
+// dispatched is set when the result belongs to a call that a worker once
+// claimed, so the call took a place among the script's calls. An error or
+// refusal of the journal, a call canceled before its claim and a replayed
+// policy refusal took none.
+func (j *forkCLIJournalScope) begin(ctx context.Context, inv forkCLIInvocation) (claim *forkCLIJournalClaim, final *forkclitool.CallResult, dispatched bool) {
 	start := j.start(inv)
 	claimed, err := j.journal.Begin(ctx, start)
 	if err != nil {
 		if ctx.Err() != nil {
 			result := forkCLIJournalResult(inv, forkclitool.CallCanceled, forkclitool.NewError(forkclitool.ErrorCanceled, "the call was canceled before it started"))
-			return nil, &result
+			return nil, &result, false
 		}
 		cerr := forkclijournal.CallError(err)
 		status := forkclitool.CallError
@@ -141,17 +147,17 @@ func (j *forkCLIJournalScope) begin(ctx context.Context, inv forkCLIInvocation) 
 			status = forkclitool.CallUncertain
 		}
 		result := forkCLIJournalResult(inv, status, cerr)
-		return nil, &result
+		return nil, &result, false
 	}
-	claim := &forkCLIJournalClaim{scope: j, inv: inv, key: start.Key, fence: claimed.Fence, parent: ctx}
+	claim = &forkCLIJournalClaim{scope: j, inv: inv, key: start.Key, fence: claimed.Fence, parent: ctx}
 	switch claimed.Decision {
 	case forkclijournal.Replay:
-		return nil, &claimed.Result
+		return nil, &claimed.Result, !forkCLIPolicyRefusal(claimed.Result)
 	case forkclijournal.Reconcile:
 		// Nothing here can tell what the lost call created, so it ends
 		// uncertain and does not run again.
 		result := claim.record(forkCLIUncertainResult(inv, "the call was lost after it started work"))
-		return nil, &result
+		return nil, &result, true
 	}
 
 	claim.ctx, claim.cancel = context.WithCancel(ctx)
@@ -166,7 +172,15 @@ func (j *forkCLIJournalScope) begin(ctx context.Context, inv forkCLIInvocation) 
 		}
 		return err
 	}, "forkCLIJournal", "renew")
-	return claim, nil
+	return claim, nil, false
+}
+
+// forkCLIPolicyRefusal reports whether a recorded outcome is a refusal that
+// deny wrote before any worker claimed the call. A pre tool use hook denial
+// comes after the claim and carries ErrorDenied. The code survives the
+// payload purge.
+func forkCLIPolicyRefusal(result forkclitool.CallResult) bool {
+	return result.Status == forkclitool.CallDenied && (result.Error == nil || result.Error.Code != forkclitool.ErrorDenied)
 }
 
 // finish stops renewing and records the outcome. An outcome the journal

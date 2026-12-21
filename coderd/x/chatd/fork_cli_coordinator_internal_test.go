@@ -428,8 +428,8 @@ func TestForkCLICoordinatorAdmitAfterEnd(t *testing.T) {
 	t.Run("TurnFailure", func(t *testing.T) {
 		t.Parallel()
 		c := newForkCLITestCoordinator(t, newForkCLITestDispatcher(t, nil, serial), 4)
-		first := c.reserve(serial, call)
-		next := c.reserve(serial, call)
+		first := c.reserve(serial, call, false)
+		next := c.reserve(serial, call, false)
 
 		first.settle(result, xerrors.New("post_tool_use hook dispatch failed"))
 		_, refusal := next.admit(context.Background(), call)
@@ -442,7 +442,7 @@ func TestForkCLICoordinatorAdmitAfterEnd(t *testing.T) {
 	t.Run("Close", func(t *testing.T) {
 		t.Parallel()
 		c := newForkCLITestCoordinator(t, newForkCLITestDispatcher(t, nil, serial), 4)
-		next := c.reserve(serial, call)
+		next := c.reserve(serial, call, false)
 
 		c.Close()
 		_, refusal := next.admit(context.Background(), call)
