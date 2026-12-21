@@ -9,6 +9,7 @@ import (
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
@@ -83,6 +84,42 @@ type forkCLIOutcome struct {
 }
 
 func (d *forkCLIDispatcher) Dispatch(ctx context.Context, inv forkCLIInvocation) forkCLIOutcome {
+	return d.dispatch(ctx, inv, nil)
+}
+
+// forkCLISlot is the place of an authorized call among the calls of one
+// script, held until the call settles.
+type forkCLISlot interface {
+	// admit waits for the calls this call must follow. call carries the
+	// input the pre tool use hooks left.
+	admit(ctx context.Context, call fantasy.ToolCallContent) (forkCLIAdmission, *forkclitool.Error)
+	// settle frees the slot once the call, including its post tool use
+	// hooks, has ended. turnErr is the error that fails the turn, if any,
+	// and is recorded before any call that waits for this one is admitted.
+	// Only the first settle counts.
+	settle(result fantasy.ToolResultContent, turnErr error)
+}
+
+// forkCLIAdmission says how an admitted call runs. ctx runs the call. When
+// halted is set the call does not run and halted is its result.
+type forkCLIAdmission struct {
+	ctx    context.Context
+	halted *fantasy.ToolResultContent
+}
+
+// forkCLIScheduler reserves a slot for an authorized call before its pre
+// tool use hooks run, so calls keep the order in which they arrived.
+type forkCLIScheduler func(fantasy.AgentTool, fantasy.ToolCallContent) forkCLISlot
+
+type forkCLIFreeSlot struct{}
+
+func (forkCLIFreeSlot) admit(ctx context.Context, _ fantasy.ToolCallContent) (forkCLIAdmission, *forkclitool.Error) {
+	return forkCLIAdmission{ctx: ctx}, nil
+}
+
+func (forkCLIFreeSlot) settle(fantasy.ToolResultContent, error) {}
+
+func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation, schedule forkCLIScheduler) (out forkCLIOutcome) {
 	result := forkclitool.CallResult{
 		Version:   forkclitool.Version,
 		RequestID: inv.RequestID,
@@ -108,6 +145,22 @@ func (d *forkCLIDispatcher) Dispatch(ctx context.Context, inv forkCLIInvocation)
 		ToolName:   inv.ToolName,
 		Input:      string(inv.Input),
 	}
+	var slot forkCLISlot = forkCLIFreeSlot{}
+	if schedule != nil {
+		slot = schedule(tool, call)
+	}
+	// The slot settles when the call returns, after its post tool use hooks,
+	// so a call that waits for this one starts only after it has fully ended
+	// and any turn failure it caused is recorded. A call that ends without a
+	// tool result settles with an error, so later calls of a halting tool
+	// stop, as they do after a rejected call in a model step.
+	settled := fantasy.ToolResultContent{
+		ToolCallID: call.ToolCallID,
+		ToolName:   call.ToolName,
+		Result:     fantasy.ToolResultOutputContentError{Error: xerrors.New("the call did not run")},
+	}
+	defer func() { slot.settle(settled, out.Err) }()
+
 	if _, _, rejected := partitionInvalidToolCalls(d.Env, []fantasy.ToolCallContent{call}); len(rejected) > 0 {
 		return fail(forkclitool.CallError, forkclitool.ErrorInvalidInput, forkCLIResultText(rejected[0].Result))
 	}
@@ -118,7 +171,6 @@ func (d *forkCLIDispatcher) Dispatch(ctx context.Context, inv forkCLIInvocation)
 	if ctx.Err() != nil {
 		return canceled()
 	}
-	out := forkCLIOutcome{}
 	preflight, err := d.Hooks.PreflightPendingToolCalls(ctx, d.HookChat, []fantasy.ToolCallContent{call})
 	// A hook that fails because the caller gave up is a cancellation, not a
 	// hook dispatch failure that fails the turn.
@@ -144,6 +196,56 @@ func (d *forkCLIDispatcher) Dispatch(ctx context.Context, inv forkCLIInvocation)
 	out.HookResults = preflight.Results
 	call = preflight.Allowed[0]
 
+	admission, refusal := slot.admit(ctx, call)
+	if refusal != nil {
+		status := forkclitool.CallError
+		if refusal.Code == forkclitool.ErrorCanceled {
+			status = forkclitool.CallCanceled
+		}
+		refused := fail(status, refusal.Code, refusal.Message)
+		refused.HookResults = out.HookResults
+		return refused
+	}
+	var content []fantasy.Content
+	if admission.halted != nil {
+		content = []fantasy.Content{*admission.halted}
+	} else {
+		run := d.execute(admission.ctx, tool, call)
+		out.Billed = run.billed
+		if run.err != nil {
+			if run.started {
+				out.Result = result
+				out.Result.Status = forkclitool.CallUncertain
+				out.Result.Error = forkclitool.NewError(forkclitool.ErrorUncertain, "the call was canceled after it started")
+				return out
+			}
+			stopped := canceled()
+			stopped.HookResults = out.HookResults
+			return stopped
+		}
+		settled = forkCLIToolResult(call, run.content)
+		content = run.content
+	}
+	if hookErr := chathooks.DispatchFailureFromResults(content); hookErr != nil {
+		out.Err = chathooks.GenerationDispatchError(agenthooks.EventUserPromptSubmit, hookErr)
+	}
+	postResults, postErr := d.Hooks.PostToolUseResults(ctx, d.HookChat, content)
+	out.HookResults = append(out.HookResults, postResults...)
+	if postErr != nil && out.Err == nil {
+		out.Err = chathooks.GenerationDispatchError(agenthooks.EventPostToolUse, postErr)
+	}
+	out.Result = forkCLICallResult(result, content)
+	return out
+}
+
+type forkCLIExecution struct {
+	content []fantasy.Content
+	billed  *chatloop.BilledInterval
+	started bool
+	err     error
+}
+
+func (d *forkCLIDispatcher) execute(ctx context.Context, tool fantasy.AgentTool, call fantasy.ToolCallContent) forkCLIExecution {
 	clock := d.Clock
 	if clock == nil {
 		clock = quartz.NewReal()
@@ -168,29 +270,28 @@ func (d *forkCLIDispatcher) Dispatch(ctx context.Context, inv forkCLIInvocation)
 	})
 	if err != nil {
 		if recorder.started() {
-			out.Result = result
-			out.Result.Status = forkclitool.CallUncertain
-			out.Result.Error = forkclitool.NewError(forkclitool.ErrorUncertain, "the call was canceled after it started")
-			out.Billed = recorder.interval()
-			return out
+			return forkCLIExecution{billed: recorder.interval(), started: true, err: err}
 		}
-		canceled := fail(forkclitool.CallCanceled, forkclitool.ErrorCanceled, "the call was canceled before it started")
-		canceled.HookResults = out.HookResults
-		return canceled
+		return forkCLIExecution{err: err}
 	}
+	run := forkCLIExecution{content: step.Content, started: true}
 	if step.BatchBilledCalls > 0 {
-		out.Billed = recorder.interval()
+		run.billed = recorder.interval()
 	}
-	if hookErr := chathooks.DispatchFailureFromResults(step.Content); hookErr != nil {
-		out.Err = chathooks.GenerationDispatchError(agenthooks.EventUserPromptSubmit, hookErr)
+	return run
+}
+
+func forkCLIToolResult(call fantasy.ToolCallContent, content []fantasy.Content) fantasy.ToolResultContent {
+	for _, block := range content {
+		if toolResult, ok := fantasy.AsContentType[fantasy.ToolResultContent](block); ok {
+			return toolResult
+		}
 	}
-	postResults, postErr := d.Hooks.PostToolUseResults(ctx, d.HookChat, step.Content)
-	out.HookResults = append(out.HookResults, postResults...)
-	if postErr != nil && out.Err == nil {
-		out.Err = chathooks.GenerationDispatchError(agenthooks.EventPostToolUse, postErr)
+	return fantasy.ToolResultContent{
+		ToolCallID: call.ToolCallID,
+		ToolName:   call.ToolName,
+		Result:     fantasy.ToolResultOutputContentError{Error: xerrors.New("the tool returned no result")},
 	}
-	out.Result = forkCLICallResult(result, step.Content)
-	return out
 }
 
 // authorize resolves the tool and refuses it unless the classifier allows

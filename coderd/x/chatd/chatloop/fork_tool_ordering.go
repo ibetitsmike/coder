@@ -26,6 +26,16 @@ func PriorOrderedToolResults(ctx context.Context) []fantasy.ToolResultContent {
 	return results
 }
 
+// WithPriorOrderedToolResults returns ctx carrying results as the earlier
+// calls that share the running call's order key, for callers that order
+// calls across separate batches.
+func WithPriorOrderedToolResults(ctx context.Context, results []fantasy.ToolResultContent) context.Context {
+	if len(results) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, priorOrderedResultsKey{}, results)
+}
+
 func (b *toolBatch) toolCallOrderKey(tc fantasy.ToolCallContent) string {
 	ordered, ok := b.tools[tc.ToolName].(orderedToolCaller)
 	if !ok || b.isSerialToolCall(tc.ToolName) {
