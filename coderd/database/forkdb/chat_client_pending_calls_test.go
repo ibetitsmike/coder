@@ -197,3 +197,55 @@ func TestChatClientPendingCallLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, count(chat.ID), "deleting the chat removes its rows")
 }
+
+// TestValidateChatClientPendingCallArgs proves the Go validator, which
+// dbcrypt runs before it encrypts the args, accepts exactly what the
+// plaintext CHECK accepts.
+func TestValidateChatClientPendingCallArgs(t *testing.T) {
+	t.Parallel()
+
+	db, _ := dbtestutil.NewDB(t)
+	fdb := mustFrom(t, db)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	chat := wakeupTestChat(t, db)
+
+	pad := func(n int) string { return `{"a":"` + strings.Repeat("x", n-8) + `"}` }
+	for name, args := range map[string]string{
+		"empty object":    `{}`,
+		"spaced":          " \t\r\n{ \"a\" : [1, 2] }\n ",
+		"escaped nul":     `{"s":"a\u0000b"}`,
+		"huge number":     `{"n":1e200000}`,
+		"lone surrogates": `{"s":"\ud800\udc00\udfff"}`,
+		"duplicate keys":  `{"a":1,"a":2}`,
+		"escaped slash":   `{"a":"\/"}`,
+		"unicode":         `{"é":"日本"}`,
+		"exactly 256 KiB": pad(forkdb.MaxChatClientPendingCallArgsBytes),
+		"over 256 KiB":    pad(forkdb.MaxChatClientPendingCallArgsBytes + 1),
+		"empty":           ``,
+		"blank":           ` `,
+		"null":            `null`,
+		"array":           `[{}]`,
+		"string":          `"{}"`,
+		"number":          `1`,
+		"bad escape":      `{"a":"\u00zz"}`,
+		"trailing comma":  `{"a":1,}`,
+		"leading zero":    `{"a":01}`,
+		"trailing value":  `{} {}`,
+		"raw tab":         "{\"a\":\"\t\"}",
+		"nan":             `{"a":NaN}`,
+		"hex escape":      `{"a":"\x41"}`,
+		"form feed":       "\f{}",
+		"vertical tab":    "{}\v",
+		"single quotes":   `{'a':1}`,
+		"invalid utf8":    "{\"a\":\"\xff\"}",
+		"raw nul":         "{\"a\":\"\x00\"}",
+	} {
+		msg := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
+		_, insertErr := fdb.InsertChatClientPendingCall(ctx, pendingCallParams(chat, msg, args))
+		validateErr := forkdb.ValidateChatClientPendingCallArgs(args)
+		require.Equal(t, insertErr == nil, validateErr == nil, "%s: insert %v, validate %v", name, insertErr, validateErr)
+		if validateErr != nil {
+			require.ErrorIs(t, validateErr, forkdb.ErrInvalidChatClientPendingCallArgs, name)
+		}
+	}
+}
