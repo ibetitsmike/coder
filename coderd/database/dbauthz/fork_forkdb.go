@@ -475,6 +475,32 @@ func (f *forkQuerier) UpdateChatNestedCall(ctx context.Context, arg forkdb.Updat
 	return f.db.UpdateChatNestedCall(ctx, arg)
 }
 
+// DeleteChatClientPendingCall authorizes as an update of the owning chat.
+func (f *forkQuerier) DeleteChatClientPendingCall(ctx context.Context, arg forkdb.DeleteChatClientPendingCallParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.DeleteChatClientPendingCall(ctx, arg)
+}
+
+// GetChatClientPendingCall returns the private effective input that the
+// hooks produced, which the transcript does not show, so like secret answers
+// it requires update access to the owning chat, not read access.
+func (f *forkQuerier) GetChatClientPendingCall(ctx context.Context, arg forkdb.GetChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatClientPendingCall{}, err
+	}
+	return f.db.GetChatClientPendingCall(ctx, arg)
+}
+
+// InsertChatClientPendingCall authorizes as an update of the owning chat.
+func (f *forkQuerier) InsertChatClientPendingCall(ctx context.Context, arg forkdb.InsertChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatClientPendingCall{}, err
+	}
+	return f.db.InsertChatClientPendingCall(ctx, arg)
+}
+
 // GetChatTodosByChatID authorizes through the owning chat.
 func (f *forkQuerier) GetChatTodosByChatID(ctx context.Context, chatID uuid.UUID) (forkdb.ChatTodo, error) {
 	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {

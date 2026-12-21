@@ -279,6 +279,21 @@ func (mr *MockStoreMockRecorder) DeleteChatAPNsDeviceByToken(ctx, arg any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteChatAPNsDeviceByToken", reflect.TypeOf((*MockStore)(nil).DeleteChatAPNsDeviceByToken), ctx, arg)
 }
 
+// DeleteChatClientPendingCall mocks base method.
+func (m *MockStore) DeleteChatClientPendingCall(ctx context.Context, arg forkdb.DeleteChatClientPendingCallParams) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteChatClientPendingCall", ctx, arg)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteChatClientPendingCall indicates an expected call of DeleteChatClientPendingCall.
+func (mr *MockStoreMockRecorder) DeleteChatClientPendingCall(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteChatClientPendingCall", reflect.TypeOf((*MockStore)(nil).DeleteChatClientPendingCall), ctx, arg)
+}
+
 // DeleteChatExcludedPluginPack mocks base method.
 func (m *MockStore) DeleteChatExcludedPluginPack(ctx context.Context, arg forkdb.DeleteChatExcludedPluginPackParams) error {
 	m.ctrl.T.Helper()
@@ -713,6 +728,21 @@ func (m *MockStore) GetChatAPNsDevicesByUserID(ctx context.Context, userID uuid.
 func (mr *MockStoreMockRecorder) GetChatAPNsDevicesByUserID(ctx, userID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatAPNsDevicesByUserID", reflect.TypeOf((*MockStore)(nil).GetChatAPNsDevicesByUserID), ctx, userID)
+}
+
+// GetChatClientPendingCall mocks base method.
+func (m *MockStore) GetChatClientPendingCall(ctx context.Context, arg forkdb.GetChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatClientPendingCall", ctx, arg)
+	ret0, _ := ret[0].(forkdb.ChatClientPendingCall)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatClientPendingCall indicates an expected call of GetChatClientPendingCall.
+func (mr *MockStoreMockRecorder) GetChatClientPendingCall(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatClientPendingCall", reflect.TypeOf((*MockStore)(nil).GetChatClientPendingCall), ctx, arg)
 }
 
 // GetChatFamilyMessageRecipient mocks base method.
@@ -1553,6 +1583,21 @@ func (m *MockStore) HeartbeatWorkflowRuns(ctx context.Context, arg forkdb.Heartb
 func (mr *MockStoreMockRecorder) HeartbeatWorkflowRuns(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HeartbeatWorkflowRuns", reflect.TypeOf((*MockStore)(nil).HeartbeatWorkflowRuns), ctx, arg)
+}
+
+// InsertChatClientPendingCall mocks base method.
+func (m *MockStore) InsertChatClientPendingCall(ctx context.Context, arg forkdb.InsertChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InsertChatClientPendingCall", ctx, arg)
+	ret0, _ := ret[0].(forkdb.ChatClientPendingCall)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// InsertChatClientPendingCall indicates an expected call of InsertChatClientPendingCall.
+func (mr *MockStoreMockRecorder) InsertChatClientPendingCall(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertChatClientPendingCall", reflect.TypeOf((*MockStore)(nil).InsertChatClientPendingCall), ctx, arg)
 }
 
 // InsertChatExcludedPluginPack mocks base method.
