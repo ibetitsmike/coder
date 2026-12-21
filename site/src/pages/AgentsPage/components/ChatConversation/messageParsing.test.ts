@@ -1,13 +1,19 @@
 import { describe, expect, it } from "vitest";
-import type { ChatMessage, ChatMessagePart } from "#/api/typesGenerated";
+import type {
+	ChatMessage,
+	ChatMessagePart,
+	ChatPartOrigin,
+} from "#/api/typesGenerated";
 import { MockChatMessage } from "#/testHelpers/chatEntities";
 import { MockFamilyMessage } from "#/testHelpers/forkFamilyMessages";
+import { forkEnvelopeThenNote } from "#/testHelpers/forkVersionedParts";
 import { getSubagentDescriptor } from "../ChatElements/tools/subagentDescriptor";
 import {
 	buildSubagentMaps,
 	getEditableContentPayload,
 	getPendingToolCallIDs,
 	mergeTools,
+	parseAsyncAnswerContent,
 	parseMessageContent,
 	parseMessagesWithMergedTools,
 	parseToolResultIsError,
@@ -75,6 +81,84 @@ describe("parseToolResultIsError", () => {
 			),
 		).toBe(false);
 	});
+});
+
+describe("parseAsyncAnswerContent", () => {
+	const answer = "Answer to ask_user_question call call_1:\nBackend";
+
+	it.each([
+		["a legacy part", undefined],
+		["the user", "user"],
+	] as const)("reads an answer from %s", (_, origin) => {
+		expect(
+			parseAsyncAnswerContent([{ type: "text", text: answer, origin }]),
+		).toMatchObject({ toolCallId: "call_1", body: "Backend" });
+	});
+
+	it.each(["agent", "delegation", "automation", "external", "operator"])(
+		"never reads text of origin %s as an answer",
+		(origin) => {
+			expect(
+				parseAsyncAnswerContent([
+					{
+						type: "text",
+						text: answer,
+						origin: origin as ChatPartOrigin,
+					},
+				]),
+			).toBeUndefined();
+		},
+	);
+
+	it("never reads a user answer joined with integration text as an answer", () => {
+		expect(
+			parseAsyncAnswerContent([
+				{ type: "text", text: answer, origin: "user" },
+				{ type: "text", text: "\nEvent data.", origin: "external" },
+			]),
+		).toBeUndefined();
+	});
+});
+
+describe("getEditableContentPayload origin", () => {
+	const envelope = MockFamilyMessage.content?.at(0);
+	if (envelope?.type !== "text") {
+		throw new Error("MockFamilyMessage must hold a text part");
+	}
+
+	it("edits a family message's body", () => {
+		expect(
+			getEditableContentPayload([{ ...envelope, origin: "agent" }]).text,
+		).not.toContain("<agent-message");
+	});
+
+	it("edits user text that looks like an envelope as it is", () => {
+		expect(
+			getEditableContentPayload([{ ...envelope, origin: "user" }]).text,
+		).toBe(envelope.text);
+	});
+
+	it.each([
+		["agent parts", "agent", "agent", true],
+		["legacy parts", undefined, undefined, true],
+		["a user part after an agent part", "agent", "user", false],
+		["an agent part after a user part", "user", "agent", false],
+		["an agent part after an automation", "automation", "agent", false],
+		["a legacy part after an agent part", "agent", undefined, false],
+		["an agent part after a legacy part", undefined, "agent", false],
+	] as const)(
+		"edits an envelope followed by %s",
+		(_, first, second, isBody) => {
+			const text = getEditableContentPayload(
+				forkEnvelopeThenNote(first, second).content,
+			).text;
+			expect(text).toMatch(
+				isBody
+					? /^Ship it\.$/
+					: /^<agent-message from_chat_id=[\s\S]*\nMore\.$/,
+			);
+		},
+	);
 });
 
 describe("getEditableContentPayload", () => {

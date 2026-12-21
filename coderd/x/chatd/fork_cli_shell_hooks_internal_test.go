@@ -518,4 +518,22 @@ func TestForkCLIShellHooksFailures(t *testing.T) {
 		requireForkCLIShellRefused(t, call, pre, "canceled")
 		require.Empty(t, consumer.recorded())
 	})
+
+	t.Run("CanceledDuringPreToolUseHook", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitShort))
+		release := make(chan struct{})
+		hooks, consumer := newForkCLIHookTrigger(t, func(forkCLIHookEvent) (int, string) {
+			cancel()
+			<-release
+			return http.StatusOK, "{}"
+		})
+		t.Cleanup(func() { close(release) })
+		call := forkCLIBashCall(`{"command":"ls","description":"d"}`)
+
+		pre := newForkCLIShellHooks(hooks).Pre(ctx, call)
+
+		requireForkCLIShellRefused(t, call, pre, "canceled")
+		require.Len(t, consumer.recorded(), 1)
+	})
 }

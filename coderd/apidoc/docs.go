@@ -28426,6 +28426,31 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ChatInlineCommentPayload": {
+            "type": "object",
+            "properties": {
+                "comment": {
+                    "description": "The user's comment on the span.",
+                    "type": "string"
+                },
+                "occurrence": {
+                    "description": "Which occurrence of the quote in the source part it is, counted from 1.",
+                    "type": "integer"
+                },
+                "quote": {
+                    "description": "The span as it was when the comment was written.",
+                    "type": "string"
+                },
+                "source_message_id": {
+                    "description": "The message that holds the quoted span.",
+                    "type": "integer"
+                },
+                "source_part_index": {
+                    "description": "The index of the quoted part in the source message.",
+                    "type": "integer"
+                }
+            }
+        },
         "codersdk.ChatInputPart": {
             "type": "object",
             "properties": {
@@ -28443,6 +28468,14 @@ const docTemplate = `{
                 "file_name": {
                     "description": "The following fields are only set when Type is\nChatInputPartTypeFileReference.",
                     "type": "string"
+                },
+                "inline_comment": {
+                    "description": "Fork: set only when Type is ChatInputPartTypeInlineComment.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatInlineCommentPayload"
+                        }
+                    ]
                 },
                 "skill_name": {
                     "type": "string"
@@ -28491,14 +28524,16 @@ const docTemplate = `{
                 "file",
                 "file-reference",
                 "workspace-file-reference",
-                "skill-invocation"
+                "skill-invocation",
+                "inline-comment"
             ],
             "x-enum-varnames": [
                 "ChatInputPartTypeText",
                 "ChatInputPartTypeFile",
                 "ChatInputPartTypeFileReference",
                 "ChatInputPartTypeWorkspaceFileReference",
-                "ChatInputPartTypeSkillInvocation"
+                "ChatInputPartTypeSkillInvocation",
+                "ChatInputPartTypeInlineComment"
             ]
         },
         "codersdk.ChatMessage": {
@@ -28554,6 +28589,14 @@ const docTemplate = `{
                 },
                 "args_delta": {
                     "type": "string"
+                },
+                "audience": {
+                    "description": "Who may see the part. Empty means shared.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatPartAudience"
+                        }
+                    ]
                 },
                 "completed_at": {
                     "description": "The time a reasoning part finished streaming, so reasoning duration can be\ncomputed as completed_at minus created_at. For interrupted reasoning, this\nis the interruption time. Absent when reasoning timestamp data was not\nrecorded (e.g. messages persisted before this feature was added).",
@@ -28623,6 +28666,18 @@ const docTemplate = `{
                 "is_media": {
                     "type": "boolean"
                 },
+                "kind": {
+                    "description": "The structured payload kind.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatPartKind"
+                        }
+                    ]
+                },
+                "kind_version": {
+                    "description": "The payload version of the kind, starting at 1.",
+                    "type": "integer"
+                },
                 "mcp_server_config_id": {
                     "type": "string",
                     "format": "uuid"
@@ -28637,6 +28692,14 @@ const docTemplate = `{
                     "description": "Marks assistant text that the model labeled as commentary on its work rather\nthan its answer. Only providers that label their output set it.",
                     "type": "boolean"
                 },
+                "origin": {
+                    "description": "Who the content came from. Only the server sets it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatPartOrigin"
+                        }
+                    ]
+                },
                 "parsed_commands": {
                     "description": "Holds parsed programs from an execute tool call's shell command, one entry\nper simple command in source order. Each entry is [program] or [program,\narg] where arg is the first non-flag positional argument. Program names are\nnormalized to their base name (e.g. /usr/bin/go becomes go). Only populated\nwhen ` + "`" + `tool_name` + "`" + ` is \"execute\" and the command parses successfully. Nil\notherwise.",
                     "type": "array",
@@ -28646,6 +28709,10 @@ const docTemplate = `{
                             "type": "string"
                         }
                     }
+                },
+                "payload": {
+                    "description": "The payload of the kind at the version, as raw JSON.",
+                    "type": "object"
                 },
                 "provider_executed": {
                     "description": "Indicates the tool call was executed by the provider (e.g. Anthropic\ncomputer use).",
@@ -29507,6 +29574,47 @@ const docTemplate = `{
                     "type": "string"
                 }
             }
+        },
+        "codersdk.ChatPartAudience": {
+            "type": "string",
+            "enum": [
+                "shared",
+                "user",
+                "model"
+            ],
+            "x-enum-varnames": [
+                "ChatPartAudienceShared",
+                "ChatPartAudienceUser",
+                "ChatPartAudienceModel"
+            ]
+        },
+        "codersdk.ChatPartKind": {
+            "type": "string",
+            "enum": [
+                "question-answer",
+                "inline-comment"
+            ],
+            "x-enum-varnames": [
+                "ChatPartKindQuestionAnswer",
+                "ChatPartKindInlineComment"
+            ]
+        },
+        "codersdk.ChatPartOrigin": {
+            "type": "string",
+            "enum": [
+                "user",
+                "automation",
+                "delegation",
+                "agent",
+                "external"
+            ],
+            "x-enum-varnames": [
+                "ChatPartOriginUser",
+                "ChatPartOriginAutomation",
+                "ChatPartOriginDelegation",
+                "ChatPartOriginAgent",
+                "ChatPartOriginExternal"
+            ]
         },
         "codersdk.ChatPersonalModelOverride": {
             "type": "object",
@@ -33023,7 +33131,10 @@ const docTemplate = `{
                 "fork-compaction-recovery",
                 "fork-task-tool",
                 "fork-tool-ordering",
-                "fork-chat-scratch"
+                "fork-mcp-schema-compat",
+                "fork-chat-scratch",
+                "fork-secret-warnings",
+                "fork-versioned-parts"
             ],
             "x-enum-comments": {
                 "ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
@@ -33088,6 +33199,9 @@ const docTemplate = `{
                 "",
                 "",
                 "",
+                "",
+                "",
+                "",
                 ""
             ],
             "x-enum-varnames": [
@@ -33131,7 +33245,10 @@ const docTemplate = `{
                 "ExperimentForkCompactionRecovery",
                 "ExperimentForkTaskTool",
                 "ExperimentForkToolOrdering",
-                "ExperimentForkChatScratch"
+                "ExperimentForkMCPSchemaCompat",
+                "ExperimentForkChatScratch",
+                "ExperimentForkSecretWarnings",
+                "ExperimentForkVersionedParts"
             ]
         },
         "codersdk.ExperimentRule": {
