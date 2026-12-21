@@ -64,6 +64,8 @@ func (p *forkCLIPendingDB) cancelFixtureFrom(t *testing.T, e forkCLIEnterFixture
 	require.NoError(t, err)
 	_, ok := p.row(t, e.msg)
 	require.True(t, ok)
+	_, ok = p.marker(t, e.msg)
+	require.True(t, ok)
 	f := &workerTestFixture{db: p.db, pubsub: newRecordingPubsub(p.ps), user: p.user, org: p.org, model: p.model}
 	return forkCLICancelFixture{forkCLIEnterFixture: e, store: p, starter: newTestTaskStarter(t, f, newTaskSideEffectRecorder())}
 }
@@ -146,8 +148,9 @@ func (p *forkCLIPendingDB) results(t *testing.T, chatID uuid.UUID) []codersdk.Ch
 }
 
 // requireCanceled fails unless the chat runs without a deadline, holds one
-// error result for the bash call under its provider ID, no row, and the
-// hooks of the call ran once, in preflightShell, and nothing ran.
+// error result for the bash call under its provider ID, no row and no
+// marker, and the hooks of the call ran once, in preflightShell, and
+// nothing ran.
 func (c forkCLICancelFixture) requireCanceled(t *testing.T, reason string) {
 	t.Helper()
 	chat := c.store.reload(t, c.chat.ID)
@@ -161,21 +164,20 @@ func (c forkCLICancelFixture) requireCanceled(t *testing.T, reason string) {
 	wantResult, err := json.Marshal(reason)
 	require.NoError(t, err)
 	require.JSONEq(t, string(wantResult), string(results[0].Result))
-	_, ok := c.store.row(t, c.msg)
-	require.False(t, ok)
+	require.Equal(t, forkCLIPendingState{}, c.store.pendingState(t, c.msg))
 	require.Len(t, c.f.consumer.recorded(), 1)
 	requireForkCLINoneRan(t, c.f.tools)
 }
 
 // requireUnchanged fails unless the chat still requires action on its row
-// with no result.
-func (c forkCLICancelFixture) requireUnchanged(t *testing.T, want database.Chat, wantRow forkdb.ChatClientPendingCall) {
+// and its marker as they were, with no result.
+func (c forkCLICancelFixture) requireUnchanged(t *testing.T, want database.Chat, wantPending forkCLIPendingState) {
 	t.Helper()
 	requireForkCLISameState(t, want, c.store.reload(t, c.chat.ID))
 	require.Empty(t, c.store.results(t, c.chat.ID))
-	row, ok := c.store.row(t, c.msg)
-	require.True(t, ok)
-	require.Equal(t, wantRow, row)
+	got := c.store.pendingState(t, c.msg)
+	require.True(t, got.hasRow || got.hasMarker)
+	require.Equal(t, wantPending, got)
 	require.Len(t, c.f.consumer.recorded(), 1)
 	requireForkCLINoneRan(t, c.f.tools)
 }
@@ -201,8 +203,7 @@ func TestForkCLIClientPendingCancelTimeout(t *testing.T) {
 	_, err = c.interrupt(t)
 	require.NoError(t, err)
 	require.Len(t, store.results(t, c.chat.ID), 1)
-	_, ok := store.row(t, c.msg)
-	require.False(t, ok)
+	require.Equal(t, forkCLIPendingState{}, store.pendingState(t, c.msg))
 }
 
 // TestForkCLIClientPendingCancelFutureDeadline keeps the chat, its deadline
@@ -212,14 +213,14 @@ func TestForkCLIClientPendingCancelFutureDeadline(t *testing.T) {
 	store := newForkCLIPendingDB(t)
 	c := store.cancelFixture(t)
 	want := store.reload(t, c.chat.ID)
-	wantRow, _ := store.row(t, c.msg)
+	wantPending := store.pendingState(t, c.msg)
 	ctx := testutil.Context(t, testutil.WaitLong)
 	machine := chatstate.NewChatMachine(store.db, store.ps, c.chat.ID)
 
 	err := c.starter.cancelRequiresAction(ctx, machine, c.timeoutInput(t), "Tool execution timed out")
 
 	require.ErrorIs(t, err, errTaskExpectedExit)
-	c.requireUnchanged(t, want, wantRow)
+	c.requireUnchanged(t, want, wantPending)
 }
 
 // TestForkCLIClientPendingCancelInterrupt cancels the pending call when the
@@ -272,8 +273,7 @@ func TestForkCLIClientPendingCancelRace(t *testing.T) {
 	results := store.results(t, c.chat.ID)
 	require.Len(t, results, 1)
 	require.Equal(t, c.call.ToolCallID, results[0].ToolCallID)
-	_, ok := store.row(t, c.msg)
-	require.False(t, ok)
+	require.Equal(t, forkCLIPendingState{}, store.pendingState(t, c.msg))
 	require.Len(t, c.f.consumer.recorded(), 1)
 	requireForkCLINoneRan(t, c.f.tools)
 }
@@ -297,7 +297,7 @@ func TestForkCLIClientPendingCancelRollback(t *testing.T) {
 			t.Parallel()
 			c := store.cancelFixture(t)
 			want := store.reload(t, c.chat.ID)
-			wantRow, _ := store.row(t, c.msg)
+			wantPending := store.pendingState(t, c.msg)
 			ctx := testutil.Context(t, testutil.WaitShort)
 			failed := xerrors.New("fail after the cancel")
 			_, err := chatstate.NewChatMachine(store.db, store.ps, c.chat.ID).Update(ctx, func(tx *chatstate.Tx, _ database.Store, snapshot *chatstate.ChatSnapshot) error {
@@ -307,62 +307,74 @@ func TestForkCLIClientPendingCancelRollback(t *testing.T) {
 				return failed
 			})
 			require.ErrorIs(t, err, failed)
-			c.requireUnchanged(t, want, wantRow)
+			c.requireUnchanged(t, want, wantPending)
 		})
 	}
 }
 
-// TestForkCLIClientPendingCancelMissingRow cancels the call when its row is
-// gone, as after dbcrypt deleted the encrypted rows, so the chat does not
-// stay in requires_action.
+// TestForkCLIClientPendingCancelMissingRow cancels the call when its row or
+// its marker is gone, as after dbcrypt deleted the encrypted rows, so the
+// chat does not stay in requires_action. The cancel deletes the half that
+// is left.
 func TestForkCLIClientPendingCancelMissingRow(t *testing.T) {
 	t.Parallel()
 	store := newForkCLIPendingDB(t)
-	drop := func(t *testing.T, c forkCLICancelFixture) {
-		t.Helper()
-		ctx := testutil.Context(t, testutil.WaitShort)
-		deleted, err := store.fdb.DeleteChatClientPendingCall(ctx, forkdb.DeleteChatClientPendingCallParams{
-			ChatID: c.chat.ID, AssistantMessageID: c.msg.ID, ProviderCallID: c.call.ToolCallID,
-		})
-		require.NoError(t, err)
-		require.EqualValues(t, 1, deleted)
+	drops := map[string]func(*testing.T, forkCLICancelFixture){
+		"Row": func(t *testing.T, c forkCLICancelFixture) {
+			store.deleteRow(t, store.exactRow(t, c.forkCLIEnterFixture))
+		},
+		"Marker": func(t *testing.T, c forkCLICancelFixture) {
+			store.deleteMarker(t, store.exactRow(t, c.forkCLIEnterFixture))
+		},
 	}
-	t.Run("Timeout", func(t *testing.T) {
-		t.Parallel()
-		c := store.cancelFixture(t)
-		drop(t, c)
-		c.expire(t)
-		require.NoError(t, c.timeout(t))
-		c.requireCanceled(t, "Tool execution timed out")
-	})
-	t.Run("Interrupt", func(t *testing.T) {
-		t.Parallel()
-		c := store.cancelFixture(t)
-		drop(t, c)
-		_, err := c.interrupt(t)
-		require.NoError(t, err)
-		c.requireCanceled(t, "Tool execution interrupted by user")
-	})
+	for name, drop := range drops {
+		t.Run(name+"Timeout", func(t *testing.T) {
+			t.Parallel()
+			c := store.cancelFixture(t)
+			drop(t, c)
+			c.expire(t)
+			require.NoError(t, c.timeout(t))
+			c.requireCanceled(t, "Tool execution timed out")
+		})
+		t.Run(name+"Interrupt", func(t *testing.T) {
+			t.Parallel()
+			c := store.cancelFixture(t)
+			drop(t, c)
+			_, err := c.interrupt(t)
+			require.NoError(t, err)
+			c.requireCanceled(t, "Tool execution interrupted by user")
+		})
+	}
 }
 
-// TestForkCLIClientPendingCancelMismatch fails closed when the row names
-// another call or input: nothing is written, the deadline stays and the
-// timeout does not retry.
+// TestForkCLIClientPendingCancelMismatch fails closed when the row or the
+// marker names another call or input: nothing is written, the deadline
+// stays and the timeout does not retry.
 func TestForkCLIClientPendingCancelMismatch(t *testing.T) {
 	t.Parallel()
 	store := newForkCLIPendingDB(t)
-	mutations := map[string]func(*forkdb.InsertChatClientPendingCallParams){
-		"OtherCall":   func(p *forkdb.InsertChatClientPendingCallParams) { p.ProviderCallID = "call_else" },
-		"OtherDigest": func(p *forkdb.InsertChatClientPendingCallParams) { p.OriginalInputDigest = forkCLIDigest("other") },
+	mutations := map[string]func(*testing.T, forkdb.InsertChatClientPendingCallParams){
+		"OtherCall": func(t *testing.T, params forkdb.InsertChatClientPendingCallParams) {
+			store.replaceRow(t, params, func(p *forkdb.InsertChatClientPendingCallParams) { p.ProviderCallID = "call_else" })
+		},
+		"OtherDigest": func(t *testing.T, params forkdb.InsertChatClientPendingCallParams) {
+			store.replaceRow(t, params, func(p *forkdb.InsertChatClientPendingCallParams) { p.OriginalInputDigest = forkCLIDigest("other") })
+		},
+		"MarkerOtherCall": func(t *testing.T, params forkdb.InsertChatClientPendingCallParams) {
+			store.replaceMarker(t, params, func(p *forkdb.InsertChatClientPendingCallParams) { p.ProviderCallID = "call_else" })
+		},
+		"MarkerOtherDigest": func(t *testing.T, params forkdb.InsertChatClientPendingCallParams) {
+			store.replaceMarker(t, params, func(p *forkdb.InsertChatClientPendingCallParams) { p.OriginalInputDigest = forkCLIDigest("other") })
+		},
 	}
 	for name, mutate := range mutations {
 		t.Run(name+"Timeout", func(t *testing.T) {
 			t.Parallel()
 			c := store.cancelFixture(t)
-			store.replaceRow(t, store.exactRow(t, c.forkCLIEnterFixture), mutate)
+			mutate(t, store.exactRow(t, c.forkCLIEnterFixture))
 			c.expire(t)
 			want := store.reload(t, c.chat.ID)
-			wantRow, _ := store.row(t, c.msg)
+			wantPending := store.pendingState(t, c.msg)
 
 			err := c.timeout(t)
 
@@ -371,28 +383,28 @@ func TestForkCLIClientPendingCancelMismatch(t *testing.T) {
 			var retryable taskRetryableError
 			require.False(t, errors.As(err, &retryable))
 			require.NotContains(t, err.Error(), forkCLIPrivateArg)
-			c.requireUnchanged(t, want, wantRow)
+			c.requireUnchanged(t, want, wantPending)
 		})
 		t.Run(name+"Interrupt", func(t *testing.T) {
 			t.Parallel()
 			c := store.cancelFixture(t)
-			store.replaceRow(t, store.exactRow(t, c.forkCLIEnterFixture), mutate)
+			mutate(t, store.exactRow(t, c.forkCLIEnterFixture))
 			want := store.reload(t, c.chat.ID)
-			wantRow, _ := store.row(t, c.msg)
+			wantPending := store.pendingState(t, c.msg)
 
 			_, err := c.interrupt(t)
 
 			require.ErrorIs(t, err, chatstate.ErrInvalidState)
-			c.requireUnchanged(t, want, wantRow)
+			c.requireUnchanged(t, want, wantPending)
 		})
 	}
 }
 
-// TestForkCLIClientPendingCancelBashDynamic checks the row before the
-// dynamic shortcut. On a chat that also declares a client tool named bash,
-// a row-backed call is canceled once and loses its row, a stale row fails
-// closed, and a direct dynamic bash call without a row keeps the upstream
-// cancellation.
+// TestForkCLIClientPendingCancelBashDynamic checks the row and the marker
+// before the dynamic shortcut. On a chat that also declares a client tool
+// named bash, a call with a row or a marker is canceled once and loses
+// both, a stale row or marker fails closed, and a direct dynamic bash call
+// with neither keeps the upstream cancellation.
 func TestForkCLIClientPendingCancelBashDynamic(t *testing.T) {
 	t.Parallel()
 	store := newForkCLIPendingDB(t)
@@ -418,25 +430,56 @@ func TestForkCLIClientPendingCancelBashDynamic(t *testing.T) {
 		store.replaceRow(t, store.exactRow(t, c.forkCLIEnterFixture), staleDigest)
 		c.expire(t)
 		want := store.reload(t, c.chat.ID)
-		wantRow, _ := store.row(t, c.msg)
+		wantPending := store.pendingState(t, c.msg)
 
 		err := c.timeout(t)
 
 		require.ErrorIs(t, err, chatstate.ErrInvalidState)
 		require.NotContains(t, err.Error(), forkCLIPrivateArg)
-		c.requireUnchanged(t, want, wantRow)
+		c.requireUnchanged(t, want, wantPending)
 	})
 	t.Run("StaleDigestInterrupt", func(t *testing.T) {
 		t.Parallel()
 		c := store.collisionCancelFixture(t)
 		store.replaceRow(t, store.exactRow(t, c.forkCLIEnterFixture), staleDigest)
 		want := store.reload(t, c.chat.ID)
-		wantRow, _ := store.row(t, c.msg)
+		wantPending := store.pendingState(t, c.msg)
 
 		_, err := c.interrupt(t)
 
 		require.ErrorIs(t, err, chatstate.ErrInvalidState)
-		c.requireUnchanged(t, want, wantRow)
+		c.requireUnchanged(t, want, wantPending)
+	})
+	t.Run("StaleMarkerInterrupt", func(t *testing.T) {
+		t.Parallel()
+		c := store.collisionCancelFixture(t)
+		store.replaceMarker(t, store.exactRow(t, c.forkCLIEnterFixture), staleDigest)
+		want := store.reload(t, c.chat.ID)
+		wantPending := store.pendingState(t, c.msg)
+
+		_, err := c.interrupt(t)
+
+		require.ErrorIs(t, err, chatstate.ErrInvalidState)
+		c.requireUnchanged(t, want, wantPending)
+	})
+	// The marker alone still routes the call to the client pending
+	// cancellation when dbcrypt deleted the payload.
+	t.Run("PayloadDeletedTimeout", func(t *testing.T) {
+		t.Parallel()
+		c := store.collisionCancelFixture(t)
+		store.deleteRow(t, store.exactRow(t, c.forkCLIEnterFixture))
+		c.expire(t)
+		require.NoError(t, c.timeout(t))
+		c.requireCanceled(t, "Tool execution timed out")
+	})
+	t.Run("PayloadDeletedInterrupt", func(t *testing.T) {
+		t.Parallel()
+		c := store.collisionCancelFixture(t)
+		store.deleteRow(t, store.exactRow(t, c.forkCLIEnterFixture))
+		result, err := c.interrupt(t)
+		require.NoError(t, err)
+		require.Len(t, result.CancellationMessages, 1)
+		c.requireCanceled(t, "Tool execution interrupted by user")
 	})
 
 	// enterDirect parks a chat that declares bash on the direct dynamic

@@ -39,22 +39,18 @@ func (c forkCLICancelFixture) result(output string, isError bool) chatstate.Tool
 	return chatstate.ToolResultInput{ToolCallID: c.call.ToolCallID, Output: json.RawMessage(output), IsError: isError}
 }
 
-// forkCLIDropRow deletes the row of the fixture, as dbcrypt does with the
-// encrypted rows.
-func forkCLIDropRow(t *testing.T, c forkCLICancelFixture) {
-	t.Helper()
-	ctx := testutil.Context(t, testutil.WaitShort)
-	deleted, err := c.store.fdb.DeleteChatClientPendingCall(ctx, forkdb.DeleteChatClientPendingCallParams{
+// pendingParams names the pending call of the fixture for the row and
+// marker helpers, which read only the chat, the message and the call.
+func (c forkCLICancelFixture) pendingParams() forkdb.InsertChatClientPendingCallParams {
+	return forkdb.InsertChatClientPendingCallParams{
 		ChatID: c.chat.ID, AssistantMessageID: c.msg.ID, ProviderCallID: c.call.ToolCallID,
-	})
-	require.NoError(t, err)
-	require.EqualValues(t, 1, deleted)
+	}
 }
 
 // requireCompleted fails unless the chat runs on the same worker and runner
 // without a deadline, holds one result for the bash call under its provider
-// ID with output and isError, has no row, and the hooks of the call ran
-// once, in preflightShell, and nothing ran.
+// ID with output and isError, has no row and no marker, and the hooks of
+// the call ran once, in preflightShell, and nothing ran.
 func (c forkCLICancelFixture) requireCompleted(t *testing.T, store forkCLICleanupDB, before database.Chat, output string, isError bool) {
 	t.Helper()
 	chat := store.reload(t, c.chat.ID)
@@ -71,6 +67,7 @@ func (c forkCLICancelFixture) requireCompleted(t *testing.T, store forkCLICleanu
 	require.Equal(t, isError, results[0].IsError)
 	require.JSONEq(t, output, string(results[0].Result))
 	require.Zero(t, store.rows(t, c.chat.ID))
+	require.Zero(t, store.markers(t, c.chat.ID))
 	require.Len(t, c.f.consumer.recorded(), 1)
 	requireForkCLINoneRan(t, c.f.tools)
 }
@@ -139,7 +136,7 @@ func TestForkCLIClientPendingCompleteRollback(t *testing.T) {
 		t.Parallel()
 		c := store.cancelFixture(t)
 		want := store.reload(t, c.chat.ID)
-		wantRow, _ := store.row(t, c.msg)
+		wantPending := store.pendingState(t, c.msg)
 		pending := c.pending(t)
 		ctx := testutil.Context(t, testutil.WaitShort)
 		failed := xerrors.New("fail after the completion")
@@ -159,27 +156,29 @@ func TestForkCLIClientPendingCompleteRollback(t *testing.T) {
 		})
 
 		require.ErrorIs(t, err, failed)
-		c.requireUnchanged(t, want, wantRow)
+		c.requireUnchanged(t, want, wantPending)
 	})
 	t.Run("InsertFails", func(t *testing.T) {
 		t.Parallel()
 		c := store.cancelFixture(t)
 		want := store.reload(t, c.chat.ID)
-		wantRow, _ := store.row(t, c.msg)
+		wantPending := store.pendingState(t, c.msg)
 
 		// No model config has this ID, so the insert of the result
 		// violates chat_messages_model_config_id_fkey after the delete.
 		_, err := c.complete(t, c.chat.ID, c.pending(t), uuid.New(), c.result(`"done"`, false))
 
 		require.ErrorContains(t, err, "insert tool result")
-		c.requireUnchanged(t, want, wantRow)
+		c.requireUnchanged(t, want, wantPending)
 		require.Equal(t, 1, store.rows(t, c.chat.ID))
+		require.Equal(t, 1, store.markers(t, c.chat.ID))
 	})
 }
 
 // TestForkCLIClientPendingCompleteRejects fails closed with no write when
 // the submission is not the parked call, its results are not one valid
-// result for it, the row is stale or gone, or the chat is archived. None
+// result for it, the row or the marker is stale or gone, or the chat is
+// archived. None
 // falls back to the dynamic completion, and no error holds the args.
 func TestForkCLIClientPendingCompleteRejects(t *testing.T) {
 	t.Parallel()
@@ -217,6 +216,16 @@ func TestForkCLIClientPendingCompleteRejects(t *testing.T) {
 				p.OriginalInputDigest = forkCLIDigest("other")
 			})
 		}, results: one, want: chatstate.ErrInvalidState},
+		"StaleMarker": {mutate: func(t *testing.T, c forkCLICancelFixture, _ *forkCLIClientPendingCall, _ *uuid.UUID) {
+			c.store.replaceMarker(t, c.store.exactRow(t, c.forkCLIEnterFixture), func(p *forkdb.InsertChatClientPendingCallParams) {
+				p.OriginalInputDigest = forkCLIDigest("other")
+			})
+		}, results: one, want: chatstate.ErrInvalidState},
+		"MarkerOtherCall": {mutate: func(t *testing.T, c forkCLICancelFixture, _ *forkCLIClientPendingCall, _ *uuid.UUID) {
+			c.store.replaceMarker(t, c.store.exactRow(t, c.forkCLIEnterFixture), func(p *forkdb.InsertChatClientPendingCallParams) {
+				p.ProviderCallID = "call_else"
+			})
+		}, results: one, want: chatstate.ErrInvalidState},
 		"NoResult": {mutate: keep, results: func(forkCLICancelFixture) []chatstate.ToolResultInput {
 			return nil
 		}, want: chatstate.ErrToolResultMissing},
@@ -245,44 +254,50 @@ func TestForkCLIClientPendingCompleteRejects(t *testing.T) {
 				chatID := c.chat.ID
 				tc.mutate(t, c, &pending, &chatID)
 				want := store.reload(t, c.chat.ID)
-				wantRow, hadRow := store.row(t, c.msg)
+				wantPending := store.pendingState(t, c.msg)
 
 				_, err := c.complete(t, chatID, pending, store.model.ID, tc.results(c)...)
 
 				require.ErrorIs(t, err, tc.want)
 				require.NotContains(t, err.Error(), forkCLIPrivateArg)
-				requireForkCLISameState(t, want, store.reload(t, c.chat.ID))
-				require.Empty(t, store.results(t, c.chat.ID))
-				row, ok := store.row(t, c.msg)
-				require.Equal(t, hadRow, ok)
-				require.Equal(t, wantRow, row)
-				requireForkCLINoneRan(t, c.f.tools)
+				c.requireUnchanged(t, want, wantPending)
 			})
 		}
 	}
-	t.Run("MissingRow", func(t *testing.T) {
-		t.Parallel()
+	// Missing deletes the row or the marker after the client loaded the
+	// call, as dbcrypt delete does to the row. The other half stays, so the
+	// completion fails on what is gone and writes nothing.
+	for name, tc := range map[string]struct {
+		drop func(*testing.T, forkCLICancelFixture)
+		want string
+	}{
+		"MissingRow": {drop: func(t *testing.T, c forkCLICancelFixture) {
+			c.store.deleteRow(t, c.pendingParams())
+		}, want: "the pending client call has no row"},
+		"MissingMarker": {drop: func(t *testing.T, c forkCLICancelFixture) {
+			c.store.deleteMarker(t, c.pendingParams())
+		}, want: "the pending client call has no marker"},
+	} {
 		for fixtureName, fixture := range map[string]func(*testing.T) forkCLICancelFixture{
 			"Client":      store.cancelFixture,
 			"BashDynamic": store.collisionCancelFixture,
 		} {
-			t.Run(fixtureName, func(t *testing.T) {
+			t.Run(name+fixtureName, func(t *testing.T) {
 				t.Parallel()
 				c := fixture(t)
 				pending := c.pending(t)
-				forkCLIDropRow(t, c)
+				tc.drop(t, c)
 				want := store.reload(t, c.chat.ID)
+				wantPending := store.pendingState(t, c.msg)
 
 				_, err := c.complete(t, c.chat.ID, pending, store.model.ID, one(c)...)
 
 				require.ErrorIs(t, err, chatstate.ErrInvalidState)
-				require.ErrorContains(t, err, "no pending client call")
-				requireForkCLISameState(t, want, store.reload(t, c.chat.ID))
-				require.Empty(t, store.results(t, c.chat.ID))
-				require.Zero(t, store.rows(t, c.chat.ID))
+				require.ErrorContains(t, err, tc.want)
+				c.requireUnchanged(t, want, wantPending)
 			})
 		}
-	})
+	}
 }
 
 // TestForkCLIClientPendingCompleteOnce writes one result for the call
@@ -333,6 +348,7 @@ func TestForkCLIClientPendingCompleteOnce(t *testing.T) {
 		require.Len(t, results, 1)
 		require.False(t, results[0].IsError)
 		require.Zero(t, store.rows(t, c.chat.ID))
+		require.Zero(t, store.markers(t, c.chat.ID))
 	})
 	for name, closeFirst := range map[string]func(*testing.T, forkCLICancelFixture) error{
 		"AfterCancel": func(t *testing.T, c forkCLICancelFixture) error {
@@ -363,6 +379,7 @@ func TestForkCLIClientPendingCompleteOnce(t *testing.T) {
 			require.Len(t, results, 1)
 			require.True(t, results[0].IsError)
 			require.Zero(t, store.rows(t, c.chat.ID))
+			require.Zero(t, store.markers(t, c.chat.ID))
 		})
 	}
 }
@@ -391,6 +408,7 @@ func TestForkCLIClientPendingCompleteRace(t *testing.T) {
 		require.True(t, (errs[0] == nil) != (errs[1] == nil), "exactly one completion must win: %v", errs)
 		require.Len(t, store.results(t, c.chat.ID), 1)
 		require.Zero(t, store.rows(t, c.chat.ID))
+		require.Zero(t, store.markers(t, c.chat.ID))
 	})
 	t.Run("CompletionAndInterrupt", func(t *testing.T) {
 		t.Parallel()
@@ -415,12 +433,15 @@ func TestForkCLIClientPendingCompleteRace(t *testing.T) {
 		require.Equal(t, c.call.ToolCallID, results[0].ToolCallID)
 		require.Equal(t, completeErr != nil, results[0].IsError)
 		require.Zero(t, store.rows(t, c.chat.ID))
+		require.Zero(t, store.markers(t, c.chat.ID))
 	})
 }
 
 // TestForkCLIClientPendingCompleteDirect keeps CompleteRequiresAction off a
-// row-backed call, even on a chat that declares a client tool named bash,
-// and keeps the direct completion of a dynamic bash call without a row.
+// call with a row or a marker, even on a chat that declares a client tool
+// named bash, and keeps the direct completion of a dynamic bash call with
+// neither. A marker without its row, as after dbcrypt delete, still refuses
+// the direct completion, so a deleted row never turns the call dynamic.
 func TestForkCLIClientPendingCompleteDirect(t *testing.T) {
 	t.Parallel()
 	store := newForkCLICleanupDB(t)
@@ -438,18 +459,27 @@ func TestForkCLIClientPendingCompleteDirect(t *testing.T) {
 		"Client":      store.cancelFixture,
 		"BashDynamic": store.collisionCancelFixture,
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			c := fixture(t)
-			want := store.reload(t, c.chat.ID)
-			wantRow, _ := store.row(t, c.msg)
+		for dropName, drop := range map[string]func(*testing.T, forkCLICancelFixture){
+			"":           func(*testing.T, forkCLICancelFixture) {},
+			"RowDeleted": func(t *testing.T, c forkCLICancelFixture) { c.store.deleteRow(t, c.pendingParams()) },
+			"MarkerDeleted": func(t *testing.T, c forkCLICancelFixture) {
+				c.store.deleteMarker(t, c.pendingParams())
+			},
+		} {
+			t.Run(name+dropName, func(t *testing.T) {
+				t.Parallel()
+				c := fixture(t)
+				drop(t, c)
+				want := store.reload(t, c.chat.ID)
+				wantPending := store.pendingState(t, c.msg)
 
-			err := direct(t, c.chat.ID, c.call.ToolCallID)
+				err := direct(t, c.chat.ID, c.call.ToolCallID)
 
-			require.ErrorIs(t, err, chatstate.ErrInvalidState)
-			require.ErrorContains(t, err, "completes only through its row")
-			c.requireUnchanged(t, want, wantRow)
-		})
+				require.ErrorIs(t, err, chatstate.ErrInvalidState)
+				require.ErrorContains(t, err, "completes only through its row")
+				c.requireUnchanged(t, want, wantPending)
+			})
+		}
 	}
 	t.Run("HistoricalBashDynamic", func(t *testing.T) {
 		t.Parallel()
@@ -472,20 +502,8 @@ func TestForkCLIClientPendingCompleteDirect(t *testing.T) {
 		require.Equal(t, forkCLIBashToolName, results[0].ToolName)
 		require.False(t, results[0].IsError)
 		require.Equal(t, database.ChatStatusRunning, store.reload(t, chat.ID).Status)
-	})
-	// MissingRowAmbiguity pins the gap that ARCHITECTURE.md describes. With
-	// the row gone, as after dbcrypt deleted the encrypted rows, a
-	// row-backed call on a chat that declares bash looks like a historical
-	// direct call, and the direct completion answers it as dynamic.
-	t.Run("MissingRowAmbiguity", func(t *testing.T) {
-		t.Parallel()
-		c := store.collisionCancelFixture(t)
-		forkCLIDropRow(t, c)
-
-		require.NoError(t, direct(t, c.chat.ID, c.call.ToolCallID))
-
-		require.Len(t, store.results(t, c.chat.ID), 1)
-		require.Equal(t, database.ChatStatusRunning, store.reload(t, c.chat.ID).Status)
+		require.Zero(t, store.rows(t, chat.ID))
+		require.Zero(t, store.markers(t, chat.ID))
 	})
 }
 
@@ -501,8 +519,8 @@ func TestForkCLIClientPendingCompleteForeignSnapshot(t *testing.T) {
 		t.Parallel()
 		a, b := store.cancelFixture(t), store.cancelFixture(t)
 		wantA, wantB := store.reload(t, a.chat.ID), store.reload(t, b.chat.ID)
-		wantRowA, _ := store.row(t, a.msg)
-		wantRowB, _ := store.row(t, b.msg)
+		wantPendingA := store.pendingState(t, a.msg)
+		wantPendingB := store.pendingState(t, b.msg)
 		pending := b.pending(t)
 		snapB := snapshot(t, b.chat.ID)
 
@@ -522,8 +540,8 @@ func TestForkCLIClientPendingCompleteForeignSnapshot(t *testing.T) {
 
 		require.ErrorIs(t, err, chatstate.ErrInvalidState)
 		require.ErrorContains(t, err, "another chat")
-		a.requireUnchanged(t, wantA, wantRowA)
-		b.requireUnchanged(t, wantB, wantRowB)
+		a.requireUnchanged(t, wantA, wantPendingA)
+		b.requireUnchanged(t, wantB, wantPendingB)
 	})
 	t.Run("Enter", func(t *testing.T) {
 		t.Parallel()
@@ -533,8 +551,8 @@ func TestForkCLIClientPendingCompleteForeignSnapshot(t *testing.T) {
 			p.RequiresActionDeadlineAt = sql.NullTime{}
 		})
 		wantA, wantB := store.reload(t, a.chat.ID), store.reload(t, b.chat.ID)
-		wantRowA, _ := store.row(t, a.msg)
-		wantRowB, _ := store.row(t, b.msg)
+		wantPendingA := store.pendingState(t, a.msg)
+		wantPendingB := store.pendingState(t, b.msg)
 		snapB := snapshot(t, b.chat.ID)
 
 		err := store.update(t, a.chat.ID, func(tx *chatstate.Tx, _ *chatstate.ChatSnapshot) error {
@@ -544,8 +562,8 @@ func TestForkCLIClientPendingCompleteForeignSnapshot(t *testing.T) {
 
 		require.ErrorIs(t, err, chatstate.ErrInvalidState)
 		require.ErrorContains(t, err, "another chat")
-		a.requireUnchanged(t, wantA, wantRowA)
-		b.requireUnchanged(t, wantB, wantRowB)
+		a.requireUnchanged(t, wantA, wantPendingA)
+		b.requireUnchanged(t, wantB, wantPendingB)
 	})
 	t.Run("Direct", func(t *testing.T) {
 		t.Parallel()
@@ -561,7 +579,7 @@ func TestForkCLIClientPendingCompleteForeignSnapshot(t *testing.T) {
 		})
 		require.NoError(t, err)
 		wantA, wantB := store.reload(t, a.chat.ID), store.reload(t, chat.ID)
-		wantRowA, _ := store.row(t, a.msg)
+		wantPendingA := store.pendingState(t, a.msg)
 		snapB := snapshot(t, chat.ID)
 
 		err = store.update(t, a.chat.ID, func(tx *chatstate.Tx, _ *chatstate.ChatSnapshot) error {
@@ -574,7 +592,7 @@ func TestForkCLIClientPendingCompleteForeignSnapshot(t *testing.T) {
 
 		require.ErrorIs(t, err, chatstate.ErrInvalidState)
 		require.ErrorContains(t, err, "another chat")
-		a.requireUnchanged(t, wantA, wantRowA)
+		a.requireUnchanged(t, wantA, wantPendingA)
 		requireForkCLISameState(t, wantB, store.reload(t, chat.ID))
 		require.Empty(t, store.results(t, chat.ID))
 	})

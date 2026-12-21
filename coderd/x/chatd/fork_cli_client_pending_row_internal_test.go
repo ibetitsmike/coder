@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -103,6 +104,91 @@ func (p *forkCLIPendingDB) replaceRow(t *testing.T, params forkdb.InsertChatClie
 	mutate(&params)
 	_, err = p.fdb.InsertChatClientPendingCall(ctx, params)
 	require.NoError(t, err)
+}
+
+// insertPending inserts the pending row of params and its marker, as the
+// entry does.
+func (p *forkCLIPendingDB) insertPending(t *testing.T, params forkdb.InsertChatClientPendingCallParams) {
+	t.Helper()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	_, err := p.fdb.InsertChatClientPendingCall(ctx, params)
+	require.NoError(t, err)
+	_, err = p.fdb.InsertChatClientPendingMarker(ctx, forkCLIMarkerParams(params))
+	require.NoError(t, err)
+}
+
+// marker returns the marker of msg, and false when it holds none.
+func (p *forkCLIPendingDB) marker(t *testing.T, msg database.ChatMessage) (forkdb.ChatClientPendingMarker, bool) {
+	t.Helper()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	marker, err := p.fdb.GetChatClientPendingMarker(ctx, forkdb.GetChatClientPendingMarkerParams{ChatID: msg.ChatID, AssistantMessageID: msg.ID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return forkdb.ChatClientPendingMarker{}, false
+	}
+	require.NoError(t, err)
+	return marker, true
+}
+
+// forkCLIPendingState is the row and the marker of an assistant message,
+// each with whether it exists.
+type forkCLIPendingState struct {
+	row       forkdb.ChatClientPendingCall
+	hasRow    bool
+	marker    forkdb.ChatClientPendingMarker
+	hasMarker bool
+}
+
+func (p *forkCLIPendingDB) pendingState(t *testing.T, msg database.ChatMessage) forkCLIPendingState {
+	t.Helper()
+	var s forkCLIPendingState
+	s.row, s.hasRow = p.row(t, msg)
+	s.marker, s.hasMarker = p.marker(t, msg)
+	return s
+}
+
+// deleteMarker deletes the marker of params and keeps its row.
+func (p *forkCLIPendingDB) deleteMarker(t *testing.T, params forkdb.InsertChatClientPendingCallParams) {
+	t.Helper()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	deleted, err := p.fdb.DeleteChatClientPendingMarker(ctx, forkdb.DeleteChatClientPendingMarkerParams{
+		ChatID: params.ChatID, AssistantMessageID: params.AssistantMessageID, ProviderCallID: params.ProviderCallID,
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted)
+}
+
+// replaceMarker replaces the marker of params with one that names the
+// call as mutate changes it, and keeps the row of params. The insert needs
+// a matching row, so it swaps the row for a while.
+func (p *forkCLIPendingDB) replaceMarker(t *testing.T, params forkdb.InsertChatClientPendingCallParams, mutate func(*forkdb.InsertChatClientPendingCallParams)) {
+	t.Helper()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	p.deleteMarker(t, params)
+	mutated := params
+	mutate(&mutated)
+	p.replaceRow(t, params, func(r *forkdb.InsertChatClientPendingCallParams) { *r = mutated })
+	_, err := p.fdb.InsertChatClientPendingMarker(ctx, forkCLIMarkerParams(mutated))
+	require.NoError(t, err)
+	p.replaceRow(t, mutated, func(r *forkdb.InsertChatClientPendingCallParams) { *r = params })
+}
+
+// deleteRow deletes the row of params and keeps its marker, as dbcrypt
+// delete does to the payload.
+func (p *forkCLIPendingDB) deleteRow(t *testing.T, params forkdb.InsertChatClientPendingCallParams) {
+	t.Helper()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	deleted, err := p.fdb.DeleteChatClientPendingCall(ctx, forkdb.DeleteChatClientPendingCallParams{
+		ChatID: params.ChatID, AssistantMessageID: params.AssistantMessageID, ProviderCallID: params.ProviderCallID,
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted)
+}
+
+func forkCLIMarkerParams(params forkdb.InsertChatClientPendingCallParams) forkdb.InsertChatClientPendingMarkerParams {
+	return forkdb.InsertChatClientPendingMarkerParams{
+		Now: params.Now, ChatID: params.ChatID, AssistantMessageID: params.AssistantMessageID,
+		ProviderCallID: params.ProviderCallID, OriginalInputDigest: params.OriginalInputDigest,
+	}
 }
 
 // forkCLIPersistedCall is the only call of the last step as the store
@@ -223,8 +309,7 @@ func TestForkCLIClientPendingRowRoundTrip(t *testing.T) {
 			// The digest is of the input the store returns.
 			require.Equal(t, forkCLIDigest(persisted.Input), params.OriginalInputDigest)
 			require.NotEqual(t, forkCLIDigest(call.Input), params.OriginalInputDigest)
-			_, err = store.fdb.InsertChatClientPendingCall(ctx, params)
-			require.NoError(t, err)
+			store.insertPending(t, params)
 
 			got, err := f.snap.reloadClientPending(ctx, store.fdb, chat.ID, history)
 			require.NoError(t, err)
@@ -389,11 +474,24 @@ func TestForkCLIClientPendingReloadRejects(t *testing.T) {
 	}
 	cases := []struct {
 		name   string
+		want   string
 		mutate func(t *testing.T, e env, in *input)
 	}{
+		// The marker is gone and the row is kept.
+		{name: "MarkerDeleted", want: "no pending marker", mutate: func(t *testing.T, e env, _ *input) {
+			store.deleteMarker(t, e.params)
+		}},
+		{name: "MarkerOtherProviderCallID", want: "marker is for another call", mutate: func(t *testing.T, e env, _ *input) {
+			store.replaceMarker(t, e.params, func(p *forkdb.InsertChatClientPendingCallParams) { p.ProviderCallID = "call_else" })
+		}},
+		{name: "MarkerModelInputDigest", want: "marker is for another input", mutate: func(t *testing.T, e env, _ *input) {
+			store.replaceMarker(t, e.params, func(p *forkdb.InsertChatClientPendingCallParams) {
+				p.OriginalInputDigest = forkCLIDigest(e.call.Input)
+			})
+		}},
 		// A row the store no longer holds, as after its key is deleted
-		// with dbcrypt delete.
-		{name: "RowDeleted", mutate: func(t *testing.T, e env, _ *input) {
+		// with dbcrypt delete. The marker survives it.
+		{name: "RowDeleted", want: "no pending row", mutate: func(t *testing.T, e env, _ *input) {
 			ctx := testutil.Context(t, testutil.WaitShort)
 			_, err := store.fdb.DeleteChatClientPendingCall(ctx, forkdb.DeleteChatClientPendingCallParams{
 				ChatID: e.chat.ID, AssistantMessageID: e.msg.ID, ProviderCallID: e.call.ToolCallID,
@@ -439,8 +537,7 @@ func TestForkCLIClientPendingReloadRejects(t *testing.T) {
 			params := e.params
 			params.AssistantMessageID, params.ProviderCallID = mixed.ID, next.ToolCallID
 			params.OriginalInputDigest = forkCLIDigest(calls[0].Input)
-			_, err = store.fdb.InsertChatClientPendingCall(testutil.Context(t, testutil.WaitShort), params)
-			require.NoError(t, err)
+			store.insertPending(t, params)
 		}},
 		// The history check refuses it before the store is read.
 		{name: "OtherChatMessages", mutate: func(t *testing.T, _ env, in *input) {
@@ -464,8 +561,7 @@ func TestForkCLIClientPendingReloadRejects(t *testing.T) {
 			msg := store.assistant(t, e.chat.ID, edited)
 			params := e.params
 			params.AssistantMessageID = msg.ID
-			_, err := store.fdb.InsertChatClientPendingCall(testutil.Context(t, testutil.WaitShort), params)
-			require.NoError(t, err)
+			store.insertPending(t, params)
 			in.messages = store.history(t, e.chat.ID)
 		}},
 		{name: "ToolNotInTurn", mutate: func(t *testing.T, e env, in *input) {
@@ -506,8 +602,7 @@ func TestForkCLIClientPendingReloadRejects(t *testing.T) {
 			plan := f.snap.preflightShell(ctx, f.hooks, forkCLIShellDetached, call)
 			params, err := f.snap.clientPendingRow(ctx, store.db, chat.ID, msg.ID, call, plan, dbtime.Now())
 			require.NoError(t, err)
-			_, err = store.fdb.InsertChatClientPendingCall(ctx, params)
-			require.NoError(t, err)
+			store.insertPending(t, params)
 			in := input{snap: f.snap, fdb: store.fdb, chatID: chat.ID, messages: store.history(t, chat.ID)}
 			_, err = in.snap.reloadClientPending(ctx, in.fdb, in.chatID, in.messages)
 			require.NoError(t, err, "the case must start from a row that reloads")
@@ -516,6 +611,9 @@ func TestForkCLIClientPendingReloadRejects(t *testing.T) {
 			got, err := in.snap.reloadClientPending(ctx, in.fdb, in.chatID, in.messages)
 
 			require.Error(t, err)
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+			}
 			require.NotContains(t, err.Error(), forkCLIPrivateArg)
 			require.Equal(t, forkCLIClientPendingCall{}, got)
 			require.Len(t, f.consumer.recorded(), 1)
@@ -580,8 +678,7 @@ func TestForkCLIClientPendingForeignSnapshot(t *testing.T) {
 		plans[own.chat.ID] = plan
 		params, err := own.f.snap.clientPendingRow(ctx, store.db, own.chat.ID, own.msg.ID, call, plan, dbtime.Now())
 		require.NoError(t, err)
-		_, err = store.fdb.InsertChatClientPendingCall(ctx, params)
-		require.NoError(t, err)
+		store.insertPending(t, params)
 		_, err = own.f.snap.reloadClientPending(ctx, store.fdb, own.chat.ID, own.history)
 		require.NoError(t, err)
 	}

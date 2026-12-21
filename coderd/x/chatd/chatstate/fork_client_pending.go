@@ -1,12 +1,14 @@
 package chatstate
 
 // This file is fork code: it parks a chat in requires_action on the pending
-// row of a client control action (#724). chatd's enterClientPending calls it
-// in the transaction that inserts the row, and nothing at runtime calls that
-// yet. ForkCompleteClientPending answers that call with the client's result,
-// forkPendingToolCancellations closes it on timeout and interrupt, and
-// forkDropClientPending drops the row when another transition closes every
-// call.
+// row and the pending marker of a client control action (#724). chatd's
+// enterClientPending calls it in the transaction that inserts both, and
+// nothing at runtime calls that yet. The row is the payload and dbcrypt may
+// delete it. The marker holds no secret, so it outlives the payload and
+// keeps the call from passing as a historical one. ForkCompleteClientPending
+// answers that call with the client's result, forkPendingToolCancellations
+// closes it on timeout and interrupt, and forkDropClientPending drops both
+// when another transition closes every call.
 
 import (
 	"crypto/sha256"
@@ -30,10 +32,11 @@ import (
 // pendingDynamicToolCallIDs does not count, so EnterRequiresAction refuses
 // it. This entry counts no dynamic tool instead: the last live assistant
 // message of the chat must hold one unanswered bash call and nothing else
-// the provider did not run, and its row in chat_client_pending_calls must
-// name that call and the digest of its persisted input. Only that row opens
-// it, so a chat with no row, a row on a local or dynamic call, a second
-// call, answered or not, and a row of another input are refused. It
+// the provider did not run, and its row in chat_client_pending_calls and
+// its marker in chat_client_pending_markers must both name that call and
+// the digest of its persisted input. Only both open it, so a chat with no
+// row or no marker, a row on a local or dynamic call, a second call,
+// answered or not, and a row or marker of another input are refused. It
 // applies the transition matrix, the database deadline and the execution
 // state of EnterRequiresAction.
 func (tx *Tx) ForkEnterClientPending(input EnterRequiresActionInput) (EnterRequiresActionResult, error) {
@@ -99,16 +102,17 @@ type ForkCompleteClientPendingInput struct {
 // control action that ForkEnterClientPending parked. The locked chat must
 // be the chat of the input, its last live assistant message must hold the
 // sole unanswered bash call that ForkEnterClientPending checks, and that
-// message must have a row that names the call and the digest of its
-// persisted input. The row must also be the binding of the input: the same
-// message, provider call ID, digest, tool and args. Results must hold
-// exactly one valid result for that call. Anything else fails before any
-// write, and nothing falls back to the dynamic completion. It deletes the
-// row, which must delete exactly one row, inserts one tool result under the
-// bash name and the provider call ID, with the output and error flag of the
-// result, and returns the chat to running as CompleteRequiresAction does,
-// all in the transaction of the caller. It leaves the queue as it is and
-// runs no hook. No error holds the args.
+// message must have a row and a marker that name the call and the digest
+// of its persisted input. The row must also be the binding of the input:
+// the same message, provider call ID, digest, tool and args. Results must
+// hold exactly one valid result for that call. Anything else fails before
+// any write, and nothing falls back to the dynamic completion. It deletes
+// the row and the marker, each of which must delete exactly one row,
+// inserts one tool result under the bash name and the provider call ID,
+// with the output and error flag of the result, and returns the chat to
+// running as CompleteRequiresAction does, all in the transaction of the
+// caller. It leaves the queue as it is and runs no hook. No error holds
+// the args.
 func (tx *Tx) ForkCompleteClientPending(input ForkCompleteClientPendingInput) (CompleteRequiresActionResult, error) {
 	chat, from, err := tx.requireFromAllowed(TransitionCompleteRequiresAction, input.Snapshot)
 	if err != nil {
@@ -127,8 +131,17 @@ func (tx *Tx) ForkCompleteClientPending(input ForkCompleteClientPendingInput) (C
 	if err != nil {
 		return CompleteRequiresActionResult{}, err
 	}
-	if !ok || !pending.hasRow {
+	if !ok || (!pending.hasRow && !pending.hasMarker) {
 		return CompleteRequiresActionResult{}, invalid("no pending client call")
+	}
+	if !pending.hasMarker {
+		return CompleteRequiresActionResult{}, invalid("the pending client call has no marker")
+	}
+	if !pending.markerMatches() {
+		return CompleteRequiresActionResult{}, invalid("the pending client marker does not match its call")
+	}
+	if !pending.hasRow {
+		return CompleteRequiresActionResult{}, invalid("the pending client call has no row")
 	}
 	if !pending.rowMatches() {
 		return CompleteRequiresActionResult{}, invalid("the pending client row does not match its call")
@@ -148,20 +161,8 @@ func (tx *Tx) ForkCompleteClientPending(input ForkCompleteClientPendingInput) (C
 		)
 	}
 	result := input.Results[0]
-	fdb, err := forkdb.From(tx.store)
-	if err != nil {
-		return CompleteRequiresActionResult{}, xerrors.Errorf("fork queries: %w", err)
-	}
-	deleted, err := fdb.DeleteChatClientPendingCall(tx.ctx, forkdb.DeleteChatClientPendingCallParams{
-		ChatID:             chat.ID,
-		AssistantMessageID: pending.messageID,
-		ProviderCallID:     pending.call.ToolCallID,
-	})
-	if err != nil {
-		return CompleteRequiresActionResult{}, xerrors.Errorf("delete the pending row: %w", err)
-	}
-	if deleted != 1 {
-		return CompleteRequiresActionResult{}, xerrors.Errorf("delete the pending row: deleted %d rows, want 1", deleted)
+	if err := tx.forkDeleteClientPending(pending); err != nil {
+		return CompleteRequiresActionResult{}, err
 	}
 	raw, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{{
 		Type:       codersdk.ChatMessagePartTypeToolResult,
@@ -198,14 +199,16 @@ func (tx *Tx) ForkCompleteClientPending(input ForkCompleteClientPendingInput) (C
 }
 
 // forkRefuseClientPendingComplete keeps [Tx.CompleteRequiresAction] off a
-// row-backed call. The chat API does not reserve the name bash for client
-// tools, so on a chat that declares one, pendingDynamicToolCallIDs counts a
-// row-backed bash call as dynamic, and the direct completion would answer
-// it without the row checks and leave the row. When the last live
-// assistant message has a pending row, whatever its call, the completion
-// fails with [ErrInvalidState] before any write, and only
-// ForkCompleteClientPending answers the call. A chat whose last assistant
-// message has no row completes as before.
+// client pending call. The chat API does not reserve the name bash for
+// client tools, so on a chat that declares one, pendingDynamicToolCallIDs
+// counts a client pending bash call as dynamic, and the direct completion
+// would answer it without the checks and leave the row and the marker.
+// When the last live assistant message has a pending marker or a pending
+// row, whatever its call, the completion fails with [ErrInvalidState]
+// before any write, and only ForkCompleteClientPending answers the call.
+// The marker is read first: it outlives a payload that dbcrypt deleted, so
+// a call whose row is gone is still refused. A chat whose last assistant
+// message has neither completes as before.
 func (tx *Tx) forkRefuseClientPendingComplete(chat database.Chat, from ExecutionState) error {
 	if err := tx.forkRequireTxChat(TransitionCompleteRequiresAction, chat, from); err != nil {
 		return err
@@ -224,6 +227,18 @@ func (tx *Tx) forkRefuseClientPendingComplete(chat database.Chat, from Execution
 	if err != nil {
 		return xerrors.Errorf("fork queries: %w", err)
 	}
+	refuse := newTransitionErrorWithCause(TransitionCompleteRequiresAction, from, ErrInvalidState,
+		"a pending client call completes only through its row")
+	_, err = fdb.GetChatClientPendingMarker(tx.ctx, forkdb.GetChatClientPendingMarkerParams{
+		ChatID:             chat.ID,
+		AssistantMessageID: last.ID,
+	})
+	if err == nil {
+		return refuse
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return xerrors.Errorf("get the pending marker: %w", err)
+	}
 	_, err = fdb.GetChatClientPendingCall(tx.ctx, forkdb.GetChatClientPendingCallParams{
 		ChatID:             chat.ID,
 		AssistantMessageID: last.ID,
@@ -234,8 +249,7 @@ func (tx *Tx) forkRefuseClientPendingComplete(chat database.Chat, from Execution
 	if err != nil {
 		return xerrors.Errorf("get the pending row: %w", err)
 	}
-	return newTransitionErrorWithCause(TransitionCompleteRequiresAction, from, ErrInvalidState,
-		"a pending client call completes only through its row")
+	return refuse
 }
 
 // forkRequireTxChat fails with [ErrInvalidState] when the snapshot is not
@@ -254,12 +268,12 @@ func (tx *Tx) forkRequireTxChat(t Transition, chat database.Chat, from Execution
 // not import the chatd runtime, so the name is a literal here.
 const forkClientPendingBashTool = "bash"
 
-// forkDropClientPending deletes every pending client row of chat, in the
-// transaction of the caller. The transitions that close every outstanding
-// call, and ReconcileInvalidState, call it, so no row outlives the
-// requires_action state it parks. It writes no result: the upstream
-// cancellations of the caller stay as they are. It also deletes a row of a
-// deleted message and a row that names another call or input, because
+// forkDropClientPending deletes every pending client row and marker of
+// chat, in the transaction of the caller. The transitions that close every
+// outstanding call, and ReconcileInvalidState, call it, so neither outlives
+// the requires_action state it parks. It writes no result: the upstream
+// cancellations of the caller stay as they are. It also deletes those of a
+// deleted message and those that name another call or input, because
 // these are the paths that recover a chat, and it reads no args, so a row
 // dbcrypt cannot decrypt does not block them. A snapshot of another chat
 // than the locked one fails with [ErrInvalidState], which rolls back the
@@ -275,27 +289,77 @@ func (tx *Tx) forkDropClientPending(chat database.Chat) error {
 	if _, err := fdb.DeleteChatClientPendingCalls(tx.ctx, tx.chatID); err != nil {
 		return xerrors.Errorf("delete the pending client rows: %w", err)
 	}
+	if _, err := fdb.DeleteChatClientPendingMarkers(tx.ctx, tx.chatID); err != nil {
+		return xerrors.Errorf("delete the pending client markers: %w", err)
+	}
+	return nil
+}
+
+// forkDeleteClientPending deletes the row and the marker of pending that
+// the lookup read. Each delete must remove exactly one row.
+func (tx *Tx) forkDeleteClientPending(pending forkClientPendingCall) error {
+	fdb, err := forkdb.From(tx.store)
+	if err != nil {
+		return xerrors.Errorf("fork queries: %w", err)
+	}
+	if pending.hasRow {
+		deleted, err := fdb.DeleteChatClientPendingCall(tx.ctx, forkdb.DeleteChatClientPendingCallParams{
+			ChatID:             tx.chatID,
+			AssistantMessageID: pending.messageID,
+			ProviderCallID:     pending.call.ToolCallID,
+		})
+		if err != nil {
+			return xerrors.Errorf("delete the pending row: %w", err)
+		}
+		if deleted != 1 {
+			return xerrors.Errorf("delete the pending row: deleted %d rows, want 1", deleted)
+		}
+	}
+	if pending.hasMarker {
+		deleted, err := fdb.DeleteChatClientPendingMarker(tx.ctx, forkdb.DeleteChatClientPendingMarkerParams{
+			ChatID:             tx.chatID,
+			AssistantMessageID: pending.messageID,
+			ProviderCallID:     pending.call.ToolCallID,
+		})
+		if err != nil {
+			return xerrors.Errorf("delete the pending marker: %w", err)
+		}
+		if deleted != 1 {
+			return xerrors.Errorf("delete the pending marker: deleted %d rows, want 1", deleted)
+		}
+	}
 	return nil
 }
 
 // forkClientPendingOutstanding reports whether the last live assistant
-// message of chat holds the call of a pending client row. The row must name
-// that call and the digest of its persisted input.
+// message of chat holds the call of a pending client row and marker. Both
+// must name that call and the digest of its persisted input.
 func (tx *Tx) forkClientPendingOutstanding(chat database.Chat) (bool, error) {
 	pending, ok, err := tx.forkClientPendingLookup(chat)
-	if err != nil || !ok || !pending.hasRow {
+	if err != nil || !ok || !pending.hasRow || !pending.hasMarker {
 		return false, err
 	}
-	return pending.rowMatches(), nil
+	return pending.rowMatches() && pending.markerMatches(), nil
 }
 
 // forkClientPendingCall is the sole unanswered bash call of the last live
-// assistant message of a chat and its pending row, if the row exists.
+// assistant message of a chat, with its pending row and its pending marker
+// where they exist.
 type forkClientPendingCall struct {
 	messageID int64
 	call      codersdk.ChatMessagePart
 	row       forkdb.ChatClientPendingCall
 	hasRow    bool
+	marker    forkdb.ChatClientPendingMarker
+	hasMarker bool
+}
+
+// markerMatches reports whether the marker names the call and the digest
+// of its persisted input.
+func (p forkClientPendingCall) markerMatches() bool {
+	digest := sha256.Sum256(p.call.Args)
+	return p.marker.ProviderCallID == p.call.ToolCallID &&
+		subtle.ConstantTimeCompare(p.marker.OriginalInputDigest, digest[:]) == 1
 }
 
 // rowMatches reports whether the row names the call and the digest of its
@@ -311,7 +375,8 @@ func (p forkClientPendingCall) rowMatches() bool {
 // assistant message must hold exactly one tool call that the provider did
 // not run, counted before answered calls are dropped, and it must be an
 // unanswered bash call with an ID. It reports false when the history has
-// no such call, and reads the row of that message when it does.
+// no such call, and reads the marker and the row of that message when it
+// does.
 func (tx *Tx) forkClientPendingLookup(chat database.Chat) (forkClientPendingCall, bool, error) {
 	last, err := tx.store.GetLastChatMessageByRole(tx.ctx, database.GetLastChatMessageByRoleParams{
 		ChatID: chat.ID,
@@ -345,6 +410,16 @@ func (tx *Tx) forkClientPendingLookup(chat database.Chat) (forkClientPendingCall
 		return forkClientPendingCall{}, false, xerrors.Errorf("fork queries: %w", err)
 	}
 	pending := forkClientPendingCall{messageID: last.ID, call: call}
+	pending.marker, err = fdb.GetChatClientPendingMarker(tx.ctx, forkdb.GetChatClientPendingMarkerParams{
+		ChatID:             chat.ID,
+		AssistantMessageID: last.ID,
+	})
+	switch {
+	case err == nil:
+		pending.hasMarker = true
+	case !errors.Is(err, sql.ErrNoRows):
+		return forkClientPendingCall{}, false, xerrors.Errorf("get the pending marker: %w", err)
+	}
 	pending.row, err = fdb.GetChatClientPendingCall(tx.ctx, forkdb.GetChatClientPendingCallParams{
 		ChatID:             chat.ID,
 		AssistantMessageID: last.ID,
@@ -365,15 +440,15 @@ func (tx *Tx) forkClientPendingLookup(chat database.Chat) (forkClientPendingCall
 // call it returns the upstream cancellations unchanged. A requires_action
 // chat whose last assistant message holds one unanswered bash call, the
 // shape ForkEnterClientPending parks, gets one error result for that call,
-// and its pending row is deleted in the same transaction. The row is
-// checked first, because a chat may also declare a client tool named bash,
-// and a row-backed call must not pass as a dynamic one. Without a row, a
-// dynamic bash call keeps the upstream cancellation. The row may be gone
-// already, for example after dbcrypt deleted the encrypted rows, and the
-// call is still canceled so the chat cannot stay in requires_action. A row
-// that names another call or input fails closed with [ErrInvalidState] and
-// writes nothing, and so does a snapshot of another chat than the locked
-// one.
+// and its pending row and marker are deleted in the same transaction. They
+// are checked first, because a chat may also declare a client tool named
+// bash, and a client pending call must not pass as a dynamic one. With
+// neither, a dynamic bash call keeps the upstream cancellation. The row may
+// be gone already, for example after dbcrypt deleted the encrypted rows,
+// and a marker alone still cancels the call so the chat cannot stay in
+// requires_action. A row or marker that names another call or input fails
+// closed with [ErrInvalidState] and writes nothing, and so does a snapshot
+// of another chat than the locked one.
 func (tx *Tx) forkPendingToolCancellations(chat database.Chat, from ExecutionState, transition Transition, reason string) ([]Message, error) {
 	if err := tx.forkRequireTxChat(transition, chat, from); err != nil {
 		return nil, err
@@ -387,25 +462,17 @@ func (tx *Tx) forkPendingToolCancellations(chat database.Chat, from ExecutionSta
 			return nil, err
 		}
 	}
-	if pending.hasRow {
-		if !pending.rowMatches() {
+	if pending.hasRow || pending.hasMarker {
+		if pending.hasMarker && !pending.markerMatches() {
+			return nil, newTransitionErrorWithCause(transition, from, ErrInvalidState,
+				"the pending client marker does not match its call")
+		}
+		if pending.hasRow && !pending.rowMatches() {
 			return nil, newTransitionErrorWithCause(transition, from, ErrInvalidState,
 				"the pending client row does not match its call")
 		}
-		fdb, err := forkdb.From(tx.store)
-		if err != nil {
-			return nil, xerrors.Errorf("fork queries: %w", err)
-		}
-		deleted, err := fdb.DeleteChatClientPendingCall(tx.ctx, forkdb.DeleteChatClientPendingCallParams{
-			ChatID:             chat.ID,
-			AssistantMessageID: pending.messageID,
-			ProviderCallID:     pending.call.ToolCallID,
-		})
-		if err != nil {
-			return nil, xerrors.Errorf("delete the pending row: %w", err)
-		}
-		if deleted != 1 {
-			return nil, xerrors.Errorf("delete the pending row: deleted %d rows, want 1", deleted)
+		if err := tx.forkDeleteClientPending(pending); err != nil {
+			return nil, err
 		}
 	} else {
 		cancels, err := synthesizePendingToolCancellations(tx.ctx, tx.store, chat, reason, true)

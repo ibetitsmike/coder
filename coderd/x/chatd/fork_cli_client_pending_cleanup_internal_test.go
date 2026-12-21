@@ -46,6 +46,16 @@ func (p forkCLICleanupDB) rows(t *testing.T, chatID uuid.UUID) int {
 	return n
 }
 
+// markers counts the pending markers of the chat, those of deleted
+// messages too.
+func (p forkCLICleanupDB) markers(t *testing.T, chatID uuid.UUID) int {
+	t.Helper()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	var n int
+	require.NoError(t, p.sqlDB.QueryRowContext(ctx, "SELECT count(*) FROM chat_client_pending_markers WHERE chat_id = $1", chatID).Scan(&n))
+	return n
+}
+
 func (p forkCLICleanupDB) update(t *testing.T, chatID uuid.UUID, fn func(*chatstate.Tx, *chatstate.ChatSnapshot) error) error {
 	t.Helper()
 	ctx := testutil.Context(t, testutil.WaitShort)
@@ -104,9 +114,9 @@ func (p forkCLICleanupDB) bashDynamicSDKChat(t *testing.T, sdk *forkCLISDKTool) 
 	return p.bashDynamicChat(t, sdk.tool)
 }
 
-// leftoverFixture is a running chat that still holds the row of an answered
-// call. CompleteRequiresAction now refuses a row-backed call and
-// ForkCompleteClientPending deletes the row, so the case writes the answer
+// leftoverFixture is a running chat that still holds the row and the marker
+// of an answered call. CompleteRequiresAction now refuses a pending call and
+// ForkCompleteClientPending deletes both, so the case writes the answer
 // and the running state directly, as a completion from before #724 G7g
 // left them on a chat that declares a client tool named bash.
 func (p forkCLICleanupDB) leftoverFixture(t *testing.T) forkCLICancelFixture {
@@ -120,6 +130,7 @@ func (p forkCLICleanupDB) leftoverFixture(t *testing.T) forkCLICancelFixture {
 	require.Equal(t, database.ChatStatusRunning, p.reload(t, c.chat.ID).Status)
 	require.Len(t, p.results(t, c.chat.ID), 1)
 	require.Equal(t, 1, p.rows(t, c.chat.ID), "the case must start from a leftover row")
+	require.Equal(t, 1, p.markers(t, c.chat.ID), "the case must start from a leftover marker")
 	return c
 }
 
@@ -166,19 +177,22 @@ func (p forkCLICleanupDB) reconcile(t *testing.T, chatID uuid.UUID) (chatstate.R
 	return result, err
 }
 
-// requireDropped fails unless the chat has no pending row, holds want tool
-// results, and the hooks of the call ran once, in preflightShell.
+// requireDropped fails unless the chat has no pending row and no marker,
+// holds want tool results, and the hooks of the call ran once, in
+// preflightShell.
 func (c forkCLICancelFixture) requireDropped(t *testing.T, store forkCLICleanupDB, want int) {
 	t.Helper()
 	require.Zero(t, store.rows(t, c.chat.ID))
+	require.Zero(t, store.markers(t, c.chat.ID))
 	require.Len(t, store.results(t, c.chat.ID), want)
 	require.Len(t, c.f.consumer.recorded(), 1)
 	requireForkCLINoneRan(t, c.f.tools)
 }
 
-// TestForkCLIClientPendingCleanupEdit drops the row when the user edits a
-// message before the parked call. The edit deletes the call, so no result
-// is written for it, and the row of the deleted message is gone too.
+// TestForkCLIClientPendingCleanupEdit drops the row and the marker when the
+// user edits a message before the parked call. The edit deletes the call,
+// so no result is written for it, and the row and the marker of the deleted
+// message are gone too. A marker whose payload dbcrypt deleted goes too.
 func TestForkCLIClientPendingCleanupEdit(t *testing.T) {
 	t.Parallel()
 	store := newForkCLICleanupDB(t)
@@ -195,23 +209,38 @@ func TestForkCLIClientPendingCleanupEdit(t *testing.T) {
 			require.Equal(t, database.ChatStatusRunning, store.reload(t, c.chat.ID).Status)
 			c.requireDropped(t, store, 0)
 		})
+		t.Run(name+"PayloadDeleted", func(t *testing.T) {
+			t.Parallel()
+			c, user := store.userFixture(t, newChat)
+			store.deleteRow(t, store.exactRow(t, c.forkCLIEnterFixture))
+
+			require.NoError(t, store.edit(t, user))
+
+			require.Equal(t, database.ChatStatusRunning, store.reload(t, c.chat.ID).Status)
+			c.requireDropped(t, store, 0)
+		})
 	}
 }
 
-// TestForkCLIClientPendingCleanupMismatch drops a row that names another
-// call or input. These paths recover the chat, so they do not fail closed.
+// TestForkCLIClientPendingCleanupMismatch drops a row or a marker that
+// names another call or input. These paths recover the chat, so they do not
+// fail closed.
 func TestForkCLIClientPendingCleanupMismatch(t *testing.T) {
 	t.Parallel()
 	store := newForkCLICleanupDB(t)
-	mutations := map[string]func(*forkdb.InsertChatClientPendingCallParams){
-		"OtherCall":   func(p *forkdb.InsertChatClientPendingCallParams) { p.ProviderCallID = "call_else" },
-		"OtherDigest": func(p *forkdb.InsertChatClientPendingCallParams) { p.OriginalInputDigest = forkCLIDigest("other") },
+	otherCall := func(p *forkdb.InsertChatClientPendingCallParams) { p.ProviderCallID = "call_else" }
+	otherDigest := func(p *forkdb.InsertChatClientPendingCallParams) { p.OriginalInputDigest = forkCLIDigest("other") }
+	mutations := map[string]func(*testing.T, forkdb.InsertChatClientPendingCallParams){
+		"OtherCall":         func(t *testing.T, p forkdb.InsertChatClientPendingCallParams) { store.replaceRow(t, p, otherCall) },
+		"OtherDigest":       func(t *testing.T, p forkdb.InsertChatClientPendingCallParams) { store.replaceRow(t, p, otherDigest) },
+		"MarkerOtherCall":   func(t *testing.T, p forkdb.InsertChatClientPendingCallParams) { store.replaceMarker(t, p, otherCall) },
+		"MarkerOtherDigest": func(t *testing.T, p forkdb.InsertChatClientPendingCallParams) { store.replaceMarker(t, p, otherDigest) },
 	}
 	for name, mutate := range mutations {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, user := store.userFixture(t, store.dynamicChat)
-			store.replaceRow(t, store.exactRow(t, c.forkCLIEnterFixture), mutate)
+			mutate(t, store.exactRow(t, c.forkCLIEnterFixture))
 
 			require.NoError(t, store.edit(t, user))
 
@@ -227,7 +256,7 @@ func TestForkCLIClientPendingCleanupRollback(t *testing.T) {
 	store := newForkCLICleanupDB(t)
 	c, user := store.userFixture(t, store.dynamicChat)
 	want := store.reload(t, c.chat.ID)
-	wantRow, _ := store.row(t, c.msg)
+	wantPending := store.pendingState(t, c.msg)
 	raw, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{codersdk.ChatMessageText("edited")})
 	require.NoError(t, err)
 	failed := xerrors.New("fail after the edit")
@@ -243,23 +272,25 @@ func TestForkCLIClientPendingCleanupRollback(t *testing.T) {
 	})
 
 	require.ErrorIs(t, err, failed)
-	c.requireUnchanged(t, want, wantRow)
+	c.requireUnchanged(t, want, wantPending)
 }
 
-// TestForkCLIClientPendingCleanupOtherChat keeps the row of another chat.
+// TestForkCLIClientPendingCleanupOtherChat keeps the row and the marker of
+// another chat.
 func TestForkCLIClientPendingCleanupOtherChat(t *testing.T) {
 	t.Parallel()
 	store := newForkCLICleanupDB(t)
 	c, user := store.userFixture(t, store.dynamicChat)
 	other := store.cancelFixture(t)
-	wantRow, _ := store.row(t, other.msg)
+	wantPending := store.pendingState(t, other.msg)
 
 	require.NoError(t, store.edit(t, user))
 
 	c.requireDropped(t, store, 0)
-	row, ok := store.row(t, other.msg)
-	require.True(t, ok)
-	require.Equal(t, wantRow, row)
+	got := store.pendingState(t, other.msg)
+	require.True(t, got.hasRow)
+	require.True(t, got.hasMarker)
+	require.Equal(t, wantPending, got)
 }
 
 // TestForkCLIClientPendingCleanupLeftover drops the row an answered call
@@ -319,25 +350,45 @@ func TestForkCLIClientPendingCleanupLeftover(t *testing.T) {
 		require.Empty(t, result.CancellationMessages)
 		c.requireDropped(t, store, 1)
 	})
+	t.Run("MarkerOnlySend", func(t *testing.T) {
+		t.Parallel()
+		c := store.leftoverFixture(t)
+		store.deleteRow(t, forkdb.InsertChatClientPendingCallParams{
+			ChatID: c.chat.ID, AssistantMessageID: c.msg.ID, ProviderCallID: c.call.ToolCallID,
+		})
+		store.finishTurn(t, c.chat.ID)
+		require.Equal(t, 1, store.markers(t, c.chat.ID), "FinishTurn without a queue keeps the marker")
+
+		require.NoError(t, store.send(t, c.chat.ID, chatstate.BusyBehaviorSteer))
+
+		c.requireDropped(t, store, 1)
+	})
 }
 
-// TestForkCLIClientPendingCleanupReconcile drops the row when an invalid
-// state is reconciled. A bash call is not dynamic, so it gets no result, as
+// TestForkCLIClientPendingCleanupReconcile drops the row and the marker, or
+// the marker whose payload dbcrypt deleted, when an invalid state is
+// reconciled. A bash call is not dynamic, so it gets no result, as
 // before. On a chat that also declares a client tool named bash, the
 // upstream cancellation by raw name stays the only result.
 func TestForkCLIClientPendingCleanupReconcile(t *testing.T) {
 	t.Parallel()
 	store := newForkCLICleanupDB(t)
 	for name, tc := range map[string]struct {
-		fixture func(*testing.T) forkCLICancelFixture
-		results int
+		fixture       func(*testing.T) forkCLICancelFixture
+		results       int
+		deletePayload bool
 	}{
-		"Client":      {fixture: store.cancelFixture, results: 0},
-		"BashDynamic": {fixture: store.collisionCancelFixture, results: 1},
+		"Client":                    {fixture: store.cancelFixture, results: 0},
+		"BashDynamic":               {fixture: store.collisionCancelFixture, results: 1},
+		"ClientPayloadDeleted":      {fixture: store.cancelFixture, results: 0, deletePayload: true},
+		"BashDynamicPayloadDeleted": {fixture: store.collisionCancelFixture, results: 1, deletePayload: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c := tc.fixture(t)
+			if tc.deletePayload {
+				store.deleteRow(t, store.exactRow(t, c.forkCLIEnterFixture))
+			}
 			store.force(t, c.chat.ID, func(params *database.UpdateChatExecutionStateParams) {
 				params.Status = database.ChatStatusRequiresAction
 				params.Archived = true
@@ -364,7 +415,7 @@ func TestForkCLIClientPendingCleanupReconcile(t *testing.T) {
 // pending client call or drops the pending rows. The reads would follow B
 // and the writes would go to A, so each path fails with ErrInvalidState,
 // the upstream writes before the hook roll back, and neither chat changes:
-// state, versions, history, queue, results and rows.
+// state, versions, history, queue, results, rows and markers.
 func TestForkCLIClientPendingCleanupForeignSnapshot(t *testing.T) {
 	t.Parallel()
 	store := newForkCLICleanupDB(t)
@@ -450,8 +501,8 @@ func TestForkCLIClientPendingCleanupForeignSnapshot(t *testing.T) {
 				tc.prepare(t, b)
 			}
 			wantA, wantB := store.reload(t, a.chat.ID), store.reload(t, b.chat.ID)
-			wantRowA, _ := store.row(t, a.msg)
-			wantRowB, _ := store.row(t, b.msg)
+			wantPendingA := store.pendingState(t, a.msg)
+			wantPendingB := store.pendingState(t, b.msg)
 			historyA, historyB := len(store.history(t, a.chat.ID)), len(store.history(t, b.chat.ID))
 			queuedA, queuedB := store.queued(t, a.chat.ID), store.queued(t, b.chat.ID)
 			snapB := store.snapshot(t, b.chat.ID)
@@ -462,14 +513,16 @@ func TestForkCLIClientPendingCleanupForeignSnapshot(t *testing.T) {
 
 			require.ErrorIs(t, err, chatstate.ErrInvalidState)
 			require.ErrorContains(t, err, "another chat")
-			a.requireUnchanged(t, wantA, wantRowA)
-			b.requireUnchanged(t, wantB, wantRowB)
+			a.requireUnchanged(t, wantA, wantPendingA)
+			b.requireUnchanged(t, wantB, wantPendingB)
 			require.Len(t, store.history(t, a.chat.ID), historyA)
 			require.Len(t, store.history(t, b.chat.ID), historyB)
 			require.Equal(t, queuedA, store.queued(t, a.chat.ID))
 			require.Equal(t, queuedB, store.queued(t, b.chat.ID))
 			require.Equal(t, 1, store.rows(t, a.chat.ID))
 			require.Equal(t, 1, store.rows(t, b.chat.ID))
+			require.Equal(t, 1, store.markers(t, a.chat.ID))
+			require.Equal(t, 1, store.markers(t, b.chat.ID))
 		})
 	}
 }
@@ -492,4 +545,5 @@ func TestForkCLIClientPendingCleanupNoRow(t *testing.T) {
 	require.Equal(t, call.ToolCallID, results[0].ToolCallID)
 	require.True(t, results[0].IsError)
 	require.Zero(t, store.rows(t, chat.ID))
+	require.Zero(t, store.markers(t, chat.ID))
 }
