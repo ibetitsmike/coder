@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
@@ -31,12 +32,13 @@ import (
 )
 
 type forkCLIFakeTool struct {
-	name     string
-	params   map[string]any
-	required []string
-	inputs   *[]string
-	mu       *sync.Mutex
-	run      func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error)
+	name        string
+	description string
+	params      map[string]any
+	required    []string
+	inputs      *[]string
+	mu          *sync.Mutex
+	run         func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error)
 }
 
 func newForkCLITestTool(name string) forkCLIFakeTool {
@@ -44,7 +46,7 @@ func newForkCLITestTool(name string) forkCLIFakeTool {
 }
 
 func (t forkCLIFakeTool) Info() fantasy.ToolInfo {
-	return fantasy.ToolInfo{Name: t.name, Parameters: t.params, Required: t.required}
+	return fantasy.ToolInfo{Name: t.name, Description: t.description, Parameters: t.params, Required: t.required}
 }
 
 func (t forkCLIFakeTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
@@ -207,6 +209,15 @@ func newForkCLITestDispatcher(t *testing.T, hooks *chathooks.Trigger, tools ...f
 			Tools:            tools,
 			BuiltinToolNames: builtin,
 		},
+		Scope: forkCLIGrantScope{
+			ActorID:        uuid.New(),
+			OrganizationID: uuid.New(),
+			ChatID:         uuid.New(),
+			AgentID:        uuid.New(),
+			WorkspaceID:    uuid.New(),
+			ProcessID:      "proc-test",
+			ParentCallID:   "call_bash_test",
+		},
 		Hooks:    hooks,
 		HookChat: chathooks.Chat{ID: uuid.New(), OwnerID: uuid.New()},
 		Classify: func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityScript },
@@ -214,13 +225,33 @@ func newForkCLITestDispatcher(t *testing.T, hooks *chathooks.Trigger, tools ...f
 	}
 }
 
+// forkCLITestGrant is the grant the server issues for the bash call of d
+// over its current tools and policy.
+func forkCLITestGrant(t *testing.T, d *forkCLIDispatcher) forkclitool.Grant {
+	t.Helper()
+	grant, err := d.mintGrant(d.now().Add(time.Hour))
+	require.NoError(t, err)
+	return grant
+}
+
 func forkCLITestCall(name, input string) forkCLIInvocation {
+	return forkCLITestCallID("builtin:"+name, input)
+}
+
+func forkCLITestCallID(id, input string) forkCLIInvocation {
 	return forkCLIInvocation{
 		RequestID: uuid.New(),
-		ToolID:    "builtin:" + name,
-		ToolName:  name,
+		ToolID:    id,
 		Input:     json.RawMessage(input),
 	}
+}
+
+func (t forkCLITestMCPTool) id() string {
+	return "mcp:" + t.serverID.String() + "/" + t.ForkOriginalName()
+}
+
+func (t forkCLITestWorkspaceMCPTool) id() string {
+	return "mcp_workspace:" + t.server + "/" + t.name
 }
 
 func requireForkCLIError(t *testing.T, outcome forkCLIOutcome, status forkclitool.CallStatus, code forkclitool.ErrorCode) {
@@ -233,71 +264,129 @@ func requireForkCLIError(t *testing.T, outcome forkCLIOutcome, status forkclitoo
 
 func TestForkCLIDispatchAuthorityFailsClosed(t *testing.T) {
 	t.Parallel()
+	serverID := uuid.New()
+	mcpID := "mcp:" + serverID.String() + "/mcp_tool"
+	const workspaceMCPID = "mcp_workspace:ws/workspace_mcp_tool"
+	scriptAll := func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityScript }
 
+	// The test dispatcher's classifier allows every tool, so each refusal
+	// below holds against a classifier that would elevate anything.
 	tests := []struct {
 		name string
-		// setup returns the tool to call after adjusting the dispatcher.
+		// setup returns the tool ID to call after adjusting the dispatcher.
 		setup func(*forkCLIDispatcher) string
 		code  forkclitool.ErrorCode
 	}{
-		{name: "AbsentInMode", code: forkclitool.ErrorUnknownTool, setup: func(d *forkCLIDispatcher) string {
-			return "write_file"
+		{name: "AbsentInMode", code: forkclitool.ErrorUnknownTool, setup: func(*forkCLIDispatcher) string {
+			return "builtin:write_file"
 		}},
 		{name: "Inactive", code: forkclitool.ErrorUnknownTool, setup: func(d *forkCLIDispatcher) string {
 			d.Env.ActiveTools = []string{"read_file"}
-			return "todo_read"
+			return "builtin:todo_read"
 		}},
 		{name: "Dynamic", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
 			d.Env.DynamicToolNames = map[string]bool{"client_tool": true}
-			return "client_tool"
+			return "dynamic:client_tool"
 		}},
 		{name: "Execute", code: forkclitool.ErrorUnavailable, setup: func(*forkCLIDispatcher) string {
-			return chattool.ExecuteToolName
+			return "builtin:" + chattool.ExecuteToolName
 		}},
 		{name: "Bash", code: forkclitool.ErrorUnavailable, setup: func(*forkCLIDispatcher) string {
-			return "bash"
+			return "builtin:bash"
 		}},
 		{name: "FindTools", code: forkclitool.ErrorUnavailable, setup: func(*forkCLIDispatcher) string {
-			return chattool.FindToolsName
+			return "builtin:" + chattool.FindToolsName
+		}},
+		{name: "Native", code: forkclitool.ErrorUnavailable, setup: func(*forkCLIDispatcher) string {
+			return "builtin:attach_file"
+		}},
+		{name: "UnknownBuiltinName", code: forkclitool.ErrorUnavailable, setup: func(*forkCLIDispatcher) string {
+			return "builtin:made_up_tool"
+		}},
+		{name: "BuiltinNotOffered", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
+			delete(d.Env.BuiltinToolNames, "todo_read")
+			return "builtin:todo_read"
 		}},
 		{name: "ProviderRunner", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
-			d.Env.ProviderTools = []chatloop.ProviderTool{{Runner: newForkCLITestTool("computer")}}
-			return "computer"
+			d.Env.ProviderTools = []chatloop.ProviderTool{forkCLIComputer()}
+			return "provider:computer"
+		}},
+		{name: "ComputerFunctionTool", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
+			d.Env.Tools = append(d.Env.Tools, newForkCLITestTool("computer"))
+			d.Env.BuiltinToolNames["computer"] = true
+			return "builtin:computer"
 		}},
 		{name: "StopAfter", code: forkclitool.ErrorStandalone, setup: func(d *forkCLIDispatcher) string {
 			d.Env.StopAfterTools = map[string]struct{}{"todo_read": {}}
-			return "todo_read"
+			return "builtin:todo_read"
 		}},
 		{name: "Exclusive", code: forkclitool.ErrorStandalone, setup: func(d *forkCLIDispatcher) string {
 			d.Env.ExclusiveToolNames = map[string]bool{"todo_read": true}
-			return "todo_read"
+			return "builtin:todo_read"
 		}},
 		{name: "Subagent", code: forkclitool.ErrorStandalone, setup: func(*forkCLIDispatcher) string {
-			return spawnAgentToolName
+			return "builtin:" + spawnAgentToolName
+		}},
+		{name: "StandaloneDisposition", code: forkclitool.ErrorStandalone, setup: func(*forkCLIDispatcher) string {
+			return "builtin:" + askUserQuestionToolName
 		}},
 		{name: "NilClassifier", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
 			d.Classify = nil
-			return "todo_read"
+			return "builtin:todo_read"
 		}},
 		{name: "UnknownBuiltin", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
 			d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityUnknown }
-			return "todo_read"
+			return "builtin:todo_read"
 		}},
 		{name: "StandaloneBuiltin", code: forkclitool.ErrorStandalone, setup: func(d *forkCLIDispatcher) string {
 			d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityStandalone }
-			return "todo_read"
+			return "builtin:todo_read"
 		}},
 		{name: "StandaloneMCP", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
 			d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityStandalone }
-			return "mcp_tool"
+			return mcpID
 		}},
 		{name: "UnclassifiedMCP", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
 			d.Classify = forkCLIBuiltinOnly
-			return "mcp_tool"
+			return mcpID
+		}},
+		{name: "NilClassifierMCP", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
+			d.Classify = nil
+			return mcpID
 		}},
 		{name: "UnclassifiedWorkspaceMCP", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
 			d.Classify = forkCLIBuiltinOnly
-			return "workspace_mcp_tool"
+			return workspaceMCPID
+		}},
+		{name: "NilClassifierWorkspaceMCP", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
+			d.Classify = nil
+			return workspaceMCPID
+		}},
+		// An ID binds only to the tool of its own source and scope, never
+		// to another tool that shares a display name.
+		{name: "BuiltinIDForMCPTool", code: forkclitool.ErrorUnknownTool, setup: func(*forkCLIDispatcher) string {
+			return "builtin:mcp_tool"
+		}},
+		{name: "MCPIDForBuiltin", code: forkclitool.ErrorUnknownTool, setup: func(*forkCLIDispatcher) string {
+			return "mcp:" + serverID.String() + "/todo_read"
+		}},
+		{name: "OtherServer", code: forkclitool.ErrorUnknownTool, setup: func(*forkCLIDispatcher) string {
+			return "mcp:" + uuid.NewString() + "/mcp_tool"
+		}},
+		{name: "OtherSourceSameServer", code: forkclitool.ErrorUnknownTool, setup: func(*forkCLIDispatcher) string {
+			return "mcp_inline:" + serverID.String() + "/mcp_tool"
+		}},
+		{name: "OtherWorkspaceServer", code: forkclitool.ErrorUnknownTool, setup: func(*forkCLIDispatcher) string {
+			return "mcp_workspace:other/workspace_mcp_tool"
+		}},
+		{name: "DisplayNameOnly", code: forkclitool.ErrorInvalidInput, setup: func(*forkCLIDispatcher) string {
+			return "todo_read"
+		}},
+		{name: "MalformedID", code: forkclitool.ErrorInvalidInput, setup: func(*forkCLIDispatcher) string {
+			return "builtin:todo/read"
+		}},
+		{name: "EmptyID", code: forkclitool.ErrorInvalidInput, setup: func(*forkCLIDispatcher) string {
+			return ""
 		}},
 	}
 	for _, tt := range tests {
@@ -306,7 +395,8 @@ func TestForkCLIDispatchAuthorityFailsClosed(t *testing.T) {
 			hooks, consumer := newForkCLIHookTrigger(t, nil)
 			names := []string{
 				"todo_read", "read_file", "client_tool", chattool.ExecuteToolName, "bash",
-				chattool.FindToolsName, spawnAgentToolName,
+				chattool.FindToolsName, spawnAgentToolName, askUserQuestionToolName,
+				"attach_file", "made_up_tool",
 			}
 			var tools []fantasy.AgentTool
 			var all []forkCLIFakeTool
@@ -315,15 +405,16 @@ func TestForkCLIDispatchAuthorityFailsClosed(t *testing.T) {
 				tools = append(tools, tool)
 				all = append(all, tool)
 			}
-			mcp := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("mcp_tool"), serverID: uuid.New()}
+			mcp := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("mcp_tool"), serverID: serverID}
 			workspaceMCP := forkCLITestWorkspaceMCPTool{forkCLIFakeTool: newForkCLITestTool("workspace_mcp_tool"), server: "ws"}
 			tools = append(tools, mcp, workspaceMCP)
 			all = append(all, mcp.forkCLIFakeTool, workspaceMCP.forkCLIFakeTool)
 			d := newForkCLITestDispatcher(t, hooks, tools...)
+			d.Classify = scriptAll
 			delete(d.Env.BuiltinToolNames, "client_tool")
-			name := tt.setup(d)
+			id := tt.setup(d)
 
-			outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestCall(name, `{}`))
+			outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestGrant(t, d), forkCLITestCallID(id, `{}`))
 
 			requireForkCLIError(t, outcome, forkclitool.CallError, tt.code)
 			require.NoError(t, outcome.Err)
@@ -336,25 +427,84 @@ func TestForkCLIDispatchAuthorityFailsClosed(t *testing.T) {
 	}
 }
 
+// TestForkCLIDispatchRequiresUniqueBinding covers tools the catalog would
+// deduplicate: the catalog keeps the last tool of a name, so a call must be
+// refused before that choice could bind it to a handler it did not name.
 func TestForkCLIDispatchRequiresUniqueBinding(t *testing.T) {
 	t.Parallel()
-	first, second := newForkCLITestTool("todo_read"), newForkCLITestTool("todo_read")
-	other := newForkCLITestTool("process_list")
-	hooks, consumer := newForkCLIHookTrigger(t, nil)
-	d := newForkCLITestDispatcher(t, hooks, first, second, other)
-	ctx := testutil.Context(t, testutil.WaitShort)
 
-	duplicate := d.Dispatch(ctx, forkCLITestCall("todo_read", `{}`))
-	requireForkCLIError(t, duplicate, forkclitool.CallError, forkclitool.ErrorUnavailable)
+	t.Run("DuplicateName", func(t *testing.T) {
+		t.Parallel()
+		first, second := newForkCLITestTool("todo_read"), newForkCLITestTool("todo_read")
+		other := newForkCLITestTool("process_list")
+		hooks, consumer := newForkCLIHookTrigger(t, nil)
+		d := newForkCLITestDispatcher(t, hooks, first, second, other)
+		ctx := testutil.Context(t, testutil.WaitShort)
 
-	noID := forkCLITestCall("process_list", `{}`)
-	noID.RequestID = uuid.Nil
-	requireForkCLIError(t, d.Dispatch(ctx, noID), forkclitool.CallError, forkclitool.ErrorInvalidInput)
+		duplicate := d.Dispatch(ctx, forkCLITestGrant(t, d), forkCLITestCall("todo_read", `{}`))
+		requireForkCLIError(t, duplicate, forkclitool.CallError, forkclitool.ErrorUnavailable)
 
-	require.Empty(t, consumer.recorded())
-	for _, tool := range []forkCLIFakeTool{first, second, other} {
-		require.Empty(t, tool.calls())
-	}
+		noID := forkCLITestCall("process_list", `{}`)
+		noID.RequestID = uuid.Nil
+		requireForkCLIError(t, d.Dispatch(ctx, forkCLITestGrant(t, d), noID), forkclitool.CallError, forkclitool.ErrorInvalidInput)
+
+		require.Empty(t, consumer.recorded())
+		for _, tool := range []forkCLIFakeTool{first, second, other} {
+			require.Empty(t, tool.calls())
+		}
+	})
+
+	// Two MCP servers list tools whose model-facing names collide. The
+	// catalog keeps only the later one; the earlier one's ID must not reach
+	// the later handler, and neither ID is callable.
+	t.Run("DisplayNameCollision", func(t *testing.T) {
+		t.Parallel()
+		dropped := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("search"), serverID: uuid.New(), original: "find"}
+		kept := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("search"), serverID: uuid.New(), original: "lookup"}
+		d := newForkCLITestDispatcher(t, nil, dropped, kept)
+		ctx := testutil.Context(t, testutil.WaitShort)
+
+		for _, id := range []string{dropped.id(), kept.id()} {
+			requireForkCLIError(t, d.Dispatch(ctx, forkCLITestGrant(t, d), forkCLITestCallID(id, `{}`)), forkclitool.CallError, forkclitool.ErrorUnavailable)
+		}
+		require.Empty(t, dropped.calls())
+		require.Empty(t, kept.calls())
+	})
+
+	// Two tools carry one ID under different names, as two registrations
+	// of one MCP tool would.
+	t.Run("DuplicateID", func(t *testing.T) {
+		t.Parallel()
+		serverID := uuid.New()
+		first := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("srv__search"), serverID: serverID, original: "search"}
+		second := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("srv__search_2"), serverID: serverID, original: "search"}
+		d := newForkCLITestDispatcher(t, nil, first, second)
+
+		outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestGrant(t, d), forkCLITestCallID(first.id(), `{}`))
+
+		requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorUnavailable)
+		require.Empty(t, first.calls())
+		require.Empty(t, second.calls())
+	})
+
+	// A provider runner replaces a function tool of its name in dispatch,
+	// so the function tool's ID must not run the provider runner.
+	t.Run("ProviderReplacesFunctionTool", func(t *testing.T) {
+		t.Parallel()
+		function := newForkCLITestTool("computer")
+		runner := newForkCLITestTool("computer")
+		d := newForkCLITestDispatcher(t, nil, function)
+		d.Env.ProviderTools = []chatloop.ProviderTool{{
+			Definition: fantasy.ProviderDefinedTool{ID: "anthropic.computer", Name: "computer"},
+			Runner:     runner,
+		}}
+
+		outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestGrant(t, d), forkCLITestCall("computer", `{}`))
+
+		requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorUnavailable)
+		require.Empty(t, function.calls())
+		require.Empty(t, runner.calls())
+	})
 }
 
 func forkCLIBuiltinOnly(identity forkCLIToolIdentity) forkCLIAuthority {
@@ -375,14 +525,18 @@ func TestForkCLIDispatchTrustedMCPClassification(t *testing.T) {
 	workspace := forkCLITestWorkspaceMCPTool{forkCLIFakeTool: newForkCLITestTool("ws_search"), server: "ws"}
 	workspace.params = schema
 
-	var seen []forkCLIToolIdentity
+	var mu sync.Mutex
+	seen := map[string]forkCLIToolIdentity{}
 	hooks, _ := newForkCLIHookTrigger(t, nil)
 	d := newForkCLITestDispatcher(t, hooks, approved, otherServer, workspace)
 	// The synthetic trusted classification approves one server's tool by its
-	// original server identity and schema, and nothing else.
+	// original server identity, ID and schema, and nothing else.
 	d.Classify = func(identity forkCLIToolIdentity) forkCLIAuthority {
-		seen = append(seen, identity)
-		if identity.ServerConfigID == approvedServer && identity.Name == "search" {
+		mu.Lock()
+		seen[identity.ID] = identity
+		mu.Unlock()
+		if identity.ServerConfigID == approvedServer && identity.ID == approved.id() &&
+			identity.Source == forkCLISourceMCP && identity.Name == "search" {
 			if _, ok := identity.Info.Parameters["query"]; ok {
 				return forkCLIAuthorityScript
 			}
@@ -390,24 +544,34 @@ func TestForkCLIDispatchTrustedMCPClassification(t *testing.T) {
 		return forkCLIAuthorityUnknown
 	}
 	ctx := testutil.Context(t, testutil.WaitShort)
+	grant := forkCLITestGrant(t, d)
 
 	// Script input reaches the MCP tool byte for byte, with no rewrite.
 	input := `{"query":"a\u00e9","extra":[2,1]}`
-	outcome := d.Dispatch(ctx, forkCLITestCall("search", input))
+	outcome := d.Dispatch(ctx, grant, forkCLITestCallID(approved.id(), input))
 	require.NoError(t, outcome.Err)
 	require.Equal(t, forkclitool.CallCompleted, outcome.Result.Status)
+	require.Equal(t, approved.id(), outcome.Result.ToolID)
 	require.Equal(t, []forkclitool.Content{{Type: "text", Text: "ran search"}}, outcome.Result.Content)
 	require.Equal(t, []string{input}, approved.calls())
 
-	requireForkCLIError(t, d.Dispatch(ctx, forkCLITestCall("other_search", `{}`)), forkclitool.CallError, forkclitool.ErrorUnavailable)
-	requireForkCLIError(t, d.Dispatch(ctx, forkCLITestCall("ws_search", `{}`)), forkclitool.CallError, forkclitool.ErrorUnavailable)
+	requireForkCLIError(t, d.Dispatch(ctx, grant, forkCLITestCallID(otherServer.id(), `{}`)), forkclitool.CallError, forkclitool.ErrorUnavailable)
+	requireForkCLIError(t, d.Dispatch(ctx, grant, forkCLITestCallID(workspace.id(), `{}`)), forkclitool.CallError, forkclitool.ErrorUnavailable)
 	require.Empty(t, otherServer.calls())
 	require.Empty(t, workspace.calls())
 
+	mu.Lock()
+	defer mu.Unlock()
 	require.Len(t, seen, 3)
-	require.False(t, seen[0].Builtin)
-	require.Equal(t, schema, seen[0].Info.Parameters)
-	require.Equal(t, uuid.Nil, seen[2].ServerConfigID)
+	got := seen[approved.id()]
+	require.False(t, got.Builtin)
+	require.Equal(t, schema, got.Info.Parameters)
+	require.JSONEq(t, `{"type":"object","properties":{"query":{"type":"string"}},"required":null}`, string(got.Schema))
+	require.Equal(t, forkCLIWorkspaceCLI, got.Disposition)
+	ws := seen[workspace.id()]
+	require.Equal(t, uuid.Nil, ws.ServerConfigID)
+	require.Equal(t, forkCLISourceWorkspaceMCP, ws.Source)
+	require.Equal(t, "ws", ws.Server)
 }
 
 func TestForkCLIDispatchPolicyChangeBetweenCalls(t *testing.T) {
@@ -423,17 +587,29 @@ func TestForkCLIDispatchPolicyChangeBetweenCalls(t *testing.T) {
 		return forkCLIAuthorityUnknown
 	}
 	ctx := testutil.Context(t, testutil.WaitShort)
+	held := forkCLITestGrant(t, d)
 
-	require.Equal(t, forkclitool.CallCompleted, d.Dispatch(ctx, forkCLITestCall("todo_read", `{}`)).Result.Status)
+	require.Equal(t, forkclitool.CallCompleted, d.Dispatch(ctx, held, forkCLITestCall("todo_read", `{}`)).Result.Status)
 	allowed.Store(false)
-	requireForkCLIError(t, d.Dispatch(ctx, forkCLITestCall("todo_read", `{}`)), forkclitool.CallError, forkclitool.ErrorUnavailable)
+	// The grant issued before the change no longer holds, and a grant
+	// issued after it carries the refusal.
+	requireForkCLIError(t, d.Dispatch(ctx, held, forkCLITestCall("todo_read", `{}`)), forkclitool.CallError, forkclitool.ErrorGrantExpired)
+	requireForkCLIError(t, d.Dispatch(ctx, forkCLITestGrant(t, d), forkCLITestCall("todo_read", `{}`)), forkclitool.CallError, forkclitool.ErrorUnavailable)
 
 	// A mode change that drops the tool also refuses it, whatever the
 	// classifier says.
 	allowed.Store(true)
+	tools := d.Env.Tools
 	d.Env.Tools = nil
-	requireForkCLIError(t, d.Dispatch(ctx, forkCLITestCall("todo_read", `{}`)), forkclitool.CallError, forkclitool.ErrorUnknownTool)
+	requireForkCLIError(t, d.Dispatch(ctx, held, forkCLITestCall("todo_read", `{}`)), forkclitool.CallError, forkclitool.ErrorGrantExpired)
+	requireForkCLIError(t, d.Dispatch(ctx, forkCLITestGrant(t, d), forkCLITestCall("todo_read", `{}`)), forkclitool.CallError, forkclitool.ErrorUnknownTool)
 	require.Len(t, tool.calls(), 1)
+
+	// The same tools and policy yield the same digest, so the held grant
+	// covers them again.
+	d.Env.Tools = tools
+	require.Equal(t, forkclitool.CallCompleted, d.Dispatch(ctx, held, forkCLITestCall("todo_read", `{}`)).Result.Status)
+	require.Len(t, tool.calls(), 2)
 }
 
 func TestForkCLIDispatchInputParity(t *testing.T) {
@@ -454,11 +630,11 @@ func TestForkCLIDispatchInputParity(t *testing.T) {
 			d := newForkCLITestDispatcher(t, hooks, tool)
 			call := forkCLITestCall("read_file", input)
 			_, _, modelRejected := partitionInvalidToolCalls(d.Env, []fantasy.ToolCallContent{{
-				ToolCallID: call.RequestID.String(), ToolName: call.ToolName, Input: input,
+				ToolCallID: call.RequestID.String(), ToolName: "read_file", Input: input,
 			}})
 			require.Len(t, modelRejected, 1)
 
-			outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), call)
+			outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestGrant(t, d), call)
 
 			requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorInvalidInput)
 			require.Equal(t, forkCLIResultText(modelRejected[0].Result), outcome.Result.Error.Message)
@@ -475,7 +651,7 @@ func TestForkCLIDispatchHooksOnce(t *testing.T) {
 	d := newForkCLITestDispatcher(t, hooks, tool)
 	call := forkCLITestCall("todo_read", `{"a":1}`)
 
-	outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), call)
+	outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestGrant(t, d), call)
 
 	require.NoError(t, outcome.Err)
 	require.Equal(t, forkclitool.CallResult{
@@ -510,7 +686,7 @@ func TestForkCLIDispatchHookDeny(t *testing.T) {
 	tool := newForkCLITestTool("todo_read")
 	d := newForkCLITestDispatcher(t, hooks, tool)
 
-	outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestCall("todo_read", `{}`))
+	outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestGrant(t, d), forkCLITestCall("todo_read", `{}`))
 
 	require.NoError(t, outcome.Err)
 	requireForkCLIError(t, outcome, forkclitool.CallDenied, forkclitool.ErrorDenied)
@@ -536,7 +712,7 @@ func TestForkCLIDispatchHookOverride(t *testing.T) {
 		tool.params = map[string]any{"path": map[string]any{"type": "string"}}
 		d := newForkCLITestDispatcher(t, hooks, tool)
 
-		outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestCall("read_file", `{"path":"/etc/secret"}`))
+		outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestGrant(t, d), forkCLITestCall("read_file", `{"path":"/etc/secret"}`))
 
 		require.NoError(t, outcome.Err)
 		require.Equal(t, forkclitool.CallCompleted, outcome.Result.Status)
@@ -553,7 +729,7 @@ func TestForkCLIDispatchHookOverride(t *testing.T) {
 		tool.params = map[string]any{"path": map[string]any{"type": "string"}}
 		d := newForkCLITestDispatcher(t, hooks, tool)
 
-		outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestCall("read_file", `{"path":"/a"}`))
+		outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestGrant(t, d), forkCLITestCall("read_file", `{"path":"/a"}`))
 
 		require.Error(t, outcome.Err)
 		requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorTurnFailed)
@@ -570,7 +746,7 @@ func TestForkCLIDispatchHookDispatchFailure(t *testing.T) {
 	tool := newForkCLITestTool("todo_read")
 	d := newForkCLITestDispatcher(t, hooks, tool)
 
-	outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestCall("todo_read", `{}`))
+	outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestGrant(t, d), forkCLITestCall("todo_read", `{}`))
 
 	requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorTurnFailed)
 	require.Equal(t, forkCLITurnFailedMessage, outcome.Result.Error.Message, "the result keeps none of the raw error")
@@ -618,7 +794,7 @@ func TestForkCLIDispatchResultRedaction(t *testing.T) {
 			inner, tool := wrap(tt.run)
 			d := newForkCLITestDispatcher(t, hooks, tool)
 
-			outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestCall("todo_read", `{}`))
+			outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestGrant(t, d), forkCLITestCall("todo_read", `{}`))
 
 			require.NoError(t, outcome.Err)
 			require.Equal(t, tt.status, outcome.Result.Status)
@@ -645,7 +821,7 @@ func TestForkCLIDispatchCancel(t *testing.T) {
 		ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitShort))
 		cancel()
 
-		outcome := d.Dispatch(ctx, forkCLITestCall("todo_read", `{}`))
+		outcome := d.Dispatch(ctx, forkCLITestGrant(t, d), forkCLITestCall("todo_read", `{}`))
 
 		requireForkCLIError(t, outcome, forkclitool.CallCanceled, forkclitool.ErrorCanceled)
 		require.Empty(t, tool.calls())
@@ -660,7 +836,7 @@ func TestForkCLIDispatchCancel(t *testing.T) {
 		ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitShort))
 		cancel()
 
-		outcome := d.Dispatch(ctx, forkCLITestCall("todo_read", `{}`))
+		outcome := d.Dispatch(ctx, forkCLITestGrant(t, d), forkCLITestCall("todo_read", `{}`))
 
 		requireForkCLIError(t, outcome, forkclitool.CallCanceled, forkclitool.ErrorCanceled)
 		require.NoError(t, outcome.Err)
@@ -681,7 +857,7 @@ func TestForkCLIDispatchCancel(t *testing.T) {
 		tool := newForkCLITestTool("todo_read")
 		d := newForkCLITestDispatcher(t, hooks, tool)
 
-		outcome := d.Dispatch(ctx, forkCLITestCall("todo_read", `{}`))
+		outcome := d.Dispatch(ctx, forkCLITestGrant(t, d), forkCLITestCall("todo_read", `{}`))
 
 		requireForkCLIError(t, outcome, forkclitool.CallCanceled, forkclitool.ErrorCanceled)
 		require.NoError(t, outcome.Err)
@@ -700,7 +876,7 @@ func TestForkCLIDispatchCancel(t *testing.T) {
 		}
 		d := newForkCLITestDispatcher(t, nil, tool)
 
-		outcome := d.Dispatch(ctx, forkCLITestCall("todo_read", `{}`))
+		outcome := d.Dispatch(ctx, forkCLITestGrant(t, d), forkCLITestCall("todo_read", `{}`))
 
 		requireForkCLIError(t, outcome, forkclitool.CallUncertain, forkclitool.ErrorUncertain)
 		require.False(t, outcome.Result.Error.Retryable)

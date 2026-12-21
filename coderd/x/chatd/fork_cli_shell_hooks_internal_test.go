@@ -74,7 +74,7 @@ func TestForkCLIShellHooksOncePerCall(t *testing.T) {
 	require.Equal(t, call, pre.Call)
 	require.Len(t, pre.HookResults, 1)
 
-	c := newForkCLICoordinator(ctx, d, 4)
+	c := newForkCLICoordinator(ctx, d, forkCLITestGrant(t, d), 4)
 	inner := []forkCLIInvocation{forkCLITestCall("write_file", `{}`), forkCLITestCall("edit_files", `{}`)}
 	done := []<-chan forkCLIOutcome{goForkCLICall(ctx, c, inner[0]), goForkCLICall(ctx, c, inner[1])}
 	for _, ch := range done {
@@ -109,9 +109,9 @@ func TestForkCLIShellHooksOncePerCall(t *testing.T) {
 		require.NotEqual(t, "bash", event.ToolName)
 		counts[string(event.Type)+" "+event.ToolName+" "+event.ToolUseID]++
 	}
-	for _, inv := range inner {
-		require.Equal(t, 1, counts[string(agenthooks.EventPreToolUse)+" "+inv.ToolName+" "+inv.RequestID.String()])
-		require.Equal(t, 1, counts[string(agenthooks.EventPostToolUse)+" "+inv.ToolName+" "+inv.RequestID.String()])
+	for i, name := range []string{"write_file", "edit_files"} {
+		require.Equal(t, 1, counts[string(agenthooks.EventPreToolUse)+" "+name+" "+inner[i].RequestID.String()])
+		require.Equal(t, 1, counts[string(agenthooks.EventPostToolUse)+" "+name+" "+inner[i].RequestID.String()])
 	}
 	require.Equal(t, 1, counts[string(agenthooks.EventPreToolUse)+" execute "+call.ToolCallID])
 	require.Equal(t, 1, counts[string(agenthooks.EventPostToolUse)+" execute "+call.ToolCallID])
@@ -158,7 +158,7 @@ func TestForkCLIShellHooksExecuteMatcher(t *testing.T) {
 		pre := shell.Pre(ctx, call)
 		require.NoError(t, pre.Err)
 		require.Nil(t, pre.Result)
-		outcome := d.Dispatch(ctx, forkCLITestCall("edit_files", `{}`))
+		outcome := d.Dispatch(ctx, forkCLITestGrant(t, d), forkCLITestCall("edit_files", `{}`))
 		requireForkCLIError(t, outcome, forkclitool.CallDenied, forkclitool.ErrorDenied)
 		_, err := shell.Post(ctx, fantasy.ToolResultContent{
 			ToolCallID: call.ToolCallID, ToolName: call.ToolName,

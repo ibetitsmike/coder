@@ -87,7 +87,7 @@ func (l *forkCLITestLog) all() []string {
 
 func newForkCLITestCoordinator(t *testing.T, d *forkCLIDispatcher, maxCalls int) *forkCLICoordinator {
 	t.Helper()
-	c := newForkCLICoordinator(testutil.Context(t, testutil.WaitLong), d, maxCalls)
+	c := newForkCLICoordinator(testutil.Context(t, testutil.WaitLong), d, forkCLITestGrant(t, d), maxCalls)
 	t.Cleanup(func() { c.Close() })
 	return c
 }
@@ -421,7 +421,8 @@ func TestForkCLICoordinatorCloseHoldsQueued(t *testing.T) {
 		return fantasy.NewTextResponse("done"), nil
 	}
 	serial := forkCLISerialTestTool{newForkCLITestTool("todo_write")}
-	c := newForkCLICoordinator(ctx, newForkCLITestDispatcher(t, nil, first, serial), 4)
+	d := newForkCLITestDispatcher(t, nil, first, serial)
+	c := newForkCLICoordinator(ctx, d, forkCLITestGrant(t, d), 4)
 
 	firstDone := goForkCLICall(ctx, c, forkCLITestCall("write_file", `{}`))
 	gate.requireStarted(ctx, t)
@@ -671,7 +672,8 @@ func TestForkCLICoordinatorClose(t *testing.T) {
 		}
 		return fantasy.NewTextResponse("done"), nil
 	}
-	c := newForkCLICoordinator(ctx, newForkCLITestDispatcher(t, nil, tool), 4)
+	d := newForkCLITestDispatcher(t, nil, tool)
+	c := newForkCLICoordinator(ctx, d, forkCLITestGrant(t, d), 4)
 
 	running := goForkCLICall(ctx, c, forkCLITestCall("todo_read", `{}`))
 	gate.requireStarted(ctx, t)
@@ -721,7 +723,7 @@ func TestForkCLICoordinatorUsage(t *testing.T) {
 		denied := newForkCLITestTool("read_skill")
 		d := newForkCLITestDispatcher(t, nil, tool, denied)
 		d.Clock = clock
-		c := newForkCLICoordinator(ctx, d, 4)
+		c := newForkCLICoordinator(ctx, d, forkCLITestGrant(t, d), 4)
 
 		require.Equal(t, forkclitool.CallCompleted, c.Call(ctx, forkCLITestCall("todo_read", `{"seconds":2}`)).Result.Status)
 		require.Equal(t, forkclitool.CallCompleted, c.Call(ctx, forkCLITestCall("todo_read", `{"seconds":3}`)).Result.Status)

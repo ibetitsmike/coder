@@ -38,6 +38,9 @@ import (
 // per coordinator.
 type forkCLICoordinator struct {
 	dispatcher *forkCLIDispatcher
+	// grant is the server's grant for the bash call. Every call is checked
+	// against it.
+	grant forkclitool.Grant
 	// journal, when set, binds each request ID to one call across retries.
 	journal  *forkCLIJournalScope
 	maxCalls int
@@ -63,10 +66,11 @@ type forkCLICoordinator struct {
 	slotted map[string]bool
 }
 
-func newForkCLICoordinator(ctx context.Context, dispatcher *forkCLIDispatcher, maxCalls int) *forkCLICoordinator {
+func newForkCLICoordinator(ctx context.Context, dispatcher *forkCLIDispatcher, grant forkclitool.Grant, maxCalls int) *forkCLICoordinator {
 	scope, stop := context.WithCancel(ctx)
 	return &forkCLICoordinator{
 		dispatcher: dispatcher,
+		grant:      grant,
 		maxCalls:   max(maxCalls, 1),
 		scope:      scope,
 		stop:       stop,
@@ -81,14 +85,20 @@ func newForkCLICoordinator(ctx context.Context, dispatcher *forkCLIDispatcher, m
 // newForkCLIJournaledCoordinator is newForkCLICoordinator with each call
 // claimed in journal. A retry of a request ID replays the recorded outcome
 // instead of being refused, and a retry of a call that is still running is
-// refused as busy. A scope that cannot journal is an error, never a
-// coordinator that runs calls without the journal.
-func newForkCLIJournaledCoordinator(ctx context.Context, dispatcher *forkCLIDispatcher, maxCalls int, journal *forkCLIJournalScope) (*forkCLICoordinator, error) {
+// refused as busy. A scope that cannot journal, or that journals another
+// bash call than grant names, is an error, never a coordinator that runs
+// calls without the journal.
+func newForkCLIJournaledCoordinator(ctx context.Context, dispatcher *forkCLIDispatcher, grant forkclitool.Grant, maxCalls int, journal *forkCLIJournalScope) (*forkCLICoordinator, error) {
 	bound, err := journal.bind()
 	if err != nil {
 		return nil, err
 	}
-	c := newForkCLICoordinator(ctx, dispatcher, maxCalls)
+	if bound.Key.OrganizationID != grant.OrganizationID || bound.Key.ChatID != grant.ChatID ||
+		bound.Key.ProviderCallID != grant.ParentCallID || bound.ActorID != grant.ActorID ||
+		bound.AgentID != grant.AgentID || bound.ProcessID != grant.ProcessID {
+		return nil, xerrors.New("the journal scope is not the bash call of the grant")
+	}
+	c := newForkCLICoordinator(ctx, dispatcher, grant, maxCalls)
 	c.journal = bound
 	return c, nil
 }
@@ -132,7 +142,7 @@ func (c *forkCLICoordinator) Call(ctx context.Context, inv forkCLIInvocation) fo
 	defer cancel()
 	defer context.AfterFunc(c.scope, cancel)()
 
-	out := c.dispatcher.dispatch(callCtx, inv, c.reserve, c.journal)
+	out := c.dispatcher.dispatch(callCtx, c.grant, inv, c.reserve, c.journal)
 	// A replayed turn failure may settle no slot, so it fails the turn here.
 	if out.Err != nil {
 		c.fail(out.Err)

@@ -3,7 +3,6 @@ package chatd
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,7 +15,6 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
-	"github.com/coder/coder/v2/coderd/x/chatd/mcpclient"
 	"github.com/coder/coder/v2/codersdk/x/agenthooks"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/quartz"
@@ -33,11 +31,18 @@ const (
 )
 
 // forkCLIToolIdentity is what a classifier sees of a tool. ServerConfigID is
-// zero for tools without a server config, such as workspace MCP tools.
+// zero for tools without a server config, such as workspace MCP tools. ID is
+// the catalog ID, which carries the name the source listed, and Schema the
+// full input schema the source listed.
 type forkCLIToolIdentity struct {
+	ID             string
 	Name           string
 	Builtin        bool
+	Source         forkCLISource
 	ServerConfigID uuid.UUID
+	Server         string
+	Disposition    forkCLIDisposition
+	Schema         json.RawMessage
 	Info           fantasy.ToolInfo
 }
 
@@ -52,11 +57,17 @@ var forkCLIShellToolNames = map[string]bool{
 // forkCLIDispatcher runs one script tool call through the admission, hook
 // and execution steps of a model tool call. It has no caller yet.
 type forkCLIDispatcher struct {
-	Env      turnEnvironment
+	Env turnEnvironment
+	// MCPSources names the source of inline and internal MCP server IDs, as
+	// for buildForkCLICatalog.
+	MCPSources map[uuid.UUID]forkCLISource
+	// Scope is the bash call a grant must name.
+	Scope    forkCLIGrantScope
 	Hooks    *chathooks.Trigger
 	HookChat chathooks.Chat
 	// Classify is read on every call, so a policy change between discovery
-	// and invocation applies. Nil refuses every tool.
+	// and invocation applies. It can only narrow the catalog disposition.
+	// Nil refuses every tool.
 	Classify        func(forkCLIToolIdentity) forkCLIAuthority
 	ToolCallContext func(context.Context, fantasy.ToolCallContent) context.Context
 	Stages          *chatloop.StageTracer
@@ -65,10 +76,12 @@ type forkCLIDispatcher struct {
 	Clock           quartz.Clock
 }
 
+// forkCLIInvocation is one call of a script. The tool is named only by its
+// catalog ID, so the call binds to the tool that ID names in the current
+// catalog and never to whichever tool carries a display name.
 type forkCLIInvocation struct {
 	RequestID uuid.UUID
 	ToolID    string
-	ToolName  string
 	Input     json.RawMessage
 }
 
@@ -84,8 +97,10 @@ type forkCLIOutcome struct {
 	Err error
 }
 
-func (d *forkCLIDispatcher) Dispatch(ctx context.Context, inv forkCLIInvocation) forkCLIOutcome {
-	return d.dispatch(ctx, inv, nil, nil)
+// Dispatch runs one call under grant, which the server issued for the bash
+// call of d.Scope.
+func (d *forkCLIDispatcher) Dispatch(ctx context.Context, grant forkclitool.Grant, inv forkCLIInvocation) forkCLIOutcome {
+	return d.dispatch(ctx, grant, inv, nil, nil)
 }
 
 // forkCLISlot is the place of an authorized call among the calls of one
@@ -132,10 +147,12 @@ func forkCLIFailedTurn(result forkclitool.CallResult) bool {
 	return result.Status == forkclitool.CallError && result.Error != nil && result.Error.Code == forkclitool.ErrorTurnFailed
 }
 
-// dispatch runs one call. With a journal, the call is claimed after it is
-// authorized and before its hooks run, and its outcome is recorded when it
-// returns.
-func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation, schedule forkCLIScheduler, journal *forkCLIJournalScope) (out forkCLIOutcome) {
+// dispatch runs one call. The grant, the catalog digest and the binding are
+// checked before the journal is read, so a call that fails them neither
+// claims a request ID nor reads what the journal holds for it. With a
+// journal, the call is claimed after it is authorized and before its hooks
+// run, and its outcome is recorded when it returns.
+func (d *forkCLIDispatcher) dispatch(ctx context.Context, grant forkclitool.Grant, inv forkCLIInvocation, schedule forkCLIScheduler, journal *forkCLIJournalScope) (out forkCLIOutcome) {
 	result := forkclitool.CallResult{
 		Version:   forkclitool.Version,
 		RequestID: inv.RequestID,
@@ -146,11 +163,36 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 		result.Error = forkclitool.NewError(code, message)
 		return forkCLIOutcome{Result: result}
 	}
+	refuse := func(refusal *forkclitool.Error) forkCLIOutcome {
+		result.Status = forkclitool.CallError
+		result.Error = refusal
+		return forkCLIOutcome{Result: result}
+	}
 	if inv.RequestID == uuid.Nil {
 		return fail(forkclitool.CallError, forkclitool.ErrorInvalidInput, "the call has no request ID")
 	}
-	tool, refusal := d.authorize(inv.ToolName)
+	if refusal := d.checkGrant(grant); refusal != nil {
+		return refuse(refusal)
+	}
+	snap, err := d.snapshot()
+	if err != nil {
+		d.Logger.Warn(ctx, "read script tool catalog", slog.Error(err))
+		return fail(forkclitool.CallError, forkclitool.ErrorInternal, "the tool catalog could not be read")
+	}
+	// Any listed change of tools or policy since the grant was issued
+	// expires it, even when the change does not touch this tool.
+	if grant.PolicyDigest != snap.digest {
+		return fail(forkclitool.CallError, forkclitool.ErrorGrantExpired, "the tools or policy of the chat changed since the grant was issued")
+	}
+	index, refusal := snap.bind(inv.ToolID)
 	if refusal != nil {
+		return refuse(refusal)
+	}
+	entry := snap.catalog.Entries[index]
+	tool := entry.Tool
+	// The policy decision of the snapshot applies on every call, a replay
+	// included, whatever the grant covered.
+	if refusal := snap.refusals[index]; refusal != nil {
 		result.Status = forkclitool.CallError
 		result.Error = refusal
 		if journal != nil {
@@ -172,7 +214,7 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 				out.Err = errForkCLIReplayedTurnFailure
 			}
 			if dispatched && schedule != nil {
-				forkCLIRestoreSlot(ctx, d.Logger, schedule, tool, inv, out)
+				forkCLIRestoreSlot(ctx, d.Logger, schedule, tool, entry.Name, inv, out)
 			}
 			return out
 		}
@@ -190,7 +232,7 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 
 	call := fantasy.ToolCallContent{
 		ToolCallID: inv.RequestID.String(),
-		ToolName:   inv.ToolName,
+		ToolName:   entry.Name,
 		Input:      string(inv.Input),
 	}
 	var slot forkCLISlot = forkCLIFreeSlot{}
@@ -209,7 +251,7 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 	}
 	defer func() { slot.settle(settled, out.Err) }()
 
-	if _, _, rejected := partitionInvalidToolCalls(d.Env, []fantasy.ToolCallContent{call}); len(rejected) > 0 {
+	if _, _, rejected := partitionInvalidToolCalls(snap.env, []fantasy.ToolCallContent{call}); len(rejected) > 0 {
 		return fail(forkclitool.CallError, forkclitool.ErrorInvalidInput, forkCLIResultText(rejected[0].Result))
 	}
 
@@ -234,7 +276,7 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 		out.HookResults = preflight.Results
 		return out
 	}
-	if err := validateOverriddenToolInputs(d.Env, preflight); err != nil {
+	if err := validateOverriddenToolInputs(snap.env, preflight); err != nil {
 		out.HookResults = preflight.Results
 		out.Err = err
 		return out
@@ -256,7 +298,7 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 	if admission.halted != nil {
 		content = []fantasy.Content{*admission.halted}
 	} else {
-		run := d.execute(admission.ctx, tool, call)
+		run := d.execute(admission.ctx, snap.env, tool, call)
 		out.Billed = run.billed
 		if run.err != nil {
 			if run.started {
@@ -291,11 +333,12 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, inv forkCLIInvocation,
 // recorded outcome is returned whether or not the slot admits it. A recorded
 // turn failure settles without waiting for admission, so the turn fails at
 // once, as a live hook failure does, and the slot still frees only after the
-// calls it follows.
-func forkCLIRestoreSlot(ctx context.Context, logger slog.Logger, schedule forkCLIScheduler, tool fantasy.AgentTool, inv forkCLIInvocation, out forkCLIOutcome) {
+// calls it follows. name is the model-facing name of the catalog entry the
+// call binds to.
+func forkCLIRestoreSlot(ctx context.Context, logger slog.Logger, schedule forkCLIScheduler, tool fantasy.AgentTool, name string, inv forkCLIInvocation, out forkCLIOutcome) {
 	call := fantasy.ToolCallContent{
 		ToolCallID: inv.RequestID.String(),
-		ToolName:   inv.ToolName,
+		ToolName:   name,
 		Input:      string(inv.Input),
 	}
 	slot := schedule(tool, call, true)
@@ -336,7 +379,7 @@ type forkCLIExecution struct {
 	err     error
 }
 
-func (d *forkCLIDispatcher) execute(ctx context.Context, tool fantasy.AgentTool, call fantasy.ToolCallContent) forkCLIExecution {
+func (d *forkCLIDispatcher) execute(ctx context.Context, env turnEnvironment, tool fantasy.AgentTool, call fantasy.ToolCallContent) forkCLIExecution {
 	clock := d.Clock
 	if clock == nil {
 		clock = quartz.NewReal()
@@ -346,15 +389,15 @@ func (d *forkCLIDispatcher) execute(ctx context.Context, tool fantasy.AgentTool,
 		Tools:              []fantasy.AgentTool{tool},
 		AllowInactiveTools: map[string]bool{call.ToolName: true},
 		ToolCalls:          []fantasy.ToolCallContent{call},
-		BuiltinToolNames:   d.Env.BuiltinToolNames,
-		ModelProvider:      d.Env.modelProvider(),
-		ModelName:          d.Env.modelName(),
-		ContextLimit:       d.Env.ContextLimitFallback,
+		BuiltinToolNames:   env.BuiltinToolNames,
+		ModelProvider:      env.modelProvider(),
+		ModelName:          env.modelName(),
+		ContextLimit:       env.ContextLimitFallback,
 		UnbilledToolNames:  unbilledSubagentToolNames,
 		BillingRecorder:    recorder,
 		ToolCallContext:    d.ToolCallContext,
 		Stages:             d.Stages,
-		StageModel:         d.Env.StageModel,
+		StageModel:         env.StageModel,
 		Logger:             d.Logger,
 		Metrics:            d.Metrics,
 		Clock:              clock,
@@ -382,59 +425,6 @@ func forkCLIToolResult(call fantasy.ToolCallContent, content []fantasy.Content) 
 		ToolCallID: call.ToolCallID,
 		ToolName:   call.ToolName,
 		Result:     fantasy.ToolResultOutputContentError{Error: xerrors.New("the tool returned no result")},
-	}
-}
-
-// authorize resolves the tool and refuses it unless the classifier allows
-// scripts to call it. Hard limits apply before the classifier, so no
-// classification can reach a client handler, a provider tool, another shell
-// or a tool that must stay the sole foreground call. A name that more than
-// one tool carries is refused, so the call never binds to a handler other
-// than the one that was classified.
-func (d *forkCLIDispatcher) authorize(name string) (fantasy.AgentTool, *forkclitool.Error) {
-	unavailable := forkclitool.NewError(forkclitool.ErrorUnavailable, name+" cannot be called from a script")
-	for _, provider := range d.Env.ProviderTools {
-		if provider.Runner != nil && provider.Runner.Info().Name == name {
-			return nil, unavailable
-		}
-	}
-	var tool fantasy.AgentTool
-	for _, candidate := range d.Env.Tools {
-		if candidate.Info().Name != name {
-			continue
-		}
-		if tool != nil {
-			return nil, forkclitool.NewError(forkclitool.ErrorUnavailable, "more than one tool is named "+name)
-		}
-		tool = candidate
-	}
-	active := len(d.Env.ActiveTools) == 0 || slices.Contains(d.Env.ActiveTools, name) || d.Env.AllowInactiveTools[name]
-	if tool == nil || !active {
-		return nil, forkclitool.NewError(forkclitool.ErrorUnknownTool, "no tool named "+name+" is available in this chat")
-	}
-	if d.Env.DynamicToolNames[name] || forkCLIShellToolNames[name] {
-		return nil, unavailable
-	}
-	builtin := d.Env.BuiltinToolNames[name]
-	_, stopAfter := d.Env.StopAfterTools[name]
-	if builtin && (stopAfter || d.Env.ExclusiveToolNames[name] || unbilledSubagentToolNames[name]) {
-		return nil, forkCLIStandaloneError(name)
-	}
-	identity := forkCLIToolIdentity{Name: name, Builtin: builtin, Info: tool.Info()}
-	if mcp, ok := tool.(mcpclient.MCPToolIdentifier); ok {
-		identity.ServerConfigID = mcp.MCPServerConfigID()
-	}
-	authority := forkCLIAuthorityUnknown
-	if d.Classify != nil {
-		authority = d.Classify(identity)
-	}
-	switch {
-	case authority == forkCLIAuthorityScript:
-		return tool, nil
-	case authority == forkCLIAuthorityStandalone && builtin:
-		return nil, forkCLIStandaloneError(name)
-	default:
-		return nil, unavailable
 	}
 }
 
