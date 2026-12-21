@@ -1,0 +1,341 @@
+package chatd
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"sync"
+	"time"
+
+	"charm.land/fantasy"
+	"github.com/google/uuid"
+
+	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
+	"github.com/coder/coder/v2/coderd/x/chatd/mcpclient"
+	"github.com/coder/coder/v2/codersdk/x/agenthooks"
+	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+	"github.com/coder/quartz"
+)
+
+// forkCLIAuthority is the trusted classification of a tool for calls from a
+// bash script. The zero value refuses the call.
+type forkCLIAuthority int
+
+const (
+	forkCLIAuthorityUnknown forkCLIAuthority = iota
+	forkCLIAuthorityScript
+	forkCLIAuthorityStandalone
+)
+
+// forkCLIToolIdentity is what a classifier sees of a tool. ServerConfigID is
+// zero for tools without a server config, such as workspace MCP tools.
+type forkCLIToolIdentity struct {
+	Name           string
+	Builtin        bool
+	ServerConfigID uuid.UUID
+	Info           fantasy.ToolInfo
+}
+
+// forkCLIShellToolNames are never reachable from a script, so a script cannot
+// start another shell or rediscover tools.
+var forkCLIShellToolNames = map[string]bool{
+	chattool.ExecuteToolName: true,
+	"bash":                   true,
+	chattool.FindToolsName:   true,
+}
+
+// forkCLIDispatcher runs one script tool call through the admission, hook
+// and execution steps of a model tool call. It has no caller yet.
+type forkCLIDispatcher struct {
+	Env      turnEnvironment
+	Hooks    *chathooks.Trigger
+	HookChat chathooks.Chat
+	// Classify is read on every call, so a policy change between discovery
+	// and invocation applies. Nil refuses every tool.
+	Classify        func(forkCLIToolIdentity) forkCLIAuthority
+	ToolCallContext func(context.Context, fantasy.ToolCallContent) context.Context
+	Stages          *chatloop.StageTracer
+	Logger          slog.Logger
+	Metrics         *chatloop.Metrics
+	Clock           quartz.Clock
+}
+
+type forkCLIInvocation struct {
+	RequestID uuid.UUID
+	ToolID    string
+	ToolName  string
+	Input     json.RawMessage
+}
+
+type forkCLIOutcome struct {
+	Result forkclitool.CallResult
+	// HookResults are the pre and post tool use results in dispatch order,
+	// for the model-only transcript rows the caller writes.
+	HookResults []*chathooks.Result
+	// Billed is the runtime of the call, nil when it did not run or the
+	// tool is not billed.
+	Billed *chatloop.BilledInterval
+	// Err fails the turn, as a hook dispatch failure does for a model call.
+	Err error
+}
+
+func (d *forkCLIDispatcher) Dispatch(ctx context.Context, inv forkCLIInvocation) forkCLIOutcome {
+	result := forkclitool.CallResult{
+		Version:   forkclitool.Version,
+		RequestID: inv.RequestID,
+		ToolID:    inv.ToolID,
+	}
+	fail := func(status forkclitool.CallStatus, code forkclitool.ErrorCode, message string) forkCLIOutcome {
+		result.Status = status
+		result.Error = forkclitool.NewError(code, message)
+		return forkCLIOutcome{Result: result}
+	}
+	if inv.RequestID == uuid.Nil {
+		return fail(forkclitool.CallError, forkclitool.ErrorInvalidInput, "the call has no request ID")
+	}
+	tool, refusal := d.authorize(inv.ToolName)
+	if refusal != nil {
+		result.Status = forkclitool.CallError
+		result.Error = refusal
+		return forkCLIOutcome{Result: result}
+	}
+
+	call := fantasy.ToolCallContent{
+		ToolCallID: inv.RequestID.String(),
+		ToolName:   inv.ToolName,
+		Input:      string(inv.Input),
+	}
+	if _, _, rejected := partitionInvalidToolCalls(d.Env, []fantasy.ToolCallContent{call}); len(rejected) > 0 {
+		return fail(forkclitool.CallError, forkclitool.ErrorInvalidInput, forkCLIResultText(rejected[0].Result))
+	}
+
+	canceled := func() forkCLIOutcome {
+		return fail(forkclitool.CallCanceled, forkclitool.ErrorCanceled, "the call was canceled before it started")
+	}
+	if ctx.Err() != nil {
+		return canceled()
+	}
+	out := forkCLIOutcome{}
+	preflight, err := d.Hooks.PreflightPendingToolCalls(ctx, d.HookChat, []fantasy.ToolCallContent{call})
+	// A hook that fails because the caller gave up is a cancellation, not a
+	// hook dispatch failure that fails the turn.
+	if err != nil && ctx.Err() != nil {
+		return canceled()
+	}
+	if err != nil {
+		out = fail(forkclitool.CallError, forkclitool.ErrorInternal, "pre_tool_use hook dispatch failed")
+		out.Err = chathooks.GenerationDispatchError(agenthooks.EventPreToolUse, err)
+		return out
+	}
+	if len(preflight.Denied) > 0 {
+		out = fail(forkclitool.CallDenied, forkclitool.ErrorDenied, forkCLIResultText(preflight.Denied[0].Result))
+		out.HookResults = preflight.Results
+		return out
+	}
+	if err := validateOverriddenToolInputs(d.Env, preflight); err != nil {
+		out = fail(forkclitool.CallError, forkclitool.ErrorInternal, "pre_tool_use hook returned an invalid input override")
+		out.HookResults = preflight.Results
+		out.Err = err
+		return out
+	}
+	out.HookResults = preflight.Results
+	call = preflight.Allowed[0]
+
+	clock := d.Clock
+	if clock == nil {
+		clock = quartz.NewReal()
+	}
+	recorder := &forkCLIBillingRecorder{}
+	step, err := chatloop.ExecuteLocalTools(ctx, chatloop.ExecuteLocalToolsOptions{
+		Tools:              []fantasy.AgentTool{tool},
+		AllowInactiveTools: map[string]bool{call.ToolName: true},
+		ToolCalls:          []fantasy.ToolCallContent{call},
+		BuiltinToolNames:   d.Env.BuiltinToolNames,
+		ModelProvider:      d.Env.modelProvider(),
+		ModelName:          d.Env.modelName(),
+		ContextLimit:       d.Env.ContextLimitFallback,
+		UnbilledToolNames:  unbilledSubagentToolNames,
+		BillingRecorder:    recorder,
+		ToolCallContext:    d.ToolCallContext,
+		Stages:             d.Stages,
+		StageModel:         d.Env.StageModel,
+		Logger:             d.Logger,
+		Metrics:            d.Metrics,
+		Clock:              clock,
+	})
+	if err != nil {
+		if recorder.started() {
+			out.Result = result
+			out.Result.Status = forkclitool.CallUncertain
+			out.Result.Error = forkclitool.NewError(forkclitool.ErrorUncertain, "the call was canceled after it started")
+			out.Billed = recorder.interval()
+			return out
+		}
+		canceled := fail(forkclitool.CallCanceled, forkclitool.ErrorCanceled, "the call was canceled before it started")
+		canceled.HookResults = out.HookResults
+		return canceled
+	}
+	if step.BatchBilledCalls > 0 {
+		out.Billed = recorder.interval()
+	}
+	if hookErr := chathooks.DispatchFailureFromResults(step.Content); hookErr != nil {
+		out.Err = chathooks.GenerationDispatchError(agenthooks.EventUserPromptSubmit, hookErr)
+	}
+	postResults, postErr := d.Hooks.PostToolUseResults(ctx, d.HookChat, step.Content)
+	out.HookResults = append(out.HookResults, postResults...)
+	if postErr != nil && out.Err == nil {
+		out.Err = chathooks.GenerationDispatchError(agenthooks.EventPostToolUse, postErr)
+	}
+	out.Result = forkCLICallResult(result, step.Content)
+	return out
+}
+
+// authorize resolves the tool and refuses it unless the classifier allows
+// scripts to call it. Hard limits apply before the classifier, so no
+// classification can reach a client handler, a provider tool, another shell
+// or a tool that must stay the sole foreground call. A name that more than
+// one tool carries is refused, so the call never binds to a handler other
+// than the one that was classified.
+func (d *forkCLIDispatcher) authorize(name string) (fantasy.AgentTool, *forkclitool.Error) {
+	unavailable := forkclitool.NewError(forkclitool.ErrorUnavailable, name+" cannot be called from a script")
+	for _, provider := range d.Env.ProviderTools {
+		if provider.Runner != nil && provider.Runner.Info().Name == name {
+			return nil, unavailable
+		}
+	}
+	var tool fantasy.AgentTool
+	for _, candidate := range d.Env.Tools {
+		if candidate.Info().Name != name {
+			continue
+		}
+		if tool != nil {
+			return nil, forkclitool.NewError(forkclitool.ErrorUnavailable, "more than one tool is named "+name)
+		}
+		tool = candidate
+	}
+	active := len(d.Env.ActiveTools) == 0 || slices.Contains(d.Env.ActiveTools, name) || d.Env.AllowInactiveTools[name]
+	if tool == nil || !active {
+		return nil, forkclitool.NewError(forkclitool.ErrorUnknownTool, "no tool named "+name+" is available in this chat")
+	}
+	if d.Env.DynamicToolNames[name] || forkCLIShellToolNames[name] {
+		return nil, unavailable
+	}
+	builtin := d.Env.BuiltinToolNames[name]
+	_, stopAfter := d.Env.StopAfterTools[name]
+	if builtin && (stopAfter || d.Env.ExclusiveToolNames[name] || unbilledSubagentToolNames[name]) {
+		return nil, forkCLIStandaloneError(name)
+	}
+	identity := forkCLIToolIdentity{Name: name, Builtin: builtin, Info: tool.Info()}
+	if mcp, ok := tool.(mcpclient.MCPToolIdentifier); ok {
+		identity.ServerConfigID = mcp.MCPServerConfigID()
+	}
+	authority := forkCLIAuthorityUnknown
+	if d.Classify != nil {
+		authority = d.Classify(identity)
+	}
+	switch {
+	case authority == forkCLIAuthorityScript:
+		return tool, nil
+	case authority == forkCLIAuthorityStandalone && builtin:
+		return nil, forkCLIStandaloneError(name)
+	default:
+		return nil, unavailable
+	}
+}
+
+func forkCLIStandaloneError(name string) *forkclitool.Error {
+	return forkclitool.NewError(forkclitool.ErrorStandalone, name+" must be called on its own, not from a script")
+}
+
+// forkCLICallResult keeps only what the model would read. Client metadata,
+// attachments and provider metadata are UI or provider payloads and stay
+// out of script output.
+func forkCLICallResult(result forkclitool.CallResult, content []fantasy.Content) forkclitool.CallResult {
+	result.Status = forkclitool.CallError
+	result.Error = forkclitool.NewError(forkclitool.ErrorInternal, "the tool returned no result")
+	for _, block := range content {
+		toolResult, ok := fantasy.AsContentType[fantasy.ToolResultContent](block)
+		if !ok {
+			continue
+		}
+		result.Error = nil
+		switch output := toolResult.Result.(type) {
+		case fantasy.ToolResultOutputContentText:
+			result.Status = forkclitool.CallCompleted
+			result.Content = []forkclitool.Content{{Type: "text", Text: output.Text}}
+		case fantasy.ToolResultOutputContentMedia:
+			result.Status = forkclitool.CallCompleted
+			if output.Text != "" {
+				result.Content = []forkclitool.Content{{Type: "text", Text: output.Text}}
+			}
+			result.Notices = []string{"the tool returned " + output.MediaType + " media, which scripts do not receive"}
+		default:
+			result.Status = forkclitool.CallError
+			result.Error = forkclitool.NewError(forkclitool.ErrorToolFailed, forkCLIResultText(toolResult.Result))
+		}
+		return result
+	}
+	return result
+}
+
+func forkCLIResultText(output fantasy.ToolResultOutputContent) string {
+	switch output := output.(type) {
+	case fantasy.ToolResultOutputContentText:
+		return output.Text
+	case fantasy.ToolResultOutputContentError:
+		if output.Error != nil {
+			return output.Error.Error()
+		}
+	}
+	return "the tool call failed"
+}
+
+func (p turnEnvironment) modelProvider() string {
+	if !p.Model.Valid() {
+		return ""
+	}
+	return p.Model.Provider()
+}
+
+func (p turnEnvironment) modelName() string {
+	if !p.Model.Valid() {
+		return ""
+	}
+	return p.Model.ModelID()
+}
+
+type forkCLIBillingRecorder struct {
+	mu    sync.Mutex
+	start time.Time
+	end   time.Time
+}
+
+func (r *forkCLIBillingRecorder) RecordStart(_ int, startedAt time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.start = startedAt
+}
+
+func (r *forkCLIBillingRecorder) RecordComplete(_ int, completedAt time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.end = completedAt
+}
+
+func (r *forkCLIBillingRecorder) started() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.start.IsZero()
+}
+
+func (r *forkCLIBillingRecorder) interval() *chatloop.BilledInterval {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.start.IsZero() || r.end.IsZero() {
+		return nil
+	}
+	return &chatloop.BilledInterval{Start: r.start, End: r.end}
+}

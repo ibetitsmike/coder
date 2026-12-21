@@ -1,0 +1,665 @@
+package chatd
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"charm.land/fantasy"
+	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
+
+	"cdr.dev/slog/v3/sloggers/slogtest"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/agenthooks/dispatch"
+	"github.com/coder/coder/v2/coderd/x/chatd/chaterror"
+	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
+	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/x/agenthooks"
+	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+	"github.com/coder/coder/v2/testutil"
+)
+
+type forkCLIFakeTool struct {
+	name     string
+	params   map[string]any
+	required []string
+	inputs   *[]string
+	mu       *sync.Mutex
+	run      func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error)
+}
+
+func newForkCLITestTool(name string) forkCLIFakeTool {
+	return forkCLIFakeTool{name: name, inputs: &[]string{}, mu: &sync.Mutex{}}
+}
+
+func (t forkCLIFakeTool) Info() fantasy.ToolInfo {
+	return fantasy.ToolInfo{Name: t.name, Parameters: t.params, Required: t.required}
+}
+
+func (t forkCLIFakeTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	t.mu.Lock()
+	*t.inputs = append(*t.inputs, call.Input)
+	t.mu.Unlock()
+	if t.run != nil {
+		return t.run(ctx, call)
+	}
+	return fantasy.NewTextResponse("ran " + t.name), nil
+}
+
+func (t forkCLIFakeTool) calls() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]string(nil), *t.inputs...)
+}
+
+func (forkCLIFakeTool) ProviderOptions() fantasy.ProviderOptions     { return nil }
+func (forkCLIFakeTool) SetProviderOptions(_ fantasy.ProviderOptions) {}
+
+type forkCLITestMCPTool struct {
+	forkCLIFakeTool
+	serverID uuid.UUID
+}
+
+func (t forkCLITestMCPTool) MCPServerConfigID() uuid.UUID { return t.serverID }
+
+type forkCLIHookEvent struct {
+	Type      agenthooks.EventType
+	ToolUseID string
+	ToolName  string
+	Input     string
+	Response  string
+	Error     string
+	OwnerID   uuid.UUID
+}
+
+type forkCLIHookConsumer struct {
+	mu     sync.Mutex
+	events []forkCLIHookEvent
+}
+
+func (c *forkCLIHookConsumer) recorded() []forkCLIHookEvent {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]forkCLIHookEvent(nil), c.events...)
+}
+
+// newForkCLIHookTrigger returns a trigger whose consumer records each event.
+// respond returns the pre_tool_use response body; a negative status fails
+// the dispatch.
+func newForkCLIHookTrigger(t *testing.T, respond func(forkCLIHookEvent) (int, string)) (*chathooks.Trigger, *forkCLIHookConsumer) {
+	t.Helper()
+	consumer := &forkCLIHookConsumer{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if !assertNoError(t, err) {
+			return
+		}
+		var req agenthooks.Request
+		if !assertNoError(t, json.Unmarshal(body, &req)) {
+			return
+		}
+		event := forkCLIHookEvent{Type: req.Type, OwnerID: req.Meta.OwnerID}
+		switch req.Type {
+		case agenthooks.EventPreToolUse:
+			var data agenthooks.PreToolUseData
+			_ = json.Unmarshal(req.Data, &data)
+			event.ToolUseID, event.ToolName, event.Input = data.ToolUseID, data.ToolName, string(data.ToolInput)
+		case agenthooks.EventPostToolUse:
+			var data agenthooks.PostToolUseData
+			_ = json.Unmarshal(req.Data, &data)
+			event.ToolUseID, event.ToolName = data.ToolUseID, data.ToolName
+			event.Response, event.Error = string(data.ToolResponse), data.ToolError
+		}
+		consumer.mu.Lock()
+		consumer.events = append(consumer.events, event)
+		consumer.mu.Unlock()
+		status, response := http.StatusOK, "{}"
+		if respond != nil && req.Type == agenthooks.EventPreToolUse {
+			status, response = respond(event)
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(response))
+	}))
+	t.Cleanup(server.Close)
+	return chathooks.NewTrigger(dispatch.New(
+		slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
+		server.Client(),
+		server.URL,
+		false,
+		"test-hook-secret-32-bytes-minimum!!",
+		testutil.WaitShort,
+		"test-deployment",
+		"test-version",
+		prometheus.NewRegistry(),
+	)), consumer
+}
+
+func assertNoError(t *testing.T, err error) bool {
+	t.Helper()
+	if err != nil {
+		t.Errorf("hook consumer: %v", err)
+		return false
+	}
+	return true
+}
+
+func newForkCLITestDispatcher(t *testing.T, hooks *chathooks.Trigger, tools ...fantasy.AgentTool) *forkCLIDispatcher {
+	t.Helper()
+	builtin := map[string]bool{}
+	for _, tool := range tools {
+		if _, isMCP := tool.(forkCLITestMCPTool); !isMCP {
+			builtin[tool.Info().Name] = true
+		}
+	}
+	return &forkCLIDispatcher{
+		Env: turnEnvironment{
+			Tools:            tools,
+			BuiltinToolNames: builtin,
+		},
+		Hooks:    hooks,
+		HookChat: chathooks.Chat{ID: uuid.New(), OwnerID: uuid.New()},
+		Classify: func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityScript },
+		Logger:   slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
+	}
+}
+
+func forkCLITestCall(name, input string) forkCLIInvocation {
+	return forkCLIInvocation{
+		RequestID: uuid.New(),
+		ToolID:    "builtin:" + name,
+		ToolName:  name,
+		Input:     json.RawMessage(input),
+	}
+}
+
+func requireForkCLIError(t *testing.T, outcome forkCLIOutcome, status forkclitool.CallStatus, code forkclitool.ErrorCode) {
+	t.Helper()
+	require.Equal(t, status, outcome.Result.Status)
+	require.NotNil(t, outcome.Result.Error)
+	require.Equal(t, code, outcome.Result.Error.Code)
+	require.Empty(t, outcome.Result.Content)
+}
+
+func TestForkCLIDispatchAuthorityFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// setup returns the tool to call after adjusting the dispatcher.
+		setup func(*forkCLIDispatcher) string
+		code  forkclitool.ErrorCode
+	}{
+		{name: "AbsentInMode", code: forkclitool.ErrorUnknownTool, setup: func(d *forkCLIDispatcher) string {
+			return "write_file"
+		}},
+		{name: "Inactive", code: forkclitool.ErrorUnknownTool, setup: func(d *forkCLIDispatcher) string {
+			d.Env.ActiveTools = []string{"read_file"}
+			return "plain"
+		}},
+		{name: "Dynamic", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
+			d.Env.DynamicToolNames = map[string]bool{"client_tool": true}
+			return "client_tool"
+		}},
+		{name: "Execute", code: forkclitool.ErrorUnavailable, setup: func(*forkCLIDispatcher) string {
+			return chattool.ExecuteToolName
+		}},
+		{name: "Bash", code: forkclitool.ErrorUnavailable, setup: func(*forkCLIDispatcher) string {
+			return "bash"
+		}},
+		{name: "FindTools", code: forkclitool.ErrorUnavailable, setup: func(*forkCLIDispatcher) string {
+			return chattool.FindToolsName
+		}},
+		{name: "ProviderRunner", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
+			d.Env.ProviderTools = []chatloop.ProviderTool{{Runner: newForkCLITestTool("computer")}}
+			return "computer"
+		}},
+		{name: "StopAfter", code: forkclitool.ErrorStandalone, setup: func(d *forkCLIDispatcher) string {
+			d.Env.StopAfterTools = map[string]struct{}{"plain": {}}
+			return "plain"
+		}},
+		{name: "Exclusive", code: forkclitool.ErrorStandalone, setup: func(d *forkCLIDispatcher) string {
+			d.Env.ExclusiveToolNames = map[string]bool{"plain": true}
+			return "plain"
+		}},
+		{name: "Subagent", code: forkclitool.ErrorStandalone, setup: func(*forkCLIDispatcher) string {
+			return spawnAgentToolName
+		}},
+		{name: "NilClassifier", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
+			d.Classify = nil
+			return "plain"
+		}},
+		{name: "UnknownBuiltin", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
+			d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityUnknown }
+			return "plain"
+		}},
+		{name: "StandaloneBuiltin", code: forkclitool.ErrorStandalone, setup: func(d *forkCLIDispatcher) string {
+			d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityStandalone }
+			return "plain"
+		}},
+		{name: "StandaloneMCP", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
+			d.Classify = func(forkCLIToolIdentity) forkCLIAuthority { return forkCLIAuthorityStandalone }
+			return "mcp_tool"
+		}},
+		{name: "UnclassifiedMCP", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
+			d.Classify = forkCLIBuiltinOnly
+			return "mcp_tool"
+		}},
+		{name: "UnclassifiedWorkspaceMCP", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) string {
+			d.Classify = forkCLIBuiltinOnly
+			return "workspace_mcp_tool"
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			hooks, consumer := newForkCLIHookTrigger(t, nil)
+			names := []string{
+				"plain", "read_file", "client_tool", chattool.ExecuteToolName, "bash",
+				chattool.FindToolsName, spawnAgentToolName,
+			}
+			var tools []fantasy.AgentTool
+			var all []forkCLIFakeTool
+			for _, name := range names {
+				tool := newForkCLITestTool(name)
+				tools = append(tools, tool)
+				all = append(all, tool)
+			}
+			mcp := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("mcp_tool"), serverID: uuid.New()}
+			workspaceMCP := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("workspace_mcp_tool")}
+			tools = append(tools, mcp, workspaceMCP)
+			all = append(all, mcp.forkCLIFakeTool, workspaceMCP.forkCLIFakeTool)
+			d := newForkCLITestDispatcher(t, hooks, tools...)
+			delete(d.Env.BuiltinToolNames, "client_tool")
+			name := tt.setup(d)
+
+			outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestCall(name, `{}`))
+
+			requireForkCLIError(t, outcome, forkclitool.CallError, tt.code)
+			require.NoError(t, outcome.Err)
+			require.Nil(t, outcome.Billed)
+			require.Empty(t, consumer.recorded(), "a refused call must not reach hooks")
+			for _, tool := range all {
+				require.Empty(t, tool.calls(), "%s ran", tool.name)
+			}
+		})
+	}
+}
+
+func TestForkCLIDispatchRequiresUniqueBinding(t *testing.T) {
+	t.Parallel()
+	first, second := newForkCLITestTool("plain"), newForkCLITestTool("plain")
+	other := newForkCLITestTool("other")
+	hooks, consumer := newForkCLIHookTrigger(t, nil)
+	d := newForkCLITestDispatcher(t, hooks, first, second, other)
+	ctx := testutil.Context(t, testutil.WaitShort)
+
+	duplicate := d.Dispatch(ctx, forkCLITestCall("plain", `{}`))
+	requireForkCLIError(t, duplicate, forkclitool.CallError, forkclitool.ErrorUnavailable)
+
+	noID := forkCLITestCall("other", `{}`)
+	noID.RequestID = uuid.Nil
+	requireForkCLIError(t, d.Dispatch(ctx, noID), forkclitool.CallError, forkclitool.ErrorInvalidInput)
+
+	require.Empty(t, consumer.recorded())
+	for _, tool := range []forkCLIFakeTool{first, second, other} {
+		require.Empty(t, tool.calls())
+	}
+}
+
+func forkCLIBuiltinOnly(identity forkCLIToolIdentity) forkCLIAuthority {
+	if identity.Builtin {
+		return forkCLIAuthorityScript
+	}
+	return forkCLIAuthorityUnknown
+}
+
+func TestForkCLIDispatchTrustedMCPClassification(t *testing.T) {
+	t.Parallel()
+	approvedServer := uuid.New()
+	schema := map[string]any{"query": map[string]any{"type": "string"}}
+	approved := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("search"), serverID: approvedServer}
+	approved.params = schema
+	otherServer := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("other_search"), serverID: uuid.New()}
+	otherServer.params = schema
+	workspace := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool("ws_search")}
+	workspace.params = schema
+
+	var seen []forkCLIToolIdentity
+	hooks, _ := newForkCLIHookTrigger(t, nil)
+	d := newForkCLITestDispatcher(t, hooks, approved, otherServer, workspace)
+	// The synthetic trusted classification approves one server's tool by its
+	// original server identity and schema, and nothing else.
+	d.Classify = func(identity forkCLIToolIdentity) forkCLIAuthority {
+		seen = append(seen, identity)
+		if identity.ServerConfigID == approvedServer && identity.Name == "search" {
+			if _, ok := identity.Info.Parameters["query"]; ok {
+				return forkCLIAuthorityScript
+			}
+		}
+		return forkCLIAuthorityUnknown
+	}
+	ctx := testutil.Context(t, testutil.WaitShort)
+
+	// Script input reaches the MCP tool byte for byte, with no rewrite.
+	input := `{"query":"a\u00e9","extra":[2,1]}`
+	outcome := d.Dispatch(ctx, forkCLITestCall("search", input))
+	require.NoError(t, outcome.Err)
+	require.Equal(t, forkclitool.CallCompleted, outcome.Result.Status)
+	require.Equal(t, []forkclitool.Content{{Type: "text", Text: "ran search"}}, outcome.Result.Content)
+	require.Equal(t, []string{input}, approved.calls())
+
+	requireForkCLIError(t, d.Dispatch(ctx, forkCLITestCall("other_search", `{}`)), forkclitool.CallError, forkclitool.ErrorUnavailable)
+	requireForkCLIError(t, d.Dispatch(ctx, forkCLITestCall("ws_search", `{}`)), forkclitool.CallError, forkclitool.ErrorUnavailable)
+	require.Empty(t, otherServer.calls())
+	require.Empty(t, workspace.calls())
+
+	require.Len(t, seen, 3)
+	require.False(t, seen[0].Builtin)
+	require.Equal(t, schema, seen[0].Info.Parameters)
+	require.Equal(t, uuid.Nil, seen[2].ServerConfigID)
+}
+
+func TestForkCLIDispatchPolicyChangeBetweenCalls(t *testing.T) {
+	t.Parallel()
+	tool := newForkCLITestTool("plain")
+	d := newForkCLITestDispatcher(t, nil, tool)
+	var allowed atomic.Bool
+	allowed.Store(true)
+	d.Classify = func(forkCLIToolIdentity) forkCLIAuthority {
+		if allowed.Load() {
+			return forkCLIAuthorityScript
+		}
+		return forkCLIAuthorityUnknown
+	}
+	ctx := testutil.Context(t, testutil.WaitShort)
+
+	require.Equal(t, forkclitool.CallCompleted, d.Dispatch(ctx, forkCLITestCall("plain", `{}`)).Result.Status)
+	allowed.Store(false)
+	requireForkCLIError(t, d.Dispatch(ctx, forkCLITestCall("plain", `{}`)), forkclitool.CallError, forkclitool.ErrorUnavailable)
+
+	// A mode change that drops the tool also refuses it, whatever the
+	// classifier says.
+	allowed.Store(true)
+	d.Env.Tools = nil
+	requireForkCLIError(t, d.Dispatch(ctx, forkCLITestCall("plain", `{}`)), forkclitool.CallError, forkclitool.ErrorUnknownTool)
+	require.Len(t, tool.calls(), 1)
+}
+
+func TestForkCLIDispatchInputParity(t *testing.T) {
+	t.Parallel()
+	tool := newForkCLITestTool("read_file")
+	tool.params = map[string]any{"path": map[string]any{"type": "string"}}
+	tool.required = []string{"path"}
+
+	for _, input := range []string{
+		`{"path":`,
+		`{"path":"a","path":"b"}`,
+		`{}`,
+		`{"path":7}`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			t.Parallel()
+			hooks, consumer := newForkCLIHookTrigger(t, nil)
+			d := newForkCLITestDispatcher(t, hooks, tool)
+			call := forkCLITestCall("read_file", input)
+			_, _, modelRejected := partitionInvalidToolCalls(d.Env, []fantasy.ToolCallContent{{
+				ToolCallID: call.RequestID.String(), ToolName: call.ToolName, Input: input,
+			}})
+			require.Len(t, modelRejected, 1)
+
+			outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), call)
+
+			requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorInvalidInput)
+			require.Equal(t, forkCLIResultText(modelRejected[0].Result), outcome.Result.Error.Message)
+			require.Empty(t, consumer.recorded())
+		})
+	}
+	require.Empty(t, tool.calls())
+}
+
+func TestForkCLIDispatchHooksOnce(t *testing.T) {
+	t.Parallel()
+	hooks, consumer := newForkCLIHookTrigger(t, nil)
+	tool := newForkCLITestTool("plain")
+	d := newForkCLITestDispatcher(t, hooks, tool)
+	call := forkCLITestCall("plain", `{"a":1}`)
+
+	outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), call)
+
+	require.NoError(t, outcome.Err)
+	require.Equal(t, forkclitool.CallResult{
+		Version:   forkclitool.Version,
+		RequestID: call.RequestID,
+		ToolID:    "builtin:plain",
+		Status:    forkclitool.CallCompleted,
+		Content:   []forkclitool.Content{{Type: "text", Text: "ran plain"}},
+	}, outcome.Result)
+	require.NotNil(t, outcome.Billed)
+	require.False(t, outcome.Billed.End.Before(outcome.Billed.Start))
+	require.Len(t, outcome.HookResults, 2)
+	events := consumer.recorded()
+	require.Len(t, events, 2)
+	require.Equal(t, agenthooks.EventPreToolUse, events[0].Type)
+	require.Equal(t, `{"a":1}`, events[0].Input)
+	require.Equal(t, agenthooks.EventPostToolUse, events[1].Type)
+	require.Contains(t, events[1].Response, "ran plain")
+	for _, event := range events {
+		require.Equal(t, call.RequestID.String(), event.ToolUseID)
+		require.Equal(t, "plain", event.ToolName)
+		require.Equal(t, d.HookChat.OwnerID, event.OwnerID)
+	}
+	require.Len(t, tool.calls(), 1)
+}
+
+func TestForkCLIDispatchHookDeny(t *testing.T) {
+	t.Parallel()
+	hooks, consumer := newForkCLIHookTrigger(t, func(forkCLIHookEvent) (int, string) {
+		return http.StatusOK, `{"permission":{"decision":"deny","reason":"no writes"},"model_context":"model-only note"}`
+	})
+	tool := newForkCLITestTool("plain")
+	d := newForkCLITestDispatcher(t, hooks, tool)
+
+	outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestCall("plain", `{}`))
+
+	require.NoError(t, outcome.Err)
+	requireForkCLIError(t, outcome, forkclitool.CallDenied, forkclitool.ErrorDenied)
+	require.Contains(t, outcome.Result.Error.Message, "blocked by an external policy")
+	require.Contains(t, outcome.Result.Error.Message, "no writes")
+	require.NotContains(t, outcome.Result.Error.Message, "model-only note")
+	require.Len(t, outcome.HookResults, 1)
+	require.Equal(t, "model-only note", outcome.HookResults[0].ModelContext)
+	require.Nil(t, outcome.Billed)
+	require.Len(t, consumer.recorded(), 1)
+	require.Empty(t, tool.calls())
+}
+
+func TestForkCLIDispatchHookOverride(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Valid", func(t *testing.T) {
+		t.Parallel()
+		hooks, consumer := newForkCLIHookTrigger(t, func(forkCLIHookEvent) (int, string) {
+			return http.StatusOK, `{"permission":{"decision":"allow","input_override":{"path":"/tmp/public"}}}`
+		})
+		tool := newForkCLITestTool("read_file")
+		tool.params = map[string]any{"path": map[string]any{"type": "string"}}
+		d := newForkCLITestDispatcher(t, hooks, tool)
+
+		outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestCall("read_file", `{"path":"/etc/secret"}`))
+
+		require.NoError(t, outcome.Err)
+		require.Equal(t, forkclitool.CallCompleted, outcome.Result.Status)
+		require.Equal(t, []string{`{"path":"/tmp/public"}`}, tool.calls())
+		require.Len(t, consumer.recorded(), 2)
+	})
+
+	t.Run("Invalid", func(t *testing.T) {
+		t.Parallel()
+		hooks, consumer := newForkCLIHookTrigger(t, func(forkCLIHookEvent) (int, string) {
+			return http.StatusOK, `{"permission":{"decision":"allow","input_override":{"path":7}}}`
+		})
+		tool := newForkCLITestTool("read_file")
+		tool.params = map[string]any{"path": map[string]any{"type": "string"}}
+		d := newForkCLITestDispatcher(t, hooks, tool)
+
+		outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestCall("read_file", `{"path":"/a"}`))
+
+		require.Error(t, outcome.Err)
+		requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorInternal)
+		require.Empty(t, tool.calls())
+		require.Len(t, consumer.recorded(), 1)
+	})
+}
+
+func TestForkCLIDispatchHookDispatchFailure(t *testing.T) {
+	t.Parallel()
+	hooks, _ := newForkCLIHookTrigger(t, func(forkCLIHookEvent) (int, string) {
+		return http.StatusInternalServerError, ""
+	})
+	tool := newForkCLITestTool("plain")
+	d := newForkCLITestDispatcher(t, hooks, tool)
+
+	outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestCall("plain", `{}`))
+
+	requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorInternal)
+	require.Error(t, outcome.Err)
+	require.Equal(t, codersdk.ChatErrorKindHookDispatchFailed, chaterror.Classify(outcome.Err).Kind)
+	require.Empty(t, tool.calls())
+}
+
+func TestForkCLIDispatchResultRedaction(t *testing.T) {
+	t.Parallel()
+	const secret = "hunter2-very-secret-value"
+	answers := []forkdb.ChatSecretAnswer{{ToolCallID: "ask", Value: secret}}
+	wrap := func(run func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error)) (forkCLIFakeTool, fantasy.AgentTool) {
+		inner := newForkCLITestTool("plain")
+		inner.run = run
+		return inner, secretAnswerTool{AgentTool: inner, answers: answers}
+	}
+
+	tests := []struct {
+		name   string
+		run    func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error)
+		status forkclitool.CallStatus
+	}{
+		{name: "Text", status: forkclitool.CallCompleted, run: func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			resp := fantasy.NewTextResponse("token " + secret)
+			resp.Metadata = `{"ui_only":"` + secret + `"}`
+			return resp, nil
+		}},
+		{name: "ErrorResult", status: forkclitool.CallError, run: func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			return fantasy.NewTextErrorResponse("failed with " + secret), nil
+		}},
+		{name: "RunError", status: forkclitool.CallError, run: func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			return fantasy.ToolResponse{}, xerrors.New("boom " + secret)
+		}},
+		{name: "Media", status: forkclitool.CallCompleted, run: func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			return fantasy.NewImageResponse([]byte("png bytes"), "image/png"), nil
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			hooks, consumer := newForkCLIHookTrigger(t, nil)
+			inner, tool := wrap(tt.run)
+			d := newForkCLITestDispatcher(t, hooks, tool)
+
+			outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestCall("plain", `{}`))
+
+			require.NoError(t, outcome.Err)
+			require.Equal(t, tt.status, outcome.Result.Status)
+			encoded, err := json.Marshal(outcome.Result)
+			require.NoError(t, err)
+			require.NotContains(t, string(encoded), secret)
+			require.NotContains(t, string(encoded), "ui_only")
+			require.NotContains(t, string(encoded), "png bytes")
+			for _, event := range consumer.recorded() {
+				require.NotContains(t, event.Response+event.Error, secret)
+			}
+			require.Len(t, inner.calls(), 1)
+		})
+	}
+}
+
+func TestForkCLIDispatchCancel(t *testing.T) {
+	t.Parallel()
+
+	t.Run("BeforeStart", func(t *testing.T) {
+		t.Parallel()
+		tool := newForkCLITestTool("plain")
+		d := newForkCLITestDispatcher(t, nil, tool)
+		ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitShort))
+		cancel()
+
+		outcome := d.Dispatch(ctx, forkCLITestCall("plain", `{}`))
+
+		requireForkCLIError(t, outcome, forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+		require.Empty(t, tool.calls())
+		require.Nil(t, outcome.Billed)
+	})
+
+	t.Run("BeforeStartWithHooks", func(t *testing.T) {
+		t.Parallel()
+		hooks, consumer := newForkCLIHookTrigger(t, nil)
+		tool := newForkCLITestTool("plain")
+		d := newForkCLITestDispatcher(t, hooks, tool)
+		ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitShort))
+		cancel()
+
+		outcome := d.Dispatch(ctx, forkCLITestCall("plain", `{}`))
+
+		requireForkCLIError(t, outcome, forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+		require.NoError(t, outcome.Err)
+		require.Empty(t, consumer.recorded())
+		require.Empty(t, tool.calls())
+	})
+
+	t.Run("DuringPreToolUseHook", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitShort))
+		release := make(chan struct{})
+		hooks, consumer := newForkCLIHookTrigger(t, func(forkCLIHookEvent) (int, string) {
+			cancel()
+			<-release
+			return http.StatusOK, "{}"
+		})
+		t.Cleanup(func() { close(release) })
+		tool := newForkCLITestTool("plain")
+		d := newForkCLITestDispatcher(t, hooks, tool)
+
+		outcome := d.Dispatch(ctx, forkCLITestCall("plain", `{}`))
+
+		requireForkCLIError(t, outcome, forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+		require.NoError(t, outcome.Err)
+		require.Len(t, consumer.recorded(), 1)
+		require.Empty(t, tool.calls())
+		require.Nil(t, outcome.Billed)
+	})
+
+	t.Run("AfterStart", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitShort))
+		tool := newForkCLITestTool("plain")
+		tool.run = func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			cancel()
+			return fantasy.NewTextResponse("done"), nil
+		}
+		d := newForkCLITestDispatcher(t, nil, tool)
+
+		outcome := d.Dispatch(ctx, forkCLITestCall("plain", `{}`))
+
+		requireForkCLIError(t, outcome, forkclitool.CallUncertain, forkclitool.ErrorUncertain)
+		require.False(t, outcome.Result.Error.Retryable)
+		require.Len(t, tool.calls(), 1)
+	})
+}
