@@ -274,7 +274,7 @@ func (p *forkCLIParity) runModelCalls(t *testing.T, calls ...fantasy.ToolCallCon
 	t.Helper()
 	ctx := chatdTestContext(t)
 	starter := &taskStarter{server: p.server, opts: chatWorkerOptions{
-		Logger: slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
+		Logger: p.cli.Logger,
 		Clock:  quartz.NewReal(),
 	}}
 	startInput := chatWorkerTaskStartInput{ChatID: p.chat.ID}
