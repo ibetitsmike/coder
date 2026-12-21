@@ -131,6 +131,7 @@ func (p *Server) sendSubagentMessage(
 		Content:      []codersdk.ChatMessagePart{codersdk.ChatMessageText(message)},
 		BusyBehavior: SendMessageBusyBehaviorSteer,
 		forkAdmit:    p.forkRecordSubagentMessage(ctx, parentChatID, targetChatID),
+		forkOrigin:   codersdk.ChatPartOriginDelegation,
 	})
 	if err != nil {
 		return database.Chat{}, err
@@ -418,6 +419,7 @@ func (p *Server) createChildSubagentChatWithOptions(
 	}
 	childUserParts := []codersdk.ChatMessagePart{codersdk.ChatMessageText(prompt)}
 	childUserParts = append(childUserParts, chathooks.UserPromptParts(promptResult)...)
+	childUserParts = p.forkStampOrigins(codersdk.ChatPartOriginDelegation, nil, childUserParts)
 	userContent, err := chatprompt.MarshalParts(childUserParts)
 	if err != nil {
 		return database.Chat{}, xerrors.Errorf("marshal initial user content: %w", err)
