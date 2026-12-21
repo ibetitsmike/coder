@@ -39,6 +39,15 @@ func (s *forkCLISnapshot) clientPending(messages []database.ChatMessage, call fa
 	if answered[call.ToolCallID] {
 		return pendingDynamicToolCall{}, xerrors.New("the call is already answered")
 	}
+	return s.clientPendingPlan(call, plan)
+}
+
+// clientPendingPlan is the part of clientPending that checks the plan
+// against the call as the model sent it, without the history.
+func (s *forkCLISnapshot) clientPendingPlan(call fantasy.ToolCallContent, plan forkCLIShellPlan) (pendingDynamicToolCall, error) {
+	if call.ToolName != forkCLIBashToolName || call.ToolCallID == "" {
+		return pendingDynamicToolCall{}, xerrors.New("the call is not a bash call")
+	}
 	if plan.Preflight.Result != nil || plan.Preflight.Err != nil {
 		return pendingDynamicToolCall{}, xerrors.New("the call's preflight did not admit it")
 	}
