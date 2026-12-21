@@ -40,7 +40,16 @@ const (
 	// forkCLIForegroundControl is one literal call of a tool that must be
 	// the only foreground command of the bash call.
 	forkCLIForegroundControl
+	// forkCLIForegroundBootstrap is one literal list_templates call that the
+	// server answers in the foreground when the turn has no shell, so a
+	// chat without a workspace can find a template to create one. It has no
+	// caller yet.
+	forkCLIForegroundBootstrap
 )
+
+// forkCLIBootstrapTool is the one workspace tool a turn without a shell may
+// call.
+const forkCLIBootstrapTool = "list_templates"
 
 // forkCLIControlRoute is where an admitted control action runs.
 type forkCLIControlRoute string
@@ -58,11 +67,12 @@ type forkCLIForegroundDecision struct {
 	Refusal    *forkclitool.Error
 	Invocation forktoolcli.Invocation
 	Options    forktoolcli.Options
-	// Entry is the bound tool of a control action or of tool help.
+	// Entry is the bound tool of a control action, a bootstrap call or
+	// tool help.
 	Entry forkCLICatalogEntry
 	Route forkCLIControlRoute
-	// Input is the inline input of a control action. Nothing was read from
-	// stdin or a file.
+	// Input is the inline input of a control action or a bootstrap call.
+	// Nothing was read from stdin or a file.
 	Input json.RawMessage
 }
 
@@ -81,7 +91,9 @@ func forkCLIRejectForeground(err error) forkCLIForegroundDecision {
 // background. Every other command goes to the shell when the turn may use a
 // ready one, and is refused otherwise, so nothing falls through to the host.
 // A command over the size bound is refused before any parse, even with a
-// shell, so it is never a script that hides a control action.
+// shell, so it is never a script that hides a control action. Without a
+// shell, the bootstrap tool is admitted under the same rules as a control
+// action when the turn offers it and lets scripts call it.
 func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLIShellInput) forkCLIForegroundDecision {
 	if len(input.Command) > forkclicommand.MaxCommandBytes {
 		return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorTooLarge,
@@ -157,14 +169,18 @@ func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLI
 			Kind: forkCLIForegroundDiscovery, Invocation: invocation, Options: call.Options, Entry: entry,
 		}
 	}
+	kind := forkCLIForegroundControl
 	if !control {
 		if refusal := s.refusals[i]; refusal != nil {
 			return forkCLIRejectForeground(refusal)
 		}
-		// A tool a script may call needs a shell until the restricted
-		// route for workspace tools lands.
-		return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorUnavailable,
-			entry.Name+" needs a shell, and this turn has none yet"))
+		if !s.isBootstrap(i) {
+			// Every other tool a script may call needs a shell until the
+			// restricted route for workspace tools lands.
+			return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorUnavailable,
+				entry.Name+" needs a shell, and this turn has none yet"))
+		}
+		kind, route = forkCLIForegroundBootstrap, forkCLIControlServer
 	}
 	if input.AsyncAfterMS != nil && *input.AsyncAfterMS == 0 {
 		return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorStandalone,
@@ -181,7 +197,7 @@ func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLI
 		}
 	}
 	return forkCLIForegroundDecision{
-		Kind:       forkCLIForegroundControl,
+		Kind:       kind,
 		Invocation: invocation,
 		Options:    call.Options,
 		Entry:      entry,
@@ -210,6 +226,15 @@ func (s *forkCLISnapshot) controlRoute(i int) (forkCLIControlRoute, bool) {
 	default:
 		return "", false
 	}
+}
+
+// isBootstrap reports whether entry i is the built-in list_templates and is
+// active. The caller has bound the entry by its unique name and checked that
+// the dispatcher does not refuse it, which refuses a builtin the turn does
+// not offer, a name a client tool shares and a standalone tool.
+func (s *forkCLISnapshot) isBootstrap(i int) bool {
+	entry := s.catalog.Entries[i]
+	return entry.ID == string(forkCLISourceBuiltin)+":"+forkCLIBootstrapTool && !entry.Deferred
 }
 
 // permitsShell reports whether the turn offers exactly one active built-in

@@ -25,8 +25,9 @@ type forkCLIShellPlan struct {
 // hooks run and again after a rewrite. A rewrite must also keep the kind of
 // the call, and a control action must keep its tool and route, so a hook
 // cannot turn a script into a control action, a control action into a
-// script or another tool, or move a control action to the background. It
-// has no caller yet.
+// script or another tool, or move a control action to the background. A
+// bootstrap call has one tool and one route, so keeping its kind keeps
+// both. It has no caller yet.
 func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShellHooks, shell forkCLIShellState, call fantasy.ToolCallContent) forkCLIShellPlan {
 	policy := hooks.Admit
 	var initial *forkCLIForegroundDecision
@@ -79,8 +80,8 @@ func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShell
 // cannot use it. A call that a ready shell would take as a script is refused
 // with the state of the workspace shell, so an old agent gets an explicit
 // compatibility message. The ready decision only picks the message and
-// admits nothing. Discovery and control actions, which need no shell, are
-// decided as before.
+// admits nothing. Discovery, control actions and bootstrap calls, which
+// need no shell, are decided as before.
 func (s *forkCLISnapshot) admitShell(shell forkCLIShellState, input forkCLIShellInput) forkCLIForegroundDecision {
 	decision := s.admitForeground(shell, input)
 	if decision.Kind != forkCLIForegroundRejected || shell == forkCLIShellReady || !s.permitsShell() {

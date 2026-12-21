@@ -20,7 +20,7 @@ import (
 // Every tool records its calls, so a test can show that admission ran none.
 func newForkCLIForegroundDispatcher(t *testing.T, extra ...string) (*forkCLIDispatcher, []forkCLIFakeTool) {
 	t.Helper()
-	names := []string{"read_file", askUserQuestionToolName, "create_workspace", "attach_file", chattool.FindToolsName, "client_tool"}
+	names := []string{"read_file", forkCLIBootstrapTool, askUserQuestionToolName, "create_workspace", "attach_file", chattool.FindToolsName, "client_tool"}
 	names = append(names, extra...)
 	var tools []fantasy.AgentTool
 	var all []forkCLIFakeTool
@@ -29,6 +29,8 @@ func newForkCLIForegroundDispatcher(t *testing.T, extra ...string) (*forkCLIDisp
 		switch name {
 		case "read_file":
 			tool.params, tool.required = map[string]any{"path": map[string]any{"type": "string"}}, []string{"path"}
+		case forkCLIBootstrapTool:
+			tool.params = map[string]any{"query": map[string]any{"type": "string"}, "page": map[string]any{"type": "integer"}}
 		case askUserQuestionToolName:
 			tool.params, tool.required = map[string]any{"question": map[string]any{"type": "string"}}, []string{"question"}
 		case "client_tool":
