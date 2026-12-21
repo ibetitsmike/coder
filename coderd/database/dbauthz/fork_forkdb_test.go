@@ -239,6 +239,12 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().DeleteChatClientPendingCall(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
 		},
+		"DeleteChatClientPendingCalls": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().DeleteChatClientPendingCalls(gomock.Any(), chat.ID).Return(int64(2), nil).AnyTimes()
+			check.Args(chat.ID).Asserts(chat, policy.ActionUpdate).Returns(int64(2))
+		},
 		"AppendChatNestedCallEvent": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			arg := forkdb.AppendChatNestedCallEventParams{ChatID: chat.ID, RequestID: uuid.New(), Seq: 1, State: "started", Fence: 1}
@@ -1993,6 +1999,16 @@ func TestChatClientPendingCallRBAC(t *testing.T) {
 		require.True(t, dbauthz.IsNotAuthorizedError(err), "%s deletes: %v", name, err)
 	}
 	n, err := fdb.DeleteChatClientPendingCall(owner, del)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+
+	_, err = fdb.InsertChatClientPendingCall(owner, insert)
+	require.NoError(t, err)
+	for name, actor := range denied {
+		_, err = fdb.DeleteChatClientPendingCalls(actor, chat.ID)
+		require.True(t, dbauthz.IsNotAuthorizedError(err), "%s deletes all: %v", name, err)
+	}
+	n, err = fdb.DeleteChatClientPendingCalls(owner, chat.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
 }

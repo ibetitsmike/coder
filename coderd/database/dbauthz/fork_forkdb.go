@@ -483,6 +483,14 @@ func (f *forkQuerier) DeleteChatClientPendingCall(ctx context.Context, arg forkd
 	return f.db.DeleteChatClientPendingCall(ctx, arg)
 }
 
+// DeleteChatClientPendingCalls authorizes as an update of the owning chat.
+func (f *forkQuerier) DeleteChatClientPendingCalls(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, chatID); err != nil {
+		return 0, err
+	}
+	return f.db.DeleteChatClientPendingCalls(ctx, chatID)
+}
+
 // GetChatClientPendingCall returns the private effective input that the
 // hooks produced, which the transcript does not show, so like secret answers
 // it requires update access to the owning chat, not read access.

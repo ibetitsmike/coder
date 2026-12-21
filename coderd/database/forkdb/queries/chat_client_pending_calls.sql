@@ -37,3 +37,10 @@ DELETE FROM chat_client_pending_calls
 WHERE chat_id = @chat_id::uuid
     AND assistant_message_id = @assistant_message_id::bigint
     AND provider_call_id = @provider_call_id::text;
+
+-- DeleteChatClientPendingCalls removes every pending row of a chat, those of
+-- deleted messages too. It reads no args, so a row dbcrypt cannot decrypt
+-- does not block it.
+-- name: DeleteChatClientPendingCalls :execrows
+DELETE FROM chat_client_pending_calls
+WHERE chat_id = @chat_id::uuid;

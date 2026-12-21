@@ -467,6 +467,11 @@ func (f forkQueryMetricsStore) DeleteChatClientPendingCall(ctx context.Context, 
 	return f.s.DeleteChatClientPendingCall(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) DeleteChatClientPendingCalls(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	defer f.observe(ctx, "DeleteChatClientPendingCalls", time.Now())
+	return f.s.DeleteChatClientPendingCalls(ctx, chatID)
+}
+
 func (f forkQueryMetricsStore) GetChatClientPendingCall(ctx context.Context, arg forkdb.GetChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
 	defer f.observe(ctx, "GetChatClientPendingCall", time.Now())
 	return f.s.GetChatClientPendingCall(ctx, arg)

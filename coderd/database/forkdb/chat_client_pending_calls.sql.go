@@ -36,6 +36,22 @@ func (q *Queries) DeleteChatClientPendingCall(ctx context.Context, arg DeleteCha
 	return result.RowsAffected()
 }
 
+const deleteChatClientPendingCalls = `-- name: DeleteChatClientPendingCalls :execrows
+DELETE FROM chat_client_pending_calls
+WHERE chat_id = $1::uuid
+`
+
+// DeleteChatClientPendingCalls removes every pending row of a chat, those of
+// deleted messages too. It reads no args, so a row dbcrypt cannot decrypt
+// does not block it.
+func (q *Queries) DeleteChatClientPendingCalls(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteChatClientPendingCalls, chatID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getChatClientPendingCall = `-- name: GetChatClientPendingCall :one
 SELECT p.chat_id, p.assistant_message_id, p.provider_call_id, p.tool_name, p.args, p.args_key_id, p.original_input_digest, p.created_at
 FROM chat_client_pending_calls p

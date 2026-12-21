@@ -198,6 +198,47 @@ func TestChatClientPendingCallLifecycle(t *testing.T) {
 	require.Zero(t, count(chat.ID), "deleting the chat removes its rows")
 }
 
+// TestDeleteChatClientPendingCalls proves the chat-wide delete removes every
+// row of the chat, the row of a deleted message too, and keeps the rows of
+// other chats.
+func TestDeleteChatClientPendingCalls(t *testing.T) {
+	t.Parallel()
+
+	db, _, sqlDB := dbtestutil.NewDBWithSQLDB(t)
+	fdb := mustFrom(t, db)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	chat := wakeupTestChat(t, db)
+	other := wakeupTestChat(t, db)
+	count := func(chatID any) (n int) {
+		t.Helper()
+		require.NoError(t, sqlDB.QueryRowContext(ctx, "SELECT count(*) FROM chat_client_pending_calls WHERE chat_id = $1", chatID).Scan(&n))
+		return n
+	}
+	insert := func(c database.Chat) database.ChatMessage {
+		t.Helper()
+		msg := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: c.ID, Role: database.ChatMessageRoleAssistant})
+		_, err := fdb.InsertChatClientPendingCall(ctx, pendingCallParams(c, msg, `{}`))
+		require.NoError(t, err)
+		return msg
+	}
+
+	insert(chat)
+	deleted := insert(chat)
+	_, err := sqlDB.ExecContext(ctx, "UPDATE chat_messages SET deleted = true WHERE id = $1", deleted.ID)
+	require.NoError(t, err)
+	insert(other)
+
+	n, err := fdb.DeleteChatClientPendingCalls(ctx, chat.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	require.Zero(t, count(chat.ID))
+	require.Equal(t, 1, count(other.ID), "the rows of another chat stay")
+
+	n, err = fdb.DeleteChatClientPendingCalls(ctx, chat.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 0, n, "a second delete removes nothing")
+}
+
 // TestValidateChatClientPendingCallArgs proves the Go validator, which
 // dbcrypt runs before it encrypts the args, accepts exactly what the
 // plaintext CHECK accepts.
