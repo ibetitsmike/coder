@@ -103,7 +103,8 @@ func forkCLIUncertainResult(inv forkCLIInvocation, message string) forkclitool.C
 }
 
 // deny records a call that policy refused. The caller returns its own fresh
-// refusal, never the outcome the journal holds for the request ID.
+// refusal, never the outcome the journal holds for the request ID. A failed
+// write is only logged, so it may leave no denial for a retry to replay.
 func (j *forkCLIJournalScope) deny(ctx context.Context, inv forkCLIInvocation, refusal *forkclitool.Error) {
 	if _, err := j.journal.Deny(ctx, j.start(inv), refusal); err != nil {
 		j.Logger.Debug(ctx, "record refused script tool call", slog.F("request_id", inv.RequestID), slog.Error(err))
@@ -169,7 +170,9 @@ func (j *forkCLIJournalScope) begin(ctx context.Context, inv forkCLIInvocation) 
 }
 
 // finish stops renewing and records the outcome. An outcome the journal
-// does not take is returned as uncertain, as a retry would read it.
+// does not take is returned as uncertain to this caller. A retry may read
+// something else: the result already recorded, or busy while a write that
+// failed before commit leaves the lease live.
 func (c *forkCLIJournalClaim) finish(result forkclitool.CallResult) forkclitool.CallResult {
 	c.stopRenew()
 	// A renewal that failed was logged and canceled the call. The outcome
