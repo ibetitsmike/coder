@@ -112,56 +112,106 @@ type ForkCompleteClientPendingInput struct {
 // inserts one tool result under the bash name and the provider call ID,
 // with the output and error flag of the result, and returns the chat to
 // running as CompleteRequiresAction does, all in the transaction of the
-// caller. It leaves the queue as it is and runs no hook. No error holds
-// the args.
+// caller. A call that ForkClaimClientPending claimed is refused: only
+// ForkFinishClientPending answers it. It leaves the queue as it is and runs
+// no hook. No error holds the args.
 func (tx *Tx) ForkCompleteClientPending(input ForkCompleteClientPendingInput) (CompleteRequiresActionResult, error) {
-	chat, from, err := tx.requireFromAllowed(TransitionCompleteRequiresAction, input.Snapshot)
+	chat, from, pending, err := tx.forkRequireClientPendingBinding(input.Snapshot, forkClientPendingBinding{
+		chatID:              input.ChatID,
+		assistantMessageID:  input.AssistantMessageID,
+		providerCallID:      input.ProviderCallID,
+		originalInputDigest: input.OriginalInputDigest,
+		toolName:            input.ToolName,
+		args:                input.Args,
+	})
 	if err != nil {
 		return CompleteRequiresActionResult{}, err
+	}
+	if pending.marker.PostClaimID.Valid {
+		return CompleteRequiresActionResult{}, newTransitionErrorWithCause(TransitionCompleteRequiresAction, from,
+			ErrInvalidState, "the pending client call is claimed")
+	}
+	return tx.forkAnswerClientPending(chat, from, pending, input.CreatedBy, input.ModelConfigID, input.Results, nil)
+}
+
+// forkClientPendingBinding is the pending call a caller read and showed its
+// client: the chat, the assistant message, the provider call ID, the digest
+// of the persisted input, the name of the dynamic tool and the effective
+// input.
+type forkClientPendingBinding struct {
+	chatID              uuid.UUID
+	assistantMessageID  int64
+	providerCallID      string
+	originalInputDigest []byte
+	toolName            string
+	args                string
+}
+
+// forkRequireClientPendingBinding applies the matrix of
+// [Tx.CompleteRequiresAction] and returns the pending call of the locked
+// chat when it is the call of binding. The snapshot must be the locked
+// chat and the chat of binding. The last live assistant message must hold
+// the sole unanswered bash call that ForkEnterClientPending checks, with a
+// marker and a row that name the call and the digest of its persisted
+// input, and the row must equal binding field by field. Anything else fails
+// with [ErrInvalidState] before any write. It reads the claim of the marker
+// and leaves it to the caller. No error holds the args.
+func (tx *Tx) forkRequireClientPendingBinding(snapshot *ChatSnapshot, binding forkClientPendingBinding) (database.Chat, ExecutionState, forkClientPendingCall, error) {
+	chat, from, err := tx.requireFromAllowed(TransitionCompleteRequiresAction, snapshot)
+	if err != nil {
+		return chat, from, forkClientPendingCall{}, err
 	}
 	invalid := func(message string) error {
 		return newTransitionErrorWithCause(TransitionCompleteRequiresAction, from, ErrInvalidState, message)
 	}
 	if err := tx.forkRequireTxChat(TransitionCompleteRequiresAction, chat, from); err != nil {
-		return CompleteRequiresActionResult{}, err
+		return chat, from, forkClientPendingCall{}, err
 	}
-	if chat.ID != input.ChatID {
-		return CompleteRequiresActionResult{}, invalid("the pending client call is for another chat")
+	if chat.ID != binding.chatID {
+		return chat, from, forkClientPendingCall{}, invalid("the pending client call is for another chat")
 	}
 	pending, ok, err := tx.forkClientPendingLookup(chat)
 	if err != nil {
-		return CompleteRequiresActionResult{}, err
+		return chat, from, forkClientPendingCall{}, err
 	}
-	if !ok || (!pending.hasRow && !pending.hasMarker) {
-		return CompleteRequiresActionResult{}, invalid("no pending client call")
+	var refusal string
+	switch {
+	case !ok || (!pending.hasRow && !pending.hasMarker):
+		refusal = "no pending client call"
+	case !pending.hasMarker:
+		refusal = "the pending client call has no marker"
+	case !pending.markerMatches():
+		refusal = "the pending client marker does not match its call"
+	case !pending.hasRow:
+		refusal = "the pending client call has no row"
+	case !pending.rowMatches():
+		refusal = "the pending client row does not match its call"
+	case pending.messageID != binding.assistantMessageID ||
+		pending.row.ProviderCallID != binding.providerCallID ||
+		subtle.ConstantTimeCompare(pending.row.OriginalInputDigest, binding.originalInputDigest) != 1 ||
+		pending.row.ToolName != binding.toolName ||
+		pending.row.Args != binding.args:
+		refusal = "the pending client call is not the submitted call"
 	}
-	if !pending.hasMarker {
-		return CompleteRequiresActionResult{}, invalid("the pending client call has no marker")
+	if refusal != "" {
+		return chat, from, forkClientPendingCall{}, invalid(refusal)
 	}
-	if !pending.markerMatches() {
-		return CompleteRequiresActionResult{}, invalid("the pending client marker does not match its call")
-	}
-	if !pending.hasRow {
-		return CompleteRequiresActionResult{}, invalid("the pending client call has no row")
-	}
-	if !pending.rowMatches() {
-		return CompleteRequiresActionResult{}, invalid("the pending client row does not match its call")
-	}
-	if pending.messageID != input.AssistantMessageID ||
-		pending.row.ProviderCallID != input.ProviderCallID ||
-		subtle.ConstantTimeCompare(pending.row.OriginalInputDigest, input.OriginalInputDigest) != 1 ||
-		pending.row.ToolName != input.ToolName ||
-		pending.row.Args != input.Args {
-		return CompleteRequiresActionResult{}, invalid("the pending client call is not the submitted call")
-	}
+	return chat, from, pending, nil
+}
+
+// forkAnswerClientPending validates the results for the call of pending,
+// deletes its row and marker, each of which must delete exactly one row,
+// inserts one tool result under the bash name and the provider call ID
+// followed by suffix, and returns the chat to running with no deadline.
+func (tx *Tx) forkAnswerClientPending(chat database.Chat, from ExecutionState, pending forkClientPendingCall, createdBy, modelConfigID uuid.UUID, results []ToolResultInput, suffix []Message) (CompleteRequiresActionResult, error) {
 	calls := map[string]string{pending.call.ToolCallID: forkClientPendingBashTool}
-	if bad := ValidateToolResults(input.Results, calls); bad != nil {
+	if bad := ValidateToolResults(results, calls); bad != nil {
 		return CompleteRequiresActionResult{}, newTransitionErrorWithCause(
 			TransitionCompleteRequiresAction, from, bad,
 			toolResultTransitionMessage(bad.Cause),
 		)
 	}
-	result := input.Results[0]
+	result := results[0]
 	if err := tx.forkDeleteClientPending(pending); err != nil {
 		return CompleteRequiresActionResult{}, err
 	}
@@ -175,14 +225,15 @@ func (tx *Tx) ForkCompleteClientPending(input ForkCompleteClientPendingInput) (C
 	if err != nil {
 		return CompleteRequiresActionResult{}, xerrors.Errorf("marshal tool result: %w", err)
 	}
-	inserted, err := tx.insertMessages([]Message{{
+	messages := append([]Message{{
 		Role:           database.ChatMessageRoleTool,
 		Content:        raw,
 		Visibility:     database.ChatMessageVisibilityBoth,
-		CreatedBy:      uuid.NullUUID{UUID: input.CreatedBy, Valid: true},
-		ModelConfigID:  uuid.NullUUID{UUID: input.ModelConfigID, Valid: true},
+		CreatedBy:      uuid.NullUUID{UUID: createdBy, Valid: true},
+		ModelConfigID:  uuid.NullUUID{UUID: modelConfigID, Valid: true},
 		ContentVersion: chatprompt.CurrentContentVersion,
-	}})
+	}}, suffix...)
+	inserted, err := tx.insertMessages(messages)
 	if err != nil {
 		return CompleteRequiresActionResult{}, xerrors.Errorf("insert tool result: %w", err)
 	}
