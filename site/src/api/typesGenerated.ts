@@ -3343,6 +3343,34 @@ export interface ChatHookNoticePart {
 	readonly text: string;
 }
 
+// From codersdk/fork_chat_message_parts.go
+/**
+ * ChatInlineCommentPayload is the version 1 payload of an inline-comment
+ * part.
+ */
+export interface ChatInlineCommentPayload {
+	/**
+	 * The message that holds the quoted span.
+	 */
+	readonly source_message_id: number;
+	/**
+	 * The index of the quoted part in the source message.
+	 */
+	readonly source_part_index: number;
+	/**
+	 * Which occurrence of the quote in the source part it is, counted from 1.
+	 */
+	readonly occurrence: number;
+	/**
+	 * The span as it was when the comment was written.
+	 */
+	readonly quote: string;
+	/**
+	 * The user's comment on the span.
+	 */
+	readonly comment: string;
+}
+
 // From codersdk/chats.go
 /**
  * ChatInputPart is a single user input part for creating a chat.
@@ -3382,12 +3410,17 @@ export interface ChatInputPart {
 	 */
 	readonly skill_source?: ChatSkillSource;
 	readonly skill_name?: string;
+	/**
+	 * Fork: set only when Type is ChatInputPartTypeInlineComment.
+	 */
+	readonly inline_comment?: ChatInlineCommentPayload;
 }
 
 // From codersdk/chats.go
 export type ChatInputPartType =
 	| "file"
 	| "file-reference"
+	| "inline-comment"
 	| "skill-invocation"
 	| "text"
 	| "workspace-file-reference";
@@ -3395,6 +3428,7 @@ export type ChatInputPartType =
 export const ChatInputPartTypes: ChatInputPartType[] = [
 	"file",
 	"file-reference",
+	"inline-comment",
 	"skill-invocation",
 	"text",
 	"workspace-file-reference",
@@ -4054,6 +4088,39 @@ export const ChatOverviewSectionIDMaxLength = 32;
  */
 export const ChatOverviewSectionOrderMaxEntries = 16;
 
+// From codersdk/fork_chat_message_parts.go
+export type ChatPartAudience = "model" | "shared" | "user";
+
+export const ChatPartAudiences: ChatPartAudience[] = [
+	"model",
+	"shared",
+	"user",
+];
+
+// From codersdk/fork_chat_message_parts.go
+export type ChatPartKind = "inline-comment" | "question-answer";
+
+export const ChatPartKinds: ChatPartKind[] = [
+	"inline-comment",
+	"question-answer",
+];
+
+// From codersdk/fork_chat_message_parts.go
+export type ChatPartOrigin =
+	| "agent"
+	| "automation"
+	| "delegation"
+	| "external"
+	| "user";
+
+export const ChatPartOrigins: ChatPartOrigin[] = [
+	"agent",
+	"automation",
+	"delegation",
+	"external",
+	"user",
+];
+
 // From codersdk/chats.go
 /**
  * ChatPersonalModelOverride is a resolved user personal model override.
@@ -4358,6 +4425,14 @@ export interface ChatPromptsResponse {
 	readonly prompts: readonly ChatPrompt[];
 }
 
+// From codersdk/fork_chat_part_readers.go
+/**
+ * ChatProtectedAnswerWithheld replaces the text of a question-answer part
+ * that indicates a secret answer but does not decode as a valid one.
+ */
+export const ChatProtectedAnswerWithheld =
+	"A protected answer to an ask_user_question call was withheld.";
+
 // From codersdk/chats.go
 /**
  * ChatProviderConfig is an admin-managed provider configuration.
@@ -4401,6 +4476,40 @@ export interface ChatQuestion {
 	 */
 	readonly secret?: boolean;
 }
+
+// From codersdk/fork_chat_message_parts.go
+/**
+ * ChatQuestionAnswerPayload is the version 1 payload of a question-answer
+ * part. It never holds the value of a secret answer.
+ */
+export interface ChatQuestionAnswerPayload {
+	/**
+	 * The ask_user_question call that the part answers.
+	 */
+	readonly tool_call_id: string;
+	/**
+	 * The answer as the user wrote it, or the server's report of a decline.
+	 * On a secret answer it is always ChatSecretAnswerReport.
+	 */
+	readonly body?: string;
+	/**
+	 * Set when the user answered with a secret value, which is stored
+	 * outside chat messages.
+	 */
+	readonly secret?: boolean;
+	/**
+	 * Set when the user declined to answer.
+	 */
+	readonly declined?: boolean;
+}
+
+// From codersdk/fork_chat_message_parts.go
+/**
+ * ChatQuestionAnswerPrefix starts the fallback of every question-answer
+ * part and every legacy answer. ask_user_question tells the model to expect
+ * it.
+ */
+export const ChatQuestionAnswerPrefix = "Answer to ask_user_question call ";
 
 // From codersdk/fork_chat_questions.go
 /**
@@ -4716,6 +4825,26 @@ export interface ChatTextPart {
 	 * than its answer. Only providers that label their output set it.
 	 */
 	readonly narration?: boolean;
+	/**
+	 * The structured payload kind.
+	 */
+	readonly kind?: ChatPartKind;
+	/**
+	 * The payload version of the kind, starting at 1.
+	 */
+	readonly kind_version?: number;
+	/**
+	 * The payload of the kind at the version, as raw JSON.
+	 */
+	readonly payload?: unknown;
+	/**
+	 * Who the content came from. Only the server sets it.
+	 */
+	readonly origin?: ChatPartOrigin;
+	/**
+	 * Who may see the part. Empty means shared.
+	 */
+	readonly audience?: ChatPartAudience;
 }
 
 // From codersdk/chats.go
@@ -6828,14 +6957,17 @@ export type Experiment =
 	| "fork-cursor-skills"
 	| "fork-family-messages"
 	| "fork-html-attachments"
+	| "fork-mcp-schema-compat"
 	| "fork-nested-subagents"
 	| "fork-pinned-skills"
 	| "fork-plugin-packs"
 	| "fork-sandbox-provisioner"
+	| "fork-secret-warnings"
 	| "fork-subagent-isolation"
 	| "fork-task-tool"
 	| "fork-token-budget"
 	| "fork-tool-ordering"
+	| "fork-versioned-parts"
 	| "fork-view-image"
 	| "fork-workflows"
 	| "mcp-server-http"
@@ -6931,14 +7063,17 @@ export const Experiments: Experiment[] = [
 	"fork-cursor-skills",
 	"fork-family-messages",
 	"fork-html-attachments",
+	"fork-mcp-schema-compat",
 	"fork-nested-subagents",
 	"fork-pinned-skills",
 	"fork-plugin-packs",
 	"fork-sandbox-provisioner",
+	"fork-secret-warnings",
 	"fork-subagent-isolation",
 	"fork-task-tool",
 	"fork-token-budget",
 	"fork-tool-ordering",
+	"fork-versioned-parts",
 	"fork-view-image",
 	"fork-workflows",
 	"mcp-server-http",

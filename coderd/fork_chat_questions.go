@@ -189,7 +189,7 @@ func (api *API) postChatSecretAnswer(rw http.ResponseWriter, r *http.Request) {
 	_, err = api.sendChatMessage(chatd.WithSecretAnswerReport(ctx, toolCallID), apiKey.UserID, chat, codersdk.CreateChatMessageRequest{
 		Content: []codersdk.ChatInputPart{{
 			Type: codersdk.ChatInputPartTypeText,
-			Text: questionAnswerPrefix + toolCallID + ":\nThe user gave a secret answer. Write {{secret:" + toolCallID + "}} where the value belongs in execute, write_file or edit_files input.",
+			Text: questionAnswerPrefix + toolCallID + ":\n" + codersdk.ChatSecretAnswerReport(toolCallID),
 		}},
 	})
 	if errors.Is(err, chatd.ErrSecretAnswerNotPending) {
@@ -240,7 +240,7 @@ func (api *API) declineSecretQuestion(ctx context.Context, rw http.ResponseWrite
 	_, err = api.sendChatMessage(chatd.WithSecretAnswerDecline(ctx, req.ToolCallID), userID, chat, codersdk.CreateChatMessageRequest{
 		Content: []codersdk.ChatInputPart{{
 			Type: codersdk.ChatInputPartTypeText,
-			Text: questionAnswerPrefix + req.ToolCallID + ":\nThe user declined to give a secret answer. Ask again without the secret option if the value is not sensitive, or continue without it.",
+			Text: questionAnswerPrefix + req.ToolCallID + ":\n" + codersdk.ChatSecretAnswerDeclineReport(),
 		}},
 	})
 	if errors.Is(err, chatd.ErrSecretAnswerNotPending) {
@@ -332,6 +332,9 @@ func secretAnswerQueued(ctx context.Context, db database.Store, chatID uuid.UUID
 	prefix := questionAnswerPrefix + toolCallID + ":"
 	for _, message := range messages {
 		for _, part := range db2sdk.ChatQueuedMessage(message).Content {
+			if part.Type == codersdk.ChatMessagePartTypeText && part.PartOrigin() != "" && part.PartOrigin() != codersdk.ChatPartOriginUser {
+				continue
+			}
 			if part.Type == codersdk.ChatMessagePartTypeText && strings.HasPrefix(part.Text, prefix) {
 				return true, nil
 			}
