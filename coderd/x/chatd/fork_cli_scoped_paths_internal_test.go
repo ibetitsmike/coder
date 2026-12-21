@@ -30,6 +30,17 @@ func newForkCLIPathTool(name string) forkCLIFakeTool {
 	return tool
 }
 
+// forkCLICancelingSlot admits a call and ends its context, as a script that
+// stops right after admission does.
+type forkCLICancelingSlot struct{ cancel context.CancelFunc }
+
+func (s forkCLICancelingSlot) admit(ctx context.Context, _ fantasy.ToolCallContent) (forkCLIAdmission, *forkclitool.Error) {
+	s.cancel()
+	return forkCLIAdmission{ctx: ctx}, nil
+}
+
+func (forkCLICancelingSlot) settle(fantasy.ToolResultContent, error) {}
+
 // TestForkCLIDispatchTouchedPathsOverride shows that a hook override A->B
 // leaves B as the evidence, as the transcript row of a model call does, so
 // the rule scoped to B is the one a later turn would attach.
@@ -264,6 +275,25 @@ func TestForkCLIDispatchTouchedPathsNone(t *testing.T) {
 
 		requireForkCLIError(t, outcome, forkclitool.CallCanceled, forkclitool.ErrorCanceled)
 		require.Empty(t, tool.calls())
+		require.Nil(t, outcome.touchedPaths)
+	})
+
+	// The context ends after the hooks admitted the call and before the
+	// handler runs, so ExecuteLocalTools stops before it stamps a start.
+	t.Run("CanceledBeforeRun", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitShort))
+		tool := newForkCLIPathTool("read_file")
+		d := newForkCLITestDispatcher(t, nil, tool)
+		schedule := func(fantasy.AgentTool, fantasy.ToolCallContent, bool) forkCLISlot {
+			return forkCLICancelingSlot{cancel: cancel}
+		}
+
+		outcome := d.dispatch(ctx, forkCLITestGrant(t, d), forkCLITestCall("read_file", input), schedule, nil)
+
+		requireForkCLIError(t, outcome, forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+		require.Empty(t, tool.calls())
+		require.Nil(t, outcome.Billed)
 		require.Nil(t, outcome.touchedPaths)
 	})
 
