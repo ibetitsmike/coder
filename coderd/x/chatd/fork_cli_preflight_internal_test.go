@@ -107,6 +107,7 @@ func TestForkCLIPreflightShellStates(t *testing.T) {
 		{name: "Discovery", command: "coder tool list", kind: forkCLIForegroundDiscovery},
 		{name: "ServerControl", command: "coder tool create_workspace", kind: forkCLIForegroundControl, route: forkCLIControlServer, id: "builtin:create_workspace"},
 		{name: "ClientControl", command: `coder tool client_tool --json '{}'`, kind: forkCLIForegroundControl, route: forkCLIControlClient, id: "dynamic:client_tool"},
+		{name: "Bootstrap", command: "coder tool list_templates --query go", kind: forkCLIForegroundBootstrap, route: forkCLIControlServer, id: "builtin:list_templates"},
 	}
 	for _, state := range states {
 		for _, tc := range commands {
@@ -125,6 +126,10 @@ func TestForkCLIPreflightShellStates(t *testing.T) {
 				if state.ready && kind != forkCLIForegroundControl {
 					kind = forkCLIForegroundScript
 				}
+				route, id := tc.route, tc.id
+				if kind == forkCLIForegroundScript {
+					route, id = "", ""
+				}
 				if refusal, ok := state.refusals[tc.name]; ok {
 					requireForkCLIPlanRefused(t, call, plan, refusal)
 					require.Empty(t, f.consumer.recorded())
@@ -133,11 +138,83 @@ func TestForkCLIPreflightShellStates(t *testing.T) {
 					require.Nil(t, plan.Preflight.Result)
 					require.Equal(t, call, plan.Preflight.Call)
 					require.Equal(t, kind, plan.Decision.Kind)
-					require.Equal(t, tc.route, plan.Decision.Route)
-					require.Equal(t, tc.id, plan.Decision.Entry.ID)
+					require.Equal(t, route, plan.Decision.Route)
+					require.Equal(t, id, plan.Decision.Entry.ID)
 					require.Len(t, f.consumer.recorded(), 1)
 				}
 				requireForkCLINoneRan(t, f.tools)
+			})
+		}
+	}
+}
+
+// TestForkCLIPreflightBootstrapRefusals runs the real Pre on list_templates
+// calls that are refused in a turn that offers a shell it cannot use. A
+// literal call keeps its own refusal, which a shell would not fix, and a
+// call that needs a shell gets the shell state. No hook runs for either.
+func TestForkCLIPreflightBootstrapRefusals(t *testing.T) {
+	t.Parallel()
+	const (
+		usage      = "usage: the tool's flags are not valid"
+		standalone = "standalone_required: list_templates must run in the foreground; omit async_after_ms 0"
+		invalid    = "invalid_input: list_templates input does not match its schema; run coder tool list_templates --help"
+	)
+	states := []struct {
+		name  string
+		shell forkCLIShellState
+		text  string
+	}{
+		{name: "Detached", shell: forkCLIShellDetached, text: "unavailable: this chat has no workspace attached"},
+		{name: "Stopped", shell: forkCLIShellStopped, text: "unavailable: the workspace is stopped"},
+		{name: "Outdated", shell: forkCLIShellOutdated, text: "version_mismatch: the workspace agent does not support " + forkclitool.Version},
+		{name: "Unknown", shell: forkCLIShellUnknown, text: "unavailable: the workspace shell is not available"},
+	}
+	commands := []struct {
+		name    string
+		command string
+		async   string
+		// refusal is the call's own refusal, or empty when the call needs a
+		// shell and gets the shell state.
+		refusal string
+	}{
+		{name: "BadFlag", command: "coder tool list_templates --bogus x", refusal: usage},
+		{name: "BadFlagValue", command: "coder tool list_templates --page x", refusal: usage},
+		{name: "ImmediateBackground", command: "coder tool list_templates", async: "0", refusal: standalone},
+		{name: "WrongType", command: `coder tool list_templates --json '{"page":"x"}'`, refusal: invalid},
+		{name: "Stdin", command: "coder tool list_templates --json -"},
+		{name: "File", command: "coder tool list_templates --json @in.json"},
+		{name: "Ampersand", command: "coder tool list_templates &"},
+		{name: "Pipe", command: "coder tool list_templates | head"},
+		{name: "Script", command: "ls"},
+		{name: "WorkspaceTool", command: "coder tool read_file --path a.txt"},
+	}
+	for _, state := range states {
+		for _, tc := range commands {
+			t.Run(state.name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				ctx := testutil.Context(t, testutil.WaitShort)
+				f := newForkCLIPreflightFixture(t, nil, nil)
+				require.True(t, f.snap.permitsShell())
+				input := forkCLIShellJSON(t, tc.command)
+				if tc.async != "" {
+					input = strings.TrimSuffix(input, "}") + `,"async_after_ms":` + tc.async + "}"
+				}
+				call := forkCLIBashCall(input)
+
+				plan := f.snap.preflightShell(ctx, f.hooks, state.shell, call)
+
+				text := tc.refusal
+				if text == "" {
+					text = state.text
+				}
+				requireForkCLIPlanRefused(t, call, plan, text)
+				require.Empty(t, f.consumer.recorded())
+				requireForkCLINoneRan(t, f.tools)
+
+				// A ready shell takes every one of them as a script.
+				ready := f.snap.preflightShell(ctx, f.hooks, forkCLIShellReady, call)
+				require.Nil(t, ready.Preflight.Result)
+				require.Equal(t, forkCLIForegroundScript, ready.Decision.Kind)
 			})
 		}
 	}
@@ -190,6 +267,34 @@ func TestForkCLIPreflightRewrite(t *testing.T) {
 		{name: "ControlToInvalidInput", shell: forkCLIShellDetached, command: "coder tool ask_user_question --question a", override: `{"command":"coder tool ask_user_question"}`, refusal: string(forkclitool.ErrorInvalidInput)},
 		{name: "ControlToPolicyDenied", shell: forkCLIShellDetached, command: "coder tool create_workspace", override: `{"command":"coder tool create_workspace # curl"}`, refusal: "network tools are not allowed"},
 		{name: "DiscoveryToControl", shell: forkCLIShellDetached, command: "coder tool list", override: `{"command":"coder tool create_workspace"}`, refusal: "the rewrite changes how the call runs"},
+		{name: "BootstrapToControl", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool create_workspace"}`, refusal: "the rewrite changes how the call runs"},
+		{name: "ControlToBootstrap", shell: forkCLIShellDetached, command: "coder tool create_workspace", override: `{"command":"coder tool list_templates"}`, refusal: "the rewrite changes how the call runs"},
+		{name: "DiscoveryToBootstrap", shell: forkCLIShellDetached, command: "coder tool list", override: `{"command":"coder tool list_templates"}`, refusal: "the rewrite changes how the call runs"},
+		{name: "BootstrapToDiscovery", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool list"}`, refusal: "the rewrite changes how the call runs"},
+		{name: "BootstrapToScript", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"ls"}`, refusal: "no workspace attached"},
+		{name: "BootstrapToAmpersand", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool list_templates &"}`, refusal: "no workspace attached"},
+		{name: "BootstrapToWorkspaceTool", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool read_file --path a"}`, refusal: "no workspace attached"},
+		// This turn offers a shell it cannot use. A rewrite that is still a
+		// literal list_templates call keeps its own refusal, which a shell
+		// would not fix.
+		{name: "BootstrapToBackground", shell: forkCLIShellStopped, command: "coder tool list_templates", override: `{"command":"coder tool list_templates","run_in_background":true}`, refusal: "standalone_required: list_templates must run in the foreground; omit async_after_ms 0"},
+		{name: "BootstrapToBadFlag", shell: forkCLIShellOutdated, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --bogus x"}`, refusal: "usage: the tool's flags are not valid"},
+		{name: "BootstrapToInvalidInput", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --page x"}`, refusal: "usage: the tool's flags are not valid"},
+		{name: "BootstrapToWrongType", shell: forkCLIShellUnknown, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --json '{\"page\":\"x\"}'"}`, refusal: "invalid_input: list_templates input does not match its schema; run coder tool list_templates --help"},
+		// Input from stdin or a file needs a shell.
+		{name: "BootstrapToStdin", shell: forkCLIShellStopped, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --json -"}`, refusal: "unavailable: the workspace is stopped"},
+		{name: "BootstrapToFile", shell: forkCLIShellOutdated, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --json @in.json"}`, refusal: "version_mismatch: the workspace agent does not support"},
+		{name: "BootstrapToPolicyDenied", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool list_templates # curl"}`, refusal: "network tools are not allowed"},
+		{
+			name: "BootstrapInput", shell: forkCLIShellDetached, command: "coder tool list_templates --query a",
+			override: `{"command":"coder tool list_templates --query b"}`, kind: forkCLIForegroundBootstrap, input: `{"query":"b"}`,
+			want: forkCLIShellInput{Command: "coder tool list_templates --query b", Description: "d"},
+		},
+		{
+			name: "BootstrapThreshold", shell: forkCLIShellStopped, command: "coder tool list_templates", async: "5000",
+			override: `{"command":"coder tool list_templates","timeout":"10s"}`, kind: forkCLIForegroundBootstrap, input: `{}`,
+			want: forkCLIShellInput{Command: "coder tool list_templates", Description: "d", AsyncAfterMS: forkCLIAsync(10000)},
+		},
 		{
 			name: "ControlInput", shell: forkCLIShellDetached, command: "coder tool ask_user_question --question a",
 			override: `{"command":"coder tool ask_user_question --question b"}`, kind: forkCLIForegroundControl, input: `{"question":"b"}`,
