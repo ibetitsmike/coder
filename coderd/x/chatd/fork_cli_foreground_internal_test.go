@@ -275,10 +275,14 @@ func TestForkCLIForegroundTurnRestrictions(t *testing.T) {
 		{name: "ClassifiedStandalone", command: "coder tool read_file --path a", route: forkCLIControlServer, setup: func(d *forkCLIDispatcher) {
 			d.Classify = standaloneAll
 		}},
-		{name: "StandaloneMCP", command: `coder tool mcp_tool --json '{}'`, code: forkclitool.ErrorUnavailable,
-			setup: func(d *forkCLIDispatcher) { d.Classify = standaloneAll }},
-		{name: "StandaloneWorkspaceMCP", command: `coder tool workspace_mcp_tool --json '{}'`, code: forkclitool.ErrorUnavailable,
-			setup: func(d *forkCLIDispatcher) { d.Classify = standaloneAll }},
+		{
+			name: "StandaloneMCP", command: `coder tool mcp_tool --json '{}'`, code: forkclitool.ErrorUnavailable,
+			setup: func(d *forkCLIDispatcher) { d.Classify = standaloneAll },
+		},
+		{
+			name: "StandaloneWorkspaceMCP", command: `coder tool workspace_mcp_tool --json '{}'`, code: forkclitool.ErrorUnavailable,
+			setup: func(d *forkCLIDispatcher) { d.Classify = standaloneAll },
+		},
 		{name: "NotOffered", command: "coder tool create_workspace", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) {
 			delete(d.Env.BuiltinToolNames, "create_workspace")
 		}},
