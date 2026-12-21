@@ -166,6 +166,10 @@ func TestForkCLIClientPendingEnter(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, e.call.ToolCallID, row.ProviderCallID)
 	require.Equal(t, "sdk_tool", row.ToolName)
+	marker, ok := store.marker(t, e.msg)
+	require.True(t, ok)
+	require.Equal(t, e.call.ToolCallID, marker.ProviderCallID)
+	require.Equal(t, row.OriginalInputDigest, marker.OriginalInputDigest)
 	history := store.history(t, e.chat.ID)
 	inMemory, err := e.f.snap.clientPending(forkCLIPendingHistory(t, []fantasy.ToolCallContent{e.call}), e.call, e.plan)
 	require.NoError(t, err)
@@ -173,8 +177,8 @@ func TestForkCLIClientPendingEnter(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, forkCLIClientPendingCall{AssistantMessageID: e.msg.ID, Client: inMemory, Persisted: forkCLIPersistedCall(t, history)}, reloaded)
 
-	// The exact retry keeps the state, the deadline and the row. Its
-	// Update still bumps the snapshot version.
+	// The exact retry keeps the state, the deadline, the row and the
+	// marker. Its Update still bumps the snapshot version.
 	retried, err := e.enter(ctx)
 	require.NoError(t, err)
 	require.Equal(t, chat.SnapshotVersion+1, retried.SnapshotVersion)
@@ -183,6 +187,9 @@ func TestForkCLIClientPendingEnter(t *testing.T) {
 	again, ok := store.row(t, e.msg)
 	require.True(t, ok)
 	require.Equal(t, row, again)
+	markerAgain, ok := store.marker(t, e.msg)
+	require.True(t, ok)
+	require.Equal(t, marker, markerAgain)
 
 	// The hooks ran once, in preflightShell, and nothing ran on the server.
 	require.Len(t, e.f.consumer.recorded(), 1)
@@ -190,22 +197,45 @@ func TestForkCLIClientPendingEnter(t *testing.T) {
 }
 
 // TestForkCLIClientPendingEnterExactRow enters requires_action on a
-// running chat whose message holds the exact row already, as after a crash
-// between two attempts of the same task, and keeps that row.
+// running chat whose message holds the exact row already, with or without
+// its marker, as after a crash between two attempts of the same task, and
+// keeps what it holds.
 func TestForkCLIClientPendingEnterExactRow(t *testing.T) {
 	t.Parallel()
 	store := newForkCLIPendingDB(t)
-	ctx := testutil.Context(t, testutil.WaitLong)
-	e := store.enterFixture(t)
-	first, err := store.fdb.InsertChatClientPendingCall(ctx, store.exactRow(t, e))
-	require.NoError(t, err)
+	for _, withMarker := range []bool{false, true} {
+		name := "RowOnly"
+		if withMarker {
+			name = "RowAndMarker"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			e := store.enterFixture(t)
+			params := store.exactRow(t, e)
+			first, err := store.fdb.InsertChatClientPendingCall(ctx, params)
+			require.NoError(t, err)
+			var firstMarker forkdb.ChatClientPendingMarker
+			if withMarker {
+				firstMarker, err = store.fdb.InsertChatClientPendingMarker(ctx, forkCLIMarkerParams(params))
+				require.NoError(t, err)
+			}
 
-	got, err := e.enter(ctx)
-	require.NoError(t, err)
-	require.Equal(t, database.ChatStatusRequiresAction, got.Status)
-	row, ok := store.row(t, e.msg)
-	require.True(t, ok)
-	require.Equal(t, first, row)
+			got, err := e.enter(ctx)
+			require.NoError(t, err)
+			require.Equal(t, database.ChatStatusRequiresAction, got.Status)
+			row, ok := store.row(t, e.msg)
+			require.True(t, ok)
+			require.Equal(t, first, row)
+			marker, ok := store.marker(t, e.msg)
+			require.True(t, ok)
+			require.Equal(t, e.call.ToolCallID, marker.ProviderCallID)
+			require.Equal(t, first.OriginalInputDigest, marker.OriginalInputDigest)
+			if withMarker {
+				require.Equal(t, firstMarker, marker)
+			}
+		})
+	}
 }
 
 // TestForkCLIClientPendingEnterRejects changes nothing when the fence, the
@@ -323,6 +353,46 @@ func TestForkCLIClientPendingEnterRejects(t *testing.T) {
 			store.replaceRow(t, store.exactRow(t, *e), conflict)
 			return true
 		}},
+		// dbcrypt deleted the payload and kept the marker. The entry does
+		// not insert the payload again, and its insert rolls back.
+		{name: "PayloadDeletedWhileRunning", wantErr: "the call has a pending marker without its row", setup: func(t *testing.T, e *forkCLIEnterFixture) bool {
+			params := store.exactRow(t, *e)
+			store.insertPending(t, params)
+			store.deleteRow(t, params)
+			return false
+		}},
+		{name: "PayloadDeletedWhileRequiresAction", wantErr: "the chat requires action without the pending row", setup: func(t *testing.T, e *forkCLIEnterFixture) bool {
+			ctx := testutil.Context(t, testutil.WaitShort)
+			_, err := e.enter(ctx)
+			require.NoError(t, err)
+			store.deleteRow(t, store.exactRow(t, *e))
+			return false
+		}},
+		// The retry does not insert a marker that the first entry lost.
+		{name: "RequiresActionWithoutMarker", wantErr: "the chat requires action without the pending marker", setup: func(t *testing.T, e *forkCLIEnterFixture) bool {
+			ctx := testutil.Context(t, testutil.WaitShort)
+			_, err := e.enter(ctx)
+			require.NoError(t, err)
+			store.deleteMarker(t, store.exactRow(t, *e))
+			return true
+		}},
+		{name: "ConflictingMarkerWhileRunning", wantErr: "the call has a conflicting pending marker", setup: func(t *testing.T, e *forkCLIEnterFixture) bool {
+			params := store.exactRow(t, *e)
+			store.insertPending(t, params)
+			store.replaceMarker(t, params, func(p *forkdb.InsertChatClientPendingCallParams) {
+				p.OriginalInputDigest = forkCLIDigest("other")
+			})
+			return true
+		}},
+		{name: "ConflictingMarkerWhileRequiresAction", wantErr: "the call has a conflicting pending marker", setup: func(t *testing.T, e *forkCLIEnterFixture) bool {
+			ctx := testutil.Context(t, testutil.WaitShort)
+			_, err := e.enter(ctx)
+			require.NoError(t, err)
+			store.replaceMarker(t, store.exactRow(t, *e), func(p *forkdb.InsertChatClientPendingCallParams) {
+				p.ProviderCallID = "call_else"
+			})
+			return true
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -334,6 +404,7 @@ func TestForkCLIClientPendingEnterRejects(t *testing.T) {
 			want := store.reload(t, e.chat.ID)
 			wantRow, hadRow := store.row(t, msg)
 			require.Equal(t, keep, hadRow)
+			wantMarker, hadMarker := store.marker(t, msg)
 
 			_, err := e.enter(ctx)
 
@@ -344,6 +415,9 @@ func TestForkCLIClientPendingEnterRejects(t *testing.T) {
 			gotRow, hasRow := store.row(t, msg)
 			require.Equal(t, hadRow, hasRow)
 			require.Equal(t, wantRow, gotRow)
+			gotMarker, hasMarker := store.marker(t, msg)
+			require.Equal(t, hadMarker, hasMarker)
+			require.Equal(t, wantMarker, gotMarker)
 			require.Len(t, e.f.consumer.recorded(), 1)
 			requireForkCLINoneRan(t, e.f.tools)
 		})
@@ -373,14 +447,17 @@ func TestForkCLIClientPendingEnterDirectPath(t *testing.T) {
 			return enter(tx, snapshot)
 		})
 	}
-	insert := func(t *testing.T, msg database.ChatMessage, providerCallID string, digest []byte) {
-		t.Helper()
-		ctx := testutil.Context(t, testutil.WaitShort)
-		_, err := store.fdb.InsertChatClientPendingCall(ctx, forkdb.InsertChatClientPendingCallParams{
+	// rowParams is a row of providerCallID on msg with digest.
+	rowParams := func(msg database.ChatMessage, providerCallID string, digest []byte) forkdb.InsertChatClientPendingCallParams {
+		return forkdb.InsertChatClientPendingCallParams{
 			ChatID: msg.ChatID, AssistantMessageID: msg.ID, ProviderCallID: providerCallID,
 			ToolName: "sdk_tool", Args: `{"name":"a","count":1}`, OriginalInputDigest: digest, Now: time.Now(),
-		})
-		require.NoError(t, err)
+		}
+	}
+	// insert inserts the row and the marker of providerCallID on msg.
+	insert := func(t *testing.T, msg database.ChatMessage, providerCallID string, digest []byte) {
+		t.Helper()
+		store.insertPending(t, rowParams(msg, providerCallID, digest))
 	}
 	// persisted is the digest of the input of callID as the store holds msg.
 	persisted := func(t *testing.T, msg database.ChatMessage, callID string) []byte {
@@ -400,10 +477,18 @@ func TestForkCLIClientPendingEnterDirectPath(t *testing.T) {
 		require.FailNow(t, "the message does not hold the call")
 		return nil
 	}
-	// pin inserts the row of callID with the digest of its persisted input.
-	pin := func(t *testing.T, msg database.ChatMessage, callID string) {
+	// pin inserts the row and the marker of callID with the digest of its
+	// persisted input and returns the row.
+	pin := func(t *testing.T, msg database.ChatMessage, callID string) forkdb.InsertChatClientPendingCallParams {
 		t.Helper()
-		insert(t, msg, callID, persisted(t, msg, callID))
+		params := rowParams(msg, callID, persisted(t, msg, callID))
+		store.insertPending(t, params)
+		return params
+	}
+	bashOnly := func(t *testing.T, chat database.Chat) forkdb.InsertChatClientPendingCallParams {
+		t.Helper()
+		call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand))
+		return pin(t, store.assistant(t, chat.ID, call), call.ToolCallID)
 	}
 	sdkCall := func() fantasy.ToolCallContent {
 		return fantasy.ToolCallContent{ToolCallID: uuid.NewString(), ToolName: "sdk_tool", Input: `{"name":"a","count":1}`}
@@ -413,10 +498,8 @@ func TestForkCLIClientPendingEnterDirectPath(t *testing.T) {
 	t.Run("DirectRefusesClientRow", func(t *testing.T) {
 		t.Parallel()
 		e := store.enterFixture(t)
-		ctx := testutil.Context(t, testutil.WaitShort)
-		_, err := store.fdb.InsertChatClientPendingCall(ctx, store.exactRow(t, e))
-		require.NoError(t, err)
-		_, err = attempt(t, e.chat.ID, enterDirect)
+		store.insertPending(t, store.exactRow(t, e))
+		_, err := attempt(t, e.chat.ID, enterDirect)
 		require.ErrorContains(t, err, "no pending dynamic tool calls")
 		require.Equal(t, database.ChatStatusRunning, store.reload(t, e.chat.ID).Status)
 	})
@@ -483,6 +566,18 @@ func TestForkCLIClientPendingEnterDirectPath(t *testing.T) {
 			require.NotEqual(t, persisted(t, msg, call.ToolCallID), forkCLIDigest(call.Input))
 			insert(t, msg, call.ToolCallID, forkCLIDigest(call.Input))
 		}},
+		// Both the row and the marker must name the call.
+		{name: "RowWithoutMarker", setup: func(t *testing.T, chat database.Chat) {
+			store.deleteMarker(t, bashOnly(t, chat))
+		}},
+		{name: "MarkerWithoutRow", setup: func(t *testing.T, chat database.Chat) {
+			store.deleteRow(t, bashOnly(t, chat))
+		}},
+		{name: "MarkerForOtherInput", setup: func(t *testing.T, chat database.Chat) {
+			store.replaceMarker(t, bashOnly(t, chat), func(p *forkdb.InsertChatClientPendingCallParams) {
+				p.OriginalInputDigest = forkCLIDigest("other")
+			})
+		}},
 		{name: "RowOnEarlierStep", setup: func(t *testing.T, chat database.Chat) {
 			call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand))
 			msg := store.assistant(t, chat.ID, call)
@@ -517,8 +612,7 @@ func TestForkCLIClientPendingEnterDirectPath(t *testing.T) {
 	t.Run("ForkEntersOnRow", func(t *testing.T) {
 		t.Parallel()
 		chat := store.dynamicChat(t, newForkCLISDKTool())
-		call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIEnterCommand))
-		pin(t, store.assistant(t, chat.ID, call), call.ToolCallID)
+		bashOnly(t, chat)
 		store.run(t, chat.ID)
 		got, err := attempt(t, chat.ID, enterFork)
 		require.NoError(t, err)

@@ -135,15 +135,16 @@ func (s *forkCLISnapshot) clientPendingRow(ctx context.Context, db database.Stor
 }
 
 // reloadClientPending rebuilds the pending client control action of a chat
-// from its row. chatID must be the chat of the snapshot, and messages is
-// its history as the store returns it. The call must be the persisted call
-// of forkCLIClientPendingOriginal, the row must name its provider call ID
-// and the digest of its input, the args must be a valid JSON object and the
-// tool must still be a client control action of this snapshot under the
-// same name. A missing row, a row that fails to decrypt and every mismatch
-// are errors, so the caller replays nothing and fabricates no result. It
-// runs no hook and decides no command again: the row records what the
-// preflight decided. No error holds the args. It has no caller yet.
+// from its marker and its row. chatID must be the chat of the snapshot, and
+// messages is its history as the store returns it. The call must be the
+// persisted call of forkCLIClientPendingOriginal, the marker and the row
+// must both name its provider call ID and the digest of its input, the
+// args must be a valid JSON object and the tool must still be a client
+// control action of this snapshot under the same name. A missing marker or
+// row, a row that fails to decrypt and every mismatch are errors, so the
+// caller replays nothing and fabricates no result. It runs no hook and
+// decides no command again: the row records what the preflight decided.
+// No error holds the args. It has no caller yet.
 func (s *forkCLISnapshot) reloadClientPending(ctx context.Context, fdb forkdb.Store, chatID uuid.UUID, messages []database.ChatMessage) (forkCLIClientPendingCall, error) {
 	if err := s.pendingChat(chatID); err != nil {
 		return forkCLIClientPendingCall{}, err
@@ -151,6 +152,20 @@ func (s *forkCLISnapshot) reloadClientPending(ctx context.Context, fdb forkdb.St
 	messageID, persisted, err := forkCLIClientPendingOriginal(chatID, messages)
 	if err != nil {
 		return forkCLIClientPendingCall{}, err
+	}
+	digest := forkCLIClientPendingDigest(persisted.Input)
+	marker, err := fdb.GetChatClientPendingMarker(ctx, forkdb.GetChatClientPendingMarkerParams{ChatID: chatID, AssistantMessageID: messageID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return forkCLIClientPendingCall{}, xerrors.New("the bash call has no pending marker")
+	}
+	if err != nil {
+		return forkCLIClientPendingCall{}, xerrors.Errorf("get the pending marker: %w", err)
+	}
+	if marker.ChatID != chatID || marker.AssistantMessageID != messageID || marker.ProviderCallID != persisted.ToolCallID {
+		return forkCLIClientPendingCall{}, xerrors.New("the pending marker is for another call")
+	}
+	if subtle.ConstantTimeCompare(marker.OriginalInputDigest, digest) != 1 {
+		return forkCLIClientPendingCall{}, xerrors.New("the pending marker is for another input of the call")
 	}
 	row, err := fdb.GetChatClientPendingCall(ctx, forkdb.GetChatClientPendingCallParams{ChatID: chatID, AssistantMessageID: messageID})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -162,7 +177,7 @@ func (s *forkCLISnapshot) reloadClientPending(ctx context.Context, fdb forkdb.St
 	if row.ChatID != chatID || row.AssistantMessageID != messageID || row.ProviderCallID != persisted.ToolCallID {
 		return forkCLIClientPendingCall{}, xerrors.New("the pending row is for another call")
 	}
-	if subtle.ConstantTimeCompare(row.OriginalInputDigest, forkCLIClientPendingDigest(persisted.Input)) != 1 {
+	if subtle.ConstantTimeCompare(row.OriginalInputDigest, digest) != 1 {
 		return forkCLIClientPendingCall{}, xerrors.New("the pending row is for another input of the call")
 	}
 	if err := forkdb.ValidateChatClientPendingCallArgs(row.Args); err != nil {
