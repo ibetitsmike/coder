@@ -16,9 +16,12 @@ import (
 // it, and the name and parsed input of the effective dynamic tool, never the
 // bash input. messages is the history the call came from. The call must be
 // the only tool call of the last assistant message, checked before answered
-// calls are dropped, and must still be unanswered. Nothing runs, nothing is
-// written and the history is not changed, so a result for the pending call
-// has nowhere to go yet. It has no caller yet.
+// calls are dropped, and must still be unanswered. The plan must come from
+// preflightShell of this snapshot for this call with the same original
+// input, so a plan for another command or turn under the same ID projects
+// nothing. Nothing runs, nothing is written and the history is not
+// changed, so a result for the pending call has nowhere to go yet. It has
+// no caller yet.
 func (s *forkCLISnapshot) clientPending(messages []database.ChatMessage, call fantasy.ToolCallContent, plan forkCLIShellPlan) (pendingDynamicToolCall, error) {
 	if call.ToolName != forkCLIBashToolName || call.ToolCallID == "" {
 		return pendingDynamicToolCall{}, xerrors.New("the call is not a bash call")
@@ -39,7 +42,11 @@ func (s *forkCLISnapshot) clientPending(messages []database.ChatMessage, call fa
 	if plan.Preflight.Result != nil || plan.Preflight.Err != nil {
 		return pendingDynamicToolCall{}, xerrors.New("the call's preflight did not admit it")
 	}
-	if plan.Preflight.Call.ToolCallID != call.ToolCallID || plan.Preflight.Call.ToolName != call.ToolName {
+	if plan.origin != s {
+		return pendingDynamicToolCall{}, xerrors.New("the plan is from another snapshot")
+	}
+	if original := plan.original; original.ToolCallID != call.ToolCallID || original.ToolName != call.ToolName || original.Input != call.Input ||
+		plan.Preflight.Call.ToolCallID != call.ToolCallID || plan.Preflight.Call.ToolName != call.ToolName {
 		return pendingDynamicToolCall{}, xerrors.New("the plan is for another call")
 	}
 	decision := plan.Decision

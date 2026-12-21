@@ -67,10 +67,13 @@ func (s *forkCLISDKTool) recorded() []forkCLISDKArgs {
 
 // newForkCLIClientPendingFixture is the preflight fixture with the SDK
 // tool added through appendDynamicTools, as a turn adds a chat's dynamic
-// tools.
-func newForkCLIClientPendingFixture(t *testing.T, sdk *forkCLISDKTool, respond func(forkCLIHookEvent) (int, string)) forkCLIPreflightFixture {
+// tools. It also returns the dispatcher, which takes another snapshot of
+// the same tools.
+func newForkCLIClientPendingFixture(t *testing.T, sdk *forkCLISDKTool, respond func(forkCLIHookEvent) (int, string)) (forkCLIPreflightFixture, *forkCLIDispatcher) {
 	t.Helper()
-	return newForkCLIPreflightFixture(t, respond, func(d *forkCLIDispatcher) {
+	var dispatcher *forkCLIDispatcher
+	f := newForkCLIPreflightFixture(t, respond, func(d *forkCLIDispatcher) {
+		dispatcher = d
 		raw, err := json.Marshal([]codersdk.DynamicTool{sdk.tool})
 		require.NoError(t, err)
 		tools, names, err := appendDynamicTools(context.Background(), slogtest.Make(t, nil), d.Env.Tools,
@@ -80,6 +83,7 @@ func newForkCLIClientPendingFixture(t *testing.T, sdk *forkCLISDKTool, respond f
 		d.Env.Tools = tools
 		d.Env.DynamicToolNames["sdk_tool"] = true
 	})
+	return f, dispatcher
 }
 
 // forkCLIPendingHistory is an assistant message with calls, followed by a
@@ -161,7 +165,7 @@ func TestForkCLIClientPendingParity(t *testing.T) {
 					return http.StatusOK, forkCLIAllowOverride(forkCLIOverrideCommand(t, tc.override))
 				}
 			}
-			f := newForkCLIClientPendingFixture(t, sdk, respond)
+			f, _ := newForkCLIClientPendingFixture(t, sdk, respond)
 			dynamicNames := f.snap.env.DynamicToolNames
 
 			direct := fantasy.ToolCallContent{ToolCallID: "call_direct", ToolName: "sdk_tool", Input: want}
@@ -178,6 +182,8 @@ func TestForkCLIClientPendingParity(t *testing.T) {
 
 			pending, err := f.snap.clientPending(history, call, plan)
 			require.NoError(t, err)
+			// The hooks ran once, in preflightShell, and not again.
+			require.Len(t, f.consumer.recorded(), 1)
 			require.Equal(t, call.ToolCallID, pending.ToolCallID)
 			require.Equal(t, directPending[0].ToolName, pending.ToolName)
 			require.JSONEq(t, directPending[0].Args, pending.Args)
@@ -222,13 +228,15 @@ func TestForkCLIClientPendingRejects(t *testing.T) {
 	t.Parallel()
 	const command = `coder tool sdk_tool --json '{"name":"b","count":2}'`
 	type input struct {
-		snap    *forkCLISnapshot
-		history []database.ChatMessage
-		call    fantasy.ToolCallContent
-		plan    forkCLIShellPlan
+		dispatcher *forkCLIDispatcher
+		snap       *forkCLISnapshot
+		history    []database.ChatMessage
+		call       fantasy.ToolCallContent
+		plan       forkCLIShellPlan
 	}
 	other := fantasy.ToolCallContent{ToolCallID: "call_other", ToolName: "read_file", Input: `{"path":"a"}`}
 	sibling := fantasy.ToolCallContent{ToolCallID: "call_sibling", ToolName: "sdk_tool", Input: `{"name":"c","count":3}`}
+	rewrite := forkCLIAllowOverride(forkCLIOverrideCommand(t, `coder tool sdk_tool --json '{"name":"z","count":9}'`))
 	cases := []struct {
 		name     string
 		command  string
@@ -262,6 +270,37 @@ func TestForkCLIClientPendingRejects(t *testing.T) {
 		}},
 		{name: "OtherInput", mutate: func(t *testing.T, in *input) {
 			in.call.Input = forkCLIShellJSON(t, `coder tool sdk_tool --json '{"name":"z","count":9}'`)
+		}},
+		// The same ID with another original command, in the history and
+		// in the call, must not take the plan of the first command.
+		{name: "SameIDOtherOriginal", mutate: func(t *testing.T, in *input) {
+			in.call.Input = forkCLIShellJSON(t, `coder tool sdk_tool --json '{"name":"z","count":9}'`)
+			in.history = forkCLIPendingHistory(t, []fantasy.ToolCallContent{in.call})
+		}},
+		// Nor may a call whose original input is the rewritten input of
+		// the plan.
+		{name: "SameIDRewrittenAsOriginal", respond: func(forkCLIHookEvent) (int, string) {
+			return http.StatusOK, rewrite
+		}, mutate: func(t *testing.T, in *input) {
+			require.NotEqual(t, in.call.Input, in.plan.Preflight.Call.Input)
+			in.call.Input = in.plan.Preflight.Call.Input
+			in.history = forkCLIPendingHistory(t, []fantasy.ToolCallContent{in.call})
+		}},
+		// The plan's original call keeps its ID when the rest moves to
+		// another one.
+		{name: "SameInputOtherID", mutate: func(t *testing.T, in *input) {
+			in.call.ToolCallID, in.plan.Preflight.Call.ToolCallID = "call_else", "call_else"
+			in.history = forkCLIPendingHistory(t, []fantasy.ToolCallContent{in.call})
+		}},
+		// Another snapshot of the same tools did not make the plan.
+		{name: "OtherSnapshot", mutate: func(t *testing.T, in *input) {
+			snap, err := in.dispatcher.snapshot()
+			require.NoError(t, err)
+			require.Equal(t, in.snap.digest, snap.digest)
+			in.snap = snap
+		}},
+		{name: "PlanNotFromPreflight", mutate: func(_ *testing.T, in *input) {
+			in.plan = forkCLIShellPlan{Preflight: in.plan.Preflight, Decision: in.plan.Decision}
 		}},
 		{name: "PlanForOtherCall", mutate: func(_ *testing.T, in *input) { in.plan.Preflight.Call.ToolCallID = "call_else" }},
 		{name: "NotBash", mutate: func(t *testing.T, in *input) {
@@ -317,7 +356,7 @@ func TestForkCLIClientPendingRejects(t *testing.T) {
 			if tc.canceled {
 				cancel()
 			}
-			f := newForkCLIClientPendingFixture(t, newForkCLISDKTool(), tc.respond)
+			f, dispatcher := newForkCLIClientPendingFixture(t, newForkCLISDKTool(), tc.respond)
 			cmd := command
 			if tc.command != "" {
 				cmd = tc.command
@@ -327,7 +366,7 @@ func TestForkCLIClientPendingRejects(t *testing.T) {
 				shell = tc.shell
 			}
 			call := forkCLIBashCall(forkCLIShellJSON(t, cmd))
-			in := input{snap: f.snap, call: call, plan: f.snap.preflightShell(ctx, f.hooks, shell, call)}
+			in := input{dispatcher: dispatcher, snap: f.snap, call: call, plan: f.snap.preflightShell(ctx, f.hooks, shell, call)}
 			in.history = forkCLIPendingHistory(t, []fantasy.ToolCallContent{call})
 			if tc.mutate != nil {
 				require.Equal(t, forkCLIControlClient, in.plan.Decision.Route, "the case must start from an admitted client action")
