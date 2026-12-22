@@ -610,8 +610,8 @@ func (s *taskStarter) cancelDeletedToolCalls(
 	for i := range deleted {
 		deleted[i].Deleted = false
 	}
-	calls, ids := s.cancelableToolCallsFromHistory(ctx, chat, deleted)
-	s.cancelUnresolvedToolCalls(ctx, chat, calls, ids)
+	calls, ids, messageID := s.cancelableToolCallsFromHistory(ctx, chat, deleted)
+	s.cancelUnresolvedToolCalls(ctx, chat, messageID, calls, ids)
 	return nil
 }
 

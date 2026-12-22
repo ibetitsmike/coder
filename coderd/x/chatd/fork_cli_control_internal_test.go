@@ -105,7 +105,6 @@ func TestForkCLIControlRuns(t *testing.T) {
 	)
 	billing := &forkCLITestBilling{}
 	call := c.call(t, `coder tool create_workspace --json '{}'`)
-	call.ToolID = "builtin:create_workspace"
 	call.Publish = func(_ codersdk.ChatMessageRole, part codersdk.ChatMessagePart) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -221,9 +220,6 @@ func TestForkCLIControlRefuses(t *testing.T) {
 		}},
 		{name: "Compound", code: forkclitool.ErrorStandalone, edit: func(t *testing.T, _ forkCLIControlFixture, call *forkCLIControlCall) {
 			call.Call.Input = forkCLIShellJSON(t, `coder tool create_workspace && echo ok`)
-		}},
-		{name: "OtherTool", code: forkclitool.ErrorUnavailable, edit: func(_ *testing.T, _ forkCLIControlFixture, call *forkCLIControlCall) {
-			call.ToolID = "builtin:" + forkCLIListTemplates
 		}},
 		{name: "BadInput", code: forkclitool.ErrorInvalidInput, edit: func(_ *testing.T, _ forkCLIControlFixture, call *forkCLIControlCall) {
 			call.Call.Input = `{"command":1}`

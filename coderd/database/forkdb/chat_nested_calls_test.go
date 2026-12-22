@@ -1,6 +1,7 @@
 package forkdb_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -261,6 +262,121 @@ func TestChatNestedCallEvents(t *testing.T) {
 		"SELECT (SELECT count(*) FROM chat_nested_calls WHERE chat_id = $1) + (SELECT count(*) FROM chat_nested_call_events WHERE chat_id = $1) + (SELECT count(*) FROM chat_nested_call_cursors WHERE chat_id = $1)",
 		chat.ID).Scan(&left))
 	require.Zero(t, left)
+}
+
+// TestChatNestedCallEventLockOrder proves an append outside a transaction
+// waits for a transaction that holds the chat row lock and appends its own
+// event, instead of taking the cursor row first and deadlocking with it.
+func TestChatNestedCallEventLockOrder(t *testing.T) {
+	t.Parallel()
+
+	db, _, sqlDB := dbtestutil.NewDBWithSQLDB(t)
+	fdb := mustFrom(t, db)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	now := dbtime.Now()
+	chat := wakeupTestChat(t, db)
+	msg := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
+	a := nestedCallParams(chat, msg, now)
+	b := nestedCallParams(chat, msg, now)
+	for _, p := range []forkdb.InsertChatNestedCallParams{a, b} {
+		_, err := fdb.InsertChatNestedCall(ctx, p)
+		require.NoError(t, err)
+	}
+	// The first event creates the cursor row, so both appends below take
+	// the update path that locks it.
+	_, err := fdb.AppendChatNestedCallEvent(ctx, forkdb.AppendChatNestedCallEventParams{
+		ChatID: chat.ID, RequestID: a.RequestID, Seq: 1, State: "started", Fence: 1, Now: now,
+	})
+	require.NoError(t, err)
+
+	var outside forkdb.ChatNestedCallEvent
+	outsideDone := make(chan error, 1)
+	var inside forkdb.ChatNestedCallEvent
+	err = forkdb.InTx(db, func(tx database.Store, ftx forkdb.Store) error {
+		if _, err := tx.GetChatByIDForUpdate(ctx, chat.ID); err != nil {
+			return err
+		}
+		go func() {
+			var err error
+			outside, err = fdb.AppendChatNestedCallEvent(ctx, forkdb.AppendChatNestedCallEventParams{
+				ChatID: chat.ID, RequestID: a.RequestID, Seq: 2, State: "completed", Fence: 1, Now: now,
+			})
+			outsideDone <- err
+		}()
+		testutil.Eventually(ctx, t, func(ctx context.Context) bool {
+			var waiting int
+			err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock'
+					AND query LIKE '%name: AppendChatNestedCallEvent%'`).Scan(&waiting)
+			return err == nil && waiting > 0
+		}, testutil.IntervalFast, "the outside append waits for the chat row")
+		var err error
+		inside, err = ftx.AppendChatNestedCallEvent(ctx, forkdb.AppendChatNestedCallEventParams{
+			ChatID: chat.ID, RequestID: b.RequestID, Seq: 1, State: "started", Fence: 1, Now: now,
+		})
+		return err
+	}, nil)
+	require.NoError(t, err)
+	require.NoError(t, testutil.RequireReceive(ctx, t, outsideDone))
+	require.Equal(t, int64(2), inside.ChatSeq, "the lock holder appends first")
+	require.Equal(t, int64(3), outside.ChatSeq)
+}
+
+// TestChatNestedCallForUpdateLockOrder proves a journal write that starts
+// with GetChatNestedCallForUpdate waits for a claim that holds the chat row
+// instead of taking the call row first. The old query locked the call row
+// first, so this pair of transactions deadlocked.
+func TestChatNestedCallForUpdateLockOrder(t *testing.T) {
+	t.Parallel()
+
+	db, _, sqlDB := dbtestutil.NewDBWithSQLDB(t)
+	fdb := mustFrom(t, db)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	now := dbtime.Now()
+	chat := wakeupTestChat(t, db)
+	msg := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
+	call := nestedCallParams(chat, msg, now)
+	_, err := fdb.InsertChatNestedCall(ctx, call)
+	require.NoError(t, err)
+	key := forkdb.GetChatNestedCallForUpdateParams{RequestID: call.RequestID, ChatID: chat.ID}
+
+	// The outside writer follows the finish path: lock the call, then
+	// append its event, which locks the chat row and the cursor.
+	outsideDone := make(chan error, 1)
+	err = forkdb.InTx(db, func(tx database.Store, ftx forkdb.Store) error {
+		if _, err := tx.GetChatByIDForUpdate(ctx, chat.ID); err != nil {
+			return err
+		}
+		go func() {
+			outsideDone <- forkdb.InTx(db, func(_ database.Store, otx forkdb.Store) error {
+				if _, err := otx.GetChatNestedCallForUpdate(ctx, key); err != nil {
+					return err
+				}
+				_, err := otx.AppendChatNestedCallEvent(ctx, forkdb.AppendChatNestedCallEventParams{
+					ChatID: chat.ID, RequestID: call.RequestID, Seq: 1, State: "completed", Fence: 1, Now: now,
+				})
+				return err
+			}, nil)
+		}()
+		testutil.Eventually(ctx, t, func(ctx context.Context) bool {
+			var waiting int
+			err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock'
+					AND (query LIKE '%name: GetChatNestedCallForUpdate%'
+						OR query LIKE '%name: AppendChatNestedCallEvent%')`).Scan(&waiting)
+			return err == nil && waiting > 0
+		}, testutil.IntervalFast, "the outside writer waits for the chat row")
+		_, err := ftx.GetChatNestedCallForUpdate(ctx, key)
+		return err
+	}, nil)
+	require.NoError(t, err, "the claim locks the call while it holds the chat")
+	require.NoError(t, testutil.RequireReceive(ctx, t, outsideDone))
+
+	// A missing call or a missing chat still returns no row.
+	_, err = fdb.GetChatNestedCallForUpdate(ctx, forkdb.GetChatNestedCallForUpdateParams{RequestID: uuid.New(), ChatID: chat.ID})
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	_, err = fdb.GetChatNestedCallForUpdate(ctx, forkdb.GetChatNestedCallForUpdateParams{RequestID: call.RequestID, ChatID: uuid.New()})
+	require.ErrorIs(t, err, sql.ErrNoRows)
 }
 
 // TestChatNestedCallSweepAndPurge proves the lease sweep lists only open

@@ -74,6 +74,9 @@ type forkCLIParkOptions struct {
 	wrapControl func(fantasy.AgentTool) fantasy.AgentTool
 	// planMode creates the chat in plan mode.
 	planMode bool
+	// script gives the turn the script runtime, so a bash call that is no
+	// literal call runs as a script through conn.
+	script bool
 	// clientType is the chat's client type, the default when empty.
 	clientType database.ChatClientType
 	// webpush receives the server's web pushes.
@@ -212,6 +215,9 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 					Dispatcher: forkCLIDispatcher{Env: unprojected, Classify: classify},
 					Journal:    *opts.control,
 				}
+			}
+			if opts.script {
+				turn.script = &forkCLIScriptRuntime{Dispatcher: forkCLIDispatcher{Env: unprojected, Classify: classify}}
 			}
 			return turn, nil
 		}

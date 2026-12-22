@@ -2,12 +2,14 @@ package forkclijournal_test
 
 import (
 	"math"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
@@ -117,13 +119,16 @@ func TestSweep(t *testing.T) {
 	require.NoError(t, err)
 
 	f.clock.Advance(90 * time.Second)
-	ended, err := f.journal.Sweep(ctx, time.Minute, 10)
+	ended, err := f.journal.Sweep(ctx, slogtest.Make(t, nil), time.Minute, 10)
 	require.NoError(t, err)
 	require.Zero(t, ended, "a reconnect still has time to retry")
 	f.clock.Advance(time.Minute)
-	ended, err = f.journal.Sweep(ctx, time.Minute, 10)
+	ended, err = f.journal.Sweep(ctx, slogtest.Make(t, nil), time.Minute, 10)
 	require.NoError(t, err)
 	require.Equal(t, 2, ended)
+	ended, err = f.journal.Sweep(ctx, slogtest.Make(t, nil), time.Minute, 10)
+	require.NoError(t, err)
+	require.Zero(t, ended, "an ended call is not listed again")
 
 	_, calls, _, err := f.journal.Snapshot(ctx, f.chat.ID, forkclijournal.Page{}, 10)
 	require.NoError(t, err)
@@ -134,6 +139,59 @@ func TestSweep(t *testing.T) {
 	}
 	require.Equal(t, forkclitool.EventCanceled, got[safe.Key.RequestID])
 	require.Equal(t, forkclitool.EventUncertain, got[unsafe.Key.RequestID])
+	events := f.events(ctx, t)
+	require.Equal(t, []forkclitool.EventState{"started", "canceled"}, states(events, safe.Key.RequestID))
+	require.Equal(t, []forkclitool.EventState{"started", "uncertain"}, states(events, unsafe.Key.RequestID))
+}
+
+// TestSweepConcurrent proves two sweeps at once end a call once, with one
+// event.
+func TestSweepConcurrent(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	s := f.start(`{}`, false)
+	_, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	f.clock.Advance(3 * time.Minute)
+
+	var wg sync.WaitGroup
+	results := make([]int, 2)
+	errs := make([]error, 2)
+	for i := range 2 {
+		wg.Go(func() {
+			results[i], errs[i] = f.journal.Sweep(ctx, slogtest.Make(t, nil), time.Minute, 10)
+		})
+	}
+	wg.Wait()
+	require.NoError(t, errs[0])
+	require.NoError(t, errs[1])
+	require.Equal(t, 1, results[0]+results[1])
+	require.Equal(t, []forkclitool.EventState{"started", "uncertain"}, states(f.events(ctx, t), s.Key.RequestID))
+}
+
+// TestSweepArchived proves a call of an archived chat ends like any other,
+// once, so the sweep does not warn about it on every tick.
+func TestSweepArchived(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	s := f.start(`{}`, false)
+	_, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	_, err = f.db.ArchiveChatByID(ctx, f.chat.ID)
+	require.NoError(t, err)
+	f.clock.Advance(3 * time.Minute)
+
+	sink := testutil.NewFakeSink(t)
+	ended, err := f.journal.Sweep(ctx, sink.Logger(), time.Minute, 10)
+	require.NoError(t, err)
+	require.Equal(t, 1, ended)
+	ended, err = f.journal.Sweep(ctx, sink.Logger(), time.Minute, 10)
+	require.NoError(t, err)
+	require.Zero(t, ended)
+	require.Empty(t, sink.Entries())
+	require.Equal(t, []forkclitool.EventState{"started", "uncertain"}, states(f.events(ctx, t), s.Key.RequestID))
 }
 
 // TestSnapshotPages proves a snapshot larger than one page loses no call:

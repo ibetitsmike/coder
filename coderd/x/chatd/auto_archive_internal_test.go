@@ -282,6 +282,7 @@ func (f *workerTestFixture) archiveWorkerOptions() chatWorkerOptions {
 		StateChannelSize:           16,
 		RunnerManagerChannelSize:   16,
 		AcquisitionWakeChannelSize: 1,
+		ForkJournalSweepInterval:   time.Hour,
 	}
 }
 

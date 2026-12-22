@@ -1312,7 +1312,7 @@ func (b *toolBatch) run(ctx context.Context, localToolCalls []fantasy.ToolCallCo
 			// Record when this tool completed (or panicked).
 			// Captured per call so parallel tools get
 			// accurate individual completion times.
-			completedAt := clockNow(b.opts.Clock)
+			completedAt := forkCompletedAt(executions[i].interval, clockNow(b.opts.Clock))
 			executions[i].interval.End = completedAt
 			if recorder != nil {
 				recorder.RecordComplete(i, completedAt)

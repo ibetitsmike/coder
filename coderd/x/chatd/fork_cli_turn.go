@@ -159,7 +159,11 @@ func (s *taskStarter) forkAdmitCLIStep(
 				continue
 			}
 		}
-		if len(pending) > 1 && !script {
+		// A literal or bootstrap call runs inside the step beside its
+		// siblings. A control action ends or changes the turn, so it runs
+		// alone.
+		stepped := server && (decision.Kind == forkCLIForegroundLiteral || decision.Kind == forkCLIForegroundBootstrap)
+		if len(pending) > 1 && !script && !stepped {
 			side := "client"
 			if server {
 				side = "server"

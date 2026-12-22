@@ -43,6 +43,10 @@ const (
 	// forkCLIScriptUnbridgedNote starts the note of a bash result whose
 	// command names `coder tool` and ran on an agent without the bridge.
 	forkCLIScriptUnbridgedNote = "`coder tool` does not work inside a script on this workspace agent"
+	// forkCLIScriptLiteralHint ends the note of an unbridged bash result. It
+	// tells the model how to run a tool without the bridge.
+	forkCLIScriptLiteralHint = " To call a tool, run one `coder tool` command alone in the bash call, " +
+		"without a pipe and without async_after_ms, and the server runs it."
 	// forkCLIScriptReplayedNote is the note of a bash result whose command
 	// names `coder tool` and whose start found an earlier one: the server
 	// lost the stream of the first start, and tool access with it.
@@ -82,9 +86,9 @@ func forkCLIUnbridgedOf(err error) forkCLIUnbridged {
 func (u forkCLIUnbridged) note() string {
 	switch u {
 	case forkCLIUnbridgedOutdated:
-		return forkCLIScriptUnbridgedNote + ". A restart of the workspace updates the agent."
+		return forkCLIScriptUnbridgedNote + ". A restart of the workspace updates the agent." + forkCLIScriptLiteralHint
 	case forkCLIUnbridgedPlatform:
-		return forkCLIScriptUnbridgedNote + ", because its platform does not support it."
+		return forkCLIScriptUnbridgedNote + ", because its platform does not support it." + forkCLIScriptLiteralHint
 	}
 	return ""
 }
@@ -152,10 +156,12 @@ func forkCLIConnKeyable(conn workspacesdk.AgentConn) bool {
 
 type forkCLIScriptStepKey struct{}
 
-// forkCLIScriptStep is the state the script bash calls of one generation
-// step share. It lives only for the step, in the context that runs its
-// tools. Each bash call leaves a report, and forkPostToolUseResults reads
-// the reports once every call has returned.
+// forkCLIScriptStep is the state the bash calls of one generation step
+// share. It lives only for the step, in the context that runs its tools.
+// Each script bash call leaves a report, and forkPostToolUseResults reads
+// the reports once every call has returned. Literal and bootstrap calls of
+// the step run through its own coordinator, as forkCLIScriptStep.runLiteral
+// describes.
 type forkCLIScriptStep struct {
 	s        *taskStarter
 	prepared turnEnvironment
@@ -171,6 +177,13 @@ type forkCLIScriptStep struct {
 	input     chatWorkerTaskStartInput
 	messageID int64
 	attempt   generationAttempt
+	// coord places the inner calls of the literal calls, so reads run at
+	// the same time and serial tools and calls with the same order key
+	// wait. Nil when the step has no literal call.
+	coord *forkCLICoordinator
+	// chain holds the literal calls by provider call ID, so they enter coord
+	// in call order.
+	chain map[string]*forkCLILiteralLink
 	// fence is the first fence error of a literal call's or a script
 	// call's claim. The step commits nothing after one.
 	fence forkCLIFence
@@ -179,24 +192,36 @@ type forkCLIScriptStep struct {
 	reports map[string]forkCLIScriptReport
 }
 
-// forkCLIScriptReport is what the script of one bash call left for the
-// turn: its calls' hook results, their runtime outside the bash call and
-// the first error that fails the turn.
+// forkCLIScriptReport is what one bash call left for the turn: its inner
+// calls' hook results, their runtime outside the bash call and the first
+// error that fails the turn. skipPost is set for a literal call that did
+// not claim its journal row on this attempt, so the bash post tool use
+// hook does not run for it again.
 type forkCLIScriptReport struct {
 	hookResults []*chathooks.Result
 	uncovered   time.Duration
 	err         error
+	skipPost    bool
 }
 
-// forkCLIScriptContext returns ctx with the script state of the step when
-// the turn has the script runtime and the step has a bash call. Otherwise
-// it returns ctx as it is, and a bash call returns the stub refusal. The
-// returned func ends the step once its tools have returned.
-func (s *taskStarter) forkCLIScriptContext(ctx context.Context, machine *chatstate.ChatMachine, input chatWorkerTaskStartInput, prepared turnEnvironment, decision generationDecision, attempt generationAttempt, _ []fantasy.ToolCallContent) (context.Context, func()) {
-	end := func() {}
+// forkCLIScriptContext returns ctx with the bash state of the step when the
+// step has a script bash call and the turn has the script runtime, or has a
+// literal or bootstrap call. Otherwise it returns ctx as it is, and a bash
+// call returns the stub refusal. allowed are the calls the step runs. The
+// returned func ends the step's literal calls and must run after the step's
+// tools have returned.
+func (s *taskStarter) forkCLIScriptContext(
+	ctx context.Context,
+	machine *chatstate.ChatMachine,
+	input chatWorkerTaskStartInput,
+	prepared turnEnvironment,
+	decision generationDecision,
+	attempt generationAttempt,
+	allowed []fantasy.ToolCallContent,
+) (context.Context, func()) {
 	turn := prepared.forkCLI
-	if turn == nil || turn.script == nil || !forkCLITurnHasBash(prepared) {
-		return ctx, end
+	if turn == nil || !forkCLITurnHasBash(prepared) {
+		return ctx, func() {}
 	}
 	var order []string
 	for _, call := range decision.localToolCalls {
@@ -204,10 +229,16 @@ func (s *taskStarter) forkCLIScriptContext(ctx context.Context, machine *chatsta
 			order = append(order, call.ToolCallID)
 		}
 	}
-	if len(order) == 0 {
-		return ctx, end
+	var literals []string
+	for _, call := range allowed {
+		if turn.isLiteralCall(call) {
+			literals = append(literals, call.ToolCallID)
+		}
 	}
-	return context.WithValue(ctx, forkCLIScriptStepKey{}, &forkCLIScriptStep{
+	if len(order) == 0 || turn.script == nil && len(literals) == 0 {
+		return ctx, func() {}
+	}
+	st := &forkCLIScriptStep{
 		s:        s,
 		prepared: prepared,
 		turn:     turn,
@@ -222,7 +253,16 @@ func (s *taskStarter) forkCLIScriptContext(ctx context.Context, machine *chatsta
 		messageID: decision.toolCallMessageID,
 		attempt:   attempt,
 		reports:   make(map[string]forkCLIScriptReport),
-	}), end
+	}
+	end := func() {}
+	if len(literals) > 0 {
+		// The coordinator only places calls. Nothing calls its Call, so it
+		// needs no dispatcher or grant.
+		st.coord = newForkCLICoordinator(ctx, nil, forkclitool.Grant{}, 1)
+		st.chain = forkCLILiteralChain(literals)
+		end = func() { st.coord.Close() }
+	}
+	return context.WithValue(ctx, forkCLIScriptStepKey{}, st), end
 }
 
 // isScriptCall reports whether call is a bash call that the turn runs as a
@@ -246,6 +286,9 @@ func (t *forkCLITurn) isScriptCall(call fantasy.ToolCallContent) bool {
 // the turn also kills the process this call started. A step that lost its
 // fence leaves the process to the worker that owns the chat now.
 func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fantasy.ToolResponse {
+	if link := st.chain[call.ID]; link != nil {
+		defer link.release()
+	}
 	clock := st.s.opts.Clock
 	start := clock.Now()
 	input, err := forkCLIDecodeShellInput([]byte(call.Input))
@@ -257,6 +300,11 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	}
 	switch decision := st.turn.snap.admitShell(st.turn.shell, input); decision.Kind {
 	case forkCLIForegroundScript:
+		if st.turn.script == nil {
+			return fantasy.NewTextErrorResponse("bash is not available in this chat yet")
+		}
+	case forkCLIForegroundLiteral, forkCLIForegroundBootstrap:
+		return st.runLiteral(ctx, call)
 	case forkCLIForegroundRejected:
 		return fantasy.NewTextErrorResponse(decision.Refusal.Error())
 	default:
@@ -587,13 +635,20 @@ func (s *taskStarter) forkPostToolUseResults(
 		bash[id] = true
 	}
 	content := make([]fantasy.Content, 0, len(outcome.Content))
+	st.mu.Lock()
 	for _, block := range outcome.Content {
 		if result, ok := fantasy.AsContentType[fantasy.ToolResultContent](block); ok && bash[result.ToolCallID] {
+			// A literal call that replayed or never claimed its row ran no
+			// hook on this attempt, so its bash post hook does not run.
+			if st.reports[result.ToolCallID].skipPost {
+				continue
+			}
 			result.ToolName = chattool.ExecuteToolName
 			block = result
 		}
 		content = append(content, block)
 	}
+	st.mu.Unlock()
 	post, postErr := s.server.hooks.PostToolUseResults(ctx, chat, content)
 
 	var results []*chathooks.Result
@@ -626,13 +681,18 @@ func (s *taskStarter) forkCLICancelName(chat database.Chat, name string) string 
 	return name
 }
 
-// forkCLICancelToolCall cancels one call of an interrupted turn, as
-// chattool.CancelToolCall does. A bash call is canceled once. When the
-// agent has no record of it, such as for a control action, it returns an
-// error so the call gets the default interrupt result.
-func (s *taskStarter) forkCLICancelToolCall(ctx context.Context, conn workspacesdk.AgentConn, chat database.Chat, id uuid.UUID, name string) (fantasy.ToolResponse, error) {
+// forkCLICancelToolCall cancels call id of assistant message messageID in
+// an interrupted turn, as chattool.CancelToolCall does. A bash call is
+// canceled once. A literal server call is canceled as the tool it bound,
+// by its journal row. When the agent has no record of a bash call, it
+// returns an error so the call gets the default interrupt result.
+func (s *taskStarter) forkCLICancelToolCall(ctx context.Context, conn workspacesdk.AgentConn, chat database.Chat, messageID int64, call fantasy.ToolCallContent, id uuid.UUID) (fantasy.ToolResponse, error) {
+	name := call.ToolName
 	if name != forkCLIBashToolName || s.forkCLICancelName(chat, name) == name {
 		return chattool.CancelToolCall(ctx, conn, id, name)
+	}
+	if resp, ok, err := s.forkCLICancelLiteral(ctx, conn, chat.ID, messageID, call, id); ok || err != nil {
+		return resp, err
 	}
 	canceled, err := conn.CancelToolCall(ctx, id)
 	if err != nil {

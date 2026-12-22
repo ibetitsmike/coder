@@ -32,8 +32,20 @@ RETURNING *;
 -- name: GetChatNestedCall :one
 SELECT * FROM chat_nested_calls WHERE request_id = @request_id::uuid AND chat_id = @chat_id::uuid;
 
+-- GetChatNestedCallForUpdate locks the chat row before the call row. A fenced
+-- claim locks the chat row FOR UPDATE and then its calls, so every writer
+-- takes the locks in the order chat, call, cursor and cannot deadlock. A
+-- missing chat or call returns no row.
 -- name: GetChatNestedCallForUpdate :one
-SELECT * FROM chat_nested_calls WHERE request_id = @request_id::uuid AND chat_id = @chat_id::uuid FOR UPDATE;
+WITH chat AS (
+    SELECT id FROM chats WHERE id = @chat_id::uuid FOR KEY SHARE
+)
+SELECT chat_nested_calls.*
+FROM chat_nested_calls
+JOIN chat ON chat.id = chat_nested_calls.chat_id
+WHERE chat_nested_calls.request_id = @request_id::uuid
+    AND chat_nested_calls.chat_id = @chat_id::uuid
+FOR UPDATE OF chat_nested_calls;
 
 -- UpdateChatNestedCall writes the next state of a call that the caller read
 -- with GetChatNestedCallForUpdate. It changes the row only while fence still
@@ -129,11 +141,16 @@ WHERE request_id = @request_id::uuid AND chat_id = @chat_id::uuid;
 
 -- AppendChatNestedCallEvent adds one event and takes the next chat_seq of
 -- the chat. The cursor row stays locked until the transaction ends, so the
--- events of a chat commit in chat_seq order.
+-- events of a chat commit in chat_seq order. It takes a key share lock on
+-- the chat row before it takes the cursor row. A fenced claim holds the chat
+-- row lock when it appends its event, so both take the two locks in the
+-- same order and cannot deadlock.
 -- name: AppendChatNestedCallEvent :one
-WITH cursor AS (
+WITH chat AS (
+    SELECT id FROM chats WHERE id = @chat_id::uuid FOR KEY SHARE
+), cursor AS (
     INSERT INTO chat_nested_call_cursors (chat_id, last_seq)
-    VALUES (@chat_id::uuid, 1)
+    SELECT chat.id, 1 FROM chat
     ON CONFLICT (chat_id) DO UPDATE SET last_seq = chat_nested_call_cursors.last_seq + 1
     RETURNING last_seq
 )
