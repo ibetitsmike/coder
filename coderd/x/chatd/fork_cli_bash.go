@@ -15,6 +15,7 @@ import (
 
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
@@ -111,6 +112,10 @@ type forkCLIScriptRuntime struct {
 	// Limits bounds the script's calls. The zero value means
 	// forkCLIScriptDefaultLimits.
 	Limits forkclitool.Limits
+	// Journal, when set, claims each call of a script in the nested call
+	// journal, fenced to the task and generation attempt of the step. The
+	// step fills in the bash call. Nil runs the calls unjournaled.
+	Journal *forkCLIJournalScope
 
 	mu sync.Mutex
 	// unbridged holds the agent connections of the turn that answered a
@@ -179,8 +184,8 @@ type forkCLIScriptStep struct {
 	// chain holds the literal calls by provider call ID, so they enter coord
 	// in call order.
 	chain map[string]*forkCLILiteralLink
-	// fence is the first fence error of a literal call's claim. The step
-	// commits nothing after one.
+	// fence is the first fence error of a literal call's or a script
+	// call's claim. The step commits nothing after one.
 	fence forkCLIFence
 
 	mu      sync.Mutex
@@ -282,7 +287,8 @@ func (t *forkCLITurn) isScriptCall(call fantasy.ToolCallContent) bool {
 //
 // Tool access lasts as long as this call: the bridge closes when execute
 // returns, even when the command keeps running. A script error that fails
-// the turn also kills the process this call started.
+// the turn also kills the process this call started. A step that lost its
+// fence leaves the process to the worker that owns the chat now.
 func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fantasy.ToolResponse {
 	if link := st.chain[call.ID]; link != nil {
 		defer link.release()
@@ -324,12 +330,18 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	if binding.conn == nil {
 		return fantasy.NewTextErrorResponse("the workspace is not available")
 	}
+	if st.fence.Err() != nil {
+		return fantasy.NewTextErrorResponse("the turn moved to another worker")
+	}
 
+	journal, ctx, cancel := st.journal(ctx, binding, id, call.ID)
+	defer cancel()
 	starter := &forkCLIScriptStarter{
 		ctx:        ctx,
 		runtime:    st.turn.script,
 		dispatcher: st.dispatcher(binding, id, call.ID),
 		ttl:        forkCLIScriptTTL(input),
+		journal:    journal,
 	}
 	starter.limits = forkCLIScriptLimits(st.turn.script.Limits, starter.ttl)
 	conn := forkCLIScriptConn{AgentConn: binding.conn, starter: starter}
@@ -351,6 +363,11 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	var report forkCLIBridgeReport
 	if bridge != nil {
 		report = bridge.Close()
+	}
+	if st.fence.Err() != nil {
+		// The step commits nothing, and the worker that owns the chat now
+		// runs the call again and finds the process.
+		return resp
 	}
 
 	result, parsed := forkCLIScriptResult(resp)
@@ -414,6 +431,38 @@ func (st *forkCLIScriptStep) dispatcher(binding workspaceBinding, id uuid.UUID, 
 		ParentCallID:   providerCallID,
 	}
 	return &d
+}
+
+// journal returns the journal scope of one bash call and the context the
+// call runs in, or a nil scope when the turn does not journal its scripts.
+// A claim refused because the task no longer owns the chat or its
+// generation records the step's fence and ends that context, so execute
+// returns and the process keeps running. A call that its script or its
+// timeout canceled, and a claim that failed for another reason, refuse
+// only that call.
+func (st *forkCLIScriptStep) journal(ctx context.Context, binding workspaceBinding, id uuid.UUID, providerCallID string) (*forkCLIJournalScope, context.Context, context.CancelFunc) {
+	base := st.turn.script.Journal
+	if base == nil {
+		return nil, ctx, func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	scope, _ := st.s.forkCLIStepJournal(st.machine, st.input, st.prepared, st.attempt.number, st.messageID, providerCallID, *base)
+	scope.AgentID = binding.agent.ID
+	scope.ProcessID = id.String()
+	claimTx := scope.ClaimTx
+	scope.ClaimTx = func(callCtx context.Context, claim func(forkdb.Store) error) error {
+		var own error
+		err := claimTx(callCtx, func(tx forkdb.Store) error {
+			own = claim(tx)
+			return own
+		})
+		if err != nil && own == nil && callCtx.Err() == nil && forkCLIClaimStopped(err) {
+			st.setFence(err)
+			cancel()
+		}
+		return err
+	}
+	return &scope, ctx, cancel
 }
 
 // kill kills the process group of a bridged process. It runs after the
@@ -487,6 +536,9 @@ type forkCLIScriptStarter struct {
 	dispatcher *forkCLIDispatcher
 	ttl        time.Duration
 	limits     forkclitool.Limits
+	// journal claims the script's calls. It is nil when the turn does not
+	// journal them.
+	journal *forkCLIJournalScope
 
 	mu      sync.Mutex
 	started bool
@@ -532,6 +584,7 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 			Process:    req,
 			TTL:        r.ttl,
 			Limits:     r.limits,
+			Journal:    r.journal,
 		})
 		if err == nil {
 			r.bridge = bridge
@@ -543,7 +596,7 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 			r.unbridged = forkCLIUnbridgedOf(err)
 			r.runtime.rememberUnbridged(conn, r.unbridged)
 			return conn.StartProcess(ctx, req)
-		case errors.Is(err, errForkCLIBridgeUnsupported), errors.As(err, &refusal),
+		case errors.Is(err, errForkCLIBridgeUnsupported), errors.Is(err, errForkCLIBridgeJournal), errors.As(err, &refusal),
 			startCtx.Err() != nil, attempt+1 >= forkCLIScriptStartAttempts:
 			return workspacesdk.StartProcessResponse{}, err
 		}

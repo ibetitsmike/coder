@@ -35,6 +35,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
@@ -296,7 +297,8 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 }
 
 // forkCLIE2ETurnSource gives each turn the script runtime, whose script
-// calls bind under forkCLIBuiltinOnly. The server sets the shell state.
+// calls bind under forkCLIBuiltinOnly and claim in the journal. The server
+// sets the shell state.
 func forkCLIE2ETurnSource(_ context.Context, env *turnEnvironment) (*forkCLITurn, error) {
 	unprojected := *env
 	snap, err := (&forkCLIDispatcher{Env: *env, Classify: forkCLIBuiltinOnly}).snapshot()
@@ -306,9 +308,12 @@ func forkCLIE2ETurnSource(_ context.Context, env *turnEnvironment) (*forkCLITurn
 	proj := buildForkCLICatalog(*env, nil).project()
 	env.Tools, env.ActiveTools, env.ProviderTools = proj.Tools, proj.ActiveTools, proj.ProviderTools
 	return &forkCLITurn{
-		snap:   snap,
-		admit:  forkCLIAllowShell,
-		script: &forkCLIScriptRuntime{Dispatcher: forkCLIDispatcher{Env: unprojected, Classify: forkCLIBuiltinOnly}},
+		snap:  snap,
+		admit: forkCLIAllowShell,
+		script: &forkCLIScriptRuntime{
+			Dispatcher: forkCLIDispatcher{Env: unprojected, Classify: forkCLIBuiltinOnly},
+			Journal:    &forkCLIJournalScope{},
+		},
 	}, nil
 }
 
@@ -384,6 +389,16 @@ func (f *forkCLIE2E) bashResult(t *testing.T) chattool.ExecuteResult {
 	results := f.bashResults(t)
 	require.Len(t, results, 1)
 	return results[0]
+}
+
+// nestedCalls is every journal row of the chat's script calls.
+func (f *forkCLIE2E) nestedCalls(t *testing.T) []forkdb.ChatNestedCall {
+	t.Helper()
+	store, err := forkdb.From(f.db)
+	require.NoError(t, err)
+	rows, err := store.ListChatNestedCalls(f.ctx, forkdb.ListChatNestedCallsParams{ChatID: f.chat.ID, LimitCount: 100})
+	require.NoError(t, err)
+	return rows
 }
 
 // forkCLIE2ENote writes a file with unique content.
@@ -514,6 +529,21 @@ func TestForkCLIE2EForeground(t *testing.T) {
 	require.Equal(t, agenthooks.EventPreToolUse, events[0].Type)
 	require.Equal(t, agenthooks.EventPostToolUse, events[1].Type)
 	require.Contains(t, events[1].Response, content)
+
+	var callID string
+	for _, part := range f.results(t) {
+		if part.ToolName == forkCLIBashToolName {
+			callID = part.ToolCallID
+		}
+	}
+	rows := f.nestedCalls(t)
+	require.Len(t, rows, 1)
+	require.Equal(t, "builtin:read_file", rows[0].ToolID)
+	require.Equal(t, string(forkclitool.EventCompleted), rows[0].State)
+	require.NotEmpty(t, callID)
+	require.Equal(t, callID, rows[0].ProviderCallID)
+	require.Equal(t, f.chat.AgentID, rows[0].AgentID)
+	require.NotEmpty(t, rows[0].ProcessID)
 }
 
 // TestForkCLIE2EDenied runs a script whose call the pre hook denies: the
@@ -724,6 +754,58 @@ func TestForkCLIE2EWorkerLoss(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "run\n", string(runs))
 	require.Len(t, f.streams(), 2)
+}
+
+// TestForkCLIE2ELostFence moves the chat's generation on while a script
+// runs, as a new attempt does. The worker that ran the bash call refuses
+// the script's next call without running it, leaves the process alone and
+// commits nothing. A second worker takes the chat over and gets the full
+// output of the process.
+func TestForkCLIE2ELostFence(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, forkCLIE2ETimeout)
+	path, content := forkCLIE2ENote(t)
+	started, refused := forkCLIE2EFIFO(t, "started"), forkCLIE2EFIFO(t, "refused")
+	first, second := forkCLIE2EFIFO(t, "first"), forkCLIE2EFIFO(t, "second")
+	count := filepath.Join(t.TempDir(), "count")
+
+	command := fmt.Sprintf("echo run >> %s; echo $$ > %s; read x < %s; %s; echo rc=$? > %s; read x < %s; echo finished",
+		forkCLIE2EQuote(count), forkCLIE2EQuote(started), forkCLIE2EQuote(first),
+		forkCLIE2EClient(t, "read_file", "--path", path), forkCLIE2EQuote(refused), forkCLIE2EQuote(second))
+	f := newForkCLIE2E(t, forkCLIE2EOptions{steps: [][]chattest.AnthropicChunk{forkCLIBashStep(t, command)}})
+	pid := strings.TrimSpace(forkCLIE2ERead(ctx, t, started))
+	_, err := f.db.IncrementChatGenerationAttempt(ctx, f.chat.ID)
+	require.NoError(t, err)
+	forkCLIE2EWrite(ctx, t, first)
+	rc := forkCLIE2ERead(ctx, t, refused)
+	require.Contains(t, rc, "rc=")
+	require.NotEqual(t, "rc=0\n", rc, "the call was refused")
+
+	require.Empty(t, f.events("read_file"))
+	require.Empty(t, f.nestedCalls(t))
+	require.Empty(t, f.bashResults(t))
+	require.True(t, forkCLIE2EAlive(t, pid), pid)
+	require.NoError(t, f.server.Close())
+	chat, err := f.db.GetChatByID(ctx, f.chat.ID)
+	require.NoError(t, err)
+	require.Equal(t, database.ChatStatusRunning, chat.Status)
+	require.Empty(t, f.bashResults(t))
+
+	f.server = f.serve()
+	forkCLIE2EWrite(ctx, t, second)
+	f.wait(t, database.ChatStatusWaiting)
+
+	result := f.bashResult(t)
+	// The lost fence ends the bridge while the refusal is on its way, so the
+	// script reads the refusal or a call whose outcome is unknown.
+	require.Regexp(t, "before it started|outcome is unknown", result.Output)
+	require.Contains(t, result.Output, "finished")
+	require.NotContains(t, result.Output, content)
+	runs, err := os.ReadFile(count)
+	require.NoError(t, err)
+	require.Equal(t, "run\n", string(runs))
+	require.Empty(t, f.events("read_file"))
+	require.Empty(t, f.nestedCalls(t))
 }
 
 // forkCLIE2EAgentRestartAsyncAfter bounds the output wait of the bash call
