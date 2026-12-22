@@ -3343,6 +3343,34 @@ export interface ChatHookNoticePart {
 	readonly text: string;
 }
 
+// From codersdk/fork_chat_message_parts.go
+/**
+ * ChatInlineCommentPayload is the version 1 payload of an inline-comment
+ * part.
+ */
+export interface ChatInlineCommentPayload {
+	/**
+	 * The message that holds the quoted span.
+	 */
+	readonly source_message_id: number;
+	/**
+	 * The index of the quoted part in the source message.
+	 */
+	readonly source_part_index: number;
+	/**
+	 * Which occurrence of the quote in the source part it is, counted from 1.
+	 */
+	readonly occurrence: number;
+	/**
+	 * The span as it was when the comment was written.
+	 */
+	readonly quote: string;
+	/**
+	 * The user's comment on the span.
+	 */
+	readonly comment: string;
+}
+
 // From codersdk/chats.go
 /**
  * ChatInputPart is a single user input part for creating a chat.
@@ -3382,12 +3410,17 @@ export interface ChatInputPart {
 	 */
 	readonly skill_source?: ChatSkillSource;
 	readonly skill_name?: string;
+	/**
+	 * Fork: set only when Type is ChatInputPartTypeInlineComment.
+	 */
+	readonly inline_comment?: ChatInlineCommentPayload;
 }
 
 // From codersdk/chats.go
 export type ChatInputPartType =
 	| "file"
 	| "file-reference"
+	| "inline-comment"
 	| "skill-invocation"
 	| "text"
 	| "workspace-file-reference";
@@ -3395,6 +3428,7 @@ export type ChatInputPartType =
 export const ChatInputPartTypes: ChatInputPartType[] = [
 	"file",
 	"file-reference",
+	"inline-comment",
 	"skill-invocation",
 	"text",
 	"workspace-file-reference",
@@ -3962,6 +3996,84 @@ export interface ChatModelVercelProviderOptions {
 	readonly extra_body?: Record<string, unknown>;
 }
 
+// From codersdk/fork_chat_nested_calls.go
+/**
+ * ChatNestedCall is one call that a command of the chat made through the
+ * coder tool CLI, with its stored payloads. The payloads are bounded and
+ * redacted before storage.
+ */
+export interface ChatNestedCall {
+	// external type "github.com/coder/coder/v2/codersdk/x/forkclitool.JournalKey", to include this type the package must be explicitly included in the parsing
+	readonly key: unknown;
+	readonly tool_id: string;
+	readonly rewritten_by?: string;
+	// this is likely an enum in an external package "github.com/coder/coder/v2/codersdk/x/forkclitool.EventState"
+	readonly state: string;
+	readonly seq: number;
+	// external type "github.com/coder/coder/v2/codersdk/x/forkclitool.Association", to include this type the package must be explicitly included in the parsing
+	readonly associations: readonly unknown[];
+	/**
+	 * Input is empty after the retention purge cleared it.
+	 */
+	readonly input?: Record<string, string>;
+	/**
+	 * Result is empty while the call is open. After the retention purge it
+	 * keeps only the status and the error code.
+	 */
+	// external type "github.com/coder/coder/v2/codersdk/x/forkclitool.CallResult", to include this type the package must be explicitly included in the parsing
+	readonly result?: unknown;
+	readonly deliveries: number;
+	readonly created_at: string;
+	readonly finished_at?: string;
+}
+
+// From codersdk/fork_chat_nested_calls.go
+/**
+ * ChatNestedCallEvent is one event of the nested call stream. Cursor is its
+ * position among the events of the chat.
+ */
+export interface ChatNestedCallEvent {
+	readonly cursor: number;
+	// external type "github.com/coder/coder/v2/codersdk/x/forkclitool.Event", to include this type the package must be explicitly included in the parsing
+	readonly event: unknown;
+}
+
+// From codersdk/fork_chat_nested_calls.go
+/**
+ * ChatNestedCallSnapshot is one page of the nested calls of a chat, in start
+ * order.
+ */
+export interface ChatNestedCallSnapshot {
+	/**
+	 * Cursor is the position to watch events after. Every page of one
+	 * snapshot carries the cursor of its first page, and a page shows each
+	 * call at that cursor or after it, so a watch after Cursor misses no
+	 * change of a call.
+	 */
+	readonly cursor: number;
+	readonly calls: readonly ChatNestedCall[];
+	/**
+	 * NextPage reads the next page. It is empty on the last page.
+	 */
+	readonly next_page?: string;
+}
+
+// From codersdk/fork_chat_nested_calls.go
+/**
+ * ChatNestedCallsRequest selects a page of nested calls. The zero value
+ * reads the first page at the default size.
+ */
+export interface ChatNestedCallsRequest {
+	/**
+	 * Page is the NextPage of the page before.
+	 */
+	readonly Page: string;
+	/**
+	 * Limit is the page size, from 1 to 200. Zero uses the default of 50.
+	 */
+	readonly Limit: number;
+}
+
 // From codersdk/users.go
 /**
  * ChatOverviewSectionIDMaxLength is the longest allowed section ID in a
@@ -3975,6 +4087,39 @@ export const ChatOverviewSectionIDMaxLength = 32;
  * ChatOverviewSectionOrder can hold.
  */
 export const ChatOverviewSectionOrderMaxEntries = 16;
+
+// From codersdk/fork_chat_message_parts.go
+export type ChatPartAudience = "model" | "shared" | "user";
+
+export const ChatPartAudiences: ChatPartAudience[] = [
+	"model",
+	"shared",
+	"user",
+];
+
+// From codersdk/fork_chat_message_parts.go
+export type ChatPartKind = "inline-comment" | "question-answer";
+
+export const ChatPartKinds: ChatPartKind[] = [
+	"inline-comment",
+	"question-answer",
+];
+
+// From codersdk/fork_chat_message_parts.go
+export type ChatPartOrigin =
+	| "agent"
+	| "automation"
+	| "delegation"
+	| "external"
+	| "user";
+
+export const ChatPartOrigins: ChatPartOrigin[] = [
+	"agent",
+	"automation",
+	"delegation",
+	"external",
+	"user",
+];
 
 // From codersdk/chats.go
 /**
@@ -4280,6 +4425,14 @@ export interface ChatPromptsResponse {
 	readonly prompts: readonly ChatPrompt[];
 }
 
+// From codersdk/fork_chat_part_readers.go
+/**
+ * ChatProtectedAnswerWithheld replaces the text of a question-answer part
+ * that indicates a secret answer but does not decode as a valid one.
+ */
+export const ChatProtectedAnswerWithheld =
+	"A protected answer to an ask_user_question call was withheld.";
+
 // From codersdk/chats.go
 /**
  * ChatProviderConfig is an admin-managed provider configuration.
@@ -4323,6 +4476,40 @@ export interface ChatQuestion {
 	 */
 	readonly secret?: boolean;
 }
+
+// From codersdk/fork_chat_message_parts.go
+/**
+ * ChatQuestionAnswerPayload is the version 1 payload of a question-answer
+ * part. It never holds the value of a secret answer.
+ */
+export interface ChatQuestionAnswerPayload {
+	/**
+	 * The ask_user_question call that the part answers.
+	 */
+	readonly tool_call_id: string;
+	/**
+	 * The answer as the user wrote it, or the server's report of a decline.
+	 * On a secret answer it is always ChatSecretAnswerReport.
+	 */
+	readonly body?: string;
+	/**
+	 * Set when the user answered with a secret value, which is stored
+	 * outside chat messages.
+	 */
+	readonly secret?: boolean;
+	/**
+	 * Set when the user declined to answer.
+	 */
+	readonly declined?: boolean;
+}
+
+// From codersdk/fork_chat_message_parts.go
+/**
+ * ChatQuestionAnswerPrefix starts the fallback of every question-answer
+ * part and every legacy answer. ask_user_question tells the model to expect
+ * it.
+ */
+export const ChatQuestionAnswerPrefix = "Answer to ask_user_question call ";
 
 // From codersdk/fork_chat_questions.go
 /**
@@ -4478,6 +4665,13 @@ export const ChatStatuses: ChatStatus[] = [
  */
 export interface ChatStreamActionRequired {
 	readonly tool_calls: readonly ChatStreamToolCall[];
+	/**
+	 * Fork: AssistantMessageID is the ID of the assistant message whose
+	 * calls ToolCalls lists. Send it back as
+	 * SubmitToolResultsRequest.AssistantMessageID. It is omitted when
+	 * ToolCalls is empty.
+	 */
+	readonly assistant_message_id?: number;
 }
 
 // From codersdk/chats.go
@@ -4638,6 +4832,26 @@ export interface ChatTextPart {
 	 * than its answer. Only providers that label their output set it.
 	 */
 	readonly narration?: boolean;
+	/**
+	 * The structured payload kind.
+	 */
+	readonly kind?: ChatPartKind;
+	/**
+	 * The payload version of the kind, starting at 1.
+	 */
+	readonly kind_version?: number;
+	/**
+	 * The payload of the kind at the version, as raw JSON.
+	 */
+	readonly payload?: unknown;
+	/**
+	 * Who the content came from. Only the server sets it.
+	 */
+	readonly origin?: ChatPartOrigin;
+	/**
+	 * Who may see the part. Empty means shared.
+	 */
+	readonly audience?: ChatPartAudience;
 }
 
 // From codersdk/chats.go
@@ -6750,14 +6964,17 @@ export type Experiment =
 	| "fork-cursor-skills"
 	| "fork-family-messages"
 	| "fork-html-attachments"
+	| "fork-mcp-schema-compat"
 	| "fork-nested-subagents"
 	| "fork-pinned-skills"
 	| "fork-plugin-packs"
 	| "fork-sandbox-provisioner"
+	| "fork-secret-warnings"
 	| "fork-subagent-isolation"
 	| "fork-task-tool"
 	| "fork-token-budget"
 	| "fork-tool-ordering"
+	| "fork-versioned-parts"
 	| "fork-view-image"
 	| "fork-workflows"
 	| "mcp-server-http"
@@ -6853,14 +7070,17 @@ export const Experiments: Experiment[] = [
 	"fork-cursor-skills",
 	"fork-family-messages",
 	"fork-html-attachments",
+	"fork-mcp-schema-compat",
 	"fork-nested-subagents",
 	"fork-pinned-skills",
 	"fork-plugin-packs",
 	"fork-sandbox-provisioner",
+	"fork-secret-warnings",
 	"fork-subagent-isolation",
 	"fork-task-tool",
 	"fork-token-budget",
 	"fork-tool-ordering",
+	"fork-versioned-parts",
 	"fork-view-image",
 	"fork-workflows",
 	"mcp-server-http",
@@ -12013,6 +12233,17 @@ export const SubdomainAppSessionTokenCookie =
  */
 export interface SubmitToolResultsRequest {
 	readonly results: readonly ToolResult[];
+	/**
+	 * Fork: AssistantMessageID optionally names the assistant message whose
+	 * tool calls the results answer, as the action_required event sends it.
+	 * The server refuses the submission with 409 Conflict when that message
+	 * is not the last assistant message of the chat, so a late submission
+	 * cannot answer a newer step that reuses a provider tool call ID. It must
+	 * be positive. When it is absent, the server matches the results by
+	 * tool_call_id alone against the last assistant message, and a stale
+	 * submission whose IDs repeat on a newer step is still accepted.
+	 */
+	readonly assistant_message_id?: number;
 }
 
 // From codersdk/deployment.go

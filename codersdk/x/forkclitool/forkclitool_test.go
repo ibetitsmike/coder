@@ -337,8 +337,11 @@ func TestFixtures(t *testing.T) {
 			forkclitool.ErrorDenied, forkclitool.ErrorUnavailable, forkclitool.ErrorCanceled,
 			forkclitool.ErrorTimeout, forkclitool.ErrorUncertain, forkclitool.ErrorGrantExpired,
 			forkclitool.ErrorVersionMismatch, forkclitool.ErrorBusy, forkclitool.ErrorInternal,
+			forkclitool.ErrorTurnFailed,
 		}, codes)
 		require.False(t, forkclitool.ErrorUncertain.Retryable(), "an uncertain call must never be replayed")
+		require.False(t, forkclitool.ErrorTurnFailed.Retryable(), "a call that failed the turn may have had effects")
+		require.Equal(t, forkclitool.ExitToolError, forkclitool.ErrorTurnFailed.ExitCode())
 	})
 
 	t.Run("Events", func(t *testing.T) {

@@ -1,0 +1,444 @@
+package chatd
+
+import (
+	"slices"
+	"testing"
+
+	"charm.land/fantasy"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"cdr.dev/slog/v3/sloggers/slogtest"
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
+	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+)
+
+// forkCLITestAdmitBootstrap decides command with admitForeground and with
+// admitShell, and checks that both give the same bootstrap decision.
+func forkCLITestAdmitBootstrap(t *testing.T, snap *forkCLISnapshot, shell forkCLIShellState, command string, async *int64) forkCLIForegroundDecision {
+	t.Helper()
+	input := forkCLIShellInput{Command: command, Description: "test", AsyncAfterMS: async}
+	decision := snap.admitForeground(shell, input)
+	require.Equal(t, decision, snap.admitShell(shell, input))
+	return decision
+}
+
+func requireForkCLIBootstrap(t *testing.T, decision forkCLIForegroundDecision, input string) {
+	t.Helper()
+	require.Nil(t, decision.Refusal)
+	require.Equal(t, forkCLIForegroundBootstrap, decision.Kind)
+	require.Equal(t, forkCLIControlServer, decision.Route)
+	require.Equal(t, "builtin:"+forkCLIBootstrapTool, decision.Entry.ID)
+	require.JSONEq(t, input, string(decision.Input))
+}
+
+// TestForkCLIBootstrapAdmitted admits one literal list_templates call in
+// the foreground in every turn that has no shell, and takes it as a script
+// when the turn has a ready shell.
+func TestForkCLIBootstrapAdmitted(t *testing.T) {
+	t.Parallel()
+	positive := int64(5000)
+	turns := []struct {
+		name  string
+		extra []string
+		shell forkCLIShellState
+		setup func(*forkCLIDispatcher)
+		ready bool
+	}{
+		{name: "Ready", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellReady, ready: true},
+		{name: "Detached", shell: forkCLIShellDetached},
+		{name: "Unknown", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellUnknown},
+		{name: "Stopped", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellStopped},
+		{name: "Outdated", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellOutdated},
+		{name: "Unrecognized", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellState("ready ")},
+		{name: "NotOffered", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellReady, setup: func(d *forkCLIDispatcher) {
+			delete(d.Env.BuiltinToolNames, chattool.ExecuteToolName)
+		}},
+		{name: "Deferred", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellReady, setup: func(d *forkCLIDispatcher) {
+			forkCLITestDefer(d, chattool.ExecuteToolName)
+		}},
+		{name: "ShellDenied", shell: forkCLIShellReady},
+	}
+	cases := []struct {
+		name    string
+		command string
+		async   *int64
+		input   string
+	}{
+		{"NoInput", "coder tool list_templates", nil, `{}`},
+		{"Flags", "coder tool list_templates --query go --page 2", nil, `{"query":"go","page":2}`},
+		{"JSON", `coder tool list_templates --json '{"query":"go"}'`, nil, `{"query":"go"}`},
+		// A positive threshold does not hand the call off.
+		{"PositiveThreshold", "coder tool list_templates --query go", &positive, `{"query":"go"}`},
+	}
+	for _, turn := range turns {
+		for _, tc := range cases {
+			t.Run(turn.name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				d, tools := newForkCLIForegroundDispatcher(t, turn.extra...)
+				if turn.setup != nil {
+					turn.setup(d)
+				}
+				snap, err := d.snapshot()
+				require.NoError(t, err)
+				decision := forkCLITestAdmitBootstrap(t, snap, turn.shell, tc.command, tc.async)
+				if turn.ready {
+					require.Equal(t, forkCLIForegroundScript, decision.Kind)
+				} else {
+					requireForkCLIBootstrap(t, decision, tc.input)
+				}
+				requireForkCLINoneRan(t, tools)
+			})
+		}
+	}
+}
+
+// forkCLITestDefer lists name but leaves it inactive until find_tools
+// activates it.
+func forkCLITestDefer(d *forkCLIDispatcher, name string) {
+	d.Env.ActiveTools = []string{"computer"}
+	for _, tool := range d.Env.Tools {
+		if tool.Info().Name != name {
+			d.Env.ActiveTools = append(d.Env.ActiveTools, tool.Info().Name)
+		}
+	}
+	d.Env.AllowInactiveTools = map[string]bool{name: true}
+}
+
+// TestForkCLIBootstrapRejects refuses a list_templates call without a shell
+// that is not one literal foreground call with valid inline input, and
+// admits no other workspace tool. A turn that offers a shell it cannot use
+// keeps the call's own refusal for a literal list_templates call, which a
+// shell would not fix, and gives the shell state for a command that needs
+// a shell.
+func TestForkCLIBootstrapRejects(t *testing.T) {
+	t.Parallel()
+	zero := int64(0)
+	turns := []struct {
+		name  string
+		extra []string
+		shell forkCLIShellState
+	}{
+		{name: "NoShell", shell: forkCLIShellDetached},
+		{name: "Detached", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellDetached},
+		{name: "Unknown", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellUnknown},
+		{name: "Stopped", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellStopped},
+		{name: "Outdated", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellOutdated},
+	}
+	cases := []struct {
+		name    string
+		command string
+		async   *int64
+		code    forkclitool.ErrorCode
+		message string
+		// shell is whether the command needs a shell, so a turn that
+		// offers one refuses it with the shell state.
+		shell bool
+	}{
+		{name: "Background", command: "coder tool list_templates &", code: forkclitool.ErrorUsage, shell: true},
+		{name: "Pipe", command: "coder tool list_templates | cat", code: forkclitool.ErrorUsage, shell: true},
+		{name: "Sequence", command: "ls; coder tool list_templates", code: forkclitool.ErrorUsage, shell: true},
+		{name: "Substitution", command: `echo "$(coder tool list_templates)"`, code: forkclitool.ErrorUsage, shell: true},
+		{name: "Redirect", command: "coder tool list_templates > out.txt", code: forkclitool.ErrorUsage, shell: true},
+		{name: "JSONStdin", command: "coder tool list_templates --json -", code: forkclitool.ErrorUsage, shell: true},
+		{name: "JSONFile", command: "coder tool list_templates --json @input.json", code: forkclitool.ErrorUsage, shell: true},
+		{name: "BadFlag", command: "coder tool list_templates --bogus x", code: forkclitool.ErrorUsage},
+		{name: "BadFlagValue", command: "coder tool list_templates --page x", code: forkclitool.ErrorUsage},
+		{
+			name: "ImmediateBackground", command: "coder tool list_templates", async: &zero, code: forkclitool.ErrorStandalone,
+			message: "list_templates must run in the foreground; omit async_after_ms 0",
+		},
+		// The refusal never quotes the input or the validator.
+		{
+			name: "WrongType", command: `coder tool list_templates --json '{"page":"x"}'`, code: forkclitool.ErrorInvalidInput,
+			message: "list_templates input does not match its schema; run coder tool list_templates --help",
+		},
+		{name: "OtherWorkspaceTool", command: "coder tool read_file --path a.txt", code: forkclitool.ErrorUnavailable, shell: true},
+		{name: "Lookalike", command: "coder tool list_templates_v2", code: forkclitool.ErrorUnknownTool},
+	}
+	for _, turn := range turns {
+		for _, tc := range cases {
+			t.Run(turn.name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				d, tools := newForkCLIForegroundDispatcher(t, turn.extra...)
+				snap, err := d.snapshot()
+				require.NoError(t, err)
+				require.Equal(t, turn.extra != nil, snap.permitsShell())
+				if tc.shell && snap.permitsShell() {
+					decision := snap.admitShell(turn.shell, forkCLIShellInput{Command: tc.command, Description: "test", AsyncAfterMS: tc.async})
+					require.Equal(t, forkCLIRejectForeground(forkCLINoShellError(turn.shell)), decision)
+				} else {
+					decision := forkCLITestAdmitBootstrap(t, snap, turn.shell, tc.command, tc.async)
+					requireForkCLIRejected(t, decision, tc.code)
+					if tc.message != "" {
+						require.Equal(t, tc.message, decision.Refusal.Message)
+					}
+				}
+				requireForkCLINoneRan(t, tools)
+			})
+		}
+	}
+}
+
+// TestForkCLIBootstrapIdentity admits only the turn's one active built-in
+// list_templates that scripts may call. A tool of the same name from
+// another source, a tool the turn does not offer and a tool the turn
+// restricts are never a bootstrap call.
+func TestForkCLIBootstrapIdentity(t *testing.T) {
+	t.Parallel()
+	const command = "coder tool list_templates"
+	replace := func(d *forkCLIDispatcher, tool fantasy.AgentTool) {
+		for i, existing := range d.Env.Tools {
+			if existing.Info().Name == forkCLIBootstrapTool {
+				d.Env.Tools[i] = tool
+			}
+		}
+	}
+	classify := func(authority forkCLIAuthority) func(forkCLIToolIdentity) forkCLIAuthority {
+		return func(identity forkCLIToolIdentity) forkCLIAuthority {
+			if identity.Name == forkCLIBootstrapTool {
+				return authority
+			}
+			return forkCLIAuthorityScript
+		}
+	}
+	cases := []struct {
+		name  string
+		setup func(*forkCLIDispatcher)
+		// code is the refusal, or empty when the call is a control action.
+		code  forkclitool.ErrorCode
+		route forkCLIControlRoute
+		// masked is whether a turn that offers a stopped shell refuses the
+		// call with the shell state, because a ready shell would take it.
+		masked bool
+	}{
+		{name: "MCP", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+			replace(d, forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIBootstrapTool), serverID: uuid.New()})
+			delete(d.Env.BuiltinToolNames, forkCLIBootstrapTool)
+		}},
+		// The turn's name map cannot make an MCP tool a built-in.
+		{name: "MCPNamedBuiltin", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+			replace(d, forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIBootstrapTool), serverID: uuid.New()})
+		}},
+		{name: "WorkspaceMCP", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+			replace(d, forkCLITestWorkspaceMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIBootstrapTool), server: "ws"})
+			delete(d.Env.BuiltinToolNames, forkCLIBootstrapTool)
+		}},
+		{name: "WorkspaceMCPNamedBuiltin", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+			replace(d, forkCLITestWorkspaceMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIBootstrapTool), server: "ws"})
+		}},
+		// A client tool of the name runs on its client as any client tool.
+		{name: "DynamicOnly", route: forkCLIControlClient, setup: func(d *forkCLIDispatcher) {
+			delete(d.Env.BuiltinToolNames, forkCLIBootstrapTool)
+			d.Env.DynamicToolNames[forkCLIBootstrapTool] = true
+		}},
+		{name: "BuiltinAndDynamic", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+			d.Env.DynamicToolNames[forkCLIBootstrapTool] = true
+		}},
+		{name: "NotOffered", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+			delete(d.Env.BuiltinToolNames, forkCLIBootstrapTool)
+		}},
+		{name: "Deferred", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+			forkCLITestDefer(d, forkCLIBootstrapTool)
+		}},
+		{name: "Inactive", code: forkclitool.ErrorUnknownTool, setup: func(d *forkCLIDispatcher) {
+			d.Env.ActiveTools = []string{"read_file", "create_workspace"}
+		}},
+		{name: "Duplicate", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) {
+			d.Env.Tools = append(d.Env.Tools, newForkCLITestTool(forkCLIBootstrapTool))
+		}},
+		{name: "ClassifiedUnknown", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+			d.Classify = classify(forkCLIAuthorityUnknown)
+		}},
+		// A restriction that makes the tool run alone makes it a control
+		// action, which runs the same way with or without a shell.
+		{name: "ClassifiedStandalone", route: forkCLIControlServer, setup: func(d *forkCLIDispatcher) {
+			d.Classify = classify(forkCLIAuthorityStandalone)
+		}},
+		{name: "StopAfter", route: forkCLIControlServer, setup: func(d *forkCLIDispatcher) {
+			d.Env.StopAfterTools = map[string]struct{}{forkCLIBootstrapTool: {}}
+		}},
+		{name: "Exclusive", route: forkCLIControlServer, setup: func(d *forkCLIDispatcher) {
+			d.Env.ExclusiveToolNames = map[string]bool{forkCLIBootstrapTool: true}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d, tools := newForkCLIForegroundDispatcher(t)
+			tc.setup(d)
+			snap, err := d.snapshot()
+			require.NoError(t, err)
+			decision := forkCLITestAdmitBootstrap(t, snap, forkCLIShellDetached, command, nil)
+			if tc.code != "" {
+				requireForkCLIRejected(t, decision, tc.code)
+			} else {
+				require.Equal(t, forkCLIForegroundControl, decision.Kind)
+				require.Equal(t, tc.route, decision.Route)
+			}
+			requireForkCLINoneRan(t, tools)
+
+			// A turn that offers a shell keeps the refusal of a call that is
+			// no bootstrap call only when a ready shell would refuse it too.
+			shellTurn, shellTools := newForkCLIForegroundDispatcher(t, chattool.ExecuteToolName)
+			tc.setup(shellTurn)
+			if shellTurn.Env.ActiveTools != nil && !slices.Contains(shellTurn.Env.ActiveTools, chattool.ExecuteToolName) {
+				shellTurn.Env.ActiveTools = append(shellTurn.Env.ActiveTools, chattool.ExecuteToolName)
+			}
+			shellSnap, err := shellTurn.snapshot()
+			require.NoError(t, err)
+			require.True(t, shellSnap.permitsShell())
+			stopped := shellSnap.admitShell(forkCLIShellStopped, forkCLIShellInput{Command: command, Description: "test"})
+			switch {
+			case tc.masked:
+				require.Equal(t, forkCLIRejectForeground(forkCLINoShellError(forkCLIShellStopped)), stopped)
+			case tc.code != "":
+				requireForkCLIRejected(t, stopped, tc.code)
+				require.Equal(t, *decision.Refusal, *stopped.Refusal)
+			default:
+				require.Equal(t, forkCLIForegroundControl, stopped.Kind)
+				require.Equal(t, tc.route, stopped.Route)
+			}
+			requireForkCLINoneRan(t, shellTools)
+		})
+	}
+}
+
+// TestForkCLIBootstrapTurns builds the real turn environment of root
+// chats, root agents and delegated children. list_templates is a bootstrap
+// call only where the turn offers it and has no shell.
+//
+//nolint:paralleltest,tparallel // The subtests spawn children onto one shared root, so they run in sequence.
+func TestForkCLIBootstrapTurns(t *testing.T) {
+	t.Parallel()
+	f := newAgentDefinitionsFixture(t,
+		codersdk.Experiments{codersdk.ExperimentForkAgentDefinitions},
+		func(database.ChatModelConfig) map[string]string {
+			return map[string]string{
+				"no-shell": agentDefinitionMarkdown("name: no-shell\ndescription: Has no shell.\ndisallowed_tools: [execute]", "NO-SHELL"),
+			}
+		},
+		withInternalTestServerTransportFactory(&aibridgeTestFactory{}))
+	ctx := chatdTestContext(t)
+	for name, content := range map[string]string{
+		"no-shell":     "name: no-shell\ndisallowed_tools: [execute]",
+		"no-templates": "name: no-templates\ndisallowed_tools: [list_templates]",
+		"readonly":     "name: readonly\nreadonly: true",
+	} {
+		_, err := f.fdb.InsertUserAgentDefinition(ctx, forkdb.InsertUserAgentDefinitionParams{
+			OrganizationID: f.root.OrganizationID,
+			UserID:         f.root.OwnerID,
+			Name:           name,
+			Content:        agentDefinitionMarkdown(content, "ROOT-"+name),
+		})
+		require.NoError(t, err)
+	}
+	rootChat := func(t *testing.T, agentType string, attached bool) database.Chat {
+		t.Helper()
+		opts := CreateOptions{
+			OrganizationID:     f.root.OrganizationID,
+			OwnerID:            f.root.OwnerID,
+			Title:              "bootstrap",
+			ModelConfigID:      f.root.LastModelConfigID,
+			InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("hello")},
+		}
+		if attached {
+			opts.WorkspaceID, opts.BuildID, opts.AgentID = f.root.WorkspaceID, f.root.BuildID, f.root.AgentID
+		}
+		if agentType != "" {
+			agent, err := f.server.ResolveRootAgent(ctx, RootAgentOptions{
+				OwnerID:        f.root.OwnerID,
+				OrganizationID: f.root.OrganizationID,
+				AgentType:      agentType,
+				ModelConfigID:  f.root.LastModelConfigID,
+			})
+			require.NoError(t, err)
+			opts.RootAgent = &agent
+		}
+		chat, err := f.server.CreateChat(ctx, opts)
+		require.NoError(t, err)
+		chat, err = f.db.GetChatByID(ctx, chat.ID)
+		require.NoError(t, err)
+		return chat
+	}
+	child := func(t *testing.T, agentType string) database.Chat {
+		t.Helper()
+		chat, err := f.spawn(t, spawnAgentArgs{Type: agentType})
+		require.NoError(t, err)
+		return chat
+	}
+	cases := []struct {
+		name  string
+		chat  func(*testing.T) database.Chat
+		shell forkCLIShellState
+		// code is the refusal, or empty for a bootstrap call.
+		code forkclitool.ErrorCode
+		// script is whether a ready shell takes the call.
+		script bool
+	}{
+		{name: "DetachedRoot", shell: forkCLIShellDetached, chat: func(t *testing.T) database.Chat { return rootChat(t, "", false) }},
+		{name: "AttachedRootStopped", shell: forkCLIShellStopped, chat: func(*testing.T) database.Chat { return f.root }},
+		{name: "AttachedRootReady", shell: forkCLIShellReady, script: true, chat: func(*testing.T) database.Chat { return f.root }},
+		// A root agent without a shell bootstraps even when its workspace
+		// shell is ready.
+		{name: "NoShellRootAgent", shell: forkCLIShellReady, chat: func(t *testing.T) database.Chat { return rootChat(t, "no-shell", true) }},
+		{name: "NoShellDetachedRootAgent", shell: forkCLIShellDetached, chat: func(t *testing.T) database.Chat { return rootChat(t, "no-shell", false) }},
+		{
+			name: "NoTemplatesRootAgent", shell: forkCLIShellDetached, code: forkclitool.ErrorUnknownTool,
+			chat: func(t *testing.T) database.Chat { return rootChat(t, "no-templates", false) },
+		},
+		{
+			name: "ReadonlyRootAgent", shell: forkCLIShellDetached, code: forkclitool.ErrorUnknownTool,
+			chat: func(t *testing.T) database.Chat { return rootChat(t, "readonly", false) },
+		},
+		{
+			name: "GeneralChild", shell: forkCLIShellStopped, code: forkclitool.ErrorUnknownTool,
+			chat: func(t *testing.T) database.Chat { return child(t, subagentTypeGeneral) },
+		},
+		{
+			name: "NoShellChild", shell: forkCLIShellReady, code: forkclitool.ErrorUnknownTool,
+			chat: func(t *testing.T) database.Chat { return child(t, "personal/no-shell") },
+		},
+		{
+			name: "ExploreChild", shell: forkCLIShellStopped, code: forkclitool.ErrorUnknownTool,
+			chat: func(t *testing.T) database.Chat { return child(t, subagentTypeExplore) },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			chat := tc.chat(t)
+			messages, err := f.db.GetChatMessagesByChatID(ctx, database.GetChatMessagesByChatIDParams{ChatID: chat.ID})
+			require.NoError(t, err)
+			env, err := f.server.buildTurnEnvironment(ctx, generationPrepareInput{Chat: chat, Messages: messages})
+			require.NoError(t, err)
+			t.Cleanup(env.Close)
+			d := &forkCLIDispatcher{
+				Env:      env,
+				Classify: forkCLIBuiltinOnly,
+				Logger:   slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
+			}
+			snap, err := d.snapshot()
+			require.NoError(t, err)
+			entries := forkCLIEntriesByName(snap.catalog)
+			decision := forkCLITestAdmitBootstrap(t, snap, tc.shell, "coder tool list_templates --query go", nil)
+			switch {
+			case tc.code != "":
+				requireForkCLIRejected(t, decision, tc.code)
+				require.NotContains(t, entries, forkCLIBootstrapTool)
+			case tc.script:
+				require.Equal(t, forkCLIForegroundScript, decision.Kind)
+			default:
+				requireForkCLIBootstrap(t, decision, `{"query":"go"}`)
+				require.False(t, snap.permitsShell() && tc.shell == forkCLIShellReady)
+				// No other workspace tool runs without a shell.
+				if _, ok := entries["read_file"]; ok {
+					other := snap.admitShell(tc.shell, forkCLIShellInput{Command: "coder tool read_file --path a.txt", Description: "test"})
+					require.Equal(t, forkCLIForegroundRejected, other.Kind)
+				}
+			}
+		})
+	}
+}
