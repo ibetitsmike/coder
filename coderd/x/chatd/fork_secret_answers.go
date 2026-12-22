@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -166,7 +167,7 @@ func (t secretAnswerTool) Run(ctx context.Context, call fantasy.ToolCall) (fanta
 	case t.substitute:
 		call.Input = substituteSecretAnswers(call.Input, answers)
 	}
-	resp, err := t.AgentTool.Run(ctx, call)
+	resp, err := t.runScrubbingPanic(ctx, call, answers)
 	resp.Content = scrubSecretAnswers(resp.Content, answers)
 	resp.Metadata = scrubSecretAnswers(resp.Metadata, answers)
 	// An image, a document or an attached file can show a value that no
@@ -191,6 +192,29 @@ func (t secretAnswerTool) Run(ctx context.Context, call fantasy.ToolCall) (fanta
 		}
 	}
 	return resp, err
+}
+
+// runScrubbingPanic runs the wrapped tool. A panic goes on with its text
+// scrubbed, because the chat loop recovers it and returns its text as the
+// tool result. http.ErrAbortHandler goes on as is, and runtime.Goexit
+// recovers nothing, so it goes on too.
+func (t secretAnswerTool) runScrubbingPanic(ctx context.Context, call fantasy.ToolCall, answers []forkdb.ChatSecretAnswer) (fantasy.ToolResponse, error) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		//nolint:errorlint // Only the bare sentinel passes as is. A wrapped error has text and is scrubbed.
+		if r == http.ErrAbortHandler {
+			panic(r)
+		}
+		text := fmt.Sprint(r)
+		if scrubbed := scrubSecretAnswers(text, answers); scrubbed != text {
+			panic(scrubbed)
+		}
+		panic(r)
+	}()
+	return t.AgentTool.Run(ctx, call)
 }
 
 func (p *Server) secretAnswers(ctx context.Context, chatID uuid.UUID) ([]forkdb.ChatSecretAnswer, error) {
