@@ -274,6 +274,60 @@ func TestWakeupEventsProcessSecretAnswer(t *testing.T) {
 	}
 }
 
+// The command that the agent reports holds the values that execute put in
+// place of their placeholders. wait_for_events stores it scrubbed in the
+// spec of the watch, which the wake-ups API returns as it is, and stores it
+// withheld when the answers cannot be read.
+func TestWaitForEventsProcessCommandSecretAnswer(t *testing.T) {
+	t.Parallel()
+	const value = "s3cr3t-value-1"
+	for _, tc := range []struct {
+		name      string
+		readFails bool
+		want      string
+	}{
+		{name: "Scrubbed", want: "deploy --token " + secretPlaceholder("ask")},
+		{name: "ReadFails", readFails: true, want: processCommandWithheld},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newWorkerTestFixture(t)
+			ctx := chatdTestContext(t)
+			chat := f.createWakeupChat(t)
+			_, _, agent := f.bindProcessWorkspace(t, chat)
+			fdb, err := forkdb.From(f.db)
+			require.NoError(t, err)
+			require.NoError(t, fdb.InsertChatSecretAnswer(ctx, forkdb.InsertChatSecretAnswerParams{ChatID: chat.ID, ToolCallID: "ask", Value: value}))
+
+			mClock := quartz.NewMock(t)
+			mClock.Set(wakeupTestSlot)
+			server := newUnstartedServer(t, f.pubsub, f.db, withInternalTestServerClock(mClock))
+			server.experiments = codersdk.Experiments{codersdk.ExperimentForkChatWakeups}
+			conn := processTestConn(t, server, chat, agent)
+			conn.set("proc-1", workspacesdk.ForkWatchProcessResponse{Known: true, Running: true, Command: "deploy --token " + value})
+			if tc.readFails {
+				server.db = secretReadFailStore{Store: server.db}
+			}
+
+			watchID := uuid.New()
+			result, content := callWaitForEvents(ctx, t, server, chat, watchID, waitForEventsArgs{ProcessIDs: []string{"proc-1"}}, false)
+			require.NotContains(t, content, value)
+			require.Equal(t, []waitForEventsProcess{{ProcessID: "proc-1", Command: tc.want}}, result.Processes)
+
+			watches, err := fdb.ListChatWakeupWatchesByWakeupID(ctx, watchID)
+			require.NoError(t, err)
+			require.Len(t, watches, 1)
+			require.NotContains(t, string(watches[0].Spec), value, "the stored spec holds no value")
+			// The wake-ups API answers with the command of the spec as it is.
+			var spec struct {
+				Command string `json:"command"`
+			}
+			require.NoError(t, json.Unmarshal(watches[0].Spec, &spec))
+			require.Equal(t, tc.want, spec.Command)
+		})
+	}
+}
+
 // A tool that caps its output or the agent's tail can cut a value. The
 // scrub of process output replaces a cut value that keeps at least
 // secretFragmentMinBytes of its start or its end, and leaves a shorter

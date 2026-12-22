@@ -169,6 +169,13 @@ func (p *Server) processWaitEvents(ctx context.Context, chat database.Chat, ids 
 		return nil, err
 	}
 	defer release()
+	// The agent reports the command that ran, which holds the values that
+	// the execute tool put in place of their placeholders, and the stored
+	// spec of a watch is returned to everyone who may read the chat.
+	scrubCommand, scrubbed := p.processOutputScrub(ctx, chat.ID)
+	if !scrubbed {
+		scrubCommand = func(string) string { return processCommandWithheld }
+	}
 	events := make([]wakeupEvent, 0, len(requested))
 	for _, id := range requested {
 		// A request without a pattern only reads the process.
@@ -182,7 +189,7 @@ func (p *Server) processWaitEvents(ctx context.Context, chat database.Chat, ids 
 		event := output
 		event.Type = wakeupEventProcessExit
 		event.ProcessID = id
-		event.Command = process.Command
+		event.Command = scrubCommand(process.Command)
 		event.AgentID = chat.AgentID.UUID
 		events = append(events, event)
 	}
