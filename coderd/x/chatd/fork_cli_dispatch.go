@@ -56,7 +56,9 @@ var forkCLIShellToolNames = map[string]bool{
 }
 
 // forkCLIDispatcher runs one script tool call through the admission, hook
-// and execution steps of a model tool call. It has no caller yet.
+// and execution steps of a model tool call. Dispatch has no caller yet.
+// control runs a server control action through the same steps, for the
+// server control step.
 type forkCLIDispatcher struct {
 	Env turnEnvironment
 	// MCPSources names the source of inline and internal MCP server IDs, as
