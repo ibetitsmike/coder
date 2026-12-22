@@ -1,17 +1,21 @@
 package dbcrypt_test
 
 // This file is fork code: it checks that the key commands handle
-// chat_secret_answers, plugins and chat_client_pending_calls, whose key
-// references would otherwise block revoking the key.
+// chat_secret_answers, plugins, chat_client_pending_calls and
+// chat_nested_call_effective_inputs, whose key references would otherwise
+// block revoking the key.
 
 import (
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/coderd/database"
@@ -414,4 +418,166 @@ func rawPendingMarkers(t *testing.T, sqlDB *sql.DB, chatID uuid.UUID) (n int) {
 	require.NoError(t, sqlDB.QueryRowContext(t.Context(),
 		"SELECT count(*) FROM chat_client_pending_markers WHERE chat_id = $1", chatID).Scan(&n))
 	return n
+}
+
+// insertEffectiveInputs stores n rewritten nested calls with input through
+// store, so their effective inputs are encrypted when store is a dbcrypt
+// store, and one rewritten call whose input was too large to store. It
+// returns the chat's ID.
+func insertEffectiveInputs(t *testing.T, rawDB, store database.Store, input string, n int) uuid.UUID {
+	t.Helper()
+	ctx := t.Context()
+	org, err := rawDB.GetDefaultOrganization(ctx)
+	require.NoError(t, err)
+	owner := dbgen.User(t, rawDB, database.User{})
+	model := dbgen.ChatModelConfig(t, rawDB, database.ChatModelConfig{OrganizationID: org.ID})
+	chat := dbgen.Chat(t, rawDB, database.Chat{OrganizationID: org.ID, OwnerID: owner.ID, LastModelConfigID: model.ID})
+	raw, err := forkdb.From(rawDB)
+	require.NoError(t, err)
+	fdb, err := forkdb.From(store)
+	require.NoError(t, err)
+	for i := range n + 1 {
+		now := dbtime.Now()
+		requestID := uuid.New()
+		digest := sha256.Sum256(requestID[:])
+		msg := dbgen.ChatMessage(t, rawDB, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
+		call, err := raw.InsertChatNestedCall(ctx, forkdb.InsertChatNestedCallParams{
+			RequestID:          requestID,
+			ProviderCallID:     fmt.Sprintf("call_%d", i),
+			ActorID:            owner.ID,
+			ToolID:             "coder:write_file",
+			InputDigest:        digest[:],
+			Input:              pqtype.NullRawMessage{RawMessage: json.RawMessage(`{}`), Valid: true},
+			State:              "started",
+			LeaseOwner:         uuid.NullUUID{UUID: uuid.New(), Valid: true},
+			LeaseExpiresAt:     sql.NullTime{Time: now.Add(time.Minute), Valid: true},
+			Now:                now,
+			ChatID:             chat.ID,
+			OrganizationID:     org.ID,
+			AssistantMessageID: msg.ID,
+		})
+		require.NoError(t, err)
+		params := forkdb.RecordChatNestedCallAdmissionParams{
+			TouchedPaths: []string{}, RequestID: call.RequestID, ChatID: chat.ID, Fence: call.Fence,
+			Rewritten: true, RewrittenBy: "pre_tool_use", Now: now,
+			Input:      sql.NullString{String: input, Valid: true},
+			InputBytes: int32(len(input)), //nolint:gosec // Test inputs fit.
+		}
+		if i == n {
+			params.Input = sql.NullString{}
+			params.InputBytes = forkdb.MaxChatNestedCallEffectiveInputBytes + 1
+		}
+		_, err = fdb.RecordChatNestedCallAdmission(ctx, params)
+		require.NoError(t, err)
+	}
+	return chat.ID
+}
+
+// rawEffectiveInputs returns the stored effective inputs of the chat, the
+// oversized one with no value.
+func rawEffectiveInputs(t *testing.T, sqlDB *sql.DB, chatID uuid.UUID) (stored, oversized []forkdb.ChatNestedCallEffectiveInput) {
+	t.Helper()
+	rows, err := sqlDB.QueryContext(t.Context(),
+		"SELECT request_id, input, input_key_id, input_bytes FROM chat_nested_call_effective_inputs WHERE chat_id = $1 ORDER BY request_id", chatID)
+	require.NoError(t, err)
+	defer rows.Close()
+	for rows.Next() {
+		var in forkdb.ChatNestedCallEffectiveInput
+		require.NoError(t, rows.Scan(&in.RequestID, &in.Input, &in.InputKeyID, &in.InputBytes))
+		if in.Input.Valid {
+			stored = append(stored, in)
+		} else {
+			oversized = append(oversized, in)
+		}
+	}
+	require.NoError(t, rows.Err())
+	return stored, oversized
+}
+
+// rawRewrittenCalls counts the calls of the chat that a hook rewrote.
+func rawRewrittenCalls(t *testing.T, sqlDB *sql.DB, chatID uuid.UUID) (n int) {
+	t.Helper()
+	require.NoError(t, sqlDB.QueryRowContext(t.Context(),
+		"SELECT count(*) FROM chat_nested_calls WHERE chat_id = $1 AND rewritten_by <> ''", chatID).Scan(&n))
+	return n
+}
+
+func TestChatNestedCallEffectiveInputsKeyCommands(t *testing.T) {
+	t.Parallel()
+	// The largest stored input, with an escaped U+0000 and spacing that must
+	// survive byte for byte.
+	input := `{ "s":"\u0000", "pad":"` + strings.Repeat("x", forkdb.MaxChatNestedCallEffectiveInputBytes-26) + `" }`
+	require.Len(t, input, forkdb.MaxChatNestedCallEffectiveInputBytes)
+
+	t.Run("Rotate", func(t *testing.T) {
+		t.Parallel()
+		f := newRotateFixture(t)
+		// More inputs than one page of the key commands.
+		const count = 17
+		chatID := insertEffectiveInputs(t, f.rawDB, f.cryptDBA, input, count)
+
+		f.rotate(t)
+
+		stored, oversized := rawEffectiveInputs(t, f.sqlDB, chatID)
+		require.Len(t, stored, count)
+		for _, in := range stored {
+			require.Equal(t, f.cipherB.HexDigest(), in.InputKeyID.String)
+			require.Equal(t, input, decryptRawString(t, f.cipherB, in.Input.String))
+		}
+		require.Len(t, oversized, 1, "an oversized input is skipped and kept")
+		require.False(t, oversized[0].InputKeyID.Valid)
+	})
+
+	t.Run("DecryptErr", func(t *testing.T) {
+		t.Parallel()
+		f := newRotateFixture(t)
+		cipherC := newCipher(t)
+		const effective = `{"path":"secret-input"}`
+		chatID := insertEffectiveInputs(t, f.rawDB, f.registerCipher(t, cipherC), effective, 1)
+
+		err := f.rotateErr(t)
+		var derr *dbcrypt.DecryptFailedError
+		require.ErrorAs(t, err, &derr)
+		require.NotContains(t, err.Error(), "secret-input")
+
+		stored, _ := rawEffectiveInputs(t, f.sqlDB, chatID)
+		require.Len(t, stored, 1)
+		require.Equal(t, cipherC.HexDigest(), stored[0].InputKeyID.String)
+		require.Equal(t, effective, decryptRawString(t, cipherC, stored[0].Input.String))
+	})
+
+	t.Run("Decrypt", func(t *testing.T) {
+		t.Parallel()
+		f := newDecryptFixture(t)
+		chatID := insertEffectiveInputs(t, f.rawDB, f.cryptDBA, input, 2)
+
+		f.decrypt(t)
+
+		stored, oversized := rawEffectiveInputs(t, f.sqlDB, chatID)
+		require.Len(t, stored, 2)
+		for _, in := range stored {
+			require.False(t, in.InputKeyID.Valid)
+			require.Equal(t, input, in.Input.String)
+		}
+		require.Len(t, oversized, 1)
+	})
+
+	t.Run("Delete", func(t *testing.T) {
+		t.Parallel()
+		f := newDeleteFixture(t)
+		encryptedChatID := insertEffectiveInputs(t, f.rawDB, f.cryptDBA, input, 2)
+		plainChatID := insertEffectiveInputs(t, f.rawDB, f.rawDB, input, 2)
+
+		f.delete(t)
+
+		requireAllKeysRevoked(f.ctx, t, f.rawDB)
+		stored, oversized := rawEffectiveInputs(t, f.sqlDB, encryptedChatID)
+		require.Empty(t, stored)
+		require.Len(t, oversized, 1, "an oversized input holds no secret")
+		stored, oversized = rawEffectiveInputs(t, f.sqlDB, plainChatID)
+		require.Len(t, stored, 2)
+		require.Len(t, oversized, 1)
+		// The calls stay, and rewritten_by tells a reader the input is gone.
+		require.Equal(t, 3, rawRewrittenCalls(t, f.sqlDB, encryptedChatID))
+	})
 }

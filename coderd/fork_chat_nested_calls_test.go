@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net/http"
 	"testing"
 	"time"
@@ -279,4 +280,68 @@ func TestForkChatNestedCallsChatLifecycle(t *testing.T) {
 	var sdkErr *codersdk.Error
 	require.ErrorAs(t, err, &sdkErr)
 	require.Equal(t, http.StatusNotFound, sdkErr.StatusCode())
+}
+
+// TestForkChatNestedCallsHideAdmission checks that the routes do not return
+// the effective input a hook rewrote or the paths a call touched, and that
+// recording them sends no event.
+func TestForkChatNestedCallsHideAdmission(t *testing.T) {
+	t.Parallel()
+	const (
+		rewritten = "rewritten-effective-input-marker"
+		touched   = "/touched/path/marker"
+	)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	f := newNestedCallsFixture(t)
+	s, fence := f.begin(ctx, t, f.msg.ID)
+	before, err := f.client.ChatNestedCalls(ctx, f.chat.ID, codersdk.ChatNestedCallsRequest{})
+	require.NoError(t, err)
+
+	_, err = f.journal.RecordAdmission(ctx, s.Key, fence, forkclijournal.Admission{
+		Rewritten:    true,
+		RewrittenBy:  "pre_tool_use",
+		Input:        json.RawMessage(`{"q":"` + rewritten + `"}`),
+		TouchedPaths: []string{touched},
+	})
+	require.NoError(t, err)
+	got, err := f.journal.EffectiveInput(ctx, s.Key)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.InputStored, got.State, "the server can read what the routes hide")
+
+	after, err := f.client.ChatNestedCalls(ctx, f.chat.ID, codersdk.ChatNestedCallsRequest{})
+	require.NoError(t, err)
+	require.Equal(t, before.Cursor, after.Cursor, "recording the admission sends no event")
+	f.finish(ctx, t, s, fence)
+
+	res, err := f.client.Request(ctx, http.MethodGet, "/api/v2/chats/fork/"+f.chat.ID.String()+"/nested-calls", nil)
+	require.NoError(t, err)
+	defer res.Body.Close()
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	body, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+
+	var raw struct {
+		Calls []map[string]json.RawMessage `json:"calls"`
+	}
+	require.NoError(t, json.Unmarshal(body, &raw))
+	require.Len(t, raw.Calls, 1)
+	require.JSONEq(t, `"pre_tool_use"`, string(raw.Calls[0]["rewritten_by"]))
+	require.JSONEq(t, `{"q":"x"}`, string(raw.Calls[0]["input"]), "the input is the one the CLI sent")
+	for _, key := range []string{"touched_paths", "effective_input", "effective_inputs", "input_bytes"} {
+		require.NotContains(t, raw.Calls[0], key)
+	}
+	require.NotContains(t, string(body), rewritten)
+	require.NotContains(t, string(body), touched)
+
+	events, closer, err := f.client.WatchChatNestedCalls(ctx, f.chat.ID, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = closer.Close() })
+	for _, state := range []forkclitool.EventState{forkclitool.EventStarted, forkclitool.EventCompleted} {
+		e := testutil.RequireReceive(ctx, t, events)
+		require.Equal(t, state, e.Event.State)
+		encoded, err := json.Marshal(e)
+		require.NoError(t, err)
+		require.NotContains(t, string(encoded), rewritten)
+		require.NotContains(t, string(encoded), touched)
+	}
 }
