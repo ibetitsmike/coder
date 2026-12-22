@@ -98,7 +98,7 @@ func (api *API) handleStartProcess(rw http.ResponseWriter, r *http.Request) {
 	}
 	api.forkApplyChatScratch(r, chat.ID, &req)
 
-	proc, err := api.manager.start(req, chat.ID, id.String())
+	proc, err := api.manager.start(req, chat.ID, id.String(), forkLaunch{})
 	if err != nil {
 		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
 			Message: "Failed to start process.",
