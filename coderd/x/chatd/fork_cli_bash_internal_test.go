@@ -246,7 +246,9 @@ func newForkCLIScriptHarness(
 }
 
 func (h *forkCLIScriptHarness) step(ctx context.Context, calls ...fantasy.ToolCallContent) context.Context {
-	return h.s.forkCLIScriptContext(ctx, chatWorkerTaskStartInput{ChatID: h.chat.ID}, h.prepared, generationDecision{localToolCalls: calls})
+	stepCtx, end := h.s.forkCLIScriptContext(ctx, nil, chatWorkerTaskStartInput{ChatID: h.chat.ID}, h.prepared, generationDecision{localToolCalls: calls}, generationAttempt{}, calls)
+	h.t.Cleanup(end)
+	return stepCtx
 }
 
 // run runs a bash call of the step as the tool loop does, with id as the
@@ -1105,11 +1107,14 @@ func TestForkCLIScriptContext(t *testing.T) {
 		{name: "NoBashTool", prepared: noBash, calls: []fantasy.ToolCallContent{a}},
 		{name: "NoBashCall", prepared: h.prepared, calls: []fantasy.ToolCallContent{read}},
 	} {
-		got := h.s.forkCLIScriptContext(ctx, input, tc.prepared, generationDecision{localToolCalls: tc.calls})
+		got, end := h.s.forkCLIScriptContext(ctx, nil, input, tc.prepared, generationDecision{localToolCalls: tc.calls}, generationAttempt{}, tc.calls)
+		end()
 		require.Nil(t, got.Value(forkCLIScriptStepKey{}), tc.name)
 	}
 
-	stepCtx := h.s.forkCLIScriptContext(ctx, input, h.prepared, generationDecision{localToolCalls: []fantasy.ToolCallContent{a, read, b}})
+	calls := []fantasy.ToolCallContent{a, read, b}
+	stepCtx, end := h.s.forkCLIScriptContext(ctx, nil, input, h.prepared, generationDecision{localToolCalls: calls}, generationAttempt{}, calls)
+	defer end()
 	st, ok := stepCtx.Value(forkCLIScriptStepKey{}).(*forkCLIScriptStep)
 	require.True(t, ok)
 	require.Equal(t, []string{a.ToolCallID, b.ToolCallID}, st.order)
