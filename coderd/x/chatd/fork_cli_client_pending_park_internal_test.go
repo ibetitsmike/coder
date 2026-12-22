@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"charm.land/fantasy"
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/xerrors"
@@ -24,6 +25,7 @@ import (
 	"github.com/coder/coder/v2/coderd/webpush"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/x/agenthooks"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -60,6 +62,14 @@ type forkCLIParkOptions struct {
 	clientType database.ChatClientType
 	// webpush receives the server's web pushes.
 	webpush webpush.Dispatcher
+	// conn binds the chat to a workspace whose agent connection is conn.
+	conn workspacesdk.AgentConn
+	// experiments are the server's experiments.
+	experiments codersdk.Experiments
+	// seed runs on the store before the chat is created.
+	seed func(store database.Store, org database.Organization, model database.ChatModelConfig)
+	// onStream runs before the model answers streaming request i.
+	onStream func(i int)
 }
 
 // forkCLIParkFixture is a running server with a mock model, a hook
@@ -86,6 +96,9 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 			return chattest.AnthropicNonStreamingResponse("title")
 		}
 		if i := int(streams.Add(1)) - 1; i < len(opts.steps) {
+			if opts.onStream != nil {
+				opts.onStream(i)
+			}
 			return chattest.AnthropicStreamingResponse(opts.steps[i]...)
 		}
 		return chattest.AnthropicStreamingResponse(chattest.AnthropicTextChunks("done")...)
@@ -107,7 +120,21 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 	}
 	server := newInternalTestServer(t, serverDB, ps,
 		withInternalTestServerTransportFactory(chattest.NewMockAIBridgeTransport(t, anthropicURL, chattest.WithPreservePath())),
+		withInternalTestServerExperiments(opts.experiments),
 	)
+	if opts.seed != nil {
+		opts.seed(db, org, model)
+	}
+	var workspaceID, buildID, agentID uuid.NullUUID
+	if opts.conn != nil {
+		workspace, build, agent := seedWorkspaceBinding(t, db, user.ID)
+		workspaceID = uuid.NullUUID{UUID: workspace.ID, Valid: true}
+		buildID = uuid.NullUUID{UUID: build.ID, Valid: true}
+		agentID = uuid.NullUUID{UUID: agent.ID, Valid: true}
+		server.agentConnFn = func(context.Context, uuid.UUID) (workspacesdk.AgentConn, func(), error) {
+			return opts.conn, func() {}, nil
+		}
+	}
 	trigger, consumer := newForkCLIHookTrigger(t, opts.respond)
 	if opts.respondAll != nil {
 		trigger, consumer = newForkCLIEventHookTrigger(t, opts.respondAll)
@@ -172,6 +199,9 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 	chat, err := server.CreateChat(ctx, CreateOptions{
 		PlanMode:           planMode,
 		ClientType:         opts.clientType,
+		WorkspaceID:        workspaceID,
+		BuildID:            buildID,
+		AgentID:            agentID,
 		OrganizationID:     org.ID,
 		OwnerID:            user.ID,
 		Title:              "park",

@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -182,6 +183,40 @@ func TestForkCLIControlPausePlanMode(t *testing.T) {
 	results := f.toolParts(t, codersdk.ChatMessagePartTypeToolResult)
 	require.Len(t, results, 1)
 	require.False(t, results[0].IsError)
+}
+
+// forkCLIPausePlanConn is a workspace whose plan file has content.
+type forkCLIPausePlanConn struct {
+	forkCLIParityConn
+}
+
+func (c *forkCLIPausePlanConn) ReadFile(_ context.Context, path string, _, _ int64) (io.ReadCloser, string, error) {
+	c.record("read " + path)
+	return io.NopCloser(strings.NewReader("# Plan\n\nShip it.\n")), "text/markdown", nil
+}
+
+// TestForkCLIControlPauseProposePlan proposes the plan of a plan mode chat
+// through bash: the control action runs the real propose_plan, which reads
+// the chat's plan file, and the turn ends after it.
+func TestForkCLIControlPauseProposePlan(t *testing.T) {
+	t.Parallel()
+	conn := &forkCLIPausePlanConn{}
+	f := newForkCLIParkFixture(t, forkCLIParkOptions{
+		control:  forkCLIControlScope(),
+		planMode: true,
+		conn:     conn,
+		steps:    [][]chattest.AnthropicChunk{forkCLIBashStep(t, `coder tool propose_plan --json '{"path":""}'`)},
+	})
+	f.wait(t, database.ChatStatusWaiting)
+	require.Len(t, f.streams(), 1, "the turn ends after the plan")
+	rows := f.controlRows(t)
+	require.Len(t, rows, 1)
+	require.Equal(t, forkCLIControlPauseToolID("propose_plan"), rows[0].ToolID)
+	require.Equal(t, string(forkclitool.EventCompleted), rows[0].State)
+	results := f.toolParts(t, codersdk.ChatMessagePartTypeToolResult)
+	require.Len(t, results, 1)
+	require.False(t, results[0].IsError, string(results[0].Result))
+	require.Contains(t, strings.Join(conn.recorded(), "\n"), "read "+forkCLIParityHome)
 }
 
 // forkCLIPauseWebpush records the bodies of the server's web pushes.
@@ -610,6 +645,57 @@ func TestForkCLIControlPauseNewContext(t *testing.T) {
 	})
 }
 
+// TestForkCLIControlPauseNewContextLive runs new_context from bash in a
+// token budget chat whose notes changed: the next step starts the next
+// window from the notes, with no summary, as the tool's own call would.
+func TestForkCLIControlPauseNewContextLive(t *testing.T) {
+	t.Parallel()
+	ready := make(chan struct{})
+	f := newForkCLIParkFixture(t, forkCLIParkOptions{
+		control:     forkCLIControlScope(),
+		experiments: codersdk.Experiments{codersdk.ExperimentForkTokenBudget},
+		seed: func(db database.Store, org database.Organization, _ database.ChatModelConfig) {
+			setForkTokenBudget(t, db, org.ID, codersdk.ForkTokenBudgetStrategyTokenBudget, codersdk.ForkTokenBudgetFallbackNewWindow)
+		},
+		onStream: func(i int) {
+			if i == 0 {
+				<-ready
+			}
+		},
+		steps: [][]chattest.AnthropicChunk{forkCLIBashStep(t, `coder tool new_context --json '{}'`)},
+	})
+	_, err := f.store.fdb.WriteChatNote(f.ctx, forkdb.WriteChatNoteParams{
+		ChatID: f.chat.ID, Path: chatCheckpointNotePath, Content: "goal: finish", MaxNotes: 10,
+	})
+	require.NoError(t, err)
+	close(ready)
+	f.wait(t, database.ChatStatusWaiting)
+
+	rows := f.controlRows(t)
+	require.Len(t, rows, 1)
+	require.Equal(t, forkCLIControlPauseToolID(newContextToolName), rows[0].ToolID)
+	require.Equal(t, string(forkclitool.EventCompleted), rows[0].State)
+	streams := f.streams()
+	require.Len(t, streams, 2)
+	next, err := json.Marshal(streams[1].Messages)
+	require.NoError(t, err)
+	require.Contains(t, string(next), `\u003ccontext_window id=\"w:2\"\u003e`)
+	require.Contains(t, string(next), "Read "+chatCheckpointNotePath)
+	require.NotContains(t, string(next), "The following is a summary")
+	var window *chatloop.ContextWindowBoundary
+	for _, part := range f.toolParts(t, codersdk.ChatMessagePartTypeToolResult) {
+		if part.ToolName != "chat_summarized" {
+			continue
+		}
+		var got struct {
+			ContextWindow *chatloop.ContextWindowBoundary `json:"context_window"`
+		}
+		require.NoError(t, json.Unmarshal(part.Result, &got))
+		window = got.ContextWindow
+	}
+	require.Equal(t, &chatloop.ContextWindowBoundary{ID: "w:2", Trigger: chatloop.ContextWindowTriggerNewContext}, window)
+}
+
 // TestForkCLIControlPauseSecret runs ask_user_question from bash with a
 // secret answer placeholder: the tool gets the placeholder, and the secret
 // reaches neither the bash result, the journal nor a hook.
@@ -761,4 +847,45 @@ func TestForkCLIControlPauseWorkflowReport(t *testing.T) {
 		forkCLIPauseJournal(x.ctx, t, x.f.db, x.step, ids[0], "call_bash", toolID, completed, `{"status":"completed"}`, json.RawMessage(`{"answer":"yes"}`))
 		require.JSONEq(t, `{"answer":"yes"}`, string(value(t, x, x.step.ID)))
 	})
+}
+
+// TestForkCLIControlPauseWorkflowReportLive runs workflow_report from bash
+// in the child of a live workflow step: the run takes the value, the child
+// ends, and the child's history yields the same value to a resume.
+func TestForkCLIControlPauseWorkflowReportLive(t *testing.T) {
+	t.Parallel()
+	f := newForkCLIParkFixture(t, forkCLIParkOptions{
+		control:     forkCLIControlScope(),
+		experiments: codersdk.Experiments{codersdk.ExperimentForkWorkflows},
+		steps: [][]chattest.AnthropicChunk{
+			chattest.AnthropicTextChunks("ready"),
+			forkCLIBashStep(t, `coder tool workflow_report --answer yes`),
+		},
+	})
+	parent := f.wait(t, database.ChatStatusWaiting)
+	run, err := f.server.startWorkflowRun(f.ctx, parent, f.store.model.ID, runWorkflowArgs{
+		Script: `def main(args):
+    return agent("Answer.", title = "answer", schema = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]})
+`,
+	}, uuid.New())
+	require.NoError(t, err)
+	res := testutil.RequireReceive(f.ctx, t, awaitRegistered(f.ctx, t, run))
+	require.Equal(t, workflowStatusCompleted, res.Status, res.Error)
+	require.JSONEq(t, `{"answer":"yes"}`, string(res.Result))
+	require.Len(t, res.Steps, 1)
+
+	childID := uuid.MustParse(res.Steps[0].ChatID)
+	testutil.Eventually(f.ctx, t, func(ctx context.Context) bool {
+		child, err := f.store.db.GetChatByID(ctx, childID)
+		return err == nil && child.Status == database.ChatStatusWaiting
+	}, testutil.IntervalFast)
+	require.NoError(t, WaitUntilIdleForTest(f.ctx, f.server))
+	rows, err := f.store.fdb.ListChatNestedCalls(f.ctx, forkdb.ListChatNestedCallsParams{ChatID: childID, LimitCount: 100})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, forkCLIControlPauseToolID(workflowReportToolName), rows[0].ToolID)
+	require.Equal(t, string(forkclitool.EventCompleted), rows[0].State)
+	got, _, err := workflowStepReport(f.ctx, f.store.db, childID)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"answer":"yes"}`, string(got))
 }

@@ -228,7 +228,7 @@ func (p *Server) forkGenerateCompaction(ctx context.Context, prepared turnEnviro
 	if opts.Source != chatloop.CompactionSourceAutomatic {
 		return chatloop.GenerateCompaction(ctx, opts)
 	}
-	fallback, ok := p.turnTokenBudgetFallback(prepared.Tools)
+	fallback, ok := p.turnTokenBudgetFallback(tokenBudgetTurnTools(prepared))
 	if !ok {
 		return chatloop.GenerateCompaction(ctx, opts)
 	}
@@ -250,6 +250,16 @@ func (p *Server) forkGenerateCompaction(ctx context.Context, prepared turnEnviro
 		}
 	}
 	return p.contextWindowRollover(ctx, prepared.Chat, opts)
+}
+
+// tokenBudgetTurnTools returns the tools a turn was built with, as
+// tokenBudgetTriggers saw them. A turn with the CLI runtime offers the model
+// only bash, so its snapshot holds them.
+func tokenBudgetTurnTools(prepared turnEnvironment) []fantasy.AgentTool {
+	if turn := prepared.forkCLI; turn != nil && turn.snap != nil {
+		return turn.snap.env.Tools
+	}
+	return prepared.Tools
 }
 
 // organizationTokenBudget returns the compaction setting of an organization,
