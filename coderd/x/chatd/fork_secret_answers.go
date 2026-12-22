@@ -6,6 +6,7 @@ package chatd
 // withSecretAnswers wraps the turn's tools.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -445,8 +446,10 @@ const secretFragmentMinBytes = 8
 
 // scrubSecretAnswers replaces each value in text with its placeholder: as
 // is, shell-quoted, and as escaped in a JSON string, then each remaining
-// prefix or suffix of a form of at least secretFragmentMinBytes. Longer
-// values go first, so a value that contains another one is replaced whole.
+// prefix or suffix of a form of at least secretFragmentMinBytes. A value,
+// or such a part of it, that shows only after some layers of JSON string
+// escapes are decoded is replaced too. Longer values go first, so a value
+// that contains another one is replaced whole.
 func scrubSecretAnswers(text string, answers []forkdb.ChatSecretAnswer) string {
 	if text == "" {
 		return text
@@ -455,32 +458,23 @@ func scrubSecretAnswers(text string, answers []forkdb.ChatSecretAnswer) string {
 	slices.SortFunc(answers, func(a, b forkdb.ChatSecretAnswer) int {
 		return len(b.Value) - len(a.Value)
 	})
-	// Each pass writes a marker with a null byte, which no form holds, so
-	// no later pass replaces part of an earlier replacement. The markers
-	// become placeholders at the end.
-	forms := make([][]string, len(answers))
+	forms := make([][][]byte, len(answers))
+	values := make([][][]byte, len(answers))
 	for i, answer := range answers {
 		if answer.Value == "" {
 			continue
 		}
-		forms[i] = secretAnswerForms(answer.Value)
-		for _, form := range forms[i] {
-			text = strings.ReplaceAll(text, form, secretScrubMarker(i))
+		for _, form := range secretAnswerForms(answer.Value) {
+			forms[i] = append(forms[i], []byte(form))
 		}
+		values[i] = [][]byte{[]byte(answer.Value)}
 	}
-	for i := range answers {
-		for _, form := range forms[i] {
-			text = scrubSecretFragments(text, form, secretScrubMarker(i))
-		}
+	source := []byte(text)
+	spans := findSecretSpans(source, forms)
+	if bytes.IndexByte(source, '\\') >= 0 {
+		spans = addNestedSecretSpans(source, spans, values)
 	}
-	for i, answer := range answers {
-		text = strings.ReplaceAll(text, secretScrubMarker(i), secretPlaceholder(answer.ToolCallID))
-	}
-	return text
-}
-
-func secretScrubMarker(i int) string {
-	return fmt.Sprintf("\x00%d\x00", i)
+	return replaceSecretSpans(text, spans, answers)
 }
 
 // secretAnswerForms returns value as is, shell-quoted, as Bash's printf %q
@@ -531,52 +525,6 @@ func upperJSONEscapes(content string) string {
 		i += 4
 	}
 	return string(b)
-}
-
-// scrubSecretFragments replaces each run of text that starts like form, and
-// then each run that ends like it, for at least secretFragmentMinBytes, with
-// placeholder.
-func scrubSecretFragments(text, form, placeholder string) string {
-	if len(form) < secretFragmentMinBytes {
-		return text
-	}
-	head := form[:secretFragmentMinBytes]
-	var out strings.Builder
-	for {
-		i := strings.Index(text, head)
-		if i < 0 {
-			out.WriteString(text)
-			break
-		}
-		n := len(head)
-		for n < len(form) && i+n < len(text) && text[i+n] == form[n] {
-			n++
-		}
-		out.WriteString(text[:i])
-		out.WriteString(placeholder)
-		text = text[i+n:]
-	}
-
-	text = out.String()
-	tail := form[len(form)-secretFragmentMinBytes:]
-	out.Reset()
-	start := 0
-	for {
-		j := strings.Index(text[start:], tail)
-		if j < 0 {
-			out.WriteString(text[start:])
-			break
-		}
-		end := start + j + len(tail)
-		n := len(tail)
-		for n < len(form) && end-n-1 >= start && text[end-n-1] == form[len(form)-1-n] {
-			n++
-		}
-		out.WriteString(text[start : end-n])
-		out.WriteString(placeholder)
-		start = end
-	}
-	return out.String()
 }
 
 // jsonStringContent returns value as json.Marshal writes it inside a JSON
