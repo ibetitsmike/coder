@@ -1,9 +1,11 @@
 package chatd
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -293,6 +295,34 @@ func TestForkCLIControlPauses(t *testing.T) {
 		require.Equal(t, 1, pauses[0].row)
 		require.Equal(t, 0, pauses[0].part)
 	})
+	t.Run("SkipsRowsWithoutBashUnparsed", func(t *testing.T) {
+		t.Parallel()
+		// The escaped name decodes to bash, so a parse would find the
+		// pause. Its raw bytes lack the marker, so the row is not parsed.
+		escape := func(row database.ChatMessage) database.ChatMessage {
+			raw := bytes.ReplaceAll(row.Content.RawMessage, forkCLIControlBashMarker, []byte(`"b\u0061sh"`))
+			require.NotEqual(t, row.Content.RawMessage, json.RawMessage(raw))
+			row.Content.RawMessage = raw
+			return row
+		}
+		call := escape(assistant(forkCLIPauseCall(t, "a", ask)))
+		result := escape(tool(forkCLIPauseResult("a", false)))
+		parts, err := chatprompt.ParseContent(result)
+		require.NoError(t, err)
+		require.Equal(t, forkCLIBashToolName, parts[0].ToolName)
+		require.Empty(t, forkCLIControlPauses([]database.ChatMessage{call, tool(forkCLIPauseResult("a", false))}, wanted))
+		require.Empty(t, forkCLIControlPauses([]database.ChatMessage{assistant(forkCLIPauseCall(t, "a", ask)), result}, wanted))
+
+		// An unparsable row without the marker is skipped, and the
+		// rows around it still pair.
+		junk := forkCLIPauseRow(t, 12, database.ChatMessageRoleTool)
+		junk.Content.RawMessage = json.RawMessage(`{` + strings.Repeat("x", 1<<20))
+		pauses := forkCLIControlPauses([]database.ChatMessage{
+			assistant(forkCLIPauseCall(t, "a", ask)), junk, tool(forkCLIPauseResult("a", false)),
+		}, wanted)
+		require.Len(t, pauses, 1)
+		require.Equal(t, 2, pauses[0].row)
+	})
 	t.Run("HiddenKeptUnfiltered", func(t *testing.T) {
 		t.Parallel()
 		row := tool(forkCLIPauseResult("a", false))
@@ -499,17 +529,57 @@ func TestForkCLIControlPauseNewContext(t *testing.T) {
 	})
 	t.Run("RequestDue", func(t *testing.T) {
 		t.Parallel()
-		budget := tokenBudget{limit: 1000, usable: 750, final: 375, handoff: 300}
-		rows := []database.ChatMessage{
-			tokenBudgetRow(t, database.ChatMessageRoleUser, database.ChatMessageVisibilityBoth, 0, codersdk.ChatMessageText("hi")),
-			tokenBudgetRow(t, database.ChatMessageRoleAssistant, database.ChatMessageVisibilityBoth, 100, codersdk.ChatMessageText("ok")),
-			tokenBudgetRow(t, database.ChatMessageRoleAssistant, database.ChatMessageVisibilityBoth, 400, codersdk.ChatMessageText("ok")),
-		}
-		header, _, ok := tokenBudgetRequestDue(budget, rows, false)
+		db, ps := dbtestutil.NewDB(t)
+		ctx := chatdTestContext(t)
+		user, org, model := seedInternalChatDeps(t, db)
+		setForkTokenBudget(t, db, org.ID, codersdk.ForkTokenBudgetStrategyTokenBudget, codersdk.ForkTokenBudgetFallbackNewWindow)
+		budget, ok := newTokenBudget(model.ContextLimit, model.CompressionThreshold)
 		require.True(t, ok)
-		require.Equal(t, tokenBudgetFinalHeader, header)
-		_, _, ok = tokenBudgetRequestDue(budget, rows, true)
+		chat := dbgen.Chat(t, db, database.Chat{OrganizationID: org.ID, OwnerID: user.ID, LastModelConfigID: model.ID})
+		ids := forkCLIPauseInsert(ctx, t, db, chat,
+			forkCLIPauseMessage{role: database.ChatMessageRoleAssistant, parts: []codersdk.ChatMessagePart{forkCLIPauseCall(t, "call_bash", command)}},
+		)
+		// rows is a window whose last step, the bash call, prompted last
+		// tokens, with tail after its steps.
+		rows := func(last int64, tail ...database.ChatMessage) []database.ChatMessage {
+			call := forkCLIPauseRow(t, ids[0], database.ChatMessageRoleAssistant, forkCLIPauseCall(t, "call_bash", command))
+			call.InputTokens = sql.NullInt64{Int64: last, Valid: true}
+			return append([]database.ChatMessage{
+				tokenBudgetRow(t, database.ChatMessageRoleUser, database.ChatMessageVisibilityBoth, 0, codersdk.ChatMessageText("hi")),
+				tokenBudgetRow(t, database.ChatMessageRoleAssistant, database.ChatMessageVisibilityBoth, 100, codersdk.ChatMessageText("ok")),
+				call,
+				forkCLIPauseRow(t, ids[0]+1, database.ChatMessageRoleTool, forkCLIPauseResult("call_bash", false)),
+			}, tail...)
+		}
+		direct := func(isError bool) database.ChatMessage {
+			return tokenBudgetRow(t, database.ChatMessageRoleTool, database.ChatMessageVisibilityBoth, 0,
+				codersdk.ChatMessageToolResult("call", newContextToolName, json.RawMessage(`{}`), isError, false))
+		}
+		experiments := withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkTokenBudget})
+		server := newInternalTestServer(t, db, ps, experiments)
+		due := func(rows []database.ChatMessage) bool {
+			t.Helper()
+			_, ok, err := server.tokenBudgetMessage(ctx, chat, rows)
+			require.NoError(t, err)
+			return ok
+		}
+		require.True(t, due(rows(budget.final)))
+		require.True(t, due(rows(budget.final, direct(true))), "a refused new_context leaves the request due")
+		require.False(t, due(rows(budget.final, direct(false))))
+
+		// The journal is read only when a request is due.
+		failing := newForkCLIPauseStore(db, xerrors.New("boom"))
+		broken := newInternalTestServer(t, failing, ps, experiments)
+		_, ok, err := broken.tokenBudgetMessage(ctx, chat, rows(budget.handoff-1))
+		require.NoError(t, err)
 		require.False(t, ok)
+		require.Zero(t, failing.reads.Load())
+		_, _, err = broken.tokenBudgetMessage(ctx, chat, rows(budget.final))
+		require.ErrorContains(t, err, "boom")
+
+		forkCLIPauseJournal(ctx, t, db, chat, ids[0], "call_bash", forkCLIControlPauseToolID(newContextToolName),
+			string(forkclitool.EventCompleted), `{"status":"completed"}`, json.RawMessage(`{}`))
+		require.False(t, due(rows(budget.final)), "a bash call that ran new_context drops the request")
 	})
 	t.Run("Rollover", func(t *testing.T) {
 		t.Parallel()

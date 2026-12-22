@@ -534,13 +534,16 @@ func (p *Server) tokenBudgetMessage(ctx context.Context, chat database.Chat, pro
 	if deferred, err := forkContextDeferred(chat, promptRows); err != nil || deferred {
 		return chatstate.Message{}, false, err
 	}
-	requested, err := p.forkNewContextRequested(ctx, chat.ID, promptRows)
-	if err != nil {
-		return chatstate.Message{}, false, err
-	}
-	header, tokens, ok := tokenBudgetRequestDue(budget, promptRows, requested)
+	header, tokens, ok := tokenBudgetRequestDue(budget, promptRows)
 	if !ok {
 		return chatstate.Message{}, false, nil
+	}
+	// A window whose new_context call succeeded gets no request, since it
+	// rolls over before the next step. It is read only when a request is
+	// due, as a bash call that ran it costs a query.
+	requested, err := p.forkNewContextRequested(ctx, chat.ID, promptRows)
+	if err != nil || requested {
+		return chatstate.Message{}, false, err
 	}
 	// Read the setting only when a request is due, so a step that sends
 	// none does not read it here.
@@ -578,11 +581,10 @@ func (p *Server) tokenBudgetChatEligible(ctx context.Context, chat database.Chat
 // request goes out once per window, and the final request replaces a handoff
 // request that was not sent yet. A window whose first step already reached
 // the handoff point gets no requests, because a new window would start there
-// too, and a window at the usable limit gets none because it rolls over. A
-// window whose new_context call succeeded gets none either, since it rolls
-// over before the next step. requested tells whether it did, as
-// forkNewContextRequested reads it.
-func tokenBudgetRequestDue(budget tokenBudget, promptRows []database.ChatMessage, requested bool) (string, int64, bool) {
+// too, and a window at the usable limit gets none because it rolls over.
+// tokenBudgetMessage drops a due request of a window whose new_context call
+// succeeded.
+func tokenBudgetRequestDue(budget tokenBudget, promptRows []database.ChatMessage) (string, int64, bool) {
 	var (
 		first, last            int64
 		handoffSent, finalSent bool
@@ -616,7 +618,7 @@ func tokenBudgetRequestDue(budget tokenBudget, promptRows []database.ChatMessage
 		}
 	}
 	switch {
-	case first == 0 || first >= budget.handoff || last >= budget.usable || finalSent || requested:
+	case first == 0 || first >= budget.handoff || last >= budget.usable || finalSent:
 		return "", 0, false
 	case last >= budget.final:
 		return tokenBudgetFinalHeader, last, true

@@ -50,6 +50,10 @@ type forkCLIControlPause struct {
 	invocation forktoolcli.Invocation
 }
 
+// forkCLIControlBashMarker is in the raw content of every row that holds
+// a bash call or result, as the parts name their tool in JSON.
+var forkCLIControlBashMarker = []byte(`"` + forkCLIBashToolName + `"`)
+
 // after reports whether the result of p comes after part of row.
 func (p forkCLIControlPause) after(row, part int) bool {
 	return p.row > row || p.row == row && p.part > part
@@ -60,7 +64,9 @@ func (p forkCLIControlPause) after(row, part int) bool {
 // no store, so a history without such a call costs no query. A call pairs
 // with its own result through a queue per call ID, as the runtime keeps
 // duplicate call IDs in one batch. A script, a compound command or a
-// command that is not a tool call never matches.
+// command that is not a tool call never matches. A row whose raw content
+// does not name the bash tool is skipped unparsed, as the decision runs
+// on every step.
 func forkCLIControlPauses(rows []database.ChatMessage, wanted map[string]struct{}) []forkCLIControlPause {
 	if len(wanted) == 0 {
 		return nil
@@ -74,6 +80,9 @@ func forkCLIControlPauses(rows []database.ChatMessage, wanted map[string]struct{
 	var pauses []forkCLIControlPause
 	for i, row := range rows {
 		if row.Role != database.ChatMessageRoleAssistant && row.Role != database.ChatMessageRoleTool {
+			continue
+		}
+		if !bytes.Contains(row.Content.RawMessage, forkCLIControlBashMarker) {
 			continue
 		}
 		parts, err := chatprompt.ParseContent(row)

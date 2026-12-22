@@ -108,10 +108,6 @@ func TestTokenBudgetRequestDue(t *testing.T) {
 	assistant := func(tokens int64) database.ChatMessage {
 		return tokenBudgetRow(t, database.ChatMessageRoleAssistant, database.ChatMessageVisibilityBoth, tokens, codersdk.ChatMessageText("ok"))
 	}
-	newContextResult := func(isError bool) database.ChatMessage {
-		return tokenBudgetRow(t, database.ChatMessageRoleTool, database.ChatMessageVisibilityBoth, 0,
-			codersdk.ChatMessageToolResult("call", newContextToolName, json.RawMessage(`{}`), isError, false))
-	}
 
 	tests := []struct {
 		name   string
@@ -127,8 +123,6 @@ func TestTokenBudgetRequestDue(t *testing.T) {
 		{name: "FinalOnce", rows: []database.ChatMessage{user("hi"), assistant(100), assistant(400), request(tokenBudgetFinalHeader), assistant(500)}},
 		{name: "AtUsable", rows: []database.ChatMessage{user("hi"), assistant(100), assistant(750)}},
 		{name: "StartedOverHandoff", rows: []database.ChatMessage{user("hi"), assistant(300), assistant(400)}},
-		{name: "NewContextAccepted", rows: []database.ChatMessage{user("hi"), assistant(100), assistant(400), newContextResult(false)}},
-		{name: "NewContextRefused", rows: []database.ChatMessage{user("hi"), assistant(100), assistant(400), newContextResult(true)}, header: tokenBudgetFinalHeader},
 		{
 			// A request a user typed is not a request the window got.
 			name:   "UserTypedHeader",
@@ -139,7 +133,7 @@ func TestTokenBudgetRequestDue(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			header, _, ok := tokenBudgetRequestDue(budget, tt.rows, newContextRequested(tt.rows))
+			header, _, ok := tokenBudgetRequestDue(budget, tt.rows)
 			require.Equal(t, tt.header != "", ok)
 			require.Equal(t, tt.header, header)
 		})
