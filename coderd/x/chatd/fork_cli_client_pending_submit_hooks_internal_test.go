@@ -329,7 +329,7 @@ func TestForkCLIClientPendingSubmitHooksArchived(t *testing.T) {
 	_, err := s.submit(t, in)
 
 	require.ErrorIs(t, err, ErrChatArchived)
-	require.NotErrorIs(t, err, errForkCLIClientPendingClosed)
+	require.NotErrorIs(t, err, ErrForkCLIClientPendingClosed)
 	chat := store.reload(t, c.chat.ID)
 	require.True(t, chat.Archived)
 	require.Equal(t, database.ChatStatusRequiresAction, chat.Status)
@@ -431,7 +431,7 @@ func TestForkCLIClientPendingSubmitHooksRejects(t *testing.T) {
 			_, err := s.submit(t, c.submission(pending, s.forkCLIClientPendingPost(), c.result(`"done"`, false)))
 
 			require.Error(t, err)
-			require.NotErrorIs(t, err, errForkCLIClientPendingClosed)
+			require.NotErrorIs(t, err, ErrForkCLIClientPendingClosed)
 			requireForkCLIPostToolUse(t, consumer)
 			requireForkCLISameState(t, want, store.reload(t, c.chat.ID))
 			require.Equal(t, wantPending, store.pendingState(t, c.msg))
@@ -473,7 +473,7 @@ func TestForkCLIClientPendingSubmitHooksRace(t *testing.T) {
 
 // TestForkCLIClientPendingSubmitHooksClosed closes the claimed call while
 // its hooks run. The finish is refused, the submission returns
-// errForkCLIClientPendingClosed, the effects of the hooks are dropped and
+// ErrForkCLIClientPendingClosed, the effects of the hooks are dropped and
 // the close stands. Neither the error nor the log holds the input, the
 // output or the effects.
 func TestForkCLIClientPendingSubmitHooksClosed(t *testing.T) {
@@ -552,7 +552,7 @@ func TestForkCLIClientPendingSubmitHooksClosed(t *testing.T) {
 			close(release)
 			err := testutil.TryReceive(testutil.Context(t, testutil.WaitLong), t, done)
 
-			require.ErrorIs(t, err, errForkCLIClientPendingClosed)
+			require.ErrorIs(t, err, ErrForkCLIClientPendingClosed)
 			tc.check(t, c)
 			require.Empty(t, forkCLIHookNotices(t, store, c.chat.ID))
 			require.Zero(t, s.statusEvents(t, c.chat.ID))

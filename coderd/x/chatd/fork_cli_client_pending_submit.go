@@ -31,11 +31,11 @@ const (
 	forkCLIClientPendingFinishTimeout = 30 * time.Second
 )
 
-// errForkCLIClientPendingClosed is the conflict of a submission whose call
+// ErrForkCLIClientPendingClosed is the conflict of a submission whose call
 // a cancellation, a timeout, an interrupt or an edit closed while its
 // post_tool_use hooks ran. The finish wrote nothing, and the effects of
 // the hooks are dropped.
-var errForkCLIClientPendingClosed = xerrors.New("the pending client call was closed before its result was recorded")
+var ErrForkCLIClientPendingClosed = xerrors.New("the pending client call was closed before its result was recorded")
 
 // forkCLIClientPendingPost runs the post_tool_use hooks of a client bash
 // result on chat. It returns the results of the hooks that ran and the
@@ -67,8 +67,8 @@ func (p *Server) forkCLIClientPendingPost() forkCLIClientPendingPost {
 }
 
 // submitClientPending answers the client control action that
-// enterClientPending parked with the results of its client. It has no
-// caller yet.
+// enterClientPending parked with the results of its client.
+// SubmitToolResults calls it through forkSubmitClientPending.
 //
 // It validates the results against the one bash call of in.Pending before
 // any write and any hook. With hooks disabled it completes the call in one
@@ -82,7 +82,7 @@ func (p *Server) forkCLIClientPendingPost() forkCLIClientPendingPost {
 //
 // A failed claim dispatches nothing. A finish that a cancellation, a
 // timeout, an interrupt or an edit refused returns
-// errForkCLIClientPendingClosed and drops the effects. Any other finish
+// ErrForkCLIClientPendingClosed and drops the effects. Any other finish
 // error, including one that leaves the commit unknown, is returned as is
 // and the hooks never run again.
 //
@@ -146,7 +146,7 @@ func (p *Server) submitClientPending(ctx context.Context, in forkCLIClientPendin
 				slog.F("claim_id", claimID),
 				slog.F("hook_effects", len(effects)),
 			)
-			return database.Chat{}, errForkCLIClientPendingClosed
+			return database.Chat{}, ErrForkCLIClientPendingClosed
 		}
 		return database.Chat{}, err
 	}

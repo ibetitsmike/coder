@@ -102,14 +102,14 @@ func requireForkCLIPostToolUse(t *testing.T, consumer *forkCLIHookConsumer, call
 	require.Equal(t, callIDs, got)
 }
 
-// TestForkCLIClientPendingSubmitToolResults keeps the generic dynamic
-// post_tool_use hooks of SubmitToolResults off a client pending call. They
-// run from a read snapshot before the chat lock, so the locked refusal of
-// CompleteRequiresAction alone would come after the hooks ran. A step with
-// a marker or a row, whatever call they name, fails with ErrInvalidState
-// before any hook and any write, also on a chat that declares a client tool
-// named bash and after dbcrypt deleted the row. A dynamic bash call with
-// neither still runs its hooks and completes as before.
+// TestForkCLIClientPendingSubmitToolResults routes a submission without an
+// assistant message ID on a chat parked on a client pending call to
+// submitClientPending, also on a chat that declares a client tool named
+// bash. The hooks run once with the execute result and the call completes.
+// A step whose row or marker is gone or names another call fails with
+// ErrForkClientPendingUnavailable before any hook and any write, so the
+// generic dynamic post_tool_use hooks never run on it. A dynamic bash call
+// with neither still runs its hooks and completes as before.
 func TestForkCLIClientPendingSubmitToolResults(t *testing.T) {
 	t.Parallel()
 	store := newForkCLICleanupDB(t)
@@ -118,8 +118,22 @@ func TestForkCLIClientPendingSubmitToolResults(t *testing.T) {
 		"Client":      store.cancelFixture,
 		"BashDynamic": store.collisionCancelFixture,
 	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := fixture(t)
+			before := store.reload(t, c.chat.ID)
+			hooks, consumer := forkCLINoticeHooks(t)
+
+			require.NoError(t, store.submit(t, hooks, c.chat.ID, c.call.ToolCallID))
+
+			events := forkCLIPostToolUseEvents(consumer)
+			require.Len(t, events, 1)
+			require.Equal(t, c.call.ToolCallID, events[0].ToolUseID)
+			require.Equal(t, "execute", events[0].ToolName)
+			store.requireHookNotice(t, c.chat.ID, "notice")
+			c.requireCompleted(t, store, before, `"done"`, false)
+		})
 		for dropName, drop := range map[string]func(*testing.T, forkCLICancelFixture){
-			"":              func(*testing.T, forkCLICancelFixture) {},
 			"RowDeleted":    func(t *testing.T, c forkCLICancelFixture) { c.store.deleteRow(t, c.pendingParams()) },
 			"MarkerDeleted": func(t *testing.T, c forkCLICancelFixture) { c.store.deleteMarker(t, c.pendingParams()) },
 			"RowOtherCall": func(t *testing.T, c forkCLICancelFixture) {
@@ -136,21 +150,22 @@ func TestForkCLIClientPendingSubmitToolResults(t *testing.T) {
 				want := store.reload(t, c.chat.ID)
 				wantPending := store.pendingState(t, c.msg)
 				wantMessages := store.allMessages(t, c.chat.ID)
+				hooks, consumer := forkCLINoticeHooks(t)
 
-				err := store.submit(t, c.f.hooks.Hooks, c.chat.ID, c.call.ToolCallID)
+				err := store.submit(t, hooks, c.chat.ID, c.call.ToolCallID)
 
-				require.ErrorIs(t, err, chatstate.ErrInvalidState)
-				require.ErrorContains(t, err, "completes only through its row")
+				require.ErrorIs(t, err, ErrForkClientPendingUnavailable)
 				require.NotContains(t, err.Error(), forkCLIPrivateArg)
-				requireForkCLIPostToolUse(t, c.f.consumer)
+				requireForkCLIPostToolUse(t, consumer)
 				c.requireUnchanged(t, want, wantPending)
 				require.Equal(t, wantMessages, store.allMessages(t, c.chat.ID))
 			})
 		}
 	}
 	// HiddenLastAssistant is history whose last assistant message is hidden
-	// from the step that the results answer, and holds a pending call. The
-	// locked refusal reads that message, so the hooks must not run first.
+	// from the step that the results answer, and holds a pending row for
+	// another input. The chat is parked on that message, the row does not
+	// match it, so nothing runs and nothing is written.
 	t.Run("HiddenLastAssistant", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitShort)
@@ -175,8 +190,7 @@ func TestForkCLIClientPendingSubmitToolResults(t *testing.T) {
 
 		err = store.submit(t, hooks, chat.ID, step.ToolCallID)
 
-		require.ErrorIs(t, err, chatstate.ErrInvalidState)
-		require.ErrorContains(t, err, "completes only through its row")
+		require.ErrorIs(t, err, ErrForkClientPendingUnavailable)
 		requireForkCLIPostToolUse(t, consumer)
 		requireForkCLISameState(t, want, store.reload(t, chat.ID))
 		require.Equal(t, wantMessages, store.allMessages(t, chat.ID))

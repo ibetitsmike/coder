@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/coder/coder/v2/coderd/httpapi"
+	"github.com/coder/coder/v2/coderd/x/chatd"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/codersdk"
 )
@@ -35,5 +36,23 @@ func forkWriteToolResultsMessageMismatch(ctx context.Context, rw http.ResponseWr
 		Message: "Tool results answer another assistant message.",
 		Detail:  "The chat moved past the assistant message named by assistant_message_id. Reload the pending tool calls and submit results for the current step.",
 	})
+	return true
+}
+
+// forkWriteClientPendingConflict writes 409 when a submission for a client
+// pending call lost to a close or cannot answer the call, and reports
+// whether it wrote. The response holds no error detail, so it never carries
+// the args of the call.
+func forkWriteClientPendingConflict(ctx context.Context, rw http.ResponseWriter, err error) bool {
+	var message string
+	switch {
+	case errors.Is(err, chatd.ErrForkCLIClientPendingClosed):
+		message = "The pending tool call was closed before its result was recorded."
+	case errors.Is(err, chatd.ErrForkClientPendingUnavailable):
+		message = "The pending tool call cannot be answered."
+	default:
+		return false
+	}
+	httpapi.Write(ctx, rw, http.StatusConflict, codersdk.Response{Message: message})
 	return true
 }

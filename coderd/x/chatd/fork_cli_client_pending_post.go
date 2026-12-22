@@ -20,7 +20,7 @@ import (
 // pending. It returns the claim ID only when that Update returned nil: an
 // ID handed out inside the callback does not prove the commit, so on any
 // error, including one that leaves the commit unknown, the caller must not
-// dispatch the hooks. It publishes no watch event and has no caller yet.
+// dispatch the hooks. It publishes no watch event.
 func claimClientPending(ctx context.Context, machine *chatstate.ChatMachine, chatID uuid.UUID, pending forkCLIClientPendingCall) (uuid.UUID, database.Chat, error) {
 	claimID := uuid.New()
 	chat, err := machine.Update(ctx, func(tx *chatstate.Tx, _ database.Store, snapshot *chatstate.ChatSnapshot) error {
@@ -55,8 +55,8 @@ func claimClientPending(ctx context.Context, machine *chatstate.ChatMachine, cha
 // ran. A valid lastError parks the chat in error, with the effects of the
 // hooks that ran before it. A missing row, no claim, another claim and a
 // call that a cancellation already closed fail with no write. modelConfigID
-// defaults to the chat's last model config. It runs no hook, publishes no
-// watch event and has no caller yet.
+// defaults to the chat's last model config. It runs no hook and publishes
+// no watch event.
 func finishClientPending(ctx context.Context, machine *chatstate.ChatMachine, chatID uuid.UUID, pending forkCLIClientPendingCall, claimID, createdBy, modelConfigID uuid.UUID, results []chatstate.ToolResultInput, hookEffects []chatstate.Message, lastError pqtype.NullRawMessage) (database.Chat, error) {
 	return machine.Update(ctx, func(tx *chatstate.Tx, _ database.Store, snapshot *chatstate.ChatSnapshot) error {
 		locked := snapshot.Chat

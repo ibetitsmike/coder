@@ -3,7 +3,7 @@ package chatstate
 // This file is fork code: it parks a chat in requires_action on the pending
 // row and the pending marker of a client control action (#724). chatd's
 // enterClientPending calls it in the transaction that inserts both, and
-// nothing at runtime calls that yet. The row is the payload and dbcrypt may
+// nothing at runtime parks a call yet. The row is the payload and dbcrypt may
 // delete it. The marker holds no secret, so it outlives the payload and
 // keeps the call from passing as a historical one. ForkCompleteClientPending
 // answers that call with the client's result, forkPendingToolCancellations
@@ -273,7 +273,7 @@ func (tx *Tx) forkRefuseClientPendingComplete(chat database.Chat, from Execution
 	if err != nil {
 		return xerrors.Errorf("get last assistant message: %w", err)
 	}
-	pending, err := forkHasClientPending(tx.ctx, tx.store, chat.ID, last.ID)
+	pending, err := ForkHasClientPending(tx.ctx, tx.store, chat.ID, last.ID)
 	if err != nil {
 		return err
 	}
@@ -312,7 +312,7 @@ func ForkRefuseClientPendingPostToolUse(ctx context.Context, store database.Stor
 		ids = append(ids, last.ID)
 	}
 	for _, id := range ids {
-		pending, err := forkHasClientPending(ctx, store, chat.ID, id)
+		pending, err := ForkHasClientPending(ctx, store, chat.ID, id)
 		if err != nil {
 			return err
 		}
@@ -328,10 +328,12 @@ func ForkRefuseClientPendingPostToolUse(ctx context.Context, store database.Stor
 	return nil
 }
 
-// forkHasClientPending reports whether the assistant message has a pending
+// ForkHasClientPending reports whether the assistant message has a pending
 // marker or a pending row. The marker is read first: it outlives a payload
-// that dbcrypt deleted, so a call whose row is gone still counts.
-func forkHasClientPending(ctx context.Context, store database.Store, chatID uuid.UUID, assistantMessageID int64) (bool, error) {
+// that dbcrypt deleted, so a call whose row is gone still counts. chatd
+// uses it to decide whether SubmitToolResults and the stream treat a chat
+// as parked on a client pending call, as the refusals here do.
+func ForkHasClientPending(ctx context.Context, store database.Store, chatID uuid.UUID, assistantMessageID int64) (bool, error) {
 	fdb, err := forkdb.From(store)
 	if err != nil {
 		return false, xerrors.Errorf("fork queries: %w", err)

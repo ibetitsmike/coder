@@ -21,7 +21,7 @@ import (
 // missing row and any result that is not one result for that call fail
 // with no write, and the row, the result and the state commit or roll back
 // together. modelConfigID defaults to the chat's last model config. It runs
-// no hook and has no caller yet.
+// no hook. submitClientPending calls it when hooks are disabled.
 func completeClientPending(ctx context.Context, machine *chatstate.ChatMachine, chatID uuid.UUID, pending forkCLIClientPendingCall, createdBy, modelConfigID uuid.UUID, results []chatstate.ToolResultInput) (database.Chat, error) {
 	return machine.Update(ctx, func(tx *chatstate.Tx, _ database.Store, snapshot *chatstate.ChatSnapshot) error {
 		locked := snapshot.Chat

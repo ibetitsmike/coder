@@ -228,7 +228,7 @@ func (l *streamLoop) loadDBSnapshot(ctx context.Context) (streamDBSnapshot, erro
 					return xerrors.Errorf("get requires_action history: %w", err)
 				}
 			}
-			actionRequired, err := l.actionRequiredFromHistory(chat, history)
+			actionRequired, err := l.forkActionRequired(ctx, tx, chat, history)
 			if err != nil {
 				return err
 			}

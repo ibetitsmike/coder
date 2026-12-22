@@ -144,12 +144,22 @@ func (s *forkCLISnapshot) clientPendingRow(ctx context.Context, db database.Stor
 // row, a marker that a submission claimed, a row that fails to decrypt and
 // every mismatch are errors, so the caller replays nothing and fabricates
 // no result. It runs no hook and decides no command again: the row records
-// what the preflight decided. No error holds the args. It has no caller
-// yet.
+// what the preflight decided. No error holds the args. This form, which
+// checks the tool against the turn, has no caller yet.
 func (s *forkCLISnapshot) reloadClientPending(ctx context.Context, fdb forkdb.Store, chatID uuid.UUID, messages []database.ChatMessage) (forkCLIClientPendingCall, error) {
 	if err := s.pendingChat(chatID); err != nil {
 		return forkCLIClientPendingCall{}, err
 	}
+	return forkCLIReloadClientPending(ctx, fdb, chatID, messages, func(name string) (string, error) {
+		entry, err := s.clientControlEntry(name)
+		return entry.Name, err
+	})
+}
+
+// forkCLIReloadClientPending is the reload of reloadClientPending with the
+// last check left to tool: tool gets the name of the row's tool and returns
+// the name the client sees, or an error when the tool no longer answers.
+func forkCLIReloadClientPending(ctx context.Context, fdb forkdb.Store, chatID uuid.UUID, messages []database.ChatMessage, tool func(name string) (string, error)) (forkCLIClientPendingCall, error) {
 	messageID, persisted, err := forkCLIClientPendingOriginal(chatID, messages)
 	if err != nil {
 		return forkCLIClientPendingCall{}, err
@@ -187,7 +197,7 @@ func (s *forkCLISnapshot) reloadClientPending(ctx context.Context, fdb forkdb.St
 	if err := forkdb.ValidateChatClientPendingCallArgs(row.Args); err != nil {
 		return forkCLIClientPendingCall{}, err
 	}
-	entry, err := s.clientControlEntry(row.ToolName)
+	name, err := tool(row.ToolName)
 	if err != nil {
 		return forkCLIClientPendingCall{}, err
 	}
@@ -195,7 +205,7 @@ func (s *forkCLISnapshot) reloadClientPending(ctx context.Context, fdb forkdb.St
 		AssistantMessageID: messageID,
 		Client: pendingDynamicToolCall{
 			ToolCallID: persisted.ToolCallID,
-			ToolName:   entry.Name,
+			ToolName:   name,
 			Args:       row.Args,
 		},
 		Persisted: persisted,
