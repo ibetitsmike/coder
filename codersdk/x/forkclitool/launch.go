@@ -1,4 +1,4 @@
-package forktoolbridge
+package forkclitool
 
 import (
 	"crypto/sha256"

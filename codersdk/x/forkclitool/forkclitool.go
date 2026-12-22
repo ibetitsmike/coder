@@ -5,6 +5,9 @@
 //
 // Tool IDs, sources and dispositions match the chatd tool catalog
 // (coderd/x/chatd/fork_cli_catalog.go). No message carries a credential.
+//
+// Launch and LaunchDigest bind a bridged bash launch to its binding, so the
+// server and the agent can compare what was asked for with what was started.
 package forkclitool
 
 import (
