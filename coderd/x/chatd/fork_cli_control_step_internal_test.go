@@ -3,6 +3,7 @@ package chatd
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -21,6 +22,7 @@ import (
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/x/agenthooks"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+	"github.com/coder/coder/v2/testutil"
 )
 
 const forkCLIControlCommand = "coder tool " + forkCLIBootstrapTool + " --query go"
@@ -184,16 +186,26 @@ func TestForkCLIControlStepHookTurnFailure(t *testing.T) {
 }
 
 // forkCLIControlFailStore changes the journal inserts and the message
-// inserts of the server, in its transactions too.
+// inserts of the server, in its transactions too. commit, when set, runs
+// as a top level transaction is about to commit, and an error it returns
+// rolls the transaction back.
 type forkCLIControlFailStore struct {
 	database.Store
 	nested   func(context.Context, forkdb.Store, forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error)
 	messages func() error
+	commit   func() error
+	inTx     bool
 }
 
 func (s forkCLIControlFailStore) InTx(fn func(database.Store) error, opts *database.TxOptions) error {
 	return s.Store.InTx(func(tx database.Store) error {
-		return fn(forkCLIControlFailStore{Store: tx, nested: s.nested, messages: s.messages})
+		if err := fn(forkCLIControlFailStore{Store: tx, nested: s.nested, messages: s.messages, inTx: true}); err != nil {
+			return err
+		}
+		if s.commit != nil && !s.inTx {
+			return s.commit()
+		}
+		return nil
 	}, opts)
 }
 
@@ -254,6 +266,50 @@ func TestForkCLIControlStepBusy(t *testing.T) {
 	require.Equal(t, forkCLIControlEvents, f.toolEvents())
 	require.Len(t, f.toolParts(t, codersdk.ChatMessagePartTypeToolResult), 1)
 	f.requireControlRow(t, forkclitool.EventCompleted)
+}
+
+// TestForkCLIControlStepFenceLost loses the chat inside the claim's
+// transaction, after the claim itself succeeded. The claim rolls back, and
+// the step exits as a task that no longer owns the chat: it commits no
+// result, leaves no journal row and runs no inner hook.
+func TestForkCLIControlStepFenceLost(t *testing.T) {
+	t.Parallel()
+	var claimed, lost atomic.Bool
+	f := newForkCLIParkFixture(t, forkCLIParkOptions{
+		control: forkCLIControlScope(),
+		steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIControlCommand)},
+		wrap: func(db database.Store) database.Store {
+			return forkCLIControlFailStore{
+				Store: db,
+				nested: func(ctx context.Context, tx forkdb.Store, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+					row, err := tx.InsertChatNestedCall(ctx, arg)
+					if err == nil {
+						claimed.Store(true)
+					}
+					return row, err
+				},
+				commit: func() error {
+					if claimed.CompareAndSwap(true, false) {
+						lost.Store(true)
+						return errors.Join(errTaskExpectedExit, xerrors.New("chat not owned by task"))
+					}
+					return nil
+				},
+			}
+		},
+	})
+	testutil.Eventually(f.ctx, t, func(context.Context) bool { return lost.Load() }, testutil.IntervalFast)
+	// The chat stays owned by this worker in the test, so its runner does
+	// not go idle. Close waits for the step to return.
+	require.NoError(t, f.server.Close())
+
+	chat, err := f.store.db.GetChatByID(f.ctx, f.chat.ID)
+	require.NoError(t, err)
+	require.Equal(t, database.ChatStatusRunning, chat.Status, string(chat.LastError.RawMessage))
+	require.Empty(t, f.toolParts(t, codersdk.ChatMessagePartTypeToolResult))
+	require.Empty(t, f.controlRows(t))
+	require.Equal(t, forkCLIControlEvents[:1], f.toolEvents())
+	require.Len(t, f.streams(), 1)
 }
 
 // TestForkCLIControlStepRetry retries a step whose commit failed after the
