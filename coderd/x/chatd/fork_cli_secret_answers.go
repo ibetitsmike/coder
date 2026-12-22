@@ -23,7 +23,9 @@ import (
 )
 
 // secretClearMinBytes is the shortest value the bridge looks for in the
-// input of a script's call. A shorter value matches too much ordinary text.
+// input of a script's call. A shorter value matches too much ordinary text,
+// so it is not checked: it is stored as clear text in the journal and
+// reaches the hook payloads as clear text.
 const secretClearMinBytes = 8
 
 // forkCLISecretInputToolIDs are the script tools that take a secret answer.

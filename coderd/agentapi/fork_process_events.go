@@ -76,22 +76,29 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 		return resp, nil
 	}
 	poked := make(map[uuid.UUID]struct{})
+	// One read of the answers per chat and report. A failed read does not
+	// fail the report, which the agent would send again forever: the event
+	// is stored with its output withheld.
 	scrubs := make(map[uuid.UUID]func(string) string)
-	scrub := func(chatID uuid.UUID, text string) (string, error) {
+	scrub := func(chatID uuid.UUID, text string) string {
 		read := a.opts.ForkChatProcessEvents.Scrub
 		if read == nil || text == "" {
-			return text, nil
+			return text
 		}
 		fn, ok := scrubs[chatID]
 		if !ok {
 			var err error
 			fn, err = read(ctx, chatID)
 			if err != nil {
-				return "", xerrors.Errorf("read the secret answers of the chat: %w", err)
+				a.opts.Log.Warn(ctx, "withhold chat process output: read the secret answers of the chat",
+					slog.F("chat_id", chatID),
+					slog.Error(err),
+				)
+				fn = func(string) string { return forkdb.ChatProcessOutputWithheld }
 			}
 			scrubs[chatID] = fn
 		}
-		return fn(text), nil
+		return fn(text)
 	}
 	for i, event := range req.GetEvents() {
 		chatID, err := uuid.Parse(event.GetChatId())
@@ -114,14 +121,9 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 		}
 		switch kind := event.GetKind().(type) {
 		case *agentproto.ReportChatProcessEventsRequest_Event_Exit_:
-			var tail string
-			tail, err = scrub(chatID, kind.Exit.GetOutputTail())
-			if err != nil {
-				return nil, err
-			}
 			arg.Ended, err = forkdb.ChatProcessExitEnded(forkdb.ChatProcessExit{
 				Code: int(kind.Exit.GetExitCode()),
-				Tail: withoutNUL(tail),
+				Tail: withoutNUL(scrub(chatID, kind.Exit.GetOutputTail())),
 				At:   at,
 			})
 			if err != nil {
@@ -139,13 +141,8 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 				}
 				arg.WakeupID = uuid.NullUUID{UUID: wakeupID, Valid: true}
 			}
-			var lines string
-			lines, err = scrub(chatID, strings.Join(match.GetLines(), "\n"))
-			if err != nil {
-				return nil, err
-			}
 			arg.Matched = match.GetMatched()
-			arg.Lines = withoutNUL(lines)
+			arg.Lines = withoutNUL(scrub(chatID, strings.Join(match.GetLines(), "\n")))
 			arg.OutputAt = at
 		default:
 			continue

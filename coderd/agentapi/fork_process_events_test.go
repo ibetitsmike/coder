@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"cdr.dev/slog/v3/sloggers/slogtest"
@@ -27,6 +28,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/rbac"
+	"github.com/coder/coder/v2/coderd/x/chatd"
 	"github.com/coder/coder/v2/testutil"
 	"github.com/coder/quartz"
 )
@@ -511,4 +513,222 @@ func TestReportChatProcessEventsScrub(t *testing.T) {
 	require.NotNil(t, fired.Exit)
 	require.Equal(t, "token {{secret:call_s}}\n", fired.Exit.Tail)
 	require.Len(t, reads, 2)
+}
+
+// A failed read of the answers does not fail the report, which the agent
+// would send again forever. The event is stored with its exit code and
+// match count, and a fixed note stands in for its output.
+func TestReportChatProcessEventsScrubReadFails(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	db, _ := dbtestutil.NewDB(t)
+	fdb, err := forkdb.From(db)
+	require.NoError(t, err)
+	logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
+	authzDB := dbauthz.New(db, rbac.NewAuthorizer(prometheus.NewRegistry()), logger, coderdtest.AccessControlStorePointer())
+
+	chat := dbgen.Chat(t, db, database.Chat{
+		OrganizationID:    dbgen.Organization(t, db, database.Organization{}).ID,
+		OwnerID:           dbgen.User(t, db, database.User{}).ID,
+		LastModelConfigID: dbgen.ChatModelConfig(t, db, database.ChatModelConfig{}).ID,
+	})
+	now := dbtime.Now()
+	agentID := uuid.New()
+	newWatch := func(processID string) uuid.UUID {
+		t.Helper()
+		wakeup, err := fdb.InsertChatWakeup(ctx, forkdb.InsertChatWakeupParams{
+			ID:        uuid.New(),
+			ChatID:    chat.ID,
+			CreatedBy: chat.OwnerID,
+			Source:    "wait_for_events",
+			Kind:      forkdb.ChatWakeupKindEvents,
+			Prompt:    "continue",
+			Timezone:  "UTC",
+			Status:    forkdb.ChatWakeupStatusActive,
+			NextRunAt: sql.NullTime{Time: now.Add(time.Hour), Valid: true},
+			ExpiresAt: sql.NullTime{Time: now.Add(time.Hour), Valid: true},
+			CreatedAt: now,
+			UpdatedAt: now,
+		})
+		require.NoError(t, err)
+		_, err = fdb.InsertChatWakeupWatch(ctx, forkdb.InsertChatWakeupWatchParams{
+			ID:        uuid.New(),
+			WakeupID:  wakeup.ID,
+			Kind:      forkdb.ChatWakeupWatchKindProcess,
+			AgentID:   uuid.NullUUID{UUID: agentID, Valid: true},
+			ProcessID: sql.NullString{String: processID, Valid: true},
+			Spec:      json.RawMessage(`{"output_pattern": "ERR", "output_max_events": 5}`),
+			CreatedAt: now,
+		})
+		require.NoError(t, err)
+		return wakeup.ID
+	}
+	matchWakeup := newWatch("matched")
+	exitWakeup := newWatch("exited")
+	payload := func(wakeupID uuid.UUID) forkdb.ChatProcessFired {
+		t.Helper()
+		watches, err := fdb.ListChatWakeupWatchesByWakeupID(ctx, wakeupID)
+		require.NoError(t, err)
+		require.Len(t, watches, 1)
+		require.True(t, watches[0].FiredAt.Valid)
+		var fired forkdb.ChatProcessFired
+		require.NoError(t, json.Unmarshal(watches[0].FiredPayload.RawMessage, &fired))
+		return fired
+	}
+	poked := make(chan uuid.UUID, 10)
+	reads := 0
+	api := agentapi.New(agentapi.Options{
+		AgentID:          agentID,
+		AuthenticatedCtx: ctx,
+		Log:              logger,
+		Clock:            quartz.NewMock(t),
+		Database:         authzDB,
+		ForkChatProcessEvents: &agentapi.ForkChatProcessEvents{
+			Poke: func(chatID uuid.UUID) { poked <- chatID },
+			Scrub: func(context.Context, uuid.UUID) (func(string) string, error) {
+				reads++
+				return nil, xerrors.New("answers unavailable")
+			},
+		},
+	}, database.Workspace{}, database.WorkspaceAgent{ID: agentID})
+
+	_, err = api.ReportChatProcessEvents(ctx, &agentproto.ReportChatProcessEventsRequest{Events: []*agentproto.ReportChatProcessEventsRequest_Event{{
+		ChatId:    chat.ID.String(),
+		ProcessId: "matched",
+		Kind: &agentproto.ReportChatProcessEventsRequest_Event_OutputMatch_{OutputMatch: &agentproto.ReportChatProcessEventsRequest_Event_OutputMatch{
+			Lines:    []string{"ERR s3cr3t-value"},
+			Matched:  3,
+			WakeupId: matchWakeup.String(),
+		}},
+		At: timestamppb.New(now),
+	}, {
+		ChatId:    chat.ID.String(),
+		ProcessId: "exited",
+		Kind: &agentproto.ReportChatProcessEventsRequest_Event_Exit_{Exit: &agentproto.ReportChatProcessEventsRequest_Event_Exit{
+			ExitCode:   7,
+			OutputTail: "token s3cr3t-value\n",
+		}},
+		At: timestamppb.New(now),
+	}}})
+	require.NoError(t, err)
+	require.Equal(t, 1, reads, "one read per report and chat, also when it fails")
+
+	matched := payload(matchWakeup)
+	require.Equal(t, forkdb.ChatProcessOutputWithheld, matched.Lines)
+	require.EqualValues(t, 3, matched.Matched)
+	exited := payload(exitWakeup)
+	require.NotNil(t, exited.Exit)
+	require.Equal(t, 7, exited.Exit.Code)
+	require.Equal(t, forkdb.ChatProcessOutputWithheld, exited.Exit.Tail)
+	require.Equal(t, chat.ID, testutil.TryReceive(ctx, t, poked))
+}
+
+// The scrub that coderd wires in reads the answers through the dbauthz
+// store as the chat daemon. An event for a chat whose row is gone is acked
+// and changes nothing.
+func TestReportChatProcessEventsScrubProduction(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	db, _, sqlDB := dbtestutil.NewDBWithSQLDB(t)
+	fdb, err := forkdb.From(db)
+	require.NoError(t, err)
+	logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
+	authzDB := dbauthz.New(db, rbac.NewAuthorizer(prometheus.NewRegistry()), logger, coderdtest.AccessControlStorePointer())
+
+	org := dbgen.Organization(t, db, database.Organization{})
+	owner := dbgen.User(t, db, database.User{})
+	model := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{})
+	newChat := func() database.Chat {
+		return dbgen.Chat(t, db, database.Chat{OrganizationID: org.ID, OwnerID: owner.ID, LastModelConfigID: model.ID})
+	}
+	chat := newChat()
+	gone := newChat()
+	const value = "s3cr3t-value-0123456789"
+	require.NoError(t, fdb.InsertChatSecretAnswer(ctx, forkdb.InsertChatSecretAnswerParams{ChatID: chat.ID, ToolCallID: "ask", Value: value}))
+	now := dbtime.Now()
+	wakeup, err := fdb.InsertChatWakeup(ctx, forkdb.InsertChatWakeupParams{
+		ID:        uuid.New(),
+		ChatID:    chat.ID,
+		CreatedBy: chat.OwnerID,
+		Source:    "wait_for_events",
+		Kind:      forkdb.ChatWakeupKindEvents,
+		Prompt:    "continue",
+		Timezone:  "UTC",
+		Status:    forkdb.ChatWakeupStatusActive,
+		NextRunAt: sql.NullTime{Time: now.Add(time.Hour), Valid: true},
+		ExpiresAt: sql.NullTime{Time: now.Add(time.Hour), Valid: true},
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	require.NoError(t, err)
+	agentID := uuid.New()
+	_, err = fdb.InsertChatWakeupWatch(ctx, forkdb.InsertChatWakeupWatchParams{
+		ID:        uuid.New(),
+		WakeupID:  wakeup.ID,
+		Kind:      forkdb.ChatWakeupWatchKindProcess,
+		AgentID:   uuid.NullUUID{UUID: agentID, Valid: true},
+		ProcessID: sql.NullString{String: "watched", Valid: true},
+		Spec:      json.RawMessage(`{}`),
+		CreatedAt: now,
+	})
+	require.NoError(t, err)
+	_, err = sqlDB.ExecContext(ctx, "DELETE FROM chats WHERE id = $1", gone.ID)
+	require.NoError(t, err)
+
+	poked := make(chan uuid.UUID, 10)
+	var readErrs []error
+	scrubber := chatd.ForkSecretAnswerScrubber(authzDB)
+	api := agentapi.New(agentapi.Options{
+		AgentID:          agentID,
+		AuthenticatedCtx: ctx,
+		Log:              logger,
+		Clock:            quartz.NewMock(t),
+		Database:         authzDB,
+		ForkChatProcessEvents: &agentapi.ForkChatProcessEvents{
+			Poke: func(chatID uuid.UUID) { poked <- chatID },
+			Scrub: func(ctx context.Context, chatID uuid.UUID) (func(string) string, error) {
+				fn, err := scrubber(ctx, chatID)
+				readErrs = append(readErrs, err)
+				return fn, err
+			},
+		},
+	}, database.Workspace{}, database.WorkspaceAgent{ID: agentID})
+
+	_, err = api.ReportChatProcessEvents(ctx, &agentproto.ReportChatProcessEventsRequest{Events: []*agentproto.ReportChatProcessEventsRequest_Event{{
+		ChatId:    gone.ID.String(),
+		ProcessId: "watched",
+		Kind:      &agentproto.ReportChatProcessEventsRequest_Event_Exit_{Exit: &agentproto.ReportChatProcessEventsRequest_Event_Exit{OutputTail: "gone " + value}},
+		At:        timestamppb.New(now),
+	}, {
+		ChatId:    chat.ID.String(),
+		ProcessId: "watched",
+		Kind: &agentproto.ReportChatProcessEventsRequest_Event_Exit_{Exit: &agentproto.ReportChatProcessEventsRequest_Event_Exit{
+			ExitCode:   2,
+			OutputTail: "token " + value + "\n",
+		}},
+		At: timestamppb.New(now),
+	}}})
+	require.NoError(t, err)
+	require.Len(t, readErrs, 2, "one read per chat of the report")
+	for _, err := range readErrs {
+		require.NoError(t, err, "the chat daemon reads the answers of any chat, also one whose row is gone")
+	}
+
+	watches, err := fdb.ListChatWakeupWatchesByWakeupID(ctx, wakeup.ID)
+	require.NoError(t, err)
+	require.Len(t, watches, 1)
+	require.True(t, watches[0].FiredAt.Valid)
+	var fired forkdb.ChatProcessFired
+	require.NoError(t, json.Unmarshal(watches[0].FiredPayload.RawMessage, &fired))
+	require.NotNil(t, fired.Exit)
+	require.Equal(t, 2, fired.Exit.Code)
+	require.Equal(t, "token {{secret:ask}}\n", fired.Exit.Tail)
+	require.Equal(t, chat.ID, testutil.TryReceive(ctx, t, poked))
+	select {
+	case id := <-poked:
+		t.Fatalf("unexpected poke of chat %s", id)
+	default:
+	}
 }
