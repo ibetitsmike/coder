@@ -35,10 +35,11 @@ type forkCLIShellPlan struct {
 // turn's shell policy in hooks.Admit; neither comes from the model. The
 // policy and the foreground decision must both admit the input before the
 // hooks run and again after a rewrite. A rewrite must also keep the kind of
-// the call, and a control action or a bootstrap call must keep its tool and
-// route, so a hook cannot turn a script into a control action, a control
-// action into a script or another tool, a bootstrap call into another
-// bootstrap tool, or move a control action to the background.
+// the call, and a control action, a bootstrap call or a literal server call
+// must keep its tool and route, so a hook cannot turn a script into a
+// control action, a control action into a script or another tool, a
+// bootstrap or literal call into another tool, or move a control action to
+// the background.
 // forkAdmitCLIStep calls it for a client control action of a step.
 func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShellHooks, shell forkCLIShellState, call fantasy.ToolCallContent) forkCLIShellPlan {
 	policy := hooks.Admit
@@ -62,8 +63,7 @@ func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShell
 			return decision.Refusal
 		}
 		if decision.Kind != initial.Kind ||
-			(decision.Kind == forkCLIForegroundControl || decision.Kind == forkCLIForegroundBootstrap) &&
-				(decision.Route != initial.Route || decision.Entry.ID != initial.Entry.ID) {
+			decision.Kind.serverKind() && (decision.Route != initial.Route || decision.Entry.ID != initial.Entry.ID) {
 			return forkclitool.NewError(forkclitool.ErrorDenied, "the rewrite changes how the call runs")
 		}
 		return nil
@@ -91,10 +91,10 @@ func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShell
 // admitShell is admitForeground with the reason a turn that offers a shell
 // cannot use it. A call that a ready shell would take as a script is
 // refused with the state of the workspace shell. The ready decision only
-// picks the message and admits nothing. Discovery, control actions and
-// bootstrap calls, which need no shell, are decided as before. A literal
-// bootstrap call is never a script, so a refused one keeps its own
-// refusal, because a shell would not fix it.
+// picks the message and admits nothing. Discovery, control actions,
+// bootstrap calls and literal server calls, which need no shell, are
+// decided as before. A literal bootstrap or server call is never a script,
+// so a refused one keeps its own refusal, because a shell would not fix it.
 func (s *forkCLISnapshot) admitShell(shell forkCLIShellState, input forkCLIShellInput) forkCLIForegroundDecision {
 	decision := s.admitForeground(shell, input)
 	if decision.Kind != forkCLIForegroundRejected || shell == forkCLIShellReady || !s.permitsShell() {
@@ -106,17 +106,18 @@ func (s *forkCLISnapshot) admitShell(shell forkCLIShellState, input forkCLIShell
 	return forkCLIRejectForeground(forkCLINoShellError(shell))
 }
 
-// bootstrapCandidate reports whether input is one literal call of the
-// bootstrap tool that admitForeground runs on the server: a bound,
-// listed and active built-in bootstrap tool, with --json read from neither
-// stdin nor a file. It admits nothing.
-func (s *forkCLISnapshot) bootstrapCandidate(input forkCLIShellInput) bool {
+// serverCandidate reports whether input is one literal call that
+// admitForeground runs on the server even with a shell: a bound, listed and
+// active built-in bootstrap tool, or a workspace tool a script may call
+// with no async_after_ms, with --json read from neither stdin nor a file.
+// It admits nothing.
+func (s *forkCLISnapshot) serverCandidate(input forkCLIShellInput) bool {
 	invocation, err := forkclicommand.ParseInvocation(input.Command)
 	if err != nil || invocation.Kind != forktoolcli.KindTool {
 		return false
 	}
 	i := slices.IndexFunc(s.catalog.Entries, func(e forkCLICatalogEntry) bool { return e.Name == invocation.Tool })
-	if i < 0 || s.refusals[i] != nil || !s.isBootstrap(i) {
+	if i < 0 || s.refusals[i] != nil || !s.isBootstrap(i) && (!s.isServerLiteral(i) || input.AsyncAfterMS != nil) {
 		return false
 	}
 	entry := s.catalog.Entries[i]
