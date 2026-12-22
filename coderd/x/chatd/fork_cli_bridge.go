@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,12 @@ var (
 	// errForkCLIBridgeUnsupported is a start the agent cannot bridge. The
 	// caller may start the process without a bridge.
 	errForkCLIBridgeUnsupported = xerrors.New("the workspace agent cannot bridge processes")
+	// errForkCLIBridgeOutdated is the 404 of an agent without the bridged
+	// route.
+	errForkCLIBridgeOutdated = xerrors.Errorf("the workspace agent is too old: %w", errForkCLIBridgeUnsupported)
+	// errForkCLIBridgePlatform is the 501 of an agent whose platform cannot
+	// bridge.
+	errForkCLIBridgePlatform = xerrors.Errorf("the workspace agent's platform does not support it: %w", errForkCLIBridgeUnsupported)
 	// errForkCLIBridgeBusy is a start the agent refused for load. The bash
 	// call fails with it and may be retried. It never falls back to a
 	// process without a bridge.
@@ -135,8 +142,9 @@ type forkCLIBridge struct {
 // cannot bridge returns errForkCLIBridgeUnsupported, and only then may the
 // caller start the process another way. Any other error means the process
 // may or may not have started. A replayed or unbridged start returns a
-// bridge that serves nothing.
-func startForkCLIBridge(ctx context.Context, req forkCLIBridgeRequest) (*forkCLIBridge, error) {
+// bridge that serves nothing. startCtx bounds the dial and the handshake,
+// and the bridge serves under ctx.
+func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest) (*forkCLIBridge, error) {
 	d := req.Dispatcher
 	toolCallID, err := uuid.Parse(d.Scope.ProcessID)
 	if err != nil || toolCallID.String() != d.Scope.ProcessID {
@@ -174,20 +182,22 @@ func startForkCLIBridge(ctx context.Context, req forkCLIBridgeRequest) (*forkCLI
 		return nil, xerrors.Errorf("the start exceeds %d bytes", forkclitool.MaxBridgedStartBytes)
 	}
 
-	ws, err := req.Conn.ForkDialBridgedProcess(ctx)
+	ws, err := req.Conn.ForkDialBridgedProcess(startCtx)
 	if err != nil {
 		var sdkErr *codersdk.Error
 		if errors.As(err, &sdkErr) {
 			switch sdkErr.StatusCode() {
-			case http.StatusNotFound, http.StatusNotImplemented:
-				return nil, xerrors.Errorf("dial bridged process: %v: %w", err, errForkCLIBridgeUnsupported)
+			case http.StatusNotFound:
+				return nil, xerrors.Errorf("dial bridged process: %v: %w", err, errForkCLIBridgeOutdated)
+			case http.StatusNotImplemented:
+				return nil, xerrors.Errorf("dial bridged process: %v: %w", err, errForkCLIBridgePlatform)
 			case http.StatusServiceUnavailable:
 				return nil, errForkCLIBridgeBusy
 			}
 		}
 		return nil, xerrors.Errorf("dial bridged process: %w", err)
 	}
-	started, err := forkCLIBridgeHandshake(ctx, ws, payload)
+	started, err := forkCLIBridgeHandshake(startCtx, ws, payload)
 	if err != nil {
 		_ = ws.Close(websocket.StatusProtocolError, "no start")
 		return nil, err
@@ -246,6 +256,11 @@ func startForkCLIBridge(ctx context.Context, req forkCLIBridgeRequest) (*forkCLI
 }
 
 // forkCLIBridgeHandshake writes the start and reads the agent's answer.
+// An agent that cannot read the start refuses it before it starts
+// anything: it answers with a version_mismatch error in its own version,
+// or, as every agent of BridgedVersion does for a start it cannot parse,
+// closes the stream with a policy violation. Both are refusals, so the
+// bash call fails at once and is not tried again.
 func forkCLIBridgeHandshake(ctx context.Context, ws *websocket.Conn, payload []byte) (forkclitool.BridgedStarted, error) {
 	var started forkclitool.BridgedStarted
 	writeCtx, cancel := context.WithTimeout(ctx, forkCLIBridgeStartTimeout)
@@ -259,10 +274,21 @@ func forkCLIBridgeHandshake(ctx context.Context, ws *websocket.Conn, payload []b
 	typ, data, err := ws.Read(readCtx)
 	cancel()
 	if err != nil {
+		var closeErr websocket.CloseError
+		if errors.As(err, &closeErr) && closeErr.Code == websocket.StatusPolicyViolation {
+			return started, forkCLIBridgeStartRefusal("it closed the stream: " + closeErr.Reason)
+		}
 		return started, xerrors.Errorf("read started: %w", err)
 	}
 	if typ != websocket.MessageText {
 		return started, xerrors.New("the started message is not text")
+	}
+	var head struct {
+		Version string             `json:"version"`
+		Error   *forkclitool.Error `json:"error"`
+	}
+	if json.Unmarshal(data, &head) == nil && head.Error != nil && head.Error.Code == forkclitool.ErrorVersionMismatch {
+		return started, forkCLIBridgeStartRefusal("it speaks " + strconv.Quote(head.Version) + ": " + head.Error.Message)
 	}
 	if err := forkCLIBridgeDecode(data, &started); err != nil {
 		return started, xerrors.Errorf("decode started: %w", err)
@@ -271,6 +297,14 @@ func forkCLIBridgeHandshake(ctx context.Context, ws *websocket.Conn, payload []b
 		return started, xerrors.Errorf("started version %q is not %s", started.Version, forkclitool.BridgedVersion)
 	}
 	return started, nil
+}
+
+// forkCLIBridgeStartRefusal is the refusal of a start the agent could not
+// read.
+func forkCLIBridgeStartRefusal(detail string) *forkclitool.Error {
+	return forkclitool.NewError(forkclitool.ErrorVersionMismatch,
+		"the workspace agent refused the start of tool bridge "+forkclitool.BridgedVersion+
+			" and started nothing ("+detail+"); the agent and this server speak different bridge versions")
 }
 
 // forkCLIBridgeDecode decodes one frame payload, refusing unknown keys and
