@@ -17,6 +17,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
@@ -159,6 +160,16 @@ type forkCLIScriptStep struct {
 	// order.
 	order []string
 
+	// machine, input, messageID and attempt fence the journal claims of
+	// the literal calls to this task and generation attempt.
+	machine   *chatstate.ChatMachine
+	input     chatWorkerTaskStartInput
+	messageID int64
+	attempt   generationAttempt
+	// fence is the first fence error of a literal call's claim. The step
+	// commits nothing after one.
+	fence forkCLIFence
+
 	mu      sync.Mutex
 	reports map[string]forkCLIScriptReport
 }
@@ -174,11 +185,13 @@ type forkCLIScriptReport struct {
 
 // forkCLIScriptContext returns ctx with the script state of the step when
 // the turn has the script runtime and the step has a bash call. Otherwise
-// it returns ctx as it is, and a bash call returns the stub refusal.
-func (s *taskStarter) forkCLIScriptContext(ctx context.Context, input chatWorkerTaskStartInput, prepared turnEnvironment, decision generationDecision) context.Context {
+// it returns ctx as it is, and a bash call returns the stub refusal. The
+// returned func ends the step once its tools have returned.
+func (s *taskStarter) forkCLIScriptContext(ctx context.Context, machine *chatstate.ChatMachine, input chatWorkerTaskStartInput, prepared turnEnvironment, decision generationDecision, attempt generationAttempt, _ []fantasy.ToolCallContent) (context.Context, func()) {
+	end := func() {}
 	turn := prepared.forkCLI
 	if turn == nil || turn.script == nil || !forkCLITurnHasBash(prepared) {
-		return ctx
+		return ctx, end
 	}
 	var order []string
 	for _, call := range decision.localToolCalls {
@@ -187,7 +200,7 @@ func (s *taskStarter) forkCLIScriptContext(ctx context.Context, input chatWorker
 		}
 	}
 	if len(order) == 0 {
-		return ctx
+		return ctx, end
 	}
 	return context.WithValue(ctx, forkCLIScriptStepKey{}, &forkCLIScriptStep{
 		s:        s,
@@ -198,9 +211,13 @@ func (s *taskStarter) forkCLIScriptContext(ctx context.Context, input chatWorker
 			Chat:  chathooks.ChatFor(prepared.Chat, input.hookTurnID()),
 			Admit: turn.admit,
 		},
-		order:   order,
-		reports: make(map[string]forkCLIScriptReport),
-	})
+		order:     order,
+		machine:   machine,
+		input:     input,
+		messageID: decision.toolCallMessageID,
+		attempt:   attempt,
+		reports:   make(map[string]forkCLIScriptReport),
+	}), end
 }
 
 // isScriptCall reports whether call is a bash call that the turn runs as a

@@ -1139,7 +1139,6 @@ func (s *taskStarter) executeLocalTools(
 	if handled, err := s.forkExecuteCLIControl(ctx, machine, input, prepared, decision); handled {
 		return err
 	}
-	ctx = s.forkCLIScriptContext(ctx, input, prepared, decision)
 	exclusiveRejected := exclusiveBatchRejected(decision.localToolCalls, prepared.ExclusiveToolNames)
 	allowed := decision.localToolCalls
 	var allowedIndexes []int
@@ -1163,6 +1162,8 @@ func (s *taskStarter) executeLocalTools(
 		return xerrors.Errorf("beginGenerationAttempt: %w", err)
 	}
 	defer attempt.closeEpisode()
+	ctx, endStep := s.forkCLIScriptContext(ctx, machine, input, prepared, decision, attempt, allowed)
+	defer endStep()
 	provider := ""
 	modelName := ""
 	if prepared.Model.Valid() {
@@ -1218,6 +1219,9 @@ func (s *taskStarter) executeLocalTools(
 		if hookErr := chathooks.DispatchFailureFromResults(outcome.Content); hookErr != nil {
 			spawnDispatchErr = chathooks.GenerationDispatchError(agenthooks.EventUserPromptSubmit, hookErr)
 		}
+	}
+	if err := forkCLIStepFenceError(ctx); err != nil {
+		return err
 	}
 	postResults, postDispatchErr := s.forkPostToolUseResults(ctx, input, prepared, &outcome, &spawnDispatchErr)
 	for _, result := range denied {
