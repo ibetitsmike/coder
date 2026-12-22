@@ -33,9 +33,6 @@ type forkCLIControlCall struct {
 	// Call is the bash call as the step committed it, with the input that
 	// its pre tool use hooks left.
 	Call fantasy.ToolCallContent
-	// ToolID, when set, is the tool the step admitted the call to. A
-	// decision that binds another tool refuses the call.
-	ToolID string
 	// Journal is the scope of the bash call. Its key names Call.
 	Journal *forkCLIJournalScope
 	// Publish receives the parts the tool streams, addressed to the bash
@@ -100,9 +97,6 @@ func (d *forkCLIDispatcher) control(ctx context.Context, c forkCLIControlCall) f
 		return forkCLIOutcome{Result: result}
 	}
 	result.ToolID = decision.Entry.ID
-	if c.ToolID != "" && c.ToolID != decision.Entry.ID {
-		return refuse(forkclitool.ErrorUnavailable, "the command no longer names the tool the step admitted")
-	}
 	if !decision.Kind.serverKind() || decision.Route != forkCLIControlServer {
 		return refuse(forkclitool.ErrorUnavailable, "the command is not a server control action")
 	}

@@ -338,7 +338,9 @@ func (p *forkCLIParity) runModelCalls(t *testing.T, calls ...fantasy.ToolCallCon
 			}
 		}
 		_, postErr := p.server.hooks.PostToolUseResults(ctx, chathooks.ChatFor(p.env.Chat, nil), executed)
-		require.NoError(t, postErr)
+		if postErr != nil && outcome.Err == nil {
+			outcome.Err = chathooks.GenerationDispatchError(agenthooks.EventPostToolUse, postErr)
+		}
 		for _, result := range denied {
 			executed = append(executed, result)
 		}
