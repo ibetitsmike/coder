@@ -499,6 +499,8 @@ func (p *Server) limitViewedImagesForModel(chat database.Chat, policy *customAge
 // with a higher limit. It copies the messages it changes and leaves messages
 // itself unchanged. pending is the tail the turn appends after messages. Its
 // media counts toward the byte budget, and limitViewedImages does not change it.
+// An attach_file result that forkResultMedia delivered as media counts as a
+// viewed image, with its own notes.
 func limitViewedImages(messages, pending []fantasy.Message, model *chatprovider.Model) []fantasy.Message {
 	sizeLimit := -1
 	if model != nil {
@@ -509,7 +511,10 @@ func limitViewedImages(messages, pending []fantasy.Message, model *chatprovider.
 	// Other media, such as computer screenshots and attachments, stays in
 	// the prompt, so it takes its share of the byte budget first, and so does
 	// the media of the pending tail.
-	type position struct{ i, j int }
+	type position struct {
+		i, j int
+		tool string
+	}
 	var results []position
 	otherBytes, otherImages := 0, 0
 	callTools := map[string]string{}
@@ -531,9 +536,10 @@ func limitViewedImages(messages, pending []fantasy.Message, model *chatprovider.
 			if !ok {
 				continue
 			}
-			if callTools[result.ToolCallID] == viewImageToolName && i < n {
-				results = append(results, position{i, j})
-			} else if media, ok := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentMedia](result.Output); ok {
+			media, isMedia := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentMedia](result.Output)
+			if tool := callTools[result.ToolCallID]; i < n && (tool == viewImageToolName || (tool == forkAttachFileToolName && isMedia)) {
+				results = append(results, position{i, j, tool})
+			} else if isMedia {
 				otherBytes += base64DecodedLen(media.Data)
 				if strings.HasPrefix(media.MediaType, "image/") {
 					otherImages++
@@ -546,21 +552,26 @@ func limitViewedImages(messages, pending []fantasy.Message, model *chatprovider.
 	cloned := map[int]bool{}
 	kept, keptBytes := 0, otherBytes
 	for k := len(results) - 1; k >= 0; k-- {
-		i, j := results[k].i, results[k].j
+		i, j, tool := results[k].i, results[k].j, results[k].tool
 		result, _ := toolResultPartOf(messages[i].Content[j])
 		media, ok := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentMedia](result.Output)
 		if !ok {
 			continue
 		}
 		size := base64DecodedLen(media.Data)
+		attached := tool == forkAttachFileToolName
 		var note string
 		switch {
-		case sizeLimit >= 0 && size > sizeLimit:
+		case sizeLimit >= 0 && size > sizeLimit && attached && chatfiles.IsRasterImageMediaType(chatfiles.BaseMediaType(media.MediaType)):
+			note = fmt.Sprintf("[file omitted: %d bytes is larger than the image limit of %d bytes for this model.]", size, sizeLimit)
+		case sizeLimit >= 0 && size > sizeLimit && !attached:
 			note = fmt.Sprintf("[image omitted: %d bytes is larger than the view_image limit of %d bytes for this model. Scale the image down and call view_image again.]", size, sizeLimit)
 		case kept < maxViewedImagesInPrompt && otherImages+kept < maxImagesInPrompt && (kept == 0 || keptBytes+size <= maxViewedImageBytesInPrompt):
 			kept++
 			keptBytes += size
 			continue
+		case attached:
+			note = forkAttachedFileDroppedNote
 		default:
 			note = "[image no longer in context: only the newest viewed images are kept. Call view_image again to see it.]"
 		}

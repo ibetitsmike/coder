@@ -1,0 +1,269 @@
+package chatd
+
+// This file is fork code for the Bash CLI (#717, #726). On a turn with a CLI
+// source, the native attach_file tool marks its result for the model, and
+// every prompt build turns a marked result into the attached file as tool
+// result media, so the model sees what it attached. The prompt is rebuilt
+// from the rows at each step, so the live step and a rebuilt one agree.
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	"charm.land/fantasy"
+	"github.com/google/uuid"
+
+	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
+	"github.com/coder/coder/v2/coderd/x/chatfiles"
+	"github.com/coder/coder/v2/codersdk"
+)
+
+const (
+	forkAttachFileToolName = "attach_file"
+	// forkModelMediaField marks an attach_file result that a prompt build
+	// may deliver to the model as the attached file.
+	forkModelMediaField = "model_media"
+	// forkModelMediaDescription is what the marked attach_file adds to its
+	// description.
+	forkModelMediaDescription = " A file of a type you can read, such as an image, is also shown to you in the tool result. " +
+		"Only the newest attached files stay in context."
+	forkAttachedFileDroppedNote = "[file no longer in context: only the newest attached files are kept. Call attach_file again to see it.]"
+)
+
+// forkModelMediaTool is the native attach_file tool of a CLI turn. It adds
+// the marker to a successful result and leaves every other result as is.
+type forkModelMediaTool struct {
+	fantasy.AgentTool
+}
+
+func (t forkModelMediaTool) Info() fantasy.ToolInfo {
+	info := t.AgentTool.Info()
+	info.Description += forkModelMediaDescription
+	return info
+}
+
+func (t forkModelMediaTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	resp, err := t.AgentTool.Run(ctx, call)
+	if err != nil || resp.IsError || (resp.Type != "" && resp.Type != "text") {
+		return resp, err
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(resp.Content), &fields) != nil || string(fields["ok"]) != "true" {
+		return resp, nil
+	}
+	fields[forkModelMediaField] = json.RawMessage("true")
+	content, err := json.Marshal(fields)
+	if err != nil {
+		return resp, nil
+	}
+	resp.Content = string(content)
+	return resp, nil
+}
+
+// forkWithModelMediaTool returns the tools of env with the native
+// attach_file wrapped as forkModelMediaTool. An MCP or dynamic tool of the
+// same name is not native and stays as it is.
+func forkWithModelMediaTool(env turnEnvironment) []fantasy.AgentTool {
+	tools := slices.Clone(env.Tools)
+	for i, tool := range tools {
+		if tool.Info().Name != forkAttachFileToolName {
+			continue
+		}
+		one := env
+		one.Tools, one.ActiveTools, one.ProviderTools = []fantasy.AgentTool{tool}, nil, nil
+		catalog := buildForkCLICatalog(one, nil)
+		if len(catalog.Entries) == 1 && catalog.Entries[0].Disposition == forkCLINative {
+			tools[i] = forkModelMediaTool{AgentTool: tool}
+		}
+	}
+	return tools
+}
+
+// forkAttachedFile is a marked attach_file result of a prompt.
+type forkAttachedFile struct {
+	i, j   int
+	result fantasy.ToolResultPart
+	text   string
+	fileID uuid.UUID
+}
+
+// forkResultMedia returns prompt with each marked attach_file result as the
+// attached file in tool result media, with the result JSON as its text. rows
+// are the rows the prompt was built from. A result is delivered only when
+// its file is a file part of an assistant row, linked to the chat, of the
+// chat's owner and organization, of a type the model accepts and within the
+// size limit. It keeps the newest maxViewedImagesInPrompt of them that fit
+// maxViewedImageBytesInPrompt together and loads the bytes of those only.
+// Every other marked result keeps its text with a note in front. On a query
+// error it returns prompt as it is. It copies the messages it changes.
+func (p *Server) forkResultMedia(
+	ctx context.Context,
+	logger slog.Logger,
+	chat database.Chat,
+	rows []database.ChatMessage,
+	prompt []fantasy.Message,
+	model chatprovider.Model,
+) []fantasy.Message {
+	var candidates []forkAttachedFile
+	callTools := map[string]string{}
+	for i, msg := range prompt {
+		for j, part := range msg.Content {
+			if call, ok := toolCallPartOf(part); ok {
+				callTools[call.ToolCallID] = call.ToolName
+				continue
+			}
+			result, ok := toolResultPartOf(part)
+			if !ok || callTools[result.ToolCallID] != forkAttachFileToolName {
+				continue
+			}
+			output, ok := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentText](result.Output)
+			if !ok {
+				continue
+			}
+			if fileID, ok := forkMarkedAttachment(output.Text); ok {
+				candidates = append(candidates, forkAttachedFile{i: i, j: j, result: result, text: output.Text, fileID: fileID})
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		return prompt
+	}
+
+	attached := forkAssistantFileIDs(rows)
+	notes := make([]string, len(candidates))
+	linked := false
+	for k, c := range candidates {
+		if attached[c.fileID] {
+			linked = true
+		} else {
+			notes[k] = "[file not shown: it is not an attachment of this chat.]"
+		}
+	}
+	var metadata map[uuid.UUID]database.GetChatFileMetadataByChatIDRow
+	if linked {
+		files, err := p.db.GetChatFileMetadataByChatID(ctx, chat.ID)
+		if err != nil {
+			logger.Warn(ctx, "load attached file metadata for the prompt", slog.Error(err))
+			return prompt
+		}
+		metadata = make(map[uuid.UUID]database.GetChatFileMetadataByChatIDRow, len(files))
+		for _, file := range files {
+			metadata[file.ID] = file
+		}
+	}
+
+	imageLimit, _ := viewImageSizeLimit(model)
+	kept, keptBytes := 0, 0
+	var load []uuid.UUID
+	for k := len(candidates) - 1; k >= 0; k-- {
+		if notes[k] != "" {
+			continue
+		}
+		file, ok := metadata[candidates[k].fileID]
+		limit := int64(codersdk.MaxChatFileSizeBytes)
+		if ok && chatfiles.IsRasterImageMediaType(chatfiles.BaseMediaType(file.Mimetype)) {
+			limit = int64(imageLimit)
+		}
+		switch {
+		case !ok:
+			notes[k] = "[file not shown: the attached file no longer exists.]"
+		case file.OwnerID != chat.OwnerID || file.OrganizationID != chat.OrganizationID:
+			notes[k] = "[file not shown: it is not an attachment of this chat.]"
+		case !model.AcceptsFilePartMediaType(file.Mimetype):
+			notes[k] = fmt.Sprintf("[file not shown: this model does not accept %s files.]", file.Mimetype)
+		case file.SizeBytes > limit:
+			notes[k] = fmt.Sprintf("[file not shown: %d bytes is larger than the limit of %d bytes for this model.]", file.SizeBytes, limit)
+		case kept < maxViewedImagesInPrompt && int64(keptBytes)+file.SizeBytes <= maxViewedImageBytesInPrompt:
+			kept++
+			keptBytes += int(file.SizeBytes)
+			if !slices.Contains(load, file.ID) {
+				load = append(load, file.ID)
+			}
+		default:
+			notes[k] = forkAttachedFileDroppedNote
+		}
+	}
+	data := map[uuid.UUID]database.ChatFile{}
+	if len(load) > 0 {
+		files, err := p.db.GetChatFilesByIDs(ctx, load)
+		if err != nil {
+			logger.Warn(ctx, "load attached files for the prompt", slog.Error(err))
+			return prompt
+		}
+		for _, file := range files {
+			data[file.ID] = file
+		}
+	}
+
+	out := slices.Clone(prompt)
+	cloned := map[int]bool{}
+	for k, c := range candidates {
+		result := c.result
+		if file, ok := data[c.fileID]; ok && notes[k] == "" {
+			result.Output = fantasy.ToolResultOutputContentMedia{
+				Data:      base64.StdEncoding.EncodeToString(file.Data),
+				MediaType: file.Mimetype,
+				Text:      c.text,
+				Filename:  file.Name,
+			}
+		} else {
+			note := notes[k]
+			if note == "" {
+				note = "[file not shown: the attached file no longer exists.]"
+			}
+			result.Output = fantasy.ToolResultOutputContentText{Text: note + "\n\n" + c.text}
+		}
+		if !cloned[c.i] {
+			out[c.i].Content = slices.Clone(prompt[c.i].Content)
+			cloned[c.i] = true
+		}
+		out[c.i].Content[c.j] = result
+	}
+	return out
+}
+
+// forkMarkedAttachment returns the file ID of an attach_file result text
+// that is a successful result with the marker.
+func forkMarkedAttachment(text string) (uuid.UUID, bool) {
+	var result struct {
+		OK         bool   `json:"ok"`
+		ModelMedia bool   `json:"model_media"`
+		FileID     string `json:"file_id"`
+	}
+	if json.Unmarshal([]byte(text), &result) != nil || !result.OK || !result.ModelMedia {
+		return uuid.Nil, false
+	}
+	fileID, err := uuid.Parse(result.FileID)
+	if err != nil {
+		return uuid.Nil, false
+	}
+	return fileID, true
+}
+
+// forkAssistantFileIDs returns the file IDs of the file parts of the
+// assistant rows that the model sees.
+func forkAssistantFileIDs(rows []database.ChatMessage) map[uuid.UUID]bool {
+	ids := map[uuid.UUID]bool{}
+	for _, row := range rows {
+		if row.Role != database.ChatMessageRoleAssistant ||
+			(row.Visibility != "" && row.Visibility != database.ChatMessageVisibilityModel && row.Visibility != database.ChatMessageVisibilityBoth) {
+			continue
+		}
+		parts, err := chatprompt.ParseContent(row)
+		if err != nil {
+			continue
+		}
+		for _, part := range parts {
+			if part.Type == codersdk.ChatMessagePartTypeFile && part.FileID.Valid {
+				ids[part.FileID.UUID] = true
+			}
+		}
+	}
+	return ids
+}
