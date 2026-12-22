@@ -68,12 +68,11 @@ func CallError(err error) *forkclitool.Error {
 
 // Start is one call request with its server-set source identity.
 type Start struct {
-	Key         forkclitool.JournalKey
-	ActorID     uuid.UUID
-	AgentID     uuid.UUID
-	ProcessID   string
-	ToolID      string
-	RewrittenBy string
+	Key       forkclitool.JournalKey
+	ActorID   uuid.UUID
+	AgentID   uuid.UUID
+	ProcessID string
+	ToolID    string
 	// Input is the raw input the CLI sent. Only its digest binds the call;
 	// the journal stores a redacted and bounded copy.
 	Input json.RawMessage
@@ -272,7 +271,6 @@ func (j *Journal) insertParams(s Start, now time.Time, state string) forkdb.Inse
 		AgentID:            uuid.NullUUID{UUID: s.AgentID, Valid: s.AgentID != uuid.Nil},
 		ProcessID:          s.ProcessID,
 		ToolID:             s.ToolID,
-		RewrittenBy:        s.RewrittenBy,
 		InputDigest:        InputDigest(s.Key.RequestID, s.Input),
 		Input:              pqtype.NullRawMessage{RawMessage: boundInput(s.Input), Valid: true},
 		ReplaySafe:         s.ReplaySafe,

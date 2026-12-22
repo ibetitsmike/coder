@@ -2,9 +2,9 @@ package dbcrypt
 
 // This file is fork code: Rotate, Decrypt and Delete call these functions
 // for chat_secret_answers, plugins, chat_client_pending_calls and
-// chat_nested_call_effective_inputs, which reference dbcrypt_keys too, so revoking a key never fails on a row that the
-// key still encrypts. No function logs or returns a secret: errors name only
-// the keys of the row.
+// chat_nested_call_effective_inputs, which reference dbcrypt_keys too, so
+// revoking a key never fails on a row that the key still encrypts. No
+// function logs or returns a secret: errors name only the keys of the row.
 
 import (
 	"context"
