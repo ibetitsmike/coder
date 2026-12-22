@@ -125,7 +125,7 @@ func newManager(logger slog.Logger, execer agentexec.Execer, fs afero.Fs, envInf
 // process. The lookup and insert are not atomic; the tool call
 // middleware serializes requests per tool call, and other starts get
 // random IDs.
-func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, id string) (*process, error) {
+func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, id string, fork forkLaunch) (*process, error) {
 	k := procKey{chatID: chatID, id: id}
 	m.mu.Lock()
 	if m.closed {
@@ -190,6 +190,7 @@ func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, 
 	if chatID != uuid.Nil {
 		cmd.Env = append(cmd.Env, fmt.Sprintf("CODER_CHAT_ID=%s", chatID))
 	}
+	fork.apply(cmd)
 
 	if err := cmd.Start(); err != nil {
 		cancel()
