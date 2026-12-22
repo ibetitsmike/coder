@@ -142,8 +142,7 @@ func (s *taskStarter) forkAdmitCLIStep(
 			continue
 		}
 		client := decision.Kind == forkCLIForegroundControl && decision.Route == forkCLIControlClient
-		server := turn.control != nil && decision.Route == forkCLIControlServer &&
-			(decision.Kind == forkCLIForegroundControl || decision.Kind == forkCLIForegroundBootstrap)
+		server := turn.control != nil && decision.Route == forkCLIControlServer && decision.Kind.serverKind()
 		if !client && !server {
 			refuse(call, "bash is not available in this chat yet")
 			continue

@@ -156,8 +156,7 @@ func TestForkCLIForegroundShellRoute(t *testing.T) {
 		{"Script", "ls -la | head", forkclitool.ErrorUsage},
 		{"OtherProgram", "git status", forkclitool.ErrorUsage},
 		{"InvalidSyntax", "coder tool list (", forkclitool.ErrorUsage},
-		// Workspace tools without a shell wait for their own slice.
-		{"WorkspaceTool", "coder tool read_file --path a.txt", forkclitool.ErrorUnavailable},
+		// TestForkCLIForegroundLiteral covers a built-in workspace tool.
 		{"MCPTool", `coder tool mcp_tool --json '{}'`, forkclitool.ErrorUnavailable},
 		{"WorkspaceMCPTool", `coder tool workspace_mcp_tool --json '{}'`, forkclitool.ErrorUnavailable},
 		// attach_file in the foreground is #726.
@@ -238,6 +237,129 @@ func TestForkCLIForegroundShellRoute(t *testing.T) {
 				requireForkCLINoneRan(t, tools)
 			})
 		}
+	}
+}
+
+// TestForkCLIForegroundLiteral admits one literal foreground call of a
+// built-in workspace tool on the server in every shell state, a ready shell
+// included. A call with async_after_ms, which run_in_background and timeout
+// also set, goes to a ready shell and is refused without one. Help goes to
+// a ready shell, which prints it, and a bad flag or input is refused.
+func TestForkCLIForegroundLiteral(t *testing.T) {
+	t.Parallel()
+	zero, positive := int64(0), int64(5000)
+	shells := []struct {
+		name  string
+		shell forkCLIShellState
+		extra []string
+		ready bool
+	}{
+		{name: "Ready", shell: forkCLIShellReady, extra: []string{chattool.ExecuteToolName}, ready: true},
+		{name: "Stopped", shell: forkCLIShellStopped, extra: []string{chattool.ExecuteToolName}},
+		{name: "Building", shell: forkCLIShellBuilding, extra: []string{chattool.ExecuteToolName}},
+		{name: "Unknown", shell: forkCLIShellUnknown, extra: []string{chattool.ExecuteToolName}},
+		{name: "Detached", shell: forkCLIShellDetached},
+		{name: "NotOffered", shell: forkCLIShellReady},
+	}
+	cases := []struct {
+		name    string
+		command string
+		async   *int64
+		// input is the server call's input, or empty for a shell.
+		input string
+		// script is true when a ready shell takes the call.
+		script bool
+		// code is the refusal without a shell, or empty for no refusal.
+		code    forkclitool.ErrorCode
+		message string
+		kind    forkCLIForegroundKind
+	}{
+		{name: "Flags", command: "coder tool read_file --path a.txt", input: `{"path":"a.txt"}`},
+		{name: "JSON", command: `coder tool read_file --json '{"path":"a.txt"}' --output json`, input: `{"path":"a.txt"}`},
+		{
+			name: "Async", command: "coder tool read_file --path a.txt", async: &positive, script: true,
+			code: forkclitool.ErrorUnavailable, message: "read_file runs without a shell only in the foreground; omit async_after_ms",
+		},
+		{
+			name: "Background", command: "coder tool read_file --path a.txt", async: &zero, script: true,
+			code: forkclitool.ErrorUnavailable, message: "read_file runs without a shell only in the foreground; omit async_after_ms",
+		},
+		{name: "Help", command: "coder tool read_file --help", script: true, kind: forkCLIForegroundDiscovery},
+		{name: "BadFlag", command: "coder tool read_file --bogus x", code: forkclitool.ErrorUsage},
+		{name: "Missing", command: "coder tool read_file", code: forkclitool.ErrorInvalidInput},
+		// The CLI sends unknown keys on, and so does the server route.
+		{name: "UnknownKey", command: `coder tool read_file --json '{"path":"a","bogus":1}'`, input: `{"path":"a","bogus":1}`},
+		// Input from stdin or a file needs a shell.
+		{name: "Stdin", command: "coder tool read_file --json -", script: true, code: forkclitool.ErrorUsage},
+	}
+	for _, shell := range shells {
+		for _, tc := range cases {
+			t.Run(shell.name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				d, tools := newForkCLIForegroundDispatcher(t, shell.extra...)
+				decision := forkCLITestAdmit(t, d, shell.shell, tc.command, tc.async)
+				switch {
+				case shell.ready && tc.script:
+					require.Equal(t, forkCLIForegroundScript, decision.Kind)
+				case tc.kind != 0:
+					require.Equal(t, tc.kind, decision.Kind)
+				case tc.code != "":
+					requireForkCLIRejected(t, decision, tc.code)
+					if tc.message != "" {
+						require.Equal(t, tc.message, decision.Refusal.Message)
+					}
+				default:
+					require.Equal(t, forkCLIForegroundLiteral, decision.Kind)
+					require.Equal(t, forkCLIControlServer, decision.Route)
+					require.Equal(t, "builtin:read_file", decision.Entry.ID)
+					require.JSONEq(t, tc.input, string(decision.Input))
+				}
+				requireForkCLINoneRan(t, tools)
+			})
+		}
+	}
+}
+
+// TestForkCLIForegroundLiteralScope keeps every other tool off the literal
+// server route: a tool another source also names, a deferred one, and a
+// tool that a script may not call.
+func TestForkCLIForegroundLiteralScope(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		command string
+		setup   func(*forkCLIDispatcher)
+		// rejected is true when a ready shell refuses the call too.
+		rejected bool
+	}{
+		{name: "DuplicateName", command: "coder tool read_file --path a", rejected: true, setup: func(d *forkCLIDispatcher) {
+			d.Env.Tools = append(d.Env.Tools, newForkCLITestTool("read_file"))
+		}},
+		{name: "Deferred", command: "coder tool read_file --path a", setup: func(d *forkCLIDispatcher) {
+			d.Env.ActiveTools = []string{chattool.ExecuteToolName}
+			d.Env.AllowInactiveTools = map[string]bool{"read_file": true}
+		}},
+		{name: "MCP", command: `coder tool mcp_tool --json '{}'`},
+		{name: "AttachFile", command: `coder tool attach_file --json '{}'`},
+		{name: "Execute", command: "coder tool execute"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d, tools := newForkCLIForegroundDispatcher(t, chattool.ExecuteToolName)
+			if tc.setup != nil {
+				tc.setup(d)
+			}
+			ready := forkCLITestAdmit(t, d, forkCLIShellReady, tc.command, nil)
+			if tc.rejected {
+				require.Equal(t, forkCLIForegroundRejected, ready.Kind)
+			} else {
+				require.Equal(t, forkCLIForegroundScript, ready.Kind)
+			}
+			stopped := forkCLITestAdmit(t, d, forkCLIShellStopped, tc.command, nil)
+			require.Equal(t, forkCLIForegroundRejected, stopped.Kind)
+			requireForkCLINoneRan(t, tools)
+		})
 	}
 }
 

@@ -100,16 +100,24 @@ func (d *forkCLIDispatcher) control(ctx context.Context, c forkCLIControlCall) f
 	if c.ToolID != "" && c.ToolID != decision.Entry.ID {
 		return refuse(forkclitool.ErrorUnavailable, "the command no longer names the tool the step admitted")
 	}
-	if decision.Kind != forkCLIForegroundControl && decision.Kind != forkCLIForegroundBootstrap ||
-		decision.Route != forkCLIControlServer {
+	if !decision.Kind.serverKind() || decision.Route != forkCLIControlServer {
 		return refuse(forkclitool.ErrorUnavailable, "the command is not a server control action")
 	}
 	inv := forkCLIInvocation{RequestID: result.RequestID, ToolID: decision.Entry.ID, Input: decision.Input}
-	return d.run(ctx, snap, decision.Entry, inv, nil, journal, forkCLIRunOptions{
-		Publish:      forkCLIReaddressParts(c.Publish, inv.RequestID.String(), c.Call),
+	publish := forkCLIReaddressParts(c.Publish, inv.RequestID.String(), c.Call)
+	if decision.Kind == forkCLIForegroundLiteral {
+		publish = forkCLIDropToolResult(c.Publish, inv.RequestID.String(), c.Call)
+	}
+	out := d.run(ctx, snap, decision.Entry, inv, nil, journal, forkCLIRunOptions{
+		Publish:      publish,
 		Billing:      c.Billing,
 		BillingIndex: c.BillingIndex,
 	})
+	if decision.Kind == forkCLIForegroundLiteral {
+		output := decision.Options.Output
+		out.literal = &output
+	}
+	return out
 }
 
 // controlScopeError reports a journal scope that is not the bash call
@@ -145,5 +153,21 @@ func forkCLIReaddressParts(publish func(codersdk.ChatMessageRole, codersdk.ChatM
 			part.ToolName = bash.ToolName
 		}
 		publish(role, part)
+	}
+}
+
+// forkCLIDropToolResult is forkCLIReaddressParts without the inner call's
+// tool result. A literal server call answers the bash call with the output
+// `coder tool` prints, which the step commits, not the inner result.
+func forkCLIDropToolResult(publish func(codersdk.ChatMessageRole, codersdk.ChatMessagePart), innerID string, bash fantasy.ToolCallContent) func(codersdk.ChatMessageRole, codersdk.ChatMessagePart) {
+	readdress := forkCLIReaddressParts(publish, innerID, bash)
+	if readdress == nil {
+		return nil
+	}
+	return func(role codersdk.ChatMessageRole, part codersdk.ChatMessagePart) {
+		if part.ToolCallID == innerID && part.Type == codersdk.ChatMessagePartTypeToolResult {
+			return
+		}
+		readdress(role, part)
 	}
 }

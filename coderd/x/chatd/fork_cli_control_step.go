@@ -196,8 +196,10 @@ func (s *taskStarter) forkExecuteCLIControl(
 	}
 
 	var out forkCLIOutcome
+	var wall time.Duration
 	for busy := 0; ; busy++ {
 		fenceErr = nil
+		start := s.opts.Clock.Now()
 		out = dispatcher.control(ctx, forkCLIControlCall{
 			Shell:   turn.shell,
 			Call:    call,
@@ -205,6 +207,7 @@ func (s *taskStarter) forkExecuteCLIControl(
 			Publish: attempt.publish,
 			Billing: billing,
 		})
+		wall = s.opts.Clock.Since(start)
 		if fenceErr != nil {
 			return true, normalizeTaskTransitionError(fenceErr, "claim control action")
 		}
@@ -226,6 +229,9 @@ func (s *taskStarter) forkExecuteCLIControl(
 	}
 
 	result := forkCLIReplayedToolResult(call, forkCLILifecycleUncertain(out.Result))
+	if out.literal != nil {
+		result = forkCLILiteralResult(call, *out.literal, out.Result, wall)
+	}
 	hookResults := out.HookResults
 	postErr := out.Err
 	if out.claimed {

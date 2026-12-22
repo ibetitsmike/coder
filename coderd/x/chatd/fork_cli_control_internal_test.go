@@ -210,7 +210,7 @@ func TestForkCLIControlRefuses(t *testing.T) {
 		}},
 		{name: "Script", extra: []string{chattool.ExecuteToolName}, code: forkclitool.ErrorUnavailable, edit: func(t *testing.T, _ forkCLIControlFixture, call *forkCLIControlCall) {
 			call.Shell = forkCLIShellReady
-			call.Call.Input = forkCLIShellJSON(t, `coder tool read_file --path /tmp/x`)
+			call.Call.Input = forkCLIShellJSON(t, `coder tool read_file --path /tmp/x | head`)
 		}},
 		{name: "NoShell", extra: []string{chattool.ExecuteToolName}, code: forkclitool.ErrorUnavailable, edit: func(t *testing.T, _ forkCLIControlFixture, call *forkCLIControlCall) {
 			call.Call.Input = forkCLIShellJSON(t, `coder tool attach_file --json '{}'`)
