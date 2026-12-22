@@ -25,16 +25,6 @@ func forkCLIControlRequestID(chatID uuid.UUID, assistantMessageID int64, bashCal
 	return uuid.NewSHA1(forkCLIControlNamespace, []byte(chatID.String()+"/"+strconv.FormatInt(assistantMessageID, 10)+"/"+bashCallID))
 }
 
-// forkCLIControlDeferred are the server control actions that do not run
-// through the control path yet, because each one pauses, ends or redirects
-// the turn in a way the bash call cannot carry.
-var forkCLIControlDeferred = map[string]bool{
-	askUserQuestionToolName: true,
-	"propose_plan":          true,
-	newContextToolName:      true,
-	workflowReportToolName:  true,
-}
-
 // forkCLIControlCall is one persisted bash call that the server runs as a
 // control action.
 type forkCLIControlCall struct {
@@ -113,9 +103,6 @@ func (d *forkCLIDispatcher) control(ctx context.Context, c forkCLIControlCall) f
 	if decision.Kind != forkCLIForegroundControl && decision.Kind != forkCLIForegroundBootstrap ||
 		decision.Route != forkCLIControlServer {
 		return refuse(forkclitool.ErrorUnavailable, "the command is not a server control action")
-	}
-	if forkCLIControlDeferred[decision.Entry.Name] {
-		return refuse(forkclitool.ErrorUnavailable, decision.Entry.Name+" cannot run from bash yet")
 	}
 	inv := forkCLIInvocation{RequestID: result.RequestID, ToolID: decision.Entry.ID, Input: decision.Input}
 	return d.run(ctx, snap, decision.Entry, inv, nil, journal, forkCLIRunOptions{
