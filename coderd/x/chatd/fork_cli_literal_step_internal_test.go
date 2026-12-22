@@ -2,6 +2,8 @@ package chatd
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,12 +14,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
@@ -578,4 +582,168 @@ func TestForkCLILiteralStepLostLease(t *testing.T) {
 	require.Equal(t, forkclitool.ExitToolError, got.ExitCode)
 	require.Contains(t, got.Output, "the outcome of the call could not be recorded")
 	require.Equal(t, []string{"write /tmp/a.txt"}, conn.recorded())
+}
+
+// forkCLIHoldConn is a meet connection whose reads, after they meet, also
+// wait until release is closed.
+type forkCLIHoldConn struct {
+	*forkCLIMeetConn
+
+	release chan struct{}
+}
+
+func (c *forkCLIHoldConn) ReadFileLines(ctx context.Context, path string, offset, limit int64, limits workspacesdk.ReadFileLinesLimits) (workspacesdk.ReadFileLinesResponse, error) {
+	if err := c.meet(ctx); err != nil {
+		return workspacesdk.ReadFileLinesResponse{}, err
+	}
+	select {
+	case <-c.release:
+	case <-ctx.Done():
+		return workspacesdk.ReadFileLinesResponse{}, ctx.Err()
+	}
+	return c.forkCLIParityConn.ReadFileLines(ctx, path, offset, limit, limits)
+}
+
+// forkCLICallsStep is one model step with every call of calls.
+func forkCLICallsStep(calls ...[]chattest.AnthropicChunk) []chattest.AnthropicChunk {
+	out := append([]chattest.AnthropicChunk(nil), calls[0][:len(calls[0])-2]...)
+	for i, call := range calls[1:] {
+		end := len(call)
+		if i < len(calls)-2 {
+			end -= 2
+		}
+		for _, chunk := range call[1:end] {
+			if strings.HasPrefix(chunk.Type, "content_block") {
+				chunk.Index = i + 1
+			}
+			out = append(out, chunk)
+		}
+	}
+	return out
+}
+
+// TestForkCLILiteralStepBilling sends three literal reads in one step. The
+// first two run at the same time. The third finds a claim that another
+// worker holds, waits for it, and then replays the outcome that worker
+// recorded. The step bills the union of the two runs, as two native reads
+// would bill, and neither the busy wait nor the replay is billed.
+func TestForkCLILiteralStepBilling(t *testing.T) {
+	t.Parallel()
+	const (
+		// heldAttempts is how many busy claims of the third call pass
+		// while the first two calls run.
+		heldAttempts = 25
+		// waitAttempts is how many more busy claims pass after the first
+		// two calls end. A billed wait would be at least twice as long as
+		// the overlap.
+		waitAttempts = 60
+	)
+	conn := &forkCLIHoldConn{forkCLIMeetConn: newForkCLIMeetConn(2), release: make(chan struct{})}
+	var (
+		mu       sync.Mutex
+		attempts int
+		metAt    time.Time
+		freedAt  time.Time
+	)
+	busy := func(ctx context.Context, tx forkdb.Store, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+		// Another worker's live row, which the claim's rollback removes.
+		other := arg
+		other.LeaseOwner = uuid.NullUUID{UUID: uuid.New(), Valid: true}
+		if _, err := tx.InsertChatNestedCall(ctx, other); err != nil {
+			return forkdb.ChatNestedCall{}, err
+		}
+		return forkdb.ChatNestedCall{}, sql.ErrNoRows
+	}
+	replay := func(ctx context.Context, tx forkdb.Store, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+		// The outcome that the other worker recorded.
+		result, err := json.Marshal(forkclitool.CallResult{
+			Version: forkclitool.Version, RequestID: arg.RequestID, ToolID: arg.ToolID, Status: forkclitool.CallCompleted,
+			Content: []forkclitool.Content{{Type: "text", Text: "replayed contents"}},
+		})
+		if err != nil {
+			return forkdb.ChatNestedCall{}, err
+		}
+		digest := sha256.Sum256(result)
+		other := arg
+		other.State = string(forkclitool.EventCompleted)
+		other.LeaseOwner, other.LeaseExpiresAt = uuid.NullUUID{}, sql.NullTime{}
+		other.FinishedAt = sql.NullTime{Time: dbtime.Now(), Valid: true}
+		other.Result = pqtype.NullRawMessage{RawMessage: result, Valid: true}
+		other.ResultDigest = digest[:]
+		if _, err := tx.InsertChatNestedCall(ctx, other); err != nil {
+			return forkdb.ChatNestedCall{}, err
+		}
+		return forkdb.ChatNestedCall{}, sql.ErrNoRows
+	}
+	f := newForkCLIParkFixture(t, forkCLIParkOptions{
+		conn:    conn,
+		ready:   true,
+		control: forkCLIControlScope(),
+		steps: [][]chattest.AnthropicChunk{forkCLICallsStep(
+			forkCLIBashStep(t, forkCLILiteralRead),
+			forkCLIBashStep(t, "coder tool read_file --path /tmp/b.txt"),
+			forkCLIBashStep(t, "coder tool read_file --path /tmp/c.txt"),
+		)},
+		wrap: func(db database.Store) database.Store {
+			return forkCLIControlFailStore{Store: db, nested: func(ctx context.Context, tx forkdb.Store, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+				if !strings.Contains(string(arg.Input.RawMessage), "/tmp/c.txt") {
+					return tx.InsertChatNestedCall(ctx, arg)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if metAt.IsZero() {
+					select {
+					case <-conn.met:
+						metAt = time.Now()
+					default:
+						return busy(ctx, tx, arg)
+					}
+				}
+				attempts++
+				switch {
+				case attempts == heldAttempts:
+					freedAt = time.Now()
+					close(conn.release)
+				case attempts > heldAttempts+waitAttempts:
+					return replay(ctx, tx, arg)
+				}
+				return busy(ctx, tx, arg)
+			}}
+		},
+	})
+	f.wait(t, database.ChatStatusWaiting)
+
+	results := f.literalResults(t)
+	require.Len(t, results, 3)
+	for _, got := range results {
+		require.Equal(t, forkclitool.ExitOK, got.ExitCode, got.Output)
+	}
+	require.Contains(t, results[2].Output, "replayed contents")
+	require.ElementsMatch(t, []string{"read /tmp/a.txt", "read /tmp/b.txt"}, conn.recorded())
+
+	var usage []toolBatchUsagePayload
+	for _, msg := range f.store.allMessages(t, f.chat.ID) {
+		parts, err := chatprompt.ParseContent(msg)
+		require.NoError(t, err)
+		for _, part := range parts {
+			if part.Type != toolBatchUsagePartType {
+				continue
+			}
+			var got toolBatchUsagePayload
+			require.NoError(t, json.Unmarshal(part.Result, &got))
+			require.Equal(t, sql.NullInt64{Int64: got.BilledMs, Valid: true}, msg.RuntimeMs)
+			usage = append(usage, got)
+		}
+	}
+	require.Len(t, usage, 1)
+	mu.Lock()
+	overlap := freedAt.Sub(metAt)
+	mu.Unlock()
+	billed := time.Duration(usage[0].BilledMs) * time.Millisecond
+	require.Equal(t, 2, usage[0].BilledCalls, "the replay is not billed")
+	// Both reads ran through the whole overlap.
+	require.GreaterOrEqual(t, usage[0].BilledMs, overlap.Milliseconds())
+	// A sum of the two runs, or a billed wait, is at least twice the
+	// overlap.
+	require.Less(t, billed, 2*overlap, "billed %s, overlap %s", billed, overlap)
 }
