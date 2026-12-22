@@ -796,7 +796,9 @@ func TestForkCLIE2ELostFence(t *testing.T) {
 	f.wait(t, database.ChatStatusWaiting)
 
 	result := f.bashResult(t)
-	require.Contains(t, result.Output, "before it started")
+	// The lost fence ends the bridge while the refusal is on its way, so the
+	// script reads the refusal or a call whose outcome is unknown.
+	require.Regexp(t, "before it started|outcome is unknown", result.Output)
 	require.Contains(t, result.Output, "finished")
 	require.NotContains(t, result.Output, content)
 	runs, err := os.ReadFile(count)
