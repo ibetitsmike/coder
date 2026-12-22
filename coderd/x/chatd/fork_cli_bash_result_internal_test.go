@@ -1,6 +1,7 @@
 package chatd
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -24,11 +25,18 @@ func forkCLIBashResultOf(t *testing.T, content string) forkCLIBashResult {
 }
 
 // TestForkCLIScriptJobResult checks that the result of a bash call on a
-// current agent names bash and carries the job and its log.
+// current agent whose output was truncated names bash and carries the job
+// and its log.
 func TestForkCLIScriptJobResult(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
 	h := newForkCLIScriptHarness(t, nil, nil)
+	h.agent.output = func(context.Context, string, *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+		return workspacesdk.ProcessOutputResponse{
+			Output: "ok", ExitCode: forkCLIScriptExit(0),
+			Truncated: &workspacesdk.ProcessTruncation{OriginalBytes: 10, RetainedBytes: 2, OmittedBytes: 8, Strategy: "tail"},
+		}, nil
+	}
 	call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
 	id := uuid.New()
 
@@ -37,7 +45,8 @@ func TestForkCLIScriptJobResult(t *testing.T) {
 	require.False(t, resp.IsError, resp.Content)
 	result := forkCLIBashResultOf(t, resp.Content)
 	require.True(t, result.Success)
-	require.Empty(t, result.Note)
+	require.Equal(t, "The output in this result is truncated. The log at /logs/"+id.String()+".log "+
+		"holds all of it: read the part you need with tail or grep.", result.Note)
 	require.Equal(t, &forkCLIBashJob{
 		ProcessID: id.String(),
 		Shell:     forkclitool.ShellBash,
@@ -58,6 +67,55 @@ func TestForkCLIScriptJobResult(t *testing.T) {
 	}, raw.Job)
 	require.Equal(t, forkclitool.ShellBash, testutil.RequireReceive(ctx, t, h.agent.bridge.starts).Process.Shell)
 	require.Equal(t, websocket.StatusNormalClosure, h.peer(ctx).closed(ctx))
+}
+
+// TestForkCLIScriptPlainResult checks that the result of a plain bash call
+// on a current agent is the result execute gives for the same command, so
+// the job costs no tokens when it says nothing new.
+func TestForkCLIScriptPlainResult(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	h := newForkCLIScriptHarness(t, nil, nil)
+	input := forkCLIShellInput{Command: "echo ok", Description: "d"}
+	raw, err := json.Marshal(input)
+	require.NoError(t, err)
+	call := forkCLIBashCall(string(raw))
+
+	resp := h.run(h.step(ctx, call), uuid.New(), call)
+
+	require.Equal(t, forkclitool.ShellBash, testutil.RequireReceive(ctx, t, h.agent.bridge.starts).Process.Shell)
+	require.Equal(t, websocket.StatusNormalClosure, h.peer(ctx).closed(ctx))
+	view, err := json.Marshal(forkCLIExecuteView(input))
+	require.NoError(t, err)
+	execute := chattool.Execute(chattool.ExecuteOptions{
+		GetWorkspaceConn:    func(context.Context) (workspacesdk.AgentConn, error) { return h.agent, nil },
+		AgentBrowserSession: h.chat.ID.String(),
+	})
+	want, err := execute.Run(workspacesdk.WithToolCallID(ctx, uuid.New()),
+		fantasy.ToolCall{ID: call.ToolCallID, Name: chattool.ExecuteToolName, Input: string(view)})
+	require.NoError(t, err)
+
+	require.Equal(t, want.Type, resp.Type)
+	require.Equal(t, want.IsError, resp.IsError)
+	require.Equal(t, forkCLIScriptWithoutWallTime(t, want.Content), forkCLIScriptWithoutWallTime(t, resp.Content))
+	require.Nil(t, forkCLIBashResultOf(t, resp.Content).Job)
+}
+
+// forkCLIScriptWithoutWallTime returns the content of an execute result
+// with its wall time zeroed, the one field two runs of a command differ
+// in, after it checks that the content is that result as execute encodes
+// it.
+func forkCLIScriptWithoutWallTime(t *testing.T, content string) string {
+	t.Helper()
+	var result chattool.ExecuteResult
+	require.NoError(t, json.Unmarshal([]byte(content), &result))
+	data, err := json.Marshal(result)
+	require.NoError(t, err)
+	require.Equal(t, content, string(data), "the content is not an execute result as execute encodes it")
+	result.WallDurationMs = 0
+	data, err = json.Marshal(result)
+	require.NoError(t, err)
+	return string(data)
 }
 
 // TestForkCLIScriptStartLevels checks that an agent that cannot parse a
@@ -90,7 +148,11 @@ func TestForkCLIScriptStartLevels(t *testing.T) {
 
 	resp = h.run(stepCtx, uuid.New(), second)
 
-	require.True(t, forkCLIBashResultOf(t, resp.Content).Success, resp.Content)
+	result = forkCLIBashResultOf(t, resp.Content)
+	require.True(t, result.Success, resp.Content)
+	require.Empty(t, result.Note, "the turn said the agent is old a second time")
+	require.NotNil(t, result.Job)
+	require.Equal(t, forkclitool.ShellSh, result.Job.Shell)
 	require.Empty(t, testutil.RequireReceive(ctx, t, h.agent.bridge.starts).Process.Shell)
 	require.Equal(t, websocket.StatusNormalClosure, h.peer(ctx).closed(ctx))
 	require.Equal(t, 3, h.agent.counts().dials, "the later call tried the refused level again")
@@ -130,9 +192,10 @@ func TestForkCLIScriptPlainStart(t *testing.T) {
 		name   string
 		legacy bool
 		note   string
-		shell  string
+		// shell is the shell the result shows, or empty for no job.
+		shell string
 	}{
-		{name: "Current", shell: forkclitool.ShellBash},
+		{name: "Current"},
 		{name: "Legacy", legacy: true, note: forkCLIScriptLegacyNote, shell: forkclitool.ShellSh},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -148,8 +211,12 @@ func TestForkCLIScriptPlainStart(t *testing.T) {
 			result := forkCLIBashResultOf(t, resp.Content)
 			require.True(t, result.Success, resp.Content)
 			require.Equal(t, tc.note, result.Note)
-			require.NotNil(t, result.Job)
-			require.Equal(t, tc.shell, result.Job.Shell)
+			if tc.shell == "" {
+				require.Nil(t, result.Job)
+			} else {
+				require.NotNil(t, result.Job)
+				require.Equal(t, tc.shell, result.Job.Shell)
+			}
 			counts := h.agent.counts()
 			require.Equal(t, 1, counts.starts)
 			require.Equal(t, 1, counts.outputs, "the result read the job a second time")
@@ -160,19 +227,32 @@ func TestForkCLIScriptPlainStart(t *testing.T) {
 	}
 }
 
-// TestForkCLIBashJobNotes checks the notes of a job that ran with sh or
-// kept less than all of its output.
+// TestForkCLIBashJobNotes checks the notes of a job that ran with sh, kept
+// less than all of its output or left work running, and that the notes a
+// turn shows once are not shown again unless the result needs them.
 func TestForkCLIBashJobNotes(t *testing.T) {
 	t.Parallel()
 	const path = "/logs/p.log"
 	truncated := chattool.ExecuteResult{Truncated: &workspacesdk.ProcessTruncation{}}
+	background := chattool.ExecuteResult{BackgroundProcessID: "p"}
 	for _, tc := range []struct {
 		name   string
 		job    forkCLIBashJob
 		result chattool.ExecuteResult
+		// repeat makes the turn have shown every once-only note already.
+		repeat bool
 		notes  []string
 	}{
 		{name: "Legacy", job: forkCLIBashJob{Shell: forkclitool.ShellSh, legacy: true}, notes: []string{forkCLIScriptLegacyNote}},
+		{name: "LegacyRepeat", job: forkCLIBashJob{Shell: forkclitool.ShellSh, legacy: true}, repeat: true},
+		{
+			name: "LegacyRepeatTruncated", job: forkCLIBashJob{Shell: forkclitool.ShellSh, legacy: true},
+			result: truncated, repeat: true, notes: []string{forkCLIScriptNoLogNote},
+		},
+		{
+			name: "LegacyRepeatBackground", job: forkCLIBashJob{Shell: forkclitool.ShellSh, legacy: true},
+			result: background, repeat: true, notes: []string{forkCLIScriptNoLogNote},
+		},
 		{name: "Unobserved", job: forkCLIBashJob{Shell: forkclitool.ShellBash}},
 		{
 			name: "Sh", job: forkCLIBashJob{Shell: forkclitool.ShellSh, observed: true, Log: &workspacesdk.ForkJobLog{Path: path}},
@@ -180,8 +260,44 @@ func TestForkCLIBashJobNotes(t *testing.T) {
 		},
 		{name: "NoLog", job: forkCLIBashJob{Shell: forkclitool.ShellBash, observed: true}, notes: []string{forkCLIScriptNoLogNote}},
 		{
+			name: "ShRepeat", job: forkCLIBashJob{Shell: forkclitool.ShellSh, observed: true, Log: &workspacesdk.ForkJobLog{Path: path}},
+			repeat: true,
+		},
+		{name: "NoLogRepeat", job: forkCLIBashJob{Shell: forkclitool.ShellBash, observed: true}, repeat: true},
+		{
+			name: "NoLogRepeatBackground", job: forkCLIBashJob{Shell: forkclitool.ShellBash, observed: true},
+			result: background, repeat: true, notes: []string{forkCLIScriptNoLogNote},
+		},
+		{
 			name: "ShNoLog", job: forkCLIBashJob{Shell: forkclitool.ShellSh, observed: true},
 			notes: []string{forkCLIScriptShNote, forkCLIScriptNoLogNote},
+		},
+		{
+			name: "ShNoLogRepeatTruncated", job: forkCLIBashJob{Shell: forkclitool.ShellSh, observed: true},
+			result: truncated, repeat: true, notes: []string{forkCLIScriptNoLogNote},
+		},
+		{
+			name: "EvictedRepeat", job: forkCLIBashJob{
+				Shell: forkclitool.ShellBash, observed: true,
+				Log: &workspacesdk.ForkJobLog{Cut: workspacesdk.ForkJobLogCutEvicted},
+			},
+			repeat: true, notes: []string{forkCLIScriptEvictedNote},
+		},
+		{
+			name: "Descendants", job: forkCLIBashJob{
+				ProcessID: "p", Shell: forkclitool.ShellBash, observed: true, DescendantsRunning: true,
+				Log: &workspacesdk.ForkJobLog{Path: path},
+			},
+			repeat: true,
+			notes: []string{"The shell exited, but processes it started still run. `coder tool process_output` with " +
+				"process_id p reads their output, and `coder tool process_signal` stops them."},
+		},
+		{
+			name: "Detached", job: forkCLIBashJob{
+				Shell: forkclitool.ShellBash, observed: true, Detached: true,
+				Log: &workspacesdk.ForkJobLog{Path: path},
+			},
+			repeat: true, notes: []string{forkCLIScriptDetachedNote},
 		},
 		{name: "Evicted", job: forkCLIBashJob{
 			Shell: forkclitool.ShellBash, observed: true,
@@ -215,7 +331,9 @@ func TestForkCLIBashJobNotes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tc.notes, tc.job.notes(tc.result))
+			first := func(forkCLIJobNote) bool { return !tc.repeat }
+			ref := func(name string) string { return "`coder tool " + name + "`" }
+			require.Equal(t, tc.notes, tc.job.notes(tc.result, first, ref))
 		})
 	}
 	for _, cut := range []string{
@@ -224,6 +342,53 @@ func TestForkCLIBashJobNotes(t *testing.T) {
 	} {
 		require.NotEqual(t, forkCLIJobLogCutReason("unknown"), forkCLIJobLogCutReason(cut), cut)
 	}
+}
+
+// TestForkCLIBashJobShown checks which results show the job.
+func TestForkCLIBashJobShown(t *testing.T) {
+	t.Parallel()
+	plain := forkCLIBashJob{Shell: forkclitool.ShellBash, observed: true, Log: &workspacesdk.ForkJobLog{Path: "/logs/p.log"}}
+	with := func(f func(*forkCLIBashJob)) forkCLIBashJob {
+		job := plain
+		log := *plain.Log
+		job.Log = &log
+		f(&job)
+		return job
+	}
+	for _, tc := range []struct {
+		name   string
+		job    forkCLIBashJob
+		result chattool.ExecuteResult
+		shown  bool
+	}{
+		{name: "Plain", job: plain},
+		{name: "NoLog", job: with(func(j *forkCLIBashJob) { j.Log = nil })},
+		{name: "Background", job: plain, result: chattool.ExecuteResult{BackgroundProcessID: "p"}, shown: true},
+		{name: "Truncated", job: plain, result: chattool.ExecuteResult{Truncated: &workspacesdk.ProcessTruncation{}}, shown: true},
+		{name: "Sh", job: with(func(j *forkCLIBashJob) { j.Shell = forkclitool.ShellSh }), shown: true},
+		{name: "Legacy", job: forkCLIBashJob{Shell: forkclitool.ShellSh, legacy: true}, shown: true},
+		{name: "Signal", job: with(func(j *forkCLIBashJob) { j.Signal = "SIGKILL" }), shown: true},
+		{name: "Descendants", job: with(func(j *forkCLIBashJob) { j.DescendantsRunning = true }), shown: true},
+		{name: "Detached", job: with(func(j *forkCLIBashJob) { j.Detached = true }), shown: true},
+		{name: "Cut", job: with(func(j *forkCLIBashJob) { j.Log.Cut = workspacesdk.ForkJobLogCutJobBytes }), shown: true},
+		{name: "Evicted", job: with(func(j *forkCLIBashJob) { j.Log.Cut = workspacesdk.ForkJobLogCutEvicted }), shown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.shown, tc.job.shown(tc.result))
+		})
+	}
+}
+
+// TestForkCLIToolRef checks that a note names a tool the turn offers as
+// the model calls it, and any other tool as its `coder tool` command.
+func TestForkCLIToolRef(t *testing.T) {
+	t.Parallel()
+	prepared := turnEnvironment{Tools: []fantasy.AgentTool{&forkCLIBashTool{}, newForkCLITestTool("process_output")}}
+	require.Equal(t, "process_output", forkCLIToolRef(prepared, "process_output"))
+	require.Equal(t, "`coder tool process_signal`", forkCLIToolRef(prepared, "process_signal"))
+	prepared.ActiveTools = []string{forkCLIBashToolName}
+	require.Equal(t, "`coder tool process_output`", forkCLIToolRef(prepared, "process_output"))
 }
 
 // TestForkCLIScriptRespond checks that the notes of a result keep the note

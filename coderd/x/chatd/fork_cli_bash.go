@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -66,6 +67,7 @@ const (
 	// command as a job with a log (#723).
 	forkCLIStartShell forkCLIStartLevel = iota
 	// forkCLIStartPlain is the start of the first bridge version.
+	// #726 adds the next level, with `cwd` and the attachment fields.
 	forkCLIStartPlain
 	// forkCLIStartLevels counts the levels.
 	forkCLIStartLevels
@@ -151,6 +153,32 @@ type forkCLIAgentStart struct {
 	probed    bool
 	// level is the newest start level the agent did not refuse.
 	level forkCLIStartLevel
+	// noted holds the job notes a bash call of the turn already showed.
+	noted forkCLIJobNote
+}
+
+// forkCLIJobNote is a job note that a turn shows once per connection.
+type forkCLIJobNote uint8
+
+const (
+	forkCLIJobNoteLegacy forkCLIJobNote = 1 << iota
+	forkCLIJobNoteSh
+	forkCLIJobNoteNoLog
+)
+
+// firstNote reports whether no bash call of the turn showed note n on conn
+// yet, and records that one did. A connection that cannot be remembered
+// gets every note.
+func (r *forkCLIScriptRuntime) firstNote(conn workspacesdk.AgentConn, n forkCLIJobNote) bool {
+	if !forkCLIConnKeyable(conn) {
+		return true
+	}
+	var first bool
+	r.update(conn, func(a *forkCLIAgentStart) {
+		first = a.noted&n == 0
+		a.noted |= n
+	})
+	return first
 }
 
 // unbridgedOn returns why conn runs bash without the bridge, and false
@@ -373,7 +401,13 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	if parsed {
 		job := starter.result(ctx, binding.conn)
 		if job != nil {
-			notes = append(notes, job.notes(result)...)
+			first := func(n forkCLIJobNote) bool { return st.turn.script.firstNote(binding.conn, n) }
+			notes = append(notes, job.notes(result, first, func(name string) string {
+				return forkCLIToolRef(st.prepared, name)
+			})...)
+			if !job.shown(result) {
+				job = nil
+			}
 		}
 		resp = forkCLIScriptRespond(resp, result, job, notes)
 	}
@@ -445,8 +479,22 @@ func forkCLIScriptResult(resp fantasy.ToolResponse) (chattool.ExecuteResult, boo
 	return result, true
 }
 
+// forkCLIToolRef is how a note names the tool name: as the model calls it
+// when the turn offers it, and as its `coder tool` command otherwise.
+func forkCLIToolRef(prepared turnEnvironment, name string) string {
+	for _, tool := range prepared.Tools {
+		if tool.Info().Name != name {
+			continue
+		}
+		if len(prepared.ActiveTools) == 0 || slices.Contains(prepared.ActiveTools, name) {
+			return name
+		}
+	}
+	return "`coder tool " + name + "`"
+}
+
 // forkCLIBashResult is the result of a script bash call: the execute
-// result and the job that ran the command.
+// result and the job that ran the command, when the result shows it.
 type forkCLIBashResult struct {
 	chattool.ExecuteResult
 	Job *forkCLIBashJob `json:"job,omitempty"`
@@ -498,22 +546,46 @@ const (
 		"A restart of the workspace updates the agent."
 	forkCLIScriptEvictedNote = "The log of this command was removed to make room for newer logs, " +
 		"so only the output in this result is kept."
+	forkCLIScriptDetachedNote = "Work the command started left its process group and still held its output " +
+		"when the group ended. That work is not tracked, so stopping the job does not stop it."
 )
 
+// shown reports whether the result of the job's bash call shows the job:
+// when the call went to the background or truncated its output, or the job
+// is not a plain bash run with a whole log.
+func (j *forkCLIBashJob) shown(result chattool.ExecuteResult) bool {
+	return result.BackgroundProcessID != "" || result.Truncated != nil ||
+		j.Shell == forkclitool.ShellSh || j.Signal != "" || j.DescendantsRunning || j.Detached ||
+		(j.Log != nil && j.Log.Cut != "")
+}
+
 // notes returns the notes of a job that ran with sh or kept less than all
-// of its output, and the log of an output the result truncated.
-func (j *forkCLIBashJob) notes(result chattool.ExecuteResult) []string {
-	if j.legacy {
-		return []string{forkCLIScriptLegacyNote}
-	}
+// of its output, the log of an output the result truncated, and the work
+// the job left running. first reports whether the turn has not shown a
+// note on the connection yet, and the legacy, sh and no log notes show
+// once, except that the lack of a log is said again for a result that
+// needs it. tool names a tool in a note.
+func (j *forkCLIBashJob) notes(result chattool.ExecuteResult, first func(forkCLIJobNote) bool, tool func(string) string) []string {
+	wantsLog := result.Truncated != nil || result.BackgroundProcessID != ""
 	var notes []string
-	if j.Shell == forkclitool.ShellSh {
+	if j.legacy {
+		switch {
+		case first(forkCLIJobNoteLegacy):
+			notes = append(notes, forkCLIScriptLegacyNote)
+		case wantsLog:
+			notes = append(notes, forkCLIScriptNoLogNote)
+		}
+		return notes
+	}
+	if j.Shell == forkclitool.ShellSh && first(forkCLIJobNoteSh) {
 		notes = append(notes, forkCLIScriptShNote)
 	}
 	switch log := j.Log; {
 	case !j.observed:
 	case log == nil:
-		notes = append(notes, forkCLIScriptNoLogNote)
+		if first(forkCLIJobNoteNoLog) || wantsLog {
+			notes = append(notes, forkCLIScriptNoLogNote)
+		}
 	case log.Cut == workspacesdk.ForkJobLogCutEvicted:
 		notes = append(notes, forkCLIScriptEvictedNote)
 	case log.Cut != "" && log.Path == "":
@@ -525,6 +597,14 @@ func (j *forkCLIBashJob) notes(result chattool.ExecuteResult) []string {
 	case result.Truncated != nil && log.Path != "":
 		notes = append(notes, "The output in this result is truncated. The log at "+log.Path+
 			" holds all of it: read the part you need with tail or grep.")
+	}
+	if j.DescendantsRunning {
+		notes = append(notes, "The shell exited, but processes it started still run. "+
+			tool("process_output")+" with process_id "+j.ProcessID+" reads their output, and "+
+			tool("process_signal")+" stops them.")
+	}
+	if j.Detached {
+		notes = append(notes, forkCLIScriptDetachedNote)
 	}
 	return notes
 }
