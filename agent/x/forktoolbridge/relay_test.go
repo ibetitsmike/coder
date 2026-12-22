@@ -3,6 +3,7 @@ package forktoolbridge_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -189,6 +190,63 @@ func TestRelayDrop(t *testing.T) {
 
 	_, err := relay.Call(ctx, forkclitool.CallRequest{Version: forkclitool.Version})
 	requireCode(t, err, forkclitool.ErrorUnavailable)
+}
+
+// TestRelayCanceledWriteKeepsStream checks that a request canceled while
+// another request is being written, and a request canceled during its own
+// write, both leave the stream open for the requests that follow.
+func TestRelayCanceledWriteKeepsStream(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	relay, peer := relayPair(t)
+	peer.SetReadLimit(-1)
+	relay.Start()
+
+	// The peer does not read yet, so a frame larger than the socket
+	// buffers blocks in its write.
+	big := make([]byte, 64<<20)
+	for i := range big {
+		big[i] = 'a'
+	}
+	input, err := json.Marshal(string(big))
+	require.NoError(t, err)
+	slowCtx, cancelSlow := context.WithCancel(ctx)
+	slow := make(chan error, 1)
+	go func() {
+		_, err := relay.Call(slowCtx, forkclitool.CallRequest{Version: forkclitool.Version, ToolID: "x", Input: input})
+		slow <- err
+	}()
+	typ, reader, err := peer.Reader(ctx)
+	require.NoError(t, err)
+	require.Equal(t, websocket.MessageText, typ)
+
+	// The slow write has started. A request that waits for it gives up.
+	waitCtx, cancelWait := context.WithCancel(ctx)
+	waiting := whoami(waitCtx, relay)
+	cancelWait()
+	requireCode(t, testutil.TryReceive(ctx, t, waiting).err, forkclitool.ErrorCanceled)
+
+	// The slow request gives up during its write, which still completes.
+	cancelSlow()
+	data, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	frame, err := forkclitool.UnmarshalFrame(data)
+	require.NoError(t, err)
+	require.Equal(t, forkclitool.MethodCall, frame.Method)
+	require.Error(t, testutil.TryReceive(ctx, t, slow))
+	select {
+	case <-relay.Done():
+		t.Fatal("a canceled request closed the stream")
+	default:
+	}
+
+	got := whoami(ctx, relay)
+	next := readRequest(ctx, t, peer)
+	require.Equal(t, forkclitool.MethodWhoami, next.Method)
+	respond(ctx, t, peer, next.ID, forkclitool.Whoami{Version: forkclitool.Version})
+	res := testutil.TryReceive(ctx, t, got)
+	require.NoError(t, res.err)
+	require.Equal(t, forkclitool.Version, res.whoami.Version)
 }
 
 func TestRelayClosed(t *testing.T) {
