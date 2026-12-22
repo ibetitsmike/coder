@@ -35,11 +35,11 @@ type forkCLIShellPlan struct {
 // turn's shell policy in hooks.Admit; neither comes from the model. The
 // policy and the foreground decision must both admit the input before the
 // hooks run and again after a rewrite. A rewrite must also keep the kind of
-// the call, and a control action must keep its tool and route, so a hook
-// cannot turn a script into a control action, a control action into a
-// script or another tool, or move a control action to the background. A
-// bootstrap call has one tool and one route, so keeping its kind keeps
-// both. forkAdmitCLIStep calls it for a client control action of a step.
+// the call, and a control action or a bootstrap call must keep its tool and
+// route, so a hook cannot turn a script into a control action, a control
+// action into a script or another tool, a bootstrap call into another
+// bootstrap tool, or move a control action to the background.
+// forkAdmitCLIStep calls it for a client control action of a step.
 func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShellHooks, shell forkCLIShellState, call fantasy.ToolCallContent) forkCLIShellPlan {
 	policy := hooks.Admit
 	var initial *forkCLIForegroundDecision
@@ -62,7 +62,7 @@ func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShell
 			return decision.Refusal
 		}
 		if decision.Kind != initial.Kind ||
-			decision.Kind == forkCLIForegroundControl &&
+			(decision.Kind == forkCLIForegroundControl || decision.Kind == forkCLIForegroundBootstrap) &&
 				(decision.Route != initial.Route || decision.Entry.ID != initial.Entry.ID) {
 			return forkclitool.NewError(forkclitool.ErrorDenied, "the rewrite changes how the call runs")
 		}

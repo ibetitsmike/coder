@@ -278,6 +278,8 @@ func TestForkCLIPreflightRewrite(t *testing.T) {
 		{name: "BootstrapToControl", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool create_workspace"}`, refusal: "the rewrite changes how the call runs"},
 		{name: "ControlToBootstrap", shell: forkCLIShellDetached, command: "coder tool create_workspace", override: `{"command":"coder tool list_templates"}`, refusal: "the rewrite changes how the call runs"},
 		{name: "DiscoveryToBootstrap", shell: forkCLIShellDetached, command: "coder tool list", override: `{"command":"coder tool list_templates"}`, refusal: "the rewrite changes how the call runs"},
+		{name: "BootstrapToOtherBootstrap", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool read_template --template_id abc"}`, refusal: "the rewrite changes how the call runs"},
+		{name: "BootstrapToOtherBootstrapReverse", shell: forkCLIShellUnknown, command: "coder tool read_template --template_id abc", override: `{"command":"coder tool list_templates"}`, refusal: "the rewrite changes how the call runs"},
 		{name: "BootstrapToDiscovery", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool list"}`, refusal: "the rewrite changes how the call runs"},
 		{name: "BootstrapToScript", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"ls"}`, refusal: "no workspace attached"},
 		{name: "BootstrapToAmpersand", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool list_templates &"}`, refusal: "no workspace attached"},
