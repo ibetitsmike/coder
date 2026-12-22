@@ -108,10 +108,6 @@ func TestTokenBudgetRequestDue(t *testing.T) {
 	assistant := func(tokens int64) database.ChatMessage {
 		return tokenBudgetRow(t, database.ChatMessageRoleAssistant, database.ChatMessageVisibilityBoth, tokens, codersdk.ChatMessageText("ok"))
 	}
-	newContextResult := func(isError bool) database.ChatMessage {
-		return tokenBudgetRow(t, database.ChatMessageRoleTool, database.ChatMessageVisibilityBoth, 0,
-			codersdk.ChatMessageToolResult("call", newContextToolName, json.RawMessage(`{}`), isError, false))
-	}
 
 	tests := []struct {
 		name   string
@@ -127,8 +123,6 @@ func TestTokenBudgetRequestDue(t *testing.T) {
 		{name: "FinalOnce", rows: []database.ChatMessage{user("hi"), assistant(100), assistant(400), request(tokenBudgetFinalHeader), assistant(500)}},
 		{name: "AtUsable", rows: []database.ChatMessage{user("hi"), assistant(100), assistant(750)}},
 		{name: "StartedOverHandoff", rows: []database.ChatMessage{user("hi"), assistant(300), assistant(400)}},
-		{name: "NewContextAccepted", rows: []database.ChatMessage{user("hi"), assistant(100), assistant(400), newContextResult(false)}},
-		{name: "NewContextRefused", rows: []database.ChatMessage{user("hi"), assistant(100), assistant(400), newContextResult(true)}, header: tokenBudgetFinalHeader},
 		{
 			// A request a user typed is not a request the window got.
 			name:   "UserTypedHeader",
@@ -158,6 +152,7 @@ func TestTokenBudgetTriggers(t *testing.T) {
 	on := newInternalTestServer(t, db, ps,
 		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkTokenBudget}))
 	off := newInternalTestServer(t, db, ps)
+	ctx := chatdTestContext(t)
 	chat := database.Chat{ID: uuid.New()}
 	tools := []fantasy.AgentTool{on.chatNotesTool(chat), on.chatHistoryTool(chat), on.newContextTool(chat, codersdk.ForkTokenBudgetFallbackNewWindow)}
 	summaryTools := []fantasy.AgentTool{on.chatNotesTool(chat), on.chatHistoryTool(chat), on.newContextTool(chat, codersdk.ForkTokenBudgetFallbackSummary)}
@@ -174,7 +169,8 @@ func TestTokenBudgetTriggers(t *testing.T) {
 
 	t.Run("ExperimentOff", func(t *testing.T) {
 		t.Parallel()
-		binding, source, other, needed := off.tokenBudgetTriggers(tools, rows(900, accepted), chatTrigger, orgTrigger, compactionTriggerSourceOrganization, chatTrigger, true)
+		binding, source, other, needed, err := off.tokenBudgetTriggers(ctx, chat.ID, tools, rows(900, accepted), chatTrigger, orgTrigger, compactionTriggerSourceOrganization, chatTrigger, true)
+		require.NoError(t, err)
 		require.Equal(t, orgTrigger, binding)
 		require.Equal(t, compactionTriggerSourceOrganization, source)
 		require.Equal(t, chatTrigger, other)
@@ -182,7 +178,8 @@ func TestTokenBudgetTriggers(t *testing.T) {
 	})
 	t.Run("ToolsDropped", func(t *testing.T) {
 		t.Parallel()
-		binding, source, other, needed := on.tokenBudgetTriggers(tools[:1], rows(100), chatTrigger, orgTrigger, compactionTriggerSourceOrganization, chatTrigger, true)
+		binding, source, other, needed, err := on.tokenBudgetTriggers(ctx, chat.ID, tools[:1], rows(100), chatTrigger, orgTrigger, compactionTriggerSourceOrganization, chatTrigger, true)
+		require.NoError(t, err)
 		require.Equal(t, orgTrigger, binding)
 		require.Equal(t, compactionTriggerSourceOrganization, source)
 		require.Equal(t, chatTrigger, other)
@@ -190,7 +187,8 @@ func TestTokenBudgetTriggers(t *testing.T) {
 	})
 	t.Run("UnderUsable", func(t *testing.T) {
 		t.Parallel()
-		binding, source, other, needed := on.tokenBudgetTriggers(tools, rows(749), chatTrigger, orgTrigger, compactionTriggerSourceOrganization, chatTrigger, true)
+		binding, source, other, needed, err := on.tokenBudgetTriggers(ctx, chat.ID, tools, rows(749), chatTrigger, orgTrigger, compactionTriggerSourceOrganization, chatTrigger, true)
+		require.NoError(t, err)
 		require.Equal(t, compactionTrigger{thresholdPercent: 75, contextLimit: 1000}, binding)
 		require.Equal(t, compactionTriggerSourceChat, source)
 		require.Equal(t, compactionTrigger{}, other)
@@ -198,12 +196,14 @@ func TestTokenBudgetTriggers(t *testing.T) {
 	})
 	t.Run("AtUsable", func(t *testing.T) {
 		t.Parallel()
-		_, _, _, needed := on.tokenBudgetTriggers(tools, rows(750), chatTrigger, chatTrigger, compactionTriggerSourceChat, compactionTrigger{}, false)
+		_, _, _, needed, err := on.tokenBudgetTriggers(ctx, chat.ID, tools, rows(750), chatTrigger, chatTrigger, compactionTriggerSourceChat, compactionTrigger{}, false)
+		require.NoError(t, err)
 		require.True(t, needed)
 	})
 	t.Run("NewContext", func(t *testing.T) {
 		t.Parallel()
-		_, _, _, needed := on.tokenBudgetTriggers(tools, rows(100, accepted), chatTrigger, chatTrigger, compactionTriggerSourceChat, compactionTrigger{}, false)
+		_, _, _, needed, err := on.tokenBudgetTriggers(ctx, chat.ID, tools, rows(100, accepted), chatTrigger, chatTrigger, compactionTriggerSourceChat, compactionTrigger{}, false)
+		require.NoError(t, err)
 		require.True(t, needed)
 	})
 	t.Run("SummaryFallbackOverrideBinds", func(t *testing.T) {
@@ -211,18 +211,21 @@ func TestTokenBudgetTriggers(t *testing.T) {
 		// The override's 400 tokens come before the usable 750, so the
 		// override summarizes first, as upstream's does before the threshold.
 		usable := compactionTrigger{thresholdPercent: 75, contextLimit: 1000}
-		binding, source, other, needed := on.tokenBudgetTriggers(summaryTools, rows(399), chatTrigger, orgTrigger, compactionTriggerSourceOrganization, chatTrigger, false)
+		binding, source, other, needed, err := on.tokenBudgetTriggers(ctx, chat.ID, summaryTools, rows(399), chatTrigger, orgTrigger, compactionTriggerSourceOrganization, chatTrigger, false)
+		require.NoError(t, err)
 		require.Equal(t, orgTrigger, binding)
 		require.Equal(t, compactionTriggerSourceOrganization, source)
 		require.Equal(t, usable, other)
 		require.False(t, needed)
-		_, _, _, needed = on.tokenBudgetTriggers(summaryTools, rows(400), chatTrigger, orgTrigger, compactionTriggerSourceOrganization, chatTrigger, false)
+		_, _, _, needed, err = on.tokenBudgetTriggers(ctx, chat.ID, summaryTools, rows(400), chatTrigger, orgTrigger, compactionTriggerSourceOrganization, chatTrigger, false)
+		require.NoError(t, err)
 		require.True(t, needed)
 	})
 	t.Run("SummaryFallbackUsableBinds", func(t *testing.T) {
 		t.Parallel()
 		late := compactionTrigger{thresholdPercent: 90, contextLimit: 1000}
-		binding, source, other, needed := on.tokenBudgetTriggers(summaryTools, rows(749), chatTrigger, chatTrigger, compactionTriggerSourceChat, late, false)
+		binding, source, other, needed, err := on.tokenBudgetTriggers(ctx, chat.ID, summaryTools, rows(749), chatTrigger, chatTrigger, compactionTriggerSourceChat, late, false)
+		require.NoError(t, err)
 		require.Equal(t, compactionTrigger{thresholdPercent: 75, contextLimit: 1000}, binding)
 		require.Equal(t, compactionTriggerSourceChat, source)
 		require.Equal(t, late, other)
@@ -230,7 +233,8 @@ func TestTokenBudgetTriggers(t *testing.T) {
 	})
 	t.Run("NewWindowFallbackDropsOverride", func(t *testing.T) {
 		t.Parallel()
-		binding, source, other, needed := on.tokenBudgetTriggers(tools, rows(400), chatTrigger, orgTrigger, compactionTriggerSourceOrganization, chatTrigger, false)
+		binding, source, other, needed, err := on.tokenBudgetTriggers(ctx, chat.ID, tools, rows(400), chatTrigger, orgTrigger, compactionTriggerSourceOrganization, chatTrigger, false)
+		require.NoError(t, err)
 		require.Equal(t, compactionTrigger{thresholdPercent: 75, contextLimit: 1000}, binding)
 		require.Equal(t, compactionTriggerSourceChat, source)
 		require.Equal(t, compactionTrigger{}, other)
@@ -239,10 +243,12 @@ func TestTokenBudgetTriggers(t *testing.T) {
 	t.Run("DisabledThreshold", func(t *testing.T) {
 		t.Parallel()
 		disabled := compactionTrigger{thresholdPercent: 100, contextLimit: 1000}
-		binding, _, _, needed := on.tokenBudgetTriggers(tools, rows(990), disabled, disabled, compactionTriggerSourceChat, compactionTrigger{}, false)
+		binding, _, _, needed, err := on.tokenBudgetTriggers(ctx, chat.ID, tools, rows(990), disabled, disabled, compactionTriggerSourceChat, compactionTrigger{}, false)
+		require.NoError(t, err)
 		require.Equal(t, disabled, binding)
 		require.False(t, needed, "a disabled threshold does not force a rollover")
-		_, _, _, needed = on.tokenBudgetTriggers(tools, rows(990, accepted), disabled, disabled, compactionTriggerSourceChat, compactionTrigger{}, false)
+		_, _, _, needed, err = on.tokenBudgetTriggers(ctx, chat.ID, tools, rows(990, accepted), disabled, disabled, compactionTriggerSourceChat, compactionTrigger{}, false)
+		require.NoError(t, err)
 		require.True(t, needed, "new_context still works with a disabled threshold")
 	})
 }

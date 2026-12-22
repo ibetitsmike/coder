@@ -496,13 +496,17 @@ func TestForkCLIControlStepRefusals(t *testing.T) {
 	}
 }
 
-// TestForkCLIControlUnsupported refuses the deferred control actions and
-// any tool that ends the turn after it runs.
+// TestForkCLIControlUnsupported refuses a tool that ends the turn after it
+// runs, unless it is a pause name, whose bash call ends the turn itself.
 func TestForkCLIControlUnsupported(t *testing.T) {
 	t.Parallel()
-	prepared := turnEnvironment{StopAfterTools: map[string]struct{}{"stopper": {}}}
-	for name := range forkCLIControlDeferred {
-		require.Equal(t, name+" cannot run from bash yet", forkCLIControlUnsupported(prepared, name))
+	stop := map[string]struct{}{"stopper": {}}
+	for name := range forkCLIControlPauseNames {
+		stop[name] = struct{}{}
+	}
+	prepared := turnEnvironment{StopAfterTools: stop}
+	for name := range forkCLIControlPauseNames {
+		require.Empty(t, forkCLIControlUnsupported(prepared, name))
 	}
 	require.Equal(t, "stopper cannot run from bash yet", forkCLIControlUnsupported(prepared, "stopper"))
 	require.Empty(t, forkCLIControlUnsupported(prepared, forkCLIBootstrapTool))
