@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/fantasy"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/xerrors"
@@ -20,6 +21,7 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/x/agenthooks"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/testutil"
@@ -113,6 +115,41 @@ func TestForkCLIControlStepBootstrap(t *testing.T) {
 	f.requireControlRow(t, forkclitool.EventCompleted)
 	require.Zero(t, f.store.rows(t, f.chat.ID))
 	require.Zero(t, f.store.markers(t, f.chat.ID))
+}
+
+// forkCLIControlIDTool records the tool call ID that its context carries.
+type forkCLIControlIDTool struct {
+	fantasy.AgentTool
+	ids chan uuid.UUID
+}
+
+func (t forkCLIControlIDTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	id, _ := workspacesdk.ToolCallIDFromContext(ctx)
+	t.ids <- id
+	return t.AgentTool.Run(ctx, call)
+}
+
+// TestForkCLIControlStepToolCallID runs the bound tool with the tool call
+// ID that upstream gives the bash call, so a tool that keys its effect by
+// that ID, such as schedule_wakeup, can run from bash.
+func TestForkCLIControlStepToolCallID(t *testing.T) {
+	t.Parallel()
+	ids := make(chan uuid.UUID, 1)
+	f := newForkCLIParkFixture(t, forkCLIParkOptions{
+		control: forkCLIControlScope(),
+		steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIControlCommand)},
+		wrapControl: func(tool fantasy.AgentTool) fantasy.AgentTool {
+			if tool.Info().Name != forkCLIBootstrapTool {
+				return tool
+			}
+			return forkCLIControlIDTool{AgentTool: tool, ids: ids}
+		},
+	})
+	f.wait(t, database.ChatStatusWaiting)
+	f.requireControlRow(t, forkclitool.EventCompleted)
+	row := f.controlRows(t)[0]
+	got := testutil.RequireReceive(f.ctx, t, ids)
+	require.Equal(t, chattool.ToolCallID(f.chat.ID, row.AssistantMessageID, row.ProviderCallID), got)
 }
 
 // TestForkCLIControlStepRewrite runs the command that the bash pre hook

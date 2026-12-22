@@ -50,6 +50,8 @@ type forkCLIParkOptions struct {
 	respondAll func(forkCLIHookEvent) (int, string)
 	// admit is the turn's shell policy, nil for one that admits every call.
 	admit func(forkCLIShellInput) error
+	// wrapControl wraps the tools that the control dispatcher binds.
+	wrapControl func(fantasy.AgentTool) fantasy.AgentTool
 }
 
 // forkCLIParkFixture is a running server with a mock model, a hook
@@ -131,6 +133,13 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 			}
 			turn := &forkCLITurn{snap: snap, shell: shell, admit: admit}
 			if opts.control != nil {
+				if opts.wrapControl != nil {
+					tools := make([]fantasy.AgentTool, len(unprojected.Tools))
+					for i, tool := range unprojected.Tools {
+						tools[i] = opts.wrapControl(tool)
+					}
+					unprojected.Tools = tools
+				}
 				turn.control = &forkCLIControlRuntime{
 					Dispatcher: forkCLIDispatcher{Env: unprojected, Classify: classify},
 					Journal:    *opts.control,

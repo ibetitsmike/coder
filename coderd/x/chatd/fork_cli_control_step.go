@@ -16,7 +16,9 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
+	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 )
 
@@ -129,6 +131,12 @@ func (s *taskStarter) forkExecuteCLIControl(
 	dispatcher.Clock = s.opts.Clock
 	dispatcher.Metrics = s.server.metrics
 	dispatcher.Stages = s.server.stages
+	// The bound tool gets the ID that upstream gives the bash call, so a
+	// tool that keys its effect by tool call ID is the same on every retry.
+	toolCallID := chattool.ToolCallID(input.ChatID, decision.toolCallMessageID, call.ToolCallID)
+	dispatcher.ToolCallContext = func(ctx context.Context, _ fantasy.ToolCallContent) context.Context {
+		return workspacesdk.WithToolCallID(ctx, toolCallID)
+	}
 	if dispatcher.Env.Chat.ID == uuid.Nil {
 		dispatcher.Env.Chat = prepared.Chat
 	}
