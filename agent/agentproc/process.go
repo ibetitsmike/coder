@@ -291,6 +291,7 @@ func (m *manager) list(chatID uuid.UUID) []workspacesdk.ProcessInfo {
 		if !info.Running && info.ExitedAt != nil {
 			exitedAt := time.Unix(*info.ExitedAt, 0)
 			if now.Sub(exitedAt) > exitedProcessReapAge {
+				proc.forkForget()
 				delete(m.procs, k)
 				continue
 			}
@@ -336,6 +337,7 @@ func (m *manager) signal(chatID uuid.UUID, id string, sig string) error {
 	default:
 		return xerrors.Errorf("unsupported signal %q", sig)
 	}
+	proc.forkSignaled()
 
 	return nil
 }

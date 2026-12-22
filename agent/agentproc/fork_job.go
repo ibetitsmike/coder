@@ -25,8 +25,12 @@ import (
 
 const (
 	// forkJobPoll is how often a job whose shell exited checks whether
-	// its process group still runs.
-	forkJobPoll = 500 * time.Millisecond
+	// its process group still runs, for forkJobPollSlowAfter after the
+	// shell exited or a signal reached the process. Then the wait doubles
+	// up to forkJobPollMax.
+	forkJobPoll          = 500 * time.Millisecond
+	forkJobPollSlowAfter = time.Minute
+	forkJobPollMax       = 5 * time.Second
 	// forkJobDrain bounds the wait for the output a job's pipe holds.
 	forkJobDrain = 100 * time.Millisecond
 	// forkJobReadSize is the size of one read from a job's pipe.
@@ -52,14 +56,19 @@ type forkJob struct {
 	// tracked reports process group tracking. When false the job is
 	// tracked like an upstream process.
 	tracked bool
-	// out is the buffer the reader copies the pipe into.
-	out io.Writer
-	r   *os.File
-	w   *os.File
+	// out is the buffer the reader copies the pipe into, or io.Discard
+	// once the manager forgot the process. outMu guards it.
+	outMu sync.Mutex
+	out   io.Writer
+	r     *os.File
+	w     *os.File
 	// eof is closed when the reader stops.
 	eof chan struct{}
 	// drained gets a value each time a drain deadline passes.
-	drained   chan struct{}
+	drained chan struct{}
+	// poke gets a value when a signal reaches the process, so a wait for
+	// its group checks again at once.
+	poke      chan struct{}
 	closeOnce sync.Once
 
 	// signal and detached are guarded by the process mutex.
@@ -87,6 +96,7 @@ func (m *manager) forkCommand(ctx context.Context, req workspacesdk.StartProcess
 		ctx:     ctx,
 		eof:     make(chan struct{}),
 		drained: make(chan struct{}, 1),
+		poke:    make(chan struct{}, 1),
 	}
 	return m.execer.CommandContext(ctx, path, "-c", req.Command)
 }
@@ -162,12 +172,13 @@ func (m *manager) forkWait(proc *process) error {
 
 	m.forkWaitGroup(j, pgid)
 	if !j.drain() {
-		// A process outside the group holds the pipe. Read what it
-		// writes until the process is forgotten.
+		// A process outside the group holds the pipe. The reader keeps
+		// reading until that process closes it, because a closed read
+		// end would kill a writer that was detached on purpose with
+		// SIGPIPE.
 		proc.mu.Lock()
 		j.detached = true
 		proc.mu.Unlock()
-		m.clock.AfterFunc(exitedProcessReapAge, j.closeReader, "agentproc", "job")
 	}
 	return err
 }
@@ -175,8 +186,10 @@ func (m *manager) forkWait(proc *process) error {
 // forkWaitGroup returns when process group pgid has ended. When the job's
 // context ends first, it kills the group.
 func (m *manager) forkWaitGroup(j *forkJob, pgid int) {
-	ticker := m.clock.NewTicker(forkJobPoll, "agentproc", "job")
-	defer ticker.Stop()
+	wait := forkJobPoll
+	since := m.clock.Now()
+	timer := m.clock.NewTimer(wait, "agentproc", "job")
+	defer timer.Stop()
 	done := j.ctx.Done()
 	for forkGroupAlive(pgid) {
 		select {
@@ -185,9 +198,47 @@ func (m *manager) forkWaitGroup(j *forkJob, pgid int) {
 			if err := forkKillGroup(pgid); err != nil {
 				m.logger.Warn(j.ctx, "kill job process group", slog.F("pgid", pgid), slog.Error(err))
 			}
-		case <-ticker.C:
+			since = m.clock.Now()
+		case <-j.poke:
+			since = m.clock.Now()
+		case <-timer.C:
 		}
+		wait = forkNextPoll(wait, m.clock.Since(since))
+		timer.Reset(wait, "agentproc", "job")
 	}
+}
+
+// forkNextPoll returns the wait before the next check of a job's process
+// group, after a wait of last and since after the shell exited or a
+// signal last reached the process.
+func forkNextPoll(last, since time.Duration) time.Duration {
+	if since < forkJobPollSlowAfter {
+		return forkJobPoll
+	}
+	return min(2*last, forkJobPollMax)
+}
+
+// forkSignaled makes the wait for the group of a job check again at once,
+// after a signal reached the process.
+func (p *process) forkSignaled() {
+	if p.fork == nil {
+		return
+	}
+	select {
+	case p.fork.poke <- struct{}{}:
+	default:
+	}
+}
+
+// forkForget makes the reader of a job discard what it reads, when the
+// manager forgets the process, so the reader no longer holds its output.
+func (p *process) forkForget() {
+	if p.fork == nil {
+		return
+	}
+	p.fork.outMu.Lock()
+	p.fork.out = io.Discard
+	p.fork.outMu.Unlock()
 }
 
 // forkExitCode returns the exit code the wait goroutine of manager.start
@@ -203,7 +254,7 @@ func forkExitCode(err error) int {
 	return -1
 }
 
-// read copies the pipe into the buffer until the pipe closes.
+// read copies the pipe into the buffer until no process holds the pipe.
 func (j *forkJob) read() {
 	defer j.closeReader()
 	defer close(j.eof)
@@ -211,9 +262,7 @@ func (j *forkJob) read() {
 	for {
 		n, err := j.r.Read(buf)
 		if n > 0 {
-			if _, werr := j.out.Write(buf[:n]); werr != nil {
-				return
-			}
+			j.write(buf[:n])
 		}
 		switch {
 		case err == nil:
@@ -228,6 +277,16 @@ func (j *forkJob) read() {
 		default:
 			return
 		}
+	}
+}
+
+// write copies p into the buffer. After a failed write it discards, so the
+// pipe stays open for the processes that hold it.
+func (j *forkJob) write(p []byte) {
+	j.outMu.Lock()
+	defer j.outMu.Unlock()
+	if _, err := j.out.Write(p); err != nil {
+		j.out = io.Discard
 	}
 }
 
