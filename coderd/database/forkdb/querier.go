@@ -74,6 +74,10 @@ type Querier interface {
 	// of a live owner returns no row, so two resumes of one run cannot both
 	// execute it.
 	ClaimWorkflowRun(ctx context.Context, arg ClaimWorkflowRunParams) (WorkflowRun, error)
+	// ClearChatNestedCallRewrite drops the rewrite of an open call under its
+	// fence, when a takeover runs the call again from its original input. It
+	// returns 0 when the fence moved or the call finished.
+	ClearChatNestedCallRewrite(ctx context.Context, arg ClearChatNestedCallRewriteParams) (int64, error)
 	// Finishes a claimed operation of the newest build as done or failed, else
 	// returns no row. Done marks older superseded operations reconciled.
 	CompleteSandboxOperation(ctx context.Context, arg CompleteSandboxOperationParams) (SandboxOperation, error)
@@ -195,6 +199,7 @@ type Querier interface {
 	GetChatFamilyMessageRecipient(ctx context.Context, arg GetChatFamilyMessageRecipientParams) (uuid.UUID, error)
 	GetChatNestedCall(ctx context.Context, arg GetChatNestedCallParams) (ChatNestedCall, error)
 	GetChatNestedCallCursor(ctx context.Context, chatID uuid.UUID) (int64, error)
+	GetChatNestedCallEffectiveInput(ctx context.Context, arg GetChatNestedCallEffectiveInputParams) (ChatNestedCallEffectiveInput, error)
 	GetChatNestedCallForUpdate(ctx context.Context, arg GetChatNestedCallForUpdateParams) (ChatNestedCall, error)
 	GetChatNote(ctx context.Context, arg GetChatNoteParams) (ChatNote, error)
 	GetChatNoteCall(ctx context.Context, arg GetChatNoteCallParams) (ChatNoteCall, error)
@@ -505,9 +510,19 @@ type Querier interface {
 	// PurgeChatNestedCallPayloads clears the input and result of calls that
 	// finished before the cutoff, in batches. The result keeps only its status
 	// and error code, so a late replay of a failed call still fails, and the
-	// errors of the calls' events keep only their code. The rows, digests and
-	// events stay, so the replay still finds the binding.
+	// errors of the calls' events keep only their code. The effective inputs of
+	// the calls go. The rows, digests, events, rewritten_by and touched_paths
+	// stay, so the replay still finds the binding and a reader of a rewritten
+	// call knows its input is gone.
 	PurgeChatNestedCallPayloads(ctx context.Context, arg PurgeChatNestedCallPayloadsParams) (int64, error)
+	// RecordChatNestedCallAdmission writes what an open call runs with, under
+	// its fence, before the tool runs (fork issue #721). It adds touched_paths
+	// to the paths the row has, keeping the first position of each path and the
+	// first 64 paths. merged_paths is the count before that cut, so the caller
+	// can log it. When rewritten is set it sets rewritten_by and writes the
+	// effective input in the same statement. It returns no row when the fence
+	// moved or the call finished.
+	RecordChatNestedCallAdmission(ctx context.Context, arg RecordChatNestedCallAdmissionParams) (RecordChatNestedCallAdmissionRow, error)
 	// Records a read of the poller: merges @spec_patch into the spec of the
 	// open pull_request watch, and with @fired_payload also stores the text of
 	// the read. The first such read fires the watch at @fired_at, which makes it

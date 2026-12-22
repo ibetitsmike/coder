@@ -527,6 +527,21 @@ func (f forkQueryMetricsStore) UpdateChatNestedCall(ctx context.Context, arg for
 	return f.s.UpdateChatNestedCall(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) RecordChatNestedCallAdmission(ctx context.Context, arg forkdb.RecordChatNestedCallAdmissionParams) (forkdb.RecordChatNestedCallAdmissionRow, error) {
+	defer f.observe(ctx, "RecordChatNestedCallAdmission", time.Now())
+	return f.s.RecordChatNestedCallAdmission(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ClearChatNestedCallRewrite(ctx context.Context, arg forkdb.ClearChatNestedCallRewriteParams) (int64, error) {
+	defer f.observe(ctx, "ClearChatNestedCallRewrite", time.Now())
+	return f.s.ClearChatNestedCallRewrite(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetChatNestedCallEffectiveInput(ctx context.Context, arg forkdb.GetChatNestedCallEffectiveInputParams) (forkdb.ChatNestedCallEffectiveInput, error) {
+	defer f.observe(ctx, "GetChatNestedCallEffectiveInput", time.Now())
+	return f.s.GetChatNestedCallEffectiveInput(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) AppendChatNestedCallEvent(ctx context.Context, arg forkdb.AppendChatNestedCallEventParams) (forkdb.ChatNestedCallEvent, error) {
 	defer f.observe(ctx, "AppendChatNestedCallEvent", time.Now())
 	return f.s.AppendChatNestedCallEvent(ctx, arg)

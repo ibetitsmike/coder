@@ -58,6 +58,75 @@ WHERE request_id = @request_id::uuid
     AND fence = @fence::bigint
 RETURNING *;
 
+-- RecordChatNestedCallAdmission writes what an open call runs with, under
+-- its fence, before the tool runs (fork issue #721). It adds touched_paths
+-- to the paths the row has, keeping the first position of each path and the
+-- first 64 paths. merged_paths is the count before that cut, so the caller
+-- can log it. When rewritten is set it sets rewritten_by and writes the
+-- effective input in the same statement. It returns no row when the fence
+-- moved or the call finished.
+-- name: RecordChatNestedCallAdmission :one
+WITH merged AS (
+    SELECT n.request_id, n.chat_id, ARRAY(
+        SELECT u.p
+        FROM unnest(COALESCE(n.touched_paths, '{}'::text[]) || @touched_paths::text[]) WITH ORDINALITY AS u(p, i)
+        GROUP BY u.p
+        ORDER BY min(u.i)
+    )::text[] AS paths
+    FROM chat_nested_calls n
+    WHERE n.request_id = @request_id::uuid
+        AND n.chat_id = @chat_id::uuid
+        AND n.fence = @fence::bigint
+        AND n.finished_at IS NULL
+    FOR UPDATE
+), admitted AS (
+    UPDATE chat_nested_calls n
+    SET rewritten_by = CASE WHEN @rewritten::boolean THEN @rewritten_by::text ELSE n.rewritten_by END,
+        touched_paths = CASE WHEN cardinality(merged.paths) = 0 THEN NULL ELSE merged.paths[1:64] END,
+        updated_at = @now::timestamptz
+    FROM merged
+    WHERE n.request_id = merged.request_id
+        AND n.chat_id = merged.chat_id
+        AND n.fence = @fence::bigint
+        AND n.finished_at IS NULL
+    RETURNING n.request_id, n.chat_id, cardinality(merged.paths)::integer AS merged_paths
+), effective AS (
+    INSERT INTO chat_nested_call_effective_inputs (request_id, chat_id, input, input_key_id, input_bytes, created_at)
+    SELECT admitted.request_id, admitted.chat_id, sqlc.narg('input')::text, sqlc.narg('input_key_id')::text,
+        @input_bytes::integer, @now::timestamptz
+    FROM admitted
+    WHERE @rewritten::boolean
+    ON CONFLICT (request_id) DO UPDATE
+    SET input = EXCLUDED.input,
+        input_key_id = EXCLUDED.input_key_id,
+        input_bytes = EXCLUDED.input_bytes,
+        created_at = EXCLUDED.created_at
+)
+SELECT admitted.request_id, admitted.merged_paths FROM admitted;
+
+-- ClearChatNestedCallRewrite drops the rewrite of an open call under its
+-- fence, when a takeover runs the call again from its original input. It
+-- returns 0 when the fence moved or the call finished.
+-- name: ClearChatNestedCallRewrite :execrows
+WITH open_call AS (
+    SELECT request_id FROM chat_nested_calls
+    WHERE request_id = @request_id::uuid
+        AND chat_id = @chat_id::uuid
+        AND fence = @fence::bigint
+        AND finished_at IS NULL
+    FOR UPDATE
+), effective AS (
+    DELETE FROM chat_nested_call_effective_inputs
+    WHERE request_id IN (SELECT request_id FROM open_call)
+)
+UPDATE chat_nested_calls
+SET rewritten_by = '', updated_at = @now::timestamptz
+WHERE request_id IN (SELECT request_id FROM open_call);
+
+-- name: GetChatNestedCallEffectiveInput :one
+SELECT * FROM chat_nested_call_effective_inputs
+WHERE request_id = @request_id::uuid AND chat_id = @chat_id::uuid;
+
 -- AppendChatNestedCallEvent adds one event and takes the next chat_seq of
 -- the chat. The cursor row stays locked until the transaction ends, so the
 -- events of a chat commit in chat_seq order.
@@ -116,8 +185,10 @@ LIMIT @limit_count::integer;
 -- PurgeChatNestedCallPayloads clears the input and result of calls that
 -- finished before the cutoff, in batches. The result keeps only its status
 -- and error code, so a late replay of a failed call still fails, and the
--- errors of the calls' events keep only their code. The rows, digests and
--- events stay, so the replay still finds the binding.
+-- errors of the calls' events keep only their code. The effective inputs of
+-- the calls go. The rows, digests, events, rewritten_by and touched_paths
+-- stay, so the replay still finds the binding and a reader of a rewritten
+-- call knows its input is gone.
 -- name: PurgeChatNestedCallPayloads :execrows
 WITH batch AS (
     SELECT request_id FROM chat_nested_calls
@@ -125,6 +196,9 @@ WITH batch AS (
     ORDER BY finished_at
     LIMIT @limit_count::integer
     FOR UPDATE
+), purged_effective AS (
+    DELETE FROM chat_nested_call_effective_inputs
+    WHERE request_id IN (SELECT request_id FROM batch)
 ), purged_events AS (
     UPDATE chat_nested_call_events
     SET error = jsonb_build_object('code', error->'code')

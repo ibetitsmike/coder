@@ -5,6 +5,11 @@
 // before the first dispatch, so a retry replays the recorded outcome instead
 // of running the tool again.
 //
+// Before the tool runs, RecordAdmission writes under the call's fence what
+// the call runs with after its pre tool use hooks: the exact rewritten input
+// and the file paths it touches (fork issue #721). A call that no hook
+// rewrote and that touches no file gets no such write.
+//
 // The package has no callers in production until #729 switches the path on.
 package forkclijournal
 
@@ -173,6 +178,14 @@ func (j *Journal) BeginTx(ctx context.Context, tx forkdb.Store, s Start) (Claim,
 	claim := Claim{Decision: Dispatch, Fence: row.Fence, Associations: assocs}
 	if len(assocs) > 0 {
 		claim.Decision = Reconcile
+	} else if row.RewrittenBy != "" {
+		// The call runs again from the input the CLI sent, and its hooks
+		// record their rewrite again, so the lost run's rewrite goes.
+		if _, err := tx.ClearChatNestedCallRewrite(ctx, forkdb.ClearChatNestedCallRewriteParams{
+			Now: now, RequestID: row.RequestID, ChatID: row.ChatID, Fence: row.Fence,
+		}); err != nil {
+			return Claim{}, xerrors.Errorf("clear nested call rewrite: %w", err)
+		}
 	}
 	return claim, nil
 }
