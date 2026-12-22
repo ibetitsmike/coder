@@ -295,7 +295,7 @@ func (*streamLoop) actionRequiredFromHistory(chat database.Chat, messages []data
 	if chatIsWorkflowStep(chat) {
 		delete(dynamicToolNames, workflowReportToolName)
 	}
-	_, pending, _, err := unresolvedToolCallsFromHistory(messages, dynamicToolNames)
+	_, pending, messageID, err := unresolvedToolCallsFromHistory(messages, dynamicToolNames)
 	if err != nil {
 		return nil, xerrors.Errorf("derive pending dynamic tool calls: %w", err)
 	}
@@ -307,7 +307,7 @@ func (*streamLoop) actionRequiredFromHistory(chat database.Chat, messages []data
 			Args:       call.Args,
 		})
 	}
-	return &codersdk.ChatStreamActionRequired{ToolCalls: toolCalls}, nil
+	return forkActionRequiredWithMessage(toolCalls, messageID), nil
 }
 
 func (l *streamLoop) applyDBSnapshot(snapshot streamDBSnapshot) []codersdk.ChatStreamEvent {

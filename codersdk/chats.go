@@ -965,6 +965,15 @@ type ChatInputPart struct {
 // SubmitToolResultsRequest is the body for POST /chats/{id}/tool-results.
 type SubmitToolResultsRequest struct {
 	Results []ToolResult `json:"results"`
+	// Fork: AssistantMessageID optionally names the assistant message whose
+	// tool calls the results answer, as the action_required event sends it.
+	// The server refuses the submission with 409 Conflict when that message
+	// is not the last assistant message of the chat, so a late submission
+	// cannot answer a newer step that reuses a provider tool call ID. It must
+	// be positive. When it is absent, the server matches the results by
+	// tool_call_id alone against the last assistant message, and a stale
+	// submission whose IDs repeat on a newer step is still accepted.
+	AssistantMessageID *int64 `json:"assistant_message_id,omitempty"`
 }
 
 // ToolResult is the client's response to a dynamic tool call.
@@ -2331,6 +2340,11 @@ type ChatStreamRetry struct {
 // ChatStreamActionRequired is the payload of an action_required stream event.
 type ChatStreamActionRequired struct {
 	ToolCalls []ChatStreamToolCall `json:"tool_calls"`
+	// Fork: AssistantMessageID is the ID of the assistant message whose
+	// calls ToolCalls lists. Send it back as
+	// SubmitToolResultsRequest.AssistantMessageID. It is omitted when
+	// ToolCalls is empty.
+	AssistantMessageID int64 `json:"assistant_message_id,omitempty"`
 }
 
 // ChatStreamToolCall describes a pending dynamic tool call that the client

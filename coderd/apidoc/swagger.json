@@ -9134,7 +9134,7 @@
 		},
 		"/api/v2/chats/{chat}/tool-results": {
 			"post": {
-				"description": "Submits the results of client-executed tool calls that a chat is waiting on, so the chat resumes.\nUse it when the chat is in the `requires_action` status after calling a tool you declared in `unsafe_dynamic_tools`.\nOnly the chat owner can submit results.\nReturns `404` if you can't update the chat, and `403` if you can but don't own it or the deployment turns off caller-supplied tools.",
+				"description": "Submits the results of client-executed tool calls that a chat is waiting on, so the chat resumes.\nUse it when the chat is in the `requires_action` status after calling a tool you declared in `unsafe_dynamic_tools`.\nOnly the chat owner can submit results.\nReturns `404` if you can't update the chat, and `403` if you can but don't own it or the deployment turns off caller-supplied tools.\nReturns `409` if the chat is not waiting for results, or if `assistant_message_id` names another assistant message than the one waiting.",
 				"consumes": ["application/json"],
 				"tags": ["Chats"],
 				"summary": "Submit chat tool results",
@@ -27490,6 +27490,10 @@
 		"codersdk.ChatStreamActionRequired": {
 			"type": "object",
 			"properties": {
+				"assistant_message_id": {
+					"description": "Fork: AssistantMessageID is the ID of the assistant message whose\ncalls ToolCalls lists. Send it back as\nSubmitToolResultsRequest.AssistantMessageID. It is omitted when\nToolCalls is empty.",
+					"type": "integer"
+				},
 				"tool_calls": {
 					"type": "array",
 					"items": {
@@ -36254,6 +36258,10 @@
 		"codersdk.SubmitToolResultsRequest": {
 			"type": "object",
 			"properties": {
+				"assistant_message_id": {
+					"description": "Fork: AssistantMessageID optionally names the assistant message whose\ntool calls the results answer, as the action_required event sends it.\nThe server refuses the submission with 409 Conflict when that message\nis not the last assistant message of the chat, so a late submission\ncannot answer a newer step that reuses a provider tool call ID. It must\nbe positive. When it is absent, the server matches the results by\ntool_call_id alone against the last assistant message, and a stale\nsubmission whose IDs repeat on a newer step is still accepted.",
+					"type": "integer"
+				},
 				"results": {
 					"type": "array",
 					"items": {

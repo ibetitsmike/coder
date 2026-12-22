@@ -1061,6 +1061,8 @@ type SubmitToolResultsOptions struct {
 	UserID        uuid.UUID
 	ModelConfigID uuid.UUID
 	Results       []codersdk.ToolResult
+	// Fork: see [chatstate.ForkCheckToolResultsMessage].
+	AssistantMessageID *int64
 }
 
 // ToolResultValidationError indicates the submitted tool results

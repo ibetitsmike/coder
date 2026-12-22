@@ -4665,6 +4665,13 @@ export const ChatStatuses: ChatStatus[] = [
  */
 export interface ChatStreamActionRequired {
 	readonly tool_calls: readonly ChatStreamToolCall[];
+	/**
+	 * Fork: AssistantMessageID is the ID of the assistant message whose
+	 * calls ToolCalls lists. Send it back as
+	 * SubmitToolResultsRequest.AssistantMessageID. It is omitted when
+	 * ToolCalls is empty.
+	 */
+	readonly assistant_message_id?: number;
 }
 
 // From codersdk/chats.go
@@ -12226,6 +12233,17 @@ export const SubdomainAppSessionTokenCookie =
  */
 export interface SubmitToolResultsRequest {
 	readonly results: readonly ToolResult[];
+	/**
+	 * Fork: AssistantMessageID optionally names the assistant message whose
+	 * tool calls the results answer, as the action_required event sends it.
+	 * The server refuses the submission with 409 Conflict when that message
+	 * is not the last assistant message of the chat, so a late submission
+	 * cannot answer a newer step that reuses a provider tool call ID. It must
+	 * be positive. When it is absent, the server matches the results by
+	 * tool_call_id alone against the last assistant message, and a stale
+	 * submission whose IDs repeat on a newer step is still accepted.
+	 */
+	readonly assistant_message_id?: number;
 }
 
 // From codersdk/deployment.go

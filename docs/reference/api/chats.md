@@ -4858,6 +4858,7 @@ When the server can't subscribe to the chat or read it, the server returns `500 
 [
   {
     "action_required": {
+      "assistant_message_id": 0,
       "tool_calls": [
         {
           "args": "string",
@@ -5121,6 +5122,7 @@ Status Code **101**
 |------------------------------------|----------------------------------------------------------------------------------|----------|--------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `[array item]`                     | array                                                                            | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `» action_required`                | [codersdk.ChatStreamActionRequired](schemas.md#codersdkchatstreamactionrequired) | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
+| `»» assistant_message_id`          | integer                                                                          | false    |              | Fork: AssistantMessageID is the ID of the assistant message whose calls ToolCalls lists. Send it back as SubmitToolResultsRequest.AssistantMessageID. It is omitted when ToolCalls is empty.                                                                                                                                                                                                  |
 | `»» tool_calls`                    | array                                                                            | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `»»» args`                         | string                                                                           | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `»»» tool_call_id`                 | string                                                                           | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -5354,11 +5356,13 @@ Submits the results of client-executed tool calls that a chat is waiting on, so 
 Use it when the chat is in the `requires_action` status after calling a tool you declared in `unsafe_dynamic_tools`.
 Only the chat owner can submit results.
 Returns `404` if you can't update the chat, and `403` if you can but don't own it or the deployment turns off caller-supplied tools.
+Returns `409` if the chat is not waiting for results, or if `assistant_message_id` names another assistant message than the one waiting.
 
 > Body parameter
 
 ```json
 {
+  "assistant_message_id": 0,
   "results": [
     {
       "is_error": true,
