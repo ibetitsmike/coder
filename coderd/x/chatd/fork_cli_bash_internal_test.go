@@ -1,0 +1,927 @@
+package chatd
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"charm.land/fantasy"
+	"github.com/google/uuid"
+	"github.com/sqlc-dev/pqtype"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
+
+	"cdr.dev/slog/v3/sloggers/slogtest"
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
+	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/workspacesdk"
+	"github.com/coder/coder/v2/codersdk/x/agenthooks"
+	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+	"github.com/coder/coder/v2/testutil"
+	"github.com/coder/quartz"
+	"github.com/coder/websocket"
+)
+
+// forkCLIScriptAgent is the workspace agent of a script bash call. It runs
+// processes in memory and, through forkCLIScriptBridgedAgent, serves the
+// bridged stream with forkCLIBridgeAgent. It launches a process once per
+// tool call ID, whichever way the start arrives.
+type forkCLIScriptAgent struct {
+	workspacesdk.AgentConn
+	bridge *forkCLIBridgeAgent
+	// dial, when set, fails the dial of an attempt with its error.
+	dial func(attempt int) error
+	// output, when set, answers ProcessOutput.
+	output   func(ctx context.Context, id string, opts *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error)
+	killErr  error
+	canceled workspacesdk.CancelToolCallResponse
+
+	mu sync.Mutex
+	// loseFirst makes the first bridged start launch the process and
+	// then answer in a way the server cannot read.
+	loseFirst bool
+	dials     int
+	launched  map[string]int
+	starts    []workspacesdk.StartProcessRequest
+	outputs   int
+	signals   []string
+	cancels   int
+}
+
+type forkCLIScriptCounts struct {
+	dials, starts, outputs, cancels int
+	launched                        map[string]int
+	signals                         []string
+}
+
+func (a *forkCLIScriptAgent) counts() forkCLIScriptCounts {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	launched := make(map[string]int, len(a.launched))
+	for id, n := range a.launched {
+		launched[id] = n
+	}
+	return forkCLIScriptCounts{
+		dials:    a.dials,
+		starts:   len(a.starts),
+		outputs:  a.outputs,
+		cancels:  a.cancels,
+		launched: launched,
+		signals:  append([]string(nil), a.signals...),
+	}
+}
+
+// answer is the agent's answer to a bridged start. A tool call ID that
+// already launched is replayed, without tool access.
+func (a *forkCLIScriptAgent) answer(started forkclitool.BridgedStarted) forkclitool.BridgedStarted {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.launched[started.ProcessID] > 0 {
+		return forkclitool.BridgedStarted{Version: forkclitool.BridgedVersion, ProcessID: started.ProcessID, Replayed: true}
+	}
+	a.launched[started.ProcessID]++
+	if a.loseFirst {
+		a.loseFirst = false
+		started.Version = "coder-tool-bridge/v0"
+	}
+	return started
+}
+
+func (a *forkCLIScriptAgent) StartProcess(ctx context.Context, req workspacesdk.StartProcessRequest) (workspacesdk.StartProcessResponse, error) {
+	id, ok := workspacesdk.ToolCallIDFromContext(ctx)
+	if !ok {
+		return workspacesdk.StartProcessResponse{}, xerrors.New("no tool call ID")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.starts = append(a.starts, req)
+	a.launched[id.String()]++
+	return workspacesdk.StartProcessResponse{ID: id.String(), Started: true}, nil
+}
+
+func (a *forkCLIScriptAgent) ProcessOutput(ctx context.Context, id string, opts *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+	a.mu.Lock()
+	a.outputs++
+	a.mu.Unlock()
+	if a.output != nil {
+		return a.output(ctx, id, opts)
+	}
+	return workspacesdk.ProcessOutputResponse{Output: "ok", ExitCode: forkCLIScriptExit(0)}, nil
+}
+
+func (a *forkCLIScriptAgent) SignalProcess(_ context.Context, id, signal string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.signals = append(a.signals, id+":"+signal)
+	return a.killErr
+}
+
+func (a *forkCLIScriptAgent) CancelToolCall(context.Context, uuid.UUID) (workspacesdk.CancelToolCallResponse, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cancels++
+	return a.canceled, nil
+}
+
+// forkCLIScriptBridgedAgent is a forkCLIScriptAgent that can bridge.
+type forkCLIScriptBridgedAgent struct{ *forkCLIScriptAgent }
+
+var _ workspacesdk.ForkBridgedConn = forkCLIScriptBridgedAgent{}
+
+func (a forkCLIScriptBridgedAgent) ForkDialBridgedProcess(ctx context.Context) (*websocket.Conn, error) {
+	a.mu.Lock()
+	attempt := a.dials
+	a.dials++
+	a.mu.Unlock()
+	if a.dial != nil {
+		if err := a.dial(attempt); err != nil {
+			return nil, err
+		}
+	}
+	return a.bridge.ForkDialBridgedProcess(ctx)
+}
+
+func forkCLIScriptExit(code int) *int { return &code }
+
+func forkCLIScriptDialStatus(status int) error {
+	return codersdk.NewError(status, codersdk.Response{Message: "refused"})
+}
+
+// forkCLIScriptHarness is one generation step of a turn that runs bash
+// calls as scripts. Its catalog has a builtin execute, so the shell is
+// permitted, and read_file, which the scripts call.
+type forkCLIScriptHarness struct {
+	t        *testing.T
+	agent    *forkCLIScriptAgent
+	conn     workspacesdk.AgentConn
+	chat     database.Chat
+	read     forkCLIFakeTool
+	consumer *forkCLIHookConsumer
+	s        *taskStarter
+	prepared turnEnvironment
+}
+
+func newForkCLIScriptHarness(
+	t *testing.T,
+	respond func(forkCLIHookEvent) (int, string),
+	readRun func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error),
+) *forkCLIScriptHarness {
+	t.Helper()
+	hooks, consumer := newForkCLIHookTrigger(t, respond)
+	read := newForkCLITestTool("read_file")
+	read.run = readRun
+	d := newForkCLITestDispatcher(t, nil, newForkCLITestTool(chattool.ExecuteToolName), read)
+	snap, err := d.snapshot()
+	require.NoError(t, err)
+
+	chat := database.Chat{ID: uuid.New(), OwnerID: uuid.New(), OrganizationID: uuid.New()}
+	bridge := &forkCLIBridgeAgent{
+		t:      t,
+		chatID: chat.ID,
+		starts: make(chan forkclitool.BridgedStart, 8),
+		peers:  make(chan *forkCLIBridgePeer, 8),
+		stop:   make(chan struct{}),
+	}
+	server := httptest.NewServer(bridge)
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(bridge.stop) })
+	t.Cleanup(func() {
+		for {
+			select {
+			case peer := <-bridge.peers:
+				_ = peer.ws.CloseNow()
+			default:
+				return
+			}
+		}
+	})
+	bridge.url = server.URL
+	agent := &forkCLIScriptAgent{bridge: bridge, launched: make(map[string]int)}
+	bridge.answer = agent.answer
+
+	h := &forkCLIScriptHarness{
+		t:        t,
+		agent:    agent,
+		conn:     forkCLIScriptBridgedAgent{agent},
+		chat:     chat,
+		read:     read,
+		consumer: consumer,
+		s: &taskStarter{
+			server: &Server{hooks: hooks, metrics: chatloop.NopMetrics()},
+			opts: chatWorkerOptions{
+				Logger: slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
+				Clock:  quartz.NewReal(),
+			},
+		},
+	}
+	agentID, workspaceID := uuid.New(), uuid.New()
+	h.prepared = turnEnvironment{
+		Chat:  chat,
+		Tools: []fantasy.AgentTool{&forkCLIBashTool{}},
+		forkCLI: &forkCLITurn{
+			snap:   snap,
+			shell:  forkCLIShellReady,
+			admit:  forkCLIAllowShell,
+			script: &forkCLIScriptRuntime{Dispatcher: *d},
+		},
+		forkBinding: func(context.Context) (workspaceBinding, error) {
+			return workspaceBinding{conn: h.conn, agent: database.WorkspaceAgent{ID: agentID}, workspaceID: workspaceID}, nil
+		},
+	}
+	return h
+}
+
+func (h *forkCLIScriptHarness) step(ctx context.Context, calls ...fantasy.ToolCallContent) context.Context {
+	return h.s.forkCLIScriptContext(ctx, chatWorkerTaskStartInput{ChatID: h.chat.ID}, h.prepared, generationDecision{localToolCalls: calls})
+}
+
+// run runs a bash call of the step as the tool loop does, with id as the
+// agent's tool call ID.
+func (h *forkCLIScriptHarness) run(stepCtx context.Context, id uuid.UUID, call fantasy.ToolCallContent) fantasy.ToolResponse {
+	h.t.Helper()
+	resp, err := (&forkCLIBashTool{}).Run(workspacesdk.WithToolCallID(stepCtx, id),
+		fantasy.ToolCall{ID: call.ToolCallID, Name: forkCLIBashToolName, Input: call.Input})
+	require.NoError(h.t, err)
+	return resp
+}
+
+// peer returns the agent side of the next bridged stream.
+func (h *forkCLIScriptHarness) peer(ctx context.Context) *forkCLIBridgePeer {
+	h.t.Helper()
+	peer := testutil.RequireReceive(ctx, h.t, h.agent.bridge.peers)
+	h.t.Cleanup(func() { _ = peer.ws.CloseNow() })
+	return peer
+}
+
+func forkCLIScriptReportOf(t *testing.T, stepCtx context.Context, callID string) forkCLIScriptReport {
+	t.Helper()
+	st, ok := stepCtx.Value(forkCLIScriptStepKey{}).(*forkCLIScriptStep)
+	require.True(t, ok, "the step has no script state")
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	report, ok := st.reports[callID]
+	require.True(t, ok, "the bash call left no report")
+	return report
+}
+
+func forkCLIScriptExecuteResult(t *testing.T, resp fantasy.ToolResponse) chattool.ExecuteResult {
+	t.Helper()
+	require.False(t, resp.IsError, resp.Content)
+	var result chattool.ExecuteResult
+	require.NoError(t, json.Unmarshal([]byte(resp.Content), &result))
+	return result
+}
+
+func forkCLIScriptAsyncJSON(t *testing.T, command string, ms int64) string {
+	t.Helper()
+	input, err := json.Marshal(forkCLIShellInput{Command: command, Description: "d", AsyncAfterMS: forkCLIAsync(ms)})
+	require.NoError(t, err)
+	return string(input)
+}
+
+// forkCLIScriptHandoff is the output of a command that is still running
+// at the foreground threshold.
+func forkCLIScriptHandoff() workspacesdk.ProcessOutputResponse {
+	return workspacesdk.ProcessOutputResponse{Output: "partial", Running: true, TimedOut: true}
+}
+
+const forkCLIScriptCommand = "ls -la | head"
+
+// TestForkCLIScriptForeground runs a bash call whose command calls a tool
+// and exits within the foreground threshold.
+func TestForkCLIScriptForeground(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	innerIDs := make(chan uuid.UUID, 1)
+	h := newForkCLIScriptHarness(t, nil, func(ctx context.Context, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+		id, _ := workspacesdk.ToolCallIDFromContext(ctx)
+		innerIDs <- id
+		return fantasy.NewTextResponse("contents"), nil
+	})
+	var peer *forkCLIBridgePeer
+	h.agent.output = func(context.Context, string, *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+		peer = h.peer(ctx)
+		called := forkCLIBridgeResult[forkclitool.CallResult](t, peer.do(ctx, 1, forkclitool.MethodCall, forkCLIBridgeCallRequest(uuid.New(), "read_file", `{}`)))
+		require.Equal(t, forkclitool.CallCompleted, called.Status)
+		return workspacesdk.ProcessOutputResponse{Output: "ok", ExitCode: forkCLIScriptExit(0)}, nil
+	}
+	call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+	id := uuid.New()
+	stepCtx := h.step(ctx, call)
+
+	result := forkCLIScriptExecuteResult(t, h.run(stepCtx, id, call))
+
+	require.True(t, result.Success)
+	require.Equal(t, "ok", result.Output)
+	require.Empty(t, result.BackgroundProcessID)
+	require.Empty(t, result.Note)
+	start := testutil.RequireReceive(ctx, t, h.agent.bridge.starts)
+	require.Equal(t, id, start.ToolCallID)
+	require.Equal(t, forkCLIScriptCommand, start.Process.Command)
+	require.False(t, start.Process.Background)
+	require.Equal(t, int64(60_000), start.Process.TimeoutMs)
+	require.Equal(t, int64(70_000), start.TTLMS)
+	require.Equal(t, int64(70_000), start.Limits.CallTimeoutMS)
+	require.Equal(t, websocket.StatusNormalClosure, peer.closed(ctx))
+
+	report := forkCLIScriptReportOf(t, stepCtx, call.ToolCallID)
+	require.NoError(t, report.err)
+	require.Len(t, report.hookResults, 2)
+	events := h.consumer.recorded()
+	require.Len(t, events, 2)
+	for _, event := range events {
+		require.Equal(t, "read_file", event.ToolName)
+		require.Equal(t, h.chat.OwnerID, event.OwnerID)
+	}
+	inner := testutil.RequireReceive(ctx, t, innerIDs)
+	require.NotEqual(t, uuid.Nil, inner)
+	require.NotEqual(t, id, inner)
+
+	counts := h.agent.counts()
+	require.Equal(t, 1, counts.dials)
+	require.Zero(t, counts.starts)
+	require.Equal(t, map[string]int{id.String(): 1}, counts.launched)
+	require.Empty(t, counts.signals)
+}
+
+// TestForkCLIScriptCloseWaitsForCalls checks that a bash call does not
+// return while a call of its script still runs.
+func TestForkCLIScriptCloseWaitsForCalls(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	gate := newForkCLIGate(t)
+	h := newForkCLIScriptHarness(t, nil, func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+		// The call ignores its context, as a tool that cannot stop does.
+		_ = gate.wait(ctx)
+		return fantasy.NewTextResponse("contents"), nil
+	})
+	exited := make(chan struct{})
+	h.agent.output = func(ctx context.Context, _ string, _ *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+		select {
+		case <-exited:
+		case <-ctx.Done():
+		}
+		return workspacesdk.ProcessOutputResponse{Output: "ok", ExitCode: forkCLIScriptExit(0)}, nil
+	}
+	call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+	stepCtx := h.step(ctx, call)
+	returned := make(chan fantasy.ToolResponse, 1)
+	go func() {
+		resp, err := (&forkCLIBashTool{}).Run(workspacesdk.WithToolCallID(stepCtx, uuid.New()),
+			fantasy.ToolCall{ID: call.ToolCallID, Name: forkCLIBashToolName, Input: call.Input})
+		assert.NoError(t, err)
+		returned <- resp
+	}()
+
+	peer := h.peer(ctx)
+	peer.send(ctx, 1, forkclitool.MethodCall, forkCLIBridgeCallRequest(uuid.New(), "read_file", `{}`))
+	gate.requireStarted(ctx, t)
+	close(exited)
+	select {
+	case <-returned:
+		t.Fatal("the bash call returned while a call of its script was running")
+	case <-time.After(testutil.IntervalMedium):
+	}
+	gate.open()
+	result := forkCLIScriptExecuteResult(t, testutil.RequireReceive(ctx, t, returned))
+
+	require.True(t, result.Success)
+	require.Len(t, h.read.calls(), 1)
+	require.Empty(t, h.agent.counts().signals)
+}
+
+// TestForkCLIScriptHandoff runs a command that is still running at the
+// foreground threshold. The command keeps running, its tool access ends
+// and the result says so.
+func TestForkCLIScriptHandoff(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	gate := newForkCLIGate(t)
+	ended := make(chan error, 1)
+	h := newForkCLIScriptHarness(t, nil, func(ctx context.Context, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+		err := gate.wait(ctx)
+		ended <- err
+		return fantasy.ToolResponse{}, err
+	})
+	var peer *forkCLIBridgePeer
+	h.agent.output = func(context.Context, string, *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+		peer = h.peer(ctx)
+		peer.send(ctx, 1, forkclitool.MethodCall, forkCLIBridgeCallRequest(uuid.New(), "read_file", `{}`))
+		gate.requireStarted(ctx, t)
+		return forkCLIScriptHandoff(), nil
+	}
+	call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+	id := uuid.New()
+	stepCtx := h.step(ctx, call)
+
+	result := forkCLIScriptExecuteResult(t, h.run(stepCtx, id, call))
+
+	require.False(t, result.Success)
+	require.Equal(t, id.String(), result.BackgroundProcessID)
+	require.Contains(t, result.Error, "timed out")
+	require.Contains(t, result.Note, forkCLIScriptHandoffNote)
+	require.ErrorIs(t, testutil.RequireReceive(ctx, t, ended), context.Canceled)
+	require.Equal(t, websocket.StatusNormalClosure, peer.closed(ctx))
+	require.NoError(t, forkCLIScriptReportOf(t, stepCtx, call.ToolCallID).err)
+	require.Empty(t, h.agent.counts().signals)
+}
+
+// TestForkCLIScriptBackground runs a command in the background. The call
+// returns at once, and tool access ends with it.
+func TestForkCLIScriptBackground(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	h := newForkCLIScriptHarness(t, nil, nil)
+	call := forkCLIBashCall(forkCLIScriptAsyncJSON(t, forkCLIScriptCommand, 0))
+	id := uuid.New()
+	stepCtx := h.step(ctx, call)
+
+	result := forkCLIScriptExecuteResult(t, h.run(stepCtx, id, call))
+
+	require.True(t, result.Success)
+	require.True(t, result.Backgrounded)
+	require.Equal(t, id.String(), result.BackgroundProcessID)
+	require.Equal(t, forkCLIScriptHandoffNote, result.Note)
+	start := testutil.RequireReceive(ctx, t, h.agent.bridge.starts)
+	require.True(t, start.Process.Background)
+	require.Equal(t, int64(10_000), start.TTLMS)
+	require.Equal(t, websocket.StatusNormalClosure, h.peer(ctx).closed(ctx))
+	require.NoError(t, forkCLIScriptReportOf(t, stepCtx, call.ToolCallID).err)
+	counts := h.agent.counts()
+	require.Zero(t, counts.outputs)
+	require.Empty(t, counts.signals)
+}
+
+// TestForkCLIScriptTurnFailure checks that a script call that fails the
+// turn kills the process the bash call started when it still runs, and
+// fails the turn either way.
+func TestForkCLIScriptTurnFailure(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		exits   bool
+		killErr error
+		killed  bool
+	}{
+		{name: "Running", killed: true},
+		{name: "KillFails", killErr: xerrors.New("agent gone"), killed: true},
+		{name: "Exited", exits: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			h := newForkCLIScriptHarness(t, func(event forkCLIHookEvent) (int, string) {
+				if event.ToolName == "read_file" {
+					return http.StatusInternalServerError, ""
+				}
+				return http.StatusOK, "{}"
+			}, nil)
+			h.agent.killErr = tc.killErr
+			h.agent.output = func(context.Context, string, *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+				peer := h.peer(ctx)
+				frame := peer.do(ctx, 1, forkclitool.MethodCall, forkCLIBridgeCallRequest(uuid.New(), "read_file", `{}`))
+				require.False(t, frame.Error == nil && forkCLIBridgeResult[forkclitool.CallResult](t, frame).Status == forkclitool.CallCompleted)
+				if tc.exits {
+					return workspacesdk.ProcessOutputResponse{Output: "ok", ExitCode: forkCLIScriptExit(1)}, nil
+				}
+				return forkCLIScriptHandoff(), nil
+			}
+			call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+			id := uuid.New()
+			stepCtx := h.step(ctx, call)
+
+			h.run(stepCtx, id, call)
+
+			require.Error(t, forkCLIScriptReportOf(t, stepCtx, call.ToolCallID).err)
+			require.Empty(t, h.read.calls())
+			var want []string
+			if tc.killed {
+				want = []string{id.String() + ":kill"}
+			}
+			require.Equal(t, want, h.agent.counts().signals)
+		})
+	}
+}
+
+// TestForkCLIScriptReplay runs the same bash call twice, as a second
+// worker does after it lost the first. The agent launches the process once
+// and the repeat gets no tool access.
+func TestForkCLIScriptReplay(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	h := newForkCLIScriptHarness(t, nil, nil)
+	call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+	id := uuid.New()
+
+	first := forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), id, call))
+	stepCtx := h.step(ctx, call)
+	second := forkCLIScriptExecuteResult(t, h.run(stepCtx, id, call))
+
+	require.True(t, first.Success)
+	require.True(t, second.Success)
+	require.Empty(t, second.Note)
+	report := forkCLIScriptReportOf(t, stepCtx, call.ToolCallID)
+	require.NoError(t, report.err)
+	require.Empty(t, report.hookResults)
+	counts := h.agent.counts()
+	require.Equal(t, map[string]int{id.String(): 1}, counts.launched)
+	require.Equal(t, 2, counts.dials)
+	require.Zero(t, counts.starts)
+	require.Empty(t, counts.signals)
+}
+
+// TestForkCLIScriptLostStart loses the answer to the first start. The
+// retry carries the same tool call ID, so it finds the first launch.
+func TestForkCLIScriptLostStart(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	h := newForkCLIScriptHarness(t, nil, nil)
+	h.agent.loseFirst = true
+	call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+	id := uuid.New()
+
+	result := forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), id, call))
+
+	require.True(t, result.Success)
+	require.Empty(t, result.Note)
+	counts := h.agent.counts()
+	require.Equal(t, 2, counts.dials)
+	require.Equal(t, map[string]int{id.String(): 1}, counts.launched)
+	require.Zero(t, counts.starts)
+}
+
+// TestForkCLIScriptDial checks how the start answers a dial that fails. An
+// agent that cannot bridge gets a plain start only on the first answer.
+func TestForkCLIScriptDial(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		dial    func(attempt int) error
+		dials   int
+		started bool
+	}{
+		{name: "Unsupported", dial: func(int) error { return forkCLIScriptDialStatus(http.StatusNotFound) }, dials: 1, started: true},
+		{name: "Busy", dial: func(int) error { return forkCLIScriptDialStatus(http.StatusServiceUnavailable) }, dials: 1},
+		{name: "Failing", dial: func(int) error { return forkCLIScriptDialStatus(http.StatusInternalServerError) }, dials: forkCLIScriptStartAttempts},
+		{name: "UnsupportedAfterRetry", dial: func(attempt int) error {
+			if attempt == 0 {
+				return forkCLIScriptDialStatus(http.StatusInternalServerError)
+			}
+			return forkCLIScriptDialStatus(http.StatusNotFound)
+		}, dials: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			h := newForkCLIScriptHarness(t, nil, nil)
+			h.agent.dial = tc.dial
+			call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+			id := uuid.New()
+			stepCtx := h.step(ctx, call)
+
+			result := forkCLIScriptExecuteResult(t, h.run(stepCtx, id, call))
+
+			counts := h.agent.counts()
+			require.Equal(t, tc.dials, counts.dials)
+			if tc.started {
+				require.True(t, result.Success)
+				require.Empty(t, result.Note)
+				require.Equal(t, 1, counts.starts)
+				require.Equal(t, map[string]int{id.String(): 1}, counts.launched)
+			} else {
+				require.False(t, result.Success)
+				require.Contains(t, result.Error, "start process")
+				require.Zero(t, counts.starts)
+				require.Empty(t, counts.launched)
+			}
+			require.NoError(t, forkCLIScriptReportOf(t, stepCtx, call.ToolCallID).err)
+		})
+	}
+}
+
+// TestForkCLIScriptPlainAgent runs a bash call on an agent connection that
+// cannot bridge at all.
+func TestForkCLIScriptPlainAgent(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	h := newForkCLIScriptHarness(t, nil, nil)
+	h.conn = h.agent
+	call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+
+	result := forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), uuid.New(), call))
+
+	require.True(t, result.Success)
+	counts := h.agent.counts()
+	require.Zero(t, counts.dials)
+	require.Equal(t, 1, counts.starts)
+}
+
+// TestForkCLIScriptDenied checks that a pre tool use hook can deny a call
+// of the script without failing the turn.
+func TestForkCLIScriptDenied(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	h := newForkCLIScriptHarness(t, func(event forkCLIHookEvent) (int, string) {
+		if event.ToolName == "read_file" {
+			return http.StatusOK, `{"permission":{"decision":"deny","reason":"no"}}`
+		}
+		return http.StatusOK, "{}"
+	}, nil)
+	h.agent.output = func(context.Context, string, *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+		peer := h.peer(ctx)
+		called := forkCLIBridgeResult[forkclitool.CallResult](t, peer.do(ctx, 1, forkclitool.MethodCall, forkCLIBridgeCallRequest(uuid.New(), "read_file", `{}`)))
+		require.Equal(t, forkclitool.CallDenied, called.Status)
+		return workspacesdk.ProcessOutputResponse{Output: "ok", ExitCode: forkCLIScriptExit(0)}, nil
+	}
+	call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+	stepCtx := h.step(ctx, call)
+
+	result := forkCLIScriptExecuteResult(t, h.run(stepCtx, uuid.New(), call))
+
+	require.True(t, result.Success)
+	require.Empty(t, h.read.calls())
+	require.NoError(t, forkCLIScriptReportOf(t, stepCtx, call.ToolCallID).err)
+}
+
+// TestForkCLIScriptAgentDrop loses the agent while a call of the script
+// runs. The process may still run, so the result hands it off, and the
+// lost stream does not fail the turn.
+func TestForkCLIScriptAgentDrop(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	gate := newForkCLIGate(t)
+	h := newForkCLIScriptHarness(t, nil, func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+		_ = gate.wait(ctx)
+		return fantasy.NewTextResponse("contents"), nil
+	})
+	h.agent.output = func(_ context.Context, _ string, opts *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+		if opts != nil {
+			peer := h.peer(ctx)
+			peer.send(ctx, 1, forkclitool.MethodCall, forkCLIBridgeCallRequest(uuid.New(), "read_file", `{}`))
+			gate.requireStarted(ctx, t)
+			require.NoError(t, peer.ws.CloseNow())
+		} else {
+			gate.open()
+		}
+		return workspacesdk.ProcessOutputResponse{}, xerrors.New("agent lost")
+	}
+	call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+	id := uuid.New()
+	stepCtx := h.step(ctx, call)
+
+	result := forkCLIScriptExecuteResult(t, h.run(stepCtx, id, call))
+
+	require.Equal(t, -1, result.ExitCode)
+	require.Equal(t, id.String(), result.BackgroundProcessID)
+	require.Contains(t, result.Error, "agent lost")
+	require.Contains(t, result.Note, forkCLIScriptHandoffNote)
+	require.NoError(t, forkCLIScriptReportOf(t, stepCtx, call.ToolCallID).err)
+	require.Len(t, h.read.calls(), 1)
+	require.Empty(t, h.agent.counts().signals)
+}
+
+// TestForkCLIScriptRefused checks the bash calls that cannot start.
+func TestForkCLIScriptRefused(t *testing.T) {
+	t.Parallel()
+
+	t.Run("NoToolCallID", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		h := newForkCLIScriptHarness(t, nil, nil)
+		call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+
+		resp, err := (&forkCLIBashTool{}).Run(h.step(ctx, call),
+			fantasy.ToolCall{ID: call.ToolCallID, Name: forkCLIBashToolName, Input: call.Input})
+
+		require.NoError(t, err)
+		require.True(t, resp.IsError)
+		require.Equal(t, "the bash call has no tool call ID", resp.Content)
+	})
+
+	t.Run("NoWorkspace", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		h := newForkCLIScriptHarness(t, nil, nil)
+		h.prepared.forkBinding = nil
+		call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+
+		resp := h.run(h.step(ctx, call), uuid.New(), call)
+
+		require.True(t, resp.IsError)
+		require.Equal(t, "the workspace is not available", resp.Content)
+	})
+}
+
+func forkCLIScriptToolResult(id, name string) fantasy.ToolResultContent {
+	return fantasy.ToolResultContent{ToolCallID: id, ToolName: name, Result: fantasy.ToolResultOutputContentText{Text: "done"}}
+}
+
+// TestForkCLIScriptPostToolUse checks the post tool use hooks of a step
+// with script bash calls: the scripts' hook results come first, in call
+// order, and the bash results are presented as execute results.
+func TestForkCLIScriptPostToolUse(t *testing.T) {
+	t.Parallel()
+
+	newStep := func(err1, err2 error) (*forkCLIScriptStep, []*chathooks.Result) {
+		r1, r2 := &chathooks.Result{ModelContext: "one"}, &chathooks.Result{ModelContext: "two"}
+		return &forkCLIScriptStep{
+			order: []string{"b1", "b2"},
+			reports: map[string]forkCLIScriptReport{
+				"b2": {hookResults: []*chathooks.Result{r2}, uncovered: 2 * time.Second, err: err2},
+				"b1": {hookResults: []*chathooks.Result{r1}, uncovered: time.Second, err: err1},
+			},
+		}, []*chathooks.Result{r1, r2}
+	}
+	newOutcome := func() *chatloop.PersistedStep {
+		return &chatloop.PersistedStep{
+			Content: []fantasy.Content{
+				forkCLIScriptToolResult("b1", forkCLIBashToolName),
+				forkCLIScriptToolResult("r", "read_file"),
+				forkCLIScriptToolResult("b2", forkCLIBashToolName),
+			},
+			BatchRuntime: time.Second,
+		}
+	}
+	postNames := func(consumer *forkCLIHookConsumer) []string {
+		var names []string
+		for _, event := range consumer.recorded() {
+			if event.Type == agenthooks.EventPostToolUse {
+				names = append(names, event.ToolName)
+			}
+		}
+		return names
+	}
+
+	t.Run("Step", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		h := newForkCLIScriptHarness(t, nil, nil)
+		err1, err2 := xerrors.New("first"), xerrors.New("second")
+		st, want := newStep(err1, err2)
+		outcome := newOutcome()
+		var spawnErr error
+
+		results, err := h.s.forkPostToolUseResults(context.WithValue(ctx, forkCLIScriptStepKey{}, st),
+			chatWorkerTaskStartInput{ChatID: h.chat.ID}, h.prepared, outcome, &spawnErr)
+
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(results), 2)
+		require.Same(t, want[0], results[0])
+		require.Same(t, want[1], results[1])
+		require.Equal(t, []string{chattool.ExecuteToolName, "read_file", chattool.ExecuteToolName}, postNames(h.consumer))
+		bash, ok := fantasy.AsContentType[fantasy.ToolResultContent](outcome.Content[0])
+		require.True(t, ok)
+		require.Equal(t, forkCLIBashToolName, bash.ToolName)
+		require.Equal(t, 4*time.Second, outcome.BatchRuntime)
+		require.ErrorIs(t, spawnErr, err1)
+	})
+
+	t.Run("EarlierFailure", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		h := newForkCLIScriptHarness(t, nil, nil)
+		st, _ := newStep(xerrors.New("first"), nil)
+		earlier := xerrors.New("earlier")
+		spawnErr := earlier
+
+		_, err := h.s.forkPostToolUseResults(context.WithValue(ctx, forkCLIScriptStepKey{}, st),
+			chatWorkerTaskStartInput{ChatID: h.chat.ID}, h.prepared, newOutcome(), &spawnErr)
+
+		require.NoError(t, err)
+		require.ErrorIs(t, spawnErr, earlier)
+	})
+
+	t.Run("NoStep", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		h := newForkCLIScriptHarness(t, nil, nil)
+		outcome := &chatloop.PersistedStep{Content: []fantasy.Content{forkCLIScriptToolResult("b1", forkCLIBashToolName)}}
+		var spawnErr error
+
+		_, err := h.s.forkPostToolUseResults(ctx, chatWorkerTaskStartInput{ChatID: h.chat.ID}, h.prepared, outcome, &spawnErr)
+
+		require.NoError(t, err)
+		require.NoError(t, spawnErr)
+		require.Equal(t, []string{forkCLIBashToolName}, postNames(h.consumer))
+	})
+}
+
+// TestForkCLIScriptCancel checks the interrupt of a bash call: one cancel,
+// and the execute result of the canceled process.
+func TestForkCLIScriptCancel(t *testing.T) {
+	t.Parallel()
+	source := func(context.Context, *turnEnvironment) (*forkCLITurn, error) { return nil, nil }
+
+	t.Run("Canceled", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		h := newForkCLIScriptHarness(t, nil, nil)
+		h.s.server.forkCLITurnSource = source
+		id := uuid.New()
+		h.agent.canceled = workspacesdk.CancelToolCallResponse{
+			Received:    true,
+			Status:      http.StatusOK,
+			ContentType: "application/json",
+			Body:        []byte(`{"id":"` + id.String() + `","started":true}`),
+		}
+		h.agent.output = func(context.Context, string, *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+			return workspacesdk.ProcessOutputResponse{Output: "partial", ExitCode: forkCLIScriptExit(137), Canceled: true}, nil
+		}
+
+		resp, err := h.s.forkCLICancelToolCall(ctx, h.agent, h.chat, id, forkCLIBashToolName)
+
+		require.NoError(t, err)
+		result := forkCLIScriptExecuteResult(t, resp)
+		require.True(t, result.Canceled)
+		require.Equal(t, -1, result.ExitCode)
+		require.Equal(t, "tool call was canceled while running", result.Error)
+		counts := h.agent.counts()
+		require.Equal(t, 1, counts.cancels)
+		require.Equal(t, 1, counts.outputs)
+	})
+
+	t.Run("NoProcess", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		h := newForkCLIScriptHarness(t, nil, nil)
+		h.s.server.forkCLITurnSource = source
+
+		_, err := h.s.forkCLICancelToolCall(ctx, h.agent, h.chat, uuid.New(), forkCLIBashToolName)
+
+		require.ErrorContains(t, err, "the agent has no process for the bash call")
+		counts := h.agent.counts()
+		require.Equal(t, 1, counts.cancels)
+		require.Zero(t, counts.outputs)
+	})
+
+	t.Run("NoRuntime", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		h := newForkCLIScriptHarness(t, nil, nil)
+
+		_, err := h.s.forkCLICancelToolCall(ctx, h.agent, h.chat, uuid.New(), forkCLIBashToolName)
+
+		require.Error(t, err)
+		require.Zero(t, h.agent.counts().cancels)
+	})
+}
+
+func TestForkCLIScriptCancelName(t *testing.T) {
+	t.Parallel()
+	s := &taskStarter{server: &Server{}}
+	chat := database.Chat{ID: uuid.New()}
+	require.Equal(t, forkCLIBashToolName, s.forkCLICancelName(chat, forkCLIBashToolName))
+
+	s.server.forkCLITurnSource = func(context.Context, *turnEnvironment) (*forkCLITurn, error) { return nil, nil }
+	require.Equal(t, chattool.ExecuteToolName, s.forkCLICancelName(chat, forkCLIBashToolName))
+	require.Equal(t, "read_file", s.forkCLICancelName(chat, "read_file"))
+
+	chat.DynamicTools = pqtype.NullRawMessage{Valid: true, RawMessage: json.RawMessage(`[{"name":"bash"}]`)}
+	require.Equal(t, forkCLIBashToolName, s.forkCLICancelName(chat, forkCLIBashToolName))
+}
+
+// TestForkCLIScriptContext checks when a step gets script state, and that
+// the state orders the step's bash calls.
+func TestForkCLIScriptContext(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	h := newForkCLIScriptHarness(t, nil, nil)
+	a, b := forkCLIBashCall(forkCLIShellJSON(t, "ls")), forkCLIBashCall(forkCLIShellJSON(t, "pwd"))
+	read := fantasy.ToolCallContent{ToolCallID: "r", ToolName: "read_file", Input: `{}`}
+	input := chatWorkerTaskStartInput{ChatID: h.chat.ID}
+
+	noTurn := h.prepared
+	noTurn.forkCLI = nil
+	noScript := h.prepared
+	turn := *h.prepared.forkCLI
+	turn.script = nil
+	noScript.forkCLI = &turn
+	noBash := h.prepared
+	noBash.Tools = nil
+	for _, tc := range []struct {
+		name     string
+		prepared turnEnvironment
+		calls    []fantasy.ToolCallContent
+	}{
+		{name: "NoTurn", prepared: noTurn, calls: []fantasy.ToolCallContent{a}},
+		{name: "NoScript", prepared: noScript, calls: []fantasy.ToolCallContent{a}},
+		{name: "NoBashTool", prepared: noBash, calls: []fantasy.ToolCallContent{a}},
+		{name: "NoBashCall", prepared: h.prepared, calls: []fantasy.ToolCallContent{read}},
+	} {
+		got := h.s.forkCLIScriptContext(ctx, input, tc.prepared, generationDecision{localToolCalls: tc.calls})
+		require.Nil(t, got.Value(forkCLIScriptStepKey{}), tc.name)
+	}
+
+	stepCtx := h.s.forkCLIScriptContext(ctx, input, h.prepared, generationDecision{localToolCalls: []fantasy.ToolCallContent{a, read, b}})
+	st, ok := stepCtx.Value(forkCLIScriptStepKey{}).(*forkCLIScriptStep)
+	require.True(t, ok)
+	require.Equal(t, []string{a.ToolCallID, b.ToolCallID}, st.order)
+}

@@ -1139,6 +1139,7 @@ func (s *taskStarter) executeLocalTools(
 	if handled, err := s.forkExecuteCLIControl(ctx, machine, input, prepared, decision); handled {
 		return err
 	}
+	ctx = s.forkCLIScriptContext(ctx, input, prepared, decision)
 	exclusiveRejected := exclusiveBatchRejected(decision.localToolCalls, prepared.ExclusiveToolNames)
 	allowed := decision.localToolCalls
 	var allowedIndexes []int
@@ -1218,7 +1219,7 @@ func (s *taskStarter) executeLocalTools(
 			spawnDispatchErr = chathooks.GenerationDispatchError(agenthooks.EventUserPromptSubmit, hookErr)
 		}
 	}
-	postResults, postDispatchErr := s.server.hooks.PostToolUseResults(ctx, chathooks.ChatFor(prepared.Chat, input.hookTurnID()), outcome.Content)
+	postResults, postDispatchErr := s.forkPostToolUseResults(ctx, input, prepared, &outcome, &spawnDispatchErr)
 	for _, result := range denied {
 		outcome.Content = append(outcome.Content, result)
 	}

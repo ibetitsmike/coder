@@ -68,7 +68,8 @@ func (s *taskStarter) forkExecuteCLIControl(
 ) (bool, error) {
 	turn := prepared.forkCLI
 	if turn == nil || turn.control == nil || len(decision.localToolCalls) != 1 ||
-		decision.localToolCalls[0].ToolName != forkCLIBashToolName || !forkCLITurnHasBash(prepared) {
+		decision.localToolCalls[0].ToolName != forkCLIBashToolName || !forkCLITurnHasBash(prepared) ||
+		turn.isScriptCall(decision.localToolCalls[0]) {
 		return false, nil
 	}
 	call := decision.localToolCalls[0]

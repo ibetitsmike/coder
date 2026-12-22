@@ -87,6 +87,7 @@ type turnEnvironment struct {
 
 	forkSchemaNotice string
 	forkCLI          *forkCLITurn
+	forkBinding      func(context.Context) (workspaceBinding, error)
 
 	cleanup func()
 }
@@ -1140,6 +1141,7 @@ func (p *Server) buildTurnEnvironment(
 		},
 		Debug:            debug,
 		forkSchemaNotice: forkSchemaNotice,
+		forkBinding:      workspaceCtx.getWorkspaceBinding,
 		cleanup:          cleanup,
 	})
 }
