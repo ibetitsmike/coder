@@ -116,6 +116,11 @@ func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCa
 			return canceled()
 		}
 	}
+	// A call after a lost fence or a failed turn does not start.
+	if st.fence.Err() != nil || st.coord.scope.Err() != nil {
+		link.release()
+		return canceled()
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(st.coord.scope, cancel)()

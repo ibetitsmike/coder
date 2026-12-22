@@ -691,13 +691,13 @@ func TestForkCLIScriptUnbridged(t *testing.T) {
 			name:      "Outdated",
 			status:    http.StatusNotFound,
 			unbridged: forkCLIUnbridgedOutdated,
-			note:      "`coder tool` does not work inside a script on this workspace agent. A restart of the workspace updates the agent.",
+			note:      "`coder tool` does not work inside a script on this workspace agent. A restart of the workspace updates the agent." + forkCLIScriptLiteralHint,
 		},
 		{
 			name:      "Platform",
 			status:    http.StatusNotImplemented,
 			unbridged: forkCLIUnbridgedPlatform,
-			note:      "`coder tool` does not work inside a script on this workspace agent, because its platform does not support it.",
+			note:      "`coder tool` does not work inside a script on this workspace agent, because its platform does not support it." + forkCLIScriptLiteralHint,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

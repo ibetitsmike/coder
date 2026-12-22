@@ -23,7 +23,10 @@ type Querier interface {
 	AcquireSharedLock(ctx context.Context, lockID int64) error
 	// AppendChatNestedCallEvent adds one event and takes the next chat_seq of
 	// the chat. The cursor row stays locked until the transaction ends, so the
-	// events of a chat commit in chat_seq order.
+	// events of a chat commit in chat_seq order. It takes a key share lock on
+	// the chat row before it takes the cursor row. A fenced claim holds the chat
+	// row lock when it appends its event, so both take the two locks in the
+	// same order and cannot deadlock.
 	AppendChatNestedCallEvent(ctx context.Context, arg AppendChatNestedCallEventParams) (ChatNestedCallEvent, error)
 	CancelChatWakeupsByChatID(ctx context.Context, arg CancelChatWakeupsByChatIDParams) ([]ChatWakeup, error)
 	// Reports whether an open process watch of an active or paused wake-up on
