@@ -1,7 +1,7 @@
 package workspacesdk
 
 // This file is fork code: it adds the client for the bridged process route
-// of the agent, which bash in the fork-cli-tools experiment uses to start a
+// of the agent, which the bash tool of the Bash CLI (#717) uses to start a
 // process whose `coder tool` calls come back to coderd. Upstream does not
 // have it.
 

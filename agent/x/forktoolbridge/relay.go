@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sync"
+	"time"
 
 	"golang.org/x/xerrors"
 
@@ -19,6 +20,9 @@ const (
 	// relayFrameOverhead is the room a response frame needs beyond its
 	// result.
 	relayFrameOverhead = 64 << 10
+	// relayWriteTimeout bounds the write of one request. A write that
+	// takes longer closes the stream.
+	relayWriteTimeout = 10 * time.Second
 )
 
 // Relay is the Upstream of a bridged process. It sends each request as one
@@ -26,10 +30,19 @@ const (
 // with an ID it picks from 1, and waits for the response of that ID. It
 // sends nothing before Start, so the agent can write BridgedStarted first.
 //
+// Requests are written one at a time on the Relay's own context, bounded
+// by relayWriteTimeout, never on the request's context. A request whose
+// ctx ends while it waits to be written fails with canceled and leaves
+// the stream open, so one canceled CLI command never ends tool access for
+// the script. Only a failed write closes the stream.
+//
 // A request that finds the stream closed before it is written fails with
-// unavailable, and one whose ctx ends first fails with canceled. After the
-// write, a failure is not part of the contract, so the Server reports a
-// call as uncertain and never resends it on its own.
+// unavailable. After the write, a failure is not part of the contract, so
+// the Server reports a call as uncertain and never resends it on its own.
+//
+// A call whose ctx ends after its write, such as one that reaches
+// Limits.CallTimeoutMS on the agent, sends nothing to coderd. coderd must
+// enforce CallTimeoutMS on its side as well.
 type Relay struct {
 	ws      *websocket.Conn
 	ctx     context.Context
@@ -38,6 +51,9 @@ type Relay struct {
 	done    chan struct{}
 	start   sync.Once
 	stop    sync.Once
+
+	// writing holds one token while a request is written.
+	writing chan struct{}
 
 	mu      sync.Mutex
 	closed  bool
@@ -56,6 +72,7 @@ func NewRelay(ws *websocket.Conn, maxResultBytes int64) *Relay {
 		cancel:  cancel,
 		started: make(chan struct{}),
 		done:    make(chan struct{}),
+		writing: make(chan struct{}, 1),
 		pending: make(map[uint64]chan forkclitool.Frame),
 	}
 }
@@ -140,6 +157,36 @@ var (
 	errRelayCancel = forkclitool.NewError(forkclitool.ErrorCanceled, "the request was canceled before it was sent")
 )
 
+// write sends line once no other request is being written. A request that
+// gives up or finds the stream closed before its write starts gets a
+// contract error and leaves the stream as it is. A failed write closes the
+// stream.
+func (r *Relay) write(ctx context.Context, line []byte) error {
+	select {
+	case r.writing <- struct{}{}:
+	case <-r.done:
+		return errRelayClosed
+	case <-ctx.Done():
+		return errRelayCancel
+	}
+	defer func() { <-r.writing }()
+	select {
+	case <-r.done:
+		return errRelayClosed
+	default:
+	}
+	if ctx.Err() != nil {
+		return errRelayCancel
+	}
+	wctx, cancel := context.WithTimeout(r.ctx, relayWriteTimeout)
+	defer cancel()
+	if err := r.ws.Write(wctx, websocket.MessageText, line); err != nil {
+		r.closeWith(websocket.StatusInternalError, "")
+		return xerrors.Errorf("send request: %w", err)
+	}
+	return nil
+}
+
 func roundTrip[T any](ctx context.Context, r *Relay, method forkclitool.Method, req any) (T, error) {
 	var zero T
 	params, err := json.Marshal(req)
@@ -181,9 +228,8 @@ func roundTrip[T any](ctx context.Context, r *Relay, method forkclitool.Method, 
 	if err != nil {
 		return zero, forkclitool.NewError(forkclitool.ErrorInternal, "the request cannot be encoded")
 	}
-	if err := r.ws.Write(ctx, websocket.MessageText, line); err != nil {
-		r.closeWith(websocket.StatusInternalError, "")
-		return zero, xerrors.Errorf("send request: %w", err)
+	if err := r.write(ctx, line); err != nil {
+		return zero, err
 	}
 	select {
 	case frame := <-ch:
