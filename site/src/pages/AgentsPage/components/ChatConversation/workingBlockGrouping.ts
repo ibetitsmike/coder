@@ -1,4 +1,5 @@
 import type * as TypesGen from "#/api/typesGenerated";
+import { withNestedTools } from "./forkNestedTools";
 import {
 	getMessageFileAttachments,
 	getVisibleContent,
@@ -509,7 +510,11 @@ const getRowPieces = (
 		return row.type === "live" ? splitRowPieces(blocks, tools) : undefined;
 	}
 
-	if (visibleTools.some((tool) => UNCOLLAPSIBLE_TOOLS.has(tool.name))) {
+	if (
+		withNestedTools(visibleTools).some((tool) =>
+			UNCOLLAPSIBLE_TOOLS.has(tool.name),
+		)
+	) {
 		return undefined;
 	}
 

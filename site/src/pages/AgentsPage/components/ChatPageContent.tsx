@@ -62,6 +62,7 @@ import {
 	useChatSelector,
 	type useChatStore,
 } from "./ChatConversation/chatStore";
+import { withNestedTools } from "./ChatConversation/forkNestedTools";
 import {
 	LiveStreamTailContent,
 	TerminalStatusRow,
@@ -222,7 +223,7 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 	const subagentTitles = useForkStableMap(titles);
 	const subagentVariants = useForkStableMap(variants);
 	const acpSessions = buildACPSessionDescriptors([
-		...parsedMessages.flatMap(({ parsed }) => parsed.tools),
+		...parsedMessages.flatMap(({ parsed }) => withNestedTools(parsed.tools)),
 		...streamTools,
 	]);
 	const onRenderProfiler = useOnRenderProfiler();

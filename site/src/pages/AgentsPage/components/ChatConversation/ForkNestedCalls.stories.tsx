@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { userEvent, within } from "storybook/test";
+import { fn, userEvent, within } from "storybook/test";
 import { defaultUrlTransform } from "streamdown";
 import { preferenceSettingsKey } from "#/api/queries/users";
 import type * as TypesGen from "#/api/typesGenerated";
@@ -9,11 +9,13 @@ import {
 	mockNestedCall,
 } from "#/testHelpers/forkNestedCalls";
 import { MessageScroller } from "#/vendor/message-scroller";
+import { deriveAskUserQuestionState } from "./askUserQuestionState";
 import { ConversationTimeline } from "./ConversationTimeline";
 import { forkAttachNestedTools, getNestedToolsByCall } from "./forkNestedTools";
 import { parseMessagesWithMergedTools } from "./messageParsing";
 import {
 	buildLiveStatus,
+	MockAsyncQuestionResult,
 	MockCollapsedStepsPreferences,
 	MockEmptyQuestionState,
 	pinFixtureClock,
@@ -23,15 +25,15 @@ type BashCallOptions = {
 	args?: Record<string, string>;
 	result?: Record<string, unknown>;
 	isError?: boolean;
-	/** The command has no result yet. */
-	isRunning?: boolean;
+	/** The status of a chat whose command has no result yet. */
+	pendingStatus?: "running" | "requires_action";
 };
 
 const buildEntries = (
 	calls: readonly TypesGen.ChatNestedCall[],
-	{ args, result, isError, isRunning }: BashCallOptions = {},
+	{ args, result, isError, pendingStatus }: BashCallOptions = {},
 ) => {
-	const messages = MockBashMessages.slice(0, isRunning ? 2 : 3).map(
+	const messages = MockBashMessages.slice(0, pendingStatus ? 2 : 3).map(
 		(message): TypesGen.ChatMessage => ({
 			...message,
 			content: message.content?.map((part) => {
@@ -46,9 +48,10 @@ const buildEntries = (
 	);
 	return forkAttachNestedTools(
 		parseMessagesWithMergedTools(messages, {
-			pendingToolCallIDs: isRunning ? new Set(["call-bash"]) : undefined,
+			pendingToolCallIDs: pendingStatus ? new Set(["call-bash"]) : undefined,
 		}),
 		getNestedToolsByCall(calls, [MockMCPServerConfig]),
+		pendingStatus ?? "waiting",
 	);
 };
 
@@ -180,7 +183,7 @@ export const Running: Story = {
 					state: "started",
 				}),
 			],
-			{ isRunning: true },
+			{ pendingStatus: "running" },
 		),
 	},
 };
@@ -191,8 +194,15 @@ export const RunningWithoutDescription: Story = {
 		chatStatus: "running",
 		parsedMessages: buildEntries([], {
 			args: { command: "coder tool list_templates" },
-			isRunning: true,
+			pendingStatus: "running",
 		}),
+	},
+};
+
+export const WaitingForClient: Story = {
+	args: {
+		chatStatus: "requires_action",
+		parsedMessages: buildEntries([], { pendingStatus: "requires_action" }),
 	},
 };
 
@@ -330,5 +340,44 @@ export const ClientToolNamedBash: Story = {
 			args: { script: "echo hi" },
 			result: { stdout: "hi" },
 		}),
+	},
+};
+
+const mockQuestionEntries = buildEntries([
+	mockNestedCall(1, {
+		tool_id: "builtin:ask_user_question",
+		input: { questions: MockAsyncQuestionResult.questions },
+		text: JSON.stringify({ questions: MockAsyncQuestionResult.questions }),
+	}),
+]);
+
+// The steps of an ended turn fold, but not a question or a plan.
+export const QuestionInFoldedTurn: Story = {
+	args: {
+		parsedMessages: mockQuestionEntries,
+		askUserQuestionState: deriveAskUserQuestionState(
+			mockQuestionEntries,
+			[],
+			[],
+		),
+		onSendAskUserQuestionResponse: fn(),
+	},
+	parameters: {
+		queries: [
+			{ key: preferenceSettingsKey, data: MockCollapsedStepsPreferences },
+		],
+	},
+};
+
+export const Plan: Story = {
+	args: {
+		parsedMessages: buildEntries([
+			mockNestedCall(1, {
+				tool_id: "builtin:propose_plan",
+				input: { path: "/home/coder/PLAN.md" },
+				text: JSON.stringify({ content: "# Plan\n\n1. Add the route." }),
+			}),
+		]),
+		onImplementPlan: fn(),
 	},
 };

@@ -180,18 +180,6 @@ const getMergedTool = (
 	return tool;
 };
 
-const getStableList = (tools: readonly MergedTool[]): readonly MergedTool[] => {
-	const cached = cachedLists.get(tools[0]);
-	if (
-		cached?.length === tools.length &&
-		cached.every((tool, index) => tool === tools[index])
-	) {
-		return cached;
-	}
-	cachedLists.set(tools[0], tools);
-	return tools;
-};
-
 /** Groups the calls by the bash call that made them, in start order. */
 export const getNestedToolsByCall = (
 	calls: Iterable<TypesGen.ChatNestedCall>,
@@ -212,43 +200,188 @@ export const getNestedToolsByCall = (
 		tools.push(getMergedTool(call, mcpServers));
 		byCall.set(key, tools);
 	}
-	return new Map(
-		Array.from(byCall, ([key, tools]) => [key, getStableList(tools)]),
+	return byCall;
+};
+
+/** Each tool, followed by the tools that it called. */
+export const withNestedTools = (tools: readonly MergedTool[]): MergedTool[] =>
+	tools.flatMap((tool) => [tool, ...(tool.forkNestedCalls ?? [])]);
+
+const isSameList = (
+	a: readonly MergedTool[],
+	b: readonly MergedTool[] | undefined,
+): boolean =>
+	a.length === b?.length && a.every((tool, index) => tool === b[index]);
+
+const getStableList = (tools: readonly MergedTool[]): readonly MergedTool[] => {
+	const cached = cachedLists.get(tools[0]);
+	if (cached && isSameList(tools, cached)) {
+		return cached;
+	}
+	cachedLists.set(tools[0], tools);
+	return tools;
+};
+
+type AttachedFields = Pick<MergedTool, "forkNote" | "killedBySignal"> &
+	Partial<Pick<MergedTool, "forkNestedCalls" | "result">>;
+
+const hasFields = (tool: MergedTool, fields: AttachedFields): boolean =>
+	(Object.keys(fields) as (keyof AttachedFields)[]).every(
+		(key) => tool[key] === fields[key],
+	);
+
+const cachedCopies = new WeakMap<MergedTool, MergedTool>();
+
+/** Returns the tool, or its last copy, when it has the fields already. */
+const withFields = (tool: MergedTool, fields: AttachedFields): MergedTool => {
+	if (hasFields(tool, fields)) {
+		return tool;
+	}
+	const cached = cachedCopies.get(tool);
+	if (cached && hasFields(cached, fields)) {
+		return cached;
+	}
+	const copy = { ...tool, ...fields };
+	cachedCopies.set(tool, copy);
+	return copy;
+};
+
+/** The user has to see these, and only a bash call of their own runs them. */
+const USER_CONTROL_TOOLS: ReadonlySet<string> = new Set([
+	"ask_user_question",
+	"propose_plan",
+]);
+
+/**
+ * The journal drops large and old results. A bash call that ran one control
+ * tool has the result of that tool, so a question or a plan never disappears.
+ */
+const getBashResult = (nested: MergedTool, bash: MergedTool): unknown => {
+	const isDropped =
+		USER_CONTROL_TOOLS.has(nested.name) &&
+		nested.status === "completed" &&
+		nested.result === undefined;
+	// Without the original input the card would show the questions of the
+	// result, which are the changed ones.
+	const showsChangedInput =
+		nested.name === "ask_user_question" &&
+		nested.hookRewritten &&
+		nested.args === undefined;
+	return isDropped && !showsChangedInput && !bash.isError
+		? bash.result
+		: undefined;
+};
+
+type Signals = ReadonlyMap<string, MergedTool["killedBySignal"]>;
+
+const getSignals = (tools: readonly MergedTool[]): Signals =>
+	new Map(
+		tools.flatMap(({ name, args, result }) => {
+			const input = asRecord(args);
+			const signal = input?.signal;
+			return name === "process_signal" &&
+				asRecord(result)?.success === true &&
+				(signal === "kill" || signal === "terminate")
+				? [[asString(input?.process_id), signal] as const]
+				: [];
+		}),
+	);
+
+const PROCESS_TOOLS: ReadonlySet<string> = new Set([
+	"execute",
+	"bash",
+	"process_output",
+]);
+
+/** The parser handles the signals of direct calls to direct calls only. */
+const getKilledBySignal = (
+	{ name, args, result, killedBySignal }: MergedTool,
+	signals: Signals,
+): MergedTool["killedBySignal"] => {
+	if (killedBySignal || !PROCESS_TOOLS.has(name)) {
+		return killedBySignal;
+	}
+	const output = asRecord(result);
+	return signals.get(
+		asString(output?.background_process_id) ||
+			asString(output?.process_id) ||
+			asString(asRecord(args)?.process_id),
 	);
 };
 
-const attachNestedTools = (
+type AttachContext = {
+	nestedTools: NestedToolsByCall;
+	signals: Signals;
+	isWaitingForClient: boolean;
+};
+
+const attachToTool = (
+	tool: MergedTool,
+	messageId: number,
+	{ nestedTools, signals, isWaitingForClient }: AttachContext,
+): MergedTool => {
+	const nested = nestedTools
+		.get(getBashCallKey(messageId, tool.id))
+		?.map((call) => {
+			const bashResult = getBashResult(call, tool);
+			return withFields(call, {
+				result: bashResult ?? call.result,
+				forkNote:
+					bashResult === undefined || call.hookRewritten
+						? call.forkNote
+						: undefined,
+				killedBySignal: getKilledBySignal(call, signals),
+			});
+		});
+	return withFields(tool, {
+		forkNestedCalls: nested && getStableList(nested),
+		forkNote:
+			isWaitingForClient && tool.name === "bash" && tool.status === "running"
+				? "Waiting for a connected client."
+				: undefined,
+		killedBySignal: getKilledBySignal(tool, signals),
+	});
+};
+
+const attachToEntry = (
 	entry: ParsedMessageEntry,
-	nestedTools: NestedToolsByCall,
+	context: AttachContext,
 ): ParsedMessageEntry => {
 	const { message, parsed } = entry;
-	const getNested = ({ id }: MergedTool) =>
-		nestedTools.get(getBashCallKey(message.id, id));
-	if (!parsed.tools.some(getNested)) {
-		return entry;
+	const tools = parsed.tools.map((tool) =>
+		attachToTool(tool, message.id, context),
+	);
+	const known = [entry, cachedEntries.get(entry)].find((candidate) =>
+		isSameList(tools, candidate?.parsed.tools),
+	);
+	if (known) {
+		return known;
 	}
-	const cached = cachedEntries.get(entry);
-	if (
-		cached?.parsed.tools.every(
-			(tool) => tool.forkNestedCalls === getNested(tool),
-		)
-	) {
-		return cached;
-	}
-	const tools = parsed.tools.map((tool) => {
-		const forkNestedCalls = getNested(tool);
-		return forkNestedCalls ? { ...tool, forkNestedCalls } : tool;
-	});
 	const attached = { ...entry, parsed: { ...parsed, tools } };
 	cachedEntries.set(entry, attached);
 	return attached;
 };
 
-/** Puts the nested tools on their bash call. Other entries stay the same. */
+/**
+ * Puts the nested tools on their bash call, with what they and the chat's
+ * status say about it. Other entries stay the same.
+ */
 export const forkAttachNestedTools = (
 	entries: ParsedMessageEntry[],
 	nestedTools: NestedToolsByCall,
-): ParsedMessageEntry[] =>
-	nestedTools.size === 0
-		? entries
-		: entries.map((entry) => attachNestedTools(entry, nestedTools));
+	chatStatus: TypesGen.ChatStatus | null,
+): ParsedMessageEntry[] => {
+	const isWaitingForClient = chatStatus === "requires_action";
+	if (nestedTools.size === 0 && !isWaitingForClient) {
+		return entries;
+	}
+	const context = {
+		nestedTools,
+		signals: getSignals([
+			...entries.flatMap(({ parsed }) => parsed.tools),
+			...Array.from(nestedTools.values()).flat(),
+		]),
+		isWaitingForClient,
+	};
+	return entries.map((entry) => attachToEntry(entry, context));
+};

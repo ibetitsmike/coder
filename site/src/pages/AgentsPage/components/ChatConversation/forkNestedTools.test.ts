@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
+import type {
+	ChatMessage,
+	ChatNestedCall,
+	ChatStatus,
+} from "#/api/typesGenerated";
 import { MockMCPServerConfig } from "#/testHelpers/chatEntities";
 import {
 	MockBashMessages,
 	mockNestedCall,
 } from "#/testHelpers/forkNestedCalls";
 import { forkAttachNestedTools, getNestedToolsByCall } from "./forkNestedTools";
-import { parseMessagesWithMergedTools } from "./messageParsing";
+import {
+	buildSubagentMaps,
+	getPendingToolCallIDs,
+	parseMessagesWithMergedTools,
+} from "./messageParsing";
 
 const toTool = (options: Parameters<typeof mockNestedCall>[1]) => {
 	const [tools] = getNestedToolsByCall(
@@ -142,10 +151,11 @@ describe("getNestedToolsByCall", () => {
 });
 
 describe("forkAttachNestedTools", () => {
+	const mcpServers = [MockMCPServerConfig];
 	const entries = parseMessagesWithMergedTools(MockBashMessages);
 
 	it("returns the same entries without nested calls", () => {
-		expect(forkAttachNestedTools(entries, new Map())).toBe(entries);
+		expect(forkAttachNestedTools(entries, new Map(), "waiting")).toBe(entries);
 	});
 
 	it("joins by message and call, so a reused call ID does not match", () => {
@@ -159,11 +169,140 @@ describe("forkAttachNestedTools", () => {
 				],
 				[],
 			),
+			"waiting",
 		);
 		const [bash] = attached[1].parsed.tools;
 		expect(bash.forkNestedCalls?.map(({ id }) => id)).toEqual([
 			mockNestedCall(1).key.request_id,
 		]);
 		expect(attached[0]).toBe(entries[0]);
+	});
+
+	const attachTo = (
+		messages: ChatMessage[],
+		calls: ChatNestedCall[],
+		status: ChatStatus,
+	) =>
+		forkAttachNestedTools(
+			parseMessagesWithMergedTools(messages, {
+				pendingToolCallIDs: getPendingToolCallIDs(messages, status),
+			}),
+			getNestedToolsByCall(calls, []),
+			status,
+		)[1].parsed.tools[0];
+
+	describe("a result that the journal dropped", () => {
+		const attachDropped = (options: Parameters<typeof mockNestedCall>[1]) =>
+			attachTo(
+				MockBashMessages,
+				[mockNestedCall(1, { ...options, result: { content: undefined } })],
+				"waiting",
+			);
+
+		it.each(["ask_user_question", "propose_plan"])(
+			"is the bash result for %s",
+			(name) => {
+				const bash = attachDropped({ tool_id: `builtin:${name}` });
+				expect(bash.forkNestedCalls?.[0].result).toBe(bash.result);
+			},
+		);
+
+		it("stays away for a tool that a script can run", () => {
+			const { forkNestedCalls } = attachDropped({});
+			expect(forkNestedCalls?.[0].result).toBeUndefined();
+		});
+
+		it("stays away when it would show the questions of a policy", () => {
+			const { forkNestedCalls } = attachDropped({
+				tool_id: "builtin:ask_user_question",
+				input: undefined,
+				rewritten_by: "pre_tool_use",
+			});
+			expect(forkNestedCalls?.[0].result).toBeUndefined();
+		});
+	});
+
+	it("keeps the entry with a filled in question when another call changes", () => {
+		const calls = [
+			mockNestedCall(1),
+			mockNestedCall(2, {
+				tool_id: "builtin:ask_user_question",
+				result: { content: undefined },
+			}),
+		];
+		const attach = (...others: ChatNestedCall[]) =>
+			forkAttachNestedTools(
+				entries,
+				getNestedToolsByCall([...calls, ...others], mcpServers),
+				"waiting",
+			)[1];
+		expect(attach(mockNestedCall(3, { messageID: 12 }))).toBe(attach());
+	});
+
+	it("gives the title of a child agent that a command spawned", () => {
+		const attached = forkAttachNestedTools(
+			entries,
+			getNestedToolsByCall(
+				[
+					mockNestedCall(1, {
+						tool_id: "builtin:spawn_agent",
+						input: { title: "Review the API" },
+						text: '{"chat_id":"child-chat"}',
+					}),
+				],
+				[],
+			),
+			"waiting",
+		);
+		expect(buildSubagentMaps(attached).titles).toEqual(
+			new Map([["child-chat", "Review the API"]]),
+		);
+	});
+
+	it("marks the cards of a process that a nested call killed", () => {
+		const [prompt, bashCall, bashResult] = MockBashMessages;
+		const messages = [
+			prompt,
+			bashCall,
+			{
+				...bashResult,
+				content: bashResult.content?.map((part) =>
+					part.type === "tool-result"
+						? { ...part, result: { background_process_id: "process-1" } }
+						: part,
+				),
+			},
+		];
+		const getSignals = (process_id: string) => {
+			const { killedBySignal, forkNestedCalls } = attachTo(
+				messages,
+				[
+					mockNestedCall(1, {
+						tool_id: "builtin:process_output",
+						input: { process_id: "process-1" },
+					}),
+					mockNestedCall(2, {
+						tool_id: "builtin:process_signal",
+						input: { process_id, signal: "kill" },
+						text: '{"success":true}',
+					}),
+				],
+				"waiting",
+			);
+			return [
+				killedBySignal,
+				...(forkNestedCalls ?? []).map((call) => call.killedBySignal),
+			];
+		};
+		expect(getSignals("process-1")).toEqual(["kill", "kill", undefined]);
+		expect(getSignals("process-2")).toEqual([undefined, undefined, undefined]);
+	});
+
+	it("says when a command waits for a connected client", () => {
+		const pending = MockBashMessages.slice(0, 2);
+		expect(attachTo(pending, [], "requires_action").forkNote).toBe(
+			"Waiting for a connected client.",
+		);
+		expect(attachTo(pending, [], "running").forkNote).toBeUndefined();
 	});
 });

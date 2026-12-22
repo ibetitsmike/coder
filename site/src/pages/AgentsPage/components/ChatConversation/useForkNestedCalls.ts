@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { type UseQueryResult, useQueries } from "react-query";
+import { type UseQueryResult, useQueries, useQueryClient } from "react-query";
 import { watchChatNestedCalls } from "#/api/forkChatNestedCalls";
 import {
 	chatNestedCalls,
@@ -13,6 +13,7 @@ import {
 	getNestedToolsByCall,
 	type NestedToolsByCall,
 } from "./forkNestedTools";
+import { refreshAfterWorkspaceEvent } from "./forkWorkspaceRefresh";
 
 /**
  * How long a watch stays open after the last reason for it. The server reads
@@ -132,6 +133,7 @@ export const useForkNestedCalls = ({
 	messages,
 	mcpServers,
 }: UseForkNestedCallsOptions): ForkNestedCallsState => {
+	const queryClient = useQueryClient();
 	// The oldest message of each read, newest first. Older history adds a read
 	// of the messages before the last one.
 	const [lowerBounds, setLowerBounds] = useState<readonly number[]>([]);
@@ -193,8 +195,9 @@ export const useForkNestedCalls = ({
 						console.warn("Failed to parse nested call event:", parseError);
 						return;
 					}
-					const { cursor, call } = parsedMessage;
+					const { cursor, event, call } = parsedMessage;
 					cursorRef.current = cursor;
+					refreshAfterWorkspaceEvent(queryClient, chatId, event);
 					if (call) {
 						setWatchedCalls((calls) => foldNestedCalls(calls.values(), [call]));
 					}
@@ -208,7 +211,7 @@ export const useForkNestedCalls = ({
 			closeWatch();
 			setIsConnected(false);
 		};
-	}, [chatId, firstCursor, isWatching]);
+	}, [chatId, firstCursor, isWatching, queryClient]);
 
 	return { nestedTools, hasFailed, isRetrying, onRetry: retry };
 };

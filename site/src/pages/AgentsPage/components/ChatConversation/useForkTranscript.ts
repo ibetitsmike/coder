@@ -34,6 +34,10 @@ export const useForkTranscript = (options: UseForkTranscriptOptions) => {
 	const { nestedTools, ...nestedCalls } = useForkNestedCalls(options);
 	return {
 		...nestedCalls,
-		parsedMessages: forkAttachNestedTools(entries, nestedTools),
+		parsedMessages: forkAttachNestedTools(
+			entries,
+			nestedTools,
+			options.chatStatus,
+		),
 	};
 };

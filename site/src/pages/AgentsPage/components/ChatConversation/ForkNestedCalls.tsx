@@ -84,6 +84,10 @@ const groupReads = (tools: readonly MergedTool[]): MergedTool[][] => {
 	return groups;
 };
 
+const CallNote: React.FC<{ children: string }> = ({ children }) => (
+	<p className="m-0 text-xs text-content-secondary">{children}</p>
+);
+
 type ForkNestedCallsProps = {
 	toolCallId?: string;
 };
@@ -95,11 +99,11 @@ export const ForkNestedCalls: React.FC<ForkNestedCallsProps> = ({
 	const nested = useContext(NestedBlockListContext);
 	const [expandedChoice, setExpandedChoice] = useState<boolean>();
 	const [shownCount, setShownCount] = useState(SHOWN_CALL_STEP);
-	const tools = nested?.props.tools.find(
-		({ id }) => id === toolCallId,
-	)?.forkNestedCalls;
+	const bash = nested?.props.tools.find(({ id }) => id === toolCallId);
+	const bashNote = bash?.forkNote && <CallNote>{bash.forkNote}</CallNote>;
+	const tools = bash?.forkNestedCalls;
 	if (!nested || !tools) {
-		return null;
+		return bashNote;
 	}
 
 	const { BlockList, props } = nested;
@@ -122,9 +126,7 @@ export const ForkNestedCalls: React.FC<ForkNestedCallsProps> = ({
 						blocks={group.map((tool) => ({ type: "tool", id: tool.id }))}
 						tools={group}
 					/>
-					{forkNote && (
-						<p className="m-0 text-xs text-content-secondary">{forkNote}</p>
-					)}
+					{forkNote && <CallNote>{forkNote}</CallNote>}
 				</div>
 			);
 		});

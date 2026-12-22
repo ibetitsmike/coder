@@ -4,6 +4,7 @@ import { HttpResponse, http } from "msw";
 import { QueryClientProvider } from "react-query";
 import { defaultUrlTransform } from "streamdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { chatEntityKey } from "#/api/queries/chats";
 import { preferenceSettingsKey } from "#/api/queries/users";
 import type {
 	ChatMessage,
@@ -34,7 +35,10 @@ import { toolRenderers } from "../ChatElements/tools/Tool";
 import { ChatPageTimeline } from "../ChatPageContent";
 import { createChatStore } from "./chatStore";
 import * as nestedCallsModule from "./ForkNestedCalls";
-import { MockCollapsedStepsPreferences } from "./storyFixtures";
+import {
+	MockAsyncQuestionResult,
+	MockCollapsedStepsPreferences,
+} from "./storyFixtures";
 
 const nestedCallsPath = "/api/v2/chats/fork/:chatId/nested-calls";
 
@@ -60,7 +64,16 @@ const serveSnapshots = (
 	return requests;
 };
 
-const renderTimeline = (messages: ChatMessage[], status: ChatStatus) => {
+type TimelineOptions = Pick<
+	React.ComponentProps<typeof ChatPageTimeline>,
+	"onImplementPlan" | "onSendAskUserQuestionResponse"
+> & { collapsesSteps?: boolean };
+
+const renderTimeline = (
+	messages: ChatMessage[],
+	status: ChatStatus,
+	{ collapsesSteps = false, ...handlers }: TimelineOptions = {},
+) => {
 	const store = createChatStore();
 	store.seed({
 		messages,
@@ -73,9 +86,9 @@ const renderTimeline = (messages: ChatMessage[], status: ChatStatus) => {
 	queryClient.setDefaultOptions({ queries: { retryDelay: 0 } });
 	queryClient.setQueryData(preferenceSettingsKey, {
 		...MockCollapsedStepsPreferences,
-		collapse_assistant_steps: false,
+		collapse_assistant_steps: collapsesSteps,
 	});
-	renderComponent(
+	const { unmount } = renderComponent(
 		<QueryClientProvider client={queryClient}>
 			<DashboardContext.Provider
 				value={{
@@ -101,12 +114,13 @@ const renderTimeline = (messages: ChatMessage[], status: ChatStatus) => {
 						mcpServers={[]}
 						isReadOnly={false}
 						chat={{ id: MockChat.id }}
+						{...handlers}
 					/>
 				</MessageScroller.Provider>
 			</DashboardContext.Provider>
 		</QueryClientProvider>,
 	);
-	return { store, queryClient };
+	return { store, queryClient, unmount };
 };
 
 const nextTurn = MockBashMessages.map((message) => ({
@@ -419,5 +433,92 @@ describe("useForkNestedCalls", () => {
 		expect(requests).toHaveLength(1);
 		expect(socket.connections).toHaveLength(0);
 		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+	});
+
+	it("refreshes the chat once a command changed its workspace", async () => {
+		const create = (n: number, state: "started" | "completed") =>
+			mockNestedCall(n, { tool_id: "builtin:create_workspace", state });
+		serveSnapshots({ cursor: 7, calls: [create(1, "completed")] });
+		const socket = mockWebSocketServer(`${nestedCallsPath}/watch`);
+		const { queryClient } = renderTimeline(MockBashMessages, "running");
+		const chatKey = chatEntityKey(MockChat.id);
+		queryClient.setQueryData(chatKey, MockChat);
+		const isRefreshed = () => queryClient.getQueryState(chatKey)?.isInvalidated;
+		const watch = await socket.connection();
+		await nestedCount(1);
+
+		act(() => watch.send(eventOf(8, create(2, "started"))));
+		await nestedCount(2);
+		expect(isRefreshed()).toBe(false);
+		act(() => watch.send(eventOf(9, create(2, "completed"))));
+		await waitFor(() => expect(isRefreshed()).toBe(true));
+	});
+});
+
+describe("controls of nested calls", () => {
+	const askCall = (isAsync: boolean) =>
+		mockNestedCall(1, {
+			tool_id: "builtin:ask_user_question",
+			input: { questions: MockAsyncQuestionResult.questions },
+			text: JSON.stringify({ ...MockAsyncQuestionResult, async: isAsync }),
+		});
+
+	it("sends the answer of an async question with its own ID", async () => {
+		const call = askCall(true);
+		serveSnapshots({ cursor: 7, calls: [call] });
+		const onSendAskUserQuestionResponse = vi.fn();
+		const render = () =>
+			renderTimeline(MockBashMessages, "waiting", {
+				onSendAskUserQuestionResponse,
+			});
+		const { unmount } = render();
+		await userEvent.click(
+			await screen.findByRole("radio", { name: /^Frontend/ }),
+		);
+
+		// The draft belongs to the nested call, so it is there after a reload.
+		unmount();
+		render();
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Submit" }),
+		);
+		expect(onSendAskUserQuestionResponse).toHaveBeenCalledExactlyOnceWith(
+			`Answer to ask_user_question call ${call.key.request_id}:\nFrontend first, then the API.`,
+		);
+	});
+
+	it("takes the answer of a blocking question in a folded turn", async () => {
+		serveSnapshots({ cursor: 7, calls: [askCall(false)] });
+		const onSendAskUserQuestionResponse = vi.fn();
+		renderTimeline(MockBashMessages, "waiting", {
+			onSendAskUserQuestionResponse,
+			collapsesSteps: true,
+		});
+		await userEvent.click(
+			await screen.findByRole("radio", { name: /^Frontend/ }),
+		);
+		await userEvent.click(screen.getByRole("button", { name: "Submit" }));
+		expect(onSendAskUserQuestionResponse).toHaveBeenCalledExactlyOnceWith(
+			"Frontend first, then the API.",
+		);
+	});
+
+	it("implements a plan", async () => {
+		serveSnapshots({
+			cursor: 7,
+			calls: [
+				mockNestedCall(1, {
+					tool_id: "builtin:propose_plan",
+					input: { path: "/home/coder/PLAN.md" },
+					text: '{"content":"# Plan"}',
+				}),
+			],
+		});
+		const onImplementPlan = vi.fn();
+		renderTimeline(MockBashMessages, "waiting", { onImplementPlan });
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Implement plan" }),
+		);
+		expect(onImplementPlan).toHaveBeenCalledOnce();
 	});
 });
