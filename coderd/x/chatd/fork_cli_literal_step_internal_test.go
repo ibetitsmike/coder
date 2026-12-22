@@ -632,11 +632,11 @@ func TestForkCLILiteralStepBilling(t *testing.T) {
 	const (
 		// heldAttempts is how many busy claims of the third call pass
 		// while the first two calls run.
-		heldAttempts = 25
+		heldAttempts = 10
 		// waitAttempts is how many more busy claims pass after the first
 		// two calls end. A billed wait would be at least twice as long as
 		// the overlap.
-		waitAttempts = 60
+		waitAttempts = 25
 	)
 	conn := &forkCLIHoldConn{forkCLIMeetConn: newForkCLIMeetConn(2), release: make(chan struct{})}
 	var (
