@@ -17,9 +17,11 @@ import (
 )
 
 const appendChatNestedCallEvent = `-- name: AppendChatNestedCallEvent :one
-WITH cursor AS (
+WITH chat AS (
+    SELECT id FROM chats WHERE id = $1::uuid FOR KEY SHARE
+), cursor AS (
     INSERT INTO chat_nested_call_cursors (chat_id, last_seq)
-    VALUES ($1::uuid, 1)
+    SELECT chat.id, 1 FROM chat
     ON CONFLICT (chat_id) DO UPDATE SET last_seq = chat_nested_call_cursors.last_seq + 1
     RETURNING last_seq
 )
@@ -50,7 +52,10 @@ type AppendChatNestedCallEventParams struct {
 
 // AppendChatNestedCallEvent adds one event and takes the next chat_seq of
 // the chat. The cursor row stays locked until the transaction ends, so the
-// events of a chat commit in chat_seq order.
+// events of a chat commit in chat_seq order. It takes a key share lock on
+// the chat row before it takes the cursor row. A fenced claim holds the chat
+// row lock when it appends its event, so both take the two locks in the
+// same order and cannot deadlock.
 func (q *Queries) AppendChatNestedCallEvent(ctx context.Context, arg AppendChatNestedCallEventParams) (ChatNestedCallEvent, error) {
 	row := q.db.QueryRowContext(ctx, appendChatNestedCallEvent,
 		arg.ChatID,
@@ -201,7 +206,15 @@ func (q *Queries) GetChatNestedCallEffectiveInput(ctx context.Context, arg GetCh
 }
 
 const getChatNestedCallForUpdate = `-- name: GetChatNestedCallForUpdate :one
-SELECT request_id, organization_id, chat_id, assistant_message_id, provider_call_id, actor_id, agent_id, process_id, tool_id, rewritten_by, input_digest, input, result, result_digest, replay_safe, state, associations, fence, lease_owner, lease_expires_at, last_seq, deliveries, created_at, updated_at, finished_at, payload_purged_at, touched_paths FROM chat_nested_calls WHERE request_id = $1::uuid AND chat_id = $2::uuid FOR UPDATE
+WITH chat AS (
+    SELECT id FROM chats WHERE id = $2::uuid FOR KEY SHARE
+)
+SELECT chat_nested_calls.request_id, chat_nested_calls.organization_id, chat_nested_calls.chat_id, chat_nested_calls.assistant_message_id, chat_nested_calls.provider_call_id, chat_nested_calls.actor_id, chat_nested_calls.agent_id, chat_nested_calls.process_id, chat_nested_calls.tool_id, chat_nested_calls.rewritten_by, chat_nested_calls.input_digest, chat_nested_calls.input, chat_nested_calls.result, chat_nested_calls.result_digest, chat_nested_calls.replay_safe, chat_nested_calls.state, chat_nested_calls.associations, chat_nested_calls.fence, chat_nested_calls.lease_owner, chat_nested_calls.lease_expires_at, chat_nested_calls.last_seq, chat_nested_calls.deliveries, chat_nested_calls.created_at, chat_nested_calls.updated_at, chat_nested_calls.finished_at, chat_nested_calls.payload_purged_at, chat_nested_calls.touched_paths
+FROM chat_nested_calls
+JOIN chat ON chat.id = chat_nested_calls.chat_id
+WHERE chat_nested_calls.request_id = $1::uuid
+    AND chat_nested_calls.chat_id = $2::uuid
+FOR UPDATE OF chat_nested_calls
 `
 
 type GetChatNestedCallForUpdateParams struct {
@@ -209,6 +222,10 @@ type GetChatNestedCallForUpdateParams struct {
 	ChatID    uuid.UUID `db:"chat_id" json:"chat_id"`
 }
 
+// GetChatNestedCallForUpdate locks the chat row before the call row. A fenced
+// claim locks the chat row FOR UPDATE and then its calls, so every writer
+// takes the locks in the order chat, call, cursor and cannot deadlock. A
+// missing chat or call returns no row.
 func (q *Queries) GetChatNestedCallForUpdate(ctx context.Context, arg GetChatNestedCallForUpdateParams) (ChatNestedCall, error) {
 	row := q.db.QueryRowContext(ctx, getChatNestedCallForUpdate, arg.RequestID, arg.ChatID)
 	var i ChatNestedCall

@@ -18,6 +18,7 @@ import (
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/x/agenthooks"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+	"github.com/coder/coder/v2/codersdk/x/forktoolcli"
 	"github.com/coder/quartz"
 )
 
@@ -107,6 +108,9 @@ type forkCLIOutcome struct {
 	// its hooks ran or may have run. A replay, a lost call, a busy call and
 	// a call refused before its claim leave it unset.
 	claimed bool
+	// literal is set for a literal server call, with the output format of
+	// its command, so the bash result is the one `coder tool` prints.
+	literal *forktoolcli.Output
 	// touchedPaths are the paths a started call of a built-in file tool
 	// read, wrote or edited, from the input it ran with after its pre tool
 	// use hooks, in the form touchedFilePaths reads from a model call's

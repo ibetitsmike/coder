@@ -432,7 +432,8 @@ func TestForkCLIControlStepInterrupt(t *testing.T) {
 
 // TestForkCLIControlStepPolicyChange decides the committed call again when
 // it runs: a policy that refuses it by then answers it with the refusal,
-// with no inner hook and no journal row.
+// with no inner hook and no journal row. The bash hooks run as for any
+// refused bash call.
 func TestForkCLIControlStepPolicyChange(t *testing.T) {
 	t.Parallel()
 	var closed atomic.Bool
@@ -456,42 +457,61 @@ func TestForkCLIControlStepPolicyChange(t *testing.T) {
 	streams := f.streams()
 	require.Len(t, streams, 2)
 	require.Contains(t, promptLoadRequestText(t, streams[1]), "bash is closed now")
-	require.Equal(t, forkCLIControlEvents[:1], f.toolEvents())
+	require.Equal(t, []string{forkCLIControlEvents[0], forkCLIControlEvents[3]}, f.toolEvents())
 	require.Empty(t, f.controlRows(t))
 }
 
 // TestForkCLIControlStepRefusals refuses a server control action that is
-// not alone in its step, before any inner hook and with no journal row.
+// not alone in its step, before any inner hook and with no journal row. A
+// literal call beside it still runs.
 func TestForkCLIControlStepRefusals(t *testing.T) {
 	t.Parallel()
+	const alone = askUserQuestionToolName + " runs on the server, so it must be the only tool call of its step. Call it again alone."
 	for _, tc := range []struct {
 		name  string
 		steps func(t *testing.T) []chattest.AnthropicChunk
-		text  string
 		count int
+		// rows is the number of journal rows, all completed list_templates
+		// calls.
+		rows int
 	}{{
-		name: "TwoCalls",
+		name: "TwoControls",
 		steps: func(t *testing.T) []chattest.AnthropicChunk {
-			return forkCLITwoCallStep(forkCLIBashStep(t, forkCLIControlCommand), forkCLIBashStep(t, forkCLIControlCommand))
+			return forkCLITwoCallStep(forkCLIBashStep(t, forkCLIPauseAsk), forkCLIBashStep(t, forkCLIPauseAsk))
 		},
-		text:  forkCLIListTemplates + " runs on the server, so it must be the only tool call of its step. Call it again alone.",
 		count: 2,
+	}, {
+		name: "ControlBesideLiteral",
+		steps: func(t *testing.T) []chattest.AnthropicChunk {
+			return forkCLITwoCallStep(forkCLIBashStep(t, forkCLIPauseAsk), forkCLIBashStep(t, forkCLIControlCommand))
+		},
+		count: 1,
+		rows:  1,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newForkCLIParkFixture(t, forkCLIParkOptions{
-				control: forkCLIControlScope(),
-				steps:   [][]chattest.AnthropicChunk{tc.steps(t)},
+				control:  forkCLIControlScope(),
+				planMode: true,
+				steps:    [][]chattest.AnthropicChunk{tc.steps(t)},
 			})
 			f.wait(t, database.ChatStatusWaiting)
 			streams := f.streams()
 			require.Len(t, streams, 2)
 			text := promptLoadRequestText(t, streams[1])
-			require.Equal(t, tc.count, strings.Count(text, tc.text), text)
+			require.Equal(t, tc.count, strings.Count(text, alone), text)
 			for _, event := range f.toolEvents() {
-				require.True(t, strings.HasSuffix(event, " "+chattool.ExecuteToolName), event)
+				require.NotContains(t, event, askUserQuestionToolName)
 			}
-			require.Empty(t, f.controlRows(t))
+			rows := f.controlRows(t)
+			require.Len(t, rows, tc.rows)
+			for _, row := range rows {
+				require.Equal(t, "builtin:"+forkCLIListTemplates, row.ToolID)
+				require.Equal(t, string(forkclitool.EventCompleted), row.State)
+			}
+			if tc.rows > 0 {
+				require.Contains(t, text, "No templates are available to this chat")
+			}
 		})
 	}
 }

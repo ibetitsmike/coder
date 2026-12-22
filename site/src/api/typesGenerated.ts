@@ -7551,6 +7551,12 @@ export interface ForkCLIBridgedStarted {
 	 */
 	readonly launch_digest?: string;
 	readonly error?: ForkCLIError;
+	/**
+	 * Shell is the shell that runs the process, set only when the start
+	 * set ProcessRequest.Shell, because a server from before #723 refuses
+	 * an answer with a field it does not know.
+	 */
+	readonly shell?: string;
 }
 
 // From forkclitool/bridged.go
@@ -8032,7 +8038,27 @@ export interface ForkCLIProcessRequest {
 	readonly env?: Record<string, string>;
 	readonly background?: boolean;
 	readonly timeout_ms?: number;
+	/**
+	 * Shell is empty or ShellBash. An agent from before #723 refuses a
+	 * bridged start that sets it, so a start without it must keep the JSON
+	 * it had before.
+	 */
+	readonly shell?: string;
 }
+
+// From forkclitool/launch.go
+/**
+ * Shells of ProcessRequest.Shell and of the answers that report the shell.
+ */
+export const ForkCLIShellBash = "bash";
+
+// From forkclitool/launch.go
+/**
+ * Shells of ProcessRequest.Shell and of the answers that report the shell.
+ * ShellSh is the shell of a start that named no shell, and the one an
+ * agent without bash runs a ShellBash start under.
+ */
+export const ForkCLIShellSh = "sh";
 
 // From forkclitool/forkclitool.go
 export type ForkCLISource =
