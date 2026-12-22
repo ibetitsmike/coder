@@ -24,7 +24,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/spf13/afero"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
 	"cdr.dev/slog/v3/sloggers/slogtest"
@@ -212,6 +214,88 @@ func (*forkCLIE2EUnbridgedConn) ForkDialBridgedProcess(context.Context) (*websoc
 	return nil, forkCLIScriptDialStatus(404)
 }
 
+// forkCLIE2EVersionConn relays the bridged start to the real agent in
+// another bridge version, as a server of another build sends it, and
+// records the agent's answer.
+type forkCLIE2EVersionConn struct {
+	workspacesdk.AgentConn
+	t       *testing.T
+	url     string
+	ups     chan *websocket.Conn
+	answers chan forkclitool.BridgedStarted
+}
+
+func newForkCLIE2EVersionConn(t *testing.T, conn workspacesdk.AgentConn) *forkCLIE2EVersionConn {
+	c := &forkCLIE2EVersionConn{
+		AgentConn: conn,
+		t:         t,
+		ups:       make(chan *websocket.Conn, 4),
+		answers:   make(chan forkclitool.BridgedStarted, 4),
+	}
+	server := httptest.NewServer(c)
+	t.Cleanup(server.Close)
+	c.url = server.URL
+	return c
+}
+
+func (c *forkCLIE2EVersionConn) ForkDialBridgedProcess(ctx context.Context) (*websocket.Conn, error) {
+	bridged, ok := c.AgentConn.(workspacesdk.ForkBridgedConn)
+	if !ok {
+		return nil, xerrors.New("the agent connection cannot bridge")
+	}
+	up, err := bridged.ForkDialBridgedProcess(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.ups <- up
+	//nolint:bodyclose // The websocket owns the response body.
+	down, _, err := websocket.Dial(ctx, c.url, nil)
+	return down, err
+}
+
+func (c *forkCLIE2EVersionConn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	up := <-c.ups
+	defer up.CloseNow()
+	down, err := websocket.Accept(w, r, nil)
+	if !assert.NoError(c.t, err) {
+		return
+	}
+	defer down.CloseNow()
+	ctx, cancel := context.WithTimeout(r.Context(), testutil.WaitLong)
+	defer cancel()
+	_, data, err := down.Read(ctx)
+	if !assert.NoError(c.t, err) {
+		return
+	}
+	var start map[string]json.RawMessage
+	if !assert.NoError(c.t, json.Unmarshal(data, &start)) {
+		return
+	}
+	start["version"] = json.RawMessage(`"coder-tool-bridge/v0"`)
+	data, err = json.Marshal(start)
+	if !assert.NoError(c.t, err) || !assert.NoError(c.t, up.Write(ctx, websocket.MessageText, data)) {
+		return
+	}
+	typ, answer, err := up.Read(ctx)
+	if !assert.NoError(c.t, err) {
+		return
+	}
+	var started forkclitool.BridgedStarted
+	if !assert.NoError(c.t, json.Unmarshal(answer, &started)) {
+		return
+	}
+	c.answers <- started
+	if !assert.NoError(c.t, down.Write(ctx, typ, answer)) {
+		return
+	}
+	// Wait for the server to close the stream.
+	for {
+		if _, _, err := down.Read(ctx); err != nil {
+			return
+		}
+	}
+}
+
 type forkCLIE2EOptions struct {
 	// steps are the streaming replies of the model in order. Once they run
 	// out, the model answers "done".
@@ -220,6 +304,8 @@ type forkCLIE2EOptions struct {
 	respond func(forkCLIHookEvent) (int, string)
 	// unbridged dials the agent as one without the bridged route.
 	unbridged bool
+	// conn, when set, wraps the connection to the real agent.
+	conn func(workspacesdk.AgentConn) workspacesdk.AgentConn
 }
 
 // forkCLIE2E is a running server whose chat is bound to a real agent, with
@@ -260,6 +346,10 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 	realAgent := newForkCLIE2EAgent(t, dbAgent.ID)
 
 	trigger, consumer := newForkCLIHookTrigger(t, opts.respond)
+	conn := realAgent.conn
+	if opts.conn != nil {
+		conn = opts.conn(conn)
+	}
 	serve := func() *Server {
 		server := newInternalTestServer(t, db, ps,
 			withInternalTestServerTransportFactory(chattest.NewMockAIBridgeTransport(t, anthropicURL, chattest.WithPreservePath())),
@@ -269,7 +359,7 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 			if opts.unbridged {
 				return &forkCLIE2EUnbridgedConn{AgentConn: realAgent.conn}, func() {}, nil
 			}
-			return realAgent.conn, func() {}, nil
+			return conn, func() {}, nil
 		}
 		server.forkCLITurnSource = forkCLIE2ETurnSource
 		server.Start()
@@ -797,5 +887,50 @@ func TestForkCLIE2ENoBridge(t *testing.T) {
 	require.NotContains(t, result.Output, content)
 	require.Equal(t, forkCLIUnbridgedOutdated.note(), result.Note)
 	require.Zero(t, hits.Load())
+	require.Empty(t, f.events("read_file"))
+}
+
+// TestForkCLIE2EBridgeVersion runs bash calls on a real agent that refuses
+// the bridged start of another version. The refusal comes before the agent
+// claims the tool call ID, so the plain start with the same ID runs the
+// command once. A command that names `coder tool` gets the note, and an
+// ordinary command reads as it does on any agent.
+func TestForkCLIE2EBridgeVersion(t *testing.T) {
+	t.Parallel()
+	count := filepath.Join(t.TempDir(), "count")
+	path, content := forkCLIE2ENote(t)
+	command := fmt.Sprintf("echo run >> %s; %s; echo rc=$? # coder tool",
+		forkCLIE2EQuote(count), forkCLIE2EClient(t, "read_file", "--path", path))
+	var conn *forkCLIE2EVersionConn
+	f := newForkCLIE2E(t, forkCLIE2EOptions{
+		steps: [][]chattest.AnthropicChunk{
+			forkCLIBashStep(t, command),
+			forkCLIBashStep(t, "ls -la | head"),
+		},
+		conn: func(agentConn workspacesdk.AgentConn) workspacesdk.AgentConn {
+			conn = newForkCLIE2EVersionConn(t, agentConn)
+			return conn
+		},
+	})
+	f.wait(t, database.ChatStatusWaiting)
+
+	// Each step has its own script runtime, so each asks the agent once.
+	for range 2 {
+		answer := testutil.RequireReceive(f.ctx, t, conn.answers)
+		require.NotNil(t, answer.Error)
+		require.Equal(t, forkclitool.ErrorVersionMismatch, answer.Error.Code)
+	}
+	require.Empty(t, conn.answers)
+	results := f.bashResults(t)
+	require.Len(t, results, 2)
+	require.Contains(t, results[0].Output, forktoolcli.EnvBridge+" is not set")
+	require.Contains(t, results[0].Output, "rc=1")
+	require.NotContains(t, results[0].Output, content)
+	require.Equal(t, forkCLIUnbridgedVersion.note(), results[0].Note)
+	require.True(t, results[1].Success)
+	require.Empty(t, results[1].Note)
+	runs, err := os.ReadFile(count)
+	require.NoError(t, err)
+	require.Equal(t, "run\n", string(runs), "the command did not run exactly once")
 	require.Empty(t, f.events("read_file"))
 }
