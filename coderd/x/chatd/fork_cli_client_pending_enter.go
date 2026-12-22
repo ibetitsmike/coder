@@ -32,7 +32,9 @@ import (
 // the payload was deleted, so the entry fails and does not insert the
 // payload again. Errors hold no args, and the caller classifies them: a
 // fence error wraps errTaskExpectedExit as on the direct path. It publishes
-// no watch event and routes nothing. It has no caller yet.
+// no watch event and routes nothing. The generation step parks through
+// forkGenerateClientPending, which commits the step in the same
+// transaction; this entry is for a step the store holds already.
 func (s *forkCLISnapshot) enterClientPending(ctx context.Context, machine *chatstate.ChatMachine, input chatWorkerTaskStartInput, assistantMessageID int64, call fantasy.ToolCallContent, plan forkCLIShellPlan) (database.Chat, error) {
 	if err := s.pendingChat(input.ChatID); err != nil {
 		return database.Chat{}, err
@@ -61,44 +63,71 @@ func (s *forkCLISnapshot) enterClientPending(ctx context.Context, machine *chats
 		if err != nil {
 			return xerrors.Errorf("fork queries: %w", err)
 		}
-		_, err = fdb.InsertChatClientPendingCall(ctx, params)
-		freshRow := err == nil
-		switch {
-		case err == nil:
-			if retry {
-				return xerrors.New("the chat requires action without the pending row")
-			}
-		case errors.Is(err, sql.ErrNoRows):
-			row, err := fdb.GetChatClientPendingCall(ctx, forkdb.GetChatClientPendingCallParams{
-				ChatID:             params.ChatID,
-				AssistantMessageID: params.AssistantMessageID,
-			})
-			if err != nil {
-				return xerrors.Errorf("get the pending row: %w", err)
-			}
-			if !forkCLISamePendingRow(row, params) {
-				return xerrors.New("the call has a conflicting pending row")
-			}
-		default:
-			return xerrors.Errorf("insert the pending row: %w", err)
-		}
-		freshMarker, err := forkCLIInsertPendingMarker(ctx, fdb, params)
-		if err != nil {
-			return err
-		}
-		switch {
-		case freshRow && !freshMarker:
-			return xerrors.New("the call has a pending marker without its row")
-		case retry && freshMarker:
-			return xerrors.New("the chat requires action without the pending marker")
-		case retry:
-			return nil
-		}
-		if _, err := tx.ForkEnterClientPending(chatstate.EnterRequiresActionInput{Snapshot: snapshot}); err != nil {
-			return xerrors.Errorf("tx.ForkEnterClientPending: %w", err)
-		}
-		return nil
+		return forkCLIInsertClientPending(ctx, tx, fdb, snapshot, params, retry)
 	})
+}
+
+// forkCLIParkRefusalError is an entry of requires_action that the rows of the
+// chat refuse: a conflicting row or marker, a marker without its row, a
+// retry without one of them, or a transition that finds no pending call.
+// The store did not fail, so trying the same entry again fails the same
+// way. A store error is never one.
+type forkCLIParkRefusalError struct{ err error }
+
+func (e *forkCLIParkRefusalError) Error() string { return e.err.Error() }
+func (e *forkCLIParkRefusalError) Unwrap() error { return e.err }
+
+func forkCLIRefusePark(message string) error {
+	return &forkCLIParkRefusalError{err: xerrors.New(message)}
+}
+
+// forkCLIInsertClientPending inserts the row of params and its marker and
+// enters requires_action, in the transaction of tx. retry is set when the
+// locked chat requires action already, and then it inserts and changes
+// nothing but checks that both exist.
+func forkCLIInsertClientPending(ctx context.Context, tx *chatstate.Tx, fdb forkdb.Store, snapshot *chatstate.ChatSnapshot, params forkdb.InsertChatClientPendingCallParams, retry bool) error {
+	_, err := fdb.InsertChatClientPendingCall(ctx, params)
+	freshRow := err == nil
+	switch {
+	case err == nil:
+		if retry {
+			return forkCLIRefusePark("the chat requires action without the pending row")
+		}
+	case errors.Is(err, sql.ErrNoRows):
+		row, err := fdb.GetChatClientPendingCall(ctx, forkdb.GetChatClientPendingCallParams{
+			ChatID:             params.ChatID,
+			AssistantMessageID: params.AssistantMessageID,
+		})
+		if err != nil {
+			return xerrors.Errorf("get the pending row: %w", err)
+		}
+		if !forkCLISamePendingRow(row, params) {
+			return forkCLIRefusePark("the call has a conflicting pending row")
+		}
+	default:
+		return xerrors.Errorf("insert the pending row: %w", err)
+	}
+	freshMarker, err := forkCLIInsertPendingMarker(ctx, fdb, params)
+	if err != nil {
+		return err
+	}
+	switch {
+	case freshRow && !freshMarker:
+		return forkCLIRefusePark("the call has a pending marker without its row")
+	case retry && freshMarker:
+		return forkCLIRefusePark("the chat requires action without the pending marker")
+	case retry:
+		return nil
+	}
+	if _, err := tx.ForkEnterClientPending(chatstate.EnterRequiresActionInput{Snapshot: snapshot}); err != nil {
+		err = xerrors.Errorf("tx.ForkEnterClientPending: %w", err)
+		var transition *chatstate.TransitionError
+		if errors.As(err, &transition) {
+			return &forkCLIParkRefusalError{err: err}
+		}
+		return err
+	}
+	return nil
 }
 
 // forkCLIInsertPendingMarker inserts the marker of the row that params
@@ -128,7 +157,7 @@ func forkCLIInsertPendingMarker(ctx context.Context, fdb forkdb.Store, params fo
 	}
 	if marker.ProviderCallID != params.ProviderCallID ||
 		!bytes.Equal(marker.OriginalInputDigest, params.OriginalInputDigest) {
-		return false, xerrors.New("the call has a conflicting pending marker")
+		return false, forkCLIRefusePark("the call has a conflicting pending marker")
 	}
 	return false, nil
 }

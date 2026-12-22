@@ -5,7 +5,7 @@ package chatstate
 // the call with a server generated ID, dispatches its hooks only after that
 // claim committed, and finishes with the result and the hook effects under
 // the same claim. SubmitToolResults reaches both through chatd's
-// submitClientPending, though nothing at runtime parks a call yet. A claim is never
+// submitClientPending, though nothing in production parks a call yet. A claim is never
 // cleared, taken over or retried: the cancellations of
 // forkPendingToolCancellations and forkDropClientPending still close a
 // claimed call, and a finish after them is refused.

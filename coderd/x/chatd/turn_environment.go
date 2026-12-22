@@ -86,6 +86,7 @@ type turnEnvironment struct {
 	Debug *generationDebug
 
 	forkSchemaNotice string
+	forkCLI          *forkCLITurn
 
 	cleanup func()
 }
@@ -1103,7 +1104,7 @@ func (p *Server) buildTurnEnvironment(
 		refreshedChat = chat
 	}
 
-	return turnEnvironment{
+	return p.forkWithCLITurn(ctx, turnEnvironment{
 		Chat:                 refreshedChat,
 		Messages:             input.Messages,
 		PromptRows:           promptRows,
@@ -1140,7 +1141,7 @@ func (p *Server) buildTurnEnvironment(
 		Debug:            debug,
 		forkSchemaNotice: forkSchemaNotice,
 		cleanup:          cleanup,
-	}, nil
+	})
 }
 
 // mcpConnectOutcome returns an error only when no server connected.

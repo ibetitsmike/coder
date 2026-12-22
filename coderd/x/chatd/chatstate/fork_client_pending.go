@@ -2,8 +2,9 @@ package chatstate
 
 // This file is fork code: it parks a chat in requires_action on the pending
 // row and the pending marker of a client control action (#724). chatd's
-// enterClientPending calls it in the transaction that inserts both, and
-// nothing at runtime parks a call yet. The row is the payload and dbcrypt may
+// forkParkClientPending and enterClientPending call it in the transaction
+// that inserts both. Only a turn with the CLI runtime parks a call, and
+// nothing in production sets that runtime yet. The row is the payload and dbcrypt may
 // delete it. The marker holds no secret, so it outlives the payload and
 // keeps the call from passing as a historical one. ForkCompleteClientPending
 // answers that call with the client's result, forkPendingToolCancellations

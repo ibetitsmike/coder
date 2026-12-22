@@ -225,6 +225,9 @@ type Server struct {
 	forkPullRequestActivity ForkPullRequestActivityFunc
 	forkPacks               forkPackState
 	forkWakeupSpend         wakeupSpendCache
+	// forkCLITurnSource sets the CLI runtime of a step. Production leaves
+	// it nil; only tests set it.
+	forkCLITurnSource func(context.Context, *turnEnvironment) (*forkCLITurn, error)
 
 	// workflows holds the workflow runs that this replica runs (fork-workflows).
 	// forkInitWorkflowJournal journals their state, so a restart resumes a run.
