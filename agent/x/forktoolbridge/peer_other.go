@@ -8,6 +8,9 @@ import (
 	"golang.org/x/xerrors"
 )
 
+// Supported reports whether this platform can serve a bridged process.
+func Supported() bool { return false }
+
 // SessionVerifier is only supported on Linux.
 type SessionVerifier struct{}
 

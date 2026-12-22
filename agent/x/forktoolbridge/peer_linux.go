@@ -32,6 +32,9 @@ type procStat struct {
 	start   uint64
 }
 
+// Supported reports whether this platform can serve a bridged process.
+func Supported() bool { return true }
+
 // NewSessionVerifier binds a verifier to rootPID, which must lead its
 // session.
 func NewSessionVerifier(rootPID int) (*SessionVerifier, error) {
