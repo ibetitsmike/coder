@@ -85,6 +85,7 @@ const combineReads = (results: UseQueryResult<Snapshot>[]) => {
 	return {
 		snapshots: results.map(({ data }) => data),
 		hasFailed: failed.length > 0,
+		error: failed.find(({ error }) => error)?.error,
 		isRetrying: failed.some(({ isFetching }) => isFetching),
 		retry: () => {
 			for (const { refetch } of failed) {
@@ -117,6 +118,8 @@ export type UseForkNestedCallsOptions = {
 type ForkNestedCallsState = {
 	nestedTools: NestedToolsByCall;
 	hasFailed: boolean;
+	/** Why a read failed. It is empty while the read runs again. */
+	error: unknown;
 	isRetrying: boolean;
 	onRetry: () => void;
 };
@@ -140,7 +143,7 @@ export const useForkNestedCalls = ({
 	if (chatId && oldestMessageId && oldestMessageId < lowestBound) {
 		setLowerBounds([...lowerBounds, oldestMessageId]);
 	}
-	const { snapshots, hasFailed, isRetrying, retry } = useQueries({
+	const { snapshots, retry, ...readState } = useQueries({
 		queries: lowerBounds.map((minMessageId, index) =>
 			chatNestedCalls(chatId, {
 				minMessageId,
@@ -210,5 +213,5 @@ export const useForkNestedCalls = ({
 		};
 	}, [chatId, firstCursor, isWatching]);
 
-	return { nestedTools, hasFailed, isRetrying, onRetry: retry };
+	return { nestedTools, ...readState, onRetry: retry };
 };

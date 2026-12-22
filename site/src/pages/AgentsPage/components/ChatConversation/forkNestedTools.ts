@@ -217,6 +217,10 @@ export const getNestedToolsByCall = (
 	);
 };
 
+/** Each tool, followed by the tools that it called. */
+export const withNestedTools = (tools: readonly MergedTool[]): MergedTool[] =>
+	tools.flatMap((tool) => [tool, ...(tool.forkNestedCalls ?? [])]);
+
 const attachNestedTools = (
 	entry: ParsedMessageEntry,
 	nestedTools: NestedToolsByCall,

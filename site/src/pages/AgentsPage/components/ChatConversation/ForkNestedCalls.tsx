@@ -67,11 +67,12 @@ const getGroupLabel = (tools: readonly MergedTool[]): string => {
 /**
  * Sequential reads share a group, so they fold into one row as flat calls do.
  * Every other call is a group of its own, so it keeps its state when the
- * calls around it change.
+ * calls around it change. That includes an open or failed read, which can be
+ * the only one of its neighbors that shows.
  */
 const groupReads = (tools: readonly MergedTool[]): MergedTool[][] => {
 	const isPlainRead = (tool: MergedTool) =>
-		tool.name === "read_file" && !tool.forkNote;
+		tool.name === "read_file" && tool.status === "completed" && !tool.forkNote;
 	const groups: MergedTool[][] = [];
 	for (const tool of tools) {
 		const last = groups.at(-1);
@@ -147,18 +148,22 @@ export const ForkNestedCalls: React.FC<ForkNestedCallsProps> = ({
 				<ToolCall.Label>{getGroupLabel(tools)}</ToolCall.Label>
 				<ToolCall.Chevron />
 			</ToolCall.HeaderButton>
-			{renderTools(firstTools)}
-			{isExpanded && hiddenCount > 0 && (
-				<Button
-					variant="subtle"
-					size="sm"
-					className="self-start"
-					onClick={() => setShownCount(shownCount + SHOWN_CALL_STEP)}
-				>
-					{`Show more (${hiddenCount.toLocaleString("en-US")} hidden)`}
-				</Button>
-			)}
-			{renderTools(laterPinnedTools)}
+			{/* One list, so a card keeps its state when it changes its part. */}
+			{[
+				...renderTools(firstTools),
+				isExpanded && hiddenCount > 0 && (
+					<Button
+						key="show-more"
+						variant="subtle"
+						size="sm"
+						className="self-start"
+						onClick={() => setShownCount(shownCount + SHOWN_CALL_STEP)}
+					>
+						{`Show more (${hiddenCount.toLocaleString("en-US")} hidden)`}
+					</Button>
+				),
+				...renderTools(laterPinnedTools),
+			]}
 		</ToolCall.Root>
 	);
 };
