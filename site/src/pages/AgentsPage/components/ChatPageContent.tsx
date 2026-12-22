@@ -70,16 +70,14 @@ import {
 	deriveLiveStatus,
 	showsStreamOutput,
 } from "./ChatConversation/liveStatusModel";
-import {
-	buildSubagentMaps,
-	getPendingToolCallIDs,
-	parseMessagesWithMergedTools,
-} from "./ChatConversation/messageParsing";
+import { buildSubagentMaps } from "./ChatConversation/messageParsing";
 import {
 	buildStreamTools,
 	excludeDurableCallResults,
 } from "./ChatConversation/streamState";
 import type { EditingTarget } from "./ChatConversation/types";
+import { useForkStableMap } from "./ChatConversation/useForkStableMap";
+import { useForkTranscript } from "./ChatConversation/useForkTranscript";
 import { useOnRenderProfiler } from "./ChatConversation/useOnRenderProfiler";
 import {
 	ACPContext,
@@ -91,6 +89,7 @@ import type { SkillMetadata } from "./ChatMessageInput/SkillsTriggerMenu";
 import { ChatMessageScroller } from "./ChatMessageScroller";
 import type { AttachedWorkspaceInfo } from "./ChatToolBadges";
 import { ForkDescendantQuestionDock } from "./ForkDescendantQuestionDock";
+import { ForkNestedCallsAlert } from "./ForkNestedCallsAlert";
 import { ReadOnlyChatComposer } from "./ReadOnlyChatComposer";
 import { getWorkspaceOptionsWithLinkedWorkspace } from "./workspaceOptions";
 
@@ -211,25 +210,32 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 	);
 
 	const messages = useChatMessages(store);
-	const pendingToolCallIDs = getPendingToolCallIDs(messages, chatStatus);
-	const parsedMessages = parseMessagesWithMergedTools(messages, {
-		pendingToolCallIDs,
+	const { parsedMessages, ...forkNestedCalls } = useForkTranscript({
+		chatId: chat?.id,
+		chatStatus,
+		messages,
 		liveToolResults: streamState?.toolResults,
+		mcpServers,
 	});
 
-	const { titles: subagentTitles, variants: subagentVariants } =
-		buildSubagentMaps(parsedMessages);
+	const { titles, variants } = buildSubagentMaps(parsedMessages);
+	const subagentTitles = useForkStableMap(titles);
+	const subagentVariants = useForkStableMap(variants);
 	const acpSessions = buildACPSessionDescriptors([
 		...parsedMessages.flatMap(({ parsed }) => parsed.tools),
 		...streamTools,
 	]);
 	const onRenderProfiler = useOnRenderProfiler();
 
-	const askUserQuestionState = deriveAskUserQuestionState(
+	const questionState = deriveAskUserQuestionState(
 		parsedMessages,
 		showsStreamOutput(liveStatus) ? streamTools : [],
 		undeliveredQueuedMessages,
 	);
+	const askUserQuestionState = {
+		...questionState,
+		responseTextByTool: useForkStableMap(questionState.responseTextByTool),
+	};
 	const dockedQuestion = isReadOnly
 		? undefined
 		: askUserQuestionState.openAsyncQuestion;
@@ -295,6 +301,12 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 						{footer}
 					</div>
 				</div>
+				{forkNestedCalls.hasFailed && (
+					<ForkNestedCallsAlert
+						isRetrying={forkNestedCalls.isRetrying}
+						onRetry={forkNestedCalls.onRetry}
+					/>
+				)}
 				{dockedQuestion && (
 					<AskUserQuestionDock
 						question={dockedQuestion}
