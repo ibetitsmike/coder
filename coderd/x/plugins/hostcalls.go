@@ -22,6 +22,7 @@ import (
 	"github.com/coder/coder/v2/coderd/apikey"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/x/pluginsdk/pluginproto"
 )
@@ -352,6 +353,9 @@ func (t handlerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// request, and no other request value may leak into the inner one.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// The text a plugin sends comes from an integration, not from the user
+	// the plugin acts as.
+	ctx = chatd.ForkWithExternalOrigin(ctx)
 	stop := context.AfterFunc(req.Context(), cancel)
 	defer stop()
 	req = req.Clone(ctx)

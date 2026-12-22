@@ -262,3 +262,46 @@ func TestReadChatTranscript(t *testing.T) {
 		}
 	})
 }
+
+// Another chat's model reads a transcript, so a part whose audience
+// excludes the model stays out of it, as does a protected answer, whether
+// or not the fork-versioned-parts experiment is on.
+func TestTranscriptMessageVersionedParts(t *testing.T) {
+	t.Parallel()
+
+	const sentinel = "SYNTHETIC-SECRET-SENTINEL-0004"
+	text := func(s string, audience codersdk.ChatPartAudience) codersdk.ChatMessagePart {
+		part := codersdk.ChatMessageText(s)
+		part.Audience = audience
+		return part
+	}
+	secret := text("Answer to ask_user_question call call_1:\n"+sentinel, "")
+	secret.Kind = codersdk.ChatPartKindQuestionAnswer
+	secret.KindVersion = 1
+	secret.Payload = json.RawMessage(`{"tool_call_id":"call_1","secret":true,"declined":true}`)
+	content, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{
+		text("legacy", ""),
+		text("user only", codersdk.ChatPartAudienceUser),
+		text("model only", codersdk.ChatPartAudienceModel),
+		text("unknown audience", "operators"),
+		secret,
+	})
+	require.NoError(t, err)
+
+	message, ok := transcriptMessage(database.ChatMessage{
+		ID:             1,
+		Role:           database.ChatMessageRoleUser,
+		Visibility:     database.ChatMessageVisibilityBoth,
+		Content:        content,
+		ContentVersion: chatprompt.CurrentContentVersion,
+	}, nil, nil, maxTranscriptPartBytes, false)
+	require.True(t, ok)
+	texts := make([]string, 0, len(message.Parts))
+	for _, part := range message.Parts {
+		texts = append(texts, part.Text)
+	}
+	require.Equal(t, []string{"legacy", codersdk.ChatProtectedAnswerWithheld}, texts)
+	data, err := json.Marshal(message)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), sentinel)
+}

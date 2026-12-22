@@ -1,0 +1,199 @@
+package chatd
+
+import (
+	"context"
+
+	"charm.land/fantasy"
+
+	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/chaterror"
+	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
+	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/x/agenthooks"
+)
+
+// forkCLITurn is the CLI runtime of one generation step: the snapshot of
+// the turn's tools, the server's shell state and the turn's shell policy.
+// A turn without it runs every tool call, bash included, on the upstream
+// path. Nothing in production sets it yet, so ordinary chats never reach
+// the fork path of the generation step.
+type forkCLITurn struct {
+	snap  *forkCLISnapshot
+	shell forkCLIShellState
+	// admit is the turn's shell policy, forkCLIShellHooks.Admit.
+	admit func(forkCLIShellInput) error
+}
+
+// forkWithCLITurn sets the CLI runtime of the step on env. Without a source
+// it returns env as it is, so the step costs no query and no hook.
+func (p *Server) forkWithCLITurn(ctx context.Context, env turnEnvironment) (turnEnvironment, error) {
+	if p.forkCLITurnSource == nil {
+		return env, nil
+	}
+	turn, err := p.forkCLITurnSource(ctx, &env)
+	if err != nil {
+		if env.cleanup != nil {
+			env.cleanup()
+		}
+		return turnEnvironment{}, err
+	}
+	env.forkCLI = turn
+	return env, nil
+}
+
+// forkCLIPark is the one bash call of a step that preflightShell admitted
+// as a client control action and that the step parks in requires_action.
+// call is the call as the model sent it, and plan its preflight.
+type forkCLIPark struct {
+	call fantasy.ToolCallContent
+	plan forkCLIShellPlan
+}
+
+// forkAdmitCLIStep is admitStepToolCalls for a step of a turn with the CLI
+// runtime. It handles the step only when the turn has the runtime and the
+// projected bash tool, and the step has an unanswered bash call, no
+// duplicate call IDs and no rejected exclusive batch. Otherwise handled is
+// false and the caller admits the step as upstream does.
+//
+// Each unanswered bash call runs its pre tool use hooks once, through
+// forkCLIShellHooks, never through the generic hooks. Only a client control
+// action may run: any other bash call is refused before its hooks, and so
+// is a client control action that shares its step with another call,
+// answered or not, because the client runs it alone. A client control
+// action whose hooks admit it and whose row would bind becomes the park.
+// The other calls are admitted by admitStepToolCalls. The bash calls run
+// their hooks before the other calls do.
+//
+// The messages keep the model's bash input: no override is set for a bash
+// call, and the effective input goes only into the row of the park.
+func (s *taskStarter) forkAdmitCLIStep(
+	ctx context.Context,
+	input chatWorkerTaskStartInput,
+	prepared turnEnvironment,
+	content []fantasy.Content,
+) (chathooks.PreToolUseExecutionResult, *forkCLIPark, bool, error) {
+	turn := prepared.forkCLI
+	if turn == nil || !forkCLITurnHasBash(prepared) {
+		return chathooks.PreToolUseExecutionResult{}, nil, false, nil
+	}
+	pending := chathooks.PendingToolCalls(content)
+	toolCalls := withoutResolvedToolCalls(content, pending)
+	if len(pending) == 0 || exclusiveBatchRejected(toolCalls, prepared.ExclusiveToolNames) ||
+		chathooks.RejectDuplicateToolUseIDs(pending) != nil {
+		return chathooks.PreToolUseExecutionResult{}, nil, false, nil
+	}
+	bash := make(map[string]bool)
+	for _, call := range toolCalls {
+		if call.ToolName == forkCLIBashToolName {
+			bash[call.ToolCallID] = true
+		}
+	}
+	if len(bash) == 0 {
+		return chathooks.PreToolUseExecutionResult{}, nil, false, nil
+	}
+
+	var out chathooks.PreToolUseExecutionResult
+	var park *forkCLIPark
+	refuse := func(call fantasy.ToolCallContent, message string) {
+		out.Denied = append(out.Denied, *forkCLIShellRefusal(call, message))
+	}
+	hooks := forkCLIShellHooks{
+		Hooks: s.server.hooks,
+		Chat:  chathooks.ChatFor(prepared.Chat, input.hookTurnID()),
+		Admit: turn.admit,
+	}
+	for _, call := range toolCalls {
+		if !bash[call.ToolCallID] {
+			continue
+		}
+		shellInput, err := forkCLIDecodeShellInput([]byte(call.Input))
+		if err != nil {
+			refuse(call, "invalid input: "+err.Error())
+			continue
+		}
+		decision := turn.snap.admitShell(turn.shell, shellInput)
+		if decision.Kind == forkCLIForegroundRejected {
+			refuse(call, decision.Refusal.Error())
+			continue
+		}
+		if decision.Kind != forkCLIForegroundControl || decision.Route != forkCLIControlClient {
+			refuse(call, "bash is not available in this chat yet")
+			continue
+		}
+		if len(pending) > 1 {
+			refuse(call, decision.Entry.Name+" runs on the client, so it must be the only tool call of its step. Call it again alone.")
+			continue
+		}
+		plan := turn.snap.preflightShell(ctx, hooks, turn.shell, call)
+		out.Results = append(out.Results, plan.Preflight.HookResults...)
+		if err := plan.Preflight.Err; err != nil {
+			s.forkCountFindTools(prepared, toolCalls)
+			if chaterror.Classify(err).Kind != codersdk.ChatErrorKindHookDispatchFailed {
+				err = chathooks.GenerationDispatchError(agenthooks.EventPreToolUse, err)
+			}
+			return chathooks.PreToolUseExecutionResult{}, nil, true, err
+		}
+		if plan.Preflight.Result != nil {
+			out.Denied = append(out.Denied, *plan.Preflight.Result)
+			continue
+		}
+		pendingCall, err := turn.snap.clientPendingPlan(call, plan)
+		if err == nil {
+			err = forkdb.ValidateChatClientPendingCallArgs(pendingCall.Args)
+		}
+		if err != nil {
+			refuse(call, forkCLICannotHand(err))
+			continue
+		}
+		park = &forkCLIPark{call: call, plan: plan}
+	}
+
+	rest := make([]fantasy.Content, 0, len(content))
+	for _, block := range content {
+		if call, ok := fantasy.AsContentType[fantasy.ToolCallContent](block); ok && bash[call.ToolCallID] {
+			continue
+		}
+		rest = append(rest, block)
+	}
+	others, err := s.admitStepToolCalls(ctx, input, prepared, rest)
+	if err != nil {
+		return chathooks.PreToolUseExecutionResult{}, nil, true, err
+	}
+	out.Denied = append(out.Denied, others.Denied...)
+	out.Results = append(out.Results, others.Results...)
+	if len(others.Overrides) > 0 {
+		out.Overrides = others.Overrides
+	}
+	return out, park, true, nil
+}
+
+// forkCLICannotHand is the result of a client control action that the
+// hooks admitted but that the server could not park.
+func forkCLICannotHand(err error) string {
+	return "bash could not hand the call to the client: " + err.Error()
+}
+
+// forkCLITurnHasBash reports whether the turn's bash tool is the projected
+// bash tool, so a bash call of the step is a call of the CLI runtime.
+func forkCLITurnHasBash(prepared turnEnvironment) bool {
+	for _, tool := range prepared.Tools {
+		if _, ok := tool.(*forkCLIBashTool); ok && tool.Info().Name == forkCLIBashToolName {
+			return true
+		}
+	}
+	return false
+}
+
+// forkCountFindTools counts the find_tools calls of a batch that a hook
+// dispatch failure discards, as admitStepToolCalls does.
+func (s *taskStarter) forkCountFindTools(prepared turnEnvironment, toolCalls []fantasy.ToolCallContent) {
+	if !prepared.BuiltinToolNames[chattool.FindToolsName] {
+		return
+	}
+	for _, call := range toolCalls {
+		if call.ToolName == chattool.FindToolsName {
+			s.server.metrics.FindToolsCallsTotal.Inc()
+		}
+	}
+}

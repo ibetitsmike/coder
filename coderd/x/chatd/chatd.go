@@ -225,6 +225,9 @@ type Server struct {
 	forkPullRequestActivity ForkPullRequestActivityFunc
 	forkPacks               forkPackState
 	forkWakeupSpend         wakeupSpendCache
+	// forkCLITurnSource sets the CLI runtime of a step. Production leaves
+	// it nil; only tests set it.
+	forkCLITurnSource func(context.Context, *turnEnvironment) (*forkCLITurn, error)
 
 	// workflows holds the workflow runs that this replica runs (fork-workflows).
 	// forkInitWorkflowJournal journals their state, so a restart resumes a run.
@@ -498,6 +501,7 @@ type SendMessageOptions struct {
 	forkAdmit func(ctx context.Context, store database.Store, sent chatstate.SendMessageResult) error
 	// AutomationID is the chat automation whose run sends the message.
 	AutomationID uuid.NullUUID
+	forkOrigin   codersdk.ChatPartOrigin // fork: the server path's part origin
 	// BeforeSend, when set, runs first in the transaction that sends the
 	// message, under the chat row lock and after the prompt-submit hooks,
 	// with the locked chat. Its error is returned as is and sends nothing.
@@ -716,7 +720,7 @@ func (p *Server) CreateChat(ctx context.Context, opts CreateOptions) (database.C
 	var loop *forkLoop
 	// A subagent's first message comes from its parent's model, not a user.
 	if !opts.ParentChatID.Valid {
-		contentParts, loop, err = p.forkLoopCommand(contentParts)
+		contentParts, loop, err = p.forkLoopCommandFrom(forkCreateOrigin(ctx, opts), contentParts)
 		if err != nil {
 			return database.Chat{}, err
 		}
@@ -801,6 +805,7 @@ func (p *Server) CreateChat(ctx context.Context, opts CreateOptions) (database.C
 	}
 	initialMessages = append(initialMessages, systemMessage(workspaceAwarenessContent, opts.ModelConfigID))
 	if len(contentParts) > 0 {
+		contentParts = p.forkStampCreateOrigins(ctx, opts, submittedParts, contentParts)
 		userContent, marshalErr := chatprompt.MarshalParts(contentParts)
 		if marshalErr != nil {
 			return database.Chat{}, xerrors.Errorf("marshal initial user content: %w", marshalErr)
@@ -1059,6 +1064,8 @@ type SubmitToolResultsOptions struct {
 	UserID        uuid.UUID
 	ModelConfigID uuid.UUID
 	Results       []codersdk.ToolResult
+	// Fork: see [chatstate.ForkCheckToolResultsMessage].
+	AssistantMessageID *int64
 }
 
 // ToolResultValidationError indicates the submitted tool results

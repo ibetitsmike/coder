@@ -50,6 +50,9 @@ const composer = () => {
 		addFileReference: (_ref: FileReferenceData) => {
 			chips += 1;
 		},
+		addInlineComment: () => {
+			chips += 1;
+		},
 		insertSkill: () => {
 			chips += 1;
 		},
