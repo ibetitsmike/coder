@@ -557,6 +557,11 @@ func (f forkQueryMetricsStore) ListChatNestedCalls(ctx context.Context, arg fork
 	return f.s.ListChatNestedCalls(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) ListChatNestedCallTouchedPaths(ctx context.Context, arg forkdb.ListChatNestedCallTouchedPathsParams) ([][]string, error) {
+	defer f.observe(ctx, "ListChatNestedCallTouchedPaths", time.Now())
+	return f.s.ListChatNestedCallTouchedPaths(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) ListChatNestedCallEvents(ctx context.Context, arg forkdb.ListChatNestedCallEventsParams) ([]forkdb.ChatNestedCallEvent, error) {
 	defer f.observe(ctx, "ListChatNestedCallEvents", time.Now())
 	return f.s.ListChatNestedCallEvents(ctx, arg)

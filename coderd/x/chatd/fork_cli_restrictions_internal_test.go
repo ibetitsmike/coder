@@ -351,8 +351,10 @@ func TestForkCLIDispatchParityStandalone(t *testing.T) {
 
 // Scoped rules are prompt text, not a restriction: a call to a matching path
 // runs the same on both paths. A rule attaches on a later turn from the
-// transcript's file tool calls, and the CLI writes no transcript row, so a
-// script's call never attaches one. Persisting script calls is #729.
+// transcript's file tool calls and from the paths the journal recorded for
+// the bash calls in the transcript. The CLI writes no transcript row, and
+// this call has no journal and no bash call, so it attaches no rule.
+// TestForkCLITouchedPathsNextTurn covers the journaled path.
 func TestForkCLIDispatchParityScopedRules(t *testing.T) {
 	t.Parallel()
 

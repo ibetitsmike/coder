@@ -493,7 +493,7 @@ func (p *Server) buildTurnEnvironment(
 
 		agent = p.forkWorktreeAgent(ctx, chat, agent)
 		var resolveErr error
-		instruction, workspaceSkills, resolveErr = p.resolveTurnWorkspaceContext(ctx, chat, agent, touchedFilePaths(promptRows)...)
+		instruction, workspaceSkills, resolveErr = p.forkResolveTurnWorkspaceContext(ctx, chat, agent, promptRows)
 		if resolveErr != nil {
 			return turnEnvironment{}, resolveErr
 		}
