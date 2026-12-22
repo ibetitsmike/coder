@@ -50,6 +50,7 @@ type process struct {
 	startedAt  int64
 	exitedAt   *int64
 	done       chan struct{} // closed when process exits
+	fork       *forkJob      // nil unless the start asked for a shell
 }
 
 // info returns a snapshot of the process state.
@@ -66,6 +67,8 @@ func (p *process) info() workspacesdk.ProcessInfo {
 		ExitCode:   p.exitCode,
 		StartedAt:  p.startedAt,
 		ExitedAt:   p.exitedAt,
+
+		ForkProcessJob: p.forkStatus(),
 	}
 }
 
@@ -94,6 +97,7 @@ type manager struct {
 	updateEnv  func(current []string) (updated []string, err error)
 	workingDir func() string
 	envInfo    usershell.EnvInfoer
+	fork       forkManager
 }
 
 // newManager creates a new process manager.
@@ -147,7 +151,7 @@ func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, 
 	// all processes. context.Background() is the parent so
 	// the process is not tied to any HTTP request.
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := m.execer.CommandContext(ctx, "sh", "-c", req.Command)
+	cmd := m.forkCommand(ctx, req, &fork)
 	cmd.Dir = m.resolveWorkingDirectory(req.WorkDir)
 	cmd.Stdin = nil
 	cmd.SysProcAttr = procSysProcAttr()
@@ -192,7 +196,7 @@ func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, 
 	}
 	fork.apply(cmd)
 
-	if err := cmd.Start(); err != nil {
+	if err := fork.start(cmd); err != nil {
 		cancel()
 		return nil, xerrors.Errorf("start process: %w", err)
 	}
@@ -210,6 +214,7 @@ func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, 
 		running:    true,
 		startedAt:  now.Unix(),
 		done:       make(chan struct{}),
+		fork:       fork.job,
 	}
 	if req.TimeoutMs > 0 {
 		proc.waitUntil = now.Add(time.Duration(req.TimeoutMs) * time.Millisecond)
@@ -228,7 +233,7 @@ func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, 
 	m.mu.Unlock()
 
 	go func() {
-		err := cmd.Wait()
+		err := m.forkWait(proc)
 		exitedAt := m.clock.Now().Unix()
 
 		proc.mu.Lock()

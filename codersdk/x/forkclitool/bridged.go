@@ -74,6 +74,8 @@ func (s BridgedStart) Validate() error {
 		return xerrors.New("a background process cannot have a timeout")
 	case s.Process.TimeoutMs < 0:
 		return xerrors.New("the process timeout cannot be negative")
+	case CheckShell(s.Process.Shell) != nil:
+		return CheckShell(s.Process.Shell)
 	case s.TTLMS <= 0 || s.TTLMS > MaxBridgedTTL.Milliseconds():
 		return xerrors.Errorf("the TTL must be between 1 ms and %s", MaxBridgedTTL)
 	case s.Limits.MaxRequestBytes <= 0 || s.Limits.MaxRequestBytes > MaxBridgedFrameBytes,
@@ -129,6 +131,10 @@ type BridgedStarted struct {
 	// chat of the request and ToolCallID as the process ID.
 	LaunchDigest string `json:"launch_digest,omitempty"`
 	Error        *Error `json:"error,omitempty"`
+	// Shell is the shell that runs the process, set only when the start
+	// set ProcessRequest.Shell, because a server from before #723 refuses
+	// an answer with a field it does not know.
+	Shell string `json:"shell,omitempty"`
 }
 
 // BridgedLaunch returns the Launch of s for chat chatID.
