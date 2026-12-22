@@ -5,9 +5,12 @@ package coderd_test
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +21,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
@@ -48,9 +52,8 @@ func newNestedCallsFixture(t *testing.T) nestedCallsFixture {
 	}
 }
 
-func (f nestedCallsFixture) begin(ctx context.Context, t *testing.T, msgID int64) (forkclijournal.Start, int64) {
-	t.Helper()
-	s := forkclijournal.Start{
+func (f nestedCallsFixture) start(msgID int64) forkclijournal.Start {
+	return forkclijournal.Start{
 		Key: forkclitool.JournalKey{
 			OrganizationID:     f.chat.OrganizationID,
 			ChatID:             f.chat.ID,
@@ -64,6 +67,11 @@ func (f nestedCallsFixture) begin(ctx context.Context, t *testing.T, msgID int64
 		Input:     json.RawMessage(`{"q":"x"}`),
 		Owner:     uuid.New(),
 	}
+}
+
+func (f nestedCallsFixture) begin(ctx context.Context, t *testing.T, msgID int64) (forkclijournal.Start, int64) {
+	t.Helper()
+	s := f.start(msgID)
 	claim, err := f.journal.Begin(ctx, s)
 	require.NoError(t, err)
 	return s, claim.Fence
@@ -152,6 +160,7 @@ func TestForkChatNestedCallsBadRequest(t *testing.T) {
 	base := "/api/v2/chats/fork/" + f.chat.ID.String() + "/nested-calls"
 	for _, query := range []string{
 		"?limit=0", "?limit=201", "?limit=2147483648", "?limit=x", "?page=!", "?page=e30",
+		"?min_message_id=0", "?min_message_id=x", "?before_message_id=-1", "?before_message_id=",
 		"/watch", "/watch?after=-1", "/watch?after=x",
 	} {
 		res, err := f.client.Request(ctx, http.MethodGet, base+query, nil)
@@ -161,6 +170,142 @@ func TestForkChatNestedCallsBadRequest(t *testing.T) {
 	}
 	_, err := f.client.ChatNestedCalls(ctx, f.chat.ID, codersdk.ChatNestedCallsRequest{Limit: forkclijournal.MaxSnapshotLimit})
 	require.NoError(t, err)
+
+	// A token from before the page order held the message ID, and bounds next
+	// to a token, would read the wrong page, so both are refused.
+	old := base64.RawURLEncoding.EncodeToString([]byte(`{"c":1,"t":"2026-01-01T00:00:00Z","r":"` + uuid.NewString() + `"}`))
+	_, err = f.client.ChatNestedCalls(ctx, f.chat.ID, codersdk.ChatNestedCallsRequest{Page: old})
+	requireNestedCallsBadRequest(t, err, "Invalid page.")
+	f.begin(ctx, t, f.msg.ID)
+	f.begin(ctx, t, f.msg.ID)
+	page, err := f.client.ChatNestedCalls(ctx, f.chat.ID, codersdk.ChatNestedCallsRequest{Limit: 1})
+	require.NoError(t, err)
+	require.NotEmpty(t, page.NextPage)
+	for _, req := range []codersdk.ChatNestedCallsRequest{
+		{Page: page.NextPage, MinMessageID: 1}, {Page: page.NextPage, BeforeMessageID: 1},
+	} {
+		_, err = f.client.ChatNestedCalls(ctx, f.chat.ID, req)
+		requireNestedCallsBadRequest(t, err, "Invalid message bound.")
+	}
+}
+
+func requireNestedCallsBadRequest(t *testing.T, err error, message string) {
+	t.Helper()
+	var sdkErr *codersdk.Error
+	require.ErrorAs(t, err, &sdkErr)
+	require.Equal(t, http.StatusBadRequest, sdkErr.StatusCode())
+	require.Equal(t, message, sdkErr.Message)
+}
+
+// TestForkChatNestedCallsBounds checks that the pages of a bounded read keep
+// its bounds, and that a watch after its cursor still sends the events of
+// calls outside them.
+func TestForkChatNestedCallsBounds(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	f := newNestedCallsFixture(t)
+	msgs := []int64{f.msg.ID}
+	for range 2 {
+		msgs = append(msgs, dbgen.ChatMessage(t, f.db, database.ChatMessage{ChatID: f.chat.ID, Role: database.ChatMessageRoleAssistant}).ID)
+	}
+	want := map[int64][]uuid.UUID{}
+	for _, id := range []int64{msgs[2], msgs[0], msgs[1], msgs[0], msgs[1], msgs[2]} {
+		s, _ := f.begin(ctx, t, id)
+		want[id] = append(want[id], s.Key.RequestID)
+	}
+
+	read := func(req codersdk.ChatNestedCallsRequest) []uuid.UUID {
+		var got []uuid.UUID
+		for {
+			page, err := f.client.ChatNestedCalls(ctx, f.chat.ID, req)
+			require.NoError(t, err)
+			for _, c := range page.Calls {
+				got = append(got, c.Key.RequestID)
+			}
+			if page.NextPage == "" {
+				return got
+			}
+			req = codersdk.ChatNestedCallsRequest{Page: page.NextPage, Limit: req.Limit}
+		}
+	}
+	require.Equal(t, slices.Concat(want[msgs[0]], want[msgs[1]], want[msgs[2]]), read(codersdk.ChatNestedCallsRequest{Limit: 1}))
+	require.Equal(t, slices.Concat(want[msgs[1]], want[msgs[2]]), read(codersdk.ChatNestedCallsRequest{MinMessageID: msgs[1], Limit: 1}))
+	require.Equal(t, slices.Concat(want[msgs[0]], want[msgs[1]]), read(codersdk.ChatNestedCallsRequest{BeforeMessageID: msgs[2], Limit: 1}))
+	require.Equal(t, want[msgs[1]], read(codersdk.ChatNestedCallsRequest{MinMessageID: msgs[1], BeforeMessageID: msgs[2], Limit: 1}))
+
+	snap, err := f.client.ChatNestedCalls(ctx, f.chat.ID, codersdk.ChatNestedCallsRequest{MinMessageID: msgs[2]})
+	require.NoError(t, err)
+	require.EqualValues(t, 6, snap.Cursor)
+	older, _ := f.begin(ctx, t, msgs[0])
+	events, closer, err := f.client.WatchChatNestedCalls(ctx, f.chat.ID, snap.Cursor)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = closer.Close() })
+	require.Equal(t, older.Key, testutil.RequireReceive(ctx, t, events).Event.Key)
+}
+
+// TestForkChatNestedCallsWatchCall checks that the call of an event is the
+// call a snapshot returns, with stored secrets redacted and flags kept,
+// after the payload purge too, and that the largest one fits the client's
+// read limit.
+func TestForkChatNestedCallsWatchCall(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	f := newNestedCallsFixture(t)
+
+	// HTML characters take six bytes each on the wire, so these payloads of
+	// almost the stored limits make the largest event.
+	var want []string
+	for _, input := range []string{
+		`{"question":"Key?","secret":true,"token":"sk-marker"}`,
+		`{"q":"` + strings.Repeat("<", 63<<10) + `"}`,
+	} {
+		s := f.start(f.msg.ID)
+		s.Input = json.RawMessage(input)
+		claim, err := f.journal.Begin(ctx, s)
+		require.NoError(t, err)
+		require.NoError(t, f.journal.Finish(ctx, s.Key, claim.Fence, forkclitool.CallResult{
+			Version: forkclitool.Version, RequestID: s.Key.RequestID, ToolID: s.ToolID,
+			Status: forkclitool.CallCompleted, Content: []forkclitool.Content{{Type: "text", Text: strings.Repeat("<", 42<<10)}},
+		}))
+		want = append(want, s.Key.RequestID.String())
+	}
+
+	check := func() []codersdk.ChatNestedCall {
+		snap, err := f.client.ChatNestedCalls(ctx, f.chat.ID, codersdk.ChatNestedCallsRequest{})
+		require.NoError(t, err)
+		require.Len(t, snap.Calls, len(want))
+		events, closer, err := f.client.WatchChatNestedCalls(ctx, f.chat.ID, 0)
+		require.NoError(t, err)
+		defer closer.Close()
+		for i := range want {
+			require.Equal(t, want[i], snap.Calls[i].Key.RequestID.String())
+			started := testutil.RequireReceive(ctx, t, events)
+			require.Nil(t, started.Call, "a later event in the same read carries the call")
+			finished := testutil.RequireReceive(ctx, t, events)
+			require.NotNil(t, finished.Call)
+			// The two routes indent JSON differently.
+			listed, err := json.Marshal(snap.Calls[i])
+			require.NoError(t, err)
+			sent, err := json.Marshal(finished.Call)
+			require.NoError(t, err)
+			require.JSONEq(t, string(listed), string(sent))
+		}
+		return snap.Calls
+	}
+	calls := check()
+	require.JSONEq(t, `{"question":"Key?","secret":true,"token":"[REDACTED]"}`, string(calls[0].Input))
+	require.Len(t, calls[1].Result.Content, 1, "the large result is stored")
+	require.Greater(t, len(calls[1].Input), 63<<10, "the large input is stored")
+
+	fdb, err := forkdb.From(f.db)
+	require.NoError(t, err)
+	_, err = fdb.PurgeChatNestedCallPayloads(ctx, forkdb.PurgeChatNestedCallPayloadsParams{Before: time.Now().Add(time.Hour), LimitCount: 10})
+	require.NoError(t, err)
+	for _, c := range check() {
+		require.Empty(t, c.Input)
+		require.Equal(t, forkclitool.CallCompleted, c.Result.Status)
+		require.Empty(t, c.Result.Content)
+	}
 }
 
 // TestForkChatNestedCallsPermission checks that a member of the same
