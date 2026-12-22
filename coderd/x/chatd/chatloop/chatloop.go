@@ -1319,9 +1319,9 @@ func (b *toolBatch) run(ctx context.Context, localToolCalls []fantasy.ToolCallCo
 			}
 			toolSpan.End(toolSpanError(execErr, executions[i].content))
 		}()
-		callCtx := ctx
+		callCtx := forkBillingContext(ctx, &executions[i].interval)
 		if b.opts.ToolCallContext != nil {
-			callCtx = b.opts.ToolCallContext(ctx, tc)
+			callCtx = b.opts.ToolCallContext(callCtx, tc)
 		}
 		executions[i].content, execErr = b.runOne(callCtx, tc, startRun)
 	}
