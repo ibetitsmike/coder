@@ -90,6 +90,9 @@ func (api *API) handleStartProcess(rw http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if !forkCheckStart(ctx, rw, req) {
+		return
+	}
 
 	chat, _ := agentchat.FromContext(ctx)
 	id := chat.ToolCallID
@@ -129,6 +132,7 @@ func (api *API) handleStartProcess(rw http.ResponseWriter, r *http.Request) {
 	httpapi.Write(ctx, rw, http.StatusOK, workspacesdk.StartProcessResponse{
 		ID:      proc.id,
 		Started: true,
+		Shell:   proc.forkShell(),
 	})
 }
 
@@ -219,8 +223,10 @@ func (api *API) handleProcessOutput(rw http.ResponseWriter, r *http.Request) {
 		Running:   info.Running,
 		ExitCode:  info.ExitCode,
 		Command:   info.Command,
-		TimedOut:  info.Running && !proc.waitUntil.IsZero() && !api.manager.clock.Now().Before(proc.waitUntil),
+		TimedOut:  info.Running && info.ExitCode == nil && !proc.waitUntil.IsZero() && !api.manager.clock.Now().Before(proc.waitUntil),
 		Canceled:  proc.canceled.Load(),
+
+		ForkProcessJob: info.ForkProcessJob,
 	})
 }
 
