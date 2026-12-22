@@ -1,0 +1,136 @@
+package chatd
+
+import (
+	"context"
+	"strconv"
+
+	"charm.land/fantasy"
+	"github.com/google/uuid"
+	"golang.org/x/xerrors"
+
+	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
+	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+)
+
+// forkCLIControlNamespace names the request IDs of server control actions,
+// so a retry of the same bash call claims the same journal row.
+var forkCLIControlNamespace = uuid.MustParse("6f0c2a52-8a43-4c1e-9d7b-3c1f5e2a9b40")
+
+// forkCLIControlRequestID is the request ID of the control action that the
+// bash call bashCallID of the assistant message runs. It is the same on
+// every attempt of the call.
+func forkCLIControlRequestID(chatID uuid.UUID, assistantMessageID int64, bashCallID string) uuid.UUID {
+	return uuid.NewSHA1(forkCLIControlNamespace, []byte(chatID.String()+"/"+strconv.FormatInt(assistantMessageID, 10)+"/"+bashCallID))
+}
+
+// forkCLIControlDeferred are the server control actions that do not run
+// through the control path yet, because each one pauses, ends or redirects
+// the turn in a way the bash call cannot carry.
+var forkCLIControlDeferred = map[string]bool{
+	askUserQuestionToolName: true,
+	"propose_plan":          true,
+	newContextToolName:      true,
+	workflowReportToolName:  true,
+}
+
+// forkCLIControlCall is one persisted bash call that the server runs as a
+// control action.
+type forkCLIControlCall struct {
+	// Shell is the server's record of the turn's workspace shell now.
+	Shell forkCLIShellState
+	// Call is the bash call as the step committed it, with the input that
+	// its pre tool use hooks left.
+	Call fantasy.ToolCallContent
+	// ToolID, when set, is the tool the step admitted the call to. A
+	// decision that binds another tool refuses the call.
+	ToolID string
+	// Journal is the scope of the bash call. Its key names Call.
+	Journal *forkCLIJournalScope
+	// Publish receives the parts the tool streams, addressed to the bash
+	// call.
+	Publish func(codersdk.ChatMessageRole, codersdk.ChatMessagePart)
+	// Billing receives the run under BillingIndex, the place of the bash
+	// call in its step.
+	Billing      chatloop.ToolBillingRecorder
+	BillingIndex int
+}
+
+// control runs one bash call that admitShell routes to a server control
+// action. No grant authorizes it: the server decides the persisted call
+// again on the current tools and policy, without hooks, and refuses it when
+// the decision no longer names a server control action. A script never
+// reaches this path, and it runs without a workspace. After that decision
+// it is a dispatched call: the journal claim, the pre tool use hooks under
+// the bound tool's name, the run, the post tool use hooks and the record of
+// the outcome. The request ID is forkCLIControlRequestID of the bash call,
+// so a retry replays the recorded outcome and runs no hook.
+func (d *forkCLIDispatcher) control(ctx context.Context, c forkCLIControlCall) forkCLIOutcome {
+	result := forkclitool.CallResult{Version: forkclitool.Version}
+	refuse := func(code forkclitool.ErrorCode, message string) forkCLIOutcome {
+		result.Status = forkclitool.CallError
+		result.Error = forkclitool.NewError(code, message)
+		return forkCLIOutcome{Result: result}
+	}
+	if c.Call.ToolName != forkCLIBashToolName || c.Call.ToolCallID == "" {
+		return refuse(forkclitool.ErrorInvalidInput, "the call is not a bash call")
+	}
+	journal, err := c.Journal.bind()
+	if err == nil && journal.Key.ProviderCallID != c.Call.ToolCallID {
+		err = xerrors.New("the journal scope names another bash call")
+	}
+	if err != nil {
+		d.Logger.Warn(ctx, "bind control action journal", slog.Error(err))
+		return refuse(forkclitool.ErrorInternal, "the call cannot be journaled")
+	}
+	result.RequestID = forkCLIControlRequestID(journal.Key.ChatID, journal.Key.AssistantMessageID, c.Call.ToolCallID)
+	input, err := forkCLIDecodeShellInput([]byte(c.Call.Input))
+	if err != nil {
+		return refuse(forkclitool.ErrorInvalidInput, "the bash input is not valid")
+	}
+	snap, err := d.snapshot()
+	if err != nil {
+		d.Logger.Warn(ctx, "read script tool catalog", slog.Error(err))
+		return refuse(forkclitool.ErrorInternal, "the tool catalog could not be read")
+	}
+	decision := snap.admitShell(c.Shell, input)
+	if decision.Kind == forkCLIForegroundRejected {
+		result.Status = forkclitool.CallError
+		result.Error = decision.Refusal
+		return forkCLIOutcome{Result: result}
+	}
+	result.ToolID = decision.Entry.ID
+	if c.ToolID != "" && c.ToolID != decision.Entry.ID {
+		return refuse(forkclitool.ErrorUnavailable, "the command no longer names the tool the step admitted")
+	}
+	if decision.Kind != forkCLIForegroundControl && decision.Kind != forkCLIForegroundBootstrap ||
+		decision.Route != forkCLIControlServer {
+		return refuse(forkclitool.ErrorUnavailable, "the command is not a server control action")
+	}
+	if forkCLIControlDeferred[decision.Entry.Name] {
+		return refuse(forkclitool.ErrorUnavailable, decision.Entry.Name+" cannot run from bash yet")
+	}
+	inv := forkCLIInvocation{RequestID: result.RequestID, ToolID: decision.Entry.ID, Input: decision.Input}
+	return d.run(ctx, snap, decision.Entry, inv, nil, journal, forkCLIRunOptions{
+		Publish:      forkCLIReaddressParts(c.Publish, inv.RequestID.String(), c.Call),
+		Billing:      c.Billing,
+		BillingIndex: c.BillingIndex,
+	})
+}
+
+// forkCLIReaddressParts publishes the parts of the inner call, which carry
+// its request ID, as parts of the bash call that ran it. Other parts pass
+// as they are.
+func forkCLIReaddressParts(publish func(codersdk.ChatMessageRole, codersdk.ChatMessagePart), innerID string, bash fantasy.ToolCallContent) func(codersdk.ChatMessageRole, codersdk.ChatMessagePart) {
+	if publish == nil {
+		return nil
+	}
+	return func(role codersdk.ChatMessageRole, part codersdk.ChatMessagePart) {
+		if part.ToolCallID == innerID {
+			part.ToolCallID = bash.ToolCallID
+			part.ToolName = bash.ToolName
+		}
+		publish(role, part)
+	}
+}
