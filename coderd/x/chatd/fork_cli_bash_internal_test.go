@@ -871,6 +871,36 @@ func TestForkCLIScriptRefused(t *testing.T) {
 		require.True(t, resp.IsError)
 		require.Equal(t, "the workspace is not available", resp.Content)
 	})
+
+	// A script admitted with a ready shell whose shell is gone by the run
+	// is refused with that shell's reason, as admission would refuse it,
+	// and starts nothing.
+	for name, shell := range map[string]forkCLIShellState{
+		"Stopped":  forkCLIShellStopped,
+		"Detached": forkCLIShellDetached,
+		"Unknown":  forkCLIShellUnknown,
+	} {
+		t.Run("Shell"+name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			h := newForkCLIScriptHarness(t, nil, nil)
+			call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+			turn := h.prepared.forkCLI
+			require.True(t, turn.isScriptCall(call))
+			stepCtx := h.step(ctx, call)
+
+			turn.shell = shell
+			require.False(t, turn.isScriptCall(call))
+			resp := h.run(stepCtx, uuid.New(), call)
+
+			require.True(t, resp.IsError)
+			require.Equal(t, forkCLINoShellError(shell).Error(), resp.Content)
+			counts := h.agent.counts()
+			require.Zero(t, counts.dials)
+			require.Zero(t, counts.starts)
+			require.Empty(t, counts.launched)
+		})
+	}
 }
 
 func forkCLIScriptToolResult(id, name string) fantasy.ToolResultContent {

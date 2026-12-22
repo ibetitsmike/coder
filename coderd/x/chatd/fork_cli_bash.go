@@ -216,7 +216,8 @@ func (t *forkCLITurn) isScriptCall(call fantasy.ToolCallContent) bool {
 // run runs one script bash call as an execute call whose process is
 // started through the bridge. The call's pre tool use hooks ran when the
 // step was committed, and its input is the input the hooks admitted. The
-// call is decided again on the current tools and policy, without hooks.
+// call is decided again on the current tools, policy and shell state,
+// without hooks, and a refusal answers with the reason admission gives.
 //
 // Tool access lasts as long as this call: the bridge closes when execute
 // returns, even when the command keeps running. A script error that fails
@@ -231,7 +232,11 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	if err := st.hooks.admit(input); err != nil {
 		return fantasy.NewTextErrorResponse(err.Error())
 	}
-	if st.turn.snap.admitShell(st.turn.shell, input).Kind != forkCLIForegroundScript {
+	switch decision := st.turn.snap.admitShell(st.turn.shell, input); decision.Kind {
+	case forkCLIForegroundScript:
+	case forkCLIForegroundRejected:
+		return fantasy.NewTextErrorResponse(decision.Refusal.Error())
+	default:
 		return fantasy.NewTextErrorResponse("bash is not available in this chat yet")
 	}
 	id, ok := workspacesdk.ToolCallIDFromContext(ctx)
