@@ -182,7 +182,7 @@ func (s *taskStarter) forkExecuteCLIControl(
 		}
 	}
 
-	result := forkCLIReplayedToolResult(call, forkCLILifecycleUncertain(out.Result))
+	result := forkCLIReplayedToolResult(call, forkCLILifecycleUncertain(forkCLIControlStatus(out.Result)))
 	hookResults := out.HookResults
 	postErr := out.Err
 	if out.claimed {
