@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -47,10 +48,14 @@ type forkCLIParkOptions struct {
 	other bool
 	// wrap wraps the store of the server.
 	wrap func(database.Store) database.Store
-	// ready makes the workspace that conn binds ready: its latest build
-	// started and its agent is connected, so the server's shell state of
-	// the turn is ready. Without it a bound chat's shell is unknown.
+	// ready makes the workspace that conn binds ready: its latest start
+	// build succeeded, so the server's shell state of the turn is ready.
+	// Without it a bound chat's build is pending and its shell is
+	// building.
 	ready bool
+	// agent is the connection state of the bound agent's row. The shell
+	// state ignores it, and conn decides the connection.
+	agent forkCLIAgentStatus
 	// control runs the turn's server control actions with this journal
 	// scope, and the turn's tools bind under forkCLIBuiltinOnly.
 	control *forkCLIJournalScope
@@ -144,7 +149,7 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 			return opts.conn, func() {}, nil
 		}
 		if opts.ready {
-			forkCLIMakeReady(t, db, build, agent)
+			forkCLIMakeReady(t, db, build, agent, opts.agent)
 			server.agentInactiveDisconnectTimeout = time.Hour
 		}
 	}
@@ -753,17 +758,53 @@ func TestForkCLITurnGate(t *testing.T) {
 	_, err = failing.forkWithCLITurn(ctx, nil, turnEnvironment{cleanup: func() { cleaned = true }})
 	require.Error(t, err)
 	require.True(t, cleaned)
+
+	// A failed read of the shell state fails the turn and releases the
+	// environment too.
+	cleaned = false
+	readErr := xerrors.New("boom")
+	var builds atomic.Int32
+	unread := &Server{
+		db: forkCLIShellStore{builds: &builds, err: readErr},
+		forkCLITurnSource: func(context.Context, *turnEnvironment) (*forkCLITurn, error) {
+			return &forkCLITurn{}, nil
+		},
+	}
+	chat := database.Chat{ID: uuid.New(), WorkspaceID: uuid.NullUUID{UUID: uuid.New(), Valid: true}}
+	workspace := &turnWorkspaceContext{server: unread, chatStateMu: &sync.Mutex{}, currentChat: &chat}
+	_, err = unread.forkWithCLITurn(ctx, workspace, turnEnvironment{cleanup: func() { cleaned = true }})
+	require.ErrorIs(t, err, readErr)
+	require.True(t, cleaned)
+	require.Equal(t, int32(1), builds.Load())
 }
 
-// forkCLIMakeReady completes the start build's job and connects its agent.
-func forkCLIMakeReady(t *testing.T, db database.Store, build database.WorkspaceBuild, agent database.WorkspaceAgent) {
+// forkCLIAgentStatus is the connection state of an agent row.
+type forkCLIAgentStatus int
+
+const (
+	forkCLIAgentConnected forkCLIAgentStatus = iota
+	forkCLIAgentDisconnected
+	forkCLIAgentConnecting
+)
+
+// forkCLIMakeReady completes the start build's job and sets the agent row
+// to status.
+func forkCLIMakeReady(t *testing.T, db database.Store, build database.WorkspaceBuild, agent database.WorkspaceAgent, status forkCLIAgentStatus) {
 	t.Helper()
 	ctx := testutil.Context(t, testutil.WaitShort)
 	now := dbtime.Now()
+	at := func(at time.Time) sql.NullTime { return sql.NullTime{Time: at, Valid: true} }
 	require.NoError(t, db.UpdateProvisionerJobWithCompleteByID(ctx, database.UpdateProvisionerJobWithCompleteByIDParams{
-		ID: build.JobID, UpdatedAt: now, CompletedAt: sql.NullTime{Time: now, Valid: true},
+		ID: build.JobID, UpdatedAt: now, CompletedAt: at(now),
 	}))
-	require.NoError(t, db.UpdateWorkspaceAgentConnectionByID(ctx, database.UpdateWorkspaceAgentConnectionByIDParams{
-		ID: agent.ID, FirstConnectedAt: sql.NullTime{Time: now, Valid: true}, LastConnectedAt: sql.NullTime{Time: now, Valid: true}, UpdatedAt: now,
-	}))
+	connection := database.UpdateWorkspaceAgentConnectionByIDParams{ID: agent.ID, UpdatedAt: now}
+	switch status {
+	case forkCLIAgentConnected:
+		connection.FirstConnectedAt, connection.LastConnectedAt = at(now), at(now)
+	case forkCLIAgentDisconnected:
+		connection.FirstConnectedAt, connection.LastConnectedAt = at(now.Add(-time.Hour)), at(now.Add(-time.Hour))
+		connection.DisconnectedAt = at(now)
+	case forkCLIAgentConnecting:
+	}
+	require.NoError(t, db.UpdateWorkspaceAgentConnectionByID(ctx, connection))
 }

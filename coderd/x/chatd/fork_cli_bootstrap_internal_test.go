@@ -36,8 +36,8 @@ func requireForkCLIBootstrap(t *testing.T, decision forkCLIForegroundDecision, t
 }
 
 // TestForkCLIBootstrapAdmitted admits one literal list_templates or
-// read_template call in the foreground in every turn that has no shell, and takes it as a script
-// when the turn has a ready shell.
+// read_template call in the foreground on the server in every shell
+// state, a ready shell included.
 func TestForkCLIBootstrapAdmitted(t *testing.T) {
 	t.Parallel()
 	positive := int64(5000)
@@ -46,9 +46,10 @@ func TestForkCLIBootstrapAdmitted(t *testing.T) {
 		extra []string
 		shell forkCLIShellState
 		setup func(*forkCLIDispatcher)
-		ready bool
 	}{
-		{name: "Ready", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellReady, ready: true},
+		{name: "Ready", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellReady},
+		{name: "Building", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellBuilding},
+		{name: "BuildFailed", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellBuildFailed},
 		{name: "Detached", shell: forkCLIShellDetached},
 		{name: "Unknown", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellUnknown},
 		{name: "Stopped", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellStopped},
@@ -87,11 +88,7 @@ func TestForkCLIBootstrapAdmitted(t *testing.T) {
 				snap, err := d.snapshot()
 				require.NoError(t, err)
 				decision := forkCLITestAdmitBootstrap(t, snap, turn.shell, tc.command, tc.async)
-				if turn.ready {
-					require.Equal(t, forkCLIForegroundScript, decision.Kind)
-				} else {
-					requireForkCLIBootstrap(t, decision, tc.tool, tc.input)
-				}
+				requireForkCLIBootstrap(t, decision, tc.tool, tc.input)
 				requireForkCLINoneRan(t, tools)
 			})
 		}
@@ -377,12 +374,13 @@ func TestForkCLIBootstrapTurns(t *testing.T) {
 		shell forkCLIShellState
 		// code is the refusal, or empty for a bootstrap call.
 		code forkclitool.ErrorCode
-		// script is whether a ready shell takes the call.
-		script bool
+		// hasShell is whether the turn has a ready shell. The call still
+		// runs on the server.
+		hasShell bool
 	}{
 		{name: "DetachedRoot", shell: forkCLIShellDetached, chat: func(t *testing.T) database.Chat { return rootChat(t, "", false) }},
 		{name: "AttachedRootStopped", shell: forkCLIShellStopped, chat: func(*testing.T) database.Chat { return f.root }},
-		{name: "AttachedRootReady", shell: forkCLIShellReady, script: true, chat: func(*testing.T) database.Chat { return f.root }},
+		{name: "AttachedRootReady", shell: forkCLIShellReady, hasShell: true, chat: func(*testing.T) database.Chat { return f.root }},
 		// A root agent without a shell bootstraps even when its workspace
 		// shell is ready.
 		{name: "NoShellRootAgent", shell: forkCLIShellReady, chat: func(t *testing.T) database.Chat { return rootChat(t, "no-shell", true) }},
@@ -433,14 +431,14 @@ func TestForkCLIBootstrapTurns(t *testing.T) {
 				case tc.code != "":
 					requireForkCLIRejected(t, decision, tc.code)
 					require.NotContains(t, entries, call.tool)
-				case tc.script:
-					require.Equal(t, forkCLIForegroundScript, decision.Kind, call.tool)
 				default:
 					requireForkCLIBootstrap(t, decision, call.tool, call.input)
 				}
 			}
-			if tc.code == "" && !tc.script {
-				require.False(t, snap.permitsShell() && tc.shell == forkCLIShellReady)
+			if tc.code == "" {
+				require.Equal(t, tc.hasShell, snap.permitsShell() && tc.shell == forkCLIShellReady)
+			}
+			if tc.code == "" && !tc.hasShell {
 				// No other workspace tool runs without a shell.
 				if _, ok := entries["read_file"]; ok {
 					other := snap.admitShell(tc.shell, forkCLIShellInput{Command: "coder tool read_file --path a.txt", Description: "test"})

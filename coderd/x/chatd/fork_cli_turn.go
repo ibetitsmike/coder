@@ -45,7 +45,14 @@ func (p *Server) forkWithCLITurn(ctx context.Context, workspace *turnWorkspaceCo
 		return turnEnvironment{}, err
 	}
 	if turn != nil {
-		turn.shell = p.forkCLIShell(ctx, workspace)
+		shell, err := p.forkCLIShell(ctx, workspace)
+		if err != nil {
+			if env.cleanup != nil {
+				env.cleanup()
+			}
+			return turnEnvironment{}, err
+		}
+		turn.shell = shell
 	}
 	env.forkCLI = turn
 	return env, nil

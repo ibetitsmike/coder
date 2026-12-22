@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
@@ -127,4 +128,98 @@ func TestForkCLIControlStepArchive(t *testing.T) {
 	require.Contains(t, string(results[0].Result), interruptedToolResultErrorMessage)
 	require.NotContains(t, f.toolEvents(), forkCLIToolEvent(agenthooks.EventPostToolUse, forkCLIListTemplates))
 	require.Len(t, f.streams(), 1)
+}
+
+// TestForkCLIShellStepAgentRow runs a script in a chat whose start build
+// succeeded and whose connection works. The agent row's connection state
+// does not decide the shell, so the script reaches the script decision
+// whatever the row says, as native execute dials the agent whatever the
+// row says. A build that has not finished leaves the turn with no shell.
+func TestForkCLIShellStepAgentRow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		ready bool
+		agent forkCLIAgentStatus
+		want  string
+	}{
+		{name: "Connected", ready: true, agent: forkCLIAgentConnected, want: "bash is not available in this chat yet"},
+		{name: "Disconnected", ready: true, agent: forkCLIAgentDisconnected, want: "bash is not available in this chat yet"},
+		{name: "Connecting", ready: true, agent: forkCLIAgentConnecting, want: "bash is not available in this chat yet"},
+		{name: "Building", want: "the workspace is building"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newForkCLIParkFixture(t, forkCLIParkOptions{
+				conn:  &forkCLIParityConn{},
+				ready: tc.ready,
+				agent: tc.agent,
+				steps: [][]chattest.AnthropicChunk{forkCLIBashStep(t, "ls")},
+			})
+			f.wait(t, database.ChatStatusWaiting)
+			results := f.toolParts(t, codersdk.ChatMessagePartTypeToolResult)
+			require.Len(t, results, 1)
+			require.Contains(t, string(results[0].Result), tc.want)
+		})
+	}
+}
+
+// TestForkCLIShellStepBuildReadFails fails the build read of the shell
+// state. The turn's preparation fails and retries, so a read that fails
+// once still runs the step with the state of the next read, and a read
+// that always fails ends the turn with an error and no model request.
+func TestForkCLIShellStepBuildReadFails(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		failures int32
+		status   database.ChatStatus
+	}{
+		{name: "Once", failures: 1, status: database.ChatStatusWaiting},
+		{name: "Always", status: database.ChatStatusError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var builds atomic.Int32
+			f := newForkCLIParkFixture(t, forkCLIParkOptions{
+				conn:  &forkCLIParityConn{},
+				ready: true,
+				steps: [][]chattest.AnthropicChunk{forkCLIBashStep(t, "ls")},
+				wrap: func(db database.Store) database.Store {
+					return forkCLIShellStore{Store: db, builds: &builds, err: xerrors.New("boom"), failures: tc.failures}
+				},
+			})
+			f.wait(t, tc.status)
+			require.GreaterOrEqual(t, builds.Load(), int32(2))
+			if tc.status == database.ChatStatusError {
+				require.Empty(t, f.streams())
+				return
+			}
+			results := f.toolParts(t, codersdk.ChatMessagePartTypeToolResult)
+			require.Len(t, results, 1)
+			require.Contains(t, string(results[0].Result), "bash is not available in this chat yet")
+		})
+	}
+}
+
+// TestForkCLIControlStepBootstrapReady runs one literal list_templates
+// through bash in a chat whose shell is ready. The server runs it as a
+// bootstrap call, with its hooks and its journal row, and the workspace
+// connection is never used.
+func TestForkCLIControlStepBootstrapReady(t *testing.T) {
+	t.Parallel()
+	conn := &forkCLIParityConn{}
+	f := newForkCLIParkFixture(t, forkCLIParkOptions{
+		authz:   true,
+		conn:    conn,
+		ready:   true,
+		control: forkCLIControlScope(),
+		steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIControlCommand)},
+	})
+	f.wait(t, database.ChatStatusWaiting)
+	require.Len(t, f.streams(), 2)
+	require.Equal(t, forkCLIControlEvents, f.toolEvents())
+	require.Len(t, f.toolParts(t, codersdk.ChatMessagePartTypeToolResult), 1)
+	f.requireControlRow(t, forkclitool.EventCompleted)
+	require.Empty(t, conn.recorded())
 }

@@ -90,13 +90,16 @@ func TestForkCLIPreflightShellStates(t *testing.T) {
 		{name: "Detached", shell: forkCLIShellDetached, refusals: forkCLIShellRefusals("unavailable: this chat has no workspace attached, so bash runs only literal coder tool commands that need no shell")},
 		{name: "Stopped", shell: forkCLIShellStopped, refusals: forkCLIShellRefusals("unavailable: the workspace is stopped")},
 		{name: "Unknown", shell: forkCLIShellUnknown, refusals: forkCLIShellRefusals("unavailable: the workspace shell is not available")},
+		{name: "Building", shell: forkCLIShellBuilding, refusals: forkCLIShellRefusals("unavailable: the workspace is building")},
+		{name: "BuildFailed", shell: forkCLIShellBuildFailed, refusals: forkCLIShellRefusals("unavailable: the last workspace build failed")},
 		{name: "Unrecognized", shell: forkCLIShellState("ready "), refusals: forkCLIShellRefusals("unavailable: the workspace shell is not available")},
 	}
 	commands := []struct {
 		name    string
 		command string
 		// kind is the decision without a shell. A ready shell takes every
-		// command that is not a control action as a script.
+		// command that is not a control action or a literal bootstrap call
+		// as a script.
 		kind  forkCLIForegroundKind
 		route forkCLIControlRoute
 		id    string
@@ -122,7 +125,7 @@ func TestForkCLIPreflightShellStates(t *testing.T) {
 				plan := f.snap.preflightShell(ctx, f.hooks, state.shell, call)
 
 				kind := tc.kind
-				if state.ready && kind != forkCLIForegroundControl {
+				if state.ready && kind != forkCLIForegroundControl && kind != forkCLIForegroundBootstrap {
 					kind = forkCLIForegroundScript
 				}
 				route, id := tc.route, tc.id
@@ -166,6 +169,8 @@ func TestForkCLIPreflightBootstrapRefusals(t *testing.T) {
 		{name: "Detached", shell: forkCLIShellDetached, text: "unavailable: this chat has no workspace attached"},
 		{name: "Stopped", shell: forkCLIShellStopped, text: "unavailable: the workspace is stopped"},
 		{name: "Unknown", shell: forkCLIShellUnknown, text: "unavailable: the workspace shell is not available"},
+		{name: "Building", shell: forkCLIShellBuilding, text: "unavailable: the workspace is building"},
+		{name: "BuildFailed", shell: forkCLIShellBuildFailed, text: "unavailable: the last workspace build failed"},
 	}
 	commands := []struct {
 		name    string
@@ -209,10 +214,15 @@ func TestForkCLIPreflightBootstrapRefusals(t *testing.T) {
 				require.Empty(t, f.consumer.recorded())
 				requireForkCLINoneRan(t, f.tools)
 
-				// A ready shell takes every one of them as a script.
+				// A ready shell keeps the literal call's own refusal and takes
+				// every other command as a script.
 				ready := f.snap.preflightShell(ctx, f.hooks, forkCLIShellReady, call)
-				require.Nil(t, ready.Preflight.Result)
-				require.Equal(t, forkCLIForegroundScript, ready.Decision.Kind)
+				if tc.refusal != "" {
+					requireForkCLIPlanRefused(t, call, ready, tc.refusal)
+				} else {
+					require.Nil(t, ready.Preflight.Result)
+					require.Equal(t, forkCLIForegroundScript, ready.Decision.Kind)
+				}
 			})
 		}
 	}

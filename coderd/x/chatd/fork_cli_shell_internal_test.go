@@ -12,30 +12,35 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/xerrors"
 
-	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/testutil"
-	"github.com/coder/quartz"
 )
 
 // forkCLIShellStore counts the build reads of forkCLIShell and fails them
-// with err when it is set.
+// with err when it is set: every read when failures is zero, else the
+// first failures reads.
 type forkCLIShellStore struct {
 	database.Store
-	builds *atomic.Int32
-	err    error
+	builds   *atomic.Int32
+	err      error
+	failures int32
 }
 
 func (s forkCLIShellStore) GetLatestWorkspaceBuildWithStatusByWorkspaceID(ctx context.Context, workspaceID uuid.UUID) (database.GetLatestWorkspaceBuildWithStatusByWorkspaceIDRow, error) {
-	s.builds.Add(1)
-	if s.err != nil {
+	n := s.builds.Add(1)
+	if s.err != nil && (s.failures == 0 || n <= s.failures) {
 		return database.GetLatestWorkspaceBuildWithStatusByWorkspaceIDRow{}, s.err
 	}
 	return s.Store.GetLatestWorkspaceBuildWithStatusByWorkspaceID(ctx, workspaceID)
 }
+
+func (s forkCLIShellStore) ForkUnwrap() database.Store { return s.Store }
+
+func (forkCLIShellStore) ForkWrap(inner forkdb.Store) forkdb.Store { return inner }
 
 // forkCLISeedShell creates a workspace whose latest build has transition,
 // with job and agent as the build's job and agent.
@@ -71,15 +76,19 @@ func forkCLISeedShell(
 	return workspace, agent
 }
 
-// TestForkCLIShell maps the chat's binding, the latest build of its
-// workspace and the agent row the step loaded to the shell state, with no
-// query for a chat without a workspace and one for a bound chat.
+// TestForkCLIShell maps the chat's binding and the latest build of its
+// workspace to the shell state, with no query for a chat without a
+// workspace and one for a bound chat. The agent row never matters, and a
+// failed read is an error.
 func TestForkCLIShell(t *testing.T) {
 	t.Parallel()
 	now := dbtime.Now()
 	at := func(at time.Time) sql.NullTime { return sql.NullTime{Time: at, Valid: true} }
-	done := database.ProvisionerJob{StartedAt: at(now.Add(-time.Minute)), CompletedAt: at(now)}
-	connected := database.WorkspaceAgent{FirstConnectedAt: at(now.Add(-time.Minute)), LastConnectedAt: at(now)}
+	started := at(now.Add(-time.Minute))
+	done := database.ProvisionerJob{StartedAt: started, CompletedAt: at(now)}
+	failed := database.ProvisionerJob{StartedAt: started, CompletedAt: at(now), Error: sql.NullString{String: "boom", Valid: true}}
+	canceled := database.ProvisionerJob{StartedAt: started, CompletedAt: at(now), CanceledAt: at(now)}
+	disconnected := database.WorkspaceAgent{FirstConnectedAt: started, LastConnectedAt: started, DisconnectedAt: at(now)}
 	cases := []struct {
 		name       string
 		detached   bool
@@ -87,64 +96,50 @@ func TestForkCLIShell(t *testing.T) {
 		transition database.WorkspaceTransition
 		job        database.ProvisionerJob
 		agent      database.WorkspaceAgent
-		// load is whether the step loaded the agent row for the workspace.
-		load bool
-		// otherAgent is whether the loaded row is of another workspace.
-		otherAgent bool
-		err        error
-		want       forkCLIShellState
+		// bound is whether the chat is bound to the build's agent.
+		bound   bool
+		readErr error
+		want    forkCLIShellState
 	}{
 		{name: "Detached", detached: true, want: forkCLIShellDetached},
-		{name: "Ready", transition: database.WorkspaceTransitionStart, job: done, agent: connected, load: true, want: forkCLIShellReady},
-		{name: "AgentNotLoaded", transition: database.WorkspaceTransitionStart, job: done, agent: connected, want: forkCLIShellUnknown},
-		{name: "AgentOfOtherWorkspace", transition: database.WorkspaceTransitionStart, job: done, agent: connected, load: true, otherAgent: true, want: forkCLIShellUnknown},
-		{name: "AgentConnecting", transition: database.WorkspaceTransitionStart, job: done, load: true, want: forkCLIShellUnknown},
-		{
-			name: "AgentDisconnected", transition: database.WorkspaceTransitionStart, job: done, load: true, want: forkCLIShellUnknown,
-			agent: database.WorkspaceAgent{FirstConnectedAt: connected.FirstConnectedAt, LastConnectedAt: connected.LastConnectedAt, DisconnectedAt: at(now)},
-		},
-		{
-			name: "AgentInactive", transition: database.WorkspaceTransitionStart, job: done, load: true, want: forkCLIShellUnknown,
-			agent: database.WorkspaceAgent{FirstConnectedAt: at(now.Add(-time.Hour)), LastConnectedAt: at(now.Add(-time.Hour))},
-		},
-		{name: "BuildPending", transition: database.WorkspaceTransitionStart, agent: connected, load: true, want: forkCLIShellUnknown},
-		{name: "BuildRunning", transition: database.WorkspaceTransitionStart, job: database.ProvisionerJob{StartedAt: done.StartedAt}, agent: connected, load: true, want: forkCLIShellUnknown},
-		{
-			name: "BuildFailed", transition: database.WorkspaceTransitionStart, agent: connected, load: true, want: forkCLIShellUnknown,
-			job: database.ProvisionerJob{StartedAt: done.StartedAt, CompletedAt: done.CompletedAt, Error: sql.NullString{String: "boom", Valid: true}},
-		},
-		{name: "Stopped", transition: database.WorkspaceTransitionStop, job: done, load: true, want: forkCLIShellStopped},
-		{name: "Stopping", transition: database.WorkspaceTransitionStop, job: database.ProvisionerJob{StartedAt: done.StartedAt}, load: true, want: forkCLIShellUnknown},
-		{name: "DeleteBuilt", transition: database.WorkspaceTransitionDelete, job: done, load: true, want: forkCLIShellDetached},
-		{name: "Deleted", workspace: database.WorkspaceTable{Deleted: true}, transition: database.WorkspaceTransitionStart, job: done, agent: connected, load: true, want: forkCLIShellDetached},
-		{name: "ReadFails", transition: database.WorkspaceTransitionStart, job: done, agent: connected, load: true, err: xerrors.New("boom"), want: forkCLIShellUnknown},
+		{name: "Ready", transition: database.WorkspaceTransitionStart, job: done, want: forkCLIShellReady},
+		{name: "ReadyAgentDisconnected", transition: database.WorkspaceTransitionStart, job: done, agent: disconnected, bound: true, want: forkCLIShellReady},
+		{name: "BuildPending", transition: database.WorkspaceTransitionStart, bound: true, want: forkCLIShellBuilding},
+		{name: "BuildRunning", transition: database.WorkspaceTransitionStart, job: database.ProvisionerJob{StartedAt: started}, bound: true, want: forkCLIShellBuilding},
+		{name: "BuildCanceling", transition: database.WorkspaceTransitionStart, job: database.ProvisionerJob{StartedAt: started, CanceledAt: at(now)}, bound: true, want: forkCLIShellBuilding},
+		{name: "BuildFailedBound", transition: database.WorkspaceTransitionStart, job: failed, bound: true, want: forkCLIShellReady},
+		{name: "BuildFailedUnbound", transition: database.WorkspaceTransitionStart, job: failed, want: forkCLIShellBuildFailed},
+		{name: "BuildCanceledBound", transition: database.WorkspaceTransitionStart, job: canceled, bound: true, want: forkCLIShellReady},
+		{name: "BuildCanceledUnbound", transition: database.WorkspaceTransitionStart, job: canceled, want: forkCLIShellBuildFailed},
+		{name: "Stopped", transition: database.WorkspaceTransitionStop, job: done, bound: true, want: forkCLIShellStopped},
+		{name: "Stopping", transition: database.WorkspaceTransitionStop, job: database.ProvisionerJob{StartedAt: started}, bound: true, want: forkCLIShellBuilding},
+		{name: "DeleteBuilt", transition: database.WorkspaceTransitionDelete, job: done, want: forkCLIShellDetached},
+		{name: "Deleted", workspace: database.WorkspaceTable{Deleted: true}, transition: database.WorkspaceTransitionStart, job: done, bound: true, want: forkCLIShellDetached},
+		{name: "ReadFails", transition: database.WorkspaceTransitionStart, job: done, bound: true, readErr: xerrors.New("boom")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			db, _ := dbtestutil.NewDB(t)
 			var builds atomic.Int32
-			server := &Server{
-				db:                             forkCLIShellStore{Store: db, builds: &builds, err: tc.err},
-				logger:                         slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
-				clock:                          quartz.NewReal(),
-				agentInactiveDisconnectTimeout: 30 * time.Second,
-			}
+			server := &Server{db: forkCLIShellStore{Store: db, builds: &builds, err: tc.readErr}}
 			chat := database.Chat{ID: uuid.New()}
 			workspaceCtx := &turnWorkspaceContext{server: server, chatStateMu: &sync.Mutex{}, currentChat: &chat}
 			if !tc.detached {
 				workspace, agent := forkCLISeedShell(t, db, tc.workspace, tc.transition, tc.job, tc.agent)
 				chat.WorkspaceID = uuid.NullUUID{UUID: workspace.ID, Valid: true}
-				if tc.load {
-					workspaceCtx.agent, workspaceCtx.agentLoaded = agent, true
-					workspaceCtx.cachedWorkspaceID = chat.WorkspaceID
-					if tc.otherAgent {
-						workspaceCtx.cachedWorkspaceID = uuid.NullUUID{UUID: uuid.New(), Valid: true}
-					}
+				if tc.bound {
+					chat.AgentID = uuid.NullUUID{UUID: agent.ID, Valid: true}
 				}
 			}
 			ctx := testutil.Context(t, testutil.WaitShort)
-			require.Equal(t, tc.want, server.forkCLIShell(ctx, workspaceCtx))
+			shell, err := server.forkCLIShell(ctx, workspaceCtx)
+			if tc.readErr != nil {
+				require.ErrorIs(t, err, tc.readErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.want, shell)
 			wantBuilds := int32(1)
 			if tc.detached {
 				wantBuilds = 0

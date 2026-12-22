@@ -13,14 +13,18 @@ import (
 
 // forkCLIShellState is the server's record of whether the turn's workspace
 // can run the bash command in a compatible shell. Only the server sets it,
-// never the model. The zero value is unknown and fails closed.
+// never the model. The zero value is unknown and fails closed. Building
+// covers a build that has not finished, and build failed a failed or
+// canceled build with no agent bound to the chat.
 type forkCLIShellState string
 
 const (
-	forkCLIShellUnknown  forkCLIShellState = ""
-	forkCLIShellReady    forkCLIShellState = "ready"
-	forkCLIShellDetached forkCLIShellState = "detached"
-	forkCLIShellStopped  forkCLIShellState = "stopped"
+	forkCLIShellUnknown     forkCLIShellState = ""
+	forkCLIShellReady       forkCLIShellState = "ready"
+	forkCLIShellDetached    forkCLIShellState = "detached"
+	forkCLIShellStopped     forkCLIShellState = "stopped"
+	forkCLIShellBuilding    forkCLIShellState = "building"
+	forkCLIShellBuildFailed forkCLIShellState = "build_failed"
 )
 
 type forkCLIForegroundKind int
@@ -40,14 +44,15 @@ const (
 	// the only foreground command of the bash call.
 	forkCLIForegroundControl
 	// forkCLIForegroundBootstrap is one literal call of a bootstrap tool
-	// that the server answers in the foreground when the turn has no shell,
-	// so a chat without a workspace can pick a template to create one.
+	// that the server answers in the foreground in every shell state, so a
+	// chat without a workspace can pick a template to create one.
 	forkCLIForegroundBootstrap
 )
 
-// forkCLIBootstrapTools are the workspace tools a turn without a shell may
-// call. They read only the templates the server offers the chat's owner, so
-// a chat without a workspace can pick one before create_workspace.
+// forkCLIBootstrapTools are the tools the server runs for one literal call
+// in every shell state. They read only the templates the server offers the
+// chat's owner, so a chat without a workspace can pick one before
+// create_workspace. A script that calls them still runs in the shell.
 var forkCLIBootstrapTools = map[string]bool{"list_templates": true, "read_template": true}
 
 // forkCLIControlRoute is where an admitted control action runs.
@@ -90,9 +95,10 @@ func forkCLIRejectForeground(err error) forkCLIForegroundDecision {
 // background. Every other command goes to the shell when the turn may use a
 // ready one, and is refused otherwise, so nothing falls through to the host.
 // A command over the size bound is refused before any parse, even with a
-// shell, so it is never a script that hides a control action. Without a
-// shell, the bootstrap tool is admitted under the same rules as a control
-// action when the turn offers it and lets scripts call it.
+// shell, so it is never a script that hides a control action. One literal
+// call of a bootstrap tool is admitted under the same rules as a control
+// action in every shell state, when the turn offers it and lets scripts
+// call it.
 func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLIShellInput) forkCLIForegroundDecision {
 	if len(input.Command) > forkclicommand.MaxCommandBytes {
 		return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorTooLarge,
@@ -144,7 +150,7 @@ func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLI
 	entry := s.catalog.Entries[i]
 	route, control := s.controlRoute(i)
 	if !control {
-		if hasShell {
+		if hasShell && !s.bootstrapCandidate(input) {
 			return forkCLIForegroundDecision{Kind: forkCLIForegroundScript, Invocation: invocation}
 		}
 		if !forkclitool.Disposition(entry.Disposition).Listed() {
@@ -227,7 +233,8 @@ func (s *forkCLISnapshot) controlRoute(i int) (forkCLIControlRoute, bool) {
 	}
 }
 
-// isBootstrap reports whether entry i is an active built-in bootstrap tool. The caller has bound the entry by its unique name and checked that
+// isBootstrap reports whether entry i is an active built-in bootstrap
+// tool. The caller has bound the entry by its unique name and checked that
 // the dispatcher does not refuse it, which refuses a builtin the turn does
 // not offer, a name a client tool shares and a standalone tool.
 func (s *forkCLISnapshot) isBootstrap(i int) bool {

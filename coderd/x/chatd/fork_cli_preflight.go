@@ -89,24 +89,25 @@ func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShell
 }
 
 // admitShell is admitForeground with the reason a turn that offers a shell
-// cannot use it. A call that a ready shell would take as a script is refused
-// with the state of the workspace shell. The ready decision only picks the message and
-// admits nothing. Discovery, control actions and bootstrap calls, which
-// need no shell, are decided as before. A literal bootstrap call that is
-// refused keeps its own refusal, because a shell would not fix it.
+// cannot use it. A call that a ready shell would take as a script is
+// refused with the state of the workspace shell. The ready decision only
+// picks the message and admits nothing. Discovery, control actions and
+// bootstrap calls, which need no shell, are decided as before. A literal
+// bootstrap call is never a script, so a refused one keeps its own
+// refusal, because a shell would not fix it.
 func (s *forkCLISnapshot) admitShell(shell forkCLIShellState, input forkCLIShellInput) forkCLIForegroundDecision {
 	decision := s.admitForeground(shell, input)
 	if decision.Kind != forkCLIForegroundRejected || shell == forkCLIShellReady || !s.permitsShell() {
 		return decision
 	}
-	if s.admitForeground(forkCLIShellReady, input).Kind != forkCLIForegroundScript || s.bootstrapCandidate(input) {
+	if s.admitForeground(forkCLIShellReady, input).Kind != forkCLIForegroundScript {
 		return decision
 	}
 	return forkCLIRejectForeground(forkCLINoShellError(shell))
 }
 
 // bootstrapCandidate reports whether input is one literal call of the
-// bootstrap tool that admitForeground decides without a shell: a bound,
+// bootstrap tool that admitForeground runs on the server: a bound,
 // listed and active built-in bootstrap tool, with --json read from neither
 // stdin nor a file. It admits nothing.
 func (s *forkCLISnapshot) bootstrapCandidate(input forkCLIShellInput) bool {
@@ -158,6 +159,12 @@ func forkCLINoShellError(shell forkCLIShellState) *forkclitool.Error {
 		return forkclitool.NewError(forkclitool.ErrorUnavailable, "the workspace is stopped"+rest)
 	case forkCLIShellDetached:
 		return forkclitool.NewError(forkclitool.ErrorUnavailable, "this chat has no workspace attached"+rest)
+	case forkCLIShellBuilding:
+		return forkclitool.NewError(forkclitool.ErrorUnavailable,
+			"the workspace is building"+rest+". Try again when the build finishes.")
+	case forkCLIShellBuildFailed:
+		return forkclitool.NewError(forkclitool.ErrorUnavailable,
+			"the last workspace build failed"+rest+". Start or create the workspace.")
 	default:
 		return forkclitool.NewError(forkclitool.ErrorUnavailable, "the workspace shell is not available"+rest)
 	}
