@@ -108,7 +108,7 @@ const CONTEXT_BOUNDARY_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /** Tools that need the user's attention or record a transcript boundary. */
-const UNCOLLAPSIBLE_TOOLS: ReadonlySet<string> = new Set([
+export const UNCOLLAPSIBLE_TOOLS: ReadonlySet<string> = new Set([
 	"ask_user_question",
 	"propose_plan",
 	"open_preview",
