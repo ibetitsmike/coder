@@ -45,6 +45,9 @@ type forkCLIControlCall struct {
 	// call in its step.
 	Billing      chatloop.ToolBillingRecorder
 	BillingIndex int
+	// Schedule, when set, places the inner call among the other calls of
+	// the step, as a script's coordinator places its calls.
+	Schedule forkCLIScheduler
 }
 
 // control runs one bash call that admitShell routes to a server control
@@ -104,16 +107,17 @@ func (d *forkCLIDispatcher) control(ctx context.Context, c forkCLIControlCall) f
 		return refuse(forkclitool.ErrorUnavailable, "the command is not a server control action")
 	}
 	inv := forkCLIInvocation{RequestID: result.RequestID, ToolID: decision.Entry.ID, Input: decision.Input}
+	literal := decision.Kind == forkCLIForegroundLiteral || decision.Kind == forkCLIForegroundBootstrap
 	publish := forkCLIReaddressParts(c.Publish, inv.RequestID.String(), c.Call)
-	if decision.Kind == forkCLIForegroundLiteral {
+	if literal {
 		publish = forkCLIDropToolResult(c.Publish, inv.RequestID.String(), c.Call)
 	}
-	out := d.run(ctx, snap, decision.Entry, inv, nil, journal, forkCLIRunOptions{
+	out := d.run(ctx, snap, decision.Entry, inv, c.Schedule, journal, forkCLIRunOptions{
 		Publish:      publish,
 		Billing:      c.Billing,
 		BillingIndex: c.BillingIndex,
 	})
-	if decision.Kind == forkCLIForegroundLiteral {
+	if literal {
 		output := decision.Options.Output
 		out.literal = &output
 	}

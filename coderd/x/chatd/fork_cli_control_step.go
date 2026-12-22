@@ -45,7 +45,9 @@ func forkCLIControlUnsupported(prepared turnEnvironment, name string) string {
 // forkExecuteCLIControl runs the one unanswered bash call of a step that
 // the step's admission left for a server control action, and commits its
 // result. handled is false when the step is not such a step, so
-// executeLocalTools runs it as upstream does.
+// executeLocalTools runs it as upstream does. A literal or bootstrap call
+// is not a control action here: it runs inside the step beside its
+// siblings, through forkCLIScriptStep.run.
 //
 // The bash pre tool use hooks ran when the step was committed. The call is
 // decided again on the current tools and policy, without hooks. Then the
@@ -69,7 +71,7 @@ func (s *taskStarter) forkExecuteCLIControl(
 	turn := prepared.forkCLI
 	if turn == nil || turn.control == nil || len(decision.localToolCalls) != 1 ||
 		decision.localToolCalls[0].ToolName != forkCLIBashToolName || !forkCLITurnHasBash(prepared) ||
-		turn.isScriptCall(decision.localToolCalls[0]) {
+		turn.isScriptCall(decision.localToolCalls[0]) || turn.isLiteralCall(decision.localToolCalls[0]) {
 		return false, nil
 	}
 	call := decision.localToolCalls[0]
@@ -150,10 +152,8 @@ func (s *taskStarter) forkExecuteCLIControl(
 	}
 
 	var out forkCLIOutcome
-	var wall time.Duration
 	for busy := 0; ; busy++ {
 		fence.Reset()
-		start := s.opts.Clock.Now()
 		out = dispatcher.control(ctx, forkCLIControlCall{
 			Shell:   turn.shell,
 			Call:    call,
@@ -161,7 +161,6 @@ func (s *taskStarter) forkExecuteCLIControl(
 			Publish: attempt.publish,
 			Billing: billing,
 		})
-		wall = s.opts.Clock.Since(start)
 		if fenceErr := fence.Err(); fenceErr != nil {
 			return true, normalizeTaskTransitionError(fenceErr, "claim control action")
 		}
@@ -183,9 +182,6 @@ func (s *taskStarter) forkExecuteCLIControl(
 	}
 
 	result := forkCLIReplayedToolResult(call, forkCLILifecycleUncertain(out.Result))
-	if out.literal != nil {
-		result = forkCLILiteralResult(call, *out.literal, out.Result, wall)
-	}
 	hookResults := out.HookResults
 	postErr := out.Err
 	if out.claimed {
