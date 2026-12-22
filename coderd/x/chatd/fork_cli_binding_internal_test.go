@@ -217,9 +217,9 @@ func TestForkCLIGrantDigest(t *testing.T) {
 	})
 }
 
-// TestForkCLIGrantBeforeJournal shows that a call refused for its grant, its
-// binding or an unreadable catalog never reaches the journal, so it can
-// neither record a row nor read a stored result.
+// TestForkCLIGrantBeforeJournal shows that a call refused for its grant or
+// its binding never reaches the journal, so it can neither record a row nor
+// read a stored result.
 func TestForkCLIGrantBeforeJournal(t *testing.T) {
 	t.Parallel()
 
@@ -273,6 +273,8 @@ func TestForkCLIGrantBeforeJournal(t *testing.T) {
 		require.Empty(t, second.calls())
 	})
 
+	// A schema that stops encoding refuses its tool, which changes the
+	// digest, so the earlier grant no longer holds.
 	t.Run("UnreadableSchema", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
@@ -287,8 +289,8 @@ func TestForkCLIGrantBeforeJournal(t *testing.T) {
 		d.Env.Tools = []fantasy.AgentTool{broken}
 
 		_, err := d.mintGrant(d.now().Add(time.Hour))
-		require.Error(t, err)
-		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorInternal)
+		require.NoError(t, err)
+		requireForkCLIError(t, c.Call(ctx, inv), forkclitool.CallError, forkclitool.ErrorGrantExpired)
 		_, ok := f.row(ctx, t, inv.RequestID)
 		require.False(t, ok)
 		require.Empty(t, tool.calls())

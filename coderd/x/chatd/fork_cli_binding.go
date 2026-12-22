@@ -1,17 +1,20 @@
 package chatd
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
 
+	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/x/chatd/mcpclient"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/quartz"
@@ -100,6 +103,33 @@ func (d *forkCLIDispatcher) checkGrant(grant forkclitool.Grant) *forkclitool.Err
 	return nil
 }
 
+// forkCLISchemaWarnings holds the IDs of tools whose schema failure is
+// logged. A dispatcher holds it by pointer, because the dispatcher is
+// copied by value for every bash call.
+type forkCLISchemaWarnings struct {
+	mu  sync.Mutex
+	ids map[string]struct{}
+}
+
+func newForkCLISchemaWarnings() *forkCLISchemaWarnings {
+	return &forkCLISchemaWarnings{ids: map[string]struct{}{}}
+}
+
+// first reports whether the schema failure of the tool is not logged yet,
+// and marks it logged. A nil set reports true every time.
+func (w *forkCLISchemaWarnings) first(id string) bool {
+	if w == nil {
+		return true
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, ok := w.ids[id]; ok {
+		return false
+	}
+	w.ids[id] = struct{}{}
+	return true
+}
+
 // snapshot reads the turn's tools and classifies every listed tool once.
 func (d *forkCLIDispatcher) snapshot() (*forkCLISnapshot, error) {
 	env := d.Env
@@ -144,11 +174,19 @@ func (d *forkCLIDispatcher) snapshot() (*forkCLISnapshot, error) {
 			snap.refusals[i] = forkCLIUnavailableError(entry.Name)
 			continue
 		}
+		// A schema that does not encode refuses only its own tool, so one
+		// bad listing cannot fail every other call of the turn.
 		schema, err := forkCLIInputSchema(entry.Tool)
 		if err != nil {
-			return nil, xerrors.Errorf("input schema of %s: %w", entry.ID, err)
+			if d.schemaWarned.first(entry.ID) {
+				d.Logger.Warn(context.Background(), "script tool has no input schema",
+					slog.F("tool_id", entry.ID), slog.Error(err))
+			}
+			schema = nil
+			snap.refusals[i] = forkCLIUnavailableError(entry.Name)
+		} else {
+			snap.refusals[i] = d.decide(env, entry, schema)
 		}
-		snap.refusals[i] = d.decide(env, entry, schema)
 		authority := "script"
 		if refusal := snap.refusals[i]; refusal != nil {
 			authority = string(refusal.Code)
