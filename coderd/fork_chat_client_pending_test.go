@@ -252,9 +252,13 @@ func TestForkSubmitToolResultsClientPending(t *testing.T) {
 		c.requireNoRowArg(ctx, t)
 	})
 
-	// HookError answers the call in error and returns 204: the hooks get
-	// the context of the call, the result of the client is recorded once,
-	// and a second submission is refused without running the hooks again.
+	// HookError answers the call in error and returns 204. The hooks get
+	// the result of the client twice, in order: first as the result of the
+	// client tool sdk_tool, then as the result of execute, which runs even
+	// though the first group failed. Both carry the chat, the provider call
+	// ID and the response, and never the row args. The result of the
+	// client is recorded once, and a second submission is refused without
+	// running either group again.
 	t.Run("HookError", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
@@ -265,35 +269,39 @@ func TestForkSubmitToolResultsClientPending(t *testing.T) {
 		}))
 
 		require.NoError(t, c.submit(ctx, c.client, c.messageID))
-		// The hooks see the result of the client under the provider call
-		// ID, as a result of the execute tool, and never the row args.
-		request := testutil.RequireReceive(ctx, t, calls)
-		require.Equal(t, c.chat.ID, request.Meta.ChatID)
-		require.NotContains(t, string(request.Data), forkClientPendingRowArg)
-		var data agenthooks.PostToolUseData
-		require.NoError(t, json.Unmarshal(request.Data, &data))
-		require.Equal(t, c.callID, data.ToolUseID)
-		require.Equal(t, "execute", data.ToolName)
-		require.Contains(t, string(data.ToolResponse), "done")
+		for _, toolName := range []string{"sdk_tool", "execute"} {
+			request := testutil.RequireReceive(ctx, t, calls)
+			require.Equal(t, c.chat.ID, request.Meta.ChatID, toolName)
+			require.NotContains(t, string(request.Data), forkClientPendingRowArg, toolName)
+			var data agenthooks.PostToolUseData
+			require.NoError(t, json.Unmarshal(request.Data, &data))
+			require.Equal(t, toolName, data.ToolName)
+			require.Equal(t, c.callID, data.ToolUseID, toolName)
+			require.Contains(t, string(data.ToolResponse), "done", toolName)
+		}
+		require.Empty(t, calls, "each group of hooks runs once")
 		require.Equal(t, codersdk.ChatStatusError, c.status(ctx, t))
 		c.requireResult(ctx, t)
 
 		err := c.submit(ctx, c.client, c.messageID)
 		sdkErr := requireSDKError(t, err, http.StatusConflict)
 		require.NotContains(t, sdkErr.Error(), forkClientPendingRowArg)
-		require.Empty(t, calls, "the hooks must not run again")
+		require.Empty(t, calls, "neither group of hooks may run again")
 		c.requireResult(ctx, t)
 	})
 
-	// Closed interrupts the chat while the hooks of the submission run, so
-	// the submission loses and gets the closed conflict.
+	// Closed interrupts the chat while the first group of hooks, those of
+	// the client tool, runs. The execute hooks still run after it, and the
+	// finish then loses, so the submission gets the closed conflict.
 	t.Run("Closed", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
-		entered, release := make(chan struct{}, 1), make(chan struct{})
+		entered, release := make(chan string, 2), make(chan struct{})
 		var releaseOnce sync.Once
-		c := forkParkClientPending(t, "sdk_tool", forkClientPendingHooks(t, func(w http.ResponseWriter, r *http.Request, _ agenthooks.Request) {
-			entered <- struct{}{}
+		c := forkParkClientPending(t, "sdk_tool", forkClientPendingHooks(t, func(w http.ResponseWriter, r *http.Request, request agenthooks.Request) {
+			var data agenthooks.PostToolUseData
+			_ = json.Unmarshal(request.Data, &data)
+			entered <- data.ToolName
 			select {
 			case <-release:
 			case <-r.Context().Done():
@@ -307,11 +315,12 @@ func TestForkSubmitToolResultsClientPending(t *testing.T) {
 
 		errCh := make(chan error, 1)
 		go func() { errCh <- c.submit(ctx, c.client, c.messageID) }()
-		testutil.RequireReceive(ctx, t, entered)
+		require.Equal(t, "sdk_tool", testutil.RequireReceive(ctx, t, entered))
 		_, err := c.client.InterruptChat(ctx, c.chat.ID)
 		require.NoError(t, err)
 		releaseOnce.Do(func() { close(release) })
 
+		require.Equal(t, "execute", testutil.RequireReceive(ctx, t, entered))
 		err = testutil.RequireReceive(ctx, t, errCh)
 		sdkErr := requireSDKError(t, err, http.StatusConflict)
 		require.Equal(t, "The pending tool call was closed before its result was recorded.", sdkErr.Message)
