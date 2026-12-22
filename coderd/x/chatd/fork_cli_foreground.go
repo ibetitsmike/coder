@@ -267,24 +267,26 @@ func (s *forkCLISnapshot) controlRoute(i int) (forkCLIControlRoute, bool) {
 	}
 }
 
-// isBootstrap reports whether entry i is an active built-in bootstrap
-// tool. The caller has bound the entry by its unique name and checked that
-// the dispatcher does not refuse it, which refuses a builtin the turn does
-// not offer, a name a client tool shares and a standalone tool.
+// isBootstrap reports whether entry i is a built-in bootstrap tool. The
+// caller has bound the entry by its unique name and checked that the
+// dispatcher does not refuse it, which refuses a builtin the turn does not
+// offer, a name a client tool shares and a standalone tool. A deferred
+// entry counts, as on the script route: deferral only keeps a schema out
+// of the provider request, and the CLI has no find_tools to lift it.
 func (s *forkCLISnapshot) isBootstrap(i int) bool {
 	entry := s.catalog.Entries[i]
-	return forkCLIBootstrapTools[entry.Name] && entry.ID == string(forkCLISourceBuiltin)+":"+entry.Name && !entry.Deferred
+	return forkCLIBootstrapTools[entry.Name] && entry.ID == string(forkCLISourceBuiltin)+":"+entry.Name
 }
 
-// isServerLiteral reports whether entry i is an active workspace tool that
-// a script may call, built in or from an MCP server, which the server runs
+// isServerLiteral reports whether entry i is a workspace tool that a
+// script may call, built in or from an MCP server, which the server runs
 // for one literal foreground call. A workspace MCP tool runs from the
-// server through the agent connection, as read_file does. The caller
-// has bound the entry by its unique name and checked that the dispatcher
-// does not refuse it.
+// server through the agent connection, as read_file does. A deferred
+// entry counts, as in isBootstrap. The caller has bound the entry by its
+// unique name and checked that the dispatcher does not refuse it.
 func (s *forkCLISnapshot) isServerLiteral(i int) bool {
 	entry := s.catalog.Entries[i]
-	if entry.Disposition != forkCLIWorkspaceCLI || entry.Deferred || s.names[entry.Name] != 1 {
+	if entry.Disposition != forkCLIWorkspaceCLI || s.names[entry.Name] != 1 {
 		return false
 	}
 	switch entry.Source {

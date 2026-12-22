@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -80,10 +81,13 @@ type forkCLIParkOptions struct {
 	// mcp adds these MCP tools to the turn, and the turn classifies its
 	// tools as production does.
 	mcp []fantasy.AgentTool
+	// deferMCP keeps the mcp tools inactive but callable, as
+	// configureDeferredMCPToolSearch defers them before find_tools.
+	deferMCP bool
 	// workspaceMCP seeds a workspace MCP server of this name with one echo
 	// tool on the bound agent, so the chat pins it, and the turn classifies
-	// its tools as production does. The turn starts with the server's tools
-	// active, as after find_tools activated them.
+	// its tools as production does. The server's tools stay deferred, as in
+	// production when find_tools never activated them.
 	workspaceMCP string
 	// clientType is the chat's client type, the default when empty.
 	clientType database.ChatClientType
@@ -200,15 +204,25 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 			}
 			if opts.mcp != nil || opts.workspaceMCP != "" {
 				classify = forkCLIClassifyTool
-				env.Tools = append(env.Tools, opts.mcp...)
-				if env.ActiveTools != nil {
-					for _, tool := range opts.mcp {
+				if opts.deferMCP && len(env.ActiveTools) == 0 {
+					for _, tool := range env.Tools {
 						env.ActiveTools = append(env.ActiveTools, tool.Info().Name)
 					}
-					for name := range env.AllowInactiveTools {
-						if opts.workspaceMCP != "" && strings.HasPrefix(name, opts.workspaceMCP+"__") {
-							env.ActiveTools = append(env.ActiveTools, name)
-						}
+				}
+				env.Tools = append(env.Tools, opts.mcp...)
+				switch {
+				case opts.deferMCP:
+					allow := maps.Clone(env.AllowInactiveTools)
+					if allow == nil {
+						allow = make(map[string]bool)
+					}
+					for _, tool := range opts.mcp {
+						allow[tool.Info().Name] = true
+					}
+					env.AllowInactiveTools = allow
+				case env.ActiveTools != nil:
+					for _, tool := range opts.mcp {
+						env.ActiveTools = append(env.ActiveTools, tool.Info().Name)
 					}
 				}
 			}

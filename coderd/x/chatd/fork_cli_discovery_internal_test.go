@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -456,6 +457,94 @@ func TestForkCLILiteralStepWorkspaceMCP(t *testing.T) {
 			require.Equal(t, forkclitool.ExitOK, got.ExitCode, got.Output)
 			require.Contains(t, got.Output, "echoed")
 			require.Equal(t, []string{"mcp " + tool + ` {"q":1}`}, parity.recorded())
+		})
+	}
+}
+
+// TestForkCLILiteralStepDeferredMCP calls an org MCP tool and a workspace
+// MCP tool that find_tools never activated. The CLI has no find_tools, so
+// list shows both as deferred without pointing at it, and a literal call of
+// each runs on the server, with a ready shell and on an agent without the
+// bridged route alike.
+func TestForkCLILiteralStepDeferredMCP(t *testing.T) {
+	t.Parallel()
+	const (
+		orgTool       = "mcp_tool"
+		workspaceTool = "workspace__echo"
+	)
+	for _, unbridged := range []bool{false, true} {
+		name := "Ready"
+		if unbridged {
+			name = "Unbridged"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			parity := &forkCLIParityConn{}
+			var conn workspacesdk.AgentConn = parity
+			if unbridged {
+				conn = &forkCLIE2EUnbridgedConn{AgentConn: parity}
+			}
+			tool := forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool(orgTool), serverID: uuid.New()}
+			f := newForkCLIParkFixture(t, forkCLIParkOptions{
+				conn:         conn,
+				ready:        true,
+				control:      forkCLIControlScope(),
+				script:       true,
+				mcp:          []fantasy.AgentTool{tool},
+				deferMCP:     true,
+				workspaceMCP: "workspace",
+				steps: [][]chattest.AnthropicChunk{
+					forkCLIBashStep(t, "coder tool list"),
+					forkCLIBashStep(t, "coder tool list --output json"),
+					forkCLIBashStep(t, `coder tool `+orgTool+` --json '{"q":1}'`),
+					forkCLIBashStep(t, `coder tool `+workspaceTool+` --json '{"q":1}'`),
+				},
+			})
+			f.wait(t, database.ChatStatusWaiting)
+			require.Equal(t, []string{
+				forkCLIToolEvent(agenthooks.EventPreToolUse, chattool.ExecuteToolName),
+				forkCLIToolEvent(agenthooks.EventPostToolUse, chattool.ExecuteToolName),
+				forkCLIToolEvent(agenthooks.EventPreToolUse, chattool.ExecuteToolName),
+				forkCLIToolEvent(agenthooks.EventPostToolUse, chattool.ExecuteToolName),
+				forkCLIToolEvent(agenthooks.EventPreToolUse, chattool.ExecuteToolName),
+				forkCLIToolEvent(agenthooks.EventPreToolUse, orgTool),
+				forkCLIToolEvent(agenthooks.EventPostToolUse, orgTool),
+				forkCLIToolEvent(agenthooks.EventPostToolUse, chattool.ExecuteToolName),
+				forkCLIToolEvent(agenthooks.EventPreToolUse, chattool.ExecuteToolName),
+				forkCLIToolEvent(agenthooks.EventPreToolUse, workspaceTool),
+				forkCLIToolEvent(agenthooks.EventPostToolUse, workspaceTool),
+				forkCLIToolEvent(agenthooks.EventPostToolUse, chattool.ExecuteToolName),
+			}, f.toolEvents())
+
+			results := f.literalResults(t)
+			require.Len(t, results, 4)
+			for _, got := range results {
+				require.Equal(t, forkclitool.ExitOK, got.ExitCode, got.Output)
+			}
+			require.Contains(t, results[0].Output, orgTool)
+			require.Contains(t, results[0].Output, workspaceTool)
+			require.NotContains(t, results[0].Output, chattool.FindToolsName)
+			// The full list passes the script route's output limit, which
+			// cuts a long summary, so each entry is checked as text.
+			for _, name := range []string{orgTool, workspaceTool} {
+				_, entry, ok := strings.Cut(results[1].Output, `"name": "`+name+`"`)
+				require.True(t, ok, results[1].Output)
+				entry, _, _ = strings.Cut(entry, "}")
+				require.Contains(t, entry, `"deferred": true`, results[1].Output)
+			}
+			require.Contains(t, results[2].Output, "ran "+orgTool)
+			require.Contains(t, results[3].Output, "echoed")
+
+			var ids []string
+			for _, row := range f.controlRows(t) {
+				require.Equal(t, string(forkclitool.EventCompleted), row.State, row.ToolID)
+				ids = append(ids, row.ToolID)
+			}
+			require.Len(t, ids, 2)
+			require.Contains(t, ids, string(forkCLISourceWorkspaceMCP)+":workspace/"+workspaceTool)
+			require.True(t, slices.ContainsFunc(ids, func(id string) bool { return strings.HasPrefix(id, "mcp:") }), ids)
+			require.Equal(t, []string{`{"q":1}`}, tool.calls())
+			require.Equal(t, []string{"mcp " + workspaceTool + ` {"q":1}`}, parity.recorded())
 		})
 	}
 }

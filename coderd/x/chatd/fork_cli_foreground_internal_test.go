@@ -332,8 +332,8 @@ func TestForkCLIForegroundLiteral(t *testing.T) {
 }
 
 // TestForkCLIForegroundLiteralScope keeps every other tool off the literal
-// server route: a tool another source also names, a deferred one, and a
-// tool that a script may not call.
+// server route: a tool another source also names and a tool that a script
+// may not call.
 func TestForkCLIForegroundLiteralScope(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -345,10 +345,6 @@ func TestForkCLIForegroundLiteralScope(t *testing.T) {
 	}{
 		{name: "DuplicateName", command: "coder tool read_file --path a", rejected: true, setup: func(d *forkCLIDispatcher) {
 			d.Env.Tools = append(d.Env.Tools, newForkCLITestTool("read_file"))
-		}},
-		{name: "Deferred", command: "coder tool read_file --path a", setup: func(d *forkCLIDispatcher) {
-			d.Env.ActiveTools = []string{chattool.ExecuteToolName}
-			d.Env.AllowInactiveTools = map[string]bool{"read_file": true}
 		}},
 		{name: "AttachFile", command: `coder tool attach_file --json '{}'`},
 		{name: "Execute", command: "coder tool execute"},
@@ -375,9 +371,10 @@ func TestForkCLIForegroundLiteralScope(t *testing.T) {
 
 // TestForkCLIForegroundMCPLiteral admits one literal foreground call of a
 // tool from an MCP server on the server, in every shell state, under the ID
-// the dispatcher binds. That covers an MCP server the server connects to
-// and one on the workspace, which the server reaches through the agent
-// connection. A call with async_after_ms goes to a ready shell.
+// the dispatcher binds, whether find_tools activated it or not. That covers
+// an MCP server the server connects to and one on the workspace, which the
+// server reaches through the agent connection. A call with async_after_ms
+// goes to a ready shell.
 func TestForkCLIForegroundMCPLiteral(t *testing.T) {
 	t.Parallel()
 	positive := int64(5000)
@@ -389,30 +386,40 @@ func TestForkCLIForegroundMCPLiteral(t *testing.T) {
 		{"workspace_mcp_tool", forkCLISourceWorkspaceMCP},
 	} {
 		for _, shell := range []forkCLIShellState{forkCLIShellReady, forkCLIShellStopped, forkCLIShellDetached} {
-			t.Run(tool.name+"/"+string(shell), func(t *testing.T) {
-				t.Parallel()
-				d, tools := newForkCLIForegroundDispatcher(t, chattool.ExecuteToolName)
-				snap, err := d.snapshot()
-				require.NoError(t, err)
-				i := slices.IndexFunc(snap.catalog.Entries, func(e forkCLICatalogEntry) bool { return e.Name == tool.name })
-				require.GreaterOrEqual(t, i, 0)
-				id := snap.catalog.Entries[i].ID
-				require.True(t, strings.HasPrefix(id, string(tool.source)+":"), id)
-
-				decision := forkCLITestAdmit(t, d, shell, `coder tool `+tool.name+` --json '{"q":1}'`, nil)
-				require.Equal(t, forkCLIForegroundLiteral, decision.Kind)
-				require.Equal(t, forkCLIControlServer, decision.Route)
-				require.Equal(t, id, decision.Entry.ID)
-				require.JSONEq(t, `{"q":1}`, string(decision.Input))
-
-				async := forkCLITestAdmit(t, d, shell, `coder tool `+tool.name+` --json '{}'`, &positive)
-				if shell == forkCLIShellReady {
-					require.Equal(t, forkCLIForegroundScript, async.Kind)
-				} else {
-					requireForkCLIRejected(t, async, forkclitool.ErrorUnavailable)
+			for _, deferred := range []bool{false, true} {
+				name := tool.name + "/" + string(shell)
+				if deferred {
+					name += "/Deferred"
 				}
-				requireForkCLINoneRan(t, tools)
-			})
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+					d, tools := newForkCLIForegroundDispatcher(t, chattool.ExecuteToolName)
+					if deferred {
+						forkCLITestDefer(d, tool.name)
+					}
+					snap, err := d.snapshot()
+					require.NoError(t, err)
+					i := slices.IndexFunc(snap.catalog.Entries, func(e forkCLICatalogEntry) bool { return e.Name == tool.name })
+					require.GreaterOrEqual(t, i, 0)
+					require.Equal(t, deferred, snap.catalog.Entries[i].Deferred)
+					id := snap.catalog.Entries[i].ID
+					require.True(t, strings.HasPrefix(id, string(tool.source)+":"), id)
+
+					decision := forkCLITestAdmit(t, d, shell, `coder tool `+tool.name+` --json '{"q":1}'`, nil)
+					require.Equal(t, forkCLIForegroundLiteral, decision.Kind)
+					require.Equal(t, forkCLIControlServer, decision.Route)
+					require.Equal(t, id, decision.Entry.ID)
+					require.JSONEq(t, `{"q":1}`, string(decision.Input))
+
+					async := forkCLITestAdmit(t, d, shell, `coder tool `+tool.name+` --json '{}'`, &positive)
+					if shell == forkCLIShellReady {
+						require.Equal(t, forkCLIForegroundScript, async.Kind)
+					} else {
+						requireForkCLIRejected(t, async, forkclitool.ErrorUnavailable)
+					}
+					requireForkCLINoneRan(t, tools)
+				})
+			}
 		}
 	}
 }

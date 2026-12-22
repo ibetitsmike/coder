@@ -61,6 +61,14 @@ func TestForkCLIBootstrapAdmitted(t *testing.T) {
 		{name: "Deferred", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellReady, setup: func(d *forkCLIDispatcher) {
 			forkCLITestDefer(d, chattool.ExecuteToolName)
 		}},
+		// A deferred bootstrap tool is one, as on the script route, since the
+		// CLI has no find_tools to activate it.
+		{name: "DeferredTool", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellReady, setup: func(d *forkCLIDispatcher) {
+			forkCLITestDefer(d, forkCLIListTemplates, forkCLIReadTemplate)
+		}},
+		{name: "DeferredToolDetached", shell: forkCLIShellDetached, setup: func(d *forkCLIDispatcher) {
+			forkCLITestDefer(d, forkCLIListTemplates, forkCLIReadTemplate)
+		}},
 		{name: "ShellDenied", shell: forkCLIShellReady},
 	}
 	cases := []struct {
@@ -96,16 +104,19 @@ func TestForkCLIBootstrapAdmitted(t *testing.T) {
 	}
 }
 
-// forkCLITestDefer lists name but leaves it inactive until find_tools
-// activates it.
-func forkCLITestDefer(d *forkCLIDispatcher, name string) {
+// forkCLITestDefer lists names but leaves them inactive until find_tools
+// activates them.
+func forkCLITestDefer(d *forkCLIDispatcher, names ...string) {
 	d.Env.ActiveTools = []string{"computer"}
+	d.Env.AllowInactiveTools = make(map[string]bool, len(names))
+	for _, name := range names {
+		d.Env.AllowInactiveTools[name] = true
+	}
 	for _, tool := range d.Env.Tools {
-		if tool.Info().Name != name {
+		if !d.Env.AllowInactiveTools[tool.Info().Name] {
 			d.Env.ActiveTools = append(d.Env.ActiveTools, tool.Info().Name)
 		}
 	}
-	d.Env.AllowInactiveTools = map[string]bool{name: true}
 }
 
 // TestForkCLIBootstrapRejects refuses a list_templates call without a shell
@@ -182,7 +193,7 @@ func TestForkCLIBootstrapRejects(t *testing.T) {
 	}
 }
 
-// TestForkCLIBootstrapIdentity admits only the turn's one active built-in
+// TestForkCLIBootstrapIdentity admits only the turn's one built-in
 // list_templates that scripts may call. A tool of the same name from
 // another source, a tool the turn does not offer and a tool the turn
 // restricts are never a bootstrap call. An MCP tool of the name is a
@@ -245,9 +256,6 @@ func TestForkCLIBootstrapIdentity(t *testing.T) {
 		}},
 		{name: "NotOffered", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
 			delete(d.Env.BuiltinToolNames, forkCLIListTemplates)
-		}},
-		{name: "Deferred", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
-			forkCLITestDefer(d, forkCLIListTemplates)
 		}},
 		{name: "Inactive", code: forkclitool.ErrorUnknownTool, setup: func(d *forkCLIDispatcher) {
 			d.Env.ActiveTools = []string{"read_file", "create_workspace"}
