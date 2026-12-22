@@ -15,6 +15,7 @@ import (
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database"
@@ -205,7 +206,13 @@ func (p *Server) forkResultMedia(
 	cloned := map[int]bool{}
 	for k, c := range candidates {
 		result := c.result
-		if file, ok := data[c.fileID]; ok && notes[k] == "" {
+		file, ok := data[c.fileID]
+		if mediaType := chatfiles.BaseMediaType(file.Mimetype); ok && notes[k] == "" && chatfiles.IsRasterImageMediaType(mediaType) {
+			if err := forkImageSendable(file.Data, mediaType); err != nil {
+				notes[k] = fmt.Sprintf("[file not shown: %s.]", err)
+			}
+		}
+		if ok && notes[k] == "" {
 			result.Output = fantasy.ToolResultOutputContentMedia{
 				Data:      base64.StdEncoding.EncodeToString(file.Data),
 				MediaType: file.Mimetype,
@@ -266,4 +273,36 @@ func forkAssistantFileIDs(rows []database.ChatMessage) map[uuid.UUID]bool {
 		}
 	}
 	return ids
+}
+
+// forkImageSendable checks an attached raster image as view_image checks an
+// image before it sends one, so a stored image the provider rejects does not
+// fail every later request: a type view_image reads, an intact structure, at
+// most viewImageMaxDimension pixels per side and viewImageMaxPixels in total,
+// and a still GIF or WebP. It skips the full decode, which would run on every
+// prompt build.
+func forkImageSendable(data []byte, mediaType string) error {
+	width, height, err := imageDimensions(data, mediaType)
+	if err == nil {
+		err = imageComplete(data, mediaType)
+	}
+	animated := false
+	if err == nil && mediaType == "image/gif" {
+		var frames int
+		frames, err = gifFrames(data)
+		animated = frames > 1
+	}
+	if err == nil && mediaType == "image/webp" {
+		animated, err = webpAnimated(data)
+	}
+	switch {
+	case err != nil:
+		return xerrors.Errorf("it is not a valid %s image: %w", mediaType, err)
+	case animated:
+		return xerrors.Errorf("it is an animated %s image, and only still images are shown", mediaType)
+	case width > viewImageMaxDimension || height > viewImageMaxDimension || width*height > viewImageMaxPixels:
+		return xerrors.Errorf("it is %dx%d pixels, and images are shown with at most %d pixels per side and %d pixels in total",
+			width, height, viewImageMaxDimension, viewImageMaxPixels)
+	}
+	return nil
 }

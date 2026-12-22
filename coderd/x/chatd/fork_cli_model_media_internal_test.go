@@ -286,6 +286,35 @@ func TestForkResultMedia(t *testing.T) {
 			require.Same(t, &prompt[0], &out[0], name)
 		}
 	})
+
+	// An image the provider would reject, as view_image rejects it, stays
+	// text, so it cannot fail every later request.
+	t.Run("Unsendable", func(t *testing.T) {
+		t.Parallel()
+		f := newForkModelMediaFixture(t)
+		cases := []struct {
+			name string
+			id   uuid.UUID
+			note string
+		}{
+			{"TooWide", f.file(t, "image/png", testPNG(t, viewImageMaxDimension+1, 1)), fmt.Sprintf(
+				"[file not shown: it is %dx1 pixels, and images are shown with at most %d pixels per side and %d pixels in total.]",
+				viewImageMaxDimension+1, viewImageMaxDimension, viewImageMaxPixels)},
+			{"Truncated", f.file(t, "image/png", png[:len(png)-4]), "[file not shown: it is not a valid image/png image: truncated before the IEND chunk.]"},
+			{"Animated", f.file(t, "image/webp", testWebPANMF(9, 10)), "[file not shown: it is an animated image/webp image, and only still images are shown.]"},
+		}
+		var rows []database.ChatMessage
+		var prompt []fantasy.Message
+		for _, c := range cases {
+			rows = append(rows, forkModelMediaRow(t, database.ChatMessageVisibilityBoth, c.id))
+			prompt = append(prompt, forkModelMediaTurn(c.name, forkAttachFileToolName, forkModelMediaResult(c.id))...)
+		}
+		out := f.run(t, rows, prompt)
+		for i, c := range cases {
+			require.Equal(t, fantasy.ToolResultOutputContentText{Text: c.note + "\n\n" + forkModelMediaResult(c.id)},
+				forkModelMediaOutput(out[2*i+1]), c.name)
+		}
+	})
 }
 
 func TestForkModelMediaTool(t *testing.T) {
@@ -423,6 +452,31 @@ func TestForkModelMediaLimitViewedImages(t *testing.T) {
 		got, ok := text(out[3])
 		require.True(t, ok)
 		require.Equal(t, fmt.Sprintf("[file omitted: %d bytes is larger than the image limit of %d bytes for this model.]\n\npng", limit+1, limit), got)
+	})
+
+	// Only images count toward the image limit of the prompt, so an
+	// attached PDF does not push out an image.
+	t.Run("ImageCount", func(t *testing.T) {
+		t.Parallel()
+		var messages []fantasy.Message
+		for i := range maxImagesInPrompt - 1 {
+			messages = append(messages, turn(fmt.Sprint("c", i), "computer", media(10, "image/png", ""))...)
+		}
+		n := len(messages)
+		messages = slices.Concat(messages,
+			turn("old", forkAttachFileToolName, media(10, "image/png", "old")),
+			turn("new", forkAttachFileToolName, media(10, "image/png", "new")),
+			turn("pdf1", forkAttachFileToolName, media(10, "application/pdf", "pdf1")),
+			turn("pdf2", forkAttachFileToolName, media(10, "application/pdf", "pdf2")),
+		)
+		out := limitViewedImages(messages, nil, nil)
+		got, ok := text(out[n+1])
+		require.True(t, ok)
+		require.Equal(t, forkAttachedFileDroppedNote+"\n\nold", got)
+		for _, i := range []int{n + 3, n + 5, n + 7} {
+			_, ok := text(out[i])
+			require.False(t, ok, "result at %d is kept", i)
+		}
 	})
 
 	// An attach_file text result is not media and is not counted.
