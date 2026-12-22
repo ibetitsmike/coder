@@ -20,12 +20,13 @@ const (
 )
 
 // boundInput returns the copy of input that the journal stores: secrets by
-// key name redacted, and a placeholder when it is too large.
+// key name redacted, except the flags true, false and null, and a
+// placeholder when it is too large.
 func boundInput(input json.RawMessage) json.RawMessage {
 	if len(input) == 0 {
 		return json.RawMessage(`null`)
 	}
-	stored := chatdebug.RedactJSONSecrets(input)
+	stored := chatdebug.RedactJSONSecretsKeepFlags(input)
 	if len(stored) > maxStoredInput {
 		return json.RawMessage(fmt.Sprintf(`{"omitted":"input too large","bytes":%d}`, len(input)))
 	}
@@ -40,7 +41,7 @@ func encodeResult(result forkclitool.CallResult) (json.RawMessage, []byte) {
 	digest := sha256.Sum256(raw)
 	result.Error = boundError(result.Error)
 	stored, _ := json.Marshal(result)
-	stored = chatdebug.RedactJSONSecrets(stored)
+	stored = chatdebug.RedactJSONSecretsKeepFlags(stored)
 	if len(stored) > maxStoredResult {
 		result.Content = nil
 		result.Notices = append([]string{fmt.Sprintf(omittedResultFmt, len(raw))}, result.Notices...)
@@ -48,13 +49,13 @@ func encodeResult(result forkclitool.CallResult) (json.RawMessage, []byte) {
 			result.Notices = result.Notices[:8]
 		}
 		stored, _ = json.Marshal(result)
-		stored = chatdebug.RedactJSONSecrets(stored)
+		stored = chatdebug.RedactJSONSecretsKeepFlags(stored)
 	}
 	if len(stored) > maxStoredResult {
 		result.Attachments = nil
 		result.Notices = []string{fmt.Sprintf(omittedResultFmt, len(raw))}
 		stored, _ = json.Marshal(result)
-		stored = chatdebug.RedactJSONSecrets(stored)
+		stored = chatdebug.RedactJSONSecretsKeepFlags(stored)
 	}
 	return stored, digest[:]
 }
@@ -62,7 +63,7 @@ func encodeResult(result forkclitool.CallResult) (json.RawMessage, []byte) {
 // encodeError returns the stored copy of an event error.
 func encodeError(cerr *forkclitool.Error) json.RawMessage {
 	stored, _ := json.Marshal(boundError(cerr))
-	return chatdebug.RedactJSONSecrets(stored)
+	return chatdebug.RedactJSONSecretsKeepFlags(stored)
 }
 
 func boundError(cerr *forkclitool.Error) *forkclitool.Error {

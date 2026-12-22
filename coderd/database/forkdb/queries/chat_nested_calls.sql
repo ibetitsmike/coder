@@ -151,16 +151,22 @@ RETURNING *;
 -- name: GetChatNestedCallCursor :one
 SELECT COALESCE((SELECT last_seq FROM chat_nested_call_cursors WHERE chat_id = @chat_id::uuid), 0)::bigint;
 
--- ListChatNestedCalls returns the calls of a chat in start order after a
--- page position, without the calls of deleted messages. The first page
--- passes the zero time and the nil UUID.
+-- ListChatNestedCalls returns the calls of a chat after a page position,
+-- without the calls of deleted messages, in the order of their assistant
+-- messages and then in start order. The first page passes the zero time and
+-- the nil UUID, so its after_message_id is the first message it includes.
+-- before_message_id excludes that message and every later one, and 0 leaves
+-- the end open. Both bounds are index conditions. The message is a scalar
+-- subquery, one primary key lookup per call read: as a join, the planner may
+-- merge from the oldest message of every chat.
 -- name: ListChatNestedCalls :many
 SELECT n.*
 FROM chat_nested_calls n
-JOIN chat_messages m ON m.id = n.assistant_message_id AND m.chat_id = n.chat_id
-WHERE n.chat_id = @chat_id::uuid AND NOT m.deleted
-    AND (n.created_at, n.request_id) > (@after_created_at::timestamptz, @after_request_id::uuid)
-ORDER BY n.created_at, n.request_id
+WHERE n.chat_id = @chat_id::uuid
+    AND (n.assistant_message_id, n.created_at, n.request_id) > (@after_message_id::bigint, @after_created_at::timestamptz, @after_request_id::uuid)
+    AND n.assistant_message_id < COALESCE(NULLIF(@before_message_id::bigint, 0), 9223372036854775807)
+    AND (SELECT NOT m.deleted FROM chat_messages m WHERE m.id = n.assistant_message_id AND m.chat_id = n.chat_id)
+ORDER BY n.assistant_message_id, n.created_at, n.request_id
 LIMIT @limit_count::integer;
 
 -- ListChatNestedCallTouchedPaths returns the touched paths of the nested

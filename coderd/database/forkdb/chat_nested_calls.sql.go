@@ -457,28 +457,38 @@ func (q *Queries) ListChatNestedCallTouchedPaths(ctx context.Context, arg ListCh
 const listChatNestedCalls = `-- name: ListChatNestedCalls :many
 SELECT n.request_id, n.organization_id, n.chat_id, n.assistant_message_id, n.provider_call_id, n.actor_id, n.agent_id, n.process_id, n.tool_id, n.rewritten_by, n.input_digest, n.input, n.result, n.result_digest, n.replay_safe, n.state, n.associations, n.fence, n.lease_owner, n.lease_expires_at, n.last_seq, n.deliveries, n.created_at, n.updated_at, n.finished_at, n.payload_purged_at, n.touched_paths
 FROM chat_nested_calls n
-JOIN chat_messages m ON m.id = n.assistant_message_id AND m.chat_id = n.chat_id
-WHERE n.chat_id = $1::uuid AND NOT m.deleted
-    AND (n.created_at, n.request_id) > ($2::timestamptz, $3::uuid)
-ORDER BY n.created_at, n.request_id
-LIMIT $4::integer
+WHERE n.chat_id = $1::uuid
+    AND (n.assistant_message_id, n.created_at, n.request_id) > ($2::bigint, $3::timestamptz, $4::uuid)
+    AND n.assistant_message_id < COALESCE(NULLIF($5::bigint, 0), 9223372036854775807)
+    AND (SELECT NOT m.deleted FROM chat_messages m WHERE m.id = n.assistant_message_id AND m.chat_id = n.chat_id)
+ORDER BY n.assistant_message_id, n.created_at, n.request_id
+LIMIT $6::integer
 `
 
 type ListChatNestedCallsParams struct {
-	ChatID         uuid.UUID `db:"chat_id" json:"chat_id"`
-	AfterCreatedAt time.Time `db:"after_created_at" json:"after_created_at"`
-	AfterRequestID uuid.UUID `db:"after_request_id" json:"after_request_id"`
-	LimitCount     int32     `db:"limit_count" json:"limit_count"`
+	ChatID          uuid.UUID `db:"chat_id" json:"chat_id"`
+	AfterMessageID  int64     `db:"after_message_id" json:"after_message_id"`
+	AfterCreatedAt  time.Time `db:"after_created_at" json:"after_created_at"`
+	AfterRequestID  uuid.UUID `db:"after_request_id" json:"after_request_id"`
+	BeforeMessageID int64     `db:"before_message_id" json:"before_message_id"`
+	LimitCount      int32     `db:"limit_count" json:"limit_count"`
 }
 
-// ListChatNestedCalls returns the calls of a chat in start order after a
-// page position, without the calls of deleted messages. The first page
-// passes the zero time and the nil UUID.
+// ListChatNestedCalls returns the calls of a chat after a page position,
+// without the calls of deleted messages, in the order of their assistant
+// messages and then in start order. The first page passes the zero time and
+// the nil UUID, so its after_message_id is the first message it includes.
+// before_message_id excludes that message and every later one, and 0 leaves
+// the end open. Both bounds are index conditions. The message is a scalar
+// subquery, one primary key lookup per call read: as a join, the planner may
+// merge from the oldest message of every chat.
 func (q *Queries) ListChatNestedCalls(ctx context.Context, arg ListChatNestedCallsParams) ([]ChatNestedCall, error) {
 	rows, err := q.db.QueryContext(ctx, listChatNestedCalls,
 		arg.ChatID,
+		arg.AfterMessageID,
 		arg.AfterCreatedAt,
 		arg.AfterRequestID,
+		arg.BeforeMessageID,
 		arg.LimitCount,
 	)
 	if err != nil {
