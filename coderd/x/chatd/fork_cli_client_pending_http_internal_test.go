@@ -58,8 +58,9 @@ func forkCLIBlockingHooks(t *testing.T) (hooks *chathooks.Trigger, consumer *for
 
 // TestForkCLIClientPendingRoute answers a parked call through
 // SubmitToolResults with the assistant message of the call. The hooks see
-// the result of the client once, as an execute result under the provider
-// ID, and the call completes as bash. A hook error records the result and
+// the result of the client once under the client tool's name and once as
+// an execute result, both under the provider ID, and the call completes as
+// bash. A hook error records the result and
 // parks the chat in error without an error to the client, and the hooks
 // never run again.
 func TestForkCLIClientPendingRoute(t *testing.T) {
@@ -78,12 +79,10 @@ func TestForkCLIClientPendingRoute(t *testing.T) {
 
 			require.NoError(t, s.submitFor(t, c, &c.msg.ID))
 
-			events := forkCLIPostToolUseEvents(consumer)
-			require.Len(t, events, 1)
-			require.Equal(t, c.call.ToolCallID, events[0].ToolUseID)
-			require.Equal(t, "execute", events[0].ToolName)
-			require.Contains(t, events[0].Response, "done")
-			store.requireHookNotice(t, c.chat.ID, "notice")
+			for _, event := range requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID) {
+				require.Contains(t, event.Response, "done")
+			}
+			store.requireHookNotice(t, c.chat.ID, "notice", "notice")
 			c.requireCompleted(t, store, before, `"done"`, false)
 			require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 			s.requireNoLeak(t, nil, forkCLIPrivateArg)
@@ -114,7 +113,7 @@ func TestForkCLIClientPendingRoute(t *testing.T) {
 
 		require.NoError(t, s.submitFor(t, c, &c.msg.ID))
 
-		requireForkCLIPostToolUse(t, consumer, c.call.ToolCallID)
+		requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID)
 		chat := requireParkedError(t, store, c)
 		var lastError codersdk.ChatError
 		require.NoError(t, json.Unmarshal(chat.LastError.RawMessage, &lastError))
@@ -125,7 +124,7 @@ func TestForkCLIClientPendingRoute(t *testing.T) {
 		// generic path before any hook.
 		var conflict *ToolResultStatusConflictError
 		require.ErrorAs(t, s.submitFor(t, c, &c.msg.ID), &conflict)
-		requireForkCLIPostToolUse(t, consumer, c.call.ToolCallID)
+		requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID)
 		requireParkedError(t, store, c)
 	})
 }
@@ -277,8 +276,8 @@ func TestForkCLIClientPendingRouteRace(t *testing.T) {
 		require.ErrorIs(t, err, ErrForkClientPendingUnavailable)
 		release()
 		require.NoError(t, testutil.TryReceive(testutil.Context(t, testutil.WaitLong), t, done))
-		requireForkCLIPostToolUse(t, consumer, c.call.ToolCallID)
-		store.requireHookNotice(t, c.chat.ID, "notice")
+		requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID)
+		store.requireHookNotice(t, c.chat.ID, "notice", "notice")
 		c.requireCompleted(t, store, before, `"done"`, false)
 		require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 	})
@@ -306,8 +305,8 @@ func TestForkCLIClientPendingRouteRace(t *testing.T) {
 		}
 		var conflict *ToolResultStatusConflictError
 		require.True(t, errors.Is(lost, ErrForkClientPendingUnavailable) || errors.As(lost, &conflict), "the loser must conflict: %v", lost)
-		requireForkCLIPostToolUse(t, consumer, c.call.ToolCallID)
-		store.requireHookNotice(t, c.chat.ID, "notice")
+		requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID)
+		store.requireHookNotice(t, c.chat.ID, "notice", "notice")
 		c.requireCompleted(t, store, before, `"done"`, false)
 		require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 	})
@@ -353,7 +352,7 @@ func TestForkCLIClientPendingRouteClosed(t *testing.T) {
 			err := testutil.TryReceive(testutil.Context(t, testutil.WaitLong), t, done)
 
 			require.ErrorIs(t, err, ErrForkCLIClientPendingClosed)
-			requireForkCLIPostToolUse(t, consumer, c.call.ToolCallID)
+			requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID)
 			c.requireCanceled(t, tc.reason)
 			require.Empty(t, forkCLIHookNotices(t, store, c.chat.ID))
 			logged := s.sink.Entries(func(e slog.SinkEntry) bool { return e.Message == forkCLIClosedLog })
