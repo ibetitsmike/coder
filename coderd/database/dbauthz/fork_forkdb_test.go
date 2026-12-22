@@ -18,6 +18,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"golang.org/x/xerrors"
@@ -347,7 +348,7 @@ func TestForkQuerier(t *testing.T) {
 			arg := forkdb.ListChatNestedCallsLeaseExpiredParams{Now: dbtime.Now(), LimitCount: 100}
 			calls := []forkdb.ChatNestedCall{testutil.Fake(t, faker, forkdb.ChatNestedCall{})}
 			fdb.EXPECT().ListChatNestedCallsLeaseExpired(gomock.Any(), arg).Return(calls, nil).AnyTimes()
-			check.Args(arg).Asserts(rbac.ResourceSystem, policy.ActionRead).Returns(calls)
+			check.Args(arg).Asserts(rbac.ResourceChat, policy.ActionRead).Returns(calls)
 		},
 		"PurgeChatNestedCallPayloads": func(_ *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, _ *gofakeit.Faker, check *expects) {
 			arg := forkdb.PurgeChatNestedCallPayloadsParams{Before: dbtime.Now(), LimitCount: 1000}
@@ -2079,6 +2080,80 @@ func TestChatClientPendingCallRBAC(t *testing.T) {
 	n, err = fdb.DeleteChatClientPendingCalls(owner, chat.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
+}
+
+// TestChatNestedCallsLeaseExpiredRBAC proves with real roles that the list
+// of expired nested calls, which spans chats, needs site-wide chat read:
+// chatd lists the calls, while an organization admin and the owner of a
+// listed chat cannot.
+func TestChatNestedCallsLeaseExpiredRBAC(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	store, _ := dbtestutil.NewDB(t)
+	db := dbauthz.New(store, rbac.NewAuthorizer(prometheus.NewRegistry()), slogtest.Make(t, &slogtest.Options{
+		IgnoreErrors: true,
+	}), coderdtest.AccessControlStorePointer())
+	fdb, err := forkdb.From(db)
+	require.NoError(t, err)
+	rawFDB, err := forkdb.From(store)
+	require.NoError(t, err)
+
+	org := dbgen.Organization(t, store, database.Organization{})
+	subject := func(userID uuid.UUID, extra ...rbac.RoleIdentifier) rbac.Subject {
+		roles := append([]rbac.RoleIdentifier{rbac.RoleMember(), rbac.ScopedRoleOrgMember(org.ID), rbac.ScopedRoleAgentsAccess(org.ID)}, extra...)
+		return rbac.Subject{
+			ID:     userID.String(),
+			Roles:  must(rolestore.Expand(ctx, store, roles)),
+			Groups: []string{org.ID.String()},
+			Scope:  rbac.ExpandableScope(rbac.ScopeAll),
+		}
+	}
+	ownerUser := dbgen.User(t, store, database.User{})
+	adminUser := dbgen.User(t, store, database.User{})
+	for _, u := range []database.User{ownerUser, adminUser} {
+		_ = dbgen.OrganizationMember(t, store, database.OrganizationMember{OrganizationID: org.ID, UserID: u.ID})
+	}
+	owner := dbauthz.As(ctx, subject(ownerUser.ID))
+	admin := dbauthz.As(ctx, subject(adminUser.ID, rbac.ScopedRoleOrgAdmin(org.ID)))
+
+	model := dbgen.ChatModelConfig(t, store, database.ChatModelConfig{OrganizationID: org.ID})
+	chat := dbgen.Chat(t, store, database.Chat{OrganizationID: org.ID, OwnerID: ownerUser.ID, LastModelConfigID: model.ID})
+	msg := dbgen.ChatMessage(t, store, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
+	_, err = db.GetChatByID(admin, chat.ID)
+	require.NoError(t, err, "the organization admin can read the chat")
+	_, err = db.GetChatByID(owner, chat.ID)
+	require.NoError(t, err, "the owner can read the chat")
+
+	now := dbtime.Now()
+	call, err := rawFDB.InsertChatNestedCall(ctx, forkdb.InsertChatNestedCallParams{
+		RequestID:          uuid.New(),
+		ProviderCallID:     "call_bash",
+		ActorID:            ownerUser.ID,
+		ProcessID:          "proc-1",
+		ToolID:             "coder:list_templates",
+		InputDigest:        make([]byte, 32),
+		Input:              pqtype.NullRawMessage{RawMessage: []byte(`{}`), Valid: true},
+		State:              "started",
+		LeaseOwner:         uuid.NullUUID{UUID: uuid.New(), Valid: true},
+		LeaseExpiresAt:     sql.NullTime{Time: now.Add(-time.Hour), Valid: true},
+		Now:                now.Add(-2 * time.Hour),
+		ChatID:             chat.ID,
+		OrganizationID:     org.ID,
+		AssistantMessageID: msg.ID,
+	})
+	require.NoError(t, err)
+
+	arg := forkdb.ListChatNestedCallsLeaseExpiredParams{Now: now, LimitCount: 10}
+	for name, actor := range map[string]context.Context{"organization admin": admin, "chat owner": owner} {
+		_, err = fdb.ListChatNestedCallsLeaseExpired(actor, arg)
+		require.True(t, dbauthz.IsNotAuthorizedError(err), "%s lists: %v", name, err)
+	}
+	//nolint:gocritic // The test proves chatd's site-wide access.
+	calls, err := fdb.ListChatNestedCallsLeaseExpired(dbauthz.AsChatd(ctx), arg)
+	require.NoError(t, err)
+	require.Len(t, calls, 1)
+	require.Equal(t, call.RequestID, calls[0].RequestID)
 }
 
 // TestChatClientPendingMarkerRBAC proves with real roles that the owner of a
