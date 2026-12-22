@@ -77,6 +77,12 @@ type forkCLIDispatcher struct {
 	Logger          slog.Logger
 	Metrics         *chatloop.Metrics
 	Clock           quartz.Clock
+
+	// schemaWarned holds the IDs of tools whose schema did not encode and
+	// were logged, so a broken tool is logged once per dispatcher.
+	// forkCLISchemaWarnMu guards it, because a dispatcher is copied by
+	// value and must not carry a lock.
+	schemaWarned map[string]struct{}
 }
 
 // forkCLIInvocation is one call of a script. The tool is named only by its

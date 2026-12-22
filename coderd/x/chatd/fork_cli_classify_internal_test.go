@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
@@ -307,6 +308,8 @@ func TestForkCLIClassifyUnencodableSchema(t *testing.T) {
 	todo := newForkCLITestTool("todo_read")
 	d := newForkCLITestDispatcher(t, nil, broken, healthy, todo)
 	d.Classify = forkCLIClassifyTool
+	sink := testutil.NewFakeSink(t)
+	d.Logger = sink.Logger()
 	ctx := testutil.Context(t, testutil.WaitShort)
 
 	grant := forkCLITestGrant(t, d)
@@ -321,4 +324,11 @@ func TestForkCLIClassifyUnencodableSchema(t *testing.T) {
 	require.Empty(t, broken.calls())
 	require.Len(t, healthy.calls(), 1)
 	require.Len(t, todo.calls(), 1)
+
+	// Every read and call takes a snapshot, but the broken tool is logged
+	// once per dispatcher.
+	warnings := sink.Entries(func(e slog.SinkEntry) bool {
+		return e.Level == slog.LevelWarn && e.Message == "script tool has no input schema"
+	})
+	require.Len(t, warnings, 1)
 }

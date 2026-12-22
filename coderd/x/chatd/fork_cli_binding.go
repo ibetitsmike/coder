@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"charm.land/fantasy"
@@ -102,6 +103,23 @@ func (d *forkCLIDispatcher) checkGrant(grant forkclitool.Grant) *forkclitool.Err
 	return nil
 }
 
+var forkCLISchemaWarnMu sync.Mutex
+
+// firstSchemaWarning reports whether the schema failure of the tool is not
+// logged yet by this dispatcher, and marks it logged.
+func (d *forkCLIDispatcher) firstSchemaWarning(id string) bool {
+	forkCLISchemaWarnMu.Lock()
+	defer forkCLISchemaWarnMu.Unlock()
+	if _, ok := d.schemaWarned[id]; ok {
+		return false
+	}
+	if d.schemaWarned == nil {
+		d.schemaWarned = make(map[string]struct{})
+	}
+	d.schemaWarned[id] = struct{}{}
+	return true
+}
+
 // snapshot reads the turn's tools and classifies every listed tool once.
 func (d *forkCLIDispatcher) snapshot() (*forkCLISnapshot, error) {
 	env := d.Env
@@ -150,8 +168,10 @@ func (d *forkCLIDispatcher) snapshot() (*forkCLISnapshot, error) {
 		// bad listing cannot fail every other call of the turn.
 		schema, err := forkCLIInputSchema(entry.Tool)
 		if err != nil {
-			d.Logger.Warn(context.Background(), "script tool has no input schema",
-				slog.F("tool_id", entry.ID), slog.Error(err))
+			if d.firstSchemaWarning(entry.ID) {
+				d.Logger.Warn(context.Background(), "script tool has no input schema",
+					slog.F("tool_id", entry.ID), slog.Error(err))
+			}
 			schema = nil
 			snap.refusals[i] = forkCLIUnavailableError(entry.Name)
 		} else {
