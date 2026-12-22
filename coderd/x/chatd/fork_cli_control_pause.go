@@ -236,11 +236,20 @@ func (p *Server) forkNewContextRequested(ctx context.Context, chatID uuid.UUID, 
 	return ok, err
 }
 
+// errForkCLIWorkflowReportUnavailable means the latest workflow_report
+// that a bash call ran as a control action ran with a hook-rewritten input
+// the journal no longer holds in full. The step has no value then: the
+// persisted command is not what the tool ran with.
+var errForkCLIWorkflowReportUnavailable = xerrors.New("the " + workflowReportToolName + " input is not available")
+
 // forkCLIWorkflowReport returns the value of the latest workflow_report
 // that a bash call of msgs ran as a control action after part of row, or
-// nil. The value is the input the step's schema makes of the persisted
-// command, when its digest is the one the journal recorded. A chat that is
-// not a workflow step has none.
+// nil. The value is the input the tool ran with. The persisted command
+// makes it through the step's schema, when its digest is the one the
+// journal recorded. A hook that rewrote the input makes it the journal's
+// effective input, and one the journal holds only by its length or no
+// longer holds is errForkCLIWorkflowReportUnavailable. A chat that is not
+// a workflow step has none.
 func forkCLIWorkflowReport(ctx context.Context, db database.Store, chatID uuid.UUID, msgs []database.ChatMessage, row, part int) (json.RawMessage, error) {
 	var pauses []forkCLIControlPause
 	for _, pause := range forkCLIControlPauses(msgs, map[string]struct{}{workflowReportToolName: {}}) {
@@ -267,14 +276,38 @@ func forkCLIWorkflowReport(ctx context.Context, db database.Store, chatID uuid.U
 	if err != nil {
 		return nil, xerrors.Errorf("read workflow_report schema: %w", err)
 	}
-	var value json.RawMessage
+	var (
+		value   json.RawMessage
+		readErr error
+	)
 	_, _, err = forkCLIControlPaused(ctx, db, chatID, pauses, func(pause forkCLIControlPause, call forkdb.ChatNestedCall) bool {
 		parsed, err := forkclicommand.ParseCall(schema, pause.invocation)
 		if err != nil || parsed.Help || !bytes.Equal(forkclijournal.InputDigest(call.RequestID, parsed.Input), call.InputDigest) {
 			return false
 		}
-		value = parsed.Input
+		if call.RewrittenBy == "" {
+			value = parsed.Input
+			return true
+		}
+		effective, err := forkclijournal.New(db, nil, 0).EffectiveInput(ctx, forkclitool.JournalKey{RequestID: call.RequestID, ChatID: chatID})
+		if err != nil {
+			readErr = xerrors.Errorf("read the effective input of control action %s: %w", call.RequestID, err)
+			return true
+		}
+		switch effective.State {
+		case forkclijournal.InputOriginal:
+			value = parsed.Input
+		case forkclijournal.InputStored:
+			value = effective.Input
+		case forkclijournal.InputOversized:
+			readErr = xerrors.Errorf("%w: hook %q rewrote it to %d bytes", errForkCLIWorkflowReportUnavailable, effective.RewrittenBy, effective.Bytes)
+		default:
+			readErr = xerrors.Errorf("%w: the journal no longer holds the input hook %q rewrote", errForkCLIWorkflowReportUnavailable, effective.RewrittenBy)
+		}
 		return true
 	})
-	return value, err
+	if err != nil {
+		return nil, err
+	}
+	return value, readErr
 }
