@@ -18,8 +18,10 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/database/pubsub"
 	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/x/agenthooks"
 	"github.com/coder/coder/v2/testutil"
@@ -36,6 +38,7 @@ const forkClientPendingRowArg = "row-only-arg"
 type forkClientPendingChat struct {
 	client    *codersdk.ExperimentalClient
 	db        database.Store
+	ps        pubsub.Pubsub
 	user      codersdk.CreateFirstUserResponse
 	chat      database.Chat
 	messageID int64
@@ -47,7 +50,21 @@ type forkClientPendingChat struct {
 func forkParkClientPending(t *testing.T, rowTool string, overrides ...func(*coderdtest.Options)) forkClientPendingChat {
 	t.Helper()
 	ctx := dbauthz.AsSystemRestricted(testutil.Context(t, testutil.WaitLong))
-	client, db := newChatClientWithDatabase(t, append([]func(*coderdtest.Options){withChatWorkerDisabled}, overrides...)...)
+	c := forkNewClientPending(t, rowTool, overrides...)
+	var err error
+	c.chat, err = c.db.UpdateChatStatus(ctx, database.UpdateChatStatusParams{ID: c.chat.ID, Status: database.ChatStatusRequiresAction})
+	require.NoError(t, err)
+	return c
+}
+
+// forkNewClientPending is a chat that declares the dynamic tool sdk_tool,
+// with a bash call on its last assistant message and the row and the
+// marker of a client pending call whose row names rowTool. The chat is
+// not parked yet.
+func forkNewClientPending(t *testing.T, rowTool string, overrides ...func(*coderdtest.Options)) forkClientPendingChat {
+	t.Helper()
+	ctx := dbauthz.AsSystemRestricted(testutil.Context(t, testutil.WaitLong))
+	client, db, api := newChatClientWithAPIAndDatabase(t, append([]func(*coderdtest.Options){withChatWorkerDisabled}, overrides...)...)
 	user := coderdtest.CreateFirstUser(t, client.Client)
 	modelConfig := createChatModel(t, client)
 	tools, err := json.Marshal([]codersdk.DynamicTool{{Name: "sdk_tool", InputSchema: json.RawMessage(`{"type":"object"}`)}})
@@ -95,9 +112,55 @@ func forkParkClientPending(t *testing.T, rowTool string, overrides ...func(*code
 		OriginalInputDigest: digest[:],
 	})
 	require.NoError(t, err)
-	chat, err = db.UpdateChatStatus(ctx, database.UpdateChatStatusParams{ID: chat.ID, Status: database.ChatStatusRequiresAction})
+	return forkClientPendingChat{client: client, db: db, ps: api.Pubsub, user: user, chat: chat, messageID: msg.ID, callID: callID}
+}
+
+// park moves the chat into requires_action under the state machine, which
+// publishes the change to the open streams of the chat. The transition
+// itself refuses a bash call, since nothing at runtime parks one yet, so
+// the status is written directly.
+func (c forkClientPendingChat) park(ctx context.Context, t *testing.T) {
+	t.Helper()
+	ctx = dbauthz.AsSystemRestricted(ctx)
+	_, err := chatstate.NewChatMachine(c.db, c.ps, c.chat.ID).Update(ctx, func(_ *chatstate.Tx, store database.Store, _ *chatstate.ChatSnapshot) error {
+		_, err := store.UpdateChatStatus(ctx, database.UpdateChatStatusParams{ID: c.chat.ID, Status: database.ChatStatusRequiresAction})
+		return err
+	})
 	require.NoError(t, err)
-	return forkClientPendingChat{client: client, db: db, user: user, chat: chat, messageID: msg.ID, callID: callID}
+}
+
+// stream opens the stream of the chat as client.
+func (c forkClientPendingChat) stream(ctx context.Context, t *testing.T, client *codersdk.ExperimentalClient) <-chan codersdk.ChatStreamEvent {
+	t.Helper()
+	events, closer, err := client.StreamChat(ctx, c.chat.ID, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = closer.Close() })
+	return events
+}
+
+// forkNextActionRequired reads events up to the next action_required
+// event. It returns its payload and every event read, marshaled. No event
+// may be an error.
+func forkNextActionRequired(ctx context.Context, t *testing.T, events <-chan codersdk.ChatStreamEvent) (*codersdk.ChatStreamActionRequired, string) {
+	t.Helper()
+	var read []codersdk.ChatStreamEvent
+	for {
+		select {
+		case <-ctx.Done():
+			require.FailNow(t, "timed out waiting for action_required")
+		case event, ok := <-events:
+			require.True(t, ok, "stream closed before action_required")
+			require.NotEqual(t, codersdk.ChatStreamEventTypeError, event.Type)
+			read = append(read, event)
+			if event.Type != codersdk.ChatStreamEventTypeActionRequired {
+				continue
+			}
+			require.NotNil(t, event.ActionRequired)
+			raw, err := json.Marshal(read)
+			require.NoError(t, err)
+			return event.ActionRequired, string(raw)
+		}
+	}
 }
 
 func (c forkClientPendingChat) submit(ctx context.Context, client *codersdk.ExperimentalClient, messageID int64) error {
@@ -316,4 +379,76 @@ func TestForkSubmitToolResultsClientPending(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestForkStreamChatClientPending covers the action_required event of the
+// stream for a chat parked on a client pending call. The owner gets the
+// call and the args of the row. A shared reader, an org admin and a token
+// of the owner limited to reading chats get an empty payload, with no row
+// arg in any event and no error, both when the chat parks while they
+// watch and when they subscribe to a chat that is already parked.
+func TestForkStreamChatClientPending(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Owner", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		c := forkParkClientPending(t, "sdk_tool")
+
+		action, _ := forkNextActionRequired(ctx, t, c.stream(ctx, t, c.client))
+		require.Equal(t, c.messageID, action.AssistantMessageID)
+		require.Len(t, action.ToolCalls, 1)
+		require.Equal(t, c.callID, action.ToolCalls[0].ToolCallID)
+		require.Equal(t, "sdk_tool", action.ToolCalls[0].ToolName)
+		require.JSONEq(t, `{"name":"`+forkClientPendingRowArg+`"}`, action.ToolCalls[0].Args)
+	})
+
+	for name, viewer := range map[string]func(ctx context.Context, t *testing.T, c forkClientPendingChat) *codersdk.ExperimentalClient{
+		"SharedReader": func(ctx context.Context, t *testing.T, c forkClientPendingChat) *codersdk.ExperimentalClient {
+			other, user := coderdtest.CreateAnotherUser(t, c.client.Client, c.user.OrganizationID)
+			require.NoError(t, c.client.UpdateChatACL(ctx, c.chat.ID, codersdk.UpdateChatACL{
+				UserRoles: map[string]codersdk.ChatRole{user.ID.String(): codersdk.ChatRoleRead},
+			}))
+			return codersdk.NewExperimentalClient(other)
+		},
+		"OrgAdmin": func(_ context.Context, t *testing.T, c forkClientPendingChat) *codersdk.ExperimentalClient {
+			other, _ := coderdtest.CreateAnotherUser(t, c.client.Client, c.user.OrganizationID, rbac.ScopedRoleOrgAdmin(c.user.OrganizationID))
+			return codersdk.NewExperimentalClient(other)
+		},
+		"ReadOnlyOwnerToken": func(ctx context.Context, t *testing.T, c forkClientPendingChat) *codersdk.ExperimentalClient {
+			token, err := c.client.CreateToken(ctx, codersdk.Me, codersdk.CreateTokenRequest{
+				Scopes: []codersdk.APIKeyScope{codersdk.APIKeyScopeChatRead},
+			})
+			require.NoError(t, err)
+			return codersdk.NewExperimentalClient(codersdk.New(c.client.URL, codersdk.WithSessionToken(token.Key)))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			c := forkNewClientPending(t, "sdk_tool")
+			client := viewer(ctx, t, c)
+
+			// The chat parks while the viewer watches.
+			events := c.stream(ctx, t, client)
+			first := testutil.RequireReceive(ctx, t, events)
+			require.NotEqual(t, codersdk.ChatStreamEventTypeError, first.Type)
+			c.park(ctx, t)
+			action, raw := forkNextActionRequired(ctx, t, events)
+			require.Empty(t, action.ToolCalls)
+			require.Zero(t, action.AssistantMessageID)
+			require.NotContains(t, raw, forkClientPendingRowArg)
+
+			// The viewer subscribes to the parked chat.
+			action, raw = forkNextActionRequired(ctx, t, c.stream(ctx, t, client))
+			require.Empty(t, action.ToolCalls)
+			require.Zero(t, action.AssistantMessageID)
+			require.NotContains(t, raw, forkClientPendingRowArg)
+
+			// The owner still gets the call on the same chat.
+			action, _ = forkNextActionRequired(ctx, t, c.stream(ctx, t, c.client))
+			require.Len(t, action.ToolCalls, 1)
+			require.Equal(t, c.callID, action.ToolCalls[0].ToolCallID)
+		})
+	}
 }

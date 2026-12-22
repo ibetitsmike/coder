@@ -8,11 +8,16 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
 	"cdr.dev/slog/v3"
+	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/rbac"
+	"github.com/coder/coder/v2/coderd/rbac/rolestore"
 	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
@@ -360,25 +365,46 @@ func TestForkCLIClientPendingRouteClosed(t *testing.T) {
 }
 
 // forkCLIStreamActionRequired is the action_required payload that a new
-// stream of the chat builds, with its logs in sink.
-func (p forkCLICleanupDB) forkCLIStreamActionRequired(t *testing.T, chatID uuid.UUID, sink *testutil.FakeSink) *codersdk.ChatStreamActionRequired {
+// stream of the chat builds for viewer, with its logs in sink. The loop
+// reads through dbauthz as chatd, as a stream does.
+func (p forkCLICleanupDB) forkCLIStreamActionRequired(t *testing.T, chatID uuid.UUID, sink *testutil.FakeSink, viewer forkStreamViewer) *codersdk.ChatStreamActionRequired {
 	t.Helper()
-	loop := newStreamLoop(p.reload(t, chatID), p.db, sink.Logger(), 0, 0)
-	snapshot, err := loop.loadDBSnapshot(testutil.Context(t, testutil.WaitShort))
+	authzDB := dbauthz.New(p.db, rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry()), slogtest.Make(t, nil), nil)
+	loop := newStreamLoop(p.reload(t, chatID), authzDB, sink.Logger(), 0, 0)
+	loop.forkViewer = viewer
+	//nolint:gocritic // The stream loop reads as chatd.
+	snapshot, err := loop.loadDBSnapshot(dbauthz.AsChatd(testutil.Context(t, testutil.WaitShort)))
 	require.NoError(t, err)
 	require.NotNil(t, snapshot.actionRequired)
 	return snapshot.actionRequired
 }
 
-// TestForkCLIClientPendingActionRequired projects a parked call for the
-// client: the event lists the dynamic tool of the row under the provider
+// forkCLIViewer is a member of the organization of the store with agents
+// access that subscribes as userID with scope.
+func (p forkCLICleanupDB) forkCLIViewer(t *testing.T, userID uuid.UUID, scope rbac.ExpandableScope) forkStreamViewer {
+	t.Helper()
+	roles, err := rolestore.Expand(testutil.Context(t, testutil.WaitShort), p.db,
+		[]rbac.RoleIdentifier{rbac.RoleMember(), rbac.ScopedRoleOrgMember(p.org.ID), rbac.ScopedRoleAgentsAccess(p.org.ID)})
+	require.NoError(t, err)
+	require.Len(t, roles, 3)
+	return forkStreamViewer{ok: true, actor: rbac.Subject{
+		ID:    userID.String(),
+		Type:  rbac.SubjectTypeUser,
+		Roles: roles,
+		Scope: scope,
+	}}
+}
+
+// TestForkCLIClientPendingActionRequired projects a parked call for its
+// owner: the event lists the dynamic tool of the row under the provider
 // call ID, with the args of the row and the assistant message, and the SDK
 // runs it with those args. The history keeps the bash call. A parked call
 // that does not rebuild lists nothing and logs no args. A dynamic call
-// named bash is listed as before.
+// named bash is listed as before, to every viewer.
 func TestForkCLIClientPendingActionRequired(t *testing.T) {
 	t.Parallel()
 	store := newForkCLICleanupDB(t)
+	owner := store.forkCLIViewer(t, store.user.ID, rbac.ScopeAll)
 	for name, newChat := range map[string]func(*testing.T, *forkCLISDKTool) database.Chat{
 		"Client": store.dynamicChat,
 		"BashDynamic": func(t *testing.T, sdk *forkCLISDKTool) database.Chat {
@@ -392,7 +418,7 @@ func TestForkCLIClientPendingActionRequired(t *testing.T) {
 			c := store.cancelFixtureFrom(t, store.enterFixtureOn(t, sdk, newChat(t, sdk)))
 			sink := testutil.NewFakeSink(t)
 
-			event := store.forkCLIStreamActionRequired(t, c.chat.ID, sink)
+			event := store.forkCLIStreamActionRequired(t, c.chat.ID, sink, owner)
 
 			require.Equal(t, c.msg.ID, event.AssistantMessageID)
 			require.Len(t, event.ToolCalls, 1)
@@ -418,7 +444,7 @@ func TestForkCLIClientPendingActionRequired(t *testing.T) {
 		store.deleteRow(t, c.pendingParams())
 		sink := testutil.NewFakeSink(t)
 
-		event := store.forkCLIStreamActionRequired(t, c.chat.ID, sink)
+		event := store.forkCLIStreamActionRequired(t, c.chat.ID, sink, owner)
 
 		require.Empty(t, event.ToolCalls)
 		require.Zero(t, event.AssistantMessageID)
@@ -435,12 +461,52 @@ func TestForkCLIClientPendingActionRequired(t *testing.T) {
 		step := store.assistant(t, chat.ID, call)
 		store.forkParkDynamic(t, chat.ID)
 
-		event := store.forkCLIStreamActionRequired(t, chat.ID, testutil.NewFakeSink(t))
+		for name, viewer := range map[string]forkStreamViewer{
+			"Owner":   owner,
+			"Reader":  store.forkCLIViewer(t, uuid.New(), rbac.ScopeAll),
+			"NoActor": {},
+		} {
+			event := store.forkCLIStreamActionRequired(t, chat.ID, testutil.NewFakeSink(t), viewer)
 
-		require.Equal(t, step.ID, event.AssistantMessageID)
-		require.Len(t, event.ToolCalls, 1)
-		require.Equal(t, call.ToolCallID, event.ToolCalls[0].ToolCallID)
-		require.Equal(t, forkCLIBashToolName, event.ToolCalls[0].ToolName)
-		require.JSONEq(t, `{"command":"echo hi"}`, event.ToolCalls[0].Args)
+			require.Equal(t, step.ID, event.AssistantMessageID, name)
+			require.Len(t, event.ToolCalls, 1, name)
+			require.Equal(t, call.ToolCallID, event.ToolCalls[0].ToolCallID, name)
+			require.Equal(t, forkCLIBashToolName, event.ToolCalls[0].ToolName, name)
+			require.JSONEq(t, `{"command":"echo hi"}`, event.ToolCalls[0].Args, name)
+		}
 	})
+}
+
+// TestForkCLIClientPendingActionRequiredViewers shows a parked call to no
+// one but its owner with update access. Another user, a subscriber with no
+// actor and the owner through a read-only scope get a payload that lists
+// no call and no assistant message, and nothing logged holds the args. The
+// owner through the read-only scope logs that the call cannot be shown,
+// since dbauthz refuses it the row.
+func TestForkCLIClientPendingActionRequiredViewers(t *testing.T) {
+	t.Parallel()
+	store := newForkCLICleanupDB(t)
+	for name, tc := range map[string]struct {
+		viewer forkStreamViewer
+		logged int
+	}{
+		"Reader":        {viewer: store.forkCLIViewer(t, uuid.New(), rbac.ScopeAll)},
+		"NoActor":       {},
+		"ReadOnlyOwner": {viewer: store.forkCLIViewer(t, store.user.ID, rbac.ScopeChatRead), logged: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := store.cancelFixture(t)
+			sink := testutil.NewFakeSink(t)
+
+			event := store.forkCLIStreamActionRequired(t, c.chat.ID, sink, tc.viewer)
+
+			require.Empty(t, event.ToolCalls)
+			require.Zero(t, event.AssistantMessageID)
+			logged := sink.Entries(func(e slog.SinkEntry) bool { return e.Message == "pending client call cannot be shown" })
+			require.Len(t, logged, tc.logged)
+			s := forkCLISubmitServer{sink: sink}
+			s.requireNoLeak(t, nil, forkCLIPrivateArg)
+		})
+	}
 }

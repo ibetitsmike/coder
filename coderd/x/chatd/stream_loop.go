@@ -25,6 +25,8 @@ type streamLoop struct {
 	db     database.Store
 	logger slog.Logger
 	state  streamLocalState
+	// Fork: the subscriber, who alone may see a parked client pending call.
+	forkViewer forkStreamViewer
 }
 
 type streamLocalState struct {
