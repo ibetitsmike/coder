@@ -684,6 +684,16 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 		if notice := processEndedNotice(delivery.finish(now), unended); notice != "" {
 			delivery.event += "\n\n" + notice
 		}
+		// The output of a process reaches the model here, outside the
+		// scrub of the chat's tools. A row fired before its chat held the
+		// answer holds the value.
+		if delivery.watch.Kind == forkdb.ChatWakeupWatchKindProcess {
+			answers, err := p.secretAnswers(ctx, chat.ID)
+			if err != nil {
+				return xerrors.Errorf("read secret answers: %w", err)
+			}
+			delivery.event = scrubSecretAnswers(delivery.event, answers)
+		}
 	}
 	err = p.sendWakeupPrompt(ctx, chat, wakeup, now, delivery)
 	return p.finishWakeupSend(ctx, chat, wakeup, now, delivery, err)

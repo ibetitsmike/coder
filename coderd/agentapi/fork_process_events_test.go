@@ -4,8 +4,10 @@ package agentapi_test
 // the process watches of the fork-chat-wakeups experiment.
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -400,4 +402,113 @@ func TestReportChatProcessEventsNUL(t *testing.T) {
 	require.Equal(t, 1, fired.Exit.Code)
 	require.Equal(t, "a\uFFFDb\uFFFD\n", fired.Exit.Tail)
 	require.Equal(t, chat.ID, testutil.TryReceive(ctx, t, poked))
+}
+
+// The output that an event carries is scrubbed of the chat's secret
+// answers before it is stored, with one read of the answers per report
+// and chat.
+func TestReportChatProcessEventsScrub(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	db, _ := dbtestutil.NewDB(t)
+	fdb, err := forkdb.From(db)
+	require.NoError(t, err)
+	logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
+	authzDB := dbauthz.New(db, rbac.NewAuthorizer(prometheus.NewRegistry()), logger, coderdtest.AccessControlStorePointer())
+	mClock := quartz.NewMock(t)
+
+	chat := dbgen.Chat(t, db, database.Chat{
+		OrganizationID:    dbgen.Organization(t, db, database.Organization{}).ID,
+		OwnerID:           dbgen.User(t, db, database.User{}).ID,
+		LastModelConfigID: dbgen.ChatModelConfig(t, db, database.ChatModelConfig{}).ID,
+	})
+	now := dbtime.Now()
+	wakeup, err := fdb.InsertChatWakeup(ctx, forkdb.InsertChatWakeupParams{
+		ID:        uuid.New(),
+		ChatID:    chat.ID,
+		CreatedBy: chat.OwnerID,
+		Source:    "wait_for_events",
+		Kind:      forkdb.ChatWakeupKindEvents,
+		Prompt:    "continue",
+		Timezone:  "UTC",
+		Status:    forkdb.ChatWakeupStatusActive,
+		NextRunAt: sql.NullTime{Time: now.Add(time.Hour), Valid: true},
+		ExpiresAt: sql.NullTime{Time: now.Add(time.Hour), Valid: true},
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	require.NoError(t, err)
+	agentID := uuid.New()
+	_, err = fdb.InsertChatWakeupWatch(ctx, forkdb.InsertChatWakeupWatchParams{
+		ID:        uuid.New(),
+		WakeupID:  wakeup.ID,
+		Kind:      forkdb.ChatWakeupWatchKindProcess,
+		AgentID:   uuid.NullUUID{UUID: agentID, Valid: true},
+		ProcessID: sql.NullString{String: "watched", Valid: true},
+		Spec:      json.RawMessage(`{"output_pattern": "ERR", "output_max_events": 5}`),
+		CreatedAt: now,
+	})
+	require.NoError(t, err)
+	payload := func() forkdb.ChatProcessFired {
+		t.Helper()
+		watches, err := fdb.ListChatWakeupWatchesByWakeupID(ctx, wakeup.ID)
+		require.NoError(t, err)
+		require.Len(t, watches, 1)
+		require.True(t, watches[0].FiredAt.Valid)
+		var fired forkdb.ChatProcessFired
+		require.NoError(t, json.Unmarshal(watches[0].FiredPayload.RawMessage, &fired))
+		return fired
+	}
+	poked := make(chan uuid.UUID, 10)
+	var reads []uuid.UUID
+	api := agentapi.New(agentapi.Options{
+		AgentID:          agentID,
+		AuthenticatedCtx: ctx,
+		Log:              logger,
+		Clock:            mClock,
+		Database:         authzDB,
+		ForkChatProcessEvents: &agentapi.ForkChatProcessEvents{
+			Poke: func(chatID uuid.UUID) { poked <- chatID },
+			Scrub: func(_ context.Context, chatID uuid.UUID) (func(string) string, error) {
+				reads = append(reads, chatID)
+				return func(text string) string { return strings.ReplaceAll(text, "s3cr3t-value", "{{secret:call_s}}") }, nil
+			},
+		},
+	}, database.Workspace{}, database.WorkspaceAgent{ID: agentID})
+
+	_, err = api.ReportChatProcessEvents(ctx, &agentproto.ReportChatProcessEventsRequest{Events: []*agentproto.ReportChatProcessEventsRequest_Event{{
+		ChatId:    chat.ID.String(),
+		ProcessId: "watched",
+		Kind: &agentproto.ReportChatProcessEventsRequest_Event_OutputMatch_{OutputMatch: &agentproto.ReportChatProcessEventsRequest_Event_OutputMatch{
+			Lines:    []string{"ERR s3cr3t-value", "ERR b"},
+			Matched:  2,
+			WakeupId: wakeup.ID.String(),
+		}},
+		At: timestamppb.New(now),
+	}, {
+		ChatId:    chat.ID.String(),
+		ProcessId: "unwatched",
+		Kind:      &agentproto.ReportChatProcessEventsRequest_Event_Exit_{Exit: &agentproto.ReportChatProcessEventsRequest_Event_Exit{OutputTail: "s3cr3t-value"}},
+		At:        timestamppb.New(now),
+	}}})
+	require.NoError(t, err)
+	require.Equal(t, "ERR {{secret:call_s}}\nERR b", payload().Lines)
+	require.Equal(t, []uuid.UUID{chat.ID}, reads, "one read of the answers per report and chat")
+	require.Equal(t, chat.ID, testutil.TryReceive(ctx, t, poked))
+
+	_, err = api.ReportChatProcessEvents(ctx, &agentproto.ReportChatProcessEventsRequest{Events: []*agentproto.ReportChatProcessEventsRequest_Event{{
+		ChatId:    chat.ID.String(),
+		ProcessId: "watched",
+		Kind: &agentproto.ReportChatProcessEventsRequest_Event_Exit_{Exit: &agentproto.ReportChatProcessEventsRequest_Event_Exit{
+			ExitCode:   1,
+			OutputTail: "token s3cr3t-value\n",
+		}},
+		At: timestamppb.New(now.Add(2 * time.Second)),
+	}}})
+	require.NoError(t, err)
+	fired := payload()
+	require.NotNil(t, fired.Exit)
+	require.Equal(t, "token {{secret:call_s}}\n", fired.Exit.Tail)
+	require.Len(t, reads, 2)
 }

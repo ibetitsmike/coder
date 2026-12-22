@@ -214,6 +214,49 @@ func TestWakeupEventsProcessExit(t *testing.T) {
 	require.Zero(t, dials.Load(), "a delivery does not dial the agent")
 }
 
+// The output of a watched process reaches the model with the chat's secret
+// answers replaced: the tail of a process that exited before its watch was
+// registered is stored scrubbed, and a fired row that holds a value is
+// scrubbed when it is delivered.
+func TestWakeupEventsProcessSecretAnswer(t *testing.T) {
+	t.Parallel()
+	const value = "s3cr3t-value-1"
+	exitedAt := wakeupTestSlot.Add(-time.Minute).Unix()
+	want := "Background process proc-1 (`sleep 600`) exited with code 3.\n\nLast 1 lines of output:\n```\ntoken " + secretPlaceholder("ask") + "\n```"
+	for _, registered := range []bool{true, false} {
+		t.Run(map[bool]string{true: "Registered", false: "Reported"}[registered], func(t *testing.T) {
+			t.Parallel()
+			f := newWorkerTestFixture(t)
+			ctx := testutil.Context(t, testutil.WaitLong)
+			chat := f.createWakeupChat(t)
+			_, _, agent := f.bindProcessWorkspace(t, chat)
+			fdb, err := forkdb.From(f.db)
+			require.NoError(t, err)
+			require.NoError(t, fdb.InsertChatSecretAnswer(ctx, forkdb.InsertChatSecretAnswerParams{ChatID: chat.ID, ToolCallID: "ask", Value: value}))
+			wakeup := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{
+				Kind: forkdb.ChatWakeupKindEvents,
+			}, processExitEvents(t, agent.ID, "proc-1")...)
+			worker := f.newArchiveWorker(t, nil, nil, nil)
+			now := wakeupTestSlot.Add(time.Second)
+			if registered {
+				conn := processTestConn(t, worker.server, chat, agent)
+				conn.set("proc-1", workspacesdk.ForkWatchProcessResponse{Known: true, Command: "sleep 600", ExitCode: new(3), ExitedAt: &exitedAt, OutputTail: "token " + value + "\n"})
+				require.Empty(t, worker.server.registerProcessWatches(dbauthz.AsChatd(ctx), chat, wakeup))
+				watches, err := fdb.ListChatWakeupWatchesByWakeupID(ctx, wakeup.ID)
+				require.NoError(t, err)
+				require.Len(t, watches, 1)
+				require.NotContains(t, string(watches[0].FiredPayload.RawMessage), value, "the stored tail holds no value")
+			} else {
+				failingAgentConn(worker.server)
+				require.Equal(t, []uuid.UUID{chat.ID}, f.fireProcessExit(t, chat, agent.ID, "proc-1", 3, "token "+value+"\n", now))
+			}
+
+			worker.wakeupOnce(ctx, now.Add(eventsPollInterval))
+			require.Equal(t, []string{wakeup.Prompt + "\n\n" + want}, f.wakeMessages(t, chat, wakeup.Prompt))
+		})
+	}
+}
+
 // An exit that the agent reports while the wake-up is paused is kept, and
 // the wake-up delivers it once it is resumed.
 func TestWakeupEventsProcessExitWhilePaused(t *testing.T) {

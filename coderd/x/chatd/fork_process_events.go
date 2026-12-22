@@ -317,8 +317,18 @@ func (p *Server) registerProcessWatch(ctx context.Context, fdb forkdb.Store, con
 	case !resp.Known:
 		ended, err = forkdb.ChatProcessLostEnded(forkdb.ChatProcessLost{Reason: processLostUnknown, At: now})
 	case !resp.Running:
+		tail := resp.OutputTail
+		if tail != "" {
+			// The tail reaches the model in the wake-up prompt, outside
+			// the scrub of the chat's tools.
+			answers, err := p.secretAnswers(ctx, chatID)
+			if err != nil {
+				return false, xerrors.Errorf("read secret answers: %w", err)
+			}
+			tail = scrubSecretAnswers(tail, answers)
+		}
 		// Postgres takes no NUL in jsonb.
-		exit := forkdb.ChatProcessExit{Code: -1, Tail: strings.ReplaceAll(resp.OutputTail, "\x00", "\uFFFD"), At: now}
+		exit := forkdb.ChatProcessExit{Code: -1, Tail: strings.ReplaceAll(tail, "\x00", "\uFFFD"), At: now}
 		if resp.ExitCode != nil {
 			exit.Code = *resp.ExitCode
 		}

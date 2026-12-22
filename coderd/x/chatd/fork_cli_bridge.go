@@ -460,7 +460,13 @@ func (b *forkCLIBridge) serve(frame forkclitool.Frame) bool {
 			return refuse(forkclitool.ErrorUsage, "invalid request")
 		}
 		version, counter, limit = req.Version, &b.inCalls, b.limits.MaxConcurrentCalls
-		admit = func() (func() (any, *forkclitool.Error), any, *forkclitool.Error) { return b.admitCall(req) }
+		req, secretRefused := forkCLISecretCall(b.ctx, req)
+		admit = func() (func() (any, *forkclitool.Error), any, *forkclitool.Error) {
+			if secretRefused != nil {
+				return nil, *secretRefused, nil
+			}
+			return b.admitCall(req)
+		}
 	case forkclitool.MethodCancel:
 		var req forkclitool.CancelRequest
 		if forkCLIBridgeDecode(frame.Params, &req) != nil {

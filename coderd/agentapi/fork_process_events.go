@@ -23,8 +23,12 @@ import (
 // without a write while Options.ForkChatProcessEvents is nil. Poke, when
 // set, tells the chat daemon of this replica about a chat whose process
 // watch fired. The wake-up sweep of every replica finds it otherwise.
+// Scrub, when set, returns the function that replaces the secret answers
+// of a chat in the output an event carries, so no stored row and no
+// wake-up prompt holds a value.
 type ForkChatProcessEvents struct {
-	Poke func(chatID uuid.UUID)
+	Poke  func(chatID uuid.UUID)
+	Scrub func(ctx context.Context, chatID uuid.UUID) (func(string) string, error)
 }
 
 // ReportChatProcessEvents fires the open process watches that the events
@@ -72,6 +76,23 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 		return resp, nil
 	}
 	poked := make(map[uuid.UUID]struct{})
+	scrubs := make(map[uuid.UUID]func(string) string)
+	scrub := func(chatID uuid.UUID, text string) (string, error) {
+		read := a.opts.ForkChatProcessEvents.Scrub
+		if read == nil || text == "" {
+			return text, nil
+		}
+		fn, ok := scrubs[chatID]
+		if !ok {
+			var err error
+			fn, err = read(ctx, chatID)
+			if err != nil {
+				return "", xerrors.Errorf("read the secret answers of the chat: %w", err)
+			}
+			scrubs[chatID] = fn
+		}
+		return fn(text), nil
+	}
 	for i, event := range req.GetEvents() {
 		chatID, err := uuid.Parse(event.GetChatId())
 		if err != nil || event.GetProcessId() == "" {
@@ -93,9 +114,14 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 		}
 		switch kind := event.GetKind().(type) {
 		case *agentproto.ReportChatProcessEventsRequest_Event_Exit_:
+			var tail string
+			tail, err = scrub(chatID, kind.Exit.GetOutputTail())
+			if err != nil {
+				return nil, err
+			}
 			arg.Ended, err = forkdb.ChatProcessExitEnded(forkdb.ChatProcessExit{
 				Code: int(kind.Exit.GetExitCode()),
-				Tail: withoutNUL(kind.Exit.GetOutputTail()),
+				Tail: withoutNUL(tail),
 				At:   at,
 			})
 			if err != nil {
@@ -113,8 +139,13 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 				}
 				arg.WakeupID = uuid.NullUUID{UUID: wakeupID, Valid: true}
 			}
+			var lines string
+			lines, err = scrub(chatID, strings.Join(match.GetLines(), "\n"))
+			if err != nil {
+				return nil, err
+			}
 			arg.Matched = match.GetMatched()
-			arg.Lines = withoutNUL(strings.Join(match.GetLines(), "\n"))
+			arg.Lines = withoutNUL(lines)
 			arg.OutputAt = at
 		default:
 			continue

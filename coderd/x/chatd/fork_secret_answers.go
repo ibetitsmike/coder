@@ -74,6 +74,7 @@ func (p *Server) withSecretAnswers(ctx context.Context, tools []fantasy.AgentToo
 		}
 		// Turn setup reads the MCP server of a tool through this interface.
 		if mcp, ok := tool.(mcpclient.MCPToolIdentifier); ok {
+			wrapped.mcp = true
 			tools[i] = secretAnswerMCPTool{secretAnswerTool: wrapped, mcp: mcp}
 			continue
 		}
@@ -89,6 +90,9 @@ type secretAnswerTool struct {
 	answers     []forkdb.ChatSecretAnswer
 	readPerCall bool
 	substitute  bool
+	// mcp marks the tool of an MCP server, which the script route of bash
+	// never gives a value, whatever its name.
+	mcp bool
 }
 
 // The chat loop finds these optional methods by type assertion, so the
@@ -147,7 +151,12 @@ func (t secretAnswerMCPTool) MCPServerConfigID() uuid.UUID {
 
 func (t secretAnswerTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	answers := t.answers
-	if t.readPerCall {
+	// A nested call of a script uses the answers of its bash call, which
+	// the bridge checked its input against.
+	route := secretScriptRouteFrom(ctx)
+	if route != nil {
+		answers = route.answers
+	} else if t.readPerCall {
 		var err error
 		answers, err = t.server.secretAnswers(ctx, t.chatID)
 		if err != nil {
@@ -159,6 +168,16 @@ func (t secretAnswerTool) Run(ctx context.Context, call fantasy.ToolCall) (fanta
 		return t.AgentTool.Run(ctx, call)
 	}
 	switch {
+	case route != nil:
+		// Only write_file and edit_files get a value on the script route.
+		// Every other tool, execute included, gets the placeholder.
+		if t.substitute && !t.mcp && t.Info().Name != chattool.ExecuteToolName {
+			input, err := substituteSecretAnswersJSON(call.Input, answers)
+			if err != nil {
+				return fantasy.NewTextErrorResponse(err.Error()), nil
+			}
+			call.Input = input
+		}
 	case t.Info().Name == chattool.ExecuteToolName:
 		input, err := substituteExecuteSecretAnswers(call.Input, answers)
 		if err != nil {
@@ -224,6 +243,27 @@ func (p *Server) secretAnswers(ctx context.Context, chatID uuid.UUID) ([]forkdb.
 		return nil, err
 	}
 	return fdb.GetChatSecretAnswersByChatID(ctx, chatID)
+}
+
+// ForkSecretAnswerScrubber returns the function that reads the secret
+// answers of a chat from db and returns the scrub of them, for output that
+// reaches the chat outside its tools, such as the process events that
+// workspace agents report. A chat without answers gets text as it is.
+func ForkSecretAnswerScrubber(db database.Store) func(ctx context.Context, chatID uuid.UUID) (func(string) string, error) {
+	return func(ctx context.Context, chatID uuid.UUID) (func(string) string, error) {
+		fdb, err := forkdb.From(db)
+		if err != nil {
+			return nil, err
+		}
+		answers, err := fdb.GetChatSecretAnswersByChatID(ctx, chatID)
+		if err != nil {
+			return nil, err
+		}
+		if len(answers) == 0 {
+			return func(text string) string { return text }, nil
+		}
+		return func(text string) string { return scrubSecretAnswers(text, answers) }, nil
+	}
 }
 
 // substituteSecretAnswers replaces each placeholder in input, a JSON
