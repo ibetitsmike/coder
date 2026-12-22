@@ -210,7 +210,8 @@ func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLI
 // runs. A built-in tool is one when the dispatcher refuses it to scripts as
 // standalone, so the turn's restrictions decide. A dynamic tool is one when
 // the catalog lists it, and only its client runs it. No MCP or provider tool
-// is a control action. The dispatcher refuses each of them to a script.
+// is a control action. A script calls an MCP tool the classifier allows, and
+// the dispatcher refuses every provider tool to a script.
 func (s *forkCLISnapshot) controlRoute(i int) (forkCLIControlRoute, bool) {
 	entry, refusal := s.catalog.Entries[i], s.refusals[i]
 	if refusal == nil || s.names[entry.Name] != 1 {

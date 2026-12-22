@@ -1,6 +1,7 @@
 package chatd
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
 
+	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/x/chatd/mcpclient"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/quartz"
@@ -144,11 +146,17 @@ func (d *forkCLIDispatcher) snapshot() (*forkCLISnapshot, error) {
 			snap.refusals[i] = forkCLIUnavailableError(entry.Name)
 			continue
 		}
+		// A schema that does not encode refuses only its own tool, so one
+		// bad listing cannot fail every other call of the turn.
 		schema, err := forkCLIInputSchema(entry.Tool)
 		if err != nil {
-			return nil, xerrors.Errorf("input schema of %s: %w", entry.ID, err)
+			d.Logger.Warn(context.Background(), "script tool has no input schema",
+				slog.F("tool_id", entry.ID), slog.Error(err))
+			schema = nil
+			snap.refusals[i] = forkCLIUnavailableError(entry.Name)
+		} else {
+			snap.refusals[i] = d.decide(env, entry, schema)
 		}
-		snap.refusals[i] = d.decide(env, entry, schema)
 		authority := "script"
 		if refusal := snap.refusals[i]; refusal != nil {
 			authority = string(refusal.Code)

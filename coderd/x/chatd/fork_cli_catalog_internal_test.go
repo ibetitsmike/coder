@@ -464,6 +464,7 @@ func requireForkCLIProjection(t *testing.T, env turnEnvironment, sources map[uui
 	catalog := buildForkCLICatalog(env, sources)
 	require.Equal(t, forkCLIToolContractVersion, catalog.Version)
 	require.ElementsMatch(t, offered, forkCLIEntryNames(catalog))
+	requireForkCLIClassification(t, env, sources)
 
 	var hasShell, hasCLI, hasAttach bool
 	var computer []string
