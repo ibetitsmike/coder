@@ -254,6 +254,9 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 	})
 	user, org, model := promptLoadSeedDeps(t, db, anthropicURL)
 	workspace, build, dbAgent := seedWorkspaceBinding(t, db, user.ID)
+	// The server derives the shell state from the latest build, so the
+	// start build must have succeeded for bash to run scripts.
+	forkCLIMakeReady(t, db, build, dbAgent, forkCLIAgentConnected)
 	realAgent := newForkCLIE2EAgent(t, dbAgent.ID)
 
 	trigger, consumer := newForkCLIHookTrigger(t, opts.respond)
@@ -292,8 +295,8 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 	}
 }
 
-// forkCLIE2ETurnSource gives each turn a ready shell and the script
-// runtime, whose script calls bind under forkCLIBuiltinOnly.
+// forkCLIE2ETurnSource gives each turn the script runtime, whose script
+// calls bind under forkCLIBuiltinOnly. The server sets the shell state.
 func forkCLIE2ETurnSource(_ context.Context, env *turnEnvironment) (*forkCLITurn, error) {
 	unprojected := *env
 	snap, err := (&forkCLIDispatcher{Env: *env, Classify: forkCLIBuiltinOnly}).snapshot()
@@ -304,7 +307,6 @@ func forkCLIE2ETurnSource(_ context.Context, env *turnEnvironment) (*forkCLITurn
 	env.Tools, env.ActiveTools, env.ProviderTools = proj.Tools, proj.ActiveTools, proj.ProviderTools
 	return &forkCLITurn{
 		snap:   snap,
-		shell:  forkCLIShellReady,
 		admit:  forkCLIAllowShell,
 		script: &forkCLIScriptRuntime{Dispatcher: forkCLIDispatcher{Env: unprojected, Classify: forkCLIBuiltinOnly}},
 	}, nil

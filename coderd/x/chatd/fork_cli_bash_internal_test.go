@@ -876,9 +876,11 @@ func TestForkCLIScriptRefused(t *testing.T) {
 	// is refused with that shell's reason, as admission would refuse it,
 	// and starts nothing.
 	for name, shell := range map[string]forkCLIShellState{
-		"Stopped":  forkCLIShellStopped,
-		"Detached": forkCLIShellDetached,
-		"Unknown":  forkCLIShellUnknown,
+		"Stopped":     forkCLIShellStopped,
+		"Detached":    forkCLIShellDetached,
+		"Building":    forkCLIShellBuilding,
+		"BuildFailed": forkCLIShellBuildFailed,
+		"Unknown":     forkCLIShellUnknown,
 	} {
 		t.Run("Shell"+name, func(t *testing.T) {
 			t.Parallel()
