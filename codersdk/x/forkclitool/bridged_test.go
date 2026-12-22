@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 )
 
@@ -18,7 +17,7 @@ func validBridgedStart() forkclitool.BridgedStart {
 		Version:    forkclitool.BridgedVersion,
 		ToolCallID: uuid.New(),
 		BindingID:  uuid.New(),
-		Process:    workspacesdk.StartProcessRequest{Command: "true", TimeoutMs: 1000},
+		Process:    forkclitool.ProcessRequest{Command: "true", TimeoutMs: 1000},
 		TTLMS:      60_000,
 		Limits: forkclitool.Limits{
 			MaxRequestBytes:    1 << 16,

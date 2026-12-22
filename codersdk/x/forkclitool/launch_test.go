@@ -16,7 +16,7 @@ func baseLaunch() forkclitool.Launch {
 		BindingID: uuid.MustParse("6a1f0c3e-6c7d-4b8e-9d1a-2f3b4c5d6e7f"),
 		ChatID:    uuid.MustParse("0b9e8d7c-6b5a-4f3e-8d2c-1b0a9f8e7d6c"),
 		ProcessID: "call_1",
-		Request: workspacesdk.StartProcessRequest{
+		Request: forkclitool.ProcessRequest{
 			Command:   "make test",
 			WorkDir:   "/home/coder/project",
 			Env:       map[string]string{"A": "1", "B": "2"},
@@ -25,10 +25,26 @@ func baseLaunch() forkclitool.Launch {
 	}
 }
 
+// ProcessRequest must stay convertible to the request the agent runs, with
+// the same JSON, so the digest covers what the agent starts.
+func TestProcessRequestMatchesStartProcessRequest(t *testing.T) {
+	t.Parallel()
+
+	ours := reflect.TypeFor[forkclitool.ProcessRequest]()
+	theirs := reflect.TypeFor[workspacesdk.StartProcessRequest]()
+	require.True(t, ours.ConvertibleTo(theirs))
+	require.Equal(t, theirs.NumField(), ours.NumField())
+	for i := range ours.NumField() {
+		require.Equal(t, theirs.Field(i).Name, ours.Field(i).Name)
+		require.Equal(t, theirs.Field(i).Tag.Get("json"), ours.Field(i).Tag.Get("json"), ours.Field(i).Name)
+	}
+}
+
 func TestLaunchDigest(t *testing.T) {
 	t.Parallel()
 
-	// A new execution field must be added to the digest.
+	// A new execution field, here or upstream, must be added to the digest.
+	require.Equal(t, 5, reflect.TypeFor[forkclitool.ProcessRequest]().NumField())
 	require.Equal(t, 5, reflect.TypeFor[workspacesdk.StartProcessRequest]().NumField())
 
 	base, err := forkclitool.LaunchDigest(baseLaunch())

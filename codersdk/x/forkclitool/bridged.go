@@ -11,8 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
-
-	"github.com/coder/coder/v2/codersdk/workspacesdk"
 )
 
 // BridgedVersion is the version of the bridged process stream: the
@@ -52,13 +50,13 @@ const (
 // bridge may serve from when the agent received the start. A duration, not a
 // deadline, keeps the clocks of coderd and the agent apart.
 type BridgedStart struct {
-	Version      string                           `json:"version"`
-	ToolCallID   uuid.UUID                        `json:"tool_call_id"`
-	BindingID    uuid.UUID                        `json:"binding_id"`
-	Process      workspacesdk.StartProcessRequest `json:"process"`
-	TTLMS        int64                            `json:"ttl_ms"`
-	Limits       Limits                           `json:"limits"`
-	Capabilities []Capability                     `json:"capabilities"`
+	Version      string         `json:"version"`
+	ToolCallID   uuid.UUID      `json:"tool_call_id"`
+	BindingID    uuid.UUID      `json:"binding_id"`
+	Process      ProcessRequest `json:"process"`
+	TTLMS        int64          `json:"ttl_ms"`
+	Limits       Limits         `json:"limits"`
+	Capabilities []Capability   `json:"capabilities"`
 }
 
 var bridgedCapabilities = []Capability{CapabilityStdin, CapabilityAttach, CapabilityCancel, CapabilityAsync, CapabilityEvents}
