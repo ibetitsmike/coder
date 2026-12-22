@@ -108,13 +108,13 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 	claim, state := table.ForkClaim(chatID, start.ToolCallID)
 	switch state {
 	case agenttoolcall.ClaimCanceled:
-		forkWriteStarted(ctx, ws, forkclitool.BridgedStarted{Error: forkclitool.NewError(forkclitool.ErrorCanceled, "the tool call was canceled")})
+		forkWriteStarted(ctx, logger, ws, forkclitool.BridgedStarted{Error: forkclitool.NewError(forkclitool.ErrorCanceled, "the tool call was canceled")})
 		return false
 	case agenttoolcall.ClaimExisting:
 		if _, err := claim.Wait(ctx); err != nil {
 			return false
 		}
-		api.forkReplay(ctx, ws, chatID, id)
+		api.forkReplay(ctx, logger, ws, chatID, id)
 		return false
 	}
 	defer claim.Finish(ctx, http.StatusInternalServerError, codersdk.Response{
@@ -122,14 +122,14 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 	})
 	if proc, ok := api.manager.get(chatID, id); ok {
 		claim.Finish(ctx, http.StatusOK, workspacesdk.StartProcessResponse{ID: proc.id, Started: true})
-		api.forkReplay(ctx, ws, chatID, id)
+		api.forkReplay(ctx, logger, ws, chatID, id)
 		return false
 	}
 
 	digest, err := forkclitool.HexLaunchDigest(forkclitool.BridgedLaunch(start, chatID))
 	if err != nil {
 		claim.Finish(ctx, http.StatusBadRequest, codersdk.Response{Message: "Invalid start.", Detail: err.Error()})
-		forkWriteStarted(ctx, ws, forkclitool.BridgedStarted{Error: forkclitool.NewError(forkclitool.ErrorUsage, "invalid start")})
+		forkWriteStarted(ctx, logger, ws, forkclitool.BridgedStarted{Error: forkclitool.NewError(forkclitool.ErrorUsage, "invalid start")})
 		return false
 	}
 	req := workspacesdk.StartProcessRequest(start.Process)
@@ -150,7 +150,7 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 			_ = ln.Close()
 		}
 		claim.Finish(ctx, http.StatusInternalServerError, codersdk.Response{Message: "Failed to start process.", Detail: err.Error()})
-		forkWriteStarted(ctx, ws, forkclitool.BridgedStarted{Error: forkclitool.NewError(forkclitool.ErrorInternal, "failed to start process")})
+		forkWriteStarted(ctx, logger, ws, forkclitool.BridgedStarted{Error: forkclitool.NewError(forkclitool.ErrorInternal, "failed to start process")})
 		return false
 	}
 	api.forkProcessStarted(proc, chatID)
@@ -179,7 +179,7 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 			srv, relay = nil, nil
 		}
 	}
-	forkWriteStarted(ctx, ws, forkclitool.BridgedStarted{ProcessID: proc.id, Bridged: srv != nil, LaunchDigest: digest})
+	forkWriteStarted(ctx, logger, ws, forkclitool.BridgedStarted{ProcessID: proc.id, Bridged: srv != nil, LaunchDigest: digest})
 	if srv == nil {
 		return false
 	}
@@ -201,13 +201,13 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 
 // forkReplay writes the BridgedStarted of the process an earlier start of
 // tool call id left, without a bridge.
-func (api *API) forkReplay(ctx context.Context, ws *websocket.Conn, chatID uuid.UUID, id string) {
+func (api *API) forkReplay(ctx context.Context, logger slog.Logger, ws *websocket.Conn, chatID uuid.UUID, id string) {
 	proc, ok := api.manager.get(chatID, id)
 	if !ok {
-		forkWriteStarted(ctx, ws, forkclitool.BridgedStarted{Error: forkclitool.NewError(forkclitool.ErrorInternal, "the tool call has no process")})
+		forkWriteStarted(ctx, logger, ws, forkclitool.BridgedStarted{Error: forkclitool.NewError(forkclitool.ErrorInternal, "the tool call has no process")})
 		return
 	}
-	forkWriteStarted(ctx, ws, forkclitool.BridgedStarted{ProcessID: proc.id, Replayed: true})
+	forkWriteStarted(ctx, logger, ws, forkclitool.BridgedStarted{ProcessID: proc.id, Replayed: true})
 }
 
 // forkNotifyPathsAfter does for a bridged process what handleStartProcess
@@ -231,7 +231,7 @@ func (api *API) forkNotifyPathsAfter(ctx context.Context, proc *process) {
 	}()
 }
 
-func forkWriteStarted(ctx context.Context, ws *websocket.Conn, started forkclitool.BridgedStarted) {
+func forkWriteStarted(ctx context.Context, logger slog.Logger, ws *websocket.Conn, started forkclitool.BridgedStarted) {
 	started.Version = forkclitool.BridgedVersion
 	data, err := json.Marshal(started)
 	if err != nil {
@@ -239,5 +239,7 @@ func forkWriteStarted(ctx context.Context, ws *websocket.Conn, started forkclito
 	}
 	ctx, cancel := context.WithTimeout(ctx, forkBridgedStartTimeout)
 	defer cancel()
-	_ = ws.Write(ctx, websocket.MessageText, data)
+	if err := ws.Write(ctx, websocket.MessageText, data); err != nil {
+		logger.Debug(ctx, "write bridged started", slog.Error(err))
+	}
 }
