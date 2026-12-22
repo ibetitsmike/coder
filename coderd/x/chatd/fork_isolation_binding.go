@@ -140,6 +140,20 @@ func (p *Server) withForkWorktreeBinding(ctx context.Context, tools []fantasy.Ag
 	return tools, nil
 }
 
+// forkWorktreeExecute returns execute bound to the worktree chat works in,
+// if any, as withForkWorktreeBinding binds the registered execute. A bash
+// call builds its own execute, so it needs the binding too.
+func (p *Server) forkWorktreeExecute(ctx context.Context, chat database.Chat, execute fantasy.AgentTool) (fantasy.AgentTool, error) {
+	if !p.experiments.Enabled(codersdk.ExperimentForkSubagentIsolation) {
+		return execute, nil
+	}
+	tools, err := p.withForkWorktreeBinding(ctx, []fantasy.AgentTool{execute}, chat)
+	if err != nil {
+		return nil, err
+	}
+	return tools[0], nil
+}
+
 // worktreeBoundTool resolves the relative paths of a file or execute tool call
 // against dir, and runs execute in dir when the call names no workdir.
 type worktreeBoundTool struct {
