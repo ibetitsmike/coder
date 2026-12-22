@@ -2,12 +2,15 @@ package forkclijournal
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
 	"golang.org/x/xerrors"
 
+	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
@@ -114,7 +117,10 @@ func (j *Journal) Deliver(ctx context.Context, key forkclitool.JournalKey) (int,
 
 // Sweep ends open calls whose lease expired more than grace ago, after a
 // worker or agent loss when no retry came. It returns how many it ended.
-func (j *Journal) Sweep(ctx context.Context, grace time.Duration, limit int32) (int, error) {
+// It logs a row that fails with its chat and request IDs, goes on with the
+// next row and returns the failures joined. The end of ctx stops it at
+// once, without a log.
+func (j *Journal) Sweep(ctx context.Context, logger slog.Logger, grace time.Duration, limit int32) (int, error) {
 	now := j.clock.Now()
 	fdb, err := forkdb.From(j.db)
 	if err != nil {
@@ -124,27 +130,45 @@ func (j *Journal) Sweep(ctx context.Context, grace time.Duration, limit int32) (
 		Now: now.Add(-grace), LimitCount: limit,
 	})
 	if err != nil {
+		if ctx.Err() == nil {
+			logger.Warn(ctx, "list expired nested calls", slog.Error(err))
+		}
 		return 0, xerrors.Errorf("list expired nested calls: %w", err)
 	}
 	ended := 0
+	var errs []error
 	for _, r := range rows {
+		if ctx.Err() != nil {
+			return ended, errors.Join(append(errs, ctx.Err())...)
+		}
 		ok, err := j.sweepOne(ctx, r, now.Add(-grace), now)
 		if err != nil {
-			return ended, xerrors.Errorf("sweep nested call %s: %w", r.RequestID, err)
+			if ctx.Err() != nil {
+				return ended, errors.Join(append(errs, ctx.Err())...)
+			}
+			logger.Warn(ctx, "sweep nested call",
+				slog.F("chat_id", r.ChatID), slog.F("request_id", r.RequestID), slog.Error(err))
+			errs = append(errs, xerrors.Errorf("sweep nested call %s: %w", r.RequestID, err))
+			continue
 		}
 		if ok {
 			ended++
 		}
 	}
-	return ended, nil
+	return ended, errors.Join(errs...)
 }
 
 // sweepOne ends the call that the sweep listed as r, unless it moved on
 // since the list: a takeover, an outcome, or a renewal that the list missed.
+// A call whose chat was deleted since the list went with the chat, so it
+// ends quietly.
 func (j *Journal) sweepOne(ctx context.Context, r forkdb.ChatNestedCall, cutoff, now time.Time) (bool, error) {
 	ended := false
 	err := forkdb.InTx(j.db, func(_ database.Store, tx forkdb.Store) error {
 		row, err := tx.GetChatNestedCallForUpdate(ctx, forkdb.GetChatNestedCallForUpdateParams{RequestID: r.RequestID, ChatID: r.ChatID})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
