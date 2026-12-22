@@ -231,19 +231,38 @@ func roundTrip[T any](ctx context.Context, r *Relay, method forkclitool.Method, 
 	if err := r.write(ctx, line); err != nil {
 		return zero, err
 	}
+	return awaitResponse[T](ctx, ch, r.done)
+}
+
+// awaitResponse waits for the response on ch. read can deliver the
+// response and then close done, and select picks among ready cases at
+// random, so a response that arrived wins over done and ctx.
+func awaitResponse[T any](ctx context.Context, ch <-chan forkclitool.Frame, done <-chan struct{}) (T, error) {
+	var zero T
 	select {
 	case frame := <-ch:
-		if frame.Error != nil {
-			return zero, frame.Error
-		}
-		var result T
-		if err := decodeParams(frame.Result, &result); err != nil {
-			return zero, xerrors.Errorf("decode result: %w", err)
-		}
-		return result, nil
-	case <-r.done:
-		return zero, xerrors.New("the chat disconnected before the response")
+		return decodeResponse[T](frame)
+	case <-done:
 	case <-ctx.Done():
-		return zero, ctx.Err()
 	}
+	select {
+	case frame := <-ch:
+		return decodeResponse[T](frame)
+	default:
+	}
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	return zero, xerrors.New("the chat disconnected before the response")
+}
+
+func decodeResponse[T any](frame forkclitool.Frame) (T, error) {
+	var result T
+	if frame.Error != nil {
+		return result, frame.Error
+	}
+	if err := decodeParams(frame.Result, &result); err != nil {
+		return result, xerrors.Errorf("decode result: %w", err)
+	}
+	return result, nil
 }

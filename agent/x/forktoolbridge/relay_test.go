@@ -192,6 +192,23 @@ func TestRelayDrop(t *testing.T) {
 	requireCode(t, err, forkclitool.ErrorUnavailable)
 }
 
+// TestRelayResponseThenDrop checks that a response the peer sends right
+// before it drops the stream still reaches the request.
+func TestRelayResponseThenDrop(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	relay, peer := relayPair(t)
+	relay.Start()
+	got := whoami(ctx, relay)
+	frame := readRequest(ctx, t, peer)
+	respond(ctx, t, peer, frame.ID, forkclitool.Whoami{Version: forkclitool.Version})
+	require.NoError(t, peer.CloseNow())
+	testutil.TryReceive(ctx, t, relay.Done())
+	res := testutil.TryReceive(ctx, t, got)
+	require.NoError(t, res.err)
+	require.Equal(t, forkclitool.Version, res.whoami.Version)
+}
+
 // TestRelayCanceledWriteKeepsStream checks that a request canceled while
 // another request is being written, and a request canceled during its own
 // write, both leave the stream open for the requests that follow.
