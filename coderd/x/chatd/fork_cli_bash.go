@@ -628,13 +628,18 @@ func (s *taskStarter) forkCLICancelName(chat database.Chat, name string) string 
 	return name
 }
 
-// forkCLICancelToolCall cancels one call of an interrupted turn, as
-// chattool.CancelToolCall does. A bash call is canceled once. When the
-// agent has no record of it, such as for a control action, it returns an
-// error so the call gets the default interrupt result.
-func (s *taskStarter) forkCLICancelToolCall(ctx context.Context, conn workspacesdk.AgentConn, chat database.Chat, id uuid.UUID, name string) (fantasy.ToolResponse, error) {
+// forkCLICancelToolCall cancels call id of assistant message messageID in
+// an interrupted turn, as chattool.CancelToolCall does. A bash call is
+// canceled once. A literal server call is canceled as the tool it bound,
+// by its journal row. When the agent has no record of a bash call, it
+// returns an error so the call gets the default interrupt result.
+func (s *taskStarter) forkCLICancelToolCall(ctx context.Context, conn workspacesdk.AgentConn, chat database.Chat, messageID int64, call fantasy.ToolCallContent, id uuid.UUID) (fantasy.ToolResponse, error) {
+	name := call.ToolName
 	if name != forkCLIBashToolName || s.forkCLICancelName(chat, name) == name {
 		return chattool.CancelToolCall(ctx, conn, id, name)
+	}
+	if resp, ok, err := s.forkCLICancelLiteral(ctx, conn, chat.ID, messageID, call, id); ok || err != nil {
+		return resp, err
 	}
 	canceled, err := conn.CancelToolCall(ctx, id)
 	if err != nil {

@@ -18,6 +18,7 @@ import (
 
 	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
@@ -1025,7 +1026,9 @@ func TestForkCLIScriptCancel(t *testing.T) {
 			return workspacesdk.ProcessOutputResponse{Output: "partial", ExitCode: forkCLIScriptExit(137), Canceled: true}, nil
 		}
 
-		resp, err := h.s.forkCLICancelToolCall(ctx, h.agent, h.chat, id, forkCLIBashToolName)
+		h.s.opts.Store, _ = dbtestutil.NewDB(t)
+
+		resp, err := h.s.forkCLICancelToolCall(ctx, h.agent, h.chat, 1, forkCLIScriptCancelCall(t), id)
 
 		require.NoError(t, err)
 		result := forkCLIScriptExecuteResult(t, resp)
@@ -1042,8 +1045,9 @@ func TestForkCLIScriptCancel(t *testing.T) {
 		ctx := testutil.Context(t, testutil.WaitLong)
 		h := newForkCLIScriptHarness(t, nil, nil)
 		h.s.server.forkCLITurnSource = source
+		h.s.opts.Store, _ = dbtestutil.NewDB(t)
 
-		_, err := h.s.forkCLICancelToolCall(ctx, h.agent, h.chat, uuid.New(), forkCLIBashToolName)
+		_, err := h.s.forkCLICancelToolCall(ctx, h.agent, h.chat, 1, forkCLIScriptCancelCall(t), uuid.New())
 
 		require.ErrorContains(t, err, "the agent has no process for the bash call")
 		counts := h.agent.counts()
@@ -1056,11 +1060,17 @@ func TestForkCLIScriptCancel(t *testing.T) {
 		ctx := testutil.Context(t, testutil.WaitLong)
 		h := newForkCLIScriptHarness(t, nil, nil)
 
-		_, err := h.s.forkCLICancelToolCall(ctx, h.agent, h.chat, uuid.New(), forkCLIBashToolName)
+		_, err := h.s.forkCLICancelToolCall(ctx, h.agent, h.chat, 1, forkCLIScriptCancelCall(t), uuid.New())
 
 		require.Error(t, err)
 		require.Zero(t, h.agent.counts().cancels)
 	})
+}
+
+// forkCLIScriptCancelCall is an interrupted bash call that runs a script.
+func forkCLIScriptCancelCall(t *testing.T) fantasy.ToolCallContent {
+	t.Helper()
+	return fantasy.ToolCallContent{ToolCallID: "b1", ToolName: forkCLIBashToolName, Input: forkCLIShellJSON(t, "sleep 60")}
 }
 
 func TestForkCLIScriptCancelName(t *testing.T) {

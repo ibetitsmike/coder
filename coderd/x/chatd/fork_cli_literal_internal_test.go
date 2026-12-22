@@ -2,17 +2,29 @@ package chatd
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"charm.land/fantasy"
+	"github.com/google/uuid"
+	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/agent/agentproc"
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
+	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
+	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/toolsdk/workspacetools"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
@@ -181,4 +193,153 @@ func forkCLIRunRealCLI(ctx context.Context, t *testing.T, args []string, result 
 	require.NotEmpty(t, sent.RequestID, "the CLI never sent the call")
 	output, truncated := buf.Output()
 	return workspacetools.ExitedResult(workspacesdk.ProcessOutputResponse{Output: output, ExitCode: &code, Truncated: truncated}), sent
+}
+
+// TestForkCLICancelLiteral checks the interrupt of a bash call that ran as a
+// literal server call. A write is canceled on the agent as the tool it
+// bound and answers with the bash result the literal call gives. Any other
+// literal, and a finished write the agent has no record of, gets the
+// default interrupt result.
+func TestForkCLICancelLiteral(t *testing.T) {
+	t.Parallel()
+	const callID = "call_bash"
+	source := func(context.Context, *turnEnvironment) (*forkCLITurn, error) {
+		return nil, nil //nolint:nilnil // A nil turn means the step has no CLI runtime.
+	}
+	type fixture struct {
+		s     *taskStarter
+		db    database.Store
+		chat  database.Chat
+		msgID int64
+		agent *forkCLIScriptAgent
+	}
+	setup := func(ctx context.Context, t *testing.T) fixture {
+		t.Helper()
+		db, _ := dbtestutil.NewDB(t)
+		user, org, model := seedInternalChatDeps(t, db)
+		chat := dbgen.Chat(t, db, database.Chat{OrganizationID: org.ID, OwnerID: user.ID, LastModelConfigID: model.ID})
+		ids := forkCLIPauseInsert(ctx, t, db, chat, forkCLIPauseMessage{
+			role:  database.ChatMessageRoleAssistant,
+			parts: []codersdk.ChatMessagePart{forkCLIPauseCall(t, callID, "coder tool write_file --path /tmp/a.txt --content hi")},
+		})
+		return fixture{
+			s:     &taskStarter{server: &Server{forkCLITurnSource: source}, opts: chatWorkerOptions{Store: db}},
+			db:    db,
+			chat:  chat,
+			msgID: ids[0],
+			agent: &forkCLIScriptAgent{},
+		}
+	}
+	// journal records the literal call of toolID for the bash call in state.
+	journal := func(ctx context.Context, t *testing.T, f fixture, toolID string, state forkclitool.EventState) uuid.UUID {
+		t.Helper()
+		fdb, err := forkdb.From(f.db)
+		require.NoError(t, err)
+		requestID := forkCLIControlRequestID(f.chat.ID, f.msgID, callID)
+		input := json.RawMessage(`{}`)
+		now := time.Now()
+		params := forkdb.InsertChatNestedCallParams{
+			RequestID:          requestID,
+			ProviderCallID:     callID,
+			ActorID:            f.chat.OwnerID,
+			ToolID:             toolID,
+			InputDigest:        forkclijournal.InputDigest(requestID, input),
+			Input:              pqtype.NullRawMessage{RawMessage: input, Valid: true},
+			State:              string(state),
+			Now:                now,
+			ChatID:             f.chat.ID,
+			OrganizationID:     f.chat.OrganizationID,
+			AssistantMessageID: f.msgID,
+		}
+		if state.Terminal() {
+			result := json.RawMessage(`{"status":"completed"}`)
+			params.Result = pqtype.NullRawMessage{RawMessage: result, Valid: true}
+			params.ResultDigest = forkclijournal.InputDigest(requestID, result)
+			params.FinishedAt = sql.NullTime{Time: now, Valid: true}
+		}
+		_, err = fdb.InsertChatNestedCall(ctx, params)
+		require.NoError(t, err)
+		return requestID
+	}
+	call := func(t *testing.T, command string) fantasy.ToolCallContent {
+		t.Helper()
+		return fantasy.ToolCallContent{ToolCallID: callID, ToolName: forkCLIBashToolName, Input: forkCLIShellJSON(t, command)}
+	}
+	cancel := func(ctx context.Context, f fixture, command string) (fantasy.ToolResponse, error) {
+		return f.s.forkCLICancelToolCall(ctx, f.agent, f.chat, f.msgID, call(t, command), chattool.ToolCallID(f.chat.ID, f.msgID, callID))
+	}
+	writeID := string(forkCLISourceBuiltin) + ":" + chattool.WriteFileToolName
+	editID := string(forkCLISourceBuiltin) + ":" + chattool.EditFilesToolName
+
+	t.Run("WriteReceived", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setup(ctx, t)
+		requestID := journal(ctx, t, f, writeID, forkclitool.EventStarted)
+		f.agent.canceled = workspacesdk.CancelToolCallResponse{Received: true, Status: http.StatusOK, ContentType: "application/json", Body: []byte(`{}`)}
+
+		resp, err := cancel(ctx, f, "coder tool write_file --path /tmp/a.txt --content hi --output json")
+
+		require.NoError(t, err)
+		result := forkCLIScriptExecuteResult(t, resp)
+		require.Equal(t, 0, result.ExitCode)
+		var got forkclitool.CallResult
+		require.NoError(t, json.Unmarshal([]byte(result.Output), &got), result.Output)
+		require.Equal(t, forkclitool.CallCompleted, got.Status)
+		require.Equal(t, requestID, got.RequestID)
+		require.Equal(t, writeID, got.ToolID)
+		require.Equal(t, []forkclitool.Content{{Type: "text", Text: `{"ok":true}`}}, got.Content)
+		require.Equal(t, 1, f.agent.counts().cancels)
+	})
+
+	t.Run("EditNotReceived", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setup(ctx, t)
+		journal(ctx, t, f, editID, forkclitool.EventStarted)
+
+		resp, err := cancel(ctx, f, `coder tool edit_files --json '{"files":[{"path":"/tmp/a.txt","edits":[{"old_text":"a","new_text":"b"}]}]}'`)
+
+		require.NoError(t, err)
+		result := forkCLIScriptExecuteResult(t, resp)
+		require.Equal(t, forkclitool.ExitToolError, result.ExitCode)
+		require.Contains(t, result.Output, "tool call was canceled before it ran; no changes were made")
+		require.Equal(t, 1, f.agent.counts().cancels)
+	})
+
+	t.Run("FinishedNotReceived", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setup(ctx, t)
+		journal(ctx, t, f, writeID, forkclitool.EventCompleted)
+
+		_, err := cancel(ctx, f, "coder tool write_file --path /tmp/a.txt --content hi")
+
+		require.ErrorContains(t, err, "the agent has no record of the finished literal call")
+		require.Equal(t, 1, f.agent.counts().cancels)
+	})
+
+	t.Run("OtherLiteral", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setup(ctx, t)
+		journal(ctx, t, f, string(forkCLISourceBuiltin)+":spawn_agent", forkclitool.EventStarted)
+
+		_, err := cancel(ctx, f, `coder tool spawn_agent --prompt hi`)
+
+		require.ErrorContains(t, err, "cannot be canceled on the agent")
+		require.Zero(t, f.agent.counts().cancels)
+	})
+
+	t.Run("LookupError", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := setup(ctx, t)
+		f.s.opts.Store = newForkCLIPauseStore(f.db, xerrors.New("boom"))
+
+		_, err := cancel(ctx, f, "coder tool write_file --path /tmp/a.txt --content hi")
+
+		require.ErrorContains(t, err, "boom")
+		require.Zero(t, f.agent.counts().cancels)
+	})
 }
