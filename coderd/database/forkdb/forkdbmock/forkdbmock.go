@@ -2147,6 +2147,21 @@ func (mr *MockStoreMockRecorder) ListChatNestedCallEvents(ctx, arg any) *gomock.
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListChatNestedCallEvents", reflect.TypeOf((*MockStore)(nil).ListChatNestedCallEvents), ctx, arg)
 }
 
+// ListChatNestedCallTouchedPaths mocks base method.
+func (m *MockStore) ListChatNestedCallTouchedPaths(ctx context.Context, arg forkdb.ListChatNestedCallTouchedPathsParams) ([][]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListChatNestedCallTouchedPaths", ctx, arg)
+	ret0, _ := ret[0].([][]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListChatNestedCallTouchedPaths indicates an expected call of ListChatNestedCallTouchedPaths.
+func (mr *MockStoreMockRecorder) ListChatNestedCallTouchedPaths(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListChatNestedCallTouchedPaths", reflect.TypeOf((*MockStore)(nil).ListChatNestedCallTouchedPaths), ctx, arg)
+}
+
 // ListChatNestedCalls mocks base method.
 func (m *MockStore) ListChatNestedCalls(ctx context.Context, arg forkdb.ListChatNestedCallsParams) ([]forkdb.ChatNestedCall, error) {
 	m.ctrl.T.Helper()

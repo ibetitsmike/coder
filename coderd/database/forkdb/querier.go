@@ -403,6 +403,13 @@ type Querier interface {
 	// ListChatNestedCallEvents returns the events of a chat after a chat_seq,
 	// without the events of calls of deleted messages.
 	ListChatNestedCallEvents(ctx context.Context, arg ListChatNestedCallEventsParams) ([]ChatNestedCallEvent, error)
+	// ListChatNestedCallTouchedPaths returns the touched paths of the nested
+	// calls of the given bash calls of a chat, in the order the calls started
+	// (fork issue #721). assistant_message_ids and provider_call_ids pair by
+	// position. The caller passes the bash calls of the prompt it builds, so the
+	// query does not read chat_messages. A call that recorded its paths and then
+	// never ran is included, since it may have touched them.
+	ListChatNestedCallTouchedPaths(ctx context.Context, arg ListChatNestedCallTouchedPathsParams) ([][]string, error)
 	// ListChatNestedCalls returns the calls of a chat in start order after a
 	// page position, without the calls of deleted messages. The first page
 	// passes the zero time and the nil UUID.

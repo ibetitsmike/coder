@@ -163,6 +163,22 @@ WHERE n.chat_id = @chat_id::uuid AND NOT m.deleted
 ORDER BY n.created_at, n.request_id
 LIMIT @limit_count::integer;
 
+-- ListChatNestedCallTouchedPaths returns the touched paths of the nested
+-- calls of the given bash calls of a chat, in the order the calls started
+-- (fork issue #721). assistant_message_ids and provider_call_ids pair by
+-- position. The caller passes the bash calls of the prompt it builds, so the
+-- query does not read chat_messages. A call that recorded its paths and then
+-- never ran is included, since it may have touched them.
+-- name: ListChatNestedCallTouchedPaths :many
+SELECT n.touched_paths::text[] AS touched_paths
+FROM chat_nested_calls n
+JOIN (
+    SELECT unnest(@assistant_message_ids::bigint[]) AS assistant_message_id,
+        unnest(@provider_call_ids::text[]) AS provider_call_id
+) AS b ON n.assistant_message_id = b.assistant_message_id AND n.provider_call_id = b.provider_call_id
+WHERE n.chat_id = @chat_id::uuid AND n.touched_paths IS NOT NULL
+ORDER BY n.assistant_message_id, n.created_at, n.request_id;
+
 -- ListChatNestedCallEvents returns the events of a chat after a chat_seq,
 -- without the events of calls of deleted messages.
 -- name: ListChatNestedCallEvents :many

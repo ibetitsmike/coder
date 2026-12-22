@@ -408,6 +408,52 @@ func (q *Queries) ListChatNestedCallEvents(ctx context.Context, arg ListChatNest
 	return items, nil
 }
 
+const listChatNestedCallTouchedPaths = `-- name: ListChatNestedCallTouchedPaths :many
+SELECT n.touched_paths::text[] AS touched_paths
+FROM chat_nested_calls n
+JOIN (
+    SELECT unnest($1::bigint[]) AS assistant_message_id,
+        unnest($2::text[]) AS provider_call_id
+) AS b ON n.assistant_message_id = b.assistant_message_id AND n.provider_call_id = b.provider_call_id
+WHERE n.chat_id = $3::uuid AND n.touched_paths IS NOT NULL
+ORDER BY n.assistant_message_id, n.created_at, n.request_id
+`
+
+type ListChatNestedCallTouchedPathsParams struct {
+	AssistantMessageIds []int64   `db:"assistant_message_ids" json:"assistant_message_ids"`
+	ProviderCallIds     []string  `db:"provider_call_ids" json:"provider_call_ids"`
+	ChatID              uuid.UUID `db:"chat_id" json:"chat_id"`
+}
+
+// ListChatNestedCallTouchedPaths returns the touched paths of the nested
+// calls of the given bash calls of a chat, in the order the calls started
+// (fork issue #721). assistant_message_ids and provider_call_ids pair by
+// position. The caller passes the bash calls of the prompt it builds, so the
+// query does not read chat_messages. A call that recorded its paths and then
+// never ran is included, since it may have touched them.
+func (q *Queries) ListChatNestedCallTouchedPaths(ctx context.Context, arg ListChatNestedCallTouchedPathsParams) ([][]string, error) {
+	rows, err := q.db.QueryContext(ctx, listChatNestedCallTouchedPaths, pq.Array(arg.AssistantMessageIds), pq.Array(arg.ProviderCallIds), arg.ChatID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]string
+	for rows.Next() {
+		var touched_paths []string
+		if err := rows.Scan(pq.Array(&touched_paths)); err != nil {
+			return nil, err
+		}
+		items = append(items, touched_paths)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChatNestedCalls = `-- name: ListChatNestedCalls :many
 SELECT n.request_id, n.organization_id, n.chat_id, n.assistant_message_id, n.provider_call_id, n.actor_id, n.agent_id, n.process_id, n.tool_id, n.rewritten_by, n.input_digest, n.input, n.result, n.result_digest, n.replay_safe, n.state, n.associations, n.fence, n.lease_owner, n.lease_expires_at, n.last_seq, n.deliveries, n.created_at, n.updated_at, n.finished_at, n.payload_purged_at, n.touched_paths
 FROM chat_nested_calls n

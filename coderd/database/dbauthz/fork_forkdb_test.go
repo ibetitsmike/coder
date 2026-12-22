@@ -327,6 +327,14 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().ListChatNestedCalls(gomock.Any(), arg).Return(calls, nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(calls)
 		},
+		"ListChatNestedCallTouchedPaths": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.ListChatNestedCallTouchedPathsParams{ChatID: chat.ID, AssistantMessageIds: []int64{1}, ProviderCallIds: []string{"call-1"}}
+			paths := [][]string{{"/w/a.go"}}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().ListChatNestedCallTouchedPaths(gomock.Any(), arg).Return(paths, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(paths)
+		},
 		"ListChatNestedCallEvents": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			arg := forkdb.ListChatNestedCallEventsParams{ChatID: chat.ID, AfterSeq: 2, LimitCount: 100}
