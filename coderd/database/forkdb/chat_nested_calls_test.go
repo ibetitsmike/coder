@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -333,4 +335,155 @@ func TestChatNestedCallSweepAndPurge(t *testing.T) {
 	var inputLeft bool
 	require.NoError(t, sqlDB.QueryRowContext(ctx, "SELECT input IS NOT NULL FROM chat_nested_calls WHERE request_id = $1", newDone.RequestID).Scan(&inputLeft))
 	require.True(t, inputLeft, "a recent call keeps its payload")
+}
+
+// TestChatNestedCallAdmission proves the admission writes paths and the
+// exact effective input only under the fence of an open call, merges paths
+// in their first order and keeps 64, and that the CHECKs refuse what the
+// writer must never store.
+func TestChatNestedCallAdmission(t *testing.T) {
+	t.Parallel()
+
+	db, _, sqlDB := dbtestutil.NewDBWithSQLDB(t)
+	fdb := mustFrom(t, db)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	now := dbtime.Now()
+	chat := wakeupTestChat(t, db)
+	msg := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
+	params := nestedCallParams(chat, msg, now)
+	_, err := fdb.InsertChatNestedCall(ctx, params)
+	require.NoError(t, err)
+
+	admit := func(fence int64, rewritten bool, input sql.NullString, inputBytes int32, paths ...string) (forkdb.RecordChatNestedCallAdmissionRow, error) {
+		if paths == nil {
+			paths = []string{}
+		}
+		return fdb.RecordChatNestedCallAdmission(ctx, forkdb.RecordChatNestedCallAdmissionParams{
+			TouchedPaths: paths, RequestID: params.RequestID, ChatID: chat.ID, Fence: fence,
+			Rewritten: rewritten, RewrittenBy: "pre_tool_use", Now: now,
+			Input: input, InputBytes: inputBytes,
+		})
+	}
+	read := func() (forkdb.ChatNestedCall, *forkdb.ChatNestedCallEffectiveInput) {
+		t.Helper()
+		call, err := fdb.GetChatNestedCall(ctx, forkdb.GetChatNestedCallParams{RequestID: params.RequestID, ChatID: chat.ID})
+		require.NoError(t, err)
+		input, err := fdb.GetChatNestedCallEffectiveInput(ctx, forkdb.GetChatNestedCallEffectiveInputParams{RequestID: params.RequestID, ChatID: chat.ID})
+		if errors.Is(err, sql.ErrNoRows) {
+			return call, nil
+		}
+		require.NoError(t, err)
+		return call, &input
+	}
+
+	row, err := admit(1, false, sql.NullString{}, 0, "/a", "/b")
+	require.NoError(t, err)
+	require.EqualValues(t, 2, row.MergedPaths)
+	call, input := read()
+	require.Equal(t, []string{"/a", "/b"}, call.TouchedPaths)
+	require.Empty(t, call.RewrittenBy)
+	require.Nil(t, input, "a call no hook rewrote has no effective input")
+
+	const exact = `{"path": "/c",   "z":1, "a":2}`
+	row, err = admit(1, true, sql.NullString{String: exact, Valid: true}, int32(len(exact)), "/b", "/c")
+	require.NoError(t, err)
+	require.EqualValues(t, 3, row.MergedPaths)
+	call, input = read()
+	require.Equal(t, []string{"/a", "/b", "/c"}, call.TouchedPaths, "paths merge in their first order")
+	require.Equal(t, "pre_tool_use", call.RewrittenBy)
+	require.NotNil(t, input)
+	require.Equal(t, exact, input.Input.String, "the stored input is the exact bytes")
+	require.EqualValues(t, len(exact), input.InputBytes)
+
+	_, err = admit(1, true, sql.NullString{}, forkdb.MaxChatNestedCallEffectiveInputBytes+1)
+	require.NoError(t, err)
+	call, input = read()
+	require.NotNil(t, input)
+	require.False(t, input.Input.Valid, "an oversized input stores no value")
+	require.EqualValues(t, forkdb.MaxChatNestedCallEffectiveInputBytes+1, input.InputBytes)
+	require.Equal(t, []string{"/a", "/b", "/c"}, call.TouchedPaths)
+
+	_, err = admit(2, true, sql.NullString{String: `{}`, Valid: true}, 2, "/d")
+	require.ErrorIs(t, err, sql.ErrNoRows, "a stale fence writes nothing")
+	call, _ = read()
+	require.Equal(t, []string{"/a", "/b", "/c"}, call.TouchedPaths)
+
+	_, err = fdb.RecordChatNestedCallAdmission(ctx, forkdb.RecordChatNestedCallAdmissionParams{
+		TouchedPaths: []string{""}, RequestID: params.RequestID, ChatID: chat.ID, Fence: 1, Now: now,
+	})
+	require.Error(t, err, "an empty path is refused")
+
+	many := make([]string, 70)
+	for i := range many {
+		many[i] = fmt.Sprintf("/p%d", i)
+	}
+	row, err = admit(1, false, sql.NullString{}, 0, many...)
+	require.NoError(t, err)
+	require.EqualValues(t, 73, row.MergedPaths, "the count before the cut")
+	call, _ = read()
+	require.Len(t, call.TouchedPaths, 64)
+	require.Equal(t, "/a", call.TouchedPaths[0])
+
+	for name, bad := range map[string]struct {
+		input sql.NullString
+		bytes int32
+	}{
+		"not an object":       {sql.NullString{String: `[1]`, Valid: true}, 3},
+		"not json":            {sql.NullString{String: `{"a":`, Valid: true}, 5},
+		"wrong length":        {sql.NullString{String: `{}`, Valid: true}, 3},
+		"absent and in range": {sql.NullString{}, 10},
+	} {
+		_, err := admit(1, true, bad.input, bad.bytes)
+		require.Error(t, err, name)
+	}
+
+	cleared, err := fdb.ClearChatNestedCallRewrite(ctx, forkdb.ClearChatNestedCallRewriteParams{Now: now, RequestID: params.RequestID, ChatID: chat.ID, Fence: 2})
+	require.NoError(t, err)
+	require.Zero(t, cleared, "a stale fence clears nothing")
+	cleared, err = fdb.ClearChatNestedCallRewrite(ctx, forkdb.ClearChatNestedCallRewriteParams{Now: now, RequestID: params.RequestID, ChatID: chat.ID, Fence: 1})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, cleared)
+	call, input = read()
+	require.Empty(t, call.RewrittenBy)
+	require.Nil(t, input)
+	require.Len(t, call.TouchedPaths, 64, "clearing the rewrite keeps the paths")
+
+	_, err = admit(1, true, sql.NullString{String: exact, Valid: true}, int32(len(exact)))
+	require.NoError(t, err)
+	digest := sha256.Sum256([]byte(`{"ok":true}`))
+	_, err = fdb.UpdateChatNestedCall(ctx, forkdb.UpdateChatNestedCallParams{
+		State: "completed", Associations: json.RawMessage(`[]`),
+		Result:       pqtype.NullRawMessage{RawMessage: json.RawMessage(`{"status":"completed"}`), Valid: true},
+		ResultDigest: digest[:], NewFence: 1, LastSeq: 2,
+		FinishedAt: sql.NullTime{Time: now.Add(-30 * 24 * time.Hour), Valid: true},
+		Now:        now, RequestID: params.RequestID, ChatID: chat.ID, Fence: 1,
+	})
+	require.NoError(t, err)
+	_, err = admit(1, false, sql.NullString{}, 0, "/late")
+	require.ErrorIs(t, err, sql.ErrNoRows, "a finished call takes no admission")
+	cleared, err = fdb.ClearChatNestedCallRewrite(ctx, forkdb.ClearChatNestedCallRewriteParams{Now: now, RequestID: params.RequestID, ChatID: chat.ID, Fence: 1})
+	require.NoError(t, err)
+	require.Zero(t, cleared, "a finished call keeps its rewrite")
+
+	_, err = fdb.PurgeChatNestedCallPayloads(ctx, forkdb.PurgeChatNestedCallPayloadsParams{Before: now.Add(-14 * 24 * time.Hour), LimitCount: 1000})
+	require.NoError(t, err)
+	call, input = read()
+	require.Nil(t, input, "the purge removes the effective input")
+	require.Equal(t, "pre_tool_use", call.RewrittenBy, "the purge keeps rewritten_by")
+	require.Len(t, call.TouchedPaths, 64, "the purge keeps the paths")
+
+	// Deleting the call removes its effective input with it.
+	other := nestedCallParams(chat, msg, now)
+	_, err = fdb.InsertChatNestedCall(ctx, other)
+	require.NoError(t, err)
+	_, err = fdb.RecordChatNestedCallAdmission(ctx, forkdb.RecordChatNestedCallAdmissionParams{
+		TouchedPaths: []string{}, RequestID: other.RequestID, ChatID: chat.ID, Fence: 1, Now: now,
+		Rewritten: true, RewrittenBy: "pre_tool_use", Input: sql.NullString{String: `{}`, Valid: true}, InputBytes: 2,
+	})
+	require.NoError(t, err)
+	_, err = sqlDB.ExecContext(ctx, "DELETE FROM chats WHERE id = $1", chat.ID)
+	require.NoError(t, err)
+	var left int
+	require.NoError(t, sqlDB.QueryRowContext(ctx, "SELECT count(*) FROM chat_nested_call_effective_inputs WHERE chat_id = $1", chat.ID).Scan(&left))
+	require.Zero(t, left)
 }

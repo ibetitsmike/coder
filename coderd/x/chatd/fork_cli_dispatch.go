@@ -106,9 +106,10 @@ type forkCLIOutcome struct {
 	// read, wrote or edited, from the input it ran with after its pre tool
 	// use hooks, in the form touchedFilePaths reads from a model call's
 	// transcript row. They are server-only evidence for a later turn's
-	// scoped rules, and how they become durable is #729's to decide. This
-	// field is never serialized, logged, journaled or prompted, though the
-	// same strings can appear in the call's input, hooks or output.
+	// scoped rules. A journaled call also records them on its journal row
+	// before it runs, for #729 to read. This field is never serialized,
+	// logged or prompted, though the same strings can appear in the call's
+	// input, hooks or output.
 	touchedPaths []string
 }
 
@@ -248,6 +249,7 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 		return forkCLIOutcome{Result: result, claimed: out.claimed}
 	}
 	tool := entry.Tool
+	var claimed *forkCLIJournalClaim
 	if journal != nil {
 		claim, final, dispatched := journal.begin(ctx, inv)
 		if final != nil {
@@ -264,6 +266,7 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 		}
 		ctx = claim.ctx
 		out.claimed = true
+		claimed = claim
 		// Registered before the slot settles, so it runs after.
 		defer func() { out.Result = claim.finish(out.Result) }()
 	}
@@ -343,10 +346,28 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 	if admission.halted != nil {
 		content = []fantasy.Content{*admission.halted}
 	} else {
+		paths := forkCLITouchedFilePaths(entry, call.Input)
+		_, rewritten := preflight.Overrides[call.ToolCallID]
+		// What the call runs with is durable before it runs, so a lost run
+		// still says what it may have run with. A call that no hook rewrote
+		// and that touches no file writes nothing more.
+		if claimed != nil && (rewritten || len(paths) > 0) {
+			if err := claimed.recordAdmission(admission.ctx, string(agenthooks.EventPreToolUse), json.RawMessage(call.Input), rewritten, paths); err != nil {
+				if admission.ctx.Err() != nil {
+					stopped := canceled()
+					stopped.HookResults = out.HookResults
+					return stopped
+				}
+				d.Logger.Warn(ctx, "record script tool call admission", slog.F("request_id", inv.RequestID), slog.Error(err))
+				failed := fail(forkclitool.CallError, forkclitool.ErrorInternal, "the effective input of the call could not be recorded")
+				failed.HookResults = out.HookResults
+				return failed
+			}
+		}
 		run := d.execute(admission.ctx, snap.env, tool, call, opts)
 		out.Billed = run.billed
 		if run.started {
-			out.touchedPaths = forkCLITouchedFilePaths(entry, call.Input)
+			out.touchedPaths = paths
 		}
 		if run.err != nil {
 			if run.started {

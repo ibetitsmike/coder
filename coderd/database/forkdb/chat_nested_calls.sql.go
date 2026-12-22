@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 	"github.com/sqlc-dev/pqtype"
 )
 
@@ -80,8 +81,48 @@ func (q *Queries) AppendChatNestedCallEvent(ctx context.Context, arg AppendChatN
 	return i, err
 }
 
+const clearChatNestedCallRewrite = `-- name: ClearChatNestedCallRewrite :execrows
+WITH open_call AS (
+    SELECT request_id FROM chat_nested_calls
+    WHERE request_id = $2::uuid
+        AND chat_id = $3::uuid
+        AND fence = $4::bigint
+        AND finished_at IS NULL
+    FOR UPDATE
+), effective AS (
+    DELETE FROM chat_nested_call_effective_inputs
+    WHERE request_id IN (SELECT request_id FROM open_call)
+)
+UPDATE chat_nested_calls
+SET rewritten_by = '', updated_at = $1::timestamptz
+WHERE request_id IN (SELECT request_id FROM open_call)
+`
+
+type ClearChatNestedCallRewriteParams struct {
+	Now       time.Time `db:"now" json:"now"`
+	RequestID uuid.UUID `db:"request_id" json:"request_id"`
+	ChatID    uuid.UUID `db:"chat_id" json:"chat_id"`
+	Fence     int64     `db:"fence" json:"fence"`
+}
+
+// ClearChatNestedCallRewrite drops the rewrite of an open call under its
+// fence, when a takeover runs the call again from its original input. It
+// returns 0 when the fence moved or the call finished.
+func (q *Queries) ClearChatNestedCallRewrite(ctx context.Context, arg ClearChatNestedCallRewriteParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearChatNestedCallRewrite,
+		arg.Now,
+		arg.RequestID,
+		arg.ChatID,
+		arg.Fence,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getChatNestedCall = `-- name: GetChatNestedCall :one
-SELECT request_id, organization_id, chat_id, assistant_message_id, provider_call_id, actor_id, agent_id, process_id, tool_id, rewritten_by, input_digest, input, result, result_digest, replay_safe, state, associations, fence, lease_owner, lease_expires_at, last_seq, deliveries, created_at, updated_at, finished_at, payload_purged_at FROM chat_nested_calls WHERE request_id = $1::uuid AND chat_id = $2::uuid
+SELECT request_id, organization_id, chat_id, assistant_message_id, provider_call_id, actor_id, agent_id, process_id, tool_id, rewritten_by, input_digest, input, result, result_digest, replay_safe, state, associations, fence, lease_owner, lease_expires_at, last_seq, deliveries, created_at, updated_at, finished_at, payload_purged_at, touched_paths FROM chat_nested_calls WHERE request_id = $1::uuid AND chat_id = $2::uuid
 `
 
 type GetChatNestedCallParams struct {
@@ -119,6 +160,7 @@ func (q *Queries) GetChatNestedCall(ctx context.Context, arg GetChatNestedCallPa
 		&i.UpdatedAt,
 		&i.FinishedAt,
 		&i.PayloadPurgedAt,
+		pq.Array(&i.TouchedPaths),
 	)
 	return i, err
 }
@@ -134,8 +176,32 @@ func (q *Queries) GetChatNestedCallCursor(ctx context.Context, chatID uuid.UUID)
 	return column_1, err
 }
 
+const getChatNestedCallEffectiveInput = `-- name: GetChatNestedCallEffectiveInput :one
+SELECT request_id, chat_id, input, input_key_id, input_bytes, created_at FROM chat_nested_call_effective_inputs
+WHERE request_id = $1::uuid AND chat_id = $2::uuid
+`
+
+type GetChatNestedCallEffectiveInputParams struct {
+	RequestID uuid.UUID `db:"request_id" json:"request_id"`
+	ChatID    uuid.UUID `db:"chat_id" json:"chat_id"`
+}
+
+func (q *Queries) GetChatNestedCallEffectiveInput(ctx context.Context, arg GetChatNestedCallEffectiveInputParams) (ChatNestedCallEffectiveInput, error) {
+	row := q.db.QueryRowContext(ctx, getChatNestedCallEffectiveInput, arg.RequestID, arg.ChatID)
+	var i ChatNestedCallEffectiveInput
+	err := row.Scan(
+		&i.RequestID,
+		&i.ChatID,
+		&i.Input,
+		&i.InputKeyID,
+		&i.InputBytes,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getChatNestedCallForUpdate = `-- name: GetChatNestedCallForUpdate :one
-SELECT request_id, organization_id, chat_id, assistant_message_id, provider_call_id, actor_id, agent_id, process_id, tool_id, rewritten_by, input_digest, input, result, result_digest, replay_safe, state, associations, fence, lease_owner, lease_expires_at, last_seq, deliveries, created_at, updated_at, finished_at, payload_purged_at FROM chat_nested_calls WHERE request_id = $1::uuid AND chat_id = $2::uuid FOR UPDATE
+SELECT request_id, organization_id, chat_id, assistant_message_id, provider_call_id, actor_id, agent_id, process_id, tool_id, rewritten_by, input_digest, input, result, result_digest, replay_safe, state, associations, fence, lease_owner, lease_expires_at, last_seq, deliveries, created_at, updated_at, finished_at, payload_purged_at, touched_paths FROM chat_nested_calls WHERE request_id = $1::uuid AND chat_id = $2::uuid FOR UPDATE
 `
 
 type GetChatNestedCallForUpdateParams struct {
@@ -173,6 +239,7 @@ func (q *Queries) GetChatNestedCallForUpdate(ctx context.Context, arg GetChatNes
 		&i.UpdatedAt,
 		&i.FinishedAt,
 		&i.PayloadPurgedAt,
+		pq.Array(&i.TouchedPaths),
 	)
 	return i, err
 }
@@ -200,7 +267,7 @@ WHERE c.id = $18::uuid
     AND m.role = 'assistant'
     AND NOT m.deleted
 ON CONFLICT DO NOTHING
-RETURNING request_id, organization_id, chat_id, assistant_message_id, provider_call_id, actor_id, agent_id, process_id, tool_id, rewritten_by, input_digest, input, result, result_digest, replay_safe, state, associations, fence, lease_owner, lease_expires_at, last_seq, deliveries, created_at, updated_at, finished_at, payload_purged_at
+RETURNING request_id, organization_id, chat_id, assistant_message_id, provider_call_id, actor_id, agent_id, process_id, tool_id, rewritten_by, input_digest, input, result, result_digest, replay_safe, state, associations, fence, lease_owner, lease_expires_at, last_seq, deliveries, created_at, updated_at, finished_at, payload_purged_at, touched_paths
 `
 
 type InsertChatNestedCallParams struct {
@@ -283,6 +350,7 @@ func (q *Queries) InsertChatNestedCall(ctx context.Context, arg InsertChatNested
 		&i.UpdatedAt,
 		&i.FinishedAt,
 		&i.PayloadPurgedAt,
+		pq.Array(&i.TouchedPaths),
 	)
 	return i, err
 }
@@ -341,7 +409,7 @@ func (q *Queries) ListChatNestedCallEvents(ctx context.Context, arg ListChatNest
 }
 
 const listChatNestedCalls = `-- name: ListChatNestedCalls :many
-SELECT n.request_id, n.organization_id, n.chat_id, n.assistant_message_id, n.provider_call_id, n.actor_id, n.agent_id, n.process_id, n.tool_id, n.rewritten_by, n.input_digest, n.input, n.result, n.result_digest, n.replay_safe, n.state, n.associations, n.fence, n.lease_owner, n.lease_expires_at, n.last_seq, n.deliveries, n.created_at, n.updated_at, n.finished_at, n.payload_purged_at
+SELECT n.request_id, n.organization_id, n.chat_id, n.assistant_message_id, n.provider_call_id, n.actor_id, n.agent_id, n.process_id, n.tool_id, n.rewritten_by, n.input_digest, n.input, n.result, n.result_digest, n.replay_safe, n.state, n.associations, n.fence, n.lease_owner, n.lease_expires_at, n.last_seq, n.deliveries, n.created_at, n.updated_at, n.finished_at, n.payload_purged_at, n.touched_paths
 FROM chat_nested_calls n
 JOIN chat_messages m ON m.id = n.assistant_message_id AND m.chat_id = n.chat_id
 WHERE n.chat_id = $1::uuid AND NOT m.deleted
@@ -401,6 +469,7 @@ func (q *Queries) ListChatNestedCalls(ctx context.Context, arg ListChatNestedCal
 			&i.UpdatedAt,
 			&i.FinishedAt,
 			&i.PayloadPurgedAt,
+			pq.Array(&i.TouchedPaths),
 		); err != nil {
 			return nil, err
 		}
@@ -416,7 +485,7 @@ func (q *Queries) ListChatNestedCalls(ctx context.Context, arg ListChatNestedCal
 }
 
 const listChatNestedCallsLeaseExpired = `-- name: ListChatNestedCallsLeaseExpired :many
-SELECT request_id, organization_id, chat_id, assistant_message_id, provider_call_id, actor_id, agent_id, process_id, tool_id, rewritten_by, input_digest, input, result, result_digest, replay_safe, state, associations, fence, lease_owner, lease_expires_at, last_seq, deliveries, created_at, updated_at, finished_at, payload_purged_at FROM chat_nested_calls
+SELECT request_id, organization_id, chat_id, assistant_message_id, provider_call_id, actor_id, agent_id, process_id, tool_id, rewritten_by, input_digest, input, result, result_digest, replay_safe, state, associations, fence, lease_owner, lease_expires_at, last_seq, deliveries, created_at, updated_at, finished_at, payload_purged_at, touched_paths FROM chat_nested_calls
 WHERE finished_at IS NULL AND lease_expires_at <= $1::timestamptz
 ORDER BY lease_expires_at
 LIMIT $2::integer
@@ -465,6 +534,7 @@ func (q *Queries) ListChatNestedCallsLeaseExpired(ctx context.Context, arg ListC
 			&i.UpdatedAt,
 			&i.FinishedAt,
 			&i.PayloadPurgedAt,
+			pq.Array(&i.TouchedPaths),
 		); err != nil {
 			return nil, err
 		}
@@ -486,6 +556,9 @@ WITH batch AS (
     ORDER BY finished_at
     LIMIT $2::integer
     FOR UPDATE
+), purged_effective AS (
+    DELETE FROM chat_nested_call_effective_inputs
+    WHERE request_id IN (SELECT request_id FROM batch)
 ), purged_events AS (
     UPDATE chat_nested_call_events
     SET error = jsonb_build_object('code', error->'code')
@@ -510,14 +583,99 @@ type PurgeChatNestedCallPayloadsParams struct {
 // PurgeChatNestedCallPayloads clears the input and result of calls that
 // finished before the cutoff, in batches. The result keeps only its status
 // and error code, so a late replay of a failed call still fails, and the
-// errors of the calls' events keep only their code. The rows, digests and
-// events stay, so the replay still finds the binding.
+// errors of the calls' events keep only their code. The effective inputs of
+// the calls go. The rows, digests, events, rewritten_by and touched_paths
+// stay, so the replay still finds the binding and a reader of a rewritten
+// call knows its input is gone.
 func (q *Queries) PurgeChatNestedCallPayloads(ctx context.Context, arg PurgeChatNestedCallPayloadsParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, purgeChatNestedCallPayloads, arg.Before, arg.LimitCount)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const recordChatNestedCallAdmission = `-- name: RecordChatNestedCallAdmission :one
+WITH merged AS (
+    SELECT n.request_id, n.chat_id, ARRAY(
+        SELECT u.p
+        FROM unnest(COALESCE(n.touched_paths, '{}'::text[]) || $1::text[]) WITH ORDINALITY AS u(p, i)
+        GROUP BY u.p
+        ORDER BY min(u.i)
+    )::text[] AS paths
+    FROM chat_nested_calls n
+    WHERE n.request_id = $2::uuid
+        AND n.chat_id = $3::uuid
+        AND n.fence = $4::bigint
+        AND n.finished_at IS NULL
+    FOR UPDATE
+), admitted AS (
+    UPDATE chat_nested_calls n
+    SET rewritten_by = CASE WHEN $5::boolean THEN $6::text ELSE n.rewritten_by END,
+        touched_paths = CASE WHEN cardinality(merged.paths) = 0 THEN NULL ELSE merged.paths[1:64] END,
+        updated_at = $7::timestamptz
+    FROM merged
+    WHERE n.request_id = merged.request_id
+        AND n.chat_id = merged.chat_id
+        AND n.fence = $4::bigint
+        AND n.finished_at IS NULL
+    RETURNING n.request_id, n.chat_id, cardinality(merged.paths)::integer AS merged_paths
+), effective AS (
+    INSERT INTO chat_nested_call_effective_inputs (request_id, chat_id, input, input_key_id, input_bytes, created_at)
+    SELECT admitted.request_id, admitted.chat_id, $8::text, $9::text,
+        $10::integer, $7::timestamptz
+    FROM admitted
+    WHERE $5::boolean
+    ON CONFLICT (request_id) DO UPDATE
+    SET input = EXCLUDED.input,
+        input_key_id = EXCLUDED.input_key_id,
+        input_bytes = EXCLUDED.input_bytes,
+        created_at = EXCLUDED.created_at
+)
+SELECT admitted.request_id, admitted.merged_paths FROM admitted
+`
+
+type RecordChatNestedCallAdmissionParams struct {
+	TouchedPaths []string       `db:"touched_paths" json:"touched_paths"`
+	RequestID    uuid.UUID      `db:"request_id" json:"request_id"`
+	ChatID       uuid.UUID      `db:"chat_id" json:"chat_id"`
+	Fence        int64          `db:"fence" json:"fence"`
+	Rewritten    bool           `db:"rewritten" json:"rewritten"`
+	RewrittenBy  string         `db:"rewritten_by" json:"rewritten_by"`
+	Now          time.Time      `db:"now" json:"now"`
+	Input        sql.NullString `db:"input" json:"input"`
+	InputKeyID   sql.NullString `db:"input_key_id" json:"input_key_id"`
+	InputBytes   int32          `db:"input_bytes" json:"input_bytes"`
+}
+
+type RecordChatNestedCallAdmissionRow struct {
+	RequestID   uuid.UUID `db:"request_id" json:"request_id"`
+	MergedPaths int32     `db:"merged_paths" json:"merged_paths"`
+}
+
+// RecordChatNestedCallAdmission writes what an open call runs with, under
+// its fence, before the tool runs (fork issue #721). It adds touched_paths
+// to the paths the row has, keeping the first position of each path and the
+// first 64 paths. merged_paths is the count before that cut, so the caller
+// can log it. When rewritten is set it sets rewritten_by and writes the
+// effective input in the same statement. It returns no row when the fence
+// moved or the call finished.
+func (q *Queries) RecordChatNestedCallAdmission(ctx context.Context, arg RecordChatNestedCallAdmissionParams) (RecordChatNestedCallAdmissionRow, error) {
+	row := q.db.QueryRowContext(ctx, recordChatNestedCallAdmission,
+		pq.Array(arg.TouchedPaths),
+		arg.RequestID,
+		arg.ChatID,
+		arg.Fence,
+		arg.Rewritten,
+		arg.RewrittenBy,
+		arg.Now,
+		arg.Input,
+		arg.InputKeyID,
+		arg.InputBytes,
+	)
+	var i RecordChatNestedCallAdmissionRow
+	err := row.Scan(&i.RequestID, &i.MergedPaths)
+	return i, err
 }
 
 const updateChatNestedCall = `-- name: UpdateChatNestedCall :one
@@ -537,7 +695,7 @@ SET
 WHERE request_id = $12::uuid
     AND chat_id = $13::uuid
     AND fence = $14::bigint
-RETURNING request_id, organization_id, chat_id, assistant_message_id, provider_call_id, actor_id, agent_id, process_id, tool_id, rewritten_by, input_digest, input, result, result_digest, replay_safe, state, associations, fence, lease_owner, lease_expires_at, last_seq, deliveries, created_at, updated_at, finished_at, payload_purged_at
+RETURNING request_id, organization_id, chat_id, assistant_message_id, provider_call_id, actor_id, agent_id, process_id, tool_id, rewritten_by, input_digest, input, result, result_digest, replay_safe, state, associations, fence, lease_owner, lease_expires_at, last_seq, deliveries, created_at, updated_at, finished_at, payload_purged_at, touched_paths
 `
 
 type UpdateChatNestedCallParams struct {
@@ -606,6 +764,7 @@ func (q *Queries) UpdateChatNestedCall(ctx context.Context, arg UpdateChatNested
 		&i.UpdatedAt,
 		&i.FinishedAt,
 		&i.PayloadPurgedAt,
+		pq.Array(&i.TouchedPaths),
 	)
 	return i, err
 }

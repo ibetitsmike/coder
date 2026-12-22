@@ -467,6 +467,32 @@ func (f *forkQuerier) PurgeChatNestedCallPayloads(ctx context.Context, arg forkd
 	return f.db.PurgeChatNestedCallPayloads(ctx, arg)
 }
 
+// ClearChatNestedCallRewrite authorizes as an update of the owning chat.
+func (f *forkQuerier) ClearChatNestedCallRewrite(ctx context.Context, arg forkdb.ClearChatNestedCallRewriteParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.ClearChatNestedCallRewrite(ctx, arg)
+}
+
+// GetChatNestedCallEffectiveInput returns the exact input a hook rewrote,
+// which the transcript does not show, so like GetChatClientPendingCall it
+// requires update access to the owning chat, not read access.
+func (f *forkQuerier) GetChatNestedCallEffectiveInput(ctx context.Context, arg forkdb.GetChatNestedCallEffectiveInputParams) (forkdb.ChatNestedCallEffectiveInput, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatNestedCallEffectiveInput{}, err
+	}
+	return f.db.GetChatNestedCallEffectiveInput(ctx, arg)
+}
+
+// RecordChatNestedCallAdmission authorizes as an update of the owning chat.
+func (f *forkQuerier) RecordChatNestedCallAdmission(ctx context.Context, arg forkdb.RecordChatNestedCallAdmissionParams) (forkdb.RecordChatNestedCallAdmissionRow, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.RecordChatNestedCallAdmissionRow{}, err
+	}
+	return f.db.RecordChatNestedCallAdmission(ctx, arg)
+}
+
 // UpdateChatNestedCall authorizes as an update of the owning chat.
 func (f *forkQuerier) UpdateChatNestedCall(ctx context.Context, arg forkdb.UpdateChatNestedCallParams) (forkdb.ChatNestedCall, error) {
 	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
