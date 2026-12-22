@@ -130,6 +130,7 @@ func (api *API) listChatNestedCalls(rw http.ResponseWriter, r *http.Request) {
 			Associations: c.Associations,
 			Input:        c.Input,
 			Result:       c.Result,
+			UserResult:   c.UserResult,
 			Deliveries:   c.Deliveries,
 			CreatedAt:    c.CreatedAt,
 			FinishedAt:   c.FinishedAt,

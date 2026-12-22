@@ -79,6 +79,10 @@ type forkCLIDispatcher struct {
 	Metrics         *chatloop.Metrics
 	Clock           quartz.Clock
 
+	// fileKeyMissing is set when the model call that runs this dispatcher
+	// has no stable tool call ID, so its tools store no file.
+	fileKeyMissing bool
+
 	// schemaWarned is shared by every copy of the dispatcher, so a tool
 	// whose schema does not encode is logged once. A nil one logs every
 	// snapshot.
@@ -92,6 +96,9 @@ type forkCLIInvocation struct {
 	RequestID uuid.UUID
 	ToolID    string
 	Input     json.RawMessage
+	// NoAttach is the call's --no-attach: the files the tool stores are
+	// saved to the chat and not shown to the model.
+	NoAttach bool
 }
 
 type forkCLIOutcome struct {
@@ -111,6 +118,10 @@ type forkCLIOutcome struct {
 	// literal is set for a literal server call, with the output format of
 	// its command, so the bash result is the one `coder tool` prints.
 	literal *forktoolcli.Output
+	// userResult is the user-only result of the tool, for the journal row
+	// and the UI. It never goes into Result, so no wire frame, CLI output,
+	// model prompt, log or hook payload carries it.
+	userResult json.RawMessage
 	// touchedPaths are the paths a started call of a built-in file tool
 	// read, wrote or edited, from the input it ran with after its pre tool
 	// use hooks, in the form touchedFilePaths reads from a model call's
@@ -277,13 +288,14 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 		out.claimed = true
 		claimed = claim
 		// Registered before the slot settles, so it runs after.
-		defer func() { out.Result = claim.finish(out.Result) }()
+		defer func() { out.Result = claim.finish(out.Result, out.userResult) }()
 	}
 	// A call that failed the turn reads the same on every attempt and keeps
 	// none of the raw error, which may hold hook output.
 	defer func() {
 		if out.Err != nil {
 			out.Result = forkCLIJournalResult(inv, forkclitool.CallError, forkclitool.NewError(forkclitool.ErrorTurnFailed, forkCLITurnFailedMessage))
+			out.userResult = nil
 		}
 	}()
 
@@ -352,6 +364,7 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 		return refused
 	}
 	var content []fantasy.Content
+	media := &forkCLIMedia{requestID: inv.RequestID, noAttach: inv.NoAttach, keyMissing: d.fileKeyMissing}
 	if admission.halted != nil {
 		content = []fantasy.Content{*admission.halted}
 	} else {
@@ -373,7 +386,7 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 				return failed
 			}
 		}
-		run := d.execute(admission.ctx, snap.env, tool, call, opts)
+		run := d.execute(withForkCLIMedia(admission.ctx, media), snap.env, tool, call, opts)
 		out.Billed = run.billed
 		if run.started {
 			out.touchedPaths = paths
@@ -383,6 +396,7 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 				out.Result = result
 				out.Result.Status = forkclitool.CallUncertain
 				out.Result.Error = forkclitool.NewError(forkclitool.ErrorUncertain, "the call was canceled after it started")
+				out.Result.Attachments = media.attachments()
 				return out
 			}
 			stopped := canceled()
@@ -401,6 +415,8 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 		out.Err = chathooks.GenerationDispatchError(agenthooks.EventPostToolUse, postErr)
 	}
 	out.Result = forkCLICallResult(result, content)
+	out.Result.Attachments = media.attachments()
+	out.userResult = d.forkCLIUserResult(ctx, inv, content)
 	return out
 }
 

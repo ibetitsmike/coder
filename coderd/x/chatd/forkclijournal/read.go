@@ -22,8 +22,11 @@ type Call struct {
 	Associations []forkclitool.Association
 	// Input is nil when the payload purge cleared it. Result is nil while
 	// the call is open, and keeps only the outcome after the purge.
-	Input      json.RawMessage
-	Result     *forkclitool.CallResult
+	Input  json.RawMessage
+	Result *forkclitool.CallResult
+	// UserResult is the user-only result of a finished call, for the UI.
+	// It is nil when the tool set none or the purge cleared it.
+	UserResult json.RawMessage
 	Deliveries int
 	CreatedAt  time.Time
 	FinishedAt *time.Time
@@ -90,6 +93,7 @@ func (j *Journal) Snapshot(ctx context.Context, chatID uuid.UUID, after Page, li
 		if call.State.Terminal() {
 			result := storedResult(row)
 			call.Result = &result
+			call.UserResult = storedUserResult(row)
 			call.FinishedAt = &row.FinishedAt.Time
 		}
 		calls = append(calls, call)

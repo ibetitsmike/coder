@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -169,6 +168,7 @@ func (t secretAnswerTool) Run(ctx context.Context, call fantasy.ToolCall) (fanta
 		call.Input = substituteSecretAnswers(call.Input, answers)
 	}
 	resp, err := t.runScrubbingPanic(ctx, call, answers)
+	forkCLIMediaWithhold(ctx, func(s string) string { return scrubSecretAnswers(s, answers) })
 	resp.Content = scrubSecretAnswers(resp.Content, answers)
 	resp.Metadata = scrubSecretAnswers(resp.Metadata, answers)
 	// An image, a document or an attached file can show a value that no
@@ -189,7 +189,7 @@ func (t secretAnswerTool) Run(ctx context.Context, call fantasy.ToolCall) (fanta
 	}
 	if err != nil {
 		if scrubbed := scrubSecretAnswers(err.Error(), answers); scrubbed != err.Error() {
-			err = errors.New(scrubbed)
+			err = xerrors.New(scrubbed)
 		}
 	}
 	return resp, err

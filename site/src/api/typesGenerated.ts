@@ -4022,6 +4022,11 @@ export interface ChatNestedCall {
 	 */
 	// external type "github.com/coder/coder/v2/codersdk/x/forkclitool.CallResult", to include this type the package must be explicitly included in the parsing
 	readonly result?: unknown;
+	/**
+	 * UserResult is the part of the tool's result that only the user sees.
+	 * The model and the CLI never get it.
+	 */
+	readonly user_result?: Record<string, string>;
 	readonly deliveries: number;
 	readonly created_at: string;
 	readonly finished_at?: string;

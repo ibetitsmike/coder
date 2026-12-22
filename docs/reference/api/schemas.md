@@ -5536,8 +5536,11 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     "attachments": [
       {
         "file_id": "string",
+        "kind": "file",
         "media_type": "string",
-        "name": "string"
+        "name": "string",
+        "size_bytes": 0,
+        "state": "attached"
       }
     ],
     "content": [
@@ -5564,7 +5567,8 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
   "rewritten_by": "string",
   "seq": 0,
   "state": "started",
-  "tool_id": "string"
+  "tool_id": "string",
+  "user_result": {}
 }
 ```
 
@@ -5583,6 +5587,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 | `seq`          | integer                                                     | false    |              |                                                                                                                |
 | `state`        | [forkclitool.EventState](#forkclitooleventstate)            | false    |              |                                                                                                                |
 | `tool_id`      | string                                                      | false    |              |                                                                                                                |
+| `user_result`  | object                                                      | false    |              | User result is the part of the tool's result that only the user sees. The model and the CLI never get it.      |
 
 ## codersdk.ChatNestedCallEvent
 
@@ -5652,8 +5657,11 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         "attachments": [
           {
             "file_id": "string",
+            "kind": "file",
             "media_type": "string",
-            "name": "string"
+            "name": "string",
+            "size_bytes": 0,
+            "state": "attached"
           }
         ],
         "content": [
@@ -5680,7 +5688,8 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "rewritten_by": "string",
       "seq": 0,
       "state": "started",
-      "tool_id": "string"
+      "tool_id": "string",
+      "user_result": {}
     }
   ],
   "cursor": 0,
@@ -24549,18 +24558,52 @@ Zero means unspecified. There might be a limit, but the client need not try to r
 ```json
 {
   "file_id": "string",
+  "kind": "file",
   "media_type": "string",
-  "name": "string"
+  "name": "string",
+  "size_bytes": 0,
+  "state": "attached"
 }
 ```
 
 ### Properties
 
-| Name         | Type   | Required | Restrictions | Description |
-|--------------|--------|----------|--------------|-------------|
-| `file_id`    | string | false    |              |             |
-| `media_type` | string | false    |              |             |
-| `name`       | string | false    |              |             |
+| Name         | Type                                                       | Required | Restrictions | Description |
+|--------------|------------------------------------------------------------|----------|--------------|-------------|
+| `file_id`    | string                                                     | false    |              |             |
+| `kind`       | [forkclitool.AttachmentKind](#forkclitoolattachmentkind)   | false    |              |             |
+| `media_type` | string                                                     | false    |              |             |
+| `name`       | string                                                     | false    |              |             |
+| `size_bytes` | integer                                                    | false    |              |             |
+| `state`      | [forkclitool.AttachmentState](#forkclitoolattachmentstate) | false    |              |             |
+
+## forkclitool.AttachmentKind
+
+```json
+"file"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s) |
+|----------|
+| `file`   |
+
+## forkclitool.AttachmentState
+
+```json
+"attached"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                        |
+|---------------------------------|
+| `attached`, `saved`, `withheld` |
 
 ## forkclitool.CallResult
 
@@ -24569,8 +24612,11 @@ Zero means unspecified. There might be a limit, but the client need not try to r
   "attachments": [
     {
       "file_id": "string",
+      "kind": "file",
       "media_type": "string",
-      "name": "string"
+      "name": "string",
+      "size_bytes": 0,
+      "state": "attached"
     }
   ],
   "content": [

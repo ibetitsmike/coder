@@ -268,7 +268,7 @@ func TestFetchPullRequestActivity(t *testing.T) {
 			// A cancelled run is the newest of its name and counts as failed.
 			//nolint:misspell // GitHub's check run conclusion is spelled cancelled.
 			name:      "CancelledRunFailed",
-			checkRuns: `[{"id":31,"name":"c31","status":"completed","conclusion":"cancelled"}]`,
+			checkRuns: `[{"id":31,"name":"c31","status":"completed","conclusion":"canceled"}]`,
 			status:    `{"state":"pending","total_count":0}`,
 			want:      gitprovider.CheckSummary{State: gitprovider.CheckStateFailure, Total: 1, Failed: 1},
 		}, {

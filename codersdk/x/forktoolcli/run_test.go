@@ -452,6 +452,25 @@ func TestRunCall(t *testing.T) {
 		require.JSONEq(t, string(wantJSON), out.stdout)
 	})
 
+	// Saved and withheld files print their own lines, and a withheld file
+	// prints no ID.
+	t.Run("AttachmentStates", func(t *testing.T) {
+		t.Parallel()
+		id := uuid.MustParse("88888888-8888-4888-8888-888888888888")
+		h := newHarness(t, func(_ context.Context, _ int, req forkclitool.CallRequest) (forkclitool.CallResult, error) {
+			return forkclitool.CallResult{
+				Version: forkclitool.Version, RequestID: req.RequestID, ToolID: req.ToolID, Status: forkclitool.CallCompleted,
+				Attachments: []forkclitool.Attachment{
+					{FileID: &id, Name: "a.txt", MediaType: "text/plain", Kind: forkclitool.AttachmentKindFile, State: forkclitool.AttachmentSaved},
+					{Name: "b.txt", MediaType: "text/plain", Kind: forkclitool.AttachmentKindFile, State: forkclitool.AttachmentWithheld},
+				},
+			}, nil
+		})
+		out := run(t, h.env(), "attach_file", "--path", "/a", "--no-attach")
+		require.Equal(t, forkclitool.ExitOK, out.code, out.stderr)
+		require.Equal(t, "saved a.txt (text/plain, file "+id.String()+")\nwithheld b.txt (text/plain)\n", out.stderr)
+	})
+
 	t.Run("ExitCodes", func(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct {

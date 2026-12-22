@@ -297,9 +297,6 @@ func TestForkCLIDispatchAuthorityFailsClosed(t *testing.T) {
 		{name: "FindTools", code: forkclitool.ErrorUnavailable, setup: func(*forkCLIDispatcher) string {
 			return "builtin:" + chattool.FindToolsName
 		}},
-		{name: "Native", code: forkclitool.ErrorUnavailable, setup: func(*forkCLIDispatcher) string {
-			return "builtin:attach_file"
-		}},
 		{name: "UnknownBuiltinName", code: forkclitool.ErrorUnavailable, setup: func(*forkCLIDispatcher) string {
 			return "builtin:made_up_tool"
 		}},

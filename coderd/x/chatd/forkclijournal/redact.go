@@ -32,31 +32,49 @@ func boundInput(input json.RawMessage) json.RawMessage {
 	return stored
 }
 
-// encodeResult returns the copy of result that the journal stores and the
-// digest of the full result, which tells a repeat of the outcome from a
-// different one.
-func encodeResult(result forkclitool.CallResult) (json.RawMessage, []byte) {
-	raw, _ := json.Marshal(result)
+// stored is the result row of a finished call: the result the CLI gets
+// and the user-only result that only the journal and the UI read.
+type stored struct {
+	forkclitool.CallResult
+	UserResult json.RawMessage `json:"user_result,omitempty"`
+}
+
+// encodeResult returns the copy of result and userResult that the journal
+// stores and the digest of both in full, which tells a repeat of the outcome
+// from a different one. A call with no user result has the digest of the
+// result alone. Over the cap the user result goes first, then the content,
+// then the attachments.
+func encodeResult(result forkclitool.CallResult, userResult json.RawMessage) (json.RawMessage, []byte) {
+	row := stored{CallResult: result}
+	if json.Valid(userResult) {
+		row.UserResult = userResult
+	}
+	raw, _ := json.Marshal(row) //nolint:errcheck // The row has no channel or func field, and the user result is valid JSON.
 	digest := sha256.Sum256(raw)
-	result.Error = boundError(result.Error)
-	stored, _ := json.Marshal(result)
-	stored = chatdebug.RedactJSONSecrets(stored)
-	if len(stored) > maxStoredResult {
-		result.Content = nil
-		result.Notices = append([]string{fmt.Sprintf(omittedResultFmt, len(raw))}, result.Notices...)
-		if len(result.Notices) > 8 {
-			result.Notices = result.Notices[:8]
+	row.Error = boundError(row.Error)
+	encode := func() json.RawMessage {
+		out, _ := json.Marshal(row) //nolint:errcheck // The same row as above.
+		return chatdebug.RedactJSONSecrets(out)
+	}
+	out := encode()
+	if len(out) > maxStoredResult && row.UserResult != nil {
+		row.UserResult = nil
+		out = encode()
+	}
+	if len(out) > maxStoredResult {
+		row.Content = nil
+		row.Notices = append([]string{fmt.Sprintf(omittedResultFmt, len(raw))}, row.Notices...)
+		if len(row.Notices) > 8 {
+			row.Notices = row.Notices[:8]
 		}
-		stored, _ = json.Marshal(result)
-		stored = chatdebug.RedactJSONSecrets(stored)
+		out = encode()
 	}
-	if len(stored) > maxStoredResult {
-		result.Attachments = nil
-		result.Notices = []string{fmt.Sprintf(omittedResultFmt, len(raw))}
-		stored, _ = json.Marshal(result)
-		stored = chatdebug.RedactJSONSecrets(stored)
+	if len(out) > maxStoredResult {
+		row.Attachments = nil
+		row.Notices = []string{fmt.Sprintf(omittedResultFmt, len(raw))}
+		out = encode()
 	}
-	return stored, digest[:]
+	return out, digest[:]
 }
 
 // encodeError returns the stored copy of an event error.
