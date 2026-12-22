@@ -26,18 +26,18 @@ func forkCLITestAdmitBootstrap(t *testing.T, snap *forkCLISnapshot, shell forkCL
 	return decision
 }
 
-func requireForkCLIBootstrap(t *testing.T, decision forkCLIForegroundDecision, input string) {
+func requireForkCLIBootstrap(t *testing.T, decision forkCLIForegroundDecision, tool, input string) {
 	t.Helper()
 	require.Nil(t, decision.Refusal)
 	require.Equal(t, forkCLIForegroundBootstrap, decision.Kind)
 	require.Equal(t, forkCLIControlServer, decision.Route)
-	require.Equal(t, "builtin:"+forkCLIBootstrapTool, decision.Entry.ID)
+	require.Equal(t, "builtin:"+tool, decision.Entry.ID)
 	require.JSONEq(t, input, string(decision.Input))
 }
 
-// TestForkCLIBootstrapAdmitted admits one literal list_templates call in
-// the foreground in every turn that has no shell, and takes it as a script
-// when the turn has a ready shell.
+// TestForkCLIBootstrapAdmitted admits one literal list_templates or
+// read_template call in the foreground on the server in every shell
+// state, a ready shell included.
 func TestForkCLIBootstrapAdmitted(t *testing.T) {
 	t.Parallel()
 	positive := int64(5000)
@@ -46,13 +46,13 @@ func TestForkCLIBootstrapAdmitted(t *testing.T) {
 		extra []string
 		shell forkCLIShellState
 		setup func(*forkCLIDispatcher)
-		ready bool
 	}{
-		{name: "Ready", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellReady, ready: true},
+		{name: "Ready", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellReady},
+		{name: "Building", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellBuilding},
+		{name: "BuildFailed", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellBuildFailed},
 		{name: "Detached", shell: forkCLIShellDetached},
 		{name: "Unknown", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellUnknown},
 		{name: "Stopped", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellStopped},
-		{name: "Outdated", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellOutdated},
 		{name: "Unrecognized", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellState("ready ")},
 		{name: "NotOffered", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellReady, setup: func(d *forkCLIDispatcher) {
 			delete(d.Env.BuiltinToolNames, chattool.ExecuteToolName)
@@ -64,15 +64,18 @@ func TestForkCLIBootstrapAdmitted(t *testing.T) {
 	}
 	cases := []struct {
 		name    string
+		tool    string
 		command string
 		async   *int64
 		input   string
 	}{
-		{"NoInput", "coder tool list_templates", nil, `{}`},
-		{"Flags", "coder tool list_templates --query go --page 2", nil, `{"query":"go","page":2}`},
-		{"JSON", `coder tool list_templates --json '{"query":"go"}'`, nil, `{"query":"go"}`},
+		{"NoInput", forkCLIListTemplates, "coder tool list_templates", nil, `{}`},
+		{"Flags", forkCLIListTemplates, "coder tool list_templates --query go --page 2", nil, `{"query":"go","page":2}`},
+		{"JSON", forkCLIListTemplates, `coder tool list_templates --json '{"query":"go"}'`, nil, `{"query":"go"}`},
 		// A positive threshold does not hand the call off.
-		{"PositiveThreshold", "coder tool list_templates --query go", &positive, `{"query":"go"}`},
+		{"PositiveThreshold", forkCLIListTemplates, "coder tool list_templates --query go", &positive, `{"query":"go"}`},
+		{"ReadTemplate", forkCLIReadTemplate, "coder tool read_template --template_id abc", nil, `{"template_id":"abc"}`},
+		{"ReadTemplateJSON", forkCLIReadTemplate, `coder tool read_template --json '{"template_id":"abc"}'`, nil, `{"template_id":"abc"}`},
 	}
 	for _, turn := range turns {
 		for _, tc := range cases {
@@ -85,11 +88,7 @@ func TestForkCLIBootstrapAdmitted(t *testing.T) {
 				snap, err := d.snapshot()
 				require.NoError(t, err)
 				decision := forkCLITestAdmitBootstrap(t, snap, turn.shell, tc.command, tc.async)
-				if turn.ready {
-					require.Equal(t, forkCLIForegroundScript, decision.Kind)
-				} else {
-					requireForkCLIBootstrap(t, decision, tc.input)
-				}
+				requireForkCLIBootstrap(t, decision, tc.tool, tc.input)
 				requireForkCLINoneRan(t, tools)
 			})
 		}
@@ -126,7 +125,6 @@ func TestForkCLIBootstrapRejects(t *testing.T) {
 		{name: "Detached", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellDetached},
 		{name: "Unknown", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellUnknown},
 		{name: "Stopped", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellStopped},
-		{name: "Outdated", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellOutdated},
 	}
 	cases := []struct {
 		name    string
@@ -192,14 +190,14 @@ func TestForkCLIBootstrapIdentity(t *testing.T) {
 	const command = "coder tool list_templates"
 	replace := func(d *forkCLIDispatcher, tool fantasy.AgentTool) {
 		for i, existing := range d.Env.Tools {
-			if existing.Info().Name == forkCLIBootstrapTool {
+			if existing.Info().Name == forkCLIListTemplates {
 				d.Env.Tools[i] = tool
 			}
 		}
 	}
 	classify := func(authority forkCLIAuthority) func(forkCLIToolIdentity) forkCLIAuthority {
 		return func(identity forkCLIToolIdentity) forkCLIAuthority {
-			if identity.Name == forkCLIBootstrapTool {
+			if identity.Name == forkCLIListTemplates {
 				return authority
 			}
 			return forkCLIAuthorityScript
@@ -216,39 +214,39 @@ func TestForkCLIBootstrapIdentity(t *testing.T) {
 		masked bool
 	}{
 		{name: "MCP", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
-			replace(d, forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIBootstrapTool), serverID: uuid.New()})
-			delete(d.Env.BuiltinToolNames, forkCLIBootstrapTool)
+			replace(d, forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIListTemplates), serverID: uuid.New()})
+			delete(d.Env.BuiltinToolNames, forkCLIListTemplates)
 		}},
 		// The turn's name map cannot make an MCP tool a built-in.
 		{name: "MCPNamedBuiltin", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
-			replace(d, forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIBootstrapTool), serverID: uuid.New()})
+			replace(d, forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIListTemplates), serverID: uuid.New()})
 		}},
 		{name: "WorkspaceMCP", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
-			replace(d, forkCLITestWorkspaceMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIBootstrapTool), server: "ws"})
-			delete(d.Env.BuiltinToolNames, forkCLIBootstrapTool)
+			replace(d, forkCLITestWorkspaceMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIListTemplates), server: "ws"})
+			delete(d.Env.BuiltinToolNames, forkCLIListTemplates)
 		}},
 		{name: "WorkspaceMCPNamedBuiltin", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
-			replace(d, forkCLITestWorkspaceMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIBootstrapTool), server: "ws"})
+			replace(d, forkCLITestWorkspaceMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIListTemplates), server: "ws"})
 		}},
 		// A client tool of the name runs on its client as any client tool.
 		{name: "DynamicOnly", route: forkCLIControlClient, setup: func(d *forkCLIDispatcher) {
-			delete(d.Env.BuiltinToolNames, forkCLIBootstrapTool)
-			d.Env.DynamicToolNames[forkCLIBootstrapTool] = true
+			delete(d.Env.BuiltinToolNames, forkCLIListTemplates)
+			d.Env.DynamicToolNames[forkCLIListTemplates] = true
 		}},
 		{name: "BuiltinAndDynamic", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
-			d.Env.DynamicToolNames[forkCLIBootstrapTool] = true
+			d.Env.DynamicToolNames[forkCLIListTemplates] = true
 		}},
 		{name: "NotOffered", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
-			delete(d.Env.BuiltinToolNames, forkCLIBootstrapTool)
+			delete(d.Env.BuiltinToolNames, forkCLIListTemplates)
 		}},
 		{name: "Deferred", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
-			forkCLITestDefer(d, forkCLIBootstrapTool)
+			forkCLITestDefer(d, forkCLIListTemplates)
 		}},
 		{name: "Inactive", code: forkclitool.ErrorUnknownTool, setup: func(d *forkCLIDispatcher) {
 			d.Env.ActiveTools = []string{"read_file", "create_workspace"}
 		}},
 		{name: "Duplicate", code: forkclitool.ErrorUnavailable, setup: func(d *forkCLIDispatcher) {
-			d.Env.Tools = append(d.Env.Tools, newForkCLITestTool(forkCLIBootstrapTool))
+			d.Env.Tools = append(d.Env.Tools, newForkCLITestTool(forkCLIListTemplates))
 		}},
 		{name: "ClassifiedUnknown", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
 			d.Classify = classify(forkCLIAuthorityUnknown)
@@ -259,10 +257,10 @@ func TestForkCLIBootstrapIdentity(t *testing.T) {
 			d.Classify = classify(forkCLIAuthorityStandalone)
 		}},
 		{name: "StopAfter", route: forkCLIControlServer, setup: func(d *forkCLIDispatcher) {
-			d.Env.StopAfterTools = map[string]struct{}{forkCLIBootstrapTool: {}}
+			d.Env.StopAfterTools = map[string]struct{}{forkCLIListTemplates: {}}
 		}},
 		{name: "Exclusive", route: forkCLIControlServer, setup: func(d *forkCLIDispatcher) {
-			d.Env.ExclusiveToolNames = map[string]bool{forkCLIBootstrapTool: true}
+			d.Env.ExclusiveToolNames = map[string]bool{forkCLIListTemplates: true}
 		}},
 	}
 	for _, tc := range cases {
@@ -325,7 +323,7 @@ func TestForkCLIBootstrapTurns(t *testing.T) {
 	ctx := chatdTestContext(t)
 	for name, content := range map[string]string{
 		"no-shell":     "name: no-shell\ndisallowed_tools: [execute]",
-		"no-templates": "name: no-templates\ndisallowed_tools: [list_templates]",
+		"no-templates": "name: no-templates\ndisallowed_tools: [list_templates, read_template]",
 		"readonly":     "name: readonly\nreadonly: true",
 	} {
 		_, err := f.fdb.InsertUserAgentDefinition(ctx, forkdb.InsertUserAgentDefinitionParams{
@@ -376,12 +374,13 @@ func TestForkCLIBootstrapTurns(t *testing.T) {
 		shell forkCLIShellState
 		// code is the refusal, or empty for a bootstrap call.
 		code forkclitool.ErrorCode
-		// script is whether a ready shell takes the call.
-		script bool
+		// hasShell is whether the turn has a ready shell. The call still
+		// runs on the server.
+		hasShell bool
 	}{
 		{name: "DetachedRoot", shell: forkCLIShellDetached, chat: func(t *testing.T) database.Chat { return rootChat(t, "", false) }},
 		{name: "AttachedRootStopped", shell: forkCLIShellStopped, chat: func(*testing.T) database.Chat { return f.root }},
-		{name: "AttachedRootReady", shell: forkCLIShellReady, script: true, chat: func(*testing.T) database.Chat { return f.root }},
+		{name: "AttachedRootReady", shell: forkCLIShellReady, hasShell: true, chat: func(*testing.T) database.Chat { return f.root }},
 		// A root agent without a shell bootstraps even when its workspace
 		// shell is ready.
 		{name: "NoShellRootAgent", shell: forkCLIShellReady, chat: func(t *testing.T) database.Chat { return rootChat(t, "no-shell", true) }},
@@ -423,16 +422,23 @@ func TestForkCLIBootstrapTurns(t *testing.T) {
 			snap, err := d.snapshot()
 			require.NoError(t, err)
 			entries := forkCLIEntriesByName(snap.catalog)
-			decision := forkCLITestAdmitBootstrap(t, snap, tc.shell, "coder tool list_templates --query go", nil)
-			switch {
-			case tc.code != "":
-				requireForkCLIRejected(t, decision, tc.code)
-				require.NotContains(t, entries, forkCLIBootstrapTool)
-			case tc.script:
-				require.Equal(t, forkCLIForegroundScript, decision.Kind)
-			default:
-				requireForkCLIBootstrap(t, decision, `{"query":"go"}`)
-				require.False(t, snap.permitsShell() && tc.shell == forkCLIShellReady)
+			for _, call := range []struct{ tool, command, input string }{
+				{forkCLIListTemplates, "coder tool list_templates --query go", `{"query":"go"}`},
+				{forkCLIReadTemplate, "coder tool read_template --template_id abc", `{"template_id":"abc"}`},
+			} {
+				decision := forkCLITestAdmitBootstrap(t, snap, tc.shell, call.command, nil)
+				switch {
+				case tc.code != "":
+					requireForkCLIRejected(t, decision, tc.code)
+					require.NotContains(t, entries, call.tool)
+				default:
+					requireForkCLIBootstrap(t, decision, call.tool, call.input)
+				}
+			}
+			if tc.code == "" {
+				require.Equal(t, tc.hasShell, snap.permitsShell() && tc.shell == forkCLIShellReady)
+			}
+			if tc.code == "" && !tc.hasShell {
 				// No other workspace tool runs without a shell.
 				if _, ok := entries["read_file"]; ok {
 					other := snap.admitShell(tc.shell, forkCLIShellInput{Command: "coder tool read_file --path a.txt", Description: "test"})

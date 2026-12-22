@@ -35,11 +35,11 @@ type forkCLIShellPlan struct {
 // turn's shell policy in hooks.Admit; neither comes from the model. The
 // policy and the foreground decision must both admit the input before the
 // hooks run and again after a rewrite. A rewrite must also keep the kind of
-// the call, and a control action must keep its tool and route, so a hook
-// cannot turn a script into a control action, a control action into a
-// script or another tool, or move a control action to the background. A
-// bootstrap call has one tool and one route, so keeping its kind keeps
-// both. forkAdmitCLIStep calls it for a client control action of a step.
+// the call, and a control action or a bootstrap call must keep its tool and
+// route, so a hook cannot turn a script into a control action, a control
+// action into a script or another tool, a bootstrap call into another
+// bootstrap tool, or move a control action to the background.
+// forkAdmitCLIStep calls it for a client control action of a step.
 func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShellHooks, shell forkCLIShellState, call fantasy.ToolCallContent) forkCLIShellPlan {
 	policy := hooks.Admit
 	var initial *forkCLIForegroundDecision
@@ -62,7 +62,7 @@ func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShell
 			return decision.Refusal
 		}
 		if decision.Kind != initial.Kind ||
-			decision.Kind == forkCLIForegroundControl &&
+			(decision.Kind == forkCLIForegroundControl || decision.Kind == forkCLIForegroundBootstrap) &&
 				(decision.Route != initial.Route || decision.Entry.ID != initial.Entry.ID) {
 			return forkclitool.NewError(forkclitool.ErrorDenied, "the rewrite changes how the call runs")
 		}
@@ -89,26 +89,26 @@ func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShell
 }
 
 // admitShell is admitForeground with the reason a turn that offers a shell
-// cannot use it. A call that a ready shell would take as a script is refused
-// with the state of the workspace shell, so an old agent gets an explicit
-// compatibility message. The ready decision only picks the message and
-// admits nothing. Discovery, control actions and bootstrap calls, which
-// need no shell, are decided as before. A literal bootstrap call that is
-// refused keeps its own refusal, because a shell would not fix it.
+// cannot use it. A call that a ready shell would take as a script is
+// refused with the state of the workspace shell. The ready decision only
+// picks the message and admits nothing. Discovery, control actions and
+// bootstrap calls, which need no shell, are decided as before. A literal
+// bootstrap call is never a script, so a refused one keeps its own
+// refusal, because a shell would not fix it.
 func (s *forkCLISnapshot) admitShell(shell forkCLIShellState, input forkCLIShellInput) forkCLIForegroundDecision {
 	decision := s.admitForeground(shell, input)
 	if decision.Kind != forkCLIForegroundRejected || shell == forkCLIShellReady || !s.permitsShell() {
 		return decision
 	}
-	if s.admitForeground(forkCLIShellReady, input).Kind != forkCLIForegroundScript || s.bootstrapCandidate(input) {
+	if s.admitForeground(forkCLIShellReady, input).Kind != forkCLIForegroundScript {
 		return decision
 	}
 	return forkCLIRejectForeground(forkCLINoShellError(shell))
 }
 
 // bootstrapCandidate reports whether input is one literal call of the
-// bootstrap tool that admitForeground decides without a shell: the bound,
-// listed and active built-in list_templates, with --json read from neither
+// bootstrap tool that admitForeground runs on the server: a bound,
+// listed and active built-in bootstrap tool, with --json read from neither
 // stdin nor a file. It admits nothing.
 func (s *forkCLISnapshot) bootstrapCandidate(input forkCLIShellInput) bool {
 	invocation, err := forkclicommand.ParseInvocation(input.Command)
@@ -155,13 +155,16 @@ func (p forkCLIReadProbe) Read([]byte) (int, error) {
 func forkCLINoShellError(shell forkCLIShellState) *forkclitool.Error {
 	const rest = ", so bash runs only literal coder tool commands that need no shell"
 	switch shell {
-	case forkCLIShellOutdated:
-		return forkclitool.NewError(forkclitool.ErrorVersionMismatch,
-			"the workspace agent does not support "+forkclitool.Version+rest)
 	case forkCLIShellStopped:
 		return forkclitool.NewError(forkclitool.ErrorUnavailable, "the workspace is stopped"+rest)
 	case forkCLIShellDetached:
 		return forkclitool.NewError(forkclitool.ErrorUnavailable, "this chat has no workspace attached"+rest)
+	case forkCLIShellBuilding:
+		return forkclitool.NewError(forkclitool.ErrorUnavailable,
+			"the workspace is building"+rest+". Try again when the build finishes.")
+	case forkCLIShellBuildFailed:
+		return forkclitool.NewError(forkclitool.ErrorUnavailable,
+			"the last workspace build failed"+rest+". Start or create the workspace.")
 	default:
 		return forkclitool.NewError(forkclitool.ErrorUnavailable, "the workspace shell is not available"+rest)
 	}
