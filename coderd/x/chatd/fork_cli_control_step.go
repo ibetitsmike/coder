@@ -10,8 +10,6 @@ import (
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
-	"github.com/coder/coder/v2/coderd/database"
-	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
@@ -47,7 +45,9 @@ func forkCLIControlUnsupported(prepared turnEnvironment, name string) string {
 // forkExecuteCLIControl runs the one unanswered bash call of a step that
 // the step's admission left for a server control action, and commits its
 // result. handled is false when the step is not such a step, so
-// executeLocalTools runs it as upstream does.
+// executeLocalTools runs it as upstream does. A literal or bootstrap call
+// is not a control action here: it runs inside the step beside its
+// siblings, through forkCLIScriptStep.run.
 //
 // The bash pre tool use hooks ran when the step was committed. The call is
 // decided again on the current tools and policy, without hooks. Then the
@@ -71,7 +71,7 @@ func (s *taskStarter) forkExecuteCLIControl(
 	turn := prepared.forkCLI
 	if turn == nil || turn.control == nil || len(decision.localToolCalls) != 1 ||
 		decision.localToolCalls[0].ToolName != forkCLIBashToolName || !forkCLITurnHasBash(prepared) ||
-		turn.isScriptCall(decision.localToolCalls[0]) {
+		turn.isScriptCall(decision.localToolCalls[0]) || turn.isLiteralCall(decision.localToolCalls[0]) {
 		return false, nil
 	}
 	call := decision.localToolCalls[0]
@@ -144,52 +144,7 @@ func (s *taskStarter) forkExecuteCLIControl(
 	if dispatcher.Env.Chat.ID == uuid.Nil {
 		dispatcher.Env.Chat = prepared.Chat
 	}
-	journal := turn.control.Journal
-	if journal.Store == nil {
-		journal.Store = s.server.db
-	}
-	if journal.Owner == uuid.Nil {
-		journal.Owner = uuid.New()
-	}
-	if journal.ActorID == uuid.Nil {
-		journal.ActorID = prepared.Chat.OwnerID
-	}
-	journal.Clock = s.opts.Clock
-	journal.Logger = s.opts.Logger
-	journal.Key = forkclitool.JournalKey{
-		OrganizationID:     prepared.Chat.OrganizationID,
-		ChatID:             prepared.Chat.ID,
-		AssistantMessageID: decision.toolCallMessageID,
-		ProviderCallID:     call.ToolCallID,
-	}
-	// The claim commits only while this task owns the chat and the
-	// generation attempt, so an interrupt or a new worker wins.
-	var fenceErr error
-	journal.ClaimTx = func(ctx context.Context, claim func(forkdb.Store) error) error {
-		var claimErr error
-		err := machine.Lock(ctx, func(store database.Store) error {
-			chat, err := store.GetChatByID(ctx, input.ChatID)
-			if err != nil {
-				return xerrors.Errorf("get chat: %w", err)
-			}
-			if err := verifyTaskFence(chat, input, database.ChatStatusRunning, taskFenceOptions{requireHistory: true}); err != nil {
-				return err
-			}
-			if _, err := verifyGenerationFence(chat, requireGenerationAttempt(attempt.number)); err != nil {
-				return err
-			}
-			tx, err := forkdb.From(store)
-			if err != nil {
-				return err
-			}
-			claimErr = claim(tx)
-			return claimErr
-		})
-		if err != nil && claimErr == nil {
-			fenceErr = err
-		}
-		return err
-	}
+	journal, fence := s.forkCLIStepJournal(machine, input, prepared, attempt.number, decision.toolCallMessageID, call.ToolCallID, turn.control.Journal)
 	billing := &bufferToolBillingRecorder{
 		allowedIndexes: []int{0},
 		recordStart:    attempt.recordToolStart,
@@ -198,7 +153,7 @@ func (s *taskStarter) forkExecuteCLIControl(
 
 	var out forkCLIOutcome
 	for busy := 0; ; busy++ {
-		fenceErr = nil
+		fence.Reset()
 		out = dispatcher.control(ctx, forkCLIControlCall{
 			Shell:   turn.shell,
 			Call:    call,
@@ -206,7 +161,7 @@ func (s *taskStarter) forkExecuteCLIControl(
 			Publish: attempt.publish,
 			Billing: billing,
 		})
-		if fenceErr != nil {
+		if fenceErr := fence.Err(); fenceErr != nil {
 			return true, normalizeTaskTransitionError(fenceErr, "claim control action")
 		}
 		if ctx.Err() != nil {

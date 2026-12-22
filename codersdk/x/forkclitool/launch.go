@@ -19,6 +19,26 @@ type ProcessRequest struct {
 	Env        map[string]string `json:"env,omitempty"`
 	Background bool              `json:"background,omitempty"`
 	TimeoutMs  int64             `json:"timeout_ms,omitempty"`
+	// Shell is empty or ShellBash. An agent from before #723 refuses a
+	// bridged start that sets it, so a start without it must keep the JSON
+	// it had before.
+	Shell string `json:"shell,omitempty"`
+}
+
+// Shells of ProcessRequest.Shell and of the answers that report the shell.
+const (
+	ShellBash = "bash"
+	// ShellSh is the shell of a start that named no shell, and the one an
+	// agent without bash runs a ShellBash start under.
+	ShellSh = "sh"
+)
+
+// CheckShell checks the Shell of a ProcessRequest.
+func CheckShell(shell string) error {
+	if shell != "" && shell != ShellBash {
+		return xerrors.Errorf("unsupported shell %q", shell)
+	}
+	return nil
 }
 
 // Launch is everything that decides what a bridged process runs, as the
@@ -64,6 +84,11 @@ func LaunchDigest(l Launch) ([sha256.Size]byte, error) {
 	}
 	writeUint(h, background)
 	writeUint(h, uint64(l.Request.TimeoutMs)) //nolint:gosec // G115: the bits are hashed, not interpreted.
+	// The shell came after the first digests, so a launch without one
+	// keeps the digest it had.
+	if l.Request.Shell != "" {
+		writeField(h, []byte(l.Request.Shell))
+	}
 	var digest [sha256.Size]byte
 	h.Sum(digest[:0])
 	return digest, nil

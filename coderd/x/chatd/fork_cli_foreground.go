@@ -47,7 +47,18 @@ const (
 	// that the server answers in the foreground in every shell state, so a
 	// chat without a workspace can pick a template to create one.
 	forkCLIForegroundBootstrap
+	// forkCLIForegroundLiteral is one literal foreground call of a workspace
+	// tool that a script may call. The server runs it in every shell state
+	// and answers with the execute result the shell would give for the same
+	// command, so the call does not depend on the shell.
+	forkCLIForegroundLiteral
 )
+
+// serverKind reports whether the kind runs one bound tool on the server
+// or its client, outside any shell.
+func (k forkCLIForegroundKind) serverKind() bool {
+	return k == forkCLIForegroundControl || k == forkCLIForegroundBootstrap || k == forkCLIForegroundLiteral
+}
 
 // forkCLIBootstrapTools are the tools the server runs for one literal call
 // in every shell state. They read only the templates the server offers the
@@ -98,7 +109,10 @@ func forkCLIRejectForeground(err error) forkCLIForegroundDecision {
 // shell, so it is never a script that hides a control action. One literal
 // call of a bootstrap tool is admitted under the same rules as a control
 // action in every shell state, when the turn offers it and lets scripts
-// call it.
+// call it. One literal foreground call of any other workspace tool a script
+// may call runs on the server too, in every shell state. A call that sets
+// async_after_ms, which a background or timeout request also sets, goes to
+// the shell instead.
 func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLIShellInput) forkCLIForegroundDecision {
 	if len(input.Command) > forkclicommand.MaxCommandBytes {
 		return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorTooLarge,
@@ -150,7 +164,7 @@ func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLI
 	entry := s.catalog.Entries[i]
 	route, control := s.controlRoute(i)
 	if !control {
-		if hasShell && !s.bootstrapCandidate(input) {
+		if hasShell && !s.serverCandidate(input) {
 			return forkCLIForegroundDecision{Kind: forkCLIForegroundScript, Invocation: invocation}
 		}
 		if !forkclitool.Disposition(entry.Disposition).Listed() {
@@ -179,13 +193,19 @@ func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLI
 		if refusal := s.refusals[i]; refusal != nil {
 			return forkCLIRejectForeground(refusal)
 		}
-		if !s.isBootstrap(i) {
-			// Every other tool a script may call needs a shell until the
-			// restricted route for workspace tools lands.
+		switch {
+		case s.isBootstrap(i):
+			kind = forkCLIForegroundBootstrap
+		case s.isServerLiteral(i) && input.AsyncAfterMS == nil:
+			kind = forkCLIForegroundLiteral
+		case s.isServerLiteral(i):
+			return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorUnavailable,
+				entry.Name+" runs without a shell only in the foreground; omit async_after_ms"))
+		default:
 			return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorUnavailable,
 				entry.Name+" needs a shell, and this turn has none yet"))
 		}
-		kind, route = forkCLIForegroundBootstrap, forkCLIControlServer
+		route = forkCLIControlServer
 	}
 	if input.AsyncAfterMS != nil && *input.AsyncAfterMS == 0 {
 		return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorStandalone,
@@ -241,6 +261,16 @@ func (s *forkCLISnapshot) controlRoute(i int) (forkCLIControlRoute, bool) {
 func (s *forkCLISnapshot) isBootstrap(i int) bool {
 	entry := s.catalog.Entries[i]
 	return forkCLIBootstrapTools[entry.Name] && entry.ID == string(forkCLISourceBuiltin)+":"+entry.Name && !entry.Deferred
+}
+
+// isServerLiteral reports whether entry i is an active built-in workspace
+// tool that a script may call, which the server runs for one literal
+// foreground call. The caller has bound the entry by its unique name and
+// checked that the dispatcher does not refuse it.
+func (s *forkCLISnapshot) isServerLiteral(i int) bool {
+	entry := s.catalog.Entries[i]
+	return entry.Source == forkCLISourceBuiltin && entry.Disposition == forkCLIWorkspaceCLI &&
+		entry.ID == string(forkCLISourceBuiltin)+":"+entry.Name && !entry.Deferred && s.names[entry.Name] == 1
 }
 
 // permitsShell reports whether the turn offers exactly one active built-in

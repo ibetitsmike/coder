@@ -147,8 +147,7 @@ func (s *taskStarter) forkAdmitCLIStep(
 			continue
 		}
 		client := decision.Kind == forkCLIForegroundControl && decision.Route == forkCLIControlClient
-		server := turn.control != nil && decision.Route == forkCLIControlServer &&
-			(decision.Kind == forkCLIForegroundControl || decision.Kind == forkCLIForegroundBootstrap)
+		server := turn.control != nil && decision.Route == forkCLIControlServer && decision.Kind.serverKind()
 		script := turn.script != nil && decision.Kind == forkCLIForegroundScript
 		if !client && !server && !script {
 			refuse(call, "bash is not available in this chat yet")
@@ -160,7 +159,11 @@ func (s *taskStarter) forkAdmitCLIStep(
 				continue
 			}
 		}
-		if len(pending) > 1 && !script {
+		// A literal or bootstrap call runs inside the step beside its
+		// siblings. A control action ends or changes the turn, so it runs
+		// alone.
+		stepped := server && (decision.Kind == forkCLIForegroundLiteral || decision.Kind == forkCLIForegroundBootstrap)
+		if len(pending) > 1 && !script && !stepped {
 			side := "client"
 			if server {
 				side = "server"

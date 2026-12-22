@@ -1,8 +1,8 @@
 package agentproc
 
 // This file is fork code: it lets the bridged process route of the Bash
-// CLI (#717) add environment to a process and start it in its own session.
-// Upstream does not have it.
+// CLI (#717) add environment to a process and start it in its own session,
+// and the Bash executor of #723 run a job. Upstream does not have it.
 
 import "os/exec"
 
@@ -16,6 +16,8 @@ type forkLaunch struct {
 	// a new process group with the same ID, which signalProcess still
 	// reaches. Only the process and its descendants can be in the session.
 	setsid bool
+	// job is set by forkCommand when the start names a shell.
+	job *forkJob
 }
 
 func (f forkLaunch) apply(cmd *exec.Cmd) {
@@ -23,4 +25,17 @@ func (f forkLaunch) apply(cmd *exec.Cmd) {
 	if f.setsid {
 		cmd.SysProcAttr = forkSetsidSysProcAttr()
 	}
+	if f.job != nil {
+		f.job.attach(cmd)
+	}
+}
+
+// start starts cmd. A job's output pipe is passed to the process, so the
+// agent closes its copy of the write end here.
+func (f forkLaunch) start(cmd *exec.Cmd) error {
+	err := cmd.Start()
+	if f.job != nil {
+		f.job.started(err)
+	}
+	return err
 }

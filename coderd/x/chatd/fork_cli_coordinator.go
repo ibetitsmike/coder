@@ -186,6 +186,16 @@ func (c *forkCLICoordinator) Close() forkCLIScopeUsage {
 }
 
 func (c *forkCLICoordinator) reserve(tool fantasy.AgentTool, call fantasy.ToolCallContent, replayed bool) forkCLISlot {
+	if s := c.place(tool, call, replayed); s != nil {
+		return s
+	}
+	return forkCLIFreeSlot{}
+}
+
+// place takes the next place among the calls for call. It returns nil for
+// a replay of a call this coordinator already placed, which would add its
+// result twice.
+func (c *forkCLICoordinator) place(tool fantasy.AgentTool, call fantasy.ToolCallContent, replayed bool) *forkCLICoordinatorSlot {
 	s := &forkCLICoordinatorSlot{c: c, name: call.ToolName, done: make(chan struct{})}
 	if serial, ok := tool.(interface{ SerialToolCalls() bool }); ok {
 		s.serial = serial.SerialToolCalls()
@@ -200,10 +210,8 @@ func (c *forkCLICoordinator) reserve(tool fantasy.AgentTool, call fantasy.ToolCa
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	// A replay of a call this coordinator already placed would add its
-	// result twice.
 	if replayed && c.slotted[call.ToolCallID] {
-		return forkCLIFreeSlot{}
+		return nil
 	}
 	c.slotted[call.ToolCallID] = true
 	if c.barrier != nil {
@@ -296,22 +304,34 @@ func (s *forkCLICoordinatorSlot) settle(result fantasy.ToolResultContent, turnEr
 		if turnErr != nil {
 			s.c.fail(turnErr)
 		}
-		if s.admitted {
-			s.finish(result)
-			return
-		}
-		s.c.wg.Add(1)
-		go func() {
-			defer s.c.wg.Done()
-			for _, prior := range s.wait {
-				select {
-				case <-prior:
-				case <-s.c.scope.Done():
-				}
-			}
-			s.finish(result)
-		}()
+		s.free(func() { s.finish(result) })
 	})
+}
+
+// drop frees a slot whose call never ran, with no result, after the calls
+// it follows settle.
+func (s *forkCLICoordinatorSlot) drop() {
+	s.once.Do(func() {
+		s.free(func() { close(s.done) })
+	})
+}
+
+func (s *forkCLICoordinatorSlot) free(end func()) {
+	if s.admitted {
+		end()
+		return
+	}
+	s.c.wg.Add(1)
+	go func() {
+		defer s.c.wg.Done()
+		for _, prior := range s.wait {
+			select {
+			case <-prior:
+			case <-s.c.scope.Done():
+			}
+		}
+		end()
+	}()
 }
 
 func (s *forkCLICoordinatorSlot) finish(result fantasy.ToolResultContent) {
