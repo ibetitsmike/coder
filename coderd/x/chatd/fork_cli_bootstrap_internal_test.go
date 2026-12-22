@@ -109,13 +109,13 @@ func forkCLITestDefer(d *forkCLIDispatcher, name string) {
 
 // TestForkCLIBootstrapRejects refuses a list_templates call without a shell
 // that is not one literal foreground call with valid inline input, and
-// admits no other workspace tool. A turn that offers a shell it cannot use
-// keeps the call's own refusal for a literal list_templates call, which a
-// shell would not fix, and gives the shell state for a command that needs
-// a shell.
+// refuses a background call of another workspace tool. A turn that offers
+// a shell it cannot use keeps the call's own refusal for a literal
+// list_templates call, which a shell would not fix, and gives the shell
+// state for a command that needs a shell.
 func TestForkCLIBootstrapRejects(t *testing.T) {
 	t.Parallel()
-	zero := int64(0)
+	zero, positive := int64(0), int64(5000)
 	turns := []struct {
 		name  string
 		extra []string
@@ -154,7 +154,7 @@ func TestForkCLIBootstrapRejects(t *testing.T) {
 			name: "WrongType", command: `coder tool list_templates --json '{"page":"x"}'`, code: forkclitool.ErrorInvalidInput,
 			message: "list_templates input does not match its schema; run coder tool list_templates --help",
 		},
-		{name: "OtherWorkspaceTool", command: "coder tool read_file --path a.txt", code: forkclitool.ErrorUnavailable, shell: true},
+		{name: "OtherWorkspaceToolAsync", command: "coder tool read_file --path a.txt", async: &positive, code: forkclitool.ErrorUnavailable, shell: true},
 		{name: "Lookalike", command: "coder tool list_templates_v2", code: forkclitool.ErrorUnknownTool},
 	}
 	for _, turn := range turns {
@@ -438,12 +438,16 @@ func TestForkCLIBootstrapTurns(t *testing.T) {
 			if tc.code == "" {
 				require.Equal(t, tc.hasShell, snap.permitsShell() && tc.shell == forkCLIShellReady)
 			}
-			if tc.code == "" && !tc.hasShell {
-				// No other workspace tool runs without a shell.
-				if _, ok := entries["read_file"]; ok {
-					other := snap.admitShell(tc.shell, forkCLIShellInput{Command: "coder tool read_file --path a.txt", Description: "test"})
-					require.Equal(t, forkCLIForegroundRejected, other.Kind)
-				}
+			// One literal read_file call runs on the server for every agent
+			// that has the tool, with or without a shell.
+			if _, ok := entries["read_file"]; ok {
+				literal := snap.admitShell(tc.shell, forkCLIShellInput{Command: "coder tool read_file --path a.txt", Description: "test"})
+				require.Nil(t, literal.Refusal)
+				require.Equal(t, forkCLIForegroundLiteral, literal.Kind)
+				require.Equal(t, forkCLIControlServer, literal.Route)
+				require.Equal(t, "builtin:read_file", literal.Entry.ID)
+			} else {
+				require.Contains(t, []string{"NoShellRootAgent", "NoShellDetachedRootAgent", "NoShellChild"}, tc.name, "read_file is missing")
 			}
 		})
 	}

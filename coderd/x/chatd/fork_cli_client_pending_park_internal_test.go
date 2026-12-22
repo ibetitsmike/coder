@@ -21,6 +21,7 @@ import (
 	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
+	"github.com/coder/coder/v2/coderd/database/dbfake"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
@@ -53,6 +54,12 @@ type forkCLIParkOptions struct {
 	// Without it a bound chat's build is pending and its shell is
 	// building.
 	ready bool
+	// stopped makes the workspace that conn binds stopped: a succeeded
+	// stop build follows its start build.
+	stopped bool
+	// dialErr fails every dial of the bound agent with it, so conn is never
+	// used.
+	dialErr error
 	// agent is the connection state of the bound agent's row. The shell
 	// state ignores it, and conn decides the connection.
 	agent forkCLIAgentStatus
@@ -146,7 +153,16 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 		buildID = uuid.NullUUID{UUID: build.ID, Valid: true}
 		agentID = uuid.NullUUID{UUID: agent.ID, Valid: true}
 		server.agentConnFn = func(context.Context, uuid.UUID) (workspacesdk.AgentConn, func(), error) {
+			if opts.dialErr != nil {
+				return nil, nil, opts.dialErr
+			}
 			return opts.conn, func() {}, nil
+		}
+		if opts.stopped {
+			forkCLIMakeReady(t, db, build, agent, opts.agent)
+			dbfake.WorkspaceBuild(t, db, workspace).
+				Seed(database.WorkspaceBuild{BuildNumber: build.BuildNumber + 1, Transition: database.WorkspaceTransitionStop}).
+				Do()
 		}
 		if opts.ready {
 			forkCLIMakeReady(t, db, build, agent, opts.agent)
