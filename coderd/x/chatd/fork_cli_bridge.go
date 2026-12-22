@@ -190,7 +190,9 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 	}
 	// The coordinator is built before the dial, so a journal scope that
 	// cannot journal this bash call starts nothing.
-	serveCtx, cancelServe := context.WithCancel(ctx)
+	// The post tool use hooks of a call that ran outlive the bash call and
+	// end only with ctx, the script's context.
+	serveCtx, cancelServe := context.WithCancel(context.WithValue(ctx, forkCLIHookScopeKey{}, ctx))
 	serving := false
 	defer func() {
 		if !serving {
