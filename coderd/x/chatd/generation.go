@@ -1136,6 +1136,9 @@ func (s *taskStarter) executeLocalTools(
 	prepared turnEnvironment,
 	decision generationDecision,
 ) error {
+	if handled, err := s.forkExecuteCLIControl(ctx, machine, input, prepared, decision); handled {
+		return err
+	}
 	exclusiveRejected := exclusiveBatchRejected(decision.localToolCalls, prepared.ExclusiveToolNames)
 	allowed := decision.localToolCalls
 	var allowedIndexes []int
