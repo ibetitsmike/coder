@@ -29,6 +29,7 @@ import (
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/testutil"
+	"github.com/coder/quartz"
 )
 
 // forkCLIPauseStore counts the journal reads of the store and fails them
@@ -122,6 +123,33 @@ func forkCLIPauseJournal(ctx context.Context, t *testing.T, db database.Store, c
 		AssistantMessageID: msgID,
 	})
 	require.NoError(t, err)
+}
+
+// forkCLIPauseRewrite records, through the journal, a final control action
+// of the builtin name for the bash call callID of the assistant row msgID
+// that a pre tool use hook rewrote from requested to effective.
+func forkCLIPauseRewrite(ctx context.Context, t *testing.T, db database.Store, chat database.Chat, msgID int64, callID, name string, requested, effective json.RawMessage) {
+	t.Helper()
+	j := forkclijournal.New(db, quartz.NewReal(), 0)
+	key := forkclitool.JournalKey{
+		OrganizationID:     chat.OrganizationID,
+		ChatID:             chat.ID,
+		AssistantMessageID: msgID,
+		ProviderCallID:     callID,
+		RequestID:          forkCLIControlRequestID(chat.ID, msgID, callID),
+	}
+	claim, err := j.Begin(ctx, forkclijournal.Start{
+		Key:     key,
+		ActorID: chat.OwnerID,
+		ToolID:  forkCLIControlPauseToolID(name),
+		Input:   requested,
+		Owner:   uuid.New(),
+	})
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.Dispatch, claim.Decision)
+	_, err = j.RecordAdmission(ctx, key, claim.Fence, forkclijournal.Admission{Rewritten: true, RewrittenBy: "pre_tool_use", Input: effective})
+	require.NoError(t, err)
+	require.NoError(t, j.Finish(ctx, key, claim.Fence, forkclitool.CallResult{Status: forkclitool.CallCompleted}))
 }
 
 type forkCLIPauseMessage struct {
@@ -785,6 +813,24 @@ func TestForkCLIControlPauseWorkflowReport(t *testing.T) {
 		require.NoError(t, err)
 		return got
 	}
+	// rewritten runs the report of answer from bash with the input a hook
+	// rewrote to effective.
+	rewritten := func(t *testing.T, x fixture, answer string, effective json.RawMessage) {
+		t.Helper()
+		ids := forkCLIPauseInsert(x.ctx, t, x.f.db, x.step,
+			forkCLIPauseMessage{role: database.ChatMessageRoleAssistant, parts: []codersdk.ChatMessagePart{forkCLIPauseCall(t, "call_bash", report(answer))}},
+			forkCLIPauseMessage{role: database.ChatMessageRoleTool, parts: []codersdk.ChatMessagePart{forkCLIPauseResult("call_bash", false)}},
+		)
+		forkCLIPauseRewrite(x.ctx, t, x.f.db, x.step, ids[0], "call_bash", workflowReportToolName,
+			json.RawMessage(`{"answer":"`+answer+`"}`), effective)
+	}
+	unavailable := func(t *testing.T, x fixture) {
+		t.Helper()
+		got, _, err := workflowStepReport(x.ctx, x.f.db, x.step.ID)
+		require.ErrorIs(t, err, errForkCLIWorkflowReportUnavailable)
+		require.Nil(t, got)
+	}
+	oversized := json.RawMessage(`{"answer":"` + strings.Repeat("x", forkdb.MaxChatNestedCallEffectiveInputBytes) + `"}`)
 
 	t.Run("Ran", func(t *testing.T) {
 		t.Parallel()
@@ -846,6 +892,53 @@ func TestForkCLIControlPauseWorkflowReport(t *testing.T) {
 		)
 		forkCLIPauseJournal(x.ctx, t, x.f.db, x.step, ids[0], "call_bash", toolID, completed, `{"status":"completed"}`, json.RawMessage(`{"answer":"yes"}`))
 		require.JSONEq(t, `{"answer":"yes"}`, string(value(t, x, x.step.ID)))
+	})
+	t.Run("RewriteStored", func(t *testing.T) {
+		t.Parallel()
+		x := setup(t)
+		rewritten(t, x, "yes", json.RawMessage(`{"answer":"hooked"}`))
+		require.JSONEq(t, `{"answer":"hooked"}`, string(value(t, x, x.step.ID)))
+	})
+	t.Run("RewriteOversized", func(t *testing.T) {
+		t.Parallel()
+		x := setup(t)
+		// The earlier direct report is not the value: the latest report
+		// ran with an input only its length is known of.
+		direct(t, x, `{"answer":"direct"}`)
+		rewritten(t, x, "yes", oversized)
+		unavailable(t, x)
+	})
+	t.Run("RewritePurged", func(t *testing.T) {
+		t.Parallel()
+		x := setup(t)
+		direct(t, x, `{"answer":"direct"}`)
+		rewritten(t, x, "yes", json.RawMessage(`{"answer":"hooked"}`))
+		fdb, err := forkdb.From(x.f.db)
+		require.NoError(t, err)
+		purged, err := fdb.PurgeChatNestedCallPayloads(x.ctx, forkdb.PurgeChatNestedCallPayloadsParams{Before: time.Now().Add(time.Hour), LimitCount: 100})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, purged)
+		unavailable(t, x)
+	})
+	t.Run("ScanFailsUnavailable", func(t *testing.T) {
+		t.Parallel()
+		x := setup(t)
+		rewritten(t, x, "yes", oversized)
+		run := &workflowRun{
+			p:      x.f.server,
+			id:     uuid.New(),
+			parent: x.f.parent(x.ctx, t),
+			seen:   map[string]int{},
+			done:   make(chan struct{}),
+		}
+		step := &workflowStep{id: uuid.New(), chatID: x.step.ID, status: stepStatusRunning}
+		require.NoError(t, run.scanJournaledStepHistory(x.ctx, step))
+		run.mu.Lock()
+		defer run.mu.Unlock()
+		require.Equal(t, stepStatusFailed, step.status)
+		require.Contains(t, step.err, "not available")
+		require.False(t, step.historyPending)
+		require.Nil(t, step.value)
 	})
 }
 
