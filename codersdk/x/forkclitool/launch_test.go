@@ -1,6 +1,7 @@
 package forkclitool_test
 
 import (
+	"encoding/hex"
 	"reflect"
 	"testing"
 
@@ -44,11 +45,14 @@ func TestLaunchDigest(t *testing.T) {
 	t.Parallel()
 
 	// A new execution field, here or upstream, must be added to the digest.
-	require.Equal(t, 5, reflect.TypeFor[forkclitool.ProcessRequest]().NumField())
-	require.Equal(t, 5, reflect.TypeFor[workspacesdk.StartProcessRequest]().NumField())
+	require.Equal(t, 6, reflect.TypeFor[forkclitool.ProcessRequest]().NumField())
+	require.Equal(t, 6, reflect.TypeFor[workspacesdk.StartProcessRequest]().NumField())
 
 	base, err := forkclitool.LaunchDigest(baseLaunch())
 	require.NoError(t, err)
+	// The digest of a launch without a shell is the one from before the
+	// shell field, so an agent and a server on either side agree.
+	require.Equal(t, "21865b10eab6e22f73ce8246d090bb95806db6963651937d73011189bb6cf6ba", hex.EncodeToString(base[:]))
 	again, err := forkclitool.LaunchDigest(baseLaunch())
 	require.NoError(t, err)
 	require.Equal(t, base, again)
@@ -65,6 +69,7 @@ func TestLaunchDigest(t *testing.T) {
 		"env none":   func(l *forkclitool.Launch) { l.Request.Env = nil },
 		"background": func(l *forkclitool.Launch) { l.Request.Background = true },
 		"timeout":    func(l *forkclitool.Launch) { l.Request.TimeoutMs = 2000 },
+		"shell":      func(l *forkclitool.Launch) { l.Request.Shell = forkclitool.ShellBash },
 		// Length prefixes keep field boundaries apart.
 		"boundary": func(l *forkclitool.Launch) {
 			l.Request.Command = "make test/home/coder"

@@ -128,15 +128,15 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 		if _, err := claim.Wait(ctx); err != nil {
 			return false
 		}
-		api.forkReplay(ctx, logger, ws, chatID, id)
+		api.forkReplay(ctx, logger, ws, chatID, id, start)
 		return false
 	}
 	defer claim.Finish(ctx, http.StatusInternalServerError, codersdk.Response{
 		Message: "Tool call failed with an internal error. Its outcome is unknown.",
 	})
 	if proc, ok := api.manager.get(chatID, id); ok {
-		claim.Finish(ctx, http.StatusOK, workspacesdk.StartProcessResponse{ID: proc.id, Started: true})
-		api.forkReplay(ctx, logger, ws, chatID, id)
+		claim.Finish(ctx, http.StatusOK, workspacesdk.StartProcessResponse{ID: proc.id, Started: true, Shell: proc.forkShell()})
+		api.forkReplay(ctx, logger, ws, chatID, id, start)
 		return false
 	}
 
@@ -169,7 +169,7 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 	}
 	api.forkProcessStarted(proc, chatID)
 	api.forkNotifyPathsAfter(ctx, proc)
-	claim.Finish(ctx, http.StatusOK, workspacesdk.StartProcessResponse{ID: proc.id, Started: true})
+	claim.Finish(ctx, http.StatusOK, workspacesdk.StartProcessResponse{ID: proc.id, Started: true, Shell: proc.forkShell()})
 
 	var srv *forktoolbridge.Server
 	var relay *forktoolbridge.Relay
@@ -193,7 +193,7 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 			srv, relay = nil, nil
 		}
 	}
-	forkWriteStarted(ctx, logger, ws, forkclitool.BridgedStarted{ProcessID: proc.id, Bridged: srv != nil, LaunchDigest: digest})
+	forkWriteStarted(ctx, logger, ws, forkclitool.BridgedStarted{ProcessID: proc.id, Bridged: srv != nil, LaunchDigest: digest, Shell: forkStartedShell(start, proc)})
 	if srv == nil {
 		return false
 	}
@@ -215,13 +215,27 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 
 // forkReplay writes the BridgedStarted of the process an earlier start of
 // tool call id left, without a bridge.
-func (api *API) forkReplay(ctx context.Context, logger slog.Logger, ws *websocket.Conn, chatID uuid.UUID, id string) {
+func (api *API) forkReplay(ctx context.Context, logger slog.Logger, ws *websocket.Conn, chatID uuid.UUID, id string, start forkclitool.BridgedStart) {
 	proc, ok := api.manager.get(chatID, id)
 	if !ok {
 		forkWriteStarted(ctx, logger, ws, forkclitool.BridgedStarted{Error: forkclitool.NewError(forkclitool.ErrorInternal, "the tool call has no process")})
 		return
 	}
-	forkWriteStarted(ctx, logger, ws, forkclitool.BridgedStarted{ProcessID: proc.id, Replayed: true})
+	forkWriteStarted(ctx, logger, ws, forkclitool.BridgedStarted{ProcessID: proc.id, Replayed: true, Shell: forkStartedShell(start, proc)})
+}
+
+// forkStartedShell returns the shell BridgedStarted reports for start: the
+// shell of proc when start named one, else "", because a server from before
+// #723 refuses an answer with a field it does not know. A process an earlier
+// start without a shell left reports "sh".
+func forkStartedShell(start forkclitool.BridgedStart, proc *process) string {
+	if start.Process.Shell == "" {
+		return ""
+	}
+	if shell := proc.forkShell(); shell != "" {
+		return shell
+	}
+	return forkclitool.ShellSh
 }
 
 // forkNotifyPathsAfter does for a bridged process what handleStartProcess
