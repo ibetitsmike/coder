@@ -132,7 +132,7 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 		forkWriteStarted(ctx, ws, forkclitool.BridgedStarted{Error: forkclitool.NewError(forkclitool.ErrorUsage, "invalid start")})
 		return false
 	}
-	req := start.Process
+	req := workspacesdk.StartProcessRequest(start.Process)
 	req.Env = maps.Clone(req.Env)
 	api.forkApplyChatScratch(r, chatID, &req)
 

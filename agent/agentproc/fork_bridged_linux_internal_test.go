@@ -81,7 +81,7 @@ func forkBridgedStart(command string) forkclitool.BridgedStart {
 		Version:    forkclitool.BridgedVersion,
 		ToolCallID: uuid.New(),
 		BindingID:  uuid.New(),
-		Process:    workspacesdk.StartProcessRequest{Command: command, Env: map[string]string{"FORK_TEST": "1"}},
+		Process:    forkclitool.ProcessRequest{Command: command, Env: map[string]string{"FORK_TEST": "1"}},
 		TTLMS:      testutil.WaitLong.Milliseconds(),
 		Limits: forkclitool.Limits{
 			MaxRequestBytes:    1 << 16,
