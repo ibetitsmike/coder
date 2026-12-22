@@ -178,13 +178,13 @@ func TestForkCLIClientPendingRecoveryRestart(t *testing.T) {
 		hooks, consumer := forkCLINoticeHooks(t)
 		s := newForkCLISubmitServer(t, store, hooks)
 		require.NoError(t, s.submitFor(t, c, &c.msg.ID))
-		requireForkCLIPostToolUse(t, consumer, c.call.ToolCallID)
+		requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID)
 		c.requireCompleted(t, store, before, `"done"`, false)
 
 		deadline(t, ctx, clock, call)
 		require.ErrorIs(t, testutil.TryReceive(ctx, t, done), errTaskExpectedExit)
 		c.requireCompleted(t, store, before, `"done"`, false)
-		requireForkCLIPostToolUse(t, consumer, c.call.ToolCallID)
+		requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID)
 	})
 	t.Run("Claimed", func(t *testing.T) {
 		t.Parallel()
@@ -297,7 +297,7 @@ func TestForkCLIClientPendingRecoveryArchive(t *testing.T) {
 		err := testutil.TryReceive(ctx, t, submitted)
 
 		require.ErrorIs(t, err, ErrChatArchived)
-		requireForkCLIPostToolUse(t, consumer, c.call.ToolCallID)
+		requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID)
 		requireArchived(t, c)
 		require.Empty(t, forkCLIHookNotices(t, store, c.chat.ID))
 		s.requireNoLeak(t, err, forkCLIPrivateArg, "notice")

@@ -37,10 +37,10 @@ const (
 // the hooks are dropped.
 var ErrForkCLIClientPendingClosed = xerrors.New("the pending client call was closed before its result was recorded")
 
-// forkCLIClientPendingPost runs the post_tool_use hooks of a client bash
-// result on chat. It returns the results of the hooks that ran and the
-// first error.
-type forkCLIClientPendingPost func(ctx context.Context, chat database.Chat, result fantasy.ToolResultContent) ([]*chathooks.Result, error)
+// forkCLIClientPendingPost runs the post_tool_use hooks of the result of
+// the client for pending on chat. It returns the results of the hooks that
+// ran and the first error.
+type forkCLIClientPendingPost func(ctx context.Context, chat database.Chat, pending forkCLIClientPendingCall, result chatstate.ToolResultInput) ([]*chathooks.Result, error)
 
 // forkCLIClientPendingSubmission is one submission of the results of the
 // client for the call that reloadClientPending rebuilt as Pending.
@@ -56,13 +56,22 @@ type forkCLIClientPendingSubmission struct {
 
 // forkCLIClientPendingPost is the post_tool_use hook runner of a client
 // bash result on the server's trigger, or nil when hooks are disabled.
-// Hooks see the result as an execute result, as they see the call.
+// Hooks see the result twice, as they see the call: first as the result of
+// the client tool under its own name, then as an execute result. The
+// execute hooks run even when the client tool's hooks failed, as they do
+// for a server control action.
 func (p *Server) forkCLIClientPendingPost() forkCLIClientPendingPost {
 	if !p.hooks.Enabled() {
 		return nil
 	}
-	return func(ctx context.Context, chat database.Chat, result fantasy.ToolResultContent) ([]*chathooks.Result, error) {
-		return forkCLIShellHooks{Hooks: p.hooks, Chat: chathooks.ChatFor(chat, nil)}.Post(ctx, result)
+	return func(ctx context.Context, chat database.Chat, pending forkCLIClientPendingCall, result chatstate.ToolResultInput) ([]*chathooks.Result, error) {
+		hooks := forkCLIShellHooks{Hooks: p.hooks, Chat: chathooks.ChatFor(chat, nil)}
+		results, err := hooks.postClientTool(ctx, pending, result)
+		bash, bashErr := hooks.Post(ctx, forkCLIClientPendingToolResult(pending, result))
+		if err == nil {
+			err = bashErr
+		}
+		return append(results, bash...), err
 	}
 }
 
@@ -116,7 +125,7 @@ func (p *Server) submitClientPending(ctx context.Context, in forkCLIClientPendin
 	}
 	detached := context.WithoutCancel(ctx)
 	hookCtx, cancelHooks := context.WithTimeout(detached, forkCLIClientPendingHookTimeout)
-	hookResults, hookErr := in.Post(hookCtx, claimed, forkCLIClientPendingToolResult(in.Pending, in.Results[0]))
+	hookResults, hookErr := in.Post(hookCtx, claimed, in.Pending, in.Results[0])
 	cancelHooks()
 
 	effects, convErr := chathooks.EventMessagesForResults(hookResults, modelConfigID)
