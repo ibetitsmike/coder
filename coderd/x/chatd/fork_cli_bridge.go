@@ -461,6 +461,17 @@ func (b *forkCLIBridge) admitCall(req forkclitool.CallRequest) (func() (any, *fo
 	if b.callCount >= forkCLIBridgeMaxCalls {
 		return nil, nil, forkclitool.NewError(forkclitool.ErrorGrantExpired, "the bash call has reached its call limit")
 	}
+	// A request ID in use keeps its call, so a cancel always reaches the
+	// call that runs.
+	if req.RequestID != uuid.Nil && b.calls[req.RequestID] != nil {
+		return nil, forkclitool.CallResult{
+			Version:   forkclitool.Version,
+			RequestID: req.RequestID,
+			ToolID:    req.ToolID,
+			Status:    forkclitool.CallError,
+			Error:     forkclitool.NewError(forkclitool.ErrorInvalidInput, "the request ID was already used"),
+		}, nil
+	}
 	b.callCount++
 	inv := forkCLIInvocation{RequestID: req.RequestID, ToolID: req.ToolID, Input: req.Input}
 	if b.tombstones[req.RequestID] {
@@ -474,9 +485,7 @@ func (b *forkCLIBridge) admitCall(req forkclitool.CallRequest) (func() (any, *fo
 	}
 	ctx, cancel := context.WithCancelCause(b.ctx)
 	var call *forkCLIBridgeCall
-	// A request ID in use keeps its call. The coordinator refuses the
-	// second one.
-	if req.RequestID != uuid.Nil && b.calls[req.RequestID] == nil {
+	if req.RequestID != uuid.Nil {
 		call = &forkCLIBridgeCall{cancel: cancel, done: make(chan struct{})}
 		b.calls[req.RequestID] = call
 	}

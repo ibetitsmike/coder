@@ -663,6 +663,38 @@ func TestForkCLIBridgeCancel(t *testing.T) {
 		require.Empty(t, tool.calls())
 	})
 
+	t.Run("DuplicateRequestID", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		gate := newForkCLIGate(t)
+		ended := make(chan error, 2)
+		tool := newForkCLITestTool("todo_read")
+		tool.run = func(ctx context.Context, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			err := gate.wait(ctx)
+			ended <- err
+			return fantasy.ToolResponse{}, err
+		}
+		h := newForkCLIBridgeHarness(t, newForkCLITestDispatcher(t, nil, tool))
+		_, peer := h.startBridged(ctx, t)
+		requestID := uuid.New()
+
+		// The second frame is refused before any goroutine starts, so the
+		// first one is the call that runs and the one a cancel reaches.
+		peer.send(ctx, 1, forkclitool.MethodCall, forkCLIBridgeCallRequest(requestID, "todo_read", `{}`))
+		peer.send(ctx, 2, forkclitool.MethodCall, forkCLIBridgeCallRequest(requestID, "todo_read", `{}`))
+		duplicate := forkCLIBridgeResult[forkclitool.CallResult](t, peer.recv(ctx, 2))
+		require.Equal(t, forkclitool.CallError, duplicate.Status)
+		require.Equal(t, forkclitool.ErrorInvalidInput, duplicate.Error.Code)
+		gate.requireStarted(ctx, t)
+
+		canceled := forkCLIBridgeResult[forkclitool.CancelResult](t, peer.do(ctx, 3, forkclitool.MethodCancel, forkCLIBridgeCancelRequest(requestID)))
+		require.ErrorIs(t, testutil.RequireReceive(ctx, t, ended), context.Canceled)
+		called := forkCLIBridgeResult[forkclitool.CallResult](t, peer.recv(ctx, 1))
+		require.Equal(t, forkclitool.CallUncertain, called.Status)
+		require.Equal(t, forkclitool.CallUncertain, canceled.Status)
+		require.Len(t, tool.calls(), 1)
+	})
+
 	t.Run("InvalidReason", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
