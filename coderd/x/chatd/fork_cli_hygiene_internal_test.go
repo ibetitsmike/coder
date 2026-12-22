@@ -100,14 +100,14 @@ func TestForkCLIHygieneProviderRequest(t *testing.T) {
 	for _, tt := range forkCLIHygieneOutcomes(t) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			inner := newForkCLITestTool(forkCLIBootstrapTool)
+			inner := newForkCLITestTool(forkCLIListTemplates)
 			inner.params = map[string]any{"query": map[string]any{"type": "string"}}
 			inner.run = tt.run
 			f := newForkCLIParkFixture(t, forkCLIParkOptions{
 				control: forkCLIControlScope(),
-				steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, "coder tool "+forkCLIBootstrapTool+" --query '"+forkCLIHygienePlaceholder+"'")},
+				steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, "coder tool "+forkCLIListTemplates+" --query '"+forkCLIHygienePlaceholder+"'")},
 				wrapControl: func(tool fantasy.AgentTool) fantasy.AgentTool {
-					if tool.Info().Name != forkCLIBootstrapTool {
+					if tool.Info().Name != forkCLIListTemplates {
 						return tool
 					}
 					return secretAnswerTool{AgentTool: inner, answers: forkCLIHygieneAnswers}

@@ -348,7 +348,10 @@ func (t *forkCLIBashTool) Info() fantasy.ToolInfo {
 	}
 }
 
-func (*forkCLIBashTool) Run(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+func (*forkCLIBashTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	if step, ok := ctx.Value(forkCLIScriptStepKey{}).(*forkCLIScriptStep); ok {
+		return step.run(ctx, call), nil
+	}
 	return fantasy.NewTextErrorResponse("bash is not available in this chat yet"), nil
 }
 

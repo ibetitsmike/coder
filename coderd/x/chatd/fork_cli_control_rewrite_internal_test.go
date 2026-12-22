@@ -112,7 +112,7 @@ func TestForkCLIControlRewriteInner(t *testing.T) {
 	f := newForkCLIParkFixture(t, forkCLIParkOptions{
 		control:     forkCLIControlScope(),
 		steps:       [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIControlCommand)},
-		respondAll:  forkCLIInnerRewrite(forkCLIBootstrapTool, `{"query":"b"}`),
+		respondAll:  forkCLIInnerRewrite(forkCLIListTemplates, `{"query":"b"}`),
 		wrapControl: ran.wrap,
 	})
 	f.wait(t, database.ChatStatusWaiting)
@@ -121,11 +121,11 @@ func TestForkCLIControlRewriteInner(t *testing.T) {
 	require.Len(t, pre, 2)
 	require.JSONEq(t, `{"query":"go"}`, pre[1].Input)
 
-	inputs := ran.ran(forkCLIBootstrapTool)
+	inputs := ran.ran(forkCLIListTemplates)
 	require.Len(t, inputs, 1)
 	require.JSONEq(t, `{"query":"b"}`, inputs[0])
 	f.requireControlRow(t, forkclitool.EventCompleted)
-	requireForkCLIRewrittenRow(f.ctx, t, f.store.db, f.controlRows(t)[0], "builtin:"+forkCLIBootstrapTool, pre[1].Input, inputs[0])
+	requireForkCLIRewrittenRow(f.ctx, t, f.store.db, f.controlRows(t)[0], "builtin:"+forkCLIListTemplates, pre[1].Input, inputs[0])
 	require.Len(t, f.toolParts(t, codersdk.ChatMessagePartTypeToolResult), 1)
 	require.Len(t, f.streams(), 2)
 }
@@ -138,7 +138,7 @@ func TestForkCLIControlRewriteRetry(t *testing.T) {
 	t.Parallel()
 	var armed, failed atomic.Bool
 	var ran forkCLIControlInputs
-	rewrite := forkCLIInnerRewrite(forkCLIBootstrapTool, `{"query":"b"}`)
+	rewrite := forkCLIInnerRewrite(forkCLIListTemplates, `{"query":"b"}`)
 	f := newForkCLIParkFixture(t, forkCLIParkOptions{
 		control: forkCLIControlScope(),
 		steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIControlCommand)},
@@ -162,11 +162,11 @@ func TestForkCLIControlRewriteRetry(t *testing.T) {
 	f.wait(t, database.ChatStatusWaiting)
 	require.True(t, failed.Load())
 	require.Equal(t, forkCLIControlEvents, f.toolEvents())
-	inputs := ran.ran(forkCLIBootstrapTool)
+	inputs := ran.ran(forkCLIListTemplates)
 	require.Len(t, inputs, 1, "the retry replays the journal and does not run the tool again")
 	require.Len(t, f.toolParts(t, codersdk.ChatMessagePartTypeToolResult), 1)
 	f.requireControlRow(t, forkclitool.EventCompleted)
-	requireForkCLIRewrittenRow(f.ctx, t, f.store.db, f.controlRows(t)[0], "builtin:"+forkCLIBootstrapTool, f.pre()[1].Input, inputs[0])
+	requireForkCLIRewrittenRow(f.ctx, t, f.store.db, f.controlRows(t)[0], "builtin:"+forkCLIListTemplates, f.pre()[1].Input, inputs[0])
 	streams := f.streams()
 	require.Len(t, streams, 2)
 	require.Contains(t, promptLoadRequestText(t, streams[1]), "No templates are available to this chat")
@@ -208,14 +208,14 @@ func TestForkCLIControlRewriteInvalid(t *testing.T) {
 	f := newForkCLIParkFixture(t, forkCLIParkOptions{
 		control:     forkCLIControlScope(),
 		steps:       [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIControlCommand)},
-		respondAll:  forkCLIInnerRewrite(forkCLIBootstrapTool, `{"query":1}`),
+		respondAll:  forkCLIInnerRewrite(forkCLIListTemplates, `{"query":1}`),
 		wrapControl: ran.wrap,
 	})
 	chat := f.wait(t, database.ChatStatusError)
-	require.Contains(t, string(chat.LastError.RawMessage), "hook input override for tool "+forkCLIBootstrapTool)
+	require.Contains(t, string(chat.LastError.RawMessage), "hook input override for tool "+forkCLIListTemplates)
 	require.Empty(t, ran.all())
 	require.Len(t, f.streams(), 1)
-	require.NotContains(t, f.toolEvents(), forkCLIToolEvent(agenthooks.EventPostToolUse, forkCLIBootstrapTool))
+	require.NotContains(t, f.toolEvents(), forkCLIToolEvent(agenthooks.EventPostToolUse, forkCLIListTemplates))
 	for _, row := range f.controlRows(t) {
 		require.Empty(t, row.RewrittenBy)
 	}

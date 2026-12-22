@@ -70,7 +70,8 @@ func (s *taskStarter) forkExecuteCLIControl(
 ) (bool, error) {
 	turn := prepared.forkCLI
 	if turn == nil || turn.control == nil || len(decision.localToolCalls) != 1 ||
-		decision.localToolCalls[0].ToolName != forkCLIBashToolName || !forkCLITurnHasBash(prepared) {
+		decision.localToolCalls[0].ToolName != forkCLIBashToolName || !forkCLITurnHasBash(prepared) ||
+		turn.isScriptCall(decision.localToolCalls[0]) {
 		return false, nil
 	}
 	call := decision.localToolCalls[0]
@@ -225,7 +226,7 @@ func (s *taskStarter) forkExecuteCLIControl(
 		}
 	}
 
-	result := forkCLIReplayedToolResult(call, out.Result)
+	result := forkCLIReplayedToolResult(call, forkCLILifecycleUncertain(out.Result))
 	hookResults := out.HookResults
 	postErr := out.Err
 	if out.claimed {
@@ -248,6 +249,28 @@ func (s *taskStarter) forkExecuteCLIControl(
 		asyncQuestion = s.lastAsyncQuestion(ctx, input, []fantasy.Content{asked})
 	}
 	return true, commit(result, hookResults, out.Billed, postErr, asyncQuestion)
+}
+
+// forkCLILifecycleTools are the workspace lifecycle tools. Each reads the
+// chat's workspace before it acts, so a second call returns the workspace
+// as it is and changes it only when it still needs to.
+var forkCLILifecycleTools = map[string]struct{}{
+	forkCLIControlPauseToolID("create_workspace"): {},
+	forkCLIControlPauseToolID("start_workspace"):  {},
+	forkCLIControlPauseToolID("stop_workspace"):   {},
+}
+
+// forkCLILifecycleUncertain tells the model what is safe after a lifecycle
+// call that may have run: the same call again. Without it the model may
+// ask the user or give up.
+func forkCLILifecycleUncertain(result forkclitool.CallResult) forkclitool.CallResult {
+	if _, ok := forkCLILifecycleTools[result.ToolID]; !ok || result.Status != forkclitool.CallUncertain || result.Error == nil {
+		return result
+	}
+	hinted := *result.Error
+	hinted.Message += ". The workspace may have changed. It is safe to run the same command again: it reads the chat's workspace first, returns it as it is, and creates, starts or stops nothing that is already done"
+	result.Error = &hinted
+	return result
 }
 
 // forkCLIControlBusyWait is how long the step waits before it claims a busy

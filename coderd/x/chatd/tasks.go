@@ -760,7 +760,7 @@ func (s *taskStarter) cancelableToolCallsFromHistory(ctx context.Context, chat d
 	ids := chattool.ToolCallIDs(chat.ID, messageID, calls)
 	calls = slices.DeleteFunc(calls, func(call fantasy.ToolCallContent) bool {
 		_, ok := ids[call.ToolCallID]
-		return !ok || !chattool.CanCancelToolCall(call.ToolName)
+		return !ok || !chattool.CanCancelToolCall(s.forkCLICancelName(chat, call.ToolName))
 	})
 	return calls, ids
 }
@@ -797,7 +797,7 @@ func (s *taskStarter) cancelUnresolvedToolCalls(ctx context.Context, chat databa
 					errs[i] = xerrors.Errorf("cancel panicked: %v", r)
 				}
 			}()
-			responses[i], errs[i] = chattool.CancelToolCall(ctx, conn, ids[call.ToolCallID], call.ToolName)
+			responses[i], errs[i] = s.forkCLICancelToolCall(ctx, conn, chat, ids[call.ToolCallID], call.ToolName)
 		})
 	}
 	wg.Wait()
