@@ -107,8 +107,8 @@ func (s *forkCLISnapshot) admitShell(shell forkCLIShellState, input forkCLIShell
 }
 
 // serverCandidate reports whether input is one literal call that
-// admitForeground runs on the server even with a shell: a bound, listed and
-// active built-in bootstrap tool, or a workspace tool a script may call
+// admitForeground runs on the server even with a shell: a bound and listed
+// built-in bootstrap tool, deferred or not, or a workspace tool a script may call
 // with no async_after_ms, with --json read from neither stdin nor a file.
 // It admits nothing.
 func (s *forkCLISnapshot) serverCandidate(input forkCLIShellInput) bool {
