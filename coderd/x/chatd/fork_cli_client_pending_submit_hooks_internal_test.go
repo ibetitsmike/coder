@@ -252,20 +252,31 @@ func TestForkCLIClientPendingSubmitHooksFailure(t *testing.T) {
 		store.requireHookNotice(t, c.chat.ID, "notice")
 		require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 	})
+	// Timeout checks the bound of the hooks without waiting for it: the
+	// deadline is forkCLIClientPendingHookTimeout after the hooks start,
+	// and hooks that hit it return their partial results with
+	// context.DeadlineExceeded.
 	t.Run("Timeout", func(t *testing.T) {
 		t.Parallel()
 		c := store.cancelFixture(t)
 		s := newForkCLISubmitServer(t, store, nil)
+		var deadline, entered time.Time
+		var hasDeadline bool
 		in := c.submission(c.pending(t), func(ctx context.Context, _ database.Chat, _ fantasy.ToolResultContent) ([]*chathooks.Result, error) {
-			<-ctx.Done()
-			return nil, ctx.Err()
+			entered = time.Now()
+			deadline, hasDeadline = ctx.Deadline()
+			return []*chathooks.Result{{UserMessage: "notice"}}, context.DeadlineExceeded
 		}, c.result(`"done"`, false))
-		in.HookTimeout = 50 * time.Millisecond
+		start := time.Now()
 
 		_, err := s.submit(t, in)
 
 		require.NoError(t, err)
+		require.True(t, hasDeadline)
+		require.False(t, deadline.Before(start.Add(forkCLIClientPendingHookTimeout)))
+		require.False(t, deadline.After(entered.Add(forkCLIClientPendingHookTimeout)))
 		requireParkedError(t, store, c)
+		store.requireHookNotice(t, c.chat.ID, "notice")
 		require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 	})
 }
@@ -298,6 +309,35 @@ func TestForkCLIClientPendingSubmitHooksDetached(t *testing.T) {
 	require.True(t, hasDeadline)
 	c.requireCompleted(t, store, before, `"done"`, false)
 	require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
+}
+
+// TestForkCLIClientPendingSubmitHooksArchived archives the chat while its
+// hooks run. The finish refuses with ErrChatArchived, writes nothing and
+// publishes nothing, and neither the error nor the log holds the output or
+// the effects.
+func TestForkCLIClientPendingSubmitHooksArchived(t *testing.T) {
+	t.Parallel()
+	store := newForkCLICleanupDB(t)
+	c := store.cancelFixture(t)
+	s := newForkCLISubmitServer(t, store, nil)
+	const output = `"client-output-secret"`
+	in := c.submission(c.pending(t), func(context.Context, database.Chat, fantasy.ToolResultContent) ([]*chathooks.Result, error) {
+		store.force(t, c.chat.ID, func(params *database.UpdateChatExecutionStateParams) { params.Archived = true })
+		return []*chathooks.Result{{UserMessage: "notice"}}, nil
+	}, c.result(output, false))
+
+	_, err := s.submit(t, in)
+
+	require.ErrorIs(t, err, ErrChatArchived)
+	require.NotErrorIs(t, err, errForkCLIClientPendingClosed)
+	chat := store.reload(t, c.chat.ID)
+	require.True(t, chat.Archived)
+	require.Equal(t, database.ChatStatusRequiresAction, chat.Status)
+	require.Empty(t, store.results(t, c.chat.ID))
+	require.True(t, store.pendingState(t, c.msg).marker.PostClaimID.Valid)
+	require.Empty(t, forkCLIHookNotices(t, store, c.chat.ID))
+	require.Zero(t, s.statusEvents(t, c.chat.ID))
+	s.requireNoLeak(t, err, forkCLIPrivateArg, strings.Trim(output, `"`), "notice")
 }
 
 // TestForkCLIClientPendingSubmitHooksNoLock takes the lock of the chat row

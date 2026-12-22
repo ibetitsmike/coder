@@ -52,8 +52,6 @@ type forkCLIClientPendingSubmission struct {
 	Results       []chatstate.ToolResultInput
 	// Post runs the post_tool_use hooks. Nil means hooks are disabled.
 	Post forkCLIClientPendingPost
-	// HookTimeout overrides forkCLIClientPendingHookTimeout when set.
-	HookTimeout time.Duration
 }
 
 // forkCLIClientPendingPost is the post_tool_use hook runner of a client
@@ -116,12 +114,8 @@ func (p *Server) submitClientPending(ctx context.Context, in forkCLIClientPendin
 	if modelConfigID == uuid.Nil {
 		modelConfigID = claimed.LastModelConfigID
 	}
-	hookTimeout := in.HookTimeout
-	if hookTimeout <= 0 {
-		hookTimeout = forkCLIClientPendingHookTimeout
-	}
 	detached := context.WithoutCancel(ctx)
-	hookCtx, cancelHooks := context.WithTimeout(detached, hookTimeout)
+	hookCtx, cancelHooks := context.WithTimeout(detached, forkCLIClientPendingHookTimeout)
 	hookResults, hookErr := in.Post(hookCtx, claimed, forkCLIClientPendingToolResult(in.Pending, in.Results[0]))
 	cancelHooks()
 
