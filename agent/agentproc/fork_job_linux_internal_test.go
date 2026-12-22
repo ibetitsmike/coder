@@ -168,6 +168,42 @@ func TestForkJobLogDetachedEvicted(t *testing.T) {
 	forkRelease(t, gate)
 }
 
+// A job whose shell exited while a child of its process group still runs
+// keeps its log, so a later log of its chat is cut for the quota instead.
+func TestForkJobLogLiveGroupKept(t *testing.T) {
+	t.Parallel()
+	forkRequireBash(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	f := newForkLogTest(t, func(l *forkJobLogLimits) { l.chatBytes = 10 })
+	gate := forkGate(t)
+
+	first, _ := f.start(t, forkJobRequest(`(read x < "$G") & printf 012345`, map[string]string{"G": gate}))
+	var path string
+	testutil.Eventually(ctx, t, func(ctx context.Context) bool {
+		resp, _ := f.output(ctx, t, first)
+		if resp.ExitCode == nil || !resp.DescendantsRunning || resp.Log == nil || resp.Log.Bytes != 6 {
+			return false
+		}
+		path = resp.Log.Path
+		return true
+	}, testutil.IntervalFast)
+
+	id, _ := f.start(t, forkJobRequest(`printf 6789ab`, nil))
+	log, _ := f.jobLog(ctx, t, id)
+	require.Equal(t, int64(4), log.Bytes)
+	require.Equal(t, workspacesdk.ForkJobLogCutChatQuota, log.Cut)
+
+	resp, _ := f.output(ctx, t, first)
+	require.True(t, resp.Running)
+	require.NotNil(t, resp.Log)
+	require.Empty(t, resp.Log.Cut)
+	require.Equal(t, path, resp.Log.Path)
+	require.FileExists(t, path)
+
+	forkRelease(t, gate)
+	f.waitEnded(ctx, t, first)
+}
+
 // The wait for a job's group checks every forkJobPoll for a minute, then
 // backs off to forkJobPollMax. A signal makes it check at once and start
 // over at forkJobPoll.

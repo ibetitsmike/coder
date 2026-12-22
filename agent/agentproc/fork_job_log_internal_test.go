@@ -4,12 +4,15 @@ import (
 	"net/url"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
+	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/agent/usershell"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 )
@@ -231,6 +234,8 @@ func TestForkRangeEnd(t *testing.T) {
 		{name: "InvalidLead", buf: "\xc3b", end: 1, want: 1},
 		{name: "LoneContinuation", buf: "\x80\x80\x80\x80\x80", end: 4, want: 4},
 		{name: "LoneContinuationGrowing", buf: "\x80", end: 1, growing: true, want: 1},
+		{name: "InvalidLeadGrowing", buf: "\xc0", end: 1, growing: true, want: 1},
+		{name: "InvalidSecondByteGrowing", buf: "\xe2x", end: 1, growing: true, want: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -301,6 +306,100 @@ func TestForkJobLogReadPartialChar(t *testing.T) {
 	resp, err = forkMemLog(t, "\xff\xfe").read(0, 1)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), resp.NextOffset)
+
+	// Bytes at hand that no character can start with are read from a
+	// growing log at once.
+	for _, text := range []string{"\xc0", "\xe2\x78"} {
+		resp, err = forkGrowingMemLog(t, text).read(0, 1)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), resp.NextOffset, "%q", text)
+		require.Equal(t, text[:1], resp.Data, "%q", text)
+	}
+}
+
+// forkNoDeleteOpenFs refuses to remove a file that is open, as Windows
+// does. Open reports each file it opened on opened, then waits for
+// release.
+type forkNoDeleteOpenFs struct {
+	afero.Fs
+	opened  chan struct{}
+	release chan struct{}
+	mu      sync.Mutex
+	open    map[string]int
+}
+
+func (fs *forkNoDeleteOpenFs) Open(name string) (afero.File, error) {
+	f, err := fs.Fs.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	fs.mu.Lock()
+	fs.open[name]++
+	fs.mu.Unlock()
+	fs.opened <- struct{}{}
+	<-fs.release
+	return &forkCountedFile{File: f, fs: fs, name: name}, nil
+}
+
+func (fs *forkNoDeleteOpenFs) Remove(name string) error {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	if fs.open[name] > 0 {
+		return xerrors.Errorf("remove %s: the file is open", name)
+	}
+	return fs.Fs.Remove(name)
+}
+
+type forkCountedFile struct {
+	afero.File
+	fs   *forkNoDeleteOpenFs
+	name string
+}
+
+func (f *forkCountedFile) Close() error {
+	f.fs.mu.Lock()
+	f.fs.open[f.name]--
+	f.fs.mu.Unlock()
+	return f.File.Close()
+}
+
+// A read holds the log's lock while its file is open, so an eviction
+// during the read waits for it and removes the file also where an open
+// file cannot be removed.
+func TestForkJobLogEvictDuringRead(t *testing.T) {
+	t.Parallel()
+	const text = "0123456789"
+	fs := &forkNoDeleteOpenFs{
+		Fs:      afero.NewMemMapFs(),
+		opened:  make(chan struct{}),
+		release: make(chan struct{}),
+		open:    map[string]int{},
+	}
+	require.NoError(t, afero.WriteFile(fs, "/job.log", []byte(text), 0o600))
+	l := &forkJobLog{logger: slogtest.Make(t, nil), fs: fs, path: "/job.log", bytes: int64(len(text))}
+
+	read := make(chan error, 1)
+	go func() {
+		_, err := l.read(0, 4)
+		read <- err
+	}()
+	<-fs.opened
+	held := !l.mu.TryLock()
+	if !held {
+		l.mu.Unlock()
+	}
+	evicted := make(chan struct{})
+	go func() {
+		l.evict()
+		close(evicted)
+	}()
+	close(fs.release)
+	require.NoError(t, <-read)
+	<-evicted
+	require.True(t, held, "the read did not hold the log's lock while its file was open")
+	exists, err := afero.Exists(fs, "/job.log")
+	require.NoError(t, err)
+	require.False(t, exists)
 }
 
 func TestForkFreeBytes(t *testing.T) {

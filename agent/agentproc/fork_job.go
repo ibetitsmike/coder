@@ -178,8 +178,10 @@ func (m *manager) forkWait(proc *process) error {
 	if j == nil {
 		return err
 	}
-	// The job counts as exited before it stops running, also when a
-	// detached process still writes its output.
+	// The job counts as exited, so its log may be evicted, once its process
+	// group ended, also when a process that left the group with setsid
+	// still writes its output. A job whose group still runs keeps its log,
+	// so a server started with & does not lose it.
 	defer j.log.exited()
 	proc.mu.Lock()
 	j.signal = forkExitSignal(err)

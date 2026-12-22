@@ -83,8 +83,9 @@ type forkJobLogQuota struct {
 	agent int64
 	chats map[uuid.UUID]int64
 	// exited holds the logs of exited jobs in the order they exited. A job
-	// whose shell exited while a detached process still writes its output
-	// counts as exited.
+	// exits when its process group ended, also when a process that left
+	// the group with setsid still writes its output. A job whose group
+	// still runs keeps its log.
 	exited []*forkJobLog
 }
 
@@ -429,7 +430,11 @@ func (l *forkJobLog) evict() {
 	l.removeFile()
 }
 
-// removeFile closes and removes the file of l once. The caller holds l.mu.
+// removeFile closes and removes the file of l once. The caller holds l.mu,
+// as a read does while its file is open, so the removal never meets an
+// open handle of the agent, which Windows refuses. When another program
+// holds the file, the removal fails with a warning and the leftover sweep
+// of a later agent run removes the file.
 func (l *forkJobLog) removeFile() {
 	if l.removed {
 		return
@@ -468,12 +473,15 @@ func (l *forkJobLog) status() *workspacesdk.ForkJobLog {
 	return &workspacesdk.ForkJobLog{Path: path, Bytes: l.bytes, Lines: l.lines, Cut: l.cut}
 }
 
-// read returns at most limit bytes of l from offset.
+// read returns at most limit bytes of l from offset, and at most
+// forkJobLogReadMax. It opens and reads the file under l.mu, so a removal
+// waits for it.
 func (l *forkJobLog) read(offset, limit int64) (workspacesdk.ForkReadJobLogResponse, error) {
 	l.mu.Lock()
-	path, size, cut, removed, growing := l.path, l.bytes, l.cut, l.removed, l.file != nil
-	l.mu.Unlock()
-	if removed {
+	defer l.mu.Unlock()
+	limit = min(limit, forkJobLogReadMax)
+	path, size, cut, growing := l.path, l.bytes, l.cut, l.file != nil
+	if l.removed {
 		return workspacesdk.ForkReadJobLogResponse{}, errForkJobLogRemoved
 	}
 	resp := workspacesdk.ForkReadJobLogResponse{Offset: offset, NextOffset: offset, Size: size, Growing: growing, Cut: cut}
@@ -509,8 +517,9 @@ func (l *forkJobLog) read(offset, limit int64) (workspacesdk.ForkReadJobLogRespo
 // split a character when more of the log follows. A character that starts
 // in the range and ends in buf extends it; one that starts at the range's
 // first byte and does not end in buf ends the range at its start when the
-// log grows, so the range is empty until the rest arrives. Invalid bytes
-// keep end, so a read makes progress.
+// log grows, so the range is empty until the rest arrives. Invalid bytes,
+// also a prefix that the bytes of buf already make invalid, keep end, so a
+// read makes progress.
 func forkRangeEnd(buf []byte, end int, growing bool) int {
 	if end == 0 {
 		return 0
@@ -533,7 +542,7 @@ func forkRangeEnd(buf []byte, end int, growing bool) int {
 			return need
 		}
 		return end
-	case growing:
+	case growing && !utf8.FullRune(buf):
 		return 0
 	default:
 		return end
