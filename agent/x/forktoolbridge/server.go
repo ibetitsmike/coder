@@ -212,8 +212,10 @@ func (s *Server) admit(nc *net.UnixConn) {
 		return
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	c := &conn{s: s, nc: nc, peer: peer, ctx: ctx, cancel: cancel,
-		reads: make(chan struct{}, maxReadRequests), replies: make(chan struct{}, maxReadRequests)}
+	c := &conn{
+		s: s, nc: nc, peer: peer, ctx: ctx, cancel: cancel,
+		reads: make(chan struct{}, maxReadRequests), replies: make(chan struct{}, maxReadRequests),
+	}
 	s.mu.Lock()
 	if s.closed || len(s.conns) >= s.cfg.MaxConns {
 		s.mu.Unlock()
