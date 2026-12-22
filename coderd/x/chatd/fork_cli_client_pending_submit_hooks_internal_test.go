@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"charm.land/fantasy"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/xerrors"
@@ -116,7 +115,7 @@ func forkCLIPostToolUseEvents(consumer *forkCLIHookConsumer) []forkCLIHookEvent 
 
 // noticePost is a post_tool_use runner that returns a hook notice and err.
 func noticePost(err error) forkCLIClientPendingPost {
-	return func(context.Context, database.Chat, fantasy.ToolResultContent) ([]*chathooks.Result, error) {
+	return func(context.Context, database.Chat, forkCLIClientPendingCall, chatstate.ToolResultInput) ([]*chathooks.Result, error) {
 		return []*chathooks.Result{{UserMessage: "notice"}}, err
 	}
 }
@@ -140,9 +139,10 @@ func requireParkedError(t *testing.T, store forkCLICleanupDB, c forkCLICancelFix
 }
 
 // TestForkCLIClientPendingSubmitHooks answers the parked call through the
-// server's trigger. The hooks see the result of the client as an execute
-// result under the provider ID, their notice lands after the result, the
-// chat runs again, and one status change is published.
+// server's trigger. The hooks see the result of the client under the
+// client tool's name and then as an execute result, both under the
+// provider ID. Their notices land after the result, the chat runs again,
+// and one status change is published.
 func TestForkCLIClientPendingSubmitHooks(t *testing.T) {
 	t.Parallel()
 	store := newForkCLICleanupDB(t)
@@ -163,13 +163,11 @@ func TestForkCLIClientPendingSubmitHooks(t *testing.T) {
 
 			require.NoError(t, err)
 			require.Equal(t, database.ChatStatusRunning, chat.Status)
-			events := forkCLIPostToolUseEvents(consumer)
-			require.Len(t, events, 1)
-			require.Equal(t, c.call.ToolCallID, events[0].ToolUseID)
-			require.Equal(t, "execute", events[0].ToolName)
-			require.Contains(t, events[0].Response, "done")
-			require.Empty(t, events[0].Error)
-			store.requireHookNotice(t, c.chat.ID, "notice")
+			for _, event := range requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID) {
+				require.Contains(t, event.Response, "done")
+				require.Empty(t, event.Error)
+			}
+			store.requireHookNotice(t, c.chat.ID, "notice", "notice")
 			c.requireCompleted(t, store, before, `"done"`, false)
 			require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 			s.requireNoLeak(t, nil, forkCLIPrivateArg)
@@ -185,10 +183,10 @@ func TestForkCLIClientPendingSubmitHooks(t *testing.T) {
 		_, err := s.submit(t, c.submission(c.pending(t), s.forkCLIClientPendingPost(), c.result(`"boom"`, true)))
 
 		require.NoError(t, err)
-		events := forkCLIPostToolUseEvents(consumer)
-		require.Len(t, events, 1)
-		require.Equal(t, "boom", events[0].Error)
-		store.requireHookNotice(t, c.chat.ID, "notice")
+		for _, event := range requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID) {
+			require.Equal(t, "boom", event.Error)
+		}
+		store.requireHookNotice(t, c.chat.ID, "notice", "notice")
 		c.requireCompleted(t, store, before, `"boom"`, true)
 		require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 	})
@@ -232,12 +230,36 @@ func TestForkCLIClientPendingSubmitHooksFailure(t *testing.T) {
 		_, err := s.submit(t, c.submission(c.pending(t), s.forkCLIClientPendingPost(), c.result(`"done"`, false)))
 
 		require.NoError(t, err)
-		requireForkCLIPostToolUse(t, consumer, c.call.ToolCallID)
+		requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID)
 		chat := requireParkedError(t, store, c)
 		var lastError codersdk.ChatError
 		require.NoError(t, json.Unmarshal(chat.LastError.RawMessage, &lastError))
 		require.Equal(t, codersdk.ChatErrorKindHookDispatchFailed, lastError.Kind)
 		require.Empty(t, forkCLIHookNotices(t, store, c.chat.ID))
+		require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
+	})
+	// ClientDispatch fails only the client tool's hook: the bash call's
+	// hook still runs, and its effects are kept.
+	t.Run("ClientDispatch", func(t *testing.T) {
+		t.Parallel()
+		c := store.cancelFixture(t)
+		hooks, consumer := newForkCLIEventHookTrigger(t, func(event forkCLIHookEvent) (int, string) {
+			if event.Type == agenthooks.EventPostToolUse && event.ToolName == "sdk_tool" {
+				return http.StatusInternalServerError, ""
+			}
+			return http.StatusOK, `{"user_message":"notice"}`
+		})
+		s := newForkCLISubmitServer(t, store, hooks)
+
+		_, err := s.submit(t, c.submission(c.pending(t), s.forkCLIClientPendingPost(), c.result(`"done"`, false)))
+
+		require.NoError(t, err)
+		requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID)
+		chat := requireParkedError(t, store, c)
+		var lastError codersdk.ChatError
+		require.NoError(t, json.Unmarshal(chat.LastError.RawMessage, &lastError))
+		require.Equal(t, codersdk.ChatErrorKindHookDispatchFailed, lastError.Kind)
+		store.requireHookNotice(t, c.chat.ID, "notice")
 		require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 	})
 	t.Run("EffectsBeforeError", func(t *testing.T) {
@@ -252,31 +274,35 @@ func TestForkCLIClientPendingSubmitHooksFailure(t *testing.T) {
 		store.requireHookNotice(t, c.chat.ID, "notice")
 		require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 	})
-	// Timeout checks the bound of the hooks without waiting for it: the
-	// deadline is forkCLIClientPendingHookTimeout after the hooks start,
-	// and hooks that hit it return their partial results with
-	// context.DeadlineExceeded.
+	// Timeout blocks the client tool's hook until its bound ends. The
+	// execute hook then runs within a bound of its own, and its effect is
+	// kept with the result of the client.
 	t.Run("Timeout", func(t *testing.T) {
 		t.Parallel()
 		c := store.cancelFixture(t)
-		s := newForkCLISubmitServer(t, store, nil)
-		var deadline, entered time.Time
-		var hasDeadline bool
-		in := c.submission(c.pending(t), func(ctx context.Context, _ database.Chat, _ fantasy.ToolResultContent) ([]*chathooks.Result, error) {
-			entered = time.Now()
-			deadline, hasDeadline = ctx.Deadline()
-			return []*chathooks.Result{{UserMessage: "notice"}}, context.DeadlineExceeded
-		}, c.result(`"done"`, false))
+		release := make(chan struct{})
+		hooks, consumer := newForkCLIEventHookTrigger(t, func(event forkCLIHookEvent) (int, string) {
+			if event.Type == agenthooks.EventPostToolUse && event.ToolName == "sdk_tool" {
+				<-release
+				return http.StatusOK, `{"user_message":"client notice"}`
+			}
+			return http.StatusOK, `{"user_message":"execute notice"}`
+		})
+		t.Cleanup(func() { close(release) })
+		s := newForkCLISubmitServer(t, store, hooks)
+		const bound = 2 * time.Second
 		start := time.Now()
 
-		_, err := s.submit(t, in)
+		_, err := s.submit(t, c.submission(c.pending(t), forkCLIClientPendingPostWithin(hooks, bound), c.result(`"done"`, false)))
 
 		require.NoError(t, err)
-		require.True(t, hasDeadline)
-		require.False(t, deadline.Before(start.Add(forkCLIClientPendingHookTimeout)))
-		require.False(t, deadline.After(entered.Add(forkCLIClientPendingHookTimeout)))
-		requireParkedError(t, store, c)
-		store.requireHookNotice(t, c.chat.ID, "notice")
+		require.GreaterOrEqual(t, time.Since(start), bound)
+		requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID)
+		chat := requireParkedError(t, store, c)
+		var lastError codersdk.ChatError
+		require.NoError(t, json.Unmarshal(chat.LastError.RawMessage, &lastError))
+		require.Equal(t, codersdk.ChatErrorKindHookDispatchFailed, lastError.Kind)
+		store.requireHookNotice(t, c.chat.ID, "execute notice")
 		require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 	})
 }
@@ -293,11 +319,9 @@ func TestForkCLIClientPendingSubmitHooksDetached(t *testing.T) {
 	ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitLong))
 	defer cancel()
 	var hookErr error
-	var hasDeadline bool
-	in := c.submission(c.pending(t), func(hookCtx context.Context, _ database.Chat, _ fantasy.ToolResultContent) ([]*chathooks.Result, error) {
+	in := c.submission(c.pending(t), func(hookCtx context.Context, _ database.Chat, _ forkCLIClientPendingCall, _ chatstate.ToolResultInput) ([]*chathooks.Result, error) {
 		cancel()
 		hookErr = hookCtx.Err()
-		_, hasDeadline = hookCtx.Deadline()
 		return nil, nil
 	}, c.result(`"done"`, false))
 
@@ -306,7 +330,6 @@ func TestForkCLIClientPendingSubmitHooksDetached(t *testing.T) {
 	require.NoError(t, err)
 	require.Error(t, ctx.Err())
 	require.NoError(t, hookErr)
-	require.True(t, hasDeadline)
 	c.requireCompleted(t, store, before, `"done"`, false)
 	require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 }
@@ -324,7 +347,7 @@ func TestForkCLIClientPendingSubmitHooksArchived(t *testing.T) {
 	c := store.cancelFixture(t)
 	s := newForkCLISubmitServer(t, store, nil)
 	const output = `"client-output-secret"`
-	in := c.submission(c.pending(t), func(context.Context, database.Chat, fantasy.ToolResultContent) ([]*chathooks.Result, error) {
+	in := c.submission(c.pending(t), func(context.Context, database.Chat, forkCLIClientPendingCall, chatstate.ToolResultInput) ([]*chathooks.Result, error) {
 		store.force(t, c.chat.ID, func(params *database.UpdateChatExecutionStateParams) { params.Archived = true })
 		return []*chathooks.Result{{UserMessage: "notice"}}, nil
 	}, c.result(output, false))
@@ -352,7 +375,7 @@ func TestForkCLIClientPendingSubmitHooksNoLock(t *testing.T) {
 	s := newForkCLISubmitServer(t, store, nil)
 	before := store.reload(t, c.chat.ID)
 	var lockErr error
-	in := c.submission(c.pending(t), func(ctx context.Context, chat database.Chat, _ fantasy.ToolResultContent) ([]*chathooks.Result, error) {
+	in := c.submission(c.pending(t), func(ctx context.Context, chat database.Chat, _ forkCLIClientPendingCall, _ chatstate.ToolResultInput) ([]*chathooks.Result, error) {
 		lockErr = func() error {
 			tx, err := store.sqlDB.BeginTx(ctx, nil)
 			if err != nil {
@@ -468,8 +491,8 @@ func TestForkCLIClientPendingSubmitHooksRace(t *testing.T) {
 	wg.Wait()
 
 	require.True(t, (errs[0] == nil) != (errs[1] == nil), "exactly one submission must win: %v", errs)
-	requireForkCLIPostToolUse(t, consumer, c.call.ToolCallID)
-	store.requireHookNotice(t, c.chat.ID, "notice")
+	requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID)
+	store.requireHookNotice(t, c.chat.ID, "notice", "notice")
 	c.requireCompleted(t, store, before, `"done"`, false)
 	require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 }
@@ -536,7 +559,7 @@ func TestForkCLIClientPendingSubmitHooksClosed(t *testing.T) {
 			s := newForkCLISubmitServer(t, store, nil)
 			entered := make(chan struct{})
 			release := make(chan struct{})
-			in := c.submission(c.pending(t), func(ctx context.Context, _ database.Chat, _ fantasy.ToolResultContent) ([]*chathooks.Result, error) {
+			in := c.submission(c.pending(t), func(ctx context.Context, _ database.Chat, _ forkCLIClientPendingCall, _ chatstate.ToolResultInput) ([]*chathooks.Result, error) {
 				close(entered)
 				select {
 				case <-release:

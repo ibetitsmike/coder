@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"charm.land/fantasy"
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/xerrors"
@@ -20,8 +22,10 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/rbac"
+	"github.com/coder/coder/v2/coderd/webpush"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/x/agenthooks"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -52,6 +56,20 @@ type forkCLIParkOptions struct {
 	admit func(forkCLIShellInput) error
 	// wrapControl wraps the tools that the control dispatcher binds.
 	wrapControl func(fantasy.AgentTool) fantasy.AgentTool
+	// planMode creates the chat in plan mode.
+	planMode bool
+	// clientType is the chat's client type, the default when empty.
+	clientType database.ChatClientType
+	// webpush receives the server's web pushes.
+	webpush webpush.Dispatcher
+	// conn binds the chat to a workspace whose agent connection is conn.
+	conn workspacesdk.AgentConn
+	// experiments are the server's experiments.
+	experiments codersdk.Experiments
+	// seed runs on the store before the chat is created.
+	seed func(store database.Store, org database.Organization, model database.ChatModelConfig)
+	// onStream runs before the model answers streaming request i.
+	onStream func(i int)
 }
 
 // forkCLIParkFixture is a running server with a mock model, a hook
@@ -78,6 +96,9 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 			return chattest.AnthropicNonStreamingResponse("title")
 		}
 		if i := int(streams.Add(1)) - 1; i < len(opts.steps) {
+			if opts.onStream != nil {
+				opts.onStream(i)
+			}
 			return chattest.AnthropicStreamingResponse(opts.steps[i]...)
 		}
 		return chattest.AnthropicStreamingResponse(chattest.AnthropicTextChunks("done")...)
@@ -99,12 +120,29 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 	}
 	server := newInternalTestServer(t, serverDB, ps,
 		withInternalTestServerTransportFactory(chattest.NewMockAIBridgeTransport(t, anthropicURL, chattest.WithPreservePath())),
+		withInternalTestServerExperiments(opts.experiments),
 	)
+	if opts.seed != nil {
+		opts.seed(db, org, model)
+	}
+	var workspaceID, buildID, agentID uuid.NullUUID
+	if opts.conn != nil {
+		workspace, build, agent := seedWorkspaceBinding(t, db, user.ID)
+		workspaceID = uuid.NullUUID{UUID: workspace.ID, Valid: true}
+		buildID = uuid.NullUUID{UUID: build.ID, Valid: true}
+		agentID = uuid.NullUUID{UUID: agent.ID, Valid: true}
+		server.agentConnFn = func(context.Context, uuid.UUID) (workspacesdk.AgentConn, func(), error) {
+			return opts.conn, func() {}, nil
+		}
+	}
 	trigger, consumer := newForkCLIHookTrigger(t, opts.respond)
 	if opts.respondAll != nil {
 		trigger, consumer = newForkCLIEventHookTrigger(t, opts.respondAll)
 	}
 	server.hooks = trigger
+	if opts.webpush != nil {
+		server.webpushDispatcher = opts.webpush
+	}
 	other := newForkCLITestTool("other")
 	if !opts.noSource {
 		server.forkCLITurnSource = func(_ context.Context, env *turnEnvironment) (*forkCLITurn, error) {
@@ -154,7 +192,16 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 	tools, err := json.Marshal([]codersdk.DynamicTool{sdk.tool})
 	require.NoError(t, err)
 	ctx := chatdTestContext(t)
+	var planMode database.NullChatPlanMode
+	if opts.planMode {
+		planMode = database.NullChatPlanMode{ChatPlanMode: database.ChatPlanModePlan, Valid: true}
+	}
 	chat, err := server.CreateChat(ctx, CreateOptions{
+		PlanMode:           planMode,
+		ClientType:         opts.clientType,
+		WorkspaceID:        workspaceID,
+		BuildID:            buildID,
+		AgentID:            agentID,
 		OrganizationID:     org.ID,
 		OwnerID:            user.ID,
 		Title:              "park",
@@ -205,6 +252,19 @@ func (f *forkCLIParkFixture) pre() []forkCLIHookEvent {
 	return out
 }
 
+// preNames is the tool name of every pre_tool_use event, in order.
+func (f *forkCLIParkFixture) preNames() []string {
+	var out []string
+	for _, event := range f.pre() {
+		out = append(out, event.ToolName)
+	}
+	return out
+}
+
+// forkCLIClientPreNames are the pre hooks of one client control action:
+// the bash call's, then the client tool's.
+var forkCLIClientPreNames = []string{"execute", "sdk_tool"}
+
 func forkCLIBashStep(t *testing.T, command string) []chattest.AnthropicChunk {
 	t.Helper()
 	return chattest.AnthropicToolCallChunks(forkCLIBashToolName, forkCLIShellJSON(t, command))
@@ -224,8 +284,11 @@ func forkCLITwoCallStep(first, second []chattest.AnthropicChunk) []chattest.Anth
 
 // TestForkCLIClientPendingPark parks a client control action that the
 // model sent through bash, on a dbauthz store as the worker runs: the step
-// asks the model once, runs one pre hook, and leaves one row and one
-// marker, and the owner's stream lists the dynamic tool.
+// asks the model once, runs the pre hook of the bash call and then the
+// pre hook of the client tool, and leaves one row and one marker, and the
+// owner's stream lists the dynamic tool. The client tool's hook sees the
+// tool under its own name, with the bash call's ID and the input the
+// command parsed to.
 func TestForkCLIClientPendingPark(t *testing.T) {
 	t.Parallel()
 	f := newForkCLIParkFixture(t, forkCLIParkOptions{
@@ -234,7 +297,12 @@ func TestForkCLIClientPendingPark(t *testing.T) {
 	})
 	f.wait(t, database.ChatStatusRequiresAction)
 	require.Len(t, f.streams(), 1)
-	require.Len(t, f.pre(), 1)
+	pre := f.pre()
+	require.Equal(t, forkCLIClientPreNames, f.preNames())
+	require.NotEmpty(t, pre[0].ToolUseID)
+	require.Equal(t, pre[0].ToolUseID, pre[1].ToolUseID)
+	require.Contains(t, pre[0].Input, "coder tool")
+	require.JSONEq(t, `{"name":"`+forkCLIPrivateArg+`","count":2}`, pre[1].Input)
 	require.Equal(t, 1, f.store.rows(t, f.chat.ID))
 	require.Equal(t, 1, f.store.markers(t, f.chat.ID))
 
@@ -242,52 +310,138 @@ func TestForkCLIClientPendingPark(t *testing.T) {
 	event := f.store.forkCLIStreamActionRequired(t, f.chat.ID, testutil.NewFakeSink(t), owner)
 	require.Len(t, event.ToolCalls, 1)
 	require.Equal(t, "sdk_tool", event.ToolCalls[0].ToolName)
+	require.Equal(t, pre[0].ToolUseID, event.ToolCalls[0].ToolCallID)
 	require.JSONEq(t, `{"name":"`+forkCLIPrivateArg+`","count":2}`, event.ToolCalls[0].Args)
 	require.NotZero(t, event.AssistantMessageID)
 }
 
 // TestForkCLIClientPendingParkRewriteArgs parks a call whose pre hook
-// rewrites its args: the owner's stream event carries the rewritten args,
-// the assistant message keeps the model's call, and no stored message
-// holds the rewrite.
+// rewrites its args, through the bash call's hook or the client tool's:
+// the owner's stream event carries the rewritten args, the assistant
+// message keeps the model's call, and no stored message holds the
+// rewrite.
 func TestForkCLIClientPendingParkRewriteArgs(t *testing.T) {
 	t.Parallel()
 	const rewritten = "hook-rewritten"
 	changed := strings.Replace(forkCLIEnterCommand, forkCLIPrivateArg, rewritten, 1)
 	require.NotEqual(t, forkCLIEnterCommand, changed)
-	override := forkCLIAllowOverride(forkCLIOverrideCommand(t, changed))
-	f := newForkCLIParkFixture(t, forkCLIParkOptions{
-		authz:   true,
-		steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIEnterCommand)},
-		respond: func(forkCLIHookEvent) (int, string) { return 200, override },
-	})
-	f.wait(t, database.ChatStatusRequiresAction)
-	require.Len(t, f.pre(), 1)
-	require.Equal(t, 1, f.store.rows(t, f.chat.ID))
+	for _, tc := range []struct {
+		name string
+		// tool is the hook that rewrites.
+		tool     string
+		override string
+		args     string
+	}{{
+		name:     "Bash",
+		tool:     "execute",
+		override: forkCLIAllowOverride(forkCLIOverrideCommand(t, changed)),
+		args:     `{"name":"` + rewritten + `","count":2}`,
+	}, {
+		name:     "Client",
+		tool:     "sdk_tool",
+		override: forkCLIAllowOverride(`{"name":"` + rewritten + `","count":3}`),
+		args:     `{"name":"` + rewritten + `","count":3}`,
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newForkCLIParkFixture(t, forkCLIParkOptions{
+				authz: true,
+				steps: [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIEnterCommand)},
+				respond: func(event forkCLIHookEvent) (int, string) {
+					if event.ToolName == tc.tool {
+						return 200, tc.override
+					}
+					return 200, "{}"
+				},
+			})
+			f.wait(t, database.ChatStatusRequiresAction)
+			require.Equal(t, forkCLIClientPreNames, f.preNames())
+			require.Equal(t, 1, f.store.rows(t, f.chat.ID))
 
-	owner := f.store.forkCLIViewer(t, f.store.user.ID, rbac.ScopeAll)
-	event := f.store.forkCLIStreamActionRequired(t, f.chat.ID, testutil.NewFakeSink(t), owner)
-	require.Len(t, event.ToolCalls, 1)
-	require.JSONEq(t, `{"name":"`+rewritten+`","count":2}`, event.ToolCalls[0].Args)
+			owner := f.store.forkCLIViewer(t, f.store.user.ID, rbac.ScopeAll)
+			event := f.store.forkCLIStreamActionRequired(t, f.chat.ID, testutil.NewFakeSink(t), owner)
+			require.Len(t, event.ToolCalls, 1)
+			require.JSONEq(t, tc.args, event.ToolCalls[0].Args)
 
-	msgs, err := f.store.db.GetChatMessagesForPromptByChatID(f.ctx, f.chat.ID)
-	require.NoError(t, err)
-	kept := false
-	for _, msg := range msgs {
-		require.NotContains(t, string(msg.Content.RawMessage), rewritten)
-		if msg.ID == event.AssistantMessageID {
-			kept = strings.Contains(string(msg.Content.RawMessage), forkCLIPrivateArg)
+			msgs, err := f.store.db.GetChatMessagesForPromptByChatID(f.ctx, f.chat.ID)
+			require.NoError(t, err)
+			kept := false
+			for _, msg := range msgs {
+				require.NotContains(t, string(msg.Content.RawMessage), rewritten)
+				if msg.ID == event.AssistantMessageID {
+					kept = strings.Contains(string(msg.Content.RawMessage), forkCLIPrivateArg)
+				}
+			}
+			require.True(t, kept, "the assistant message keeps the model's args")
+		})
+	}
+}
+
+// TestForkCLIClientPendingParkClientHook answers a bash call whose client
+// tool hook does not admit it, after the bash call's hook admitted it:
+// nothing parks.
+func TestForkCLIClientPendingParkClientHook(t *testing.T) {
+	t.Parallel()
+	sdkOnly := func(status int, body string) func(forkCLIHookEvent) (int, string) {
+		return func(event forkCLIHookEvent) (int, string) {
+			if event.ToolName == "sdk_tool" {
+				return status, body
+			}
+			return 200, "{}"
 		}
 	}
-	require.True(t, kept, "the assistant message keeps the model's args")
+
+	t.Run("Deny", func(t *testing.T) {
+		t.Parallel()
+		f := newForkCLIParkFixture(t, forkCLIParkOptions{
+			steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIEnterCommand)},
+			respond: sdkOnly(200, `{"permission":{"decision":"deny","reason":"client tool denied"}}`),
+		})
+		f.wait(t, database.ChatStatusWaiting)
+		streams := f.streams()
+		require.Len(t, streams, 2)
+		require.Contains(t, promptLoadRequestText(t, streams[1]), "client tool denied")
+		require.Equal(t, forkCLIClientPreNames, f.preNames())
+		require.Zero(t, f.store.rows(t, f.chat.ID))
+		require.Zero(t, f.store.markers(t, f.chat.ID))
+	})
+
+	t.Run("NotObject", func(t *testing.T) {
+		t.Parallel()
+		f := newForkCLIParkFixture(t, forkCLIParkOptions{
+			steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIEnterCommand)},
+			respond: sdkOnly(200, forkCLIAllowOverride(`[1]`)),
+		})
+		f.wait(t, database.ChatStatusWaiting)
+		streams := f.streams()
+		require.Len(t, streams, 2)
+		require.Contains(t, promptLoadRequestText(t, streams[1]), "the plan's input is not a JSON object")
+		require.Equal(t, forkCLIClientPreNames, f.preNames())
+		require.Zero(t, f.store.rows(t, f.chat.ID))
+		require.Zero(t, f.store.markers(t, f.chat.ID))
+	})
+
+	t.Run("DispatchError", func(t *testing.T) {
+		t.Parallel()
+		f := newForkCLIParkFixture(t, forkCLIParkOptions{
+			steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIEnterCommand)},
+			respond: sdkOnly(500, "down"),
+		})
+		chat := f.wait(t, database.ChatStatusError)
+		require.Contains(t, string(chat.LastError.RawMessage), string(codersdk.ChatErrorKindHookDispatchFailed))
+		require.Len(t, f.streams(), 1)
+		require.Equal(t, forkCLIClientPreNames, f.preNames())
+		require.Zero(t, f.store.rows(t, f.chat.ID))
+		require.Zero(t, f.store.markers(t, f.chat.ID))
+	})
 }
 
 // TestForkCLIClientPendingParkSubmit runs a parked call to its end on a
 // dbauthz store: the client runs the call from the owner's stream event,
 // SubmitToolResults records the result, and the next generation sees it
-// and finishes. Each hook runs once. Hook rows that the pre hook adds
-// after the assistant message break neither the park, the event nor the
-// submission.
+// and finishes. Each hook runs once, the bash call's and the client
+// tool's. Hook rows that the pre hooks add after the assistant message
+// break neither the park, the event nor the submission.
 func TestForkCLIClientPendingParkSubmit(t *testing.T) {
 	t.Parallel()
 	same := forkCLIOverrideCommand(t, forkCLIEnterCommand)
@@ -299,13 +453,18 @@ func TestForkCLIClientPendingParkSubmit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newForkCLIParkFixture(t, forkCLIParkOptions{
-				authz:   true,
-				steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIEnterCommand)},
-				respond: func(forkCLIHookEvent) (int, string) { return 200, response },
+				authz: true,
+				steps: [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIEnterCommand)},
+				respond: func(event forkCLIHookEvent) (int, string) {
+					if event.ToolName == "execute" || response == "{}" {
+						return 200, response
+					}
+					return 200, `{"user_message":"client notice"}`
+				},
 			})
 			f.wait(t, database.ChatStatusRequiresAction)
 			if response != "{}" {
-				require.Equal(t, []string{"pre notice"}, forkCLIHookNotices(t, f.store, f.chat.ID))
+				require.Equal(t, []string{"pre notice", "client notice"}, forkCLIHookNotices(t, f.store, f.chat.ID))
 			}
 			owner := f.store.forkCLIViewer(t, f.store.user.ID, rbac.ScopeAll)
 			event := f.store.forkCLIStreamActionRequired(t, f.chat.ID, testutil.NewFakeSink(t), owner)
@@ -327,8 +486,8 @@ func TestForkCLIClientPendingParkSubmit(t *testing.T) {
 			streams := f.streams()
 			require.Len(t, streams, 2)
 			require.Contains(t, promptLoadRequestText(t, streams[1]), "client ran it")
-			require.Len(t, f.pre(), 1)
-			require.Len(t, forkCLIPostToolUseEvents(f.consumer), 1)
+			require.Equal(t, forkCLIClientPreNames, f.preNames())
+			requireForkCLIClientPostToolUse(t, f.consumer, event.ToolCalls[0].ToolCallID)
 			require.Zero(t, f.store.rows(t, f.chat.ID))
 			require.Zero(t, f.store.markers(t, f.chat.ID))
 		})
@@ -486,15 +645,15 @@ func TestForkCLIClientPendingParkMarkerConflict(t *testing.T) {
 	require.Len(t, streams, 2)
 	require.Contains(t, promptLoadRequestText(t, streams[1]),
 		"bash could not hand the call to the client: the call has a conflicting pending marker")
-	require.Len(t, f.pre(), 1)
+	require.Equal(t, forkCLIClientPreNames, f.preNames())
 	require.Zero(t, f.store.rows(t, f.chat.ID))
 	require.Zero(t, f.store.markers(t, f.chat.ID))
 }
 
 // TestForkCLIClientPendingParkStoreError leaves a store error of the park
 // to the generation as the upstream commit does: the Update rolls back. A
-// retryable error generates the step again, which runs its pre hook again,
-// and the second attempt parks. Any other error fails the chat.
+// retryable error generates the step again, which runs its pre hooks
+// again, and the second attempt parks. Any other error fails the chat.
 func TestForkCLIClientPendingParkStoreError(t *testing.T) {
 	t.Parallel()
 	failOnce := func(cause error) func(database.Store) database.Store {
@@ -518,7 +677,7 @@ func TestForkCLIClientPendingParkStoreError(t *testing.T) {
 		})
 		f.wait(t, database.ChatStatusRequiresAction)
 		require.Len(t, f.streams(), 2)
-		require.Len(t, f.pre(), 2)
+		require.Equal(t, append(slices.Clone(forkCLIClientPreNames), forkCLIClientPreNames...), f.preNames())
 		require.Equal(t, 1, f.store.rows(t, f.chat.ID))
 		require.Equal(t, 1, f.store.markers(t, f.chat.ID))
 	})
@@ -532,7 +691,7 @@ func TestForkCLIClientPendingParkStoreError(t *testing.T) {
 		chat := f.wait(t, database.ChatStatusError)
 		require.Contains(t, string(chat.LastError.RawMessage), "insert the pending marker: store down")
 		require.Len(t, f.streams(), 1)
-		require.Len(t, f.pre(), 1)
+		require.Equal(t, forkCLIClientPreNames, f.preNames())
 		require.Zero(t, f.store.rows(t, f.chat.ID))
 		require.Zero(t, f.store.markers(t, f.chat.ID))
 	})

@@ -1,10 +1,10 @@
 package dbcrypt
 
 // This file is fork code: Rotate, Decrypt and Delete call these functions
-// for chat_secret_answers, plugins and chat_client_pending_calls, which
-// reference dbcrypt_keys too, so revoking a key never fails on a row that the
-// key still encrypts. No function logs or returns a secret: errors name only
-// the keys of the row.
+// for chat_secret_answers, plugins, chat_client_pending_calls and
+// chat_nested_call_effective_inputs, which reference dbcrypt_keys too, so
+// revoking a key never fails on a row that the key still encrypts. No
+// function logs or returns a secret: errors name only the keys of the row.
 
 import (
 	"context"
@@ -30,6 +30,10 @@ const pluginConfigsPageSize = 100
 // 512 KiB of ciphertext, a key command holds in memory at once.
 const chatClientPendingCallsPageSize = 16
 
+// chatNestedCallEffectiveInputsPageSize bounds how many effective inputs,
+// each up to 512 KiB of ciphertext, a key command holds in memory at once.
+const chatNestedCallEffectiveInputsPageSize = 16
+
 // forkRecryptSecrets decrypts the fork's encrypted columns and encrypts them
 // again with the primary cipher of cryptStore, or leaves them decrypted when
 // cryptStore has no primary cipher.
@@ -44,7 +48,10 @@ func forkRecryptSecrets(ctx context.Context, log slog.Logger, sqlDB *sql.DB, cry
 	if err := forkRecryptPluginConfigs(ctx, log, sqlDB, cryptDB); err != nil {
 		return err
 	}
-	return forkRecryptChatClientPendingCalls(ctx, log, sqlDB, cryptDB)
+	if err := forkRecryptChatClientPendingCalls(ctx, log, sqlDB, cryptDB); err != nil {
+		return err
+	}
+	return forkRecryptChatNestedCallEffectiveInputs(ctx, log, sqlDB, cryptDB)
 }
 
 func forkRecryptChatSecretAnswers(ctx context.Context, log slog.Logger, sqlDB *sql.DB, cryptDB *dbCrypt) error {
@@ -259,13 +266,85 @@ func chatClientPendingCallsNotEncryptedWith(ctx context.Context, sqlDB *sql.DB, 
 	return calls, nil
 }
 
+// forkRecryptChatNestedCallEffectiveInputs recrypts every stored effective
+// input. An oversized input has no value and no key, so it is never read.
+func forkRecryptChatNestedCallEffectiveInputs(ctx context.Context, log slog.Logger, sqlDB *sql.DB, cryptDB *dbCrypt) error {
+	target := sql.NullString{String: cryptDB.primaryCipherDigest, Valid: cryptDB.primaryCipherDigest != ""}
+	log.Info(ctx, "re-encrypting chat nested call effective inputs")
+	var (
+		count int
+		after uuid.UUID
+	)
+	for {
+		inputs, err := chatNestedCallEffectiveInputsNotEncryptedWith(ctx, sqlDB, target, after)
+		if err != nil {
+			return err
+		}
+		for _, in := range inputs {
+			readInput, readKeyID := in.Input.String, in.InputKeyID
+			if err := cryptDB.decryptField(&in.Input.String, in.InputKeyID); err != nil {
+				return xerrors.Errorf("decrypt chat nested call effective input request_id=%s: %w", in.RequestID, err)
+			}
+			keyID := sql.NullString{}
+			if err := cryptDB.encryptField(&in.Input.String, &keyID); err != nil {
+				return xerrors.Errorf("encrypt chat nested call effective input request_id=%s: %w", in.RequestID, err)
+			}
+			// A row that was written again or deleted meanwhile updates
+			// nothing, so the newer input is never replaced by the old one.
+			if _, err := sqlDB.ExecContext(ctx,
+				`UPDATE chat_nested_call_effective_inputs SET input = $1, input_key_id = $2
+				WHERE request_id = $3 AND input = $4 AND input_key_id IS NOT DISTINCT FROM $5`,
+				in.Input.String, keyID, in.RequestID, readInput, readKeyID); err != nil {
+				return xerrors.Errorf("update chat nested call effective input request_id=%s: %w", in.RequestID, err)
+			}
+		}
+		count += len(inputs)
+		if len(inputs) < chatNestedCallEffectiveInputsPageSize {
+			break
+		}
+		after = inputs[len(inputs)-1].RequestID
+	}
+	log.Info(ctx, "re-encrypted chat nested call effective inputs", slog.F("effective_input_count", count))
+	return nil
+}
+
+// chatNestedCallEffectiveInputsNotEncryptedWith returns up to
+// chatNestedCallEffectiveInputsPageSize effective inputs that have a value,
+// with only their request ID, input and key set, whose key is not keyID, in
+// request ID order after the request ID after.
+func chatNestedCallEffectiveInputsNotEncryptedWith(ctx context.Context, sqlDB *sql.DB, keyID sql.NullString, after uuid.UUID) ([]forkdb.ChatNestedCallEffectiveInput, error) {
+	rows, err := sqlDB.QueryContext(ctx,
+		`SELECT request_id, input, input_key_id FROM chat_nested_call_effective_inputs
+		WHERE input IS NOT NULL AND input_key_id IS DISTINCT FROM $1 AND request_id > $3
+		ORDER BY request_id LIMIT $2`,
+		keyID, chatNestedCallEffectiveInputsPageSize, after)
+	if err != nil {
+		return nil, xerrors.Errorf("get chat nested call effective inputs: %w", err)
+	}
+	defer rows.Close()
+	var inputs []forkdb.ChatNestedCallEffectiveInput
+	for rows.Next() {
+		var in forkdb.ChatNestedCallEffectiveInput
+		if err := rows.Scan(&in.RequestID, &in.Input, &in.InputKeyID); err != nil {
+			return nil, xerrors.Errorf("scan chat nested call effective input: %w", err)
+		}
+		inputs = append(inputs, in)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, xerrors.Errorf("get chat nested call effective inputs: %w", err)
+	}
+	return inputs, nil
+}
+
 // forkDeleteEncryptedSecrets deletes the encrypted chat secret answers, since
 // an answer is only usable for a day and the user answers again. It deletes
 // the encrypted chat client pending calls too, since no other input may
 // stand in for the effective input of a call. It keeps their
 // chat_client_pending_markers, which hold no secret, with any post claim
 // they hold, so the chat still knows the call was pending. A marker left
-// without its pending call can no longer be claimed. It clears
+// without its pending call can no longer be claimed. It deletes the
+// encrypted effective inputs of nested calls for the same reason, and keeps
+// the calls, whose rewritten_by then tells a reader the input is gone. It clears
 // encrypted plugin configs instead of deleting the plugins, like upstream
 // clears ai_providers.settings, so an admin sets the config again. Bumping
 // updated_at restarts running plugins with the cleared config.
@@ -275,6 +354,9 @@ func forkDeleteEncryptedSecrets(ctx context.Context, sqlDB *sql.DB) error {
 	}
 	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM chat_client_pending_calls WHERE args_key_id IS NOT NULL`); err != nil {
 		return xerrors.Errorf("delete encrypted chat client pending calls: %w", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM chat_nested_call_effective_inputs WHERE input_key_id IS NOT NULL`); err != nil {
+		return xerrors.Errorf("delete encrypted chat nested call effective inputs: %w", err)
 	}
 	if _, err := sqlDB.ExecContext(ctx,
 		`UPDATE plugins SET config = '', config_key_id = NULL, updated_at = now() WHERE config_key_id IS NOT NULL`); err != nil {

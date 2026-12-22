@@ -680,7 +680,7 @@ func (s *taskStarter) runGenerationStep(
 		decision = generationDecision{kind: generationActionGenerateAssistant}
 	} else {
 		decision, err = retryGenerationPhase(ctx, s, "decide", func() (generationDecision, error) {
-			return decideGenerationAction(generationDecisionInput{
+			return s.server.forkDecideGenerationAction(ctx, generationDecisionInput{
 				chat:                       prepared.Chat,
 				messages:                   prepared.Messages,
 				dynamicToolNames:           prepared.DynamicToolNames,

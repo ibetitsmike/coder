@@ -64,8 +64,10 @@ type forkCLIPark struct {
 // false and the caller admits the step as upstream does.
 //
 // Each unanswered bash call runs its pre tool use hooks once, through
-// forkCLIShellHooks, never through the generic hooks. Only a control action
-// or a script may run: a client control action, a server one when the turn
+// forkCLIShellHooks, never through the generic hooks. A client control
+// action that they admit then runs the hooks of its client tool once,
+// under that tool's name, through preClientTool. Only a control action or
+// a script may run: a client control action, a server one when the turn
 // has the control runtime, or a script when the turn has the script
 // runtime. Any other bash call is refused before its hooks, and so is a
 // control action that shares its step with another call, answered or not,
@@ -78,10 +80,10 @@ type forkCLIPark struct {
 // calls run their hooks before the other calls do.
 //
 // The messages of a client control action keep the model's bash input, and
-// the effective input goes only into the row of the park. A server control
-// action or a script whose hooks rewrote it is committed with the effective
-// input as an override, so the call that runs is the call the hooks
-// admitted.
+// the effective input, after the rewrites of both hooks, goes only into the
+// row of the park. A server control action or a script whose hooks rewrote
+// it is committed with the effective input as an override, so the call
+// that runs is the call the hooks admitted.
 func (s *taskStarter) forkAdmitCLIStep(
 	ctx context.Context,
 	input chatWorkerTaskStartInput,
@@ -155,6 +157,9 @@ func (s *taskStarter) forkAdmitCLIStep(
 			continue
 		}
 		plan := turn.snap.preflightShell(ctx, hooks, turn.shell, call)
+		if client {
+			plan = hooks.preClientTool(ctx, plan)
+		}
 		out.Results = append(out.Results, plan.Preflight.HookResults...)
 		if err := plan.Preflight.Err; err != nil {
 			s.forkCountFindTools(prepared, toolCalls)

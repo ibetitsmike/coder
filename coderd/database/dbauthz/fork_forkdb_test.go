@@ -216,6 +216,29 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().UpdateChatNestedCall(gomock.Any(), arg).Return(call, nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(call)
 		},
+		"RecordChatNestedCallAdmission": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.RecordChatNestedCallAdmissionParams{RequestID: uuid.New(), ChatID: chat.ID, Fence: 1, Rewritten: true, RewrittenBy: "pre_tool_use", Input: sql.NullString{String: `{"path":"/"}`, Valid: true}, InputBytes: 12}
+			row := forkdb.RecordChatNestedCallAdmissionRow{RequestID: arg.RequestID}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().RecordChatNestedCallAdmission(gomock.Any(), arg).Return(row, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(row)
+		},
+		"ClearChatNestedCallRewrite": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.ClearChatNestedCallRewriteParams{RequestID: uuid.New(), ChatID: chat.ID, Fence: 2}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().ClearChatNestedCallRewrite(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
+		},
+		"GetChatNestedCallEffectiveInput": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.GetChatNestedCallEffectiveInputParams{RequestID: uuid.New(), ChatID: chat.ID}
+			row := testutil.Fake(t, faker, forkdb.ChatNestedCallEffectiveInput{RequestID: arg.RequestID, ChatID: chat.ID})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().GetChatNestedCallEffectiveInput(gomock.Any(), arg).Return(row, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(row)
+		},
 		"InsertChatClientPendingCall": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			arg := forkdb.InsertChatClientPendingCallParams{ChatID: chat.ID, AssistantMessageID: 7, ProviderCallID: "call_1", ToolName: "coder_navigate", Args: `{"path":"/"}`}
@@ -303,6 +326,14 @@ func TestForkQuerier(t *testing.T) {
 			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
 			fdb.EXPECT().ListChatNestedCalls(gomock.Any(), arg).Return(calls, nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(calls)
+		},
+		"ListChatNestedCallTouchedPaths": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.ListChatNestedCallTouchedPathsParams{ChatID: chat.ID, AssistantMessageIds: []int64{1}, ProviderCallIds: []string{"call-1"}}
+			paths := [][]string{{"/w/a.go"}}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().ListChatNestedCallTouchedPaths(gomock.Any(), arg).Return(paths, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(paths)
 		},
 		"ListChatNestedCallEvents": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})

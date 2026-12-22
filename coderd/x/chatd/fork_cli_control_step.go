@@ -33,10 +33,12 @@ type forkCLIControlRuntime struct {
 
 // forkCLIControlUnsupported is the refusal of a server control action that
 // bash cannot run yet, or "" when it can. A tool that ends the turn after
-// it runs is one of them, whatever its name.
+// it runs is one of them, unless it is a pause name, whose bash call ends
+// the turn through forkDecideGenerationAction.
 func forkCLIControlUnsupported(prepared turnEnvironment, name string) string {
 	_, stopAfter := prepared.StopAfterTools[name]
-	if forkCLIControlDeferred[name] || stopAfter {
+	_, pause := forkCLIControlPauseNames[name]
+	if stopAfter && !pause {
 		return name + " cannot run from bash yet"
 	}
 	return ""
@@ -84,7 +86,7 @@ func (s *taskStarter) forkExecuteCLIControl(
 		Chat:  chathooks.ChatFor(prepared.Chat, input.hookTurnID()),
 		Admit: turn.admit,
 	}
-	commit := func(result fantasy.ToolResultContent, hookResults []*chathooks.Result, billed *chatloop.BilledInterval, postErr error) error {
+	commit := func(result fantasy.ToolResultContent, hookResults []*chathooks.Result, billed *chatloop.BilledInterval, postErr error, asyncQuestion string) error {
 		step := chatloop.PersistedStep{
 			Content:             []fantasy.Content{result},
 			ToolResultCreatedAt: map[string]time.Time{call.ToolCallID: s.opts.Clock.Now()},
@@ -109,6 +111,7 @@ func (s *taskStarter) forkExecuteCLIControl(
 		}
 		return s.commitGenerationStep(ctx, machine, input, attempt.number, generationActionExecuteLocalTools, messages, generationCommitHooks{
 			PostCommitError: postErr,
+			AsyncQuestion:   asyncQuestion,
 		})
 	}
 
@@ -122,7 +125,7 @@ func (s *taskStarter) forkExecuteCLIControl(
 		refusal = forkCLIControlUnsupported(prepared, d.Entry.Name)
 	}
 	if refusal != "" {
-		return true, commit(*forkCLIShellRefusal(call, refusal), nil, nil, nil)
+		return true, commit(*forkCLIShellRefusal(call, refusal), nil, nil, nil, "")
 	}
 
 	dispatcher := turn.control.Dispatcher
@@ -237,7 +240,15 @@ func (s *taskStarter) forkExecuteCLIControl(
 				slog.F("chat_id", input.ChatID), slog.Error(err))
 		}
 	}
-	return true, commit(result, hookResults, out.Billed, postErr)
+	// The push offers the question that an async ask_user_question asked,
+	// as its own result would.
+	asyncQuestion := ""
+	if out.Result.Status == forkclitool.CallCompleted && out.Result.ToolID == forkCLIControlPauseToolID(askUserQuestionToolName) {
+		asked := result
+		asked.ToolName = askUserQuestionToolName
+		asyncQuestion = s.lastAsyncQuestion(ctx, input, []fantasy.Content{asked})
+	}
+	return true, commit(result, hookResults, out.Billed, postErr, asyncQuestion)
 }
 
 // forkCLIControlBusyWait is how long the step waits before it claims a busy

@@ -16,8 +16,10 @@ import (
 
 // forkCLIShellPlan is how one bash call runs after its pre tool use hooks.
 // Decision is the decision for the effective input, the one after any
-// rewrite. When Preflight.Result or Preflight.Err is set, nothing runs and
-// Decision is the zero decision, a rejection with no route.
+// rewrite. For a client control action, preClientTool then replaces
+// Decision.Input with the rewrite of the client tool's hooks. When
+// Preflight.Result or Preflight.Err is set, nothing runs and Decision is
+// the zero decision, a rejection with no route.
 type forkCLIShellPlan struct {
 	Preflight forkCLIShellPreflight
 	Decision  forkCLIForegroundDecision

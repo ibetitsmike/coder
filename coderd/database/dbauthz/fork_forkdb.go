@@ -451,6 +451,14 @@ func (f *forkQuerier) ListChatNestedCalls(ctx context.Context, arg forkdb.ListCh
 	return f.db.ListChatNestedCalls(ctx, arg)
 }
 
+// ListChatNestedCallTouchedPaths authorizes through the owning chat.
+func (f *forkQuerier) ListChatNestedCallTouchedPaths(ctx context.Context, arg forkdb.ListChatNestedCallTouchedPathsParams) ([][]string, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatNestedCallTouchedPaths(ctx, arg)
+}
+
 // ListChatNestedCallsLeaseExpired reads calls of every chat, so it is
 // system-only.
 func (f *forkQuerier) ListChatNestedCallsLeaseExpired(ctx context.Context, arg forkdb.ListChatNestedCallsLeaseExpiredParams) ([]forkdb.ChatNestedCall, error) {
@@ -465,6 +473,32 @@ func (f *forkQuerier) PurgeChatNestedCallPayloads(ctx context.Context, arg forkd
 		return 0, err
 	}
 	return f.db.PurgeChatNestedCallPayloads(ctx, arg)
+}
+
+// ClearChatNestedCallRewrite authorizes as an update of the owning chat.
+func (f *forkQuerier) ClearChatNestedCallRewrite(ctx context.Context, arg forkdb.ClearChatNestedCallRewriteParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.ClearChatNestedCallRewrite(ctx, arg)
+}
+
+// GetChatNestedCallEffectiveInput returns the exact input a hook rewrote,
+// which the transcript does not show, so like GetChatClientPendingCall it
+// requires update access to the owning chat, not read access.
+func (f *forkQuerier) GetChatNestedCallEffectiveInput(ctx context.Context, arg forkdb.GetChatNestedCallEffectiveInputParams) (forkdb.ChatNestedCallEffectiveInput, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatNestedCallEffectiveInput{}, err
+	}
+	return f.db.GetChatNestedCallEffectiveInput(ctx, arg)
+}
+
+// RecordChatNestedCallAdmission authorizes as an update of the owning chat.
+func (f *forkQuerier) RecordChatNestedCallAdmission(ctx context.Context, arg forkdb.RecordChatNestedCallAdmissionParams) (forkdb.RecordChatNestedCallAdmissionRow, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.RecordChatNestedCallAdmissionRow{}, err
+	}
+	return f.db.RecordChatNestedCallAdmission(ctx, arg)
 }
 
 // UpdateChatNestedCall authorizes as an update of the owning chat.

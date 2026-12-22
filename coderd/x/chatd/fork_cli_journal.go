@@ -2,6 +2,7 @@ package chatd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -226,6 +227,44 @@ func (c *forkCLIJournalClaim) finish(result forkclitool.CallResult) forkclitool.
 	}
 	c.cancel()
 	return c.record(result)
+}
+
+const (
+	// forkCLIMaxTouchedPaths and forkCLIMaxTouchedPathBytes bound the
+	// touched paths of one call, as the CHECK of chat_nested_calls does.
+	forkCLIMaxTouchedPaths     = 64
+	forkCLIMaxTouchedPathBytes = 4096
+)
+
+// recordAdmission writes what the claimed call runs with after its pre tool
+// use hooks, before it runs: the exact input when a hook rewrote it, and the
+// file paths it touches. The caller does not run the call when it fails.
+// Paths over the bounds are dropped and the cut is logged, without the
+// paths.
+func (c *forkCLIJournalClaim) recordAdmission(ctx context.Context, rewrittenBy string, input json.RawMessage, rewritten bool, paths []string) error {
+	kept := make([]string, 0, min(len(paths), forkCLIMaxTouchedPaths))
+	dropped := 0
+	for _, p := range paths {
+		if p == "" || len(p) > forkCLIMaxTouchedPathBytes || len(kept) == forkCLIMaxTouchedPaths {
+			dropped++
+			continue
+		}
+		kept = append(kept, p)
+	}
+	merged, err := c.scope.journal.RecordAdmission(ctx, c.key, c.fence, forkclijournal.Admission{
+		Rewritten: rewritten, RewrittenBy: rewrittenBy, Input: input, TouchedPaths: kept,
+	})
+	if err != nil {
+		return err
+	}
+	if merged > forkCLIMaxTouchedPaths {
+		dropped += merged - forkCLIMaxTouchedPaths
+	}
+	if dropped > 0 {
+		c.scope.Logger.Warn(ctx, "script tool call touched paths were cut",
+			slog.F("request_id", c.inv.RequestID), slog.F("dropped", dropped), slog.F("kept", min(merged, forkCLIMaxTouchedPaths)))
+	}
+	return nil
 }
 
 func (c *forkCLIJournalClaim) record(result forkclitool.CallResult) forkclitool.CallResult {

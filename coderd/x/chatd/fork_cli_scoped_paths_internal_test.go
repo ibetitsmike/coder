@@ -2,6 +2,7 @@ package chatd
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
+	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -336,8 +338,9 @@ func TestForkCLIDispatchTouchedPathsNone(t *testing.T) {
 }
 
 // TestForkCLIJournalTouchedPaths shows that the evidence stays on the
-// server: the result, the logs and the journal hold none of it, and a
-// journal replay of a started call leaves none, since nothing ran again.
+// server: the result, the logs and the journal events hold none of it, only
+// the server-only admission record of the call does, and a journal replay of
+// a started call leaves none, since nothing ran again.
 func TestForkCLIJournalTouchedPaths(t *testing.T) {
 	t.Parallel()
 	const (
@@ -353,7 +356,8 @@ func TestForkCLIJournalTouchedPaths(t *testing.T) {
 	d := newForkCLITestDispatcher(t, hooks, tool)
 	sink := &forkCLIRedactionSink{}
 	d.Logger = slog.Make(sink).Leveled(slog.LevelDebug)
-	c := f.coordinator(t, d, f.scope(t))
+	scope := f.scope(t)
+	c := f.coordinator(t, d, scope)
 	inv := forkCLITestCall("read_file", `{"path":"`+original+`"}`)
 
 	first := c.Call(ctx, inv)
@@ -377,9 +381,21 @@ func TestForkCLIJournalTouchedPaths(t *testing.T) {
 		require.NotContains(t, forkCLIRedactionJSON(t, outcome.Result), override)
 		require.NotContains(t, forkCLIRedactionErr(outcome.Err), override)
 	}
-	stored := f.stored(ctx, t)
-	require.Contains(t, stored, inv.RequestID.String(), "the control: the journal holds the call")
-	require.NotContains(t, stored, override)
+	row, ok := f.row(ctx, t, inv.RequestID)
+	require.True(t, ok, "the control: the journal holds the call")
+	require.Equal(t, []string{override}, row.TouchedPaths)
+	require.NotContains(t, string(row.Input.RawMessage), override, "the journal input is what the CLI sent")
+	effective := f.effectiveInput(ctx, t, scope, inv.RequestID)
+	require.Equal(t, forkclijournal.InputStored, effective.State)
+	require.Contains(t, string(effective.Input), override)
+	fdb, err := forkdb.From(f.db)
+	require.NoError(t, err)
+	events, err := fdb.ListChatNestedCallEvents(ctx, forkdb.ListChatNestedCallEventsParams{ChatID: f.chat.ID, LimitCount: 100})
+	require.NoError(t, err)
+	require.NotEmpty(t, events)
+	encodedEvents, err := json.Marshal(events)
+	require.NoError(t, err)
+	require.NotContains(t, string(encodedEvents), override)
 	logs := strings.Join(sink.recorded(), "\n")
 	require.NotEmpty(t, logs, "the control: the dispatcher logged")
 	require.NotContains(t, logs, override)

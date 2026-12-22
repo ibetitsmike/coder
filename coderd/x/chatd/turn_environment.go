@@ -494,7 +494,7 @@ func (p *Server) buildTurnEnvironment(
 
 		agent = p.forkWorktreeAgent(ctx, chat, agent)
 		var resolveErr error
-		instruction, workspaceSkills, resolveErr = p.resolveTurnWorkspaceContext(ctx, chat, agent, touchedFilePaths(promptRows)...)
+		instruction, workspaceSkills, resolveErr = p.forkResolveTurnWorkspaceContext(ctx, chat, agent, promptRows)
 		if resolveErr != nil {
 			return turnEnvironment{}, resolveErr
 		}
@@ -1072,7 +1072,9 @@ func (p *Server) buildTurnEnvironment(
 	}
 	compactionStepUsage := latestPromptUsage(promptRows)
 	compactionNeeded := shouldCompactPromptUsage(compactionStepUsage, binding.contextLimit, binding.thresholdPercent)
-	binding, bindingSource, otherTrigger, compactionNeeded = p.tokenBudgetTriggers(tools, promptRows, chatTrigger, binding, bindingSource, otherTrigger, compactionNeeded)
+	if binding, bindingSource, otherTrigger, compactionNeeded, err = p.tokenBudgetTriggers(ctx, chat.ID, tools, promptRows, chatTrigger, binding, bindingSource, otherTrigger, compactionNeeded); err != nil {
+		return turnEnvironment{}, err
+	}
 	// The options carry the chat model; generateCompaction swaps in the
 	// override client when one is configured.
 	compactionOptions := chatloop.GenerateCompactionOptions{

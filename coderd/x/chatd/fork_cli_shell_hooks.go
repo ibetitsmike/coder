@@ -28,7 +28,10 @@ const forkCLIShellAsyncAfterDefault = 60 * time.Second
 // call once, as an execute call, so policies written for execute apply to
 // bash unchanged. The bash call keeps its own name, call ID and description
 // for the transcript. The tool calls a script makes run their own hooks
-// through the dispatcher, so every hook runs once per call.
+// through the dispatcher, and a control action runs the hooks of its tool
+// under the tool's own name, through the dispatcher on the server and
+// through preClientTool and postClientTool on the client, so every hook
+// runs once per call.
 //
 // The caller must use Pre and Post instead of the generic pre and post tool
 // use hooks for a bash call, never both.

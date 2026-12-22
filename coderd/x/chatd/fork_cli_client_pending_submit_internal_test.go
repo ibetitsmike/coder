@@ -63,8 +63,9 @@ func (p forkCLICleanupDB) allMessages(t *testing.T, chatID uuid.UUID) []database
 	return out
 }
 
-// requireHookNotice fails unless the chat holds one hook notice with text.
-func (p forkCLICleanupDB) requireHookNotice(t *testing.T, chatID uuid.UUID, text string) {
+// requireHookNotice fails unless the chat holds exactly the hook notices
+// texts, in order.
+func (p forkCLICleanupDB) requireHookNotice(t *testing.T, chatID uuid.UUID, texts ...string) {
 	t.Helper()
 	var notices []string
 	for _, msg := range p.allMessages(t, chatID) {
@@ -76,7 +77,7 @@ func (p forkCLICleanupDB) requireHookNotice(t *testing.T, chatID uuid.UUID, text
 			}
 		}
 	}
-	require.Equal(t, []string{text}, notices)
+	require.Equal(t, texts, notices)
 }
 
 // forkCLINoticeHooks is a trigger whose consumer answers post_tool_use with
@@ -102,10 +103,25 @@ func requireForkCLIPostToolUse(t *testing.T, consumer *forkCLIHookConsumer, call
 	require.Equal(t, callIDs, got)
 }
 
+// requireForkCLIClientPostToolUse fails unless the only post_tool_use
+// events are the two of one client call reached through bash: the client
+// tool's own hook, then the execute hook, both under callID.
+func requireForkCLIClientPostToolUse(t *testing.T, consumer *forkCLIHookConsumer, callID string) []forkCLIHookEvent {
+	t.Helper()
+	events := forkCLIPostToolUseEvents(consumer)
+	var got [][2]string
+	for _, event := range events {
+		got = append(got, [2]string{event.ToolUseID, event.ToolName})
+	}
+	require.Equal(t, [][2]string{{callID, "sdk_tool"}, {callID, "execute"}}, got)
+	return events
+}
+
 // TestForkCLIClientPendingSubmitToolResults routes a submission without an
 // assistant message ID on a chat parked on a client pending call to
 // submitClientPending, also on a chat that declares a client tool named
-// bash. The hooks run once with the execute result and the call completes.
+// bash. The client tool's post hook and then the execute post hook run once
+// each, and the call completes.
 // A step whose row or marker is gone or names another call fails with
 // ErrForkClientPendingUnavailable before any hook and any write, so the
 // generic dynamic post_tool_use hooks never run on it. A dynamic bash call
@@ -126,11 +142,8 @@ func TestForkCLIClientPendingSubmitToolResults(t *testing.T) {
 
 			require.NoError(t, store.submit(t, hooks, c.chat.ID, c.call.ToolCallID))
 
-			events := forkCLIPostToolUseEvents(consumer)
-			require.Len(t, events, 1)
-			require.Equal(t, c.call.ToolCallID, events[0].ToolUseID)
-			require.Equal(t, "execute", events[0].ToolName)
-			store.requireHookNotice(t, c.chat.ID, "notice")
+			requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID)
+			store.requireHookNotice(t, c.chat.ID, "notice", "notice")
 			c.requireCompleted(t, store, before, `"done"`, false)
 		})
 		for dropName, drop := range map[string]func(*testing.T, forkCLICancelFixture){

@@ -377,6 +377,20 @@ type ChatNestedCall struct {
 	UpdatedAt          time.Time             `db:"updated_at" json:"updated_at"`
 	FinishedAt         sql.NullTime          `db:"finished_at" json:"finished_at"`
 	PayloadPurgedAt    sql.NullTime          `db:"payload_purged_at" json:"payload_purged_at"`
+	// Paths a built-in file tool call touches, from its effective input, or NULL. Server-only, kept by the payload purge.
+	TouchedPaths []string `db:"touched_paths" json:"touched_paths"`
+}
+
+// The exact effective input of nested calls that a pre_tool_use hook rewrote. Server-only, never returned by the API.
+type ChatNestedCallEffectiveInput struct {
+	RequestID uuid.UUID `db:"request_id" json:"request_id"`
+	ChatID    uuid.UUID `db:"chat_id" json:"chat_id"`
+	// The exact JSON bytes the tool ran with, NULL when over 256 KiB. Encrypted by dbcrypt when input_key_id is set.
+	Input      sql.NullString `db:"input" json:"input"`
+	InputKeyID sql.NullString `db:"input_key_id" json:"input_key_id"`
+	// The length of the plaintext input in bytes, set when input is NULL too.
+	InputBytes int32     `db:"input_bytes" json:"input_bytes"`
+	CreatedAt  time.Time `db:"created_at" json:"created_at"`
 }
 
 // Ordered events of nested tool calls, for the live stream and replay.

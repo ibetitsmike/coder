@@ -22,13 +22,19 @@ var ErrInvalidChatClientPendingCallArgs = xerrors.New("client pending call args 
 // cast of Postgres, it accepts every valid JSON object and keeps no parsed
 // value, so escaped U+0000 and numbers outside the numeric range pass.
 func ValidateChatClientPendingCallArgs(args string) error {
-	if len(args) > MaxChatClientPendingCallArgsBytes || !utf8.ValidString(args) || !json.Valid([]byte(args)) {
-		return ErrInvalidChatClientPendingCallArgs
-	}
-	// The value is valid JSON, so the first byte after the JSON whitespace
-	// names its type.
-	if !strings.HasPrefix(strings.TrimLeft(args, " \t\r\n"), "{") {
+	if !isJSONObjectWithin(args, MaxChatClientPendingCallArgsBytes) {
 		return ErrInvalidChatClientPendingCallArgs
 	}
 	return nil
+}
+
+// isJSONObjectWithin reports whether s is a valid JSON object of at most
+// maxBytes bytes, like the json cast of Postgres and a json_typeof check.
+func isJSONObjectWithin(s string, maxBytes int) bool {
+	if len(s) > maxBytes || !utf8.ValidString(s) || !json.Valid([]byte(s)) {
+		return false
+	}
+	// The value is valid JSON, so the first byte after the JSON whitespace
+	// names its type.
+	return strings.HasPrefix(strings.TrimLeft(s, " \t\r\n"), "{")
 }

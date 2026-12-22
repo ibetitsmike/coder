@@ -177,6 +177,24 @@ func TestForkCLIControlBootstrap(t *testing.T) {
 	require.Equal(t, `{"query":"a"}`, c.consumer.recorded()[0].Input)
 }
 
+// TestForkCLIControlPauseRuns runs a pause name, which the step used to
+// refuse, and records the completed call under the builtin's tool ID.
+func TestForkCLIControlPauseRuns(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	c := newForkCLIControlFixture(t, nil)
+	out := c.d.control(ctx, c.call(t, `coder tool ask_user_question --question hi`))
+	require.NoError(t, out.Err)
+	require.True(t, out.claimed)
+	require.Equal(t, forkclitool.CallCompleted, out.Result.Status)
+	require.Equal(t, forkCLIControlPauseToolID(askUserQuestionToolName), out.Result.ToolID)
+	require.Equal(t, []string{`{"question":"hi"}`}, c.tool(askUserQuestionToolName).calls())
+	row, ok := c.f.row(ctx, t, c.requestID())
+	require.True(t, ok)
+	require.Equal(t, string(forkclitool.EventCompleted), row.State)
+	require.Equal(t, "builtin:"+askUserQuestionToolName, row.ToolID)
+}
+
 // TestForkCLIControlRefuses refuses every call that is not a server control
 // action this path runs. None claims a row, runs a hook or runs a tool.
 func TestForkCLIControlRefuses(t *testing.T) {
@@ -199,9 +217,6 @@ func TestForkCLIControlRefuses(t *testing.T) {
 		}},
 		{name: "Discovery", code: forkclitool.ErrorUnavailable, edit: func(t *testing.T, _ forkCLIControlFixture, call *forkCLIControlCall) {
 			call.Call.Input = forkCLIShellJSON(t, `coder tool create_workspace --help`)
-		}},
-		{name: "Question", code: forkclitool.ErrorUnavailable, edit: func(t *testing.T, _ forkCLIControlFixture, call *forkCLIControlCall) {
-			call.Call.Input = forkCLIShellJSON(t, `coder tool ask_user_question --question hi`)
 		}},
 		{name: "Compound", code: forkclitool.ErrorStandalone, edit: func(t *testing.T, _ forkCLIControlFixture, call *forkCLIControlCall) {
 			call.Call.Input = forkCLIShellJSON(t, `coder tool create_workspace && echo ok`)
