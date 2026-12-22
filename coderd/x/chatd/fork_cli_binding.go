@@ -103,20 +103,30 @@ func (d *forkCLIDispatcher) checkGrant(grant forkclitool.Grant) *forkclitool.Err
 	return nil
 }
 
-var forkCLISchemaWarnMu sync.Mutex
+// forkCLISchemaWarnings holds the IDs of tools whose schema failure is
+// logged. A dispatcher holds it by pointer, because the dispatcher is
+// copied by value for every bash call.
+type forkCLISchemaWarnings struct {
+	mu  sync.Mutex
+	ids map[string]struct{}
+}
 
-// firstSchemaWarning reports whether the schema failure of the tool is not
-// logged yet by this dispatcher, and marks it logged.
-func (d *forkCLIDispatcher) firstSchemaWarning(id string) bool {
-	forkCLISchemaWarnMu.Lock()
-	defer forkCLISchemaWarnMu.Unlock()
-	if _, ok := d.schemaWarned[id]; ok {
+func newForkCLISchemaWarnings() *forkCLISchemaWarnings {
+	return &forkCLISchemaWarnings{ids: map[string]struct{}{}}
+}
+
+// first reports whether the schema failure of the tool is not logged yet,
+// and marks it logged. A nil set reports true every time.
+func (w *forkCLISchemaWarnings) first(id string) bool {
+	if w == nil {
+		return true
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, ok := w.ids[id]; ok {
 		return false
 	}
-	if d.schemaWarned == nil {
-		d.schemaWarned = make(map[string]struct{})
-	}
-	d.schemaWarned[id] = struct{}{}
+	w.ids[id] = struct{}{}
 	return true
 }
 
@@ -168,7 +178,7 @@ func (d *forkCLIDispatcher) snapshot() (*forkCLISnapshot, error) {
 		// bad listing cannot fail every other call of the turn.
 		schema, err := forkCLIInputSchema(entry.Tool)
 		if err != nil {
-			if d.firstSchemaWarning(entry.ID) {
+			if d.schemaWarned.first(entry.ID) {
 				d.Logger.Warn(context.Background(), "script tool has no input schema",
 					slog.F("tool_id", entry.ID), slog.Error(err))
 			}

@@ -308,6 +308,7 @@ func TestForkCLIClassifyUnencodableSchema(t *testing.T) {
 	todo := newForkCLITestTool("todo_read")
 	d := newForkCLITestDispatcher(t, nil, broken, healthy, todo)
 	d.Classify = forkCLIClassifyTool
+	d.schemaWarned = newForkCLISchemaWarnings()
 	sink := testutil.NewFakeSink(t)
 	d.Logger = sink.Logger()
 	ctx := testutil.Context(t, testutil.WaitShort)
@@ -326,9 +327,18 @@ func TestForkCLIClassifyUnencodableSchema(t *testing.T) {
 	require.Len(t, todo.calls(), 1)
 
 	// Every read and call takes a snapshot, but the broken tool is logged
-	// once per dispatcher.
-	warnings := sink.Entries(func(e slog.SinkEntry) bool {
-		return e.Level == slog.LevelWarn && e.Message == "script tool has no input schema"
-	})
-	require.Len(t, warnings, 1)
+	// once, also by a copy of the dispatcher, as a bash call makes one.
+	copied := *d
+	requireForkCLIError(t, copied.Dispatch(ctx, grant, forkCLITestCallID(broken.id(), `{}`)), forkclitool.CallError, forkclitool.ErrorUnavailable)
+	warnings := func() []slog.SinkEntry {
+		return sink.Entries(func(e slog.SinkEntry) bool {
+			return e.Level == slog.LevelWarn && e.Message == "script tool has no input schema"
+		})
+	}
+	require.Len(t, warnings(), 1)
+
+	// A dispatcher without the shared set logs every snapshot.
+	copied.schemaWarned = nil
+	requireForkCLIError(t, copied.Dispatch(ctx, grant, forkCLITestCallID(broken.id(), `{}`)), forkclitool.CallError, forkclitool.ErrorUnavailable)
+	require.Greater(t, len(warnings()), 1)
 }
