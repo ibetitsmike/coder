@@ -348,8 +348,10 @@ func TestForkCLIClientPendingCancelMissingRow(t *testing.T) {
 }
 
 // TestForkCLIClientPendingCancelMismatch fails closed when the row or the
-// marker names another call or input: nothing is written, the deadline
-// stays and the timeout does not retry.
+// marker names another call or input: nothing is written and the deadline
+// stays. The timeout error is not marked retryable, but the retry wrapper
+// of the worker still retries it; TestForkCLIClientPendingRecoveryMismatch
+// shows that loop.
 func TestForkCLIClientPendingCancelMismatch(t *testing.T) {
 	t.Parallel()
 	store := newForkCLIPendingDB(t)

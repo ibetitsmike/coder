@@ -311,10 +311,13 @@ func TestForkCLIClientPendingSubmitHooksDetached(t *testing.T) {
 	require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 }
 
-// TestForkCLIClientPendingSubmitHooksArchived archives the chat while its
-// hooks run. The finish refuses with ErrChatArchived, writes nothing and
-// publishes nothing, and neither the error nor the log holds the output or
-// the effects.
+// TestForkCLIClientPendingSubmitHooksArchived forces the archived flag on
+// the chat while its hooks run. This is a defensive check: no archive path
+// leaves the claim and the row in place, and
+// TestForkCLIClientPendingRecoveryArchive covers the archive that
+// ArchiveChat runs. The finish refuses with ErrChatArchived, writes nothing
+// and publishes nothing, and neither the error nor the log holds the output
+// or the effects.
 func TestForkCLIClientPendingSubmitHooksArchived(t *testing.T) {
 	t.Parallel()
 	store := newForkCLICleanupDB(t)

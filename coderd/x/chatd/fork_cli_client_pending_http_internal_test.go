@@ -8,11 +8,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
 	"cdr.dev/slog/v3"
-	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
@@ -177,8 +175,9 @@ func TestForkCLIClientPendingRouteMismatch(t *testing.T) {
 // TestForkCLIClientPendingRouteUnavailable is a parked chat whose call does
 // not rebuild. The submission fails with ErrForkClientPendingUnavailable
 // before any hook and any write, and neither the error nor the log holds
-// the args. An archived chat is not routed and keeps ErrChatArchived, even
-// when its call does not rebuild.
+// the args. A chat with the archived flag forced on, a state no archive
+// path leaves for a parked chat, is not routed and keeps ErrChatArchived,
+// even when its call does not rebuild.
 func TestForkCLIClientPendingRouteUnavailable(t *testing.T) {
 	t.Parallel()
 	store := newForkCLICleanupDB(t)
@@ -369,9 +368,7 @@ func TestForkCLIClientPendingRouteClosed(t *testing.T) {
 // reads through dbauthz as chatd, as a stream does.
 func (p forkCLICleanupDB) forkCLIStreamActionRequired(t *testing.T, chatID uuid.UUID, sink *testutil.FakeSink, viewer forkStreamViewer) *codersdk.ChatStreamActionRequired {
 	t.Helper()
-	authzDB := dbauthz.New(p.db, rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry()), slogtest.Make(t, nil), nil)
-	loop := newStreamLoop(p.reload(t, chatID), authzDB, sink.Logger(), 0, 0)
-	loop.forkViewer = viewer
+	loop := p.forkCLIStreamLoop(t, chatID, sink, viewer)
 	//nolint:gocritic // The stream loop reads as chatd.
 	snapshot, err := loop.loadDBSnapshot(dbauthz.AsChatd(testutil.Context(t, testutil.WaitShort)))
 	require.NoError(t, err)
