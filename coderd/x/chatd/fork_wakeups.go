@@ -35,8 +35,15 @@ const (
 	wakeupReasonArchived = "archived"
 )
 
-// startForkLoops starts the worker loops of fork experiments.
+// startForkLoops starts the worker loops of fork features.
 func (w *chatWorker) startForkLoops(ctx context.Context) {
+	sweepInterval := w.opts.ForkJournalSweepInterval
+	if sweepInterval <= 0 {
+		sweepInterval = forkCLIJournalSweepInterval
+	}
+	w.wg.Go(func() {
+		runForkCLIJournalSweep(ctx, w.opts.Store, w.opts.Clock, w.opts.Logger, sweepInterval)
+	})
 	if !w.server.experiments.Enabled(codersdk.ExperimentForkChatWakeups) {
 		return
 	}

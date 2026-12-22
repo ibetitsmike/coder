@@ -216,6 +216,10 @@ type chatWorkerOptions struct {
 	AcquisitionWakeChannelSize int
 	TaskRetryInitialBackoff    time.Duration
 	TaskRetryMaxBackoff        time.Duration
+	// ForkJournalSweepInterval is how often the worker sweeps the
+	// nested call journal of the Bash CLI. Zero means
+	// forkCLIJournalSweepInterval.
+	ForkJournalSweepInterval time.Duration
 }
 
 func (o chatWorkerOptions) withDefaults() (chatWorkerOptions, error) {
