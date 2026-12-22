@@ -317,8 +317,13 @@ func (p *Server) registerProcessWatch(ctx context.Context, fdb forkdb.Store, con
 	case !resp.Known:
 		ended, err = forkdb.ChatProcessLostEnded(forkdb.ChatProcessLost{Reason: processLostUnknown, At: now})
 	case !resp.Running:
+		tail := resp.OutputTail
+		if tail != "" {
+			scrub, _ := p.processOutputScrub(ctx, chatID)
+			tail = scrub(tail)
+		}
 		// Postgres takes no NUL in jsonb.
-		exit := forkdb.ChatProcessExit{Code: -1, Tail: strings.ReplaceAll(resp.OutputTail, "\x00", "\uFFFD"), At: now}
+		exit := forkdb.ChatProcessExit{Code: -1, Tail: strings.ReplaceAll(tail, "\x00", "\uFFFD"), At: now}
 		if resp.ExitCode != nil {
 			exit.Code = *resp.ExitCode
 		}
@@ -493,11 +498,18 @@ func processLinesCooling(wakeup forkdb.ChatWakeup, watch forkdb.ChatWakeupWatch,
 // text of the lines, and the final poll delivers it, since the lines were
 // collected before the event that ends the watch. A late final poll
 // (lateFinalPoll) leaves out an exit or a loss after the expiry, unless an
-// earlier send of it failed.
-func processFiredText(wakeup forkdb.ChatWakeup, watch forkdb.ChatWakeupWatch, event wakeupEvent, now time.Time, lateFinalPoll bool) (string, bool) {
+// earlier send of it failed. output, when set, replaces the exit tail and
+// the matching lines before they are cut to the message's bound.
+func processFiredText(wakeup forkdb.ChatWakeup, watch forkdb.ChatWakeupWatch, event wakeupEvent, now time.Time, lateFinalPoll bool, output func(string) string) (string, bool) {
 	var fired forkdb.ChatProcessFired
 	if err := json.Unmarshal(watch.FiredPayload.RawMessage, &fired); err != nil {
 		return processLostText(event, "its event could not be read"), true
+	}
+	if output != nil {
+		fired.Lines = output(fired.Lines)
+		if fired.Exit != nil {
+			fired.Exit.Tail = output(fired.Exit.Tail)
+		}
 	}
 	cutOff := func(at time.Time) bool {
 		return lateFinalPoll && !watch.FailedAt.Valid && at.After(wakeup.ExpiresAt.Time)
@@ -531,6 +543,35 @@ func processFiredText(wakeup forkdb.ChatWakeup, watch forkdb.ChatWakeupWatch, ev
 		return text, false
 	}
 	return "", false
+}
+
+// processCommandWithheld stands in for the command of a process in a
+// wake-up message when the secret answers of its chat could not be read.
+// The agent reports the command that ran, which holds the values that the
+// execute tool put in place of their placeholders.
+const processCommandWithheld = "command withheld"
+
+// processOutputScrub returns the function that replaces the secret answers
+// of chat chatID in the output and the command of its processes, which
+// reach the model in a wake-up message outside the scrub of the chat's
+// tools, and whether it read the answers. A failed read does not fail the
+// watch or the wake-up: the function then withholds any text that is not
+// empty, so the process still wakes the chat, without its output.
+func (p *Server) processOutputScrub(ctx context.Context, chatID uuid.UUID) (func(string) string, bool) {
+	answers, err := p.secretAnswers(ctx, chatID)
+	if err != nil {
+		p.logger.Warn(ctx, "withhold chat process output: read the secret answers of the chat",
+			slog.F("chat_id", chatID),
+			slog.Error(err),
+		)
+		return func(text string) string {
+			if text == "" {
+				return text
+			}
+			return forkdb.ChatProcessOutputWithheld
+		}, false
+	}
+	return func(text string) string { return scrubSecretAnswers(text, answers) }, true
 }
 
 // processFoldedLinesText returns the part of an exit or loss message that
