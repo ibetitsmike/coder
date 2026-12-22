@@ -95,13 +95,13 @@ func waitForChatTerminalState(
 
 	// The context bounds the wait, so a test with a real workspace agent can
 	// allow for the agent lookups of a generation.
-	testutil.Eventually(ctx, t, func(ctx context.Context) bool {
+	require.True(t, testutil.Eventually(ctx, t, func(ctx context.Context) bool {
 		chat, err := getChatByIDAsSystem(ctx, db, chatID)
 		if err != nil {
 			return false
 		}
 		return chat.Status != database.ChatStatusRunning
-	}, testutil.IntervalFast)
+	}, testutil.IntervalFast), "chat did not settle")
 }
 
 func getChatByIDAsSystem(
