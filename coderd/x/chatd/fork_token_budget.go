@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
 
+	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
@@ -156,6 +157,8 @@ type tokenBudgetFallbackTool interface {
 // limit fails as compaction that stayed over its limit does. Other turns get
 // their triggers back unchanged.
 func (p *Server) tokenBudgetTriggers(
+	ctx context.Context,
+	chatID uuid.UUID,
 	tools []fantasy.AgentTool,
 	promptRows []database.ChatMessage,
 	chatTrigger compactionTrigger,
@@ -163,10 +166,10 @@ func (p *Server) tokenBudgetTriggers(
 	source compactionTriggerSource,
 	other compactionTrigger,
 	needed bool,
-) (compactionTrigger, compactionTriggerSource, compactionTrigger, bool) {
+) (compactionTrigger, compactionTriggerSource, compactionTrigger, bool, error) {
 	fallback, ok := p.turnTokenBudgetFallback(tools)
 	if !ok {
-		return binding, source, other, needed
+		return binding, source, other, needed, nil
 	}
 	override := other
 	if source == compactionTriggerSourceOrganization {
@@ -174,24 +177,28 @@ func (p *Server) tokenBudgetTriggers(
 	}
 	usable := chatTrigger
 	usage := latestPromptUsage(promptRows)
-	needed = newContextRequested(promptRows)
+	needed, err := p.forkNewContextRequested(ctx, chatID, promptRows)
+	if err != nil {
+		return binding, source, other, false, err
+	}
 	if budget, ok := newTokenBudget(chatTrigger.contextLimit, chatTrigger.thresholdPercent); ok {
 		usable.thresholdPercent = budget.usablePercent()
 		needed = needed || contextTokensFromUsage(usage) >= budget.usable
 	}
 	if fallback != codersdk.ForkTokenBudgetFallbackSummary || !override.enabled() {
-		return usable, compactionTriggerSourceChat, compactionTrigger{}, needed
+		return usable, compactionTriggerSourceChat, compactionTrigger{}, needed, nil
 	}
 	if bindingCompactionTriggerSource(usable, override) == compactionTriggerSourceOrganization {
 		needed = needed || shouldCompactPromptUsage(usage, override.contextLimit, override.thresholdPercent)
-		return override, compactionTriggerSourceOrganization, usable, needed
+		return override, compactionTriggerSourceOrganization, usable, needed, nil
 	}
-	return usable, compactionTriggerSourceChat, override, needed
+	return usable, compactionTriggerSourceChat, override, needed, nil
 }
 
 // newContextRequested reports whether a new_context call succeeded in the
 // window promptRows hold. The prompt holds only the current window, so a call
-// of an earlier window does not count.
+// of an earlier window does not count. forkNewContextRequested also counts a
+// bash call that ran it.
 func newContextRequested(promptRows []database.ChatMessage) bool {
 	for _, row := range promptRows {
 		if row.Deleted || row.Compressed || row.Role != database.ChatMessageRoleTool {
@@ -234,7 +241,11 @@ func (p *Server) forkGenerateCompaction(ctx context.Context, prepared turnEnviro
 				return chatloop.CompactionResult{}, xerrors.Errorf("get chat messages for prompt: %w", err)
 			}
 		}
-		if !newContextRequested(promptRows) {
+		requested, err := p.forkNewContextRequested(ctx, prepared.Chat.ID, promptRows)
+		if err != nil {
+			return chatloop.CompactionResult{}, err
+		}
+		if !requested {
 			return chatloop.GenerateCompaction(ctx, opts)
 		}
 	}
@@ -306,7 +317,14 @@ func (p *Server) contextWindowRollover(ctx context.Context, chat database.Chat, 
 		return chatloop.CompactionResult{}, xerrors.Errorf("get chat messages for prompt: %w", err)
 	}
 	trigger := chatloop.ContextWindowTriggerContextLimit
-	if newContextRequested(promptRows) {
+	requested, err := p.forkNewContextRequested(ctx, chat.ID, promptRows)
+	if err != nil {
+		// The label only names the trigger, so the rollover goes on.
+		p.logger.Warn(ctx, "read new_context control actions for the window trigger",
+			slog.F("chat_id", chat.ID), slog.Error(err))
+		requested = newContextRequested(promptRows)
+	}
+	if requested {
 		trigger = chatloop.ContextWindowTriggerNewContext
 	}
 	windowID := "w:" + strconv.Itoa(len(chatHistoryWindows(chat, rows))+1)
@@ -516,7 +534,11 @@ func (p *Server) tokenBudgetMessage(ctx context.Context, chat database.Chat, pro
 	if deferred, err := forkContextDeferred(chat, promptRows); err != nil || deferred {
 		return chatstate.Message{}, false, err
 	}
-	header, tokens, ok := tokenBudgetRequestDue(budget, promptRows)
+	requested, err := p.forkNewContextRequested(ctx, chat.ID, promptRows)
+	if err != nil {
+		return chatstate.Message{}, false, err
+	}
+	header, tokens, ok := tokenBudgetRequestDue(budget, promptRows, requested)
 	if !ok {
 		return chatstate.Message{}, false, nil
 	}
@@ -558,8 +580,9 @@ func (p *Server) tokenBudgetChatEligible(ctx context.Context, chat database.Chat
 // the handoff point gets no requests, because a new window would start there
 // too, and a window at the usable limit gets none because it rolls over. A
 // window whose new_context call succeeded gets none either, since it rolls
-// over before the next step.
-func tokenBudgetRequestDue(budget tokenBudget, promptRows []database.ChatMessage) (string, int64, bool) {
+// over before the next step. requested tells whether it did, as
+// forkNewContextRequested reads it.
+func tokenBudgetRequestDue(budget tokenBudget, promptRows []database.ChatMessage, requested bool) (string, int64, bool) {
 	var (
 		first, last            int64
 		handoffSent, finalSent bool
@@ -593,7 +616,7 @@ func tokenBudgetRequestDue(budget tokenBudget, promptRows []database.ChatMessage
 		}
 	}
 	switch {
-	case first == 0 || first >= budget.handoff || last >= budget.usable || finalSent || newContextRequested(promptRows):
+	case first == 0 || first >= budget.handoff || last >= budget.usable || finalSent || requested:
 		return "", 0, false
 	case last >= budget.final:
 		return tokenBudgetFinalHeader, last, true

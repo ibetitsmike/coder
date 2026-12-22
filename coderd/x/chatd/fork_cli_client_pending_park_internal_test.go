@@ -21,6 +21,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/rbac"
+	"github.com/coder/coder/v2/coderd/webpush"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/x/agenthooks"
@@ -53,6 +54,12 @@ type forkCLIParkOptions struct {
 	admit func(forkCLIShellInput) error
 	// wrapControl wraps the tools that the control dispatcher binds.
 	wrapControl func(fantasy.AgentTool) fantasy.AgentTool
+	// planMode creates the chat in plan mode.
+	planMode bool
+	// clientType is the chat's client type, the default when empty.
+	clientType database.ChatClientType
+	// webpush receives the server's web pushes.
+	webpush webpush.Dispatcher
 }
 
 // forkCLIParkFixture is a running server with a mock model, a hook
@@ -106,6 +113,9 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 		trigger, consumer = newForkCLIEventHookTrigger(t, opts.respondAll)
 	}
 	server.hooks = trigger
+	if opts.webpush != nil {
+		server.webpushDispatcher = opts.webpush
+	}
 	other := newForkCLITestTool("other")
 	if !opts.noSource {
 		server.forkCLITurnSource = func(_ context.Context, env *turnEnvironment) (*forkCLITurn, error) {
@@ -155,7 +165,13 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 	tools, err := json.Marshal([]codersdk.DynamicTool{sdk.tool})
 	require.NoError(t, err)
 	ctx := chatdTestContext(t)
+	var planMode database.NullChatPlanMode
+	if opts.planMode {
+		planMode = database.NullChatPlanMode{ChatPlanMode: database.ChatPlanModePlan, Valid: true}
+	}
 	chat, err := server.CreateChat(ctx, CreateOptions{
+		PlanMode:           planMode,
+		ClientType:         opts.clientType,
 		OrganizationID:     org.ID,
 		OwnerID:            user.ID,
 		Title:              "park",
