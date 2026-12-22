@@ -45,6 +45,10 @@ type forkCLIControlCall struct {
 	// Schedule, when set, places the inner call among the other calls of
 	// the step, as a script's coordinator places its calls.
 	Schedule forkCLIScheduler
+	// StepResult is set when the step commits the bash call's result and
+	// the chat loop publishes it, so the inner call's result is not
+	// published as the bash call's result a second time.
+	StepResult bool
 }
 
 // control runs one bash call that admitShell routes to a server control
@@ -103,7 +107,7 @@ func (d *forkCLIDispatcher) control(ctx context.Context, c forkCLIControlCall) f
 	inv := forkCLIInvocation{RequestID: result.RequestID, ToolID: decision.Entry.ID, Input: decision.Input}
 	literal := decision.Kind == forkCLIForegroundLiteral || decision.Kind == forkCLIForegroundBootstrap
 	publish := forkCLIReaddressParts(c.Publish, inv.RequestID.String(), c.Call)
-	if literal {
+	if literal || c.StepResult {
 		publish = forkCLIDropToolResult(c.Publish, inv.RequestID.String(), c.Call)
 	}
 	out := d.run(ctx, snap, decision.Entry, inv, c.Schedule, journal, forkCLIRunOptions{
@@ -156,7 +160,9 @@ func forkCLIReaddressParts(publish func(codersdk.ChatMessageRole, codersdk.ChatM
 
 // forkCLIDropToolResult is forkCLIReaddressParts without the inner call's
 // tool result. A literal server call answers the bash call with the output
-// `coder tool` prints, which the step commits, not the inner result.
+// `coder tool` prints, which the step commits, not the inner result. A
+// control action that runs inside the step has its result committed and
+// published by the step too.
 func forkCLIDropToolResult(publish func(codersdk.ChatMessageRole, codersdk.ChatMessagePart), innerID string, bash fantasy.ToolCallContent) func(codersdk.ChatMessageRole, codersdk.ChatMessagePart) {
 	readdress := forkCLIReaddressParts(publish, innerID, bash)
 	if readdress == nil {

@@ -47,7 +47,8 @@ func forkCLIControlUnsupported(prepared turnEnvironment, name string) string {
 // result. handled is false when the step is not such a step, so
 // executeLocalTools runs it as upstream does. A literal or bootstrap call
 // is not a control action here: it runs inside the step beside its
-// siblings, through forkCLIScriptStep.run.
+// siblings, through forkCLIScriptStep.run. A control action that
+// steppedControl admits runs here only when it is the step's one call.
 //
 // The bash pre tool use hooks ran when the step was committed. The call is
 // decided again on the current tools and policy, without hooks. Then the

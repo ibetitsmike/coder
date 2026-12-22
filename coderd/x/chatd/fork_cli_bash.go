@@ -239,7 +239,7 @@ func (s *taskStarter) forkCLIScriptContext(
 	var literals []string
 	discoveries := 0
 	for _, call := range allowed {
-		if turn.isLiteralCall(call) {
+		if turn.isStepCall(call) {
 			literals = append(literals, call.ToolCallID)
 		}
 		if turn.isDiscoveryCall(call) {
@@ -314,6 +314,11 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 			return fantasy.NewTextErrorResponse("bash is not available in this chat yet")
 		}
 	case forkCLIForegroundLiteral, forkCLIForegroundBootstrap:
+		return st.runLiteral(ctx, call)
+	case forkCLIForegroundControl:
+		if !st.turn.snap.steppedControl(decision) {
+			return fantasy.NewTextErrorResponse("bash is not available in this chat yet")
+		}
 		return st.runLiteral(ctx, call)
 	case forkCLIForegroundDiscovery:
 		return st.runDiscovery(ctx, call)
