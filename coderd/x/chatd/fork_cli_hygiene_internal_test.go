@@ -219,7 +219,9 @@ func TestForkCLIHygieneBridge(t *testing.T) {
 			sink := &forkCLIRedactionSink{}
 			d.Logger = slog.Make(sink).Leveled(slog.LevelDebug)
 			h := newForkCLIBridgeHarness(t, d)
-			h.req.Process.Command = "coder tool write_file --content '" + forkCLIHygienePlaceholder + "'"
+			// A pipe keeps this a script: a lone literal call may not need a
+			// process.
+			h.req.Process.Command = "coder tool write_file --content '" + forkCLIHygienePlaceholder + "' | cat"
 			b, peer := h.startBridged(ctx, t)
 			start := forkCLIRedactionJSON(t, testutil.RequireReceive(ctx, t, h.agent.starts))
 			require.Contains(t, start, forkCLIHygienePlaceholder)
@@ -351,11 +353,17 @@ func TestForkCLIHygieneEscapedSecret(t *testing.T) {
 	fdb, err := forkdb.From(b.db)
 	require.NoError(t, err)
 	require.NoError(t, fdb.InsertChatSecretAnswer(ctx, forkdb.InsertChatSecretAnswerParams{ChatID: child.ID, ToolCallID: "ask", Value: forkCLIHygieneValue}))
-	// The file holds the secret plain and in a JSON document, which the
-	// result of read_file encodes a second time.
+	// The file holds the secret plain and inside one, two and three JSON
+	// documents. The result of read_file encodes the file once more, so the
+	// result holds the secret under one to four layers.
+	layers := []string{forkCLIHygieneValue}
+	for range 3 {
+		layers = append(layers, forkCLIRedactionJSON(t, map[string]string{"token": layers[len(layers)-1]}))
+	}
+	layers[0] = "plain " + layers[0]
 	conn := forkCLIHygieneConn{
 		forkCLIRedactionConn: forkCLIRedactionConn{b.conn},
-		content:              "plain " + forkCLIHygieneValue + "\n" + forkCLIRedactionJSON(t, map[string]string{"token": forkCLIHygieneValue}),
+		content:              strings.Join(layers, "\n"),
 	}
 	b.server.agentConnFn = func(context.Context, uuid.UUID) (workspacesdk.AgentConn, func(), error) {
 		return conn, func() {}, nil
@@ -388,6 +396,10 @@ func TestForkCLIHygieneEscapedSecret(t *testing.T) {
 		requireForkCLIHygiene(t, tc.tool+" model parts", forkCLIRedactionJSON(t, model.Parts))
 		requireForkCLIHygiene(t, tc.tool+" script result", forkCLIRedactionJSON(t, cli.Result))
 		requireForkCLIHygiene(t, tc.tool+" hook events", forkCLIRedactionJSON(t, cliEffects.Hooks))
+		if tc.tool == "read_file" {
+			// Each layer reads as one placeholder, so no part was left.
+			require.Equal(t, len(layers), strings.Count(text, forkCLIHygienePlaceholder), "read_file scrubs every layer")
+		}
 	}
 	logs := strings.Join(sink.recorded(), "\n")
 	require.Contains(t, logs, forkCLIHygienePlaceholder, "the scrubbed write error is logged")
