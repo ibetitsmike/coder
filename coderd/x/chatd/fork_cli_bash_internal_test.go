@@ -50,12 +50,17 @@ type forkCLIScriptAgent struct {
 	// loseFirst makes the first bridged start launch the process and
 	// then answer in a way the server cannot read.
 	loseFirst bool
-	dials     int
-	launched  map[string]int
-	starts    []workspacesdk.StartProcessRequest
-	outputs   int
-	signals   []string
-	cancels   int
+	// legacy makes the agent act as one from before #723: its plain
+	// starts report no shell, and its output reads no job.
+	legacy   bool
+	dials    int
+	launched map[string]int
+	// shells holds the shell each process started with.
+	shells  map[string]string
+	starts  []workspacesdk.StartProcessRequest
+	outputs int
+	signals []string
+	cancels int
 }
 
 type forkCLIScriptCounts struct {
@@ -87,9 +92,13 @@ func (a *forkCLIScriptAgent) answer(started forkclitool.BridgedStarted) forkclit
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.launched[started.ProcessID] > 0 {
-		return forkclitool.BridgedStarted{Version: forkclitool.BridgedVersion, ProcessID: started.ProcessID, Replayed: true}
+		return forkclitool.BridgedStarted{
+			Version: forkclitool.BridgedVersion, ProcessID: started.ProcessID,
+			Replayed: true, Shell: a.shells[started.ProcessID],
+		}
 	}
 	a.launched[started.ProcessID]++
+	a.shells[started.ProcessID] = started.Shell
 	if a.loseFirst {
 		a.loseFirst = false
 		started.Version = "coder-tool-bridge/v0"
@@ -106,17 +115,35 @@ func (a *forkCLIScriptAgent) StartProcess(ctx context.Context, req workspacesdk.
 	defer a.mu.Unlock()
 	a.starts = append(a.starts, req)
 	a.launched[id.String()]++
-	return workspacesdk.StartProcessResponse{ID: id.String(), Started: true}, nil
+	if !a.legacy {
+		a.shells[id.String()] = req.Shell
+	}
+	return workspacesdk.StartProcessResponse{ID: id.String(), Started: true, Shell: a.shells[id.String()]}, nil
 }
 
 func (a *forkCLIScriptAgent) ProcessOutput(ctx context.Context, id string, opts *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
 	a.mu.Lock()
 	a.outputs++
+	shell := a.shells[id]
 	a.mu.Unlock()
+	resp, err := workspacesdk.ProcessOutputResponse{Output: "ok", ExitCode: forkCLIScriptExit(0)}, error(nil)
 	if a.output != nil {
-		return a.output(ctx, id, opts)
+		resp, err = a.output(ctx, id, opts)
 	}
-	return workspacesdk.ProcessOutputResponse{Output: "ok", ExitCode: forkCLIScriptExit(0)}, nil
+	if err == nil && resp.Shell == "" && shell != "" {
+		resp.ForkProcessJob = forkCLIScriptJob(id, shell)
+	}
+	return resp, err
+}
+
+// forkCLIScriptJob is the job a current agent reports for process id.
+func forkCLIScriptJob(id, shell string) workspacesdk.ForkProcessJob {
+	return workspacesdk.ForkProcessJob{
+		Shell:    shell,
+		PID:      42,
+		Tracking: workspacesdk.ForkTrackingProcessGroup,
+		Log:      &workspacesdk.ForkJobLog{Path: "/logs/" + id + ".log"},
+	}
 }
 
 func (a *forkCLIScriptAgent) SignalProcess(_ context.Context, id, signal string) error {
@@ -210,7 +237,7 @@ func newForkCLIScriptHarness(
 		}
 	})
 	bridge.url = server.URL
-	agent := &forkCLIScriptAgent{bridge: bridge, launched: make(map[string]int)}
+	agent := &forkCLIScriptAgent{bridge: bridge, launched: make(map[string]int), shells: make(map[string]string)}
 	bridge.answer = agent.answer
 
 	h := &forkCLIScriptHarness{
@@ -462,7 +489,7 @@ func TestForkCLIScriptBackground(t *testing.T) {
 	require.Equal(t, websocket.StatusNormalClosure, h.peer(ctx).closed(ctx))
 	require.NoError(t, forkCLIScriptReportOf(stepCtx, t, call.ToolCallID).err)
 	counts := h.agent.counts()
-	require.Zero(t, counts.outputs)
+	require.Equal(t, 1, counts.outputs, "the result did not read the job of the background call")
 	require.Empty(t, counts.signals)
 }
 
@@ -737,9 +764,9 @@ func TestForkCLIScriptUnbridged(t *testing.T) {
 	}
 }
 
-// TestForkCLIScriptStartRefused checks that an agent that refuses the
-// start of the bridge version fails the bash call at once, without a
-// retry and without a start outside the bridge.
+// TestForkCLIScriptStartRefused checks that an agent that refuses every
+// start level fails the bash call, with one start of each level, no
+// retry and no start outside the bridge.
 func TestForkCLIScriptStartRefused(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
@@ -753,7 +780,9 @@ func TestForkCLIScriptStartRefused(t *testing.T) {
 	require.False(t, result.Success)
 	require.Contains(t, result.Error, "started nothing")
 	counts := h.agent.counts()
-	require.Equal(t, 1, counts.dials)
+	require.Equal(t, int(forkCLIStartLevels), counts.dials)
+	require.Equal(t, forkclitool.ShellBash, testutil.RequireReceive(ctx, t, h.agent.bridge.starts).Process.Shell)
+	require.Empty(t, testutil.RequireReceive(ctx, t, h.agent.bridge.starts).Process.Shell)
 	require.Zero(t, counts.starts)
 	require.NoError(t, forkCLIScriptReportOf(stepCtx, t, call.ToolCallID).err)
 	_, ok := h.prepared.forkCLI.script.unbridgedOn(h.conn)

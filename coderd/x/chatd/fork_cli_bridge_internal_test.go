@@ -37,9 +37,12 @@ type forkCLIBridgeAgent struct {
 	// refuse, when set, closes the stream after the start, as an agent
 	// does with a start it cannot read.
 	refuse bool
-	starts chan forkclitool.BridgedStart
-	peers  chan *forkCLIBridgePeer
-	stop   chan struct{}
+	// refuseShell, when set, refuses as refuse does any start that names a
+	// shell, as an agent from before #723 does.
+	refuseShell bool
+	starts      chan forkclitool.BridgedStart
+	peers       chan *forkCLIBridgePeer
+	stop        chan struct{}
 }
 
 var _ workspacesdk.ForkBridgedConn = (*forkCLIBridgeAgent)(nil)
@@ -70,7 +73,7 @@ func (a *forkCLIBridgeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.starts <- start
-	if a.refuse {
+	if a.refuse || (a.refuseShell && start.Process.Shell != "") {
 		_ = ws.Close(websocket.StatusPolicyViolation, "invalid start")
 		return
 	}
@@ -84,6 +87,7 @@ func (a *forkCLIBridgeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ProcessID:    start.ToolCallID.String(),
 		Bridged:      true,
 		LaunchDigest: digest,
+		Shell:        start.Process.Shell,
 	}
 	if a.answer != nil {
 		started = a.answer(started)
