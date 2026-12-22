@@ -38,6 +38,14 @@ func forkCLILiteralResult(call fantasy.ToolCallContent, output forktoolcli.Outpu
 		}
 		exitCode = forkclitool.ExitToolError
 	}
+	return forkCLIExitedResult(call, buf, exitCode, wall)
+}
+
+// forkCLIExitedResult is the bash result of a server command that wrote
+// buf and exited with exitCode: the execute result the shell gives for a
+// process that did the same.
+func forkCLIExitedResult(call fantasy.ToolCallContent, buf *agentproc.HeadTailBuffer, exitCode int, wall time.Duration) fantasy.ToolResultContent {
+	settled := fantasy.ToolResultContent{ToolCallID: call.ToolCallID, ToolName: call.ToolName}
 	text, truncated := buf.Output()
 	execute := workspacetools.ExitedResult(workspacesdk.ProcessOutputResponse{
 		Output:    text,

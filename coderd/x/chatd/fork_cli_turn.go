@@ -149,7 +149,10 @@ func (s *taskStarter) forkAdmitCLIStep(
 		client := decision.Kind == forkCLIForegroundControl && decision.Route == forkCLIControlClient
 		server := turn.control != nil && decision.Route == forkCLIControlServer && decision.Kind.serverKind()
 		script := turn.script != nil && decision.Kind == forkCLIForegroundScript
-		if !client && !server && !script {
+		// Discovery reads the turn's snapshot and claims nothing, so it
+		// needs neither a control nor a script runtime.
+		discovery := decision.Kind == forkCLIForegroundDiscovery
+		if !client && !server && !script && !discovery {
 			refuse(call, "bash is not available in this chat yet")
 			continue
 		}
@@ -159,10 +162,10 @@ func (s *taskStarter) forkAdmitCLIStep(
 				continue
 			}
 		}
-		// A literal or bootstrap call runs inside the step beside its
-		// siblings. A control action ends or changes the turn, so it runs
+		// A literal, bootstrap or discovery call runs inside the step beside
+		// its siblings. A control action ends or changes the turn, so it runs
 		// alone.
-		stepped := server && (decision.Kind == forkCLIForegroundLiteral || decision.Kind == forkCLIForegroundBootstrap)
+		stepped := discovery || server && (decision.Kind == forkCLIForegroundLiteral || decision.Kind == forkCLIForegroundBootstrap)
 		if len(pending) > 1 && !script && !stepped {
 			side := "client"
 			if server {
@@ -187,7 +190,7 @@ func (s *taskStarter) forkAdmitCLIStep(
 			out.Denied = append(out.Denied, *plan.Preflight.Result)
 			continue
 		}
-		if server || script {
+		if server || script || discovery {
 			if plan.Preflight.Call.Input != call.Input {
 				if out.Overrides == nil {
 					out.Overrides = make(map[string]json.RawMessage)

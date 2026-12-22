@@ -2,6 +2,7 @@ package chatd
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"charm.land/fantasy"
@@ -184,7 +185,8 @@ func TestForkCLIBootstrapRejects(t *testing.T) {
 // TestForkCLIBootstrapIdentity admits only the turn's one active built-in
 // list_templates that scripts may call. A tool of the same name from
 // another source, a tool the turn does not offer and a tool the turn
-// restricts are never a bootstrap call.
+// restricts are never a bootstrap call. An MCP tool of the name is a
+// literal call of that tool.
 func TestForkCLIBootstrapIdentity(t *testing.T) {
 	t.Parallel()
 	const command = "coder tool list_templates"
@@ -212,13 +214,17 @@ func TestForkCLIBootstrapIdentity(t *testing.T) {
 		// masked is whether a turn that offers a stopped shell refuses the
 		// call with the shell state, because a ready shell would take it.
 		masked bool
+		// mcp is whether the call is a literal call of an MCP tool, which
+		// runs on the server in every shell state.
+		mcp bool
 	}{
-		{name: "MCP", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+		// An MCP tool of the name is a literal call of that MCP tool.
+		{name: "MCP", mcp: true, setup: func(d *forkCLIDispatcher) {
 			replace(d, forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIListTemplates), serverID: uuid.New()})
 			delete(d.Env.BuiltinToolNames, forkCLIListTemplates)
 		}},
 		// The turn's name map cannot make an MCP tool a built-in.
-		{name: "MCPNamedBuiltin", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+		{name: "MCPNamedBuiltin", mcp: true, setup: func(d *forkCLIDispatcher) {
 			replace(d, forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIListTemplates), serverID: uuid.New()})
 		}},
 		{name: "WorkspaceMCP", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
@@ -271,9 +277,17 @@ func TestForkCLIBootstrapIdentity(t *testing.T) {
 			snap, err := d.snapshot()
 			require.NoError(t, err)
 			decision := forkCLITestAdmitBootstrap(t, snap, forkCLIShellDetached, command, nil)
-			if tc.code != "" {
+			requireMCP := func(decision forkCLIForegroundDecision) {
+				t.Helper()
+				require.Equal(t, forkCLIForegroundLiteral, decision.Kind)
+				require.True(t, strings.HasPrefix(decision.Entry.ID, string(forkCLISourceMCP)+":"), decision.Entry.ID)
+			}
+			switch {
+			case tc.mcp:
+				requireMCP(decision)
+			case tc.code != "":
 				requireForkCLIRejected(t, decision, tc.code)
-			} else {
+			default:
 				require.Equal(t, forkCLIForegroundControl, decision.Kind)
 				require.Equal(t, tc.route, decision.Route)
 			}
@@ -291,6 +305,8 @@ func TestForkCLIBootstrapIdentity(t *testing.T) {
 			require.True(t, shellSnap.permitsShell())
 			stopped := shellSnap.admitShell(forkCLIShellStopped, forkCLIShellInput{Command: command, Description: "test"})
 			switch {
+			case tc.mcp:
+				requireMCP(stopped)
 			case tc.masked:
 				require.Equal(t, forkCLIRejectForeground(forkCLINoShellError(forkCLIShellStopped)), stopped)
 			case tc.code != "":

@@ -667,11 +667,16 @@ func (b *forkCLIBridge) list() (any, *forkclitool.Error) {
 	if refusal != nil {
 		return nil, refusal
 	}
+	return forkCLIListResult(snap), nil
+}
+
+// forkCLIListResult answers list from the snapshot.
+func forkCLIListResult(snap *forkCLISnapshot) forkclitool.ListResult {
 	tools := forkCLIBridgeListed(snap)
 	if tools == nil {
 		tools = []forkclitool.ToolSummary{}
 	}
-	return forkclitool.ListResult{Version: forkclitool.Version, Tools: tools}, nil
+	return forkclitool.ListResult{Version: forkclitool.Version, Tools: tools}
 }
 
 func (b *forkCLIBridge) describe(name string) (any, *forkclitool.Error) {
@@ -679,6 +684,15 @@ func (b *forkCLIBridge) describe(name string) (any, *forkclitool.Error) {
 	if refusal != nil {
 		return nil, refusal
 	}
+	result, refusal := forkCLIDescribeResult(snap, name)
+	if refusal != nil {
+		return nil, refusal
+	}
+	return result, nil
+}
+
+// forkCLIDescribeResult answers describe from the snapshot.
+func forkCLIDescribeResult(snap *forkCLISnapshot, name string) (forkclitool.DescribeResult, *forkclitool.Error) {
 	for _, summary := range forkCLIBridgeListed(snap) {
 		if summary.Name != name {
 			continue
@@ -689,7 +703,7 @@ func (b *forkCLIBridge) describe(name string) (any, *forkclitool.Error) {
 			}
 			schema, err := forkCLIInputSchema(entry.Tool)
 			if err != nil {
-				return nil, forkclitool.NewError(forkclitool.ErrorInternal, "the input schema could not be read")
+				return forkclitool.DescribeResult{}, forkclitool.NewError(forkclitool.ErrorInternal, "the input schema could not be read")
 			}
 			return forkclitool.DescribeResult{
 				Version:     forkclitool.Version,
@@ -699,7 +713,7 @@ func (b *forkCLIBridge) describe(name string) (any, *forkclitool.Error) {
 			}, nil
 		}
 	}
-	return nil, forkclitool.NewError(forkclitool.ErrorUnknownTool, "no tool named "+name+" is available in this chat")
+	return forkclitool.DescribeResult{}, forkclitool.NewError(forkclitool.ErrorUnknownTool, "no tool named "+name+" is available in this chat")
 }
 
 // respond writes the response to frame id. A response that cannot be
