@@ -2,6 +2,7 @@ package chatd
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"charm.land/fantasy"
@@ -60,6 +61,14 @@ func TestForkCLIBootstrapAdmitted(t *testing.T) {
 		{name: "Deferred", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellReady, setup: func(d *forkCLIDispatcher) {
 			forkCLITestDefer(d, chattool.ExecuteToolName)
 		}},
+		// A deferred bootstrap tool is one, as on the script route, since the
+		// CLI has no find_tools to activate it.
+		{name: "DeferredTool", extra: []string{chattool.ExecuteToolName}, shell: forkCLIShellReady, setup: func(d *forkCLIDispatcher) {
+			forkCLITestDefer(d, forkCLIListTemplates, forkCLIReadTemplate)
+		}},
+		{name: "DeferredToolDetached", shell: forkCLIShellDetached, setup: func(d *forkCLIDispatcher) {
+			forkCLITestDefer(d, forkCLIListTemplates, forkCLIReadTemplate)
+		}},
 		{name: "ShellDenied", shell: forkCLIShellReady},
 	}
 	cases := []struct {
@@ -95,16 +104,19 @@ func TestForkCLIBootstrapAdmitted(t *testing.T) {
 	}
 }
 
-// forkCLITestDefer lists name but leaves it inactive until find_tools
-// activates it.
-func forkCLITestDefer(d *forkCLIDispatcher, name string) {
+// forkCLITestDefer lists names but leaves them inactive until find_tools
+// activates them.
+func forkCLITestDefer(d *forkCLIDispatcher, names ...string) {
 	d.Env.ActiveTools = []string{"computer"}
+	d.Env.AllowInactiveTools = make(map[string]bool, len(names))
+	for _, name := range names {
+		d.Env.AllowInactiveTools[name] = true
+	}
 	for _, tool := range d.Env.Tools {
-		if tool.Info().Name != name {
+		if !d.Env.AllowInactiveTools[tool.Info().Name] {
 			d.Env.ActiveTools = append(d.Env.ActiveTools, tool.Info().Name)
 		}
 	}
-	d.Env.AllowInactiveTools = map[string]bool{name: true}
 }
 
 // TestForkCLIBootstrapRejects refuses a list_templates call without a shell
@@ -181,10 +193,11 @@ func TestForkCLIBootstrapRejects(t *testing.T) {
 	}
 }
 
-// TestForkCLIBootstrapIdentity admits only the turn's one active built-in
+// TestForkCLIBootstrapIdentity admits only the turn's one built-in
 // list_templates that scripts may call. A tool of the same name from
 // another source, a tool the turn does not offer and a tool the turn
-// restricts are never a bootstrap call.
+// restricts are never a bootstrap call. An MCP tool of the name is a
+// literal call of that tool.
 func TestForkCLIBootstrapIdentity(t *testing.T) {
 	t.Parallel()
 	const command = "coder tool list_templates"
@@ -212,20 +225,25 @@ func TestForkCLIBootstrapIdentity(t *testing.T) {
 		// masked is whether a turn that offers a stopped shell refuses the
 		// call with the shell state, because a ready shell would take it.
 		masked bool
+		// mcp is the source of the MCP tool the call is a literal call of,
+		// which runs on the server in every shell state, or empty.
+		mcp forkCLISource
 	}{
-		{name: "MCP", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+		// An MCP tool of the name, workspace MCP included, is a literal call
+		// of that MCP tool.
+		{name: "MCP", mcp: forkCLISourceMCP, setup: func(d *forkCLIDispatcher) {
 			replace(d, forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIListTemplates), serverID: uuid.New()})
 			delete(d.Env.BuiltinToolNames, forkCLIListTemplates)
 		}},
 		// The turn's name map cannot make an MCP tool a built-in.
-		{name: "MCPNamedBuiltin", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+		{name: "MCPNamedBuiltin", mcp: forkCLISourceMCP, setup: func(d *forkCLIDispatcher) {
 			replace(d, forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIListTemplates), serverID: uuid.New()})
 		}},
-		{name: "WorkspaceMCP", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+		{name: "WorkspaceMCP", mcp: forkCLISourceWorkspaceMCP, setup: func(d *forkCLIDispatcher) {
 			replace(d, forkCLITestWorkspaceMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIListTemplates), server: "ws"})
 			delete(d.Env.BuiltinToolNames, forkCLIListTemplates)
 		}},
-		{name: "WorkspaceMCPNamedBuiltin", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+		{name: "WorkspaceMCPNamedBuiltin", mcp: forkCLISourceWorkspaceMCP, setup: func(d *forkCLIDispatcher) {
 			replace(d, forkCLITestWorkspaceMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIListTemplates), server: "ws"})
 		}},
 		// A client tool of the name runs on its client as any client tool.
@@ -238,9 +256,6 @@ func TestForkCLIBootstrapIdentity(t *testing.T) {
 		}},
 		{name: "NotOffered", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
 			delete(d.Env.BuiltinToolNames, forkCLIListTemplates)
-		}},
-		{name: "Deferred", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
-			forkCLITestDefer(d, forkCLIListTemplates)
 		}},
 		{name: "Inactive", code: forkclitool.ErrorUnknownTool, setup: func(d *forkCLIDispatcher) {
 			d.Env.ActiveTools = []string{"read_file", "create_workspace"}
@@ -271,9 +286,17 @@ func TestForkCLIBootstrapIdentity(t *testing.T) {
 			snap, err := d.snapshot()
 			require.NoError(t, err)
 			decision := forkCLITestAdmitBootstrap(t, snap, forkCLIShellDetached, command, nil)
-			if tc.code != "" {
+			requireMCP := func(decision forkCLIForegroundDecision) {
+				t.Helper()
+				require.Equal(t, forkCLIForegroundLiteral, decision.Kind)
+				require.True(t, strings.HasPrefix(decision.Entry.ID, string(tc.mcp)+":"), decision.Entry.ID)
+			}
+			switch {
+			case tc.mcp != "":
+				requireMCP(decision)
+			case tc.code != "":
 				requireForkCLIRejected(t, decision, tc.code)
-			} else {
+			default:
 				require.Equal(t, forkCLIForegroundControl, decision.Kind)
 				require.Equal(t, tc.route, decision.Route)
 			}
@@ -291,6 +314,8 @@ func TestForkCLIBootstrapIdentity(t *testing.T) {
 			require.True(t, shellSnap.permitsShell())
 			stopped := shellSnap.admitShell(forkCLIShellStopped, forkCLIShellInput{Command: command, Description: "test"})
 			switch {
+			case tc.mcp != "":
+				requireMCP(stopped)
 			case tc.masked:
 				require.Equal(t, forkCLIRejectForeground(forkCLINoShellError(forkCLIShellStopped)), stopped)
 			case tc.code != "":

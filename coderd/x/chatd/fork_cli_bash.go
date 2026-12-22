@@ -206,10 +206,10 @@ type forkCLIScriptReport struct {
 
 // forkCLIScriptContext returns ctx with the bash state of the step when the
 // step has a script bash call and the turn has the script runtime, or has a
-// literal or bootstrap call. Otherwise it returns ctx as it is, and a bash
-// call returns the stub refusal. allowed are the calls the step runs. The
-// returned func ends the step's literal calls and must run after the step's
-// tools have returned.
+// literal, bootstrap or discovery call. Otherwise it returns ctx as it is,
+// and a bash call returns the stub refusal. allowed are the calls the step
+// runs. The returned func ends the step's literal calls and must run after
+// the step's tools have returned.
 func (s *taskStarter) forkCLIScriptContext(
 	ctx context.Context,
 	machine *chatstate.ChatMachine,
@@ -230,12 +230,16 @@ func (s *taskStarter) forkCLIScriptContext(
 		}
 	}
 	var literals []string
+	discoveries := 0
 	for _, call := range allowed {
 		if turn.isLiteralCall(call) {
 			literals = append(literals, call.ToolCallID)
 		}
+		if turn.isDiscoveryCall(call) {
+			discoveries++
+		}
 	}
-	if len(order) == 0 || turn.script == nil && len(literals) == 0 {
+	if len(order) == 0 || turn.script == nil && len(literals) == 0 && discoveries == 0 {
 		return ctx, func() {}
 	}
 	st := &forkCLIScriptStep{
@@ -305,6 +309,8 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 		}
 	case forkCLIForegroundLiteral, forkCLIForegroundBootstrap:
 		return st.runLiteral(ctx, call)
+	case forkCLIForegroundDiscovery:
+		return st.runDiscovery(ctx, call)
 	case forkCLIForegroundRejected:
 		return fantasy.NewTextErrorResponse(decision.Refusal.Error())
 	default:
