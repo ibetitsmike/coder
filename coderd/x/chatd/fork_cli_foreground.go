@@ -39,8 +39,9 @@ const (
 	forkCLIForegroundScript
 	// forkCLIForegroundDiscovery is literal help, list or whoami that the
 	// server answers from the turn's snapshot, with the output the CLI
-	// prints. It claims nothing. Help and list run on the server in every
-	// shell state, and whoami when the turn has no ready shell.
+	// prints. It claims nothing and runs on the server in every shell state.
+	// whoami there names the chat, its owner and its workspace, but no
+	// process, expiry or capability, since no process runs the call.
 	forkCLIForegroundDiscovery
 	// forkCLIForegroundControl is one literal call of a tool that must be
 	// the only foreground command of the bash call.
@@ -113,8 +114,8 @@ func forkCLIRejectForeground(err error) forkCLIForegroundDecision {
 // action in every shell state, when the turn offers it and lets scripts
 // call it. One literal foreground call of any other workspace tool a script
 // may call runs on the server too, in every shell state, built in or from
-// an MCP server the server connects to. So does literal help and list, and
-// whoami without a ready shell. A call that sets
+// an MCP server, workspace MCP included. So does literal help, list and
+// whoami. A call that sets
 // async_after_ms, which a background or timeout request also sets, goes to
 // the shell instead when the turn has one.
 func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLIShellInput) forkCLIForegroundDecision {
@@ -144,11 +145,8 @@ func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLI
 		if s.hasCLI() {
 			options, err = forkclicommand.ParseOptions(invocation)
 		}
-		// whoami reports the grant of the shell process, which only the
-		// shell has, so a ready shell answers it.
-		whoami := invocation.Kind == forktoolcli.KindWhoami && !options.Help
 		switch {
-		case hasShell && (!s.hasCLI() || err != nil || whoami || input.AsyncAfterMS != nil):
+		case hasShell && (!s.hasCLI() || err != nil || input.AsyncAfterMS != nil):
 			return forkCLIForegroundDecision{Kind: forkCLIForegroundScript, Invocation: invocation}
 		case !s.hasCLI():
 			return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorUnavailable,
@@ -279,9 +277,9 @@ func (s *forkCLISnapshot) isBootstrap(i int) bool {
 }
 
 // isServerLiteral reports whether entry i is an active workspace tool that
-// a script may call, built in or from an MCP server the server connects
-// to, which the server runs for one literal foreground call. A workspace
-// MCP tool runs on the agent, so its call stays in the shell. The caller
+// a script may call, built in or from an MCP server, which the server runs
+// for one literal foreground call. A workspace MCP tool runs from the
+// server through the agent connection, as read_file does. The caller
 // has bound the entry by its unique name and checked that the dispatcher
 // does not refuse it.
 func (s *forkCLISnapshot) isServerLiteral(i int) bool {
@@ -292,7 +290,7 @@ func (s *forkCLISnapshot) isServerLiteral(i int) bool {
 	switch entry.Source {
 	case forkCLISourceBuiltin:
 		return entry.ID == string(forkCLISourceBuiltin)+":"+entry.Name
-	case forkCLISourceMCP, forkCLISourceMCPInline, forkCLISourceMCPInternal:
+	case forkCLISourceMCP, forkCLISourceMCPInline, forkCLISourceMCPInternal, forkCLISourceWorkspaceMCP:
 		return entry.ID != ""
 	default:
 		return false

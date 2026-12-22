@@ -80,6 +80,11 @@ type forkCLIParkOptions struct {
 	// mcp adds these MCP tools to the turn, and the turn classifies its
 	// tools as production does.
 	mcp []fantasy.AgentTool
+	// workspaceMCP seeds a workspace MCP server of this name with one echo
+	// tool on the bound agent, so the chat pins it, and the turn classifies
+	// its tools as production does. The turn starts with the server's tools
+	// active, as after find_tools activated them.
+	workspaceMCP string
 	// clientType is the chat's client type, the default when empty.
 	clientType database.ChatClientType
 	// webpush receives the server's web pushes.
@@ -155,6 +160,9 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 	var workspaceID, buildID, agentID uuid.NullUUID
 	if opts.conn != nil {
 		workspace, build, agent := seedWorkspaceBinding(t, db, user.ID)
+		if opts.workspaceMCP != "" {
+			seedWorkspaceMCP(t, db, agent, opts.workspaceMCP, "")
+		}
 		workspaceID = uuid.NullUUID{UUID: workspace.ID, Valid: true}
 		buildID = uuid.NullUUID{UUID: build.ID, Valid: true}
 		agentID = uuid.NullUUID{UUID: agent.ID, Valid: true}
@@ -190,12 +198,17 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 			if opts.control != nil {
 				classify = forkCLIBuiltinOnly
 			}
-			if opts.mcp != nil {
+			if opts.mcp != nil || opts.workspaceMCP != "" {
 				classify = forkCLIClassifyTool
 				env.Tools = append(env.Tools, opts.mcp...)
 				if env.ActiveTools != nil {
 					for _, tool := range opts.mcp {
 						env.ActiveTools = append(env.ActiveTools, tool.Info().Name)
+					}
+					for name := range env.AllowInactiveTools {
+						if opts.workspaceMCP != "" && strings.HasPrefix(name, opts.workspaceMCP+"__") {
+							env.ActiveTools = append(env.ActiveTools, name)
+						}
 					}
 				}
 			}

@@ -19,6 +19,7 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/x/agenthooks"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/codersdk/x/forktoolcli"
@@ -393,4 +394,124 @@ func TestForkCLILiteralStepMCP(t *testing.T) {
 		require.Contains(t, got.Output, "the outcome of the call could not be recorded")
 		require.Len(t, tool.calls(), 1)
 	})
+}
+
+// TestForkCLILiteralStepWorkspaceMCP runs one literal call of a workspace
+// MCP tool through bash. The server calls the tool through the agent
+// connection, as read_file does, so a ready shell, a building workspace and
+// an agent without the bridged route all get the tool's own result, with
+// its hooks and its journal row.
+func TestForkCLILiteralStepWorkspaceMCP(t *testing.T) {
+	t.Parallel()
+	const tool = "workspace__echo"
+	dialErr := xerrors.New("the agent is unreachable")
+	cases := []struct {
+		name string
+		// unbridged dials the agent as one without the bridged route.
+		unbridged bool
+		ready     bool
+		dialErr   error
+	}{
+		{name: "Ready", ready: true},
+		{name: "Building", dialErr: dialErr},
+		{name: "Unbridged", ready: true, unbridged: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			parity := &forkCLIParityConn{}
+			var conn workspacesdk.AgentConn = parity
+			if tc.unbridged {
+				conn = &forkCLIE2EUnbridgedConn{AgentConn: parity}
+			}
+			f := newForkCLIParkFixture(t, forkCLIParkOptions{
+				conn:         conn,
+				ready:        tc.ready,
+				dialErr:      tc.dialErr,
+				control:      forkCLIControlScope(),
+				script:       true,
+				workspaceMCP: "workspace",
+				steps:        [][]chattest.AnthropicChunk{forkCLIBashStep(t, `coder tool `+tool+` --json '{"q":1}'`)},
+			})
+			f.wait(t, database.ChatStatusWaiting)
+			require.Equal(t, []string{
+				forkCLIToolEvent(agenthooks.EventPreToolUse, chattool.ExecuteToolName),
+				forkCLIToolEvent(agenthooks.EventPreToolUse, tool),
+				forkCLIToolEvent(agenthooks.EventPostToolUse, tool),
+				forkCLIToolEvent(agenthooks.EventPostToolUse, chattool.ExecuteToolName),
+			}, f.toolEvents())
+			rows := f.controlRows(t)
+			require.Len(t, rows, 1)
+			require.Equal(t, string(forkCLISourceWorkspaceMCP)+":workspace/"+tool, rows[0].ToolID)
+			require.False(t, rows[0].ReplaySafe)
+			require.Equal(t, string(forkclitool.EventCompleted), rows[0].State)
+			got := f.literalResult(t)
+			if tc.dialErr != nil {
+				require.Equal(t, forkclitool.ExitToolError, got.ExitCode, got.Output)
+				require.Contains(t, got.Output, "workspace connection failed")
+				require.Contains(t, got.Output, dialErr.Error())
+				require.Empty(t, parity.recorded())
+				return
+			}
+			require.Equal(t, forkclitool.ExitOK, got.ExitCode, got.Output)
+			require.Contains(t, got.Output, "echoed")
+			require.Equal(t, []string{"mcp " + tool + ` {"q":1}`}, parity.recorded())
+		})
+	}
+}
+
+// TestForkCLIDiscoveryStepWhoami runs coder tool whoami through bash in
+// each shell state. The server answers it with the chat's grant, which
+// names no process, no expiry and no capability, since no process runs the
+// call.
+func TestForkCLIDiscoveryStepWhoami(t *testing.T) {
+	t.Parallel()
+	states := []struct {
+		name  string
+		conn  bool
+		ready bool
+	}{
+		{name: "Ready", conn: true, ready: true},
+		{name: "Building", conn: true},
+		{name: "Detached"},
+	}
+	for _, state := range states {
+		t.Run(state.name, func(t *testing.T) {
+			t.Parallel()
+			opts := forkCLIParkOptions{
+				control: forkCLIControlScope(),
+				ready:   state.ready,
+				steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, "coder tool whoami --output json")},
+			}
+			var conn *forkCLIParityConn
+			if state.conn {
+				conn = &forkCLIParityConn{}
+				opts.conn = conn
+			}
+			f := newForkCLIParkFixture(t, opts)
+			f.wait(t, database.ChatStatusWaiting)
+			require.Equal(t, []string{
+				forkCLIToolEvent(agenthooks.EventPreToolUse, chattool.ExecuteToolName),
+				forkCLIToolEvent(agenthooks.EventPostToolUse, chattool.ExecuteToolName),
+			}, f.toolEvents())
+			require.Empty(t, f.controlRows(t))
+			if conn != nil {
+				require.Empty(t, conn.recorded())
+			}
+			got := f.literalResult(t)
+			require.Equal(t, forkclitool.ExitOK, got.ExitCode, got.Output)
+			var whoami forkclitool.Whoami
+			require.NoError(t, json.Unmarshal([]byte(got.Output), &whoami), got.Output)
+			require.Equal(t, f.chat.ID, whoami.Grant.ChatID)
+			require.Equal(t, f.chat.OwnerID, whoami.Grant.ActorID)
+			require.Equal(t, f.chat.OrganizationID, whoami.Grant.OrganizationID)
+			require.Equal(t, f.chat.WorkspaceID.UUID, whoami.Grant.WorkspaceID)
+			require.Equal(t, f.chat.AgentID.UUID, whoami.Grant.AgentID)
+			require.NotEmpty(t, whoami.Grant.PolicyDigest)
+			require.NotEmpty(t, whoami.Grant.ParentCallID)
+			require.Empty(t, whoami.Grant.ProcessID)
+			require.True(t, whoami.Grant.ExpiresAt.IsZero())
+			require.Empty(t, whoami.Capabilities)
+		})
+	}
 }

@@ -144,9 +144,9 @@ func TestForkCLIForegroundControl(t *testing.T) {
 
 // TestForkCLIForegroundShellRoute runs the same catalog with a ready shell
 // and with every other shell state. Only a ready shell that the turn offers
-// takes a script, and nothing else falls through to the host. Literal help
-// and list run on the server in every shell state, and whoami does when the
-// turn has no ready shell. Discovery in a pipe is a script.
+// takes a script, and nothing else falls through to the host. Literal help,
+// list and whoami run on the server in every shell state. Discovery in a
+// pipe is a script.
 func TestForkCLIForegroundShellRoute(t *testing.T) {
 	t.Parallel()
 	const noShell = forkclitool.ErrorCode("")
@@ -163,14 +163,13 @@ func TestForkCLIForegroundShellRoute(t *testing.T) {
 		{"InvalidSyntax", "coder tool list (", forkclitool.ErrorUsage, false},
 		{"ListPipe", "coder tool list | grep read", forkclitool.ErrorUsage, false},
 		// TestForkCLIForegroundLiteral covers a built-in workspace tool and
-		// TestForkCLIForegroundMCPLiteral an MCP tool.
-		{"WorkspaceMCPTool", `coder tool workspace_mcp_tool --json '{}'`, forkclitool.ErrorUnavailable, false},
+		// TestForkCLIForegroundMCPLiteral an MCP tool, workspace MCP included.
 		// attach_file in the foreground is #726.
 		{"AttachFile", `coder tool attach_file --json '{}'`, forkclitool.ErrorUnavailable, false},
 		{"FindTools", "coder tool find_tools", forkclitool.ErrorUnavailable, false},
 		{"Execute", "coder tool execute", forkclitool.ErrorUnavailable, false},
 		{"Provider", "coder tool computer", forkclitool.ErrorUnavailable, false},
-		{"Whoami", "coder tool whoami", noShell, false},
+		{"Whoami", "coder tool whoami", noShell, true},
 		{"List", "coder tool list --output json", noShell, true},
 		{"Help", "coder tool", noShell, true},
 		{"ToolHelp", "coder tool read_file --help", noShell, true},
@@ -333,8 +332,8 @@ func TestForkCLIForegroundLiteral(t *testing.T) {
 }
 
 // TestForkCLIForegroundLiteralScope keeps every other tool off the literal
-// server route: a tool another source also names, a deferred one, a
-// workspace MCP tool, and a tool that a script may not call.
+// server route: a tool another source also names, a deferred one, and a
+// tool that a script may not call.
 func TestForkCLIForegroundLiteralScope(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -351,8 +350,6 @@ func TestForkCLIForegroundLiteralScope(t *testing.T) {
 			d.Env.ActiveTools = []string{chattool.ExecuteToolName}
 			d.Env.AllowInactiveTools = map[string]bool{"read_file": true}
 		}},
-		// A workspace MCP tool runs on the agent, so it needs the shell.
-		{name: "WorkspaceMCP", command: `coder tool workspace_mcp_tool --json '{}'`},
 		{name: "AttachFile", command: `coder tool attach_file --json '{}'`},
 		{name: "Execute", command: "coder tool execute"},
 	}
@@ -377,37 +374,46 @@ func TestForkCLIForegroundLiteralScope(t *testing.T) {
 }
 
 // TestForkCLIForegroundMCPLiteral admits one literal foreground call of a
-// tool from an MCP server the server connects to on the server, in every
-// shell state, under the ID the dispatcher binds. A call with
-// async_after_ms goes to a ready shell.
+// tool from an MCP server on the server, in every shell state, under the ID
+// the dispatcher binds. That covers an MCP server the server connects to
+// and one on the workspace, which the server reaches through the agent
+// connection. A call with async_after_ms goes to a ready shell.
 func TestForkCLIForegroundMCPLiteral(t *testing.T) {
 	t.Parallel()
 	positive := int64(5000)
-	for _, shell := range []forkCLIShellState{forkCLIShellReady, forkCLIShellStopped, forkCLIShellDetached} {
-		t.Run(string(shell), func(t *testing.T) {
-			t.Parallel()
-			d, tools := newForkCLIForegroundDispatcher(t, chattool.ExecuteToolName)
-			snap, err := d.snapshot()
-			require.NoError(t, err)
-			i := slices.IndexFunc(snap.catalog.Entries, func(e forkCLICatalogEntry) bool { return e.Name == "mcp_tool" })
-			require.GreaterOrEqual(t, i, 0)
-			id := snap.catalog.Entries[i].ID
-			require.True(t, strings.HasPrefix(id, string(forkCLISourceMCP)+":"), id)
+	for _, tool := range []struct {
+		name   string
+		source forkCLISource
+	}{
+		{"mcp_tool", forkCLISourceMCP},
+		{"workspace_mcp_tool", forkCLISourceWorkspaceMCP},
+	} {
+		for _, shell := range []forkCLIShellState{forkCLIShellReady, forkCLIShellStopped, forkCLIShellDetached} {
+			t.Run(tool.name+"/"+string(shell), func(t *testing.T) {
+				t.Parallel()
+				d, tools := newForkCLIForegroundDispatcher(t, chattool.ExecuteToolName)
+				snap, err := d.snapshot()
+				require.NoError(t, err)
+				i := slices.IndexFunc(snap.catalog.Entries, func(e forkCLICatalogEntry) bool { return e.Name == tool.name })
+				require.GreaterOrEqual(t, i, 0)
+				id := snap.catalog.Entries[i].ID
+				require.True(t, strings.HasPrefix(id, string(tool.source)+":"), id)
 
-			decision := forkCLITestAdmit(t, d, shell, `coder tool mcp_tool --json '{"q":1}'`, nil)
-			require.Equal(t, forkCLIForegroundLiteral, decision.Kind)
-			require.Equal(t, forkCLIControlServer, decision.Route)
-			require.Equal(t, id, decision.Entry.ID)
-			require.JSONEq(t, `{"q":1}`, string(decision.Input))
+				decision := forkCLITestAdmit(t, d, shell, `coder tool `+tool.name+` --json '{"q":1}'`, nil)
+				require.Equal(t, forkCLIForegroundLiteral, decision.Kind)
+				require.Equal(t, forkCLIControlServer, decision.Route)
+				require.Equal(t, id, decision.Entry.ID)
+				require.JSONEq(t, `{"q":1}`, string(decision.Input))
 
-			async := forkCLITestAdmit(t, d, shell, `coder tool mcp_tool --json '{}'`, &positive)
-			if shell == forkCLIShellReady {
-				require.Equal(t, forkCLIForegroundScript, async.Kind)
-			} else {
-				requireForkCLIRejected(t, async, forkclitool.ErrorUnavailable)
-			}
-			requireForkCLINoneRan(t, tools)
-		})
+				async := forkCLITestAdmit(t, d, shell, `coder tool `+tool.name+` --json '{}'`, &positive)
+				if shell == forkCLIShellReady {
+					require.Equal(t, forkCLIForegroundScript, async.Kind)
+				} else {
+					requireForkCLIRejected(t, async, forkclitool.ErrorUnavailable)
+				}
+				requireForkCLINoneRan(t, tools)
+			})
+		}
 	}
 }
 

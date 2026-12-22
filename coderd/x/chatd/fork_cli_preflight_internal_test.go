@@ -109,7 +109,7 @@ func TestForkCLIPreflightShellStates(t *testing.T) {
 		{name: "WorkspaceTool", command: "coder tool read_file --path a.txt", kind: forkCLIForegroundLiteral, route: forkCLIControlServer, id: "builtin:read_file"},
 		{name: "WorkspaceToolAsync", command: "coder tool read_file --path a.txt", async: "5000", kind: forkCLIForegroundScript, shell: true},
 		{name: "Discovery", command: "coder tool list", kind: forkCLIForegroundDiscovery},
-		{name: "Whoami", command: "coder tool whoami", kind: forkCLIForegroundDiscovery, shell: true},
+		{name: "Whoami", command: "coder tool whoami", kind: forkCLIForegroundDiscovery},
 		{name: "ServerControl", command: "coder tool create_workspace", kind: forkCLIForegroundControl, route: forkCLIControlServer, id: "builtin:create_workspace"},
 		{name: "ClientControl", command: `coder tool client_tool --json '{}'`, kind: forkCLIForegroundControl, route: forkCLIControlClient, id: "dynamic:client_tool"},
 		{name: "Bootstrap", command: "coder tool list_templates --query go", kind: forkCLIForegroundBootstrap, route: forkCLIControlServer, id: "builtin:list_templates"},

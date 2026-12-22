@@ -214,24 +214,25 @@ func TestForkCLIBootstrapIdentity(t *testing.T) {
 		// masked is whether a turn that offers a stopped shell refuses the
 		// call with the shell state, because a ready shell would take it.
 		masked bool
-		// mcp is whether the call is a literal call of an MCP tool, which
-		// runs on the server in every shell state.
-		mcp bool
+		// mcp is the source of the MCP tool the call is a literal call of,
+		// which runs on the server in every shell state, or empty.
+		mcp forkCLISource
 	}{
-		// An MCP tool of the name is a literal call of that MCP tool.
-		{name: "MCP", mcp: true, setup: func(d *forkCLIDispatcher) {
+		// An MCP tool of the name, workspace MCP included, is a literal call
+		// of that MCP tool.
+		{name: "MCP", mcp: forkCLISourceMCP, setup: func(d *forkCLIDispatcher) {
 			replace(d, forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIListTemplates), serverID: uuid.New()})
 			delete(d.Env.BuiltinToolNames, forkCLIListTemplates)
 		}},
 		// The turn's name map cannot make an MCP tool a built-in.
-		{name: "MCPNamedBuiltin", mcp: true, setup: func(d *forkCLIDispatcher) {
+		{name: "MCPNamedBuiltin", mcp: forkCLISourceMCP, setup: func(d *forkCLIDispatcher) {
 			replace(d, forkCLITestMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIListTemplates), serverID: uuid.New()})
 		}},
-		{name: "WorkspaceMCP", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+		{name: "WorkspaceMCP", mcp: forkCLISourceWorkspaceMCP, setup: func(d *forkCLIDispatcher) {
 			replace(d, forkCLITestWorkspaceMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIListTemplates), server: "ws"})
 			delete(d.Env.BuiltinToolNames, forkCLIListTemplates)
 		}},
-		{name: "WorkspaceMCPNamedBuiltin", code: forkclitool.ErrorUnavailable, masked: true, setup: func(d *forkCLIDispatcher) {
+		{name: "WorkspaceMCPNamedBuiltin", mcp: forkCLISourceWorkspaceMCP, setup: func(d *forkCLIDispatcher) {
 			replace(d, forkCLITestWorkspaceMCPTool{forkCLIFakeTool: newForkCLITestTool(forkCLIListTemplates), server: "ws"})
 		}},
 		// A client tool of the name runs on its client as any client tool.
@@ -280,10 +281,10 @@ func TestForkCLIBootstrapIdentity(t *testing.T) {
 			requireMCP := func(decision forkCLIForegroundDecision) {
 				t.Helper()
 				require.Equal(t, forkCLIForegroundLiteral, decision.Kind)
-				require.True(t, strings.HasPrefix(decision.Entry.ID, string(forkCLISourceMCP)+":"), decision.Entry.ID)
+				require.True(t, strings.HasPrefix(decision.Entry.ID, string(tc.mcp)+":"), decision.Entry.ID)
 			}
 			switch {
-			case tc.mcp:
+			case tc.mcp != "":
 				requireMCP(decision)
 			case tc.code != "":
 				requireForkCLIRejected(t, decision, tc.code)
@@ -305,7 +306,7 @@ func TestForkCLIBootstrapIdentity(t *testing.T) {
 			require.True(t, shellSnap.permitsShell())
 			stopped := shellSnap.admitShell(forkCLIShellStopped, forkCLIShellInput{Command: command, Description: "test"})
 			switch {
-			case tc.mcp:
+			case tc.mcp != "":
 				requireMCP(stopped)
 			case tc.masked:
 				require.Equal(t, forkCLIRejectForeground(forkCLINoShellError(forkCLIShellStopped)), stopped)
