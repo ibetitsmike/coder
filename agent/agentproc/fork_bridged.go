@@ -1,8 +1,8 @@
 package agentproc
 
-// This file is fork code: it serves the bridged process stream of the
-// fork-cli-tools experiment, which starts one bash process whose `coder
-// tool` calls go back to coderd over the stream. Upstream does not have it.
+// This file is fork code: it serves the bridged process stream of the Bash
+// CLI (#717), which starts one bash process whose `coder tool` calls go
+// back to coderd over the stream. Upstream does not have it.
 
 import (
 	"context"
@@ -30,7 +30,7 @@ const (
 	// write of BridgedStarted.
 	forkBridgedStartTimeout = 10 * time.Second
 	// forkMaxBridgedStreams bounds the open bridged process streams.
-	forkMaxBridgedStreams = 32
+	forkMaxBridgedStreams = 128
 )
 
 // ForkSetToolCalls gives the bridged route the tool call table of the
@@ -41,7 +41,13 @@ func (api *API) ForkSetToolCalls(t *agenttoolcall.Table) {
 
 // forkHandleBridged serves one forkclitool.BridgedStart. It answers with an
 // HTTP error only before it accepts the websocket, and nothing has started
-// then, so coderd may run the command unbridged after a 404 or 501.
+// then, so coderd may run the command unbridged after a 404 or 501. A 503
+// means too many bridged streams are open. Nothing has started then either,
+// but coderd must report it as a busy error that the bash call may retry,
+// and must not run the command unbridged.
+//
+// The TTL of the start counts from the moment the agent reads it, so a slow
+// claim or process start does not extend the binding.
 func (api *API) forkHandleBridged(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	chat, _ := agentchat.FromContext(ctx)
@@ -86,17 +92,18 @@ func (api *API) forkHandleBridged(rw http.ResponseWriter, r *http.Request) {
 		_ = ws.Close(websocket.StatusPolicyViolation, "invalid start")
 		return
 	}
+	expiresAt := api.manager.clock.Now("agentproc", "bridged").Add(start.TTL())
 	logger := api.logger.With(slog.F("chat_id", chat.ID), slog.F("tool_call_id", start.ToolCallID))
-	if !api.forkStartBridged(ctx, logger, r, table, ws, chat.ID, start) {
+	if !api.forkStartBridged(ctx, logger, r, table, ws, chat.ID, start, expiresAt) {
 		_ = ws.Close(websocket.StatusNormalClosure, "")
 	}
 }
 
 // forkStartBridged claims the tool call, starts or replays its process and
 // writes BridgedStarted. For a bridged process it serves the bridge until
-// the process exits, the stream closes or the TTL ends, and then reports
-// true: the Relay closed ws.
-func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *http.Request, table *agenttoolcall.Table, ws *websocket.Conn, chatID uuid.UUID, start forkclitool.BridgedStart) bool {
+// the process exits, the stream closes or expiresAt passes, and then
+// reports true: the Relay closed ws.
+func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *http.Request, table *agenttoolcall.Table, ws *websocket.Conn, chatID uuid.UUID, start forkclitool.BridgedStart, expiresAt time.Time) bool {
 	id := start.ToolCallID.String()
 	claim, state := table.ForkClaim(chatID, start.ToolCallID)
 	switch state {
@@ -161,7 +168,7 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 				Verifier:     verifier,
 				Limits:       start.Limits,
 				Capabilities: start.Capabilities,
-				ExpiresAt:    api.manager.clock.Now().Add(start.TTL()),
+				ExpiresAt:    expiresAt,
 				Clock:        api.manager.clock,
 				Logger:       logger.Named("tool_bridge"),
 			})
@@ -178,7 +185,7 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 	}
 
 	relay.Start()
-	ttl := api.manager.clock.NewTimer(start.TTL(), "agentproc", "bridged")
+	ttl := api.manager.clock.NewTimer(api.manager.clock.Until(expiresAt), "agentproc", "bridged")
 	defer ttl.Stop()
 	select {
 	case <-proc.done:

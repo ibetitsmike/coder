@@ -1,8 +1,8 @@
 package agentproc
 
-// This file is fork code: it lets the bridged process route of the
-// fork-cli-tools experiment add environment to a process and start it in
-// its own session. Upstream does not have it.
+// This file is fork code: it lets the bridged process route of the Bash
+// CLI (#717) add environment to a process and start it in its own session.
+// Upstream does not have it.
 
 import "os/exec"
 

@@ -1,9 +1,9 @@
 package agenttoolcall
 
-// This file is fork code: it lets the bridged process route of the
-// fork-cli-tools experiment claim a tool call without going through
-// Middleware, because the tool call ID comes in the first websocket message
-// and not in a header. Upstream does not have it.
+// This file is fork code: it lets the bridged process route of the Bash
+// CLI (#717) claim a tool call without going through Middleware, because
+// the tool call ID comes in the first websocket message and not in a
+// header. Upstream does not have it.
 
 import (
 	"context"

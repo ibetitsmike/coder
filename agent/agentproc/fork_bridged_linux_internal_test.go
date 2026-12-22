@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -63,9 +64,9 @@ func TestForkBridgedPeerHelper(t *testing.T) {
 
 // forkBridgedTestAPI returns an API with a tool call table, served with the
 // chat and tool call middleware the agent uses, and the cancel route.
-func forkBridgedTestAPI(t *testing.T) (*API, http.Handler) {
+func forkBridgedTestAPI(t *testing.T, clock quartz.Clock) (*API, http.Handler) {
 	t.Helper()
-	api, _ := forkTestAPI(t, quartz.NewReal())
+	api, _ := forkTestAPI(t, clock)
 	table := agenttoolcall.New(quartz.NewReal(), api.CancelToolCall)
 	api.ForkSetToolCalls(table)
 	r := chi.NewRouter()
@@ -122,7 +123,7 @@ func TestForkBridged(t *testing.T) {
 	t.Run("ToolCallsReachCoderd", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
-		api, handler := forkBridgedTestAPI(t)
+		api, handler := forkBridgedTestAPI(t, quartz.NewReal())
 		chatID := uuid.New()
 		start := forkBridgedStart(fmt.Sprintf("%s=1 exec %q -test.run='^TestForkBridgedPeerHelper$' -test.v", forkBridgedPeerEnv, os.Args[0]))
 
@@ -164,7 +165,7 @@ func TestForkBridged(t *testing.T) {
 	t.Run("RepeatReplaysWithoutBridge", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
-		api, handler := forkBridgedTestAPI(t)
+		api, handler := forkBridgedTestAPI(t, quartz.NewReal())
 		chatID := uuid.New()
 		start := forkBridgedStart("sleep 60")
 
@@ -192,7 +193,7 @@ func TestForkBridged(t *testing.T) {
 	t.Run("DropKeepsProcess", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
-		api, handler := forkBridgedTestAPI(t)
+		api, handler := forkBridgedTestAPI(t, quartz.NewReal())
 		chatID := uuid.New()
 		ws, started := forkOpenBridged(ctx, t, handler, chatID, forkBridgedStart("sleep 60"))
 		require.True(t, started.Bridged)
@@ -208,7 +209,7 @@ func TestForkBridged(t *testing.T) {
 	t.Run("CanceledToolCall", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
-		api, handler := forkBridgedTestAPI(t)
+		api, handler := forkBridgedTestAPI(t, quartz.NewReal())
 		chatID := uuid.New()
 		start := forkBridgedStart("sleep 60")
 		w := forkPost(t, handler, "/tool-calls/"+start.ToolCallID.String()+"/cancel", nil, forkChatHeaders(chatID, uuid.Nil))
@@ -222,10 +223,70 @@ func TestForkBridged(t *testing.T) {
 		require.Empty(t, api.manager.list(chatID))
 	})
 
+	t.Run("TTLCountsFromReceipt", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		mClock := quartz.NewMock(t)
+		api, handler := forkBridgedTestAPI(t, mClock)
+		chatID := uuid.New()
+		start := forkBridgedStart("sleep 60")
+		ttl := 10 * time.Minute
+		start.TTLMS = ttl.Milliseconds()
+		const late = time.Minute
+
+		now := mClock.Trap().Now()
+		expiry := mClock.Trap().AfterFunc("forktoolbridge", "expiry")
+		defer expiry.Close()
+		timer := mClock.Trap().NewTimer("agentproc", "bridged")
+		defer timer.Close()
+
+		ws, code := forkDialBridged(t, handler, forkChatHeaders(chatID, uuid.Nil))
+		require.Equal(t, http.StatusSwitchingProtocols, code)
+		data, err := json.Marshal(start)
+		require.NoError(t, err)
+		require.NoError(t, ws.Write(ctx, websocket.MessageText, data))
+
+		// The agent reads the start, then the process start takes late.
+		received := now.MustWait(ctx)
+		require.Contains(t, received.Tags, "bridged")
+		received.MustRelease(ctx)
+		starting := now.MustWait(ctx)
+		mClock.Advance(late).MustWait(ctx)
+		starting.MustRelease(ctx)
+		now.Close()
+
+		call := expiry.MustWait(ctx)
+		require.Equal(t, ttl-late, call.Duration, "the binding expires a TTL after receipt")
+		call.MustRelease(ctx)
+		call = timer.MustWait(ctx)
+		require.Equal(t, ttl-late, call.Duration, "the stream ends a TTL after receipt")
+		call.MustRelease(ctx)
+
+		_, data, err = ws.Read(ctx)
+		require.NoError(t, err)
+		var started forkclitool.BridgedStarted
+		require.NoError(t, json.Unmarshal(data, &started))
+		require.Nil(t, started.Error)
+		require.True(t, started.Bridged)
+		forkKill(ctx, t, api, chatID, started.ProcessID)
+		forkRequireStreamClosed(ctx, t, ws)
+	})
+
+	t.Run("TooManyStreams", func(t *testing.T) {
+		t.Parallel()
+		api, handler := forkBridgedTestAPI(t, quartz.NewReal())
+		chatID := uuid.New()
+		api.fork.bridgedStreams.Store(forkMaxBridgedStreams)
+		_, code := forkDialBridged(t, handler, forkChatHeaders(chatID, uuid.Nil))
+		require.Equal(t, http.StatusServiceUnavailable, code)
+		require.EqualValues(t, forkMaxBridgedStreams, api.fork.bridgedStreams.Load())
+		require.Empty(t, api.manager.list(chatID))
+	})
+
 	t.Run("InvalidStart", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
-		api, handler := forkBridgedTestAPI(t)
+		api, handler := forkBridgedTestAPI(t, quartz.NewReal())
 		chatID := uuid.New()
 		ws, code := forkDialBridged(t, handler, forkChatHeaders(chatID, uuid.Nil))
 		require.Equal(t, http.StatusSwitchingProtocols, code)
@@ -246,7 +307,7 @@ func TestForkBridgedKillsTree(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := testutil.Context(t, testutil.WaitLong)
-			api, handler := forkBridgedTestAPI(t)
+			api, handler := forkBridgedTestAPI(t, quartz.NewReal())
 			chatID := uuid.New()
 			start := forkBridgedStart("sleep 300 & echo child=$!; wait")
 			ws, started := forkOpenBridged(ctx, t, handler, chatID, start)
