@@ -134,9 +134,9 @@ func (a *forkCLIScriptAgent) CancelToolCall(context.Context, uuid.UUID) (workspa
 // forkCLIScriptBridgedAgent is a forkCLIScriptAgent that can bridge.
 type forkCLIScriptBridgedAgent struct{ *forkCLIScriptAgent }
 
-var _ workspacesdk.ForkBridgedConn = forkCLIScriptBridgedAgent{}
+var _ workspacesdk.ForkBridgedConn = (*forkCLIScriptBridgedAgent)(nil)
 
-func (a forkCLIScriptBridgedAgent) ForkDialBridgedProcess(ctx context.Context) (*websocket.Conn, error) {
+func (a *forkCLIScriptBridgedAgent) ForkDialBridgedProcess(ctx context.Context) (*websocket.Conn, error) {
 	a.mu.Lock()
 	attempt := a.dials
 	a.dials++
@@ -210,7 +210,7 @@ func newForkCLIScriptHarness(
 	h := &forkCLIScriptHarness{
 		t:        t,
 		agent:    agent,
-		conn:     forkCLIScriptBridgedAgent{agent},
+		conn:     &forkCLIScriptBridgedAgent{agent},
 		chat:     chat,
 		read:     read,
 		consumer: consumer,
@@ -261,7 +261,7 @@ func (h *forkCLIScriptHarness) peer(ctx context.Context) *forkCLIBridgePeer {
 	return peer
 }
 
-func forkCLIScriptReportOf(t *testing.T, stepCtx context.Context, callID string) forkCLIScriptReport {
+func forkCLIScriptReportOf(stepCtx context.Context, t *testing.T, callID string) forkCLIScriptReport {
 	t.Helper()
 	st, ok := stepCtx.Value(forkCLIScriptStepKey{}).(*forkCLIScriptStep)
 	require.True(t, ok, "the step has no script state")
@@ -332,7 +332,7 @@ func TestForkCLIScriptForeground(t *testing.T) {
 	require.Equal(t, int64(70_000), start.Limits.CallTimeoutMS)
 	require.Equal(t, websocket.StatusNormalClosure, peer.closed(ctx))
 
-	report := forkCLIScriptReportOf(t, stepCtx, call.ToolCallID)
+	report := forkCLIScriptReportOf(stepCtx, t, call.ToolCallID)
 	require.NoError(t, report.err)
 	require.Len(t, report.hookResults, 2)
 	events := h.consumer.recorded()
@@ -430,7 +430,7 @@ func TestForkCLIScriptHandoff(t *testing.T) {
 	require.Contains(t, result.Note, forkCLIScriptHandoffNote)
 	require.ErrorIs(t, testutil.RequireReceive(ctx, t, ended), context.Canceled)
 	require.Equal(t, websocket.StatusNormalClosure, peer.closed(ctx))
-	require.NoError(t, forkCLIScriptReportOf(t, stepCtx, call.ToolCallID).err)
+	require.NoError(t, forkCLIScriptReportOf(stepCtx, t, call.ToolCallID).err)
 	require.Empty(t, h.agent.counts().signals)
 }
 
@@ -454,7 +454,7 @@ func TestForkCLIScriptBackground(t *testing.T) {
 	require.True(t, start.Process.Background)
 	require.Equal(t, int64(10_000), start.TTLMS)
 	require.Equal(t, websocket.StatusNormalClosure, h.peer(ctx).closed(ctx))
-	require.NoError(t, forkCLIScriptReportOf(t, stepCtx, call.ToolCallID).err)
+	require.NoError(t, forkCLIScriptReportOf(stepCtx, t, call.ToolCallID).err)
 	counts := h.agent.counts()
 	require.Zero(t, counts.outputs)
 	require.Empty(t, counts.signals)
@@ -500,7 +500,7 @@ func TestForkCLIScriptTurnFailure(t *testing.T) {
 
 			h.run(stepCtx, id, call)
 
-			require.Error(t, forkCLIScriptReportOf(t, stepCtx, call.ToolCallID).err)
+			require.Error(t, forkCLIScriptReportOf(stepCtx, t, call.ToolCallID).err)
 			require.Empty(t, h.read.calls())
 			var want []string
 			if tc.killed {
@@ -528,7 +528,7 @@ func TestForkCLIScriptReplay(t *testing.T) {
 	require.True(t, first.Success)
 	require.True(t, second.Success)
 	require.Empty(t, second.Note)
-	report := forkCLIScriptReportOf(t, stepCtx, call.ToolCallID)
+	report := forkCLIScriptReportOf(stepCtx, t, call.ToolCallID)
 	require.NoError(t, report.err)
 	require.Empty(t, report.hookResults)
 	counts := h.agent.counts()
@@ -602,9 +602,96 @@ func TestForkCLIScriptDial(t *testing.T) {
 				require.Zero(t, counts.starts)
 				require.Empty(t, counts.launched)
 			}
-			require.NoError(t, forkCLIScriptReportOf(t, stepCtx, call.ToolCallID).err)
+			require.NoError(t, forkCLIScriptReportOf(stepCtx, t, call.ToolCallID).err)
 		})
 	}
+}
+
+// TestForkCLIScriptUnbridged runs bash calls on an agent that answers the
+// bridged dial with 404 or 501. A command that names `coder tool` gets a
+// note, an ordinary one does not, and later calls of the turn on the same
+// connection skip the dial. A new connection asks again.
+func TestForkCLIScriptUnbridged(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		status    int
+		unbridged forkCLIUnbridged
+		note      string
+	}{
+		{
+			name:      "Outdated",
+			status:    http.StatusNotFound,
+			unbridged: forkCLIUnbridgedOutdated,
+			note:      "`coder tool` does not work inside a script on this workspace agent. A restart of the workspace updates the agent.",
+		},
+		{
+			name:      "Platform",
+			status:    http.StatusNotImplemented,
+			unbridged: forkCLIUnbridgedPlatform,
+			note:      "`coder tool` does not work inside a script on this workspace agent, because its platform does not support it.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			h := newForkCLIScriptHarness(t, nil, nil)
+			h.agent.dial = func(int) error { return forkCLIScriptDialStatus(tc.status) }
+			run := func(command string) chattool.ExecuteResult {
+				call := forkCLIBashCall(forkCLIShellJSON(t, command))
+				return forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), uuid.New(), call))
+			}
+
+			result := run("coder tool read_file --path x | head")
+			require.True(t, result.Success)
+			require.Equal(t, tc.note, result.Note)
+			counts := h.agent.counts()
+			require.Equal(t, 1, counts.dials)
+			require.Equal(t, 1, counts.starts)
+
+			result = run(forkCLIScriptCommand)
+			require.True(t, result.Success)
+			require.Empty(t, result.Note)
+			result = run("for f in a b; do coder tool read_file --path $f; done")
+			require.Equal(t, tc.note, result.Note)
+			counts = h.agent.counts()
+			require.Equal(t, 1, counts.dials, "a later call of the turn dialed again")
+			require.Equal(t, 3, counts.starts)
+			u, ok := h.prepared.forkCLI.script.unbridgedOn(h.conn)
+			require.True(t, ok)
+			require.Equal(t, tc.unbridged, u)
+
+			h.conn = &forkCLIScriptBridgedAgent{h.agent}
+			result = run(forkCLIScriptCommand)
+			require.Empty(t, result.Note)
+			counts = h.agent.counts()
+			require.Equal(t, 2, counts.dials, "a new connection did not dial")
+			require.Equal(t, 4, counts.starts)
+		})
+	}
+}
+
+// TestForkCLIScriptStartRefused checks that an agent that refuses the
+// start of the bridge version fails the bash call at once, without a
+// retry and without a start outside the bridge.
+func TestForkCLIScriptStartRefused(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	h := newForkCLIScriptHarness(t, nil, nil)
+	h.agent.bridge.refuse = true
+	call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+	stepCtx := h.step(ctx, call)
+
+	result := forkCLIScriptExecuteResult(t, h.run(stepCtx, uuid.New(), call))
+
+	require.False(t, result.Success)
+	require.Contains(t, result.Error, "started nothing")
+	counts := h.agent.counts()
+	require.Equal(t, 1, counts.dials)
+	require.Zero(t, counts.starts)
+	require.NoError(t, forkCLIScriptReportOf(stepCtx, t, call.ToolCallID).err)
+	_, ok := h.prepared.forkCLI.script.unbridgedOn(h.conn)
+	require.False(t, ok)
 }
 
 // TestForkCLIScriptPlainAgent runs a bash call on an agent connection that
@@ -648,7 +735,7 @@ func TestForkCLIScriptDenied(t *testing.T) {
 
 	require.True(t, result.Success)
 	require.Empty(t, h.read.calls())
-	require.NoError(t, forkCLIScriptReportOf(t, stepCtx, call.ToolCallID).err)
+	require.NoError(t, forkCLIScriptReportOf(stepCtx, t, call.ToolCallID).err)
 }
 
 // TestForkCLIScriptAgentDrop loses the agent while a call of the script
@@ -683,7 +770,7 @@ func TestForkCLIScriptAgentDrop(t *testing.T) {
 	require.Equal(t, id.String(), result.BackgroundProcessID)
 	require.Contains(t, result.Error, "agent lost")
 	require.Contains(t, result.Note, forkCLIScriptHandoffNote)
-	require.NoError(t, forkCLIScriptReportOf(t, stepCtx, call.ToolCallID).err)
+	require.NoError(t, forkCLIScriptReportOf(stepCtx, t, call.ToolCallID).err)
 	require.Len(t, h.read.calls(), 1)
 	require.Empty(t, h.agent.counts().signals)
 }
@@ -818,7 +905,9 @@ func TestForkCLIScriptPostToolUse(t *testing.T) {
 // and the execute result of the canceled process.
 func TestForkCLIScriptCancel(t *testing.T) {
 	t.Parallel()
-	source := func(context.Context, *turnEnvironment) (*forkCLITurn, error) { return nil, nil }
+	source := func(context.Context, *turnEnvironment) (*forkCLITurn, error) {
+		return nil, nil //nolint:nilnil // A nil turn means the step has no CLI runtime.
+	}
 
 	t.Run("Canceled", func(t *testing.T) {
 		t.Parallel()
@@ -880,7 +969,9 @@ func TestForkCLIScriptCancelName(t *testing.T) {
 	chat := database.Chat{ID: uuid.New()}
 	require.Equal(t, forkCLIBashToolName, s.forkCLICancelName(chat, forkCLIBashToolName))
 
-	s.server.forkCLITurnSource = func(context.Context, *turnEnvironment) (*forkCLITurn, error) { return nil, nil }
+	s.server.forkCLITurnSource = func(context.Context, *turnEnvironment) (*forkCLITurn, error) {
+		return nil, nil //nolint:nilnil // A nil turn means the step has no CLI runtime.
+	}
 	require.Equal(t, chattool.ExecuteToolName, s.forkCLICancelName(chat, forkCLIBashToolName))
 	require.Equal(t, "read_file", s.forkCLICancelName(chat, "read_file"))
 

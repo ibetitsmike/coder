@@ -88,6 +88,20 @@ func (api *API) forkHandleBridged(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start, err := forkclitool.ParseBridgedStart(data)
+	if typ == websocket.MessageText && err != nil {
+		// A start of another version gets a refusal it can read. Nothing has
+		// started, so coderd may report it at once.
+		var head struct {
+			Version string `json:"version"`
+		}
+		if json.Unmarshal(data, &head) == nil && head.Version != forkclitool.BridgedVersion {
+			forkWriteStarted(ctx, api.logger, ws, forkclitool.BridgedStarted{
+				Error: forkclitool.NewError(forkclitool.ErrorVersionMismatch, "this agent speaks "+forkclitool.BridgedVersion),
+			})
+			_ = ws.Close(websocket.StatusNormalClosure, "")
+			return
+		}
+	}
 	if typ != websocket.MessageText || err != nil {
 		_ = ws.Close(websocket.StatusPolicyViolation, "invalid start")
 		return

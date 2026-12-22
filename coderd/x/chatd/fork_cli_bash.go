@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,7 +38,45 @@ const (
 	// kept running after the call returned.
 	forkCLIScriptHandoffNote = "Tool access ended when the bash call returned. " +
 		"The command keeps running, but its `coder tool` calls now fail."
+	// forkCLIScriptUnbridgedNote starts the note of a bash result whose
+	// command names `coder tool` and ran on an agent without the bridge.
+	forkCLIScriptUnbridgedNote = "`coder tool` does not work inside a script on this workspace agent"
 )
+
+// forkCLIUnbridged tells why an agent connection runs bash without the
+// bridge. The zero value is a connection that bridges or was not asked.
+type forkCLIUnbridged int
+
+const (
+	forkCLIBridged forkCLIUnbridged = iota
+	// forkCLIUnbridgedOutdated is an agent without the bridged route.
+	forkCLIUnbridgedOutdated
+	// forkCLIUnbridgedPlatform is an agent whose platform cannot bridge.
+	forkCLIUnbridgedPlatform
+)
+
+// forkCLIUnbridgedOf returns the reason of a bridged start that failed
+// with errForkCLIBridgeUnsupported.
+func forkCLIUnbridgedOf(err error) forkCLIUnbridged {
+	switch {
+	case errors.Is(err, errForkCLIBridgePlatform):
+		return forkCLIUnbridgedPlatform
+	case errors.Is(err, errForkCLIBridgeUnsupported):
+		return forkCLIUnbridgedOutdated
+	}
+	return forkCLIBridged
+}
+
+// note is the note of a bash result whose command names `coder tool`.
+func (u forkCLIUnbridged) note() string {
+	switch u {
+	case forkCLIUnbridgedOutdated:
+		return forkCLIScriptUnbridgedNote + ". A restart of the workspace updates the agent."
+	case forkCLIUnbridgedPlatform:
+		return forkCLIScriptUnbridgedNote + ", because its platform does not support it."
+	}
+	return ""
+}
 
 // forkCLIScriptDefaultLimits are the limits of a bridged process when the
 // script runtime sets none. CallTimeoutMS is clamped to the grant TTL.
@@ -48,7 +88,8 @@ var forkCLIScriptDefaultLimits = forkclitool.Limits{
 }
 
 // forkCLIScriptRuntime runs the bash calls that admitShell admits as a
-// script. Without it such a call is refused. Only tests set it.
+// script. Without it such a call is refused. Only tests set it. A runtime
+// belongs to one turn.
 type forkCLIScriptRuntime struct {
 	// Dispatcher runs the script's tool calls. The step fills in the
 	// scope, hooks and telemetry of each bash call.
@@ -56,6 +97,42 @@ type forkCLIScriptRuntime struct {
 	// Limits bounds the script's calls. The zero value means
 	// forkCLIScriptDefaultLimits.
 	Limits forkclitool.Limits
+
+	mu sync.Mutex
+	// unbridged holds the agent connections of the turn that answered a
+	// bridged start with the bridge unsupported, so later bash calls on
+	// the same connection skip the dial. A new connection asks again.
+	unbridged map[workspacesdk.AgentConn]forkCLIUnbridged
+}
+
+// unbridgedOn returns why conn runs bash without the bridge, and false
+// when no bash call of the turn found out on conn.
+func (r *forkCLIScriptRuntime) unbridgedOn(conn workspacesdk.AgentConn) (forkCLIUnbridged, bool) {
+	if !forkCLIConnKeyable(conn) {
+		return forkCLIBridged, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	u, ok := r.unbridged[conn]
+	return u, ok
+}
+
+func (r *forkCLIScriptRuntime) rememberUnbridged(conn workspacesdk.AgentConn, u forkCLIUnbridged) {
+	if !forkCLIConnKeyable(conn) {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.unbridged == nil {
+		r.unbridged = make(map[workspacesdk.AgentConn]forkCLIUnbridged)
+	}
+	r.unbridged[conn] = u
+}
+
+// forkCLIConnKeyable reports whether conn can key a map without a panic.
+// Agent connections are pointers, and any other kind is not remembered.
+func forkCLIConnKeyable(conn workspacesdk.AgentConn) bool {
+	return conn != nil && reflect.TypeOf(conn).Kind() == reflect.Pointer
 }
 
 type forkCLIScriptStepKey struct{}
@@ -165,6 +242,7 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 
 	starter := &forkCLIScriptStarter{
 		ctx:        ctx,
+		runtime:    st.turn.script,
 		dispatcher: st.dispatcher(binding, id, call.ID),
 		ttl:        forkCLIScriptTTL(input),
 	}
@@ -184,7 +262,7 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	if err != nil {
 		resp = fantasy.NewTextErrorResponse(err.Error())
 	}
-	bridge := starter.bridge
+	bridge, unbridged := starter.bridge, starter.unbridged
 	var report forkCLIBridgeReport
 	if bridge != nil {
 		report = bridge.Close()
@@ -197,14 +275,11 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 			st.kill(ctx, binding.conn, bridge.ProcessID())
 		}
 		if parsed && result.BackgroundProcessID != "" {
-			if result.Note != "" {
-				result.Note += "\n"
-			}
-			result.Note += forkCLIScriptHandoffNote
-			if data, err := json.Marshal(result); err == nil {
-				resp = fantasy.NewTextResponse(string(data))
-			}
+			resp = forkCLIScriptNote(resp, result, forkCLIScriptHandoffNote)
 		}
+	}
+	if parsed && unbridged != forkCLIBridged && strings.Contains(input.Command, "coder tool") {
+		resp = forkCLIScriptNote(resp, result, unbridged.note())
 	}
 
 	st.mu.Lock()
@@ -274,6 +349,20 @@ func forkCLIScriptResult(resp fantasy.ToolResponse) (chattool.ExecuteResult, boo
 	return result, true
 }
 
+// forkCLIScriptNote returns result with note added to its notes, or resp
+// when result does not encode.
+func forkCLIScriptNote(resp fantasy.ToolResponse, result chattool.ExecuteResult, note string) fantasy.ToolResponse {
+	if result.Note != "" {
+		result.Note += "\n"
+	}
+	result.Note += note
+	data, err := json.Marshal(result)
+	if err != nil {
+		return resp
+	}
+	return fantasy.NewTextResponse(string(data))
+}
+
 // forkCLIScriptTTL is the grant lifetime of a bash call: its foreground
 // threshold and some slack, within forkclitool.MaxBridgedTTL.
 func forkCLIScriptTTL(input forkCLIShellInput) time.Duration {
@@ -300,6 +389,7 @@ type forkCLIScriptStarter struct {
 	// ctx is the bash call's context. The bridge serves calls under it, so
 	// the foreground threshold does not end tool access before Close.
 	ctx        context.Context
+	runtime    *forkCLIScriptRuntime
 	dispatcher *forkCLIDispatcher
 	ttl        time.Duration
 	limits     forkclitool.Limits
@@ -307,13 +397,17 @@ type forkCLIScriptStarter struct {
 	mu      sync.Mutex
 	started bool
 	bridge  *forkCLIBridge
+	// unbridged is why the process started without the bridge.
+	unbridged forkCLIUnbridged
 }
 
 // start starts the process. An agent that cannot bridge gets the process
 // without tool access, but only when that is the answer to the first
-// start. After an error that leaves the start unknown it tries again with
-// the same tool call ID, so the agent either starts the process or reports
-// the earlier start, and it never starts the process another way.
+// start, and the turn remembers it for the connection. After an error that
+// leaves the start unknown it tries again with the same tool call ID, so
+// the agent either starts the process or reports the earlier start, and it
+// never starts the process another way. A refusal is not tried again: the
+// agent started nothing.
 func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.AgentConn, req workspacesdk.StartProcessRequest) (workspacesdk.StartProcessResponse, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -321,6 +415,10 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 		return workspacesdk.StartProcessResponse{}, xerrors.New("the bash call already started its process")
 	}
 	r.started = true
+	if u, ok := r.runtime.unbridgedOn(conn); ok {
+		r.unbridged = u
+		return conn.StartProcess(ctx, req)
+	}
 	bridged, ok := conn.(workspacesdk.ForkBridgedConn)
 	if !ok {
 		return conn.StartProcess(ctx, req)
@@ -340,6 +438,8 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 		var refusal *forkclitool.Error
 		switch {
 		case errors.Is(err, errForkCLIBridgeUnsupported) && attempt == 0:
+			r.unbridged = forkCLIUnbridgedOf(err)
+			r.runtime.rememberUnbridged(conn, r.unbridged)
 			return conn.StartProcess(ctx, req)
 		case errors.Is(err, errForkCLIBridgeUnsupported), errors.As(err, &refusal),
 			r.ctx.Err() != nil, attempt+1 >= forkCLIScriptStartAttempts:

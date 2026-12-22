@@ -34,6 +34,9 @@ type forkCLIBridgeAgent struct {
 	status int
 	// answer, when set, rewrites the started message the agent sends.
 	answer func(forkclitool.BridgedStarted) forkclitool.BridgedStarted
+	// refuse, when set, closes the stream after the start, as an agent
+	// does with a start it cannot read.
+	refuse bool
 	starts chan forkclitool.BridgedStart
 	peers  chan *forkCLIBridgePeer
 	stop   chan struct{}
@@ -67,6 +70,10 @@ func (a *forkCLIBridgeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.starts <- start
+	if a.refuse {
+		_ = ws.Close(websocket.StatusPolicyViolation, "invalid start")
+		return
+	}
 	digest, err := forkclitool.HexLaunchDigest(forkclitool.BridgedLaunch(start, a.chatID))
 	if !assert.NoError(a.t, err) {
 		_ = ws.CloseNow()
@@ -304,11 +311,11 @@ func TestForkCLIBridgeDial(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		status      int
-		unsupported bool
+		unsupported error
 		busy        bool
 	}{
-		{name: "NotFound", status: http.StatusNotFound, unsupported: true},
-		{name: "NotImplemented", status: http.StatusNotImplemented, unsupported: true},
+		{name: "NotFound", status: http.StatusNotFound, unsupported: errForkCLIBridgeOutdated},
+		{name: "NotImplemented", status: http.StatusNotImplemented, unsupported: errForkCLIBridgePlatform},
 		{name: "Busy", status: http.StatusServiceUnavailable, busy: true},
 		{name: "Other", status: http.StatusInternalServerError},
 	} {
@@ -321,7 +328,10 @@ func TestForkCLIBridgeDial(t *testing.T) {
 			_, err := h.start(ctx, t)
 
 			require.Error(t, err)
-			require.Equal(t, tc.unsupported, errors.Is(err, errForkCLIBridgeUnsupported))
+			require.Equal(t, tc.unsupported != nil, errors.Is(err, errForkCLIBridgeUnsupported))
+			if tc.unsupported != nil {
+				require.ErrorIs(t, err, tc.unsupported)
+			}
 			require.Equal(t, tc.busy, errors.Is(err, errForkCLIBridgeBusy))
 			if tc.busy {
 				// A busy agent fails the bash call with a retryable error,
@@ -478,6 +488,45 @@ func TestForkCLIBridgeStarted(t *testing.T) {
 			peer := testutil.RequireReceive(ctx, t, h.agent.peers)
 			require.Equal(t, websocket.StatusNormalClosure, peer.closed(ctx))
 			require.Equal(t, forkCLIBridgeReport{}, b.Close())
+		})
+	}
+
+	// An agent that cannot read the start refuses it and starts nothing.
+	// The refusal is final, so the bash call is not tried again.
+	for _, tc := range []struct {
+		name   string
+		refuse bool
+		answer func(forkclitool.BridgedStarted) forkclitool.BridgedStarted
+		err    string
+	}{
+		{
+			name: "OtherVersionRefused",
+			answer: func(forkclitool.BridgedStarted) forkclitool.BridgedStarted {
+				return forkclitool.BridgedStarted{
+					Version: "coder-tool-bridge/v9",
+					Error:   forkclitool.NewError(forkclitool.ErrorVersionMismatch, "this agent speaks coder-tool-bridge/v9"),
+				}
+			},
+			err: `it speaks "coder-tool-bridge/v9": this agent speaks coder-tool-bridge/v9`,
+		},
+		{name: "InvalidStartClosed", refuse: true, err: "it closed the stream: invalid start"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			h := newForkCLIBridgeHarness(t, newForkCLITestDispatcher(t, nil))
+			h.agent.answer = tc.answer
+			h.agent.refuse = tc.refuse
+
+			_, err := h.start(ctx, t)
+
+			require.ErrorContains(t, err, "refused the start of tool bridge "+forkclitool.BridgedVersion+" and started nothing")
+			require.ErrorContains(t, err, tc.err)
+			var refusal *forkclitool.Error
+			require.ErrorAs(t, err, &refusal)
+			require.Equal(t, forkclitool.ErrorVersionMismatch, refusal.Code)
+			require.False(t, refusal.Retryable)
+			require.False(t, errors.Is(err, errForkCLIBridgeUnsupported))
 		})
 	}
 }
