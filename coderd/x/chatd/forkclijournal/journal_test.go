@@ -2,6 +2,7 @@ package forkclijournal_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
@@ -148,6 +150,42 @@ func TestReplay(t *testing.T) {
 	msgs, err := f.db.GetChatMessagesByChatID(ctx, database.GetChatMessagesByChatIDParams{ChatID: f.chat.ID})
 	require.NoError(t, err)
 	require.Len(t, msgs, 1, "the journal adds no chat message")
+}
+
+// TestBeginTx proves a claim in the caller's transaction commits with it
+// and leaves nothing when the transaction rolls back.
+func TestBeginTx(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	fdb, err := forkdb.From(f.db)
+	require.NoError(t, err)
+
+	fenced := xerrors.New("the generation moved")
+	s := f.start(`{}`, false)
+	err = forkdb.InTx(f.db, func(_ database.Store, tx forkdb.Store) error {
+		claim, err := f.journal.BeginTx(ctx, tx, s)
+		require.NoError(t, err)
+		require.Equal(t, forkclijournal.Dispatch, claim.Decision)
+		return fenced
+	}, nil)
+	require.ErrorIs(t, err, fenced)
+	_, err = fdb.GetChatNestedCall(ctx, forkdb.GetChatNestedCallParams{RequestID: s.Key.RequestID, ChatID: s.Key.ChatID})
+	require.ErrorIs(t, err, sql.ErrNoRows, "a rolled back claim leaves no row")
+	require.Empty(t, states(f.events(ctx, t), s.Key.RequestID))
+
+	var claim forkclijournal.Claim
+	err = forkdb.InTx(f.db, func(_ database.Store, tx forkdb.Store) error {
+		claim, err = f.journal.BeginTx(ctx, tx, s)
+		return err
+	}, nil)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.Dispatch, claim.Decision)
+	require.Equal(t, string(forkclitool.EventStarted), f.call(ctx, t, s).State)
+	require.Equal(t, []forkclitool.EventState{"started"}, states(f.events(ctx, t), s.Key.RequestID))
+
+	_, err = f.journal.Begin(ctx, s)
+	require.ErrorIs(t, err, forkclijournal.ErrBusy, "the committed claim holds its lease")
 }
 
 // TestBinding proves a request ID binds one immutable call, and that two

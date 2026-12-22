@@ -2,7 +2,8 @@
 -- inserts only for an assistant message of the chat that is not deleted, in
 -- a chat of the organization that is not archived. It returns no row when
 -- the request ID is recorded already or the message does not qualify, and
--- the caller reads the row to tell the two apart.
+-- the caller reads the row to tell the two apart. A bare ON CONFLICT covers
+-- both unique constraints, so concurrent retries never fail the insert.
 -- name: InsertChatNestedCall :one
 INSERT INTO chat_nested_calls (
     request_id, organization_id, chat_id, assistant_message_id, provider_call_id,
@@ -25,7 +26,7 @@ WHERE c.id = @chat_id::uuid
     AND m.id = @assistant_message_id::bigint
     AND m.role = 'assistant'
     AND NOT m.deleted
-ON CONFLICT (request_id) DO NOTHING
+ON CONFLICT DO NOTHING
 RETURNING *;
 
 -- name: GetChatNestedCall :one

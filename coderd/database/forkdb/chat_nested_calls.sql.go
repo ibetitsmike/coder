@@ -199,7 +199,7 @@ WHERE c.id = $18::uuid
     AND m.id = $20::bigint
     AND m.role = 'assistant'
     AND NOT m.deleted
-ON CONFLICT (request_id) DO NOTHING
+ON CONFLICT DO NOTHING
 RETURNING request_id, organization_id, chat_id, assistant_message_id, provider_call_id, actor_id, agent_id, process_id, tool_id, rewritten_by, input_digest, input, result, result_digest, replay_safe, state, associations, fence, lease_owner, lease_expires_at, last_seq, deliveries, created_at, updated_at, finished_at, payload_purged_at
 `
 
@@ -230,7 +230,8 @@ type InsertChatNestedCallParams struct {
 // inserts only for an assistant message of the chat that is not deleted, in
 // a chat of the organization that is not archived. It returns no row when
 // the request ID is recorded already or the message does not qualify, and
-// the caller reads the row to tell the two apart.
+// the caller reads the row to tell the two apart. A bare ON CONFLICT covers
+// both unique constraints, so concurrent retries never fail the insert.
 func (q *Queries) InsertChatNestedCall(ctx context.Context, arg InsertChatNestedCallParams) (ChatNestedCall, error) {
 	row := q.db.QueryRowContext(ctx, insertChatNestedCall,
 		arg.RequestID,

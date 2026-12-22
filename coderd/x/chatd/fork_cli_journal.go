@@ -10,6 +10,7 @@ import (
 
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/quartz"
@@ -43,6 +44,12 @@ type forkCLIJournalScope struct {
 	RenewEvery time.Duration
 	Clock      quartz.Clock
 	Logger     slog.Logger
+	// ClaimTx, when set, runs the claim of a call in a transaction it opens
+	// and checks, such as one that fences the chat's generation, so the
+	// claim commits only while the check holds. An error that is not the
+	// claim's own refuses the call as canceled before it started, and the
+	// claim rolls back. Nil claims in a transaction of its own.
+	ClaimTx func(ctx context.Context, claim func(forkdb.Store) error) error
 
 	journal *forkclijournal.Journal
 }
@@ -135,9 +142,9 @@ type forkCLIJournalClaim struct {
 // policy refusal took none.
 func (j *forkCLIJournalScope) begin(ctx context.Context, inv forkCLIInvocation) (claim *forkCLIJournalClaim, final *forkclitool.CallResult, dispatched bool) {
 	start := j.start(inv)
-	claimed, err := j.journal.Begin(ctx, start)
+	claimed, refused, err := j.claim(ctx, start)
 	if err != nil {
-		if ctx.Err() != nil {
+		if refused || ctx.Err() != nil {
 			result := forkCLIJournalResult(inv, forkclitool.CallCanceled, forkclitool.NewError(forkclitool.ErrorCanceled, "the call was canceled before it started"))
 			return nil, &result, false
 		}
@@ -173,6 +180,29 @@ func (j *forkCLIJournalScope) begin(ctx context.Context, inv forkCLIInvocation) 
 		return err
 	}, "forkCLIJournal", "renew")
 	return claim, nil, false
+}
+
+// claim runs the journal's claim of start, in ClaimTx when it is set.
+// refused is set when ClaimTx failed for a reason other than the claim.
+func (j *forkCLIJournalScope) claim(ctx context.Context, start forkclijournal.Start) (claimed forkclijournal.Claim, refused bool, err error) {
+	if j.ClaimTx == nil {
+		claimed, err = j.journal.Begin(ctx, start)
+		return claimed, false, err
+	}
+	var claimErr error
+	err = j.ClaimTx(ctx, func(tx forkdb.Store) error {
+		claimed, claimErr = j.journal.BeginTx(ctx, tx, start)
+		return claimErr
+	})
+	switch {
+	case err == nil:
+		return claimed, false, nil
+	case claimErr != nil:
+		return forkclijournal.Claim{}, false, claimErr
+	default:
+		j.Logger.Debug(ctx, "claim of script tool call refused", slog.F("request_id", start.Key.RequestID), slog.Error(err))
+		return forkclijournal.Claim{}, true, err
+	}
 }
 
 // forkCLIPolicyRefusal reports whether a recorded outcome is a refusal that
