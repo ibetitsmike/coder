@@ -33,7 +33,10 @@ func (t *forkCLITurn) isLiteralCall(call fantasy.ToolCallContent) bool {
 
 // forkCLILiteralLink orders the literal calls of a step: a call places its
 // inner call in the step's coordinator only after the call before it has
-// placed its own, or has ended.
+// placed its own, or has ended. A call that waits for a claim another
+// worker holds places its inner call before it waits, so a later serial
+// call or a later call with the same order key waits for it, and the
+// other calls go on.
 type forkCLILiteralLink struct {
 	prev <-chan struct{}
 	done chan struct{}
@@ -88,17 +91,20 @@ func forkCLIStepFenceError(ctx context.Context) error {
 // and serial tools and calls with the same order key wait. A retry on any
 // worker replays the record with no hook.
 //
-// The bash call bills only the inner call's run, so time spent waiting for
-// an earlier call or a busy claim is not billed, and a replay bills
-// nothing. A lost fence ends every literal call of the step, and the step
-// commits nothing. A call that another worker still holds is retried every
-// lease renewal until that worker finishes or its lease expires.
+// The bash call bills only the inner call's run, as a native call bills
+// only its tool: waiting for an earlier call or a busy claim, the hooks
+// and the journal record are not billed, and a replay bills nothing. A
+// lost fence ends every literal call of the step, and the step commits
+// nothing. A call that another worker still holds keeps its place in the
+// coordinator and is retried every lease renewal until that worker
+// finishes or its lease expires.
 func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCall) fantasy.ToolResponse {
 	turn := st.turn
 	link := st.chain[call.ID]
 	if link == nil || turn.control == nil || st.coord == nil {
 		return fantasy.NewTextErrorResponse("bash is not available in this chat yet")
 	}
+	defer link.release()
 	report := func(r forkCLIScriptReport) {
 		st.mu.Lock()
 		st.reports[call.ID] = r
@@ -118,7 +124,6 @@ func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCa
 	}
 	// A call after a lost fence or a failed turn does not start.
 	if st.fence.Err() != nil || st.coord.scope.Err() != nil {
-		link.release()
 		return canceled()
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -129,7 +134,8 @@ func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCa
 	if err != nil {
 		return fantasy.NewTextErrorResponse("invalid input: " + err.Error())
 	}
-	if refusal := forkCLIControlUnsupported(st.prepared, turn.snap.admitShell(turn.shell, input).Entry.Name); refusal != "" {
+	admitted := turn.snap.admitShell(turn.shell, input)
+	if refusal := forkCLIControlUnsupported(st.prepared, admitted.Entry.Name); refusal != "" {
 		return fantasy.NewTextErrorResponse(refusal)
 	}
 
@@ -152,11 +158,28 @@ func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCa
 	}
 	journal, fence := st.s.forkCLIStepJournal(st.machine, st.input, st.prepared, st.attempt.number, st.messageID, call.ID, turn.control.Journal)
 	content := fantasy.ToolCallContent{ToolCallID: call.ID, ToolName: forkCLIBashToolName, Input: call.Input}
+	// held is the place a busy call took before it waits, so the calls
+	// after it that must follow it do not overtake it. The claim or replay
+	// that ends the wait runs in it. The dispatcher schedules on this
+	// goroutine, so held needs no lock.
+	var held *forkCLICoordinatorSlot
 	schedule := func(tool fantasy.AgentTool, c fantasy.ToolCallContent, replayed bool) forkCLISlot {
+		if held != nil {
+			slot := held
+			held = nil
+			return slot
+		}
 		slot := st.coord.reserve(tool, c, replayed)
 		link.release()
 		return slot
 	}
+	// A held place that no claim or replay took ends with no result, so
+	// the calls after it go on and no halting tool halts.
+	defer func() {
+		if held != nil {
+			held.drop()
+		}
+	}()
 
 	var out forkCLIOutcome
 	var wall time.Duration
@@ -171,9 +194,6 @@ func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCa
 			Schedule: schedule,
 		})
 		wall = clock.Since(start)
-		// A call that waits for a busy claim does not hold back the calls
-		// after it.
-		link.release()
 		if fenceErr := fence.Err(); fenceErr != nil {
 			st.setFence(fenceErr)
 			return canceled()
@@ -187,6 +207,16 @@ func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCa
 		}
 		log(ctx, "literal call is held by another worker, waiting",
 			slog.F("chat_id", st.input.ChatID), slog.F("tool_call_id", call.ID))
+		// A call bound to another tool than the step decided keeps the
+		// calls after it waiting instead.
+		if held == nil && admitted.Entry.Tool != nil && admitted.Entry.ID == out.Result.ToolID {
+			held = st.coord.place(admitted.Entry.Tool, fantasy.ToolCallContent{
+				ToolCallID: out.Result.RequestID.String(),
+				ToolName:   admitted.Entry.Name,
+				Input:      string(admitted.Input),
+			}, false)
+			link.release()
+		}
 		if err := st.s.forkWaitCLIControl(ctx, forkCLIControlBusyWait(journal)); err != nil {
 			return canceled()
 		}
@@ -196,7 +226,7 @@ func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCa
 		st.coord.fail(out.Err)
 	}
 	if out.Billed != nil {
-		chatloop.ForkBillCallFrom(ctx, out.Billed.Start)
+		chatloop.ForkBillCallSpan(ctx, *out.Billed)
 	} else {
 		chatloop.ForkUnbillCall(ctx)
 	}

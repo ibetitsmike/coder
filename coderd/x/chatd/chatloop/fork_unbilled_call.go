@@ -22,14 +22,27 @@ func ForkUnbillCall(ctx context.Context) {
 	}
 }
 
-// ForkBillCallFrom moves the running call's billed start to startedAt,
-// so time spent waiting before the real work is not billed. An earlier
-// startedAt, or a call that is not billed, is left alone. Call it from
-// the goroutine that runs the tool.
-func ForkBillCallFrom(ctx context.Context, startedAt time.Time) {
+// ForkBillCallSpan narrows the running call's billed interval to span, so
+// time spent before and after the real work is not billed. A span start
+// before the billed start is ignored, and the call ends its interval at
+// span.End instead of when it returns. A call that is not billed is left
+// alone. Call it from the goroutine that runs the tool.
+func ForkBillCallSpan(ctx context.Context, span BilledInterval) {
 	interval, ok := ctx.Value(forkBilledIntervalKey{}).(*BilledInterval)
-	if !ok || interval.Start.IsZero() || !startedAt.After(interval.Start) {
+	if !ok || interval.Start.IsZero() {
 		return
 	}
-	interval.Start = startedAt
+	if span.Start.After(interval.Start) {
+		interval.Start = span.Start
+	}
+	interval.End = span.End
+}
+
+// forkCompletedAt is when a call that returned at now ends its billed
+// interval: the end that ForkBillCallSpan set, or now.
+func forkCompletedAt(interval BilledInterval, now time.Time) time.Time {
+	if interval.End.IsZero() || interval.End.After(now) {
+		return now
+	}
+	return interval.End
 }

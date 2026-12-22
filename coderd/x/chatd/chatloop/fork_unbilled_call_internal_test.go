@@ -30,31 +30,47 @@ func TestForkBilledCall(t *testing.T) {
 			wantBilledCalls: 0,
 		},
 		{
-			name: "BillFromSkipsWait",
+			name: "BillSpanSkipsWait",
 			run: func(ctx context.Context, clock *quartz.Mock) {
 				clock.Advance(5 * time.Second)
-				ForkBillCallFrom(ctx, clock.Now())
+				start := clock.Now()
 				clock.Advance(2 * time.Second)
+				ForkBillCallSpan(ctx, BilledInterval{Start: start, End: clock.Now()})
 			},
 			wantRuntime:     2 * time.Second,
 			wantBilledCalls: 1,
 		},
 		{
-			name: "BillFromEarlierIgnored",
+			name: "BillSpanSkipsAfter",
 			run: func(ctx context.Context, clock *quartz.Mock) {
-				ForkBillCallFrom(ctx, clock.Now().Add(-time.Minute))
+				clock.Advance(time.Second)
+				start := clock.Now()
+				clock.Advance(2 * time.Second)
+				end := clock.Now()
 				clock.Advance(3 * time.Second)
+				ForkBillCallSpan(ctx, BilledInterval{Start: start, End: end})
+			},
+			wantRuntime:     2 * time.Second,
+			wantBilledCalls: 1,
+		},
+		{
+			name: "BillSpanEarlierStartIgnored",
+			run: func(ctx context.Context, clock *quartz.Mock) {
+				start := clock.Now().Add(-time.Minute)
+				clock.Advance(3 * time.Second)
+				ForkBillCallSpan(ctx, BilledInterval{Start: start, End: clock.Now()})
 			},
 			wantRuntime:     3 * time.Second,
 			wantBilledCalls: 1,
 		},
 		{
-			name: "BillFromAfterUnbillStaysUnbilled",
+			name: "BillSpanAfterUnbillStaysUnbilled",
 			run: func(ctx context.Context, clock *quartz.Mock) {
 				ForkUnbillCall(ctx)
 				clock.Advance(time.Second)
-				ForkBillCallFrom(ctx, clock.Now())
+				start := clock.Now()
 				clock.Advance(time.Second)
+				ForkBillCallSpan(ctx, BilledInterval{Start: start, End: clock.Now()})
 			},
 			wantRuntime:     0,
 			wantBilledCalls: 0,

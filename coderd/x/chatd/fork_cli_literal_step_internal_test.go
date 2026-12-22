@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -622,6 +624,40 @@ func forkCLICallsStep(calls ...[]chattest.AnthropicChunk) []chattest.AnthropicCh
 	return out
 }
 
+// forkCLIBusyClaim is a claim of arg that finds another worker's live
+// row, which the claim's rollback removes.
+func forkCLIBusyClaim(ctx context.Context, tx forkdb.Store, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+	other := arg
+	other.LeaseOwner = uuid.NullUUID{UUID: uuid.New(), Valid: true}
+	if _, err := tx.InsertChatNestedCall(ctx, other); err != nil {
+		return forkdb.ChatNestedCall{}, err
+	}
+	return forkdb.ChatNestedCall{}, sql.ErrNoRows
+}
+
+// forkCLIReplayClaim is a claim of arg that finds the completed outcome
+// another worker recorded, with text as its content.
+func forkCLIReplayClaim(ctx context.Context, tx forkdb.Store, arg forkdb.InsertChatNestedCallParams, text string) (forkdb.ChatNestedCall, error) {
+	result, err := json.Marshal(forkclitool.CallResult{
+		Version: forkclitool.Version, RequestID: arg.RequestID, ToolID: arg.ToolID, Status: forkclitool.CallCompleted,
+		Content: []forkclitool.Content{{Type: "text", Text: text}},
+	})
+	if err != nil {
+		return forkdb.ChatNestedCall{}, err
+	}
+	digest := sha256.Sum256(result)
+	other := arg
+	other.State = string(forkclitool.EventCompleted)
+	other.LeaseOwner, other.LeaseExpiresAt = uuid.NullUUID{}, sql.NullTime{}
+	other.FinishedAt = sql.NullTime{Time: dbtime.Now(), Valid: true}
+	other.Result = pqtype.NullRawMessage{RawMessage: result, Valid: true}
+	other.ResultDigest = digest[:]
+	if _, err := tx.InsertChatNestedCall(ctx, other); err != nil {
+		return forkdb.ChatNestedCall{}, err
+	}
+	return forkdb.ChatNestedCall{}, sql.ErrNoRows
+}
+
 // TestForkCLILiteralStepBilling sends three literal reads in one step. The
 // first two run at the same time. The third finds a claim that another
 // worker holds, waits for it, and then replays the outcome that worker
@@ -645,36 +681,6 @@ func TestForkCLILiteralStepBilling(t *testing.T) {
 		metAt    time.Time
 		freedAt  time.Time
 	)
-	busy := func(ctx context.Context, tx forkdb.Store, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
-		// Another worker's live row, which the claim's rollback removes.
-		other := arg
-		other.LeaseOwner = uuid.NullUUID{UUID: uuid.New(), Valid: true}
-		if _, err := tx.InsertChatNestedCall(ctx, other); err != nil {
-			return forkdb.ChatNestedCall{}, err
-		}
-		return forkdb.ChatNestedCall{}, sql.ErrNoRows
-	}
-	replay := func(ctx context.Context, tx forkdb.Store, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
-		// The outcome that the other worker recorded.
-		result, err := json.Marshal(forkclitool.CallResult{
-			Version: forkclitool.Version, RequestID: arg.RequestID, ToolID: arg.ToolID, Status: forkclitool.CallCompleted,
-			Content: []forkclitool.Content{{Type: "text", Text: "replayed contents"}},
-		})
-		if err != nil {
-			return forkdb.ChatNestedCall{}, err
-		}
-		digest := sha256.Sum256(result)
-		other := arg
-		other.State = string(forkclitool.EventCompleted)
-		other.LeaseOwner, other.LeaseExpiresAt = uuid.NullUUID{}, sql.NullTime{}
-		other.FinishedAt = sql.NullTime{Time: dbtime.Now(), Valid: true}
-		other.Result = pqtype.NullRawMessage{RawMessage: result, Valid: true}
-		other.ResultDigest = digest[:]
-		if _, err := tx.InsertChatNestedCall(ctx, other); err != nil {
-			return forkdb.ChatNestedCall{}, err
-		}
-		return forkdb.ChatNestedCall{}, sql.ErrNoRows
-	}
 	f := newForkCLIParkFixture(t, forkCLIParkOptions{
 		conn:    conn,
 		ready:   true,
@@ -696,7 +702,7 @@ func TestForkCLILiteralStepBilling(t *testing.T) {
 					case <-conn.met:
 						metAt = time.Now()
 					default:
-						return busy(ctx, tx, arg)
+						return forkCLIBusyClaim(ctx, tx, arg)
 					}
 				}
 				attempts++
@@ -705,9 +711,9 @@ func TestForkCLILiteralStepBilling(t *testing.T) {
 					freedAt = time.Now()
 					close(conn.release)
 				case attempts > heldAttempts+waitAttempts:
-					return replay(ctx, tx, arg)
+					return forkCLIReplayClaim(ctx, tx, arg, "replayed contents")
 				}
-				return busy(ctx, tx, arg)
+				return forkCLIBusyClaim(ctx, tx, arg)
 			}}
 		},
 	})
@@ -721,6 +727,24 @@ func TestForkCLILiteralStepBilling(t *testing.T) {
 	require.Contains(t, results[2].Output, "replayed contents")
 	require.ElementsMatch(t, []string{"read /tmp/a.txt", "read /tmp/b.txt"}, conn.recorded())
 
+	usage := f.batchUsage(t)
+	require.Len(t, usage, 1)
+	mu.Lock()
+	overlap := freedAt.Sub(metAt)
+	mu.Unlock()
+	billed := time.Duration(usage[0].BilledMs) * time.Millisecond
+	require.Equal(t, 2, usage[0].BilledCalls, "the replay is not billed")
+	// Both reads ran through the whole overlap.
+	require.GreaterOrEqual(t, usage[0].BilledMs, overlap.Milliseconds())
+	// A sum of the two runs, or a billed wait, is at least twice the
+	// overlap.
+	require.Less(t, billed, 2*overlap, "billed %s, overlap %s", billed, overlap)
+}
+
+// batchUsage is the tool batch usage of each step of the chat. Each one
+// matches the runtime of its message.
+func (f *forkCLIParkFixture) batchUsage(t *testing.T) []toolBatchUsagePayload {
+	t.Helper()
 	var usage []toolBatchUsagePayload
 	for _, msg := range f.store.allMessages(t, f.chat.ID) {
 		parts, err := chatprompt.ParseContent(msg)
@@ -735,15 +759,194 @@ func TestForkCLILiteralStepBilling(t *testing.T) {
 			usage = append(usage, got)
 		}
 	}
-	require.Len(t, usage, 1)
+	return usage
+}
+
+const (
+	forkCLINotesWrite = `coder tool notes --json '{"action":"write","path":"a.md","content":"from this step"}'`
+	forkCLINotesRead  = `coder tool notes --json '{"action":"read","path":"a.md"}'`
+)
+
+// forkCLINotesOptions are the options of a token budget chat, which has the
+// notes tool, whose write claim nested decides.
+func forkCLINotesOptions(t *testing.T, nested func(ctx context.Context, tx forkdb.Store, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error)) forkCLIParkOptions {
+	return forkCLIParkOptions{
+		control:     forkCLIControlScope(),
+		experiments: codersdk.Experiments{codersdk.ExperimentForkTokenBudget},
+		seed: func(db database.Store, org database.Organization, _ database.ChatModelConfig) {
+			setForkTokenBudget(t, db, org.ID, codersdk.ForkTokenBudgetStrategyTokenBudget, codersdk.ForkTokenBudgetFallbackNewWindow)
+		},
+		steps: [][]chattest.AnthropicChunk{forkCLICallsStep(
+			forkCLIBashStep(t, forkCLINotesWrite),
+			forkCLIBashStep(t, forkCLINotesRead),
+		)},
+		wrap: func(db database.Store) database.Store {
+			return forkCLIControlFailStore{Store: db, nested: func(ctx context.Context, tx forkdb.Store, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+				if !strings.Contains(string(arg.Input.RawMessage), `"write"`) {
+					return tx.InsertChatNestedCall(ctx, arg)
+				}
+				return nested(ctx, tx, arg)
+			}}
+		},
+	}
+}
+
+// TestForkCLILiteralStepBusySerial sends a literal notes write whose claim
+// another worker holds, then a notes read. notes is serial, so the read
+// waits for the write, as it would after a native write, and reads the
+// note the other worker wrote.
+func TestForkCLILiteralStepBusySerial(t *testing.T) {
+	t.Parallel()
+	const heldAttempts = 10
+	var (
+		mu       sync.Mutex
+		attempts int
+	)
+	f := newForkCLIParkFixture(t, forkCLINotesOptions(t, func(ctx context.Context, tx forkdb.Store, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		attempts++
+		if attempts < heldAttempts {
+			return forkCLIBusyClaim(ctx, tx, arg)
+		}
+		// The other worker's write commits with the outcome it recorded.
+		if _, err := tx.WriteChatNote(ctx, forkdb.WriteChatNoteParams{
+			ChatID: arg.ChatID, Path: "a.md", Content: "from the other worker", MaxNotes: 10,
+		}); err != nil {
+			return forkdb.ChatNestedCall{}, err
+		}
+		return forkCLIReplayClaim(ctx, tx, arg, "written by the other worker")
+	}))
+	f.wait(t, database.ChatStatusWaiting)
+
+	results := f.literalResults(t)
+	require.Len(t, results, 2)
+	for _, got := range results {
+		require.Equal(t, forkclitool.ExitOK, got.ExitCode, got.Output)
+	}
+	require.Contains(t, results[0].Output, "written by the other worker")
+	require.Contains(t, results[1].Output, "from the other worker")
 	mu.Lock()
-	overlap := freedAt.Sub(metAt)
-	mu.Unlock()
-	billed := time.Duration(usage[0].BilledMs) * time.Millisecond
-	require.Equal(t, 2, usage[0].BilledCalls, "the replay is not billed")
-	// Both reads ran through the whole overlap.
-	require.GreaterOrEqual(t, usage[0].BilledMs, overlap.Milliseconds())
-	// A sum of the two runs, or a billed wait, is at least twice the
-	// overlap.
-	require.Less(t, billed, 2*overlap, "billed %s, overlap %s", billed, overlap)
+	defer mu.Unlock()
+	require.Equal(t, heldAttempts, attempts)
+}
+
+// TestForkCLILiteralStepBusySerialInterrupt interrupts a notes read that
+// waits for a notes write whose claim another worker holds. Both calls
+// end with the interrupt result, and the read never runs.
+func TestForkCLILiteralStepBusySerialInterrupt(t *testing.T) {
+	t.Parallel()
+	f := newForkCLIParkFixture(t, forkCLINotesOptions(t, forkCLIBusyClaim))
+	readRow := func() (forkdb.ChatNestedCall, bool) {
+		for _, row := range f.controlRows(t) {
+			if strings.Contains(string(row.Input.RawMessage), `"read"`) {
+				return row, true
+			}
+		}
+		return forkdb.ChatNestedCall{}, false
+	}
+	testutil.Eventually(f.ctx, t, func(context.Context) bool {
+		_, ok := readRow()
+		return ok
+	}, testutil.IntervalFast)
+	chat, err := f.store.db.GetChatByID(f.ctx, f.chat.ID)
+	require.NoError(t, err)
+	_, _, err = f.server.InterruptChat(f.ctx, chat)
+	require.NoError(t, err)
+
+	f.wait(t, database.ChatStatusWaiting)
+	results := f.toolParts(t, codersdk.ChatMessagePartTypeToolResult)
+	require.Len(t, results, 2)
+	for _, result := range results {
+		require.Contains(t, string(result.Result), interruptedToolResultErrorMessage)
+	}
+	row, ok := readRow()
+	require.True(t, ok)
+	require.NotEqual(t, string(forkclitool.EventCompleted), row.State)
+}
+
+// TestForkCLILiteralStepBusyUnrelated sends a literal read whose claim
+// another worker holds, then a read of another file. read_file has no
+// order, so the second read runs while the first one waits.
+func TestForkCLILiteralStepBusyUnrelated(t *testing.T) {
+	t.Parallel()
+	const maxAttempts = 500
+	conn := &forkCLIParityConn{}
+	var (
+		mu       sync.Mutex
+		attempts int
+		ranFirst bool
+	)
+	f := newForkCLIParkFixture(t, forkCLIParkOptions{
+		conn:    conn,
+		ready:   true,
+		control: forkCLIControlScope(),
+		steps: [][]chattest.AnthropicChunk{forkCLICallsStep(
+			forkCLIBashStep(t, forkCLILiteralRead),
+			forkCLIBashStep(t, "coder tool read_file --path /tmp/b.txt"),
+		)},
+		wrap: func(db database.Store) database.Store {
+			return forkCLIControlFailStore{Store: db, nested: func(ctx context.Context, tx forkdb.Store, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+				if !strings.Contains(string(arg.Input.RawMessage), "/tmp/a.txt") {
+					return tx.InsertChatNestedCall(ctx, arg)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				attempts++
+				if slices.Contains(conn.recorded(), "read /tmp/b.txt") {
+					ranFirst = true
+					return forkCLIReplayClaim(ctx, tx, arg, "replayed contents")
+				}
+				if attempts >= maxAttempts {
+					return forkCLIReplayClaim(ctx, tx, arg, "replayed contents")
+				}
+				return forkCLIBusyClaim(ctx, tx, arg)
+			}}
+		},
+	})
+	f.wait(t, database.ChatStatusWaiting)
+
+	results := f.literalResults(t)
+	require.Len(t, results, 2)
+	for _, got := range results {
+		require.Equal(t, forkclitool.ExitOK, got.ExitCode, got.Output)
+	}
+	require.Contains(t, results[0].Output, "replayed contents")
+	require.Equal(t, []string{"read /tmp/b.txt"}, conn.recorded())
+	mu.Lock()
+	defer mu.Unlock()
+	require.True(t, ranFirst, "the second read waited for the busy one")
+}
+
+// TestForkCLILiteralStepBillingPostHook bills a literal read whose post
+// tool use hook is slow. The bash call bills only the inner run, as a
+// native call does not bill its hooks.
+func TestForkCLILiteralStepBillingPostHook(t *testing.T) {
+	t.Parallel()
+	const hookDelay = 500 * time.Millisecond
+	f := newForkCLIParkFixture(t, forkCLIParkOptions{
+		conn:    &forkCLIParityConn{},
+		ready:   true,
+		control: forkCLIControlScope(),
+		steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLILiteralRead)},
+		respondAll: func(event forkCLIHookEvent) (int, string) {
+			// The step bills on the server's real clock, so the hook
+			// takes real time.
+			if event.Type == agenthooks.EventPostToolUse && event.ToolName == forkCLIReadFileTool {
+				<-time.After(hookDelay)
+			}
+			return http.StatusOK, "{}"
+		},
+	})
+	f.wait(t, database.ChatStatusWaiting)
+
+	require.Equal(t, forkclitool.ExitOK, f.literalResult(t).ExitCode)
+	require.Equal(t, forkCLILiteralEvents, f.toolEvents())
+	// A read that bills under a millisecond records no usage row.
+	usage := f.batchUsage(t)
+	require.LessOrEqual(t, len(usage), 1)
+	for _, got := range usage {
+		require.Equal(t, 1, got.BilledCalls)
+		require.Less(t, got.BilledMs, hookDelay.Milliseconds())
+	}
 }
