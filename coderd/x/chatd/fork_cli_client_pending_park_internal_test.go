@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
@@ -20,6 +21,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/coderd/webpush"
@@ -45,8 +47,10 @@ type forkCLIParkOptions struct {
 	other bool
 	// wrap wraps the store of the server.
 	wrap func(database.Store) database.Store
-	// shell is the shell of the turn, detached when empty.
-	shell forkCLIShellState
+	// ready makes the workspace that conn binds ready: its latest build
+	// started and its agent is connected, so the server's shell state of
+	// the turn is ready. Without it a bound chat's shell is unknown.
+	ready bool
 	// control runs the turn's server control actions with this journal
 	// scope, and the turn's tools bind under forkCLIBuiltinOnly.
 	control *forkCLIJournalScope
@@ -134,6 +138,10 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 		server.agentConnFn = func(context.Context, uuid.UUID) (workspacesdk.AgentConn, func(), error) {
 			return opts.conn, func() {}, nil
 		}
+		if opts.ready {
+			forkCLIMakeReady(t, db, build, agent)
+			server.agentInactiveDisconnectTimeout = time.Hour
+		}
 	}
 	trigger, consumer := newForkCLIHookTrigger(t, opts.respond)
 	if opts.respondAll != nil {
@@ -161,15 +169,11 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 				env.Tools = append(env.Tools, other)
 				env.ActiveTools = append(env.ActiveTools, other.name)
 			}
-			shell := opts.shell
-			if shell == "" {
-				shell = forkCLIShellDetached
-			}
 			admit := opts.admit
 			if admit == nil {
 				admit = func(forkCLIShellInput) error { return nil }
 			}
-			turn := &forkCLITurn{snap: snap, shell: shell, admit: admit}
+			turn := &forkCLITurn{snap: snap, admit: admit}
 			if opts.control != nil {
 				if opts.wrapControl != nil {
 					tools := make([]fantasy.AgentTool, len(unprojected.Tools))
@@ -504,7 +508,7 @@ func TestForkCLIClientPendingParkRefusals(t *testing.T) {
 		steps func(t *testing.T) []chattest.AnthropicChunk
 		other bool
 		// shell is the shell of the turn, detached when empty.
-		shell forkCLIShellState
+		ready bool
 		// respond is the pre hook, nil for "{}".
 		respond func(t *testing.T) func(forkCLIHookEvent) (int, string)
 		text    string
@@ -541,7 +545,7 @@ func TestForkCLIClientPendingParkRefusals(t *testing.T) {
 	}, {
 		name:  "Rewrite",
 		steps: func(t *testing.T) []chattest.AnthropicChunk { return forkCLIBashStep(t, forkCLIEnterCommand) },
-		shell: forkCLIShellReady,
+		ready: true,
 		respond: func(t *testing.T) func(forkCLIHookEvent) (int, string) {
 			override := forkCLIAllowOverride(forkCLIOverrideCommand(t, "ls"))
 			return func(forkCLIHookEvent) (int, string) { return 200, override }
@@ -554,7 +558,10 @@ func TestForkCLIClientPendingParkRefusals(t *testing.T) {
 			opts := forkCLIParkOptions{
 				steps: [][]chattest.AnthropicChunk{tc.steps(t)},
 				other: tc.other,
-				shell: tc.shell,
+				ready: tc.ready,
+			}
+			if tc.ready {
+				opts.conn = &forkCLIParityConn{}
 			}
 			if tc.respond != nil {
 				opts.respond = tc.respond(t)
@@ -722,7 +729,7 @@ func TestForkCLITurnGate(t *testing.T) {
 	ctx := testutil.Context(t, testutil.WaitShort)
 	tools := []fantasy.AgentTool{newForkCLITestTool("other")}
 
-	env, err := (&Server{}).forkWithCLITurn(ctx, turnEnvironment{Tools: tools})
+	env, err := (&Server{}).forkWithCLITurn(ctx, nil, turnEnvironment{Tools: tools})
 	require.NoError(t, err)
 	require.Nil(t, env.forkCLI)
 	require.Equal(t, tools, env.Tools)
@@ -738,7 +745,20 @@ func TestForkCLITurnGate(t *testing.T) {
 	failing := &Server{forkCLITurnSource: func(context.Context, *turnEnvironment) (*forkCLITurn, error) {
 		return nil, xerrors.New("no turn")
 	}}
-	_, err = failing.forkWithCLITurn(ctx, turnEnvironment{cleanup: func() { cleaned = true }})
+	_, err = failing.forkWithCLITurn(ctx, nil, turnEnvironment{cleanup: func() { cleaned = true }})
 	require.Error(t, err)
 	require.True(t, cleaned)
+}
+
+// forkCLIMakeReady completes the start build's job and connects its agent.
+func forkCLIMakeReady(t *testing.T, db database.Store, build database.WorkspaceBuild, agent database.WorkspaceAgent) {
+	t.Helper()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	now := dbtime.Now()
+	require.NoError(t, db.UpdateProvisionerJobWithCompleteByID(ctx, database.UpdateProvisionerJobWithCompleteByIDParams{
+		ID: build.JobID, UpdatedAt: now, CompletedAt: sql.NullTime{Time: now, Valid: true},
+	}))
+	require.NoError(t, db.UpdateWorkspaceAgentConnectionByID(ctx, database.UpdateWorkspaceAgentConnectionByIDParams{
+		ID: agent.ID, FirstConnectedAt: sql.NullTime{Time: now, Valid: true}, LastConnectedAt: sql.NullTime{Time: now, Valid: true}, UpdatedAt: now,
+	}))
 }

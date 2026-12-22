@@ -89,7 +89,6 @@ func TestForkCLIPreflightShellStates(t *testing.T) {
 		}, refusals: map[string]string{"Script": string(forkclitool.ErrorUsage), "WorkspaceTool": "read_file needs a shell"}},
 		{name: "Detached", shell: forkCLIShellDetached, refusals: forkCLIShellRefusals("unavailable: this chat has no workspace attached, so bash runs only literal coder tool commands that need no shell")},
 		{name: "Stopped", shell: forkCLIShellStopped, refusals: forkCLIShellRefusals("unavailable: the workspace is stopped")},
-		{name: "Outdated", shell: forkCLIShellOutdated, refusals: forkCLIShellRefusals("version_mismatch: the workspace agent does not support " + forkclitool.Version)},
 		{name: "Unknown", shell: forkCLIShellUnknown, refusals: forkCLIShellRefusals("unavailable: the workspace shell is not available")},
 		{name: "Unrecognized", shell: forkCLIShellState("ready "), refusals: forkCLIShellRefusals("unavailable: the workspace shell is not available")},
 	}
@@ -166,7 +165,6 @@ func TestForkCLIPreflightBootstrapRefusals(t *testing.T) {
 	}{
 		{name: "Detached", shell: forkCLIShellDetached, text: "unavailable: this chat has no workspace attached"},
 		{name: "Stopped", shell: forkCLIShellStopped, text: "unavailable: the workspace is stopped"},
-		{name: "Outdated", shell: forkCLIShellOutdated, text: "version_mismatch: the workspace agent does not support " + forkclitool.Version},
 		{name: "Unknown", shell: forkCLIShellUnknown, text: "unavailable: the workspace shell is not available"},
 	}
 	commands := []struct {
@@ -278,12 +276,12 @@ func TestForkCLIPreflightRewrite(t *testing.T) {
 		// literal list_templates call keeps its own refusal, which a shell
 		// would not fix.
 		{name: "BootstrapToBackground", shell: forkCLIShellStopped, command: "coder tool list_templates", override: `{"command":"coder tool list_templates","run_in_background":true}`, refusal: "standalone_required: list_templates must run in the foreground; omit async_after_ms 0"},
-		{name: "BootstrapToBadFlag", shell: forkCLIShellOutdated, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --bogus x"}`, refusal: "usage: the tool's flags are not valid"},
+		{name: "BootstrapToBadFlag", shell: forkCLIShellUnknown, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --bogus x"}`, refusal: "usage: the tool's flags are not valid"},
 		{name: "BootstrapToInvalidInput", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --page x"}`, refusal: "usage: the tool's flags are not valid"},
 		{name: "BootstrapToWrongType", shell: forkCLIShellUnknown, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --json '{\"page\":\"x\"}'"}`, refusal: "invalid_input: list_templates input does not match its schema; run coder tool list_templates --help"},
 		// Input from stdin or a file needs a shell.
 		{name: "BootstrapToStdin", shell: forkCLIShellStopped, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --json -"}`, refusal: "unavailable: the workspace is stopped"},
-		{name: "BootstrapToFile", shell: forkCLIShellOutdated, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --json @in.json"}`, refusal: "version_mismatch: the workspace agent does not support"},
+		{name: "BootstrapToFile", shell: forkCLIShellUnknown, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --json @in.json"}`, refusal: "unavailable: the workspace shell is not available"},
 		{name: "BootstrapToPolicyDenied", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool list_templates # curl"}`, refusal: "network tools are not allowed"},
 		{
 			name: "BootstrapInput", shell: forkCLIShellDetached, command: "coder tool list_templates --query a",

@@ -90,8 +90,7 @@ func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShell
 
 // admitShell is admitForeground with the reason a turn that offers a shell
 // cannot use it. A call that a ready shell would take as a script is refused
-// with the state of the workspace shell, so an old agent gets an explicit
-// compatibility message. The ready decision only picks the message and
+// with the state of the workspace shell. The ready decision only picks the message and
 // admits nothing. Discovery, control actions and bootstrap calls, which
 // need no shell, are decided as before. A literal bootstrap call that is
 // refused keeps its own refusal, because a shell would not fix it.
@@ -107,8 +106,8 @@ func (s *forkCLISnapshot) admitShell(shell forkCLIShellState, input forkCLIShell
 }
 
 // bootstrapCandidate reports whether input is one literal call of the
-// bootstrap tool that admitForeground decides without a shell: the bound,
-// listed and active built-in list_templates, with --json read from neither
+// bootstrap tool that admitForeground decides without a shell: a bound,
+// listed and active built-in bootstrap tool, with --json read from neither
 // stdin nor a file. It admits nothing.
 func (s *forkCLISnapshot) bootstrapCandidate(input forkCLIShellInput) bool {
 	invocation, err := forkclicommand.ParseInvocation(input.Command)
@@ -155,9 +154,6 @@ func (p forkCLIReadProbe) Read([]byte) (int, error) {
 func forkCLINoShellError(shell forkCLIShellState) *forkclitool.Error {
 	const rest = ", so bash runs only literal coder tool commands that need no shell"
 	switch shell {
-	case forkCLIShellOutdated:
-		return forkclitool.NewError(forkclitool.ErrorVersionMismatch,
-			"the workspace agent does not support "+forkclitool.Version+rest)
 	case forkCLIShellStopped:
 		return forkclitool.NewError(forkclitool.ErrorUnavailable, "the workspace is stopped"+rest)
 	case forkCLIShellDetached:

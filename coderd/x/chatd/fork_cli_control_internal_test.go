@@ -162,7 +162,7 @@ func TestForkCLIControlBootstrap(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
 	c := newForkCLIControlFixture(t, func(event forkCLIHookEvent) (int, string) {
-		if event.ToolName != forkCLIBootstrapTool {
+		if event.ToolName != forkCLIListTemplates {
 			return http.StatusOK, "{}"
 		}
 		return http.StatusOK, forkCLIAllowOverride(`{"query":"b"}`)
@@ -173,7 +173,7 @@ func TestForkCLIControlBootstrap(t *testing.T) {
 	require.NoError(t, out.Err)
 	require.True(t, out.claimed)
 	require.Equal(t, forkclitool.CallCompleted, out.Result.Status)
-	require.Equal(t, []string{`{"query":"b"}`}, c.tool(forkCLIBootstrapTool).calls())
+	require.Equal(t, []string{`{"query":"b"}`}, c.tool(forkCLIListTemplates).calls())
 	require.Equal(t, `{"query":"a"}`, c.consumer.recorded()[0].Input)
 }
 
@@ -222,7 +222,7 @@ func TestForkCLIControlRefuses(t *testing.T) {
 			call.Call.Input = forkCLIShellJSON(t, `coder tool create_workspace && echo ok`)
 		}},
 		{name: "OtherTool", code: forkclitool.ErrorUnavailable, edit: func(_ *testing.T, _ forkCLIControlFixture, call *forkCLIControlCall) {
-			call.ToolID = "builtin:" + forkCLIBootstrapTool
+			call.ToolID = "builtin:" + forkCLIListTemplates
 		}},
 		{name: "BadInput", code: forkclitool.ErrorInvalidInput, edit: func(_ *testing.T, _ forkCLIControlFixture, call *forkCLIControlCall) {
 			call.Call.Input = `{"command":1}`

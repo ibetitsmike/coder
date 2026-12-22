@@ -21,7 +21,6 @@ const (
 	forkCLIShellReady    forkCLIShellState = "ready"
 	forkCLIShellDetached forkCLIShellState = "detached"
 	forkCLIShellStopped  forkCLIShellState = "stopped"
-	forkCLIShellOutdated forkCLIShellState = "outdated"
 )
 
 type forkCLIForegroundKind int
@@ -40,16 +39,16 @@ const (
 	// forkCLIForegroundControl is one literal call of a tool that must be
 	// the only foreground command of the bash call.
 	forkCLIForegroundControl
-	// forkCLIForegroundBootstrap is one literal list_templates call that the
-	// server answers in the foreground when the turn has no shell, so a
-	// chat without a workspace can find a template to create one. It has no
-	// caller yet.
+	// forkCLIForegroundBootstrap is one literal call of a bootstrap tool
+	// that the server answers in the foreground when the turn has no shell,
+	// so a chat without a workspace can pick a template to create one.
 	forkCLIForegroundBootstrap
 )
 
-// forkCLIBootstrapTool is the one workspace tool a turn without a shell may
-// call.
-const forkCLIBootstrapTool = "list_templates"
+// forkCLIBootstrapTools are the workspace tools a turn without a shell may
+// call. They read only the templates the server offers the chat's owner, so
+// a chat without a workspace can pick one before create_workspace.
+var forkCLIBootstrapTools = map[string]bool{"list_templates": true, "read_template": true}
 
 // forkCLIControlRoute is where an admitted control action runs.
 type forkCLIControlRoute string
@@ -228,13 +227,12 @@ func (s *forkCLISnapshot) controlRoute(i int) (forkCLIControlRoute, bool) {
 	}
 }
 
-// isBootstrap reports whether entry i is the built-in list_templates and is
-// active. The caller has bound the entry by its unique name and checked that
+// isBootstrap reports whether entry i is an active built-in bootstrap tool. The caller has bound the entry by its unique name and checked that
 // the dispatcher does not refuse it, which refuses a builtin the turn does
 // not offer, a name a client tool shares and a standalone tool.
 func (s *forkCLISnapshot) isBootstrap(i int) bool {
 	entry := s.catalog.Entries[i]
-	return entry.ID == string(forkCLISourceBuiltin)+":"+forkCLIBootstrapTool && !entry.Deferred
+	return forkCLIBootstrapTools[entry.Name] && entry.ID == string(forkCLISourceBuiltin)+":"+entry.Name && !entry.Deferred
 }
 
 // permitsShell reports whether the turn offers exactly one active built-in
