@@ -317,4 +317,5 @@ func TestForkActionRequiredWithMessage(t *testing.T) {
 	raw, err := json.Marshal(empty)
 	require.NoError(t, err)
 	require.NotContains(t, string(raw), "assistant_message_id")
+	require.Contains(t, string(raw), `"tool_calls":[]`)
 }

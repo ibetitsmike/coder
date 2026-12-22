@@ -217,6 +217,8 @@ func TestForkCLIClientPendingPostClaimRejects(t *testing.T) {
 			_, err := c.claim(t, c.chat.ID, *p)
 			require.NoError(t, err)
 		}, want: chatstate.ErrInvalidState, msg: "is claimed"},
+		// A defensive check: no archive path leaves a parked chat archived,
+		// so the test forces the flag.
 		"Archived": {mutate: func(t *testing.T, c forkCLICancelFixture, _ *forkCLIClientPendingCall, _ *uuid.UUID) {
 			store.force(t, c.chat.ID, func(params *database.UpdateChatExecutionStateParams) { params.Archived = true })
 		}, want: ErrChatArchived},
@@ -298,6 +300,9 @@ func TestForkCLIClientPendingPostFinishRejects(t *testing.T) {
 		"NoResult": {claim: true, mutate: func(_ *testing.T, _ forkCLICancelFixture, in *forkCLIFinish) {
 			in.results = nil
 		}, want: chatstate.ErrToolResultMissing},
+		// A defensive check: no archive path keeps the claim and the row, so
+		// the test forces the flag. TestForkCLIClientPendingRecoveryArchive
+		// covers the archive that ArchiveChat runs.
 		"Archived": {claim: true, mutate: func(t *testing.T, c forkCLICancelFixture, _ *forkCLIFinish) {
 			store.force(t, c.chat.ID, func(params *database.UpdateChatExecutionStateParams) { params.Archived = true })
 		}, want: ErrChatArchived},
