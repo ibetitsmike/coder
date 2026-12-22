@@ -7,8 +7,10 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
@@ -20,6 +22,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/coderd/webpush"
@@ -45,8 +48,14 @@ type forkCLIParkOptions struct {
 	other bool
 	// wrap wraps the store of the server.
 	wrap func(database.Store) database.Store
-	// shell is the shell of the turn, detached when empty.
-	shell forkCLIShellState
+	// ready makes the workspace that conn binds ready: its latest start
+	// build succeeded, so the server's shell state of the turn is ready.
+	// Without it a bound chat's build is pending and its shell is
+	// building.
+	ready bool
+	// agent is the connection state of the bound agent's row. The shell
+	// state ignores it, and conn decides the connection.
+	agent forkCLIAgentStatus
 	// control runs the turn's server control actions with this journal
 	// scope, and the turn's tools bind under forkCLIBuiltinOnly.
 	control *forkCLIJournalScope
@@ -70,6 +79,8 @@ type forkCLIParkOptions struct {
 	seed func(store database.Store, org database.Organization, model database.ChatModelConfig)
 	// onStream runs before the model answers streaming request i.
 	onStream func(i int)
+	// setup configures the server before it starts.
+	setup func(server *Server, db database.Store, user database.User, org database.Organization)
 }
 
 // forkCLIParkFixture is a running server with a mock model, a hook
@@ -125,6 +136,9 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 	if opts.seed != nil {
 		opts.seed(db, org, model)
 	}
+	if opts.setup != nil {
+		opts.setup(server, db, user, org)
+	}
 	var workspaceID, buildID, agentID uuid.NullUUID
 	if opts.conn != nil {
 		workspace, build, agent := seedWorkspaceBinding(t, db, user.ID)
@@ -133,6 +147,10 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 		agentID = uuid.NullUUID{UUID: agent.ID, Valid: true}
 		server.agentConnFn = func(context.Context, uuid.UUID) (workspacesdk.AgentConn, func(), error) {
 			return opts.conn, func() {}, nil
+		}
+		if opts.ready {
+			forkCLIMakeReady(t, db, build, agent, opts.agent)
+			server.agentInactiveDisconnectTimeout = time.Hour
 		}
 	}
 	trigger, consumer := newForkCLIHookTrigger(t, opts.respond)
@@ -161,15 +179,11 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 				env.Tools = append(env.Tools, other)
 				env.ActiveTools = append(env.ActiveTools, other.name)
 			}
-			shell := opts.shell
-			if shell == "" {
-				shell = forkCLIShellDetached
-			}
 			admit := opts.admit
 			if admit == nil {
 				admit = func(forkCLIShellInput) error { return nil }
 			}
-			turn := &forkCLITurn{snap: snap, shell: shell, admit: admit}
+			turn := &forkCLITurn{snap: snap, admit: admit}
 			if opts.control != nil {
 				if opts.wrapControl != nil {
 					tools := make([]fantasy.AgentTool, len(unprojected.Tools))
@@ -504,7 +518,7 @@ func TestForkCLIClientPendingParkRefusals(t *testing.T) {
 		steps func(t *testing.T) []chattest.AnthropicChunk
 		other bool
 		// shell is the shell of the turn, detached when empty.
-		shell forkCLIShellState
+		ready bool
 		// respond is the pre hook, nil for "{}".
 		respond func(t *testing.T) func(forkCLIHookEvent) (int, string)
 		text    string
@@ -541,7 +555,7 @@ func TestForkCLIClientPendingParkRefusals(t *testing.T) {
 	}, {
 		name:  "Rewrite",
 		steps: func(t *testing.T) []chattest.AnthropicChunk { return forkCLIBashStep(t, forkCLIEnterCommand) },
-		shell: forkCLIShellReady,
+		ready: true,
 		respond: func(t *testing.T) func(forkCLIHookEvent) (int, string) {
 			override := forkCLIAllowOverride(forkCLIOverrideCommand(t, "ls"))
 			return func(forkCLIHookEvent) (int, string) { return 200, override }
@@ -554,7 +568,10 @@ func TestForkCLIClientPendingParkRefusals(t *testing.T) {
 			opts := forkCLIParkOptions{
 				steps: [][]chattest.AnthropicChunk{tc.steps(t)},
 				other: tc.other,
-				shell: tc.shell,
+				ready: tc.ready,
+			}
+			if tc.ready {
+				opts.conn = &forkCLIParityConn{}
 			}
 			if tc.respond != nil {
 				opts.respond = tc.respond(t)
@@ -722,7 +739,7 @@ func TestForkCLITurnGate(t *testing.T) {
 	ctx := testutil.Context(t, testutil.WaitShort)
 	tools := []fantasy.AgentTool{newForkCLITestTool("other")}
 
-	env, err := (&Server{}).forkWithCLITurn(ctx, turnEnvironment{Tools: tools})
+	env, err := (&Server{}).forkWithCLITurn(ctx, nil, turnEnvironment{Tools: tools})
 	require.NoError(t, err)
 	require.Nil(t, env.forkCLI)
 	require.Equal(t, tools, env.Tools)
@@ -738,7 +755,56 @@ func TestForkCLITurnGate(t *testing.T) {
 	failing := &Server{forkCLITurnSource: func(context.Context, *turnEnvironment) (*forkCLITurn, error) {
 		return nil, xerrors.New("no turn")
 	}}
-	_, err = failing.forkWithCLITurn(ctx, turnEnvironment{cleanup: func() { cleaned = true }})
+	_, err = failing.forkWithCLITurn(ctx, nil, turnEnvironment{cleanup: func() { cleaned = true }})
 	require.Error(t, err)
 	require.True(t, cleaned)
+
+	// A failed read of the shell state fails the turn and releases the
+	// environment too.
+	cleaned = false
+	readErr := xerrors.New("boom")
+	var builds atomic.Int32
+	unread := &Server{
+		db: forkCLIShellStore{builds: &builds, err: readErr},
+		forkCLITurnSource: func(context.Context, *turnEnvironment) (*forkCLITurn, error) {
+			return &forkCLITurn{}, nil
+		},
+	}
+	chat := database.Chat{ID: uuid.New(), WorkspaceID: uuid.NullUUID{UUID: uuid.New(), Valid: true}}
+	workspace := &turnWorkspaceContext{server: unread, chatStateMu: &sync.Mutex{}, currentChat: &chat}
+	_, err = unread.forkWithCLITurn(ctx, workspace, turnEnvironment{cleanup: func() { cleaned = true }})
+	require.ErrorIs(t, err, readErr)
+	require.True(t, cleaned)
+	require.Equal(t, int32(1), builds.Load())
+}
+
+// forkCLIAgentStatus is the connection state of an agent row.
+type forkCLIAgentStatus int
+
+const (
+	forkCLIAgentConnected forkCLIAgentStatus = iota
+	forkCLIAgentDisconnected
+	forkCLIAgentConnecting
+)
+
+// forkCLIMakeReady completes the start build's job and sets the agent row
+// to status.
+func forkCLIMakeReady(t *testing.T, db database.Store, build database.WorkspaceBuild, agent database.WorkspaceAgent, status forkCLIAgentStatus) {
+	t.Helper()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	now := dbtime.Now()
+	at := func(at time.Time) sql.NullTime { return sql.NullTime{Time: at, Valid: true} }
+	require.NoError(t, db.UpdateProvisionerJobWithCompleteByID(ctx, database.UpdateProvisionerJobWithCompleteByIDParams{
+		ID: build.JobID, UpdatedAt: now, CompletedAt: at(now),
+	}))
+	connection := database.UpdateWorkspaceAgentConnectionByIDParams{ID: agent.ID, UpdatedAt: now}
+	switch status {
+	case forkCLIAgentConnected:
+		connection.FirstConnectedAt, connection.LastConnectedAt = at(now), at(now)
+	case forkCLIAgentDisconnected:
+		connection.FirstConnectedAt, connection.LastConnectedAt = at(now.Add(-time.Hour)), at(now.Add(-time.Hour))
+		connection.DisconnectedAt = at(now)
+	case forkCLIAgentConnecting:
+	}
+	require.NoError(t, db.UpdateWorkspaceAgentConnectionByID(ctx, connection))
 }

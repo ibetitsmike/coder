@@ -1107,7 +1107,7 @@ func (p *Server) buildTurnEnvironment(
 		refreshedChat = chat
 	}
 
-	return p.forkWithCLITurn(ctx, turnEnvironment{
+	return p.forkWithCLITurn(ctx, &workspaceCtx, turnEnvironment{
 		Chat:                 refreshedChat,
 		Messages:             input.Messages,
 		PromptRows:           promptRows,

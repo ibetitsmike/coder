@@ -17,8 +17,8 @@ import (
 // forkCLITurn is the CLI runtime of one generation step: the snapshot of
 // the turn's tools, the server's shell state and the turn's shell policy.
 // A turn without it runs every tool call, bash included, on the upstream
-// path. Nothing in production sets it yet, so ordinary chats never reach
-// the fork path of the generation step.
+// path. Only forkCLITurnSource sets it, and nothing in production sets the
+// source yet, so ordinary chats never reach the fork path of the step.
 type forkCLITurn struct {
 	snap  *forkCLISnapshot
 	shell forkCLIShellState
@@ -33,8 +33,10 @@ type forkCLITurn struct {
 }
 
 // forkWithCLITurn sets the CLI runtime of the step on env. Without a source
-// it returns env as it is, so the step costs no query and no hook.
-func (p *Server) forkWithCLITurn(ctx context.Context, env turnEnvironment) (turnEnvironment, error) {
+// it returns env as it is, so the step costs no query and no hook. The
+// shell state of a turn is always the server's, from forkCLIShell, so a
+// source cannot claim a shell the server has not seen.
+func (p *Server) forkWithCLITurn(ctx context.Context, workspace *turnWorkspaceContext, env turnEnvironment) (turnEnvironment, error) {
 	if p.forkCLITurnSource == nil {
 		return env, nil
 	}
@@ -44,6 +46,16 @@ func (p *Server) forkWithCLITurn(ctx context.Context, env turnEnvironment) (turn
 			env.cleanup()
 		}
 		return turnEnvironment{}, err
+	}
+	if turn != nil {
+		shell, err := p.forkCLIShell(ctx, workspace)
+		if err != nil {
+			if env.cleanup != nil {
+				env.cleanup()
+			}
+			return turnEnvironment{}, err
+		}
+		turn.shell = shell
 	}
 	env.forkCLI = turn
 	return env, nil

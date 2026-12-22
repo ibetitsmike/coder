@@ -27,7 +27,7 @@ import (
 	"github.com/coder/coder/v2/testutil"
 )
 
-const forkCLIControlCommand = "coder tool " + forkCLIBootstrapTool + " --query go"
+const forkCLIControlCommand = "coder tool " + forkCLIListTemplates + " --query go"
 
 // forkCLIControlScope renews fast, so a busy call is retried soon.
 func forkCLIControlScope() *forkCLIJournalScope {
@@ -75,8 +75,8 @@ func forkCLIToolEvent(kind agenthooks.EventType, tool string) string {
 
 var forkCLIControlEvents = []string{
 	forkCLIToolEvent(agenthooks.EventPreToolUse, chattool.ExecuteToolName),
-	forkCLIToolEvent(agenthooks.EventPreToolUse, forkCLIBootstrapTool),
-	forkCLIToolEvent(agenthooks.EventPostToolUse, forkCLIBootstrapTool),
+	forkCLIToolEvent(agenthooks.EventPreToolUse, forkCLIListTemplates),
+	forkCLIToolEvent(agenthooks.EventPostToolUse, forkCLIListTemplates),
 	forkCLIToolEvent(agenthooks.EventPostToolUse, chattool.ExecuteToolName),
 }
 
@@ -91,7 +91,7 @@ func (f *forkCLIParkFixture) requireControlRow(t *testing.T, state forkclitool.E
 	row := rows[0]
 	require.Equal(t, calls[0].ToolCallID, row.ProviderCallID)
 	require.Equal(t, forkCLIControlRequestID(f.chat.ID, row.AssistantMessageID, row.ProviderCallID), row.RequestID)
-	require.Equal(t, "builtin:"+forkCLIBootstrapTool, row.ToolID)
+	require.Equal(t, "builtin:"+forkCLIListTemplates, row.ToolID)
 	require.Equal(t, string(state), row.State)
 }
 
@@ -139,7 +139,7 @@ func TestForkCLIControlStepToolCallID(t *testing.T) {
 		control: forkCLIControlScope(),
 		steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIControlCommand)},
 		wrapControl: func(tool fantasy.AgentTool) fantasy.AgentTool {
-			if tool.Info().Name != forkCLIBootstrapTool {
+			if tool.Info().Name != forkCLIListTemplates {
 				return tool
 			}
 			return forkCLIControlIDTool{AgentTool: tool, ids: ids}
@@ -156,7 +156,7 @@ func TestForkCLIControlStepToolCallID(t *testing.T) {
 // left: the inner pre hook sees the rewritten input.
 func TestForkCLIControlStepRewrite(t *testing.T) {
 	t.Parallel()
-	override := forkCLIAllowOverride(forkCLIOverrideCommand(t, "coder tool "+forkCLIBootstrapTool+" --query b"))
+	override := forkCLIAllowOverride(forkCLIOverrideCommand(t, "coder tool "+forkCLIListTemplates+" --query b"))
 	f := newForkCLIParkFixture(t, forkCLIParkOptions{
 		control: forkCLIControlScope(),
 		steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIControlCommand)},
@@ -183,7 +183,7 @@ func TestForkCLIControlStepInnerDeny(t *testing.T) {
 		control: forkCLIControlScope(),
 		steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIControlCommand)},
 		respondAll: func(event forkCLIHookEvent) (int, string) {
-			if event.Type == agenthooks.EventPreToolUse && event.ToolName == forkCLIBootstrapTool {
+			if event.Type == agenthooks.EventPreToolUse && event.ToolName == forkCLIListTemplates {
 				return http.StatusOK, `{"permission":{"decision":"deny","reason":"no templates for you"}}`
 			}
 			return http.StatusOK, "{}"
@@ -195,7 +195,7 @@ func TestForkCLIControlStepInnerDeny(t *testing.T) {
 	text := promptLoadRequestText(t, streams[1])
 	require.Contains(t, text, "no templates for you")
 	require.NotContains(t, text, "No templates are available")
-	require.NotContains(t, f.toolEvents(), forkCLIToolEvent(agenthooks.EventPostToolUse, forkCLIBootstrapTool))
+	require.NotContains(t, f.toolEvents(), forkCLIToolEvent(agenthooks.EventPostToolUse, forkCLIListTemplates))
 }
 
 // TestForkCLIControlStepHookTurnFailure fails the turn when the bound
@@ -207,7 +207,7 @@ func TestForkCLIControlStepHookTurnFailure(t *testing.T) {
 		control: forkCLIControlScope(),
 		steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIControlCommand)},
 		respondAll: func(event forkCLIHookEvent) (int, string) {
-			if event.Type == agenthooks.EventPostToolUse && event.ToolName == forkCLIBootstrapTool {
+			if event.Type == agenthooks.EventPostToolUse && event.ToolName == forkCLIListTemplates {
 				return http.StatusInternalServerError, ""
 			}
 			return http.StatusOK, "{}"
@@ -397,7 +397,7 @@ func TestForkCLIControlStepInterrupt(t *testing.T) {
 		control: forkCLIControlScope(),
 		steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIControlCommand)},
 		respondAll: func(event forkCLIHookEvent) (int, string) {
-			if event.Type == agenthooks.EventPreToolUse && event.ToolName == forkCLIBootstrapTool && once.CompareAndSwap(false, true) {
+			if event.Type == agenthooks.EventPreToolUse && event.ToolName == forkCLIListTemplates && once.CompareAndSwap(false, true) {
 				close(started)
 				<-release
 			}
@@ -474,7 +474,7 @@ func TestForkCLIControlStepRefusals(t *testing.T) {
 		steps: func(t *testing.T) []chattest.AnthropicChunk {
 			return forkCLITwoCallStep(forkCLIBashStep(t, forkCLIControlCommand), forkCLIBashStep(t, forkCLIControlCommand))
 		},
-		text:  forkCLIBootstrapTool + " runs on the server, so it must be the only tool call of its step. Call it again alone.",
+		text:  forkCLIListTemplates + " runs on the server, so it must be the only tool call of its step. Call it again alone.",
 		count: 2,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -509,5 +509,5 @@ func TestForkCLIControlUnsupported(t *testing.T) {
 		require.Empty(t, forkCLIControlUnsupported(prepared, name))
 	}
 	require.Equal(t, "stopper cannot run from bash yet", forkCLIControlUnsupported(prepared, "stopper"))
-	require.Empty(t, forkCLIControlUnsupported(prepared, forkCLIBootstrapTool))
+	require.Empty(t, forkCLIControlUnsupported(prepared, forkCLIListTemplates))
 }
