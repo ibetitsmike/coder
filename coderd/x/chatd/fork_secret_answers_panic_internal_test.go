@@ -63,21 +63,27 @@ func TestSecretAnswerToolPanic(t *testing.T) {
 	}))
 
 	plain := panicValue{text: "no value here"}
-	tools := f.server.withSecretAnswers(ctx, []fantasy.AgentTool{
-		// write_file gets the value in its input and panics with it.
-		panicTool{name: chattool.WriteFileToolName, panicWith: func(call fantasy.ToolCall) any {
-			return "bad input " + call.Input
-		}},
-		panicMCPTool{panicTool: panicTool{name: "org__lookup", panicWith: func(fantasy.ToolCall) any {
-			return xerrors.Errorf("lookup %q failed", value)
-		}}, id: uuid.New()},
-		panicTool{name: "abort", panicWith: func(fantasy.ToolCall) any { return http.ErrAbortHandler }},
-		panicTool{name: "plain", panicWith: func(fantasy.ToolCall) any { return plain }},
-	}, child)
+	// Each parallel subtest wraps the tools with its own context, because
+	// it can wait for a parallel slot longer than ctx lives.
+	wrap := func(ctx context.Context) []fantasy.AgentTool {
+		return f.server.withSecretAnswers(ctx, []fantasy.AgentTool{
+			// write_file gets the value in its input and panics with it.
+			panicTool{name: chattool.WriteFileToolName, panicWith: func(call fantasy.ToolCall) any {
+				return "bad input " + call.Input
+			}},
+			panicMCPTool{panicTool: panicTool{name: "org__lookup", panicWith: func(fantasy.ToolCall) any {
+				return xerrors.Errorf("lookup %q failed", value)
+			}}, id: uuid.New()},
+			panicTool{name: "abort", panicWith: func(fantasy.ToolCall) any { return http.ErrAbortHandler }},
+			panicTool{name: "plain", panicWith: func(fantasy.ToolCall) any { return plain }},
+		}, child)
+	}
 	writeInput := `{"path":"/a","content":"` + placeholder + `"}`
 
 	t.Run("Scrubbed", func(t *testing.T) {
 		t.Parallel()
+		ctx := chatdTestContext(t)
+		tools := wrap(ctx)
 		require.PanicsWithValue(t, "bad input "+writeInput, func() {
 			_, _ = tools[0].Run(ctx, fantasy.ToolCall{Input: writeInput})
 		})
@@ -88,6 +94,8 @@ func TestSecretAnswerToolPanic(t *testing.T) {
 
 	t.Run("AsIs", func(t *testing.T) {
 		t.Parallel()
+		ctx := chatdTestContext(t)
+		tools := wrap(ctx)
 		require.PanicsWithValue(t, http.ErrAbortHandler, func() {
 			_, _ = tools[2].Run(ctx, fantasy.ToolCall{Input: "{}"})
 		})
@@ -98,6 +106,7 @@ func TestSecretAnswerToolPanic(t *testing.T) {
 
 	t.Run("Goexit", func(t *testing.T) {
 		t.Parallel()
+		ctx := chatdTestContext(t)
 		exiting := f.server.withSecretAnswers(ctx, []fantasy.AgentTool{
 			panicTool{name: "exit", panicWith: func(fantasy.ToolCall) any {
 				runtime.Goexit()
@@ -119,6 +128,8 @@ func TestSecretAnswerToolPanic(t *testing.T) {
 	// result and as the error of the tool span.
 	t.Run("ChatLoop", func(t *testing.T) {
 		t.Parallel()
+		ctx := chatdTestContext(t)
+		tools := wrap(ctx)
 		spans := tracetest.NewSpanRecorder()
 		provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
 		t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
