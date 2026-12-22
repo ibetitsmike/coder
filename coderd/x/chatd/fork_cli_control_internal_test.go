@@ -35,7 +35,10 @@ func newForkCLIControlFixture(t *testing.T, respond func(forkCLIHookEvent) (int,
 	d, tools := newForkCLIForegroundDispatcher(t, extra...)
 	hooks, consumer := newForkCLIHookTrigger(t, respond)
 	d.Hooks = hooks
-	return forkCLIControlFixture{f: newForkCLIJournalFixture(t), d: d, tools: tools, consumer: consumer}
+	f := newForkCLIJournalFixture(t)
+	d.Env.Chat = f.chat
+	d.Scope.ActorID, d.Scope.OrganizationID, d.Scope.ChatID = f.chat.OwnerID, f.chat.OrganizationID, f.chat.ID
+	return forkCLIControlFixture{f: f, d: d, tools: tools, consumer: consumer}
 }
 
 func (c forkCLIControlFixture) call(t *testing.T, command string) forkCLIControlCall {
@@ -164,6 +167,8 @@ func TestForkCLIControlBootstrap(t *testing.T) {
 		}
 		return http.StatusOK, forkCLIAllowOverride(`{"query":"b"}`)
 	})
+	// A turn without a workspace has no grant scope. The chat still binds.
+	c.d.Scope = forkCLIGrantScope{}
 	out := c.d.control(ctx, c.call(t, `coder tool list_templates --query a`))
 	require.NoError(t, out.Err)
 	require.True(t, out.claimed)
@@ -215,6 +220,26 @@ func TestForkCLIControlRefuses(t *testing.T) {
 		}},
 		{name: "NoJournal", code: forkclitool.ErrorInternal, edit: func(_ *testing.T, _ forkCLIControlFixture, call *forkCLIControlCall) {
 			call.Journal = nil
+		}},
+		// The journal key stays valid in the cases below, so only the scope
+		// check keeps the call from claiming a row under it.
+		{name: "OtherChat", code: forkclitool.ErrorInternal, edit: func(_ *testing.T, c forkCLIControlFixture, _ *forkCLIControlCall) {
+			c.d.Env.Chat.ID = uuid.New()
+		}},
+		{name: "NoChat", code: forkclitool.ErrorInternal, edit: func(_ *testing.T, c forkCLIControlFixture, _ *forkCLIControlCall) {
+			c.d.Env.Chat.ID, c.d.Scope.ChatID = uuid.Nil, uuid.Nil
+		}},
+		{name: "OtherScopeChat", code: forkclitool.ErrorInternal, edit: func(_ *testing.T, c forkCLIControlFixture, _ *forkCLIControlCall) {
+			c.d.Scope.ChatID = uuid.New()
+		}},
+		{name: "OtherChatOrganization", code: forkclitool.ErrorInternal, edit: func(_ *testing.T, c forkCLIControlFixture, _ *forkCLIControlCall) {
+			c.d.Env.Chat.OrganizationID = uuid.New()
+		}},
+		{name: "OtherScopeOrganization", code: forkclitool.ErrorInternal, edit: func(_ *testing.T, c forkCLIControlFixture, _ *forkCLIControlCall) {
+			c.d.Scope.OrganizationID = uuid.New()
+		}},
+		{name: "OtherActor", code: forkclitool.ErrorInternal, edit: func(_ *testing.T, c forkCLIControlFixture, _ *forkCLIControlCall) {
+			c.d.Scope.ActorID = uuid.New()
 		}},
 	}
 	for _, tc := range cases {

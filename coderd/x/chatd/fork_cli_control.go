@@ -66,6 +66,12 @@ type forkCLIControlCall struct {
 // the bound tool's name, the run, the post tool use hooks and the record of
 // the outcome. The request ID is forkCLIControlRequestID of the bash call,
 // so a retry replays the recorded outcome and runs no hook.
+//
+// Two limits hold. A replay, such as after a crash between the finish and
+// the step's commit, returns the journal's copy of the result, which is
+// redacted and bounded, not the result the run returned. The bash result
+// carries no client metadata of the inner tool, so a card such as a child
+// chat link must come from the nested call journal (#727).
 func (d *forkCLIDispatcher) control(ctx context.Context, c forkCLIControlCall) forkCLIOutcome {
 	result := forkclitool.CallResult{Version: forkclitool.Version}
 	refuse := func(code forkclitool.ErrorCode, message string) forkCLIOutcome {
@@ -77,8 +83,8 @@ func (d *forkCLIDispatcher) control(ctx context.Context, c forkCLIControlCall) f
 		return refuse(forkclitool.ErrorInvalidInput, "the call is not a bash call")
 	}
 	journal, err := c.Journal.bind()
-	if err == nil && journal.Key.ProviderCallID != c.Call.ToolCallID {
-		err = xerrors.New("the journal scope names another bash call")
+	if err == nil {
+		err = d.controlScopeError(journal, c.Call.ToolCallID)
 	}
 	if err != nil {
 		d.Logger.Warn(ctx, "bind control action journal", slog.Error(err))
@@ -117,6 +123,26 @@ func (d *forkCLIDispatcher) control(ctx context.Context, c forkCLIControlCall) f
 		Billing:      c.Billing,
 		BillingIndex: c.BillingIndex,
 	})
+}
+
+// controlScopeError reports a journal scope that is not the bash call
+// callID of this dispatcher's chat, organization and actor, so a wiring
+// mistake never claims or runs a call under another chat's key.
+func (d *forkCLIDispatcher) controlScopeError(journal *forkCLIJournalScope, callID string) error {
+	key := journal.Key
+	switch {
+	case key.ProviderCallID != callID:
+		return xerrors.New("the journal scope names another bash call")
+	case d.Env.Chat.ID == uuid.Nil || key.ChatID != d.Env.Chat.ID ||
+		d.Scope.ChatID != uuid.Nil && key.ChatID != d.Scope.ChatID:
+		return xerrors.New("the journal scope names another chat")
+	case d.Env.Chat.OrganizationID != uuid.Nil && key.OrganizationID != d.Env.Chat.OrganizationID ||
+		d.Scope.OrganizationID != uuid.Nil && key.OrganizationID != d.Scope.OrganizationID:
+		return xerrors.New("the journal scope names another organization")
+	case d.Scope.ActorID != uuid.Nil && journal.ActorID != d.Scope.ActorID:
+		return xerrors.New("the journal scope names another actor")
+	}
+	return nil
 }
 
 // forkCLIReaddressParts publishes the parts of the inner call, which carry
