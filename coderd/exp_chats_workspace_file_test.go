@@ -427,7 +427,8 @@ func TestPostChatWorkspaceFile(t *testing.T) {
 	t.Run("Success", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
+		// A generation looks up the workspace home for up to 35 seconds.
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 		client, db, api := newChatClientWithAPIAndDatabase(t)
 		firstUser := coderdtest.CreateFirstUser(t, client.Client)
 		_ = createChatModel(t, client)
@@ -495,7 +496,8 @@ func TestPostChatWorkspaceFile(t *testing.T) {
 	t.Run("EmptyCreatedChat", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
+		// A generation looks up the workspace home for up to 35 seconds.
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 		client, db, api := newChatClientWithAPIAndDatabase(t)
 		firstUser := coderdtest.CreateFirstUser(t, client.Client)
 		_ = createChatModel(t, client)
