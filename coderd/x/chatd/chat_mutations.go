@@ -773,6 +773,9 @@ func (p *Server) SubmitToolResults(
 	ctx context.Context,
 	opts SubmitToolResultsOptions,
 ) error {
+	if routed, err := p.forkSubmitClientPending(ctx, opts); routed {
+		return err
+	}
 	var hookSuffix []chatstate.Message
 	if p.hooks.Enabled() {
 		state, err := loadDynamicPostToolUseState(ctx, p.newChatMachine(opts.ChatID), opts)

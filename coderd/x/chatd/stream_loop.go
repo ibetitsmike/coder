@@ -25,6 +25,8 @@ type streamLoop struct {
 	db     database.Store
 	logger slog.Logger
 	state  streamLocalState
+	// Fork: the subscriber, who alone may see a parked client pending call.
+	forkViewer forkStreamViewer
 }
 
 type streamLocalState struct {
@@ -228,7 +230,7 @@ func (l *streamLoop) loadDBSnapshot(ctx context.Context) (streamDBSnapshot, erro
 					return xerrors.Errorf("get requires_action history: %w", err)
 				}
 			}
-			actionRequired, err := l.actionRequiredFromHistory(chat, history)
+			actionRequired, err := l.forkActionRequired(ctx, tx, chat, history)
 			if err != nil {
 				return err
 			}

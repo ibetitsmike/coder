@@ -5356,7 +5356,7 @@ Submits the results of client-executed tool calls that a chat is waiting on, so 
 Use it when the chat is in the `requires_action` status after calling a tool you declared in `unsafe_dynamic_tools`.
 Only the chat owner can submit results.
 Returns `404` if you can't update the chat, and `403` if you can but don't own it or the deployment turns off caller-supplied tools.
-Returns `409` if the chat is not waiting for results, or if `assistant_message_id` names another assistant message than the one waiting.
+Returns `409` if the chat is not waiting for results, if `assistant_message_id` names another assistant message than the one waiting, or if a pending tool call was closed or cannot be answered.
 
 > Body parameter
 
