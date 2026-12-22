@@ -1549,6 +1549,8 @@ type CompleteRequiresActionInput struct {
 	ModelConfigID  uuid.UUID
 	Results        []ToolResultInput
 	SuffixMessages []Message
+	// Fork: see [ForkCheckToolResultsMessage].
+	AssistantMessageID *int64
 }
 
 // CompleteRequiresActionResult is returned by [Tx.CompleteRequiresAction].
@@ -1565,6 +1567,9 @@ func (tx *Tx) CompleteRequiresAction(input CompleteRequiresActionInput) (Complet
 		return CompleteRequiresActionResult{}, err
 	}
 	if err := tx.forkRefuseClientPendingComplete(chat, from); err != nil {
+		return CompleteRequiresActionResult{}, err
+	}
+	if err := ForkCheckToolResultsMessage(tx.ctx, tx.store, chat.ID, input.AssistantMessageID); err != nil {
 		return CompleteRequiresActionResult{}, err
 	}
 	pending, err := pendingDynamicToolCallIDs(tx.ctx, tx.store, chat)

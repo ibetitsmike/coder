@@ -9508,6 +9508,7 @@ var (
 // @Description Use it when the chat is in the `requires_action` status after calling a tool you declared in `unsafe_dynamic_tools`.
 // @Description Only the chat owner can submit results.
 // @Description Returns `404` if you can't update the chat, and `403` if you can but don't own it or the deployment turns off caller-supplied tools.
+// @Description Returns `409` if the chat is not waiting for results, or if `assistant_message_id` names another assistant message than the one waiting.
 // @ID submit-chat-tool-results
 // @Security CoderSessionToken
 // @Tags Chats
@@ -9571,6 +9572,9 @@ func (api *API) postChatToolResults(rw http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if forkRejectInvalidToolResultsMessage(ctx, rw, req) {
+		return
+	}
 
 	// The authoritative status check happens inside SubmitToolResults
 	// under the row lock; that path also surfaces the shared
@@ -9582,6 +9586,8 @@ func (api *API) postChatToolResults(rw http.ResponseWriter, r *http.Request) {
 		UserID:        apiKey.UserID,
 		ModelConfigID: chat.LastModelConfigID,
 		Results:       req.Results,
+		// Fork: see [chatstate.ForkCheckToolResultsMessage].
+		AssistantMessageID: req.AssistantMessageID,
 	})
 	if err != nil {
 		if hookErr, ok := errors.AsType[*dispatch.Error](err); ok {
@@ -9595,6 +9601,8 @@ func (api *API) postChatToolResults(rw http.ResponseWriter, r *http.Request) {
 			httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
 				Message: "Cannot submit tool results to an archived chat.",
 			})
+		case forkWriteToolResultsMessageMismatch(ctx, rw, err):
+			// response already written
 		case errors.As(err, &conflictErr):
 			httpapi.Write(ctx, rw, http.StatusConflict, codersdk.Response{
 				Message: "Chat is not waiting for tool results.",

@@ -812,11 +812,12 @@ func (p *Server) SubmitToolResults(
 			modelConfigID = locked.LastModelConfigID
 		}
 		if _, err := tx.CompleteRequiresAction(chatstate.CompleteRequiresActionInput{
-			Snapshot:       snapshot,
-			CreatedBy:      opts.UserID,
-			ModelConfigID:  modelConfigID,
-			Results:        toolResults,
-			SuffixMessages: hookSuffix,
+			Snapshot:           snapshot,
+			CreatedBy:          opts.UserID,
+			ModelConfigID:      modelConfigID,
+			Results:            toolResults,
+			SuffixMessages:     hookSuffix,
+			AssistantMessageID: opts.AssistantMessageID,
 		}); err != nil {
 			if !errors.Is(err, chatstate.ErrInvalidState) &&
 				locked.Status != database.ChatStatusRequiresAction &&

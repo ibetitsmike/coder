@@ -140,6 +140,9 @@ func loadDynamicPostToolUseState(
 		if err := chatstate.ForkRefuseClientPendingPostToolUse(ctx, store, chat, stepMessageID); err != nil {
 			return err
 		}
+		if err := chatstate.ForkCheckToolResultsMessage(ctx, store, chat.ID, opts.AssistantMessageID); err != nil {
+			return err
+		}
 		toolNames := make(map[string]string, len(pending))
 		for _, call := range pending {
 			toolNames[call.ToolCallID] = call.ToolName

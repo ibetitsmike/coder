@@ -6478,6 +6478,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 ```json
 {
+  "assistant_message_id": 0,
   "tool_calls": [
     {
       "args": "string",
@@ -6490,15 +6491,17 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 ### Properties
 
-| Name         | Type                                                                | Required | Restrictions | Description |
-|--------------|---------------------------------------------------------------------|----------|--------------|-------------|
-| `tool_calls` | array of [codersdk.ChatStreamToolCall](#codersdkchatstreamtoolcall) | false    |              |             |
+| Name                   | Type                                                                | Required | Restrictions | Description                                                                                                                                                                                  |
+|------------------------|---------------------------------------------------------------------|----------|--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `assistant_message_id` | integer                                                             | false    |              | Fork: AssistantMessageID is the ID of the assistant message whose calls ToolCalls lists. Send it back as SubmitToolResultsRequest.AssistantMessageID. It is omitted when ToolCalls is empty. |
+| `tool_calls`           | array of [codersdk.ChatStreamToolCall](#codersdkchatstreamtoolcall) | false    |              |                                                                                                                                                                                              |
 
 ## codersdk.ChatStreamEvent
 
 ```json
 {
   "action_required": {
+    "assistant_message_id": 0,
     "tool_calls": [
       {
         "args": "string",
@@ -17782,6 +17785,7 @@ Deprecated: use `hostname_suffix` instead.|
 
 ```json
 {
+  "assistant_message_id": 0,
   "results": [
     {
       "is_error": true,
@@ -17794,9 +17798,10 @@ Deprecated: use `hostname_suffix` instead.|
 
 ### Properties
 
-| Name      | Type                                                | Required | Restrictions | Description |
-|-----------|-----------------------------------------------------|----------|--------------|-------------|
-| `results` | array of [codersdk.ToolResult](#codersdktoolresult) | false    |              |             |
+| Name                   | Type                                                | Required | Restrictions | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+|------------------------|-----------------------------------------------------|----------|--------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `assistant_message_id` | integer                                             | false    |              | Fork: AssistantMessageID optionally names the assistant message whose tool calls the results answer, as the action_required event sends it. The server refuses the submission with 409 Conflict when that message is not the last assistant message of the chat, so a late submission cannot answer a newer step that reuses a provider tool call ID. It must be positive. When it is absent, the server matches the results by tool_call_id alone against the last assistant message, and a stale submission whose IDs repeat on a newer step is still accepted. |
+| `results`              | array of [codersdk.ToolResult](#codersdktoolresult) | false    |              |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 ## codersdk.SupportConfig
 
