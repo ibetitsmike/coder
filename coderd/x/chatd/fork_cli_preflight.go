@@ -37,7 +37,7 @@ type forkCLIShellPlan struct {
 // cannot turn a script into a control action, a control action into a
 // script or another tool, or move a control action to the background. A
 // bootstrap call has one tool and one route, so keeping its kind keeps
-// both. It has no caller yet.
+// both. forkAdmitCLIStep calls it for a client control action of a step.
 func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShellHooks, shell forkCLIShellState, call fantasy.ToolCallContent) forkCLIShellPlan {
 	policy := hooks.Admit
 	var initial *forkCLIForegroundDecision

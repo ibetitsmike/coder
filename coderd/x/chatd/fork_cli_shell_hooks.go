@@ -31,7 +31,7 @@ const forkCLIShellAsyncAfterDefault = 60 * time.Second
 // through the dispatcher, so every hook runs once per call.
 //
 // The caller must use Pre and Post instead of the generic pre and post tool
-// use hooks for a bash call, never both. It has no caller yet.
+// use hooks for a bash call, never both.
 type forkCLIShellHooks struct {
 	Hooks *chathooks.Trigger
 	Chat  chathooks.Chat

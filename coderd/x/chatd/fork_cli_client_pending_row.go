@@ -97,7 +97,7 @@ func (s *forkCLISnapshot) pendingChat(chatID uuid.UUID) error {
 // the row. The caller must read the history and insert the row in one
 // transaction that fences the history of the chat, for example under
 // GetChatByIDForUpdate, so no step, edit or deletion lands between the read
-// and the insert. It has no caller yet.
+// and the insert.
 func (s *forkCLISnapshot) clientPendingRow(ctx context.Context, db database.Store, chatID uuid.UUID, assistantMessageID int64, call fantasy.ToolCallContent, plan forkCLIShellPlan, now time.Time) (forkdb.InsertChatClientPendingCallParams, error) {
 	if err := s.pendingChat(chatID); err != nil {
 		return forkdb.InsertChatClientPendingCallParams{}, err
@@ -105,6 +105,16 @@ func (s *forkCLISnapshot) clientPendingRow(ctx context.Context, db database.Stor
 	messages, err := db.GetChatMessagesForPromptByChatID(ctx, chatID)
 	if err != nil {
 		return forkdb.InsertChatClientPendingCallParams{}, xerrors.Errorf("get chat history: %w", err)
+	}
+	return s.clientPendingRowFrom(chatID, messages, assistantMessageID, call, plan, now)
+}
+
+// clientPendingRowFrom is clientPendingRow on a history the caller read.
+// Every error it returns is a binding the history or the plan refuses, not
+// a failure of the store.
+func (s *forkCLISnapshot) clientPendingRowFrom(chatID uuid.UUID, messages []database.ChatMessage, assistantMessageID int64, call fantasy.ToolCallContent, plan forkCLIShellPlan, now time.Time) (forkdb.InsertChatClientPendingCallParams, error) {
+	if err := s.pendingChat(chatID); err != nil {
+		return forkdb.InsertChatClientPendingCallParams{}, err
 	}
 	messageID, persisted, err := forkCLIClientPendingOriginal(chatID, messages)
 	if err != nil {

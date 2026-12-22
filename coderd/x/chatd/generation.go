@@ -978,6 +978,9 @@ func (s *taskStarter) generateAssistant(
 	if len(outcome.Step.Content) == 0 {
 		return s.finishGenerationTurn(ctx, machine, input, requireGenerationAttempt(attempt.number))
 	}
+	if handled, err := s.forkGenerateClientPending(ctx, machine, input, prepared, attempt.number, outcome.Step); handled {
+		return err
+	}
 	preflight, err := s.admitStepToolCalls(ctx, input, prepared, outcome.Step.Content)
 	if err != nil {
 		return err
