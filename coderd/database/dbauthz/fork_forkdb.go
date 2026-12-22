@@ -394,6 +394,163 @@ func (f *forkQuerier) GetChatNoteCall(ctx context.Context, arg forkdb.GetChatNot
 	return f.db.GetChatNoteCall(ctx, arg)
 }
 
+// AppendChatNestedCallEvent authorizes as an update of the owning chat.
+func (f *forkQuerier) AppendChatNestedCallEvent(ctx context.Context, arg forkdb.AppendChatNestedCallEventParams) (forkdb.ChatNestedCallEvent, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatNestedCallEvent{}, err
+	}
+	return f.db.AppendChatNestedCallEvent(ctx, arg)
+}
+
+// GetChatNestedCall authorizes through the owning chat.
+func (f *forkQuerier) GetChatNestedCall(ctx context.Context, arg forkdb.GetChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return forkdb.ChatNestedCall{}, err
+	}
+	return f.db.GetChatNestedCall(ctx, arg)
+}
+
+// GetChatNestedCallCursor authorizes through the owning chat.
+func (f *forkQuerier) GetChatNestedCallCursor(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {
+		return 0, err
+	}
+	return f.db.GetChatNestedCallCursor(ctx, chatID)
+}
+
+// GetChatNestedCallForUpdate locks the call for a write, so it authorizes as
+// an update of the owning chat.
+func (f *forkQuerier) GetChatNestedCallForUpdate(ctx context.Context, arg forkdb.GetChatNestedCallForUpdateParams) (forkdb.ChatNestedCall, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatNestedCall{}, err
+	}
+	return f.db.GetChatNestedCallForUpdate(ctx, arg)
+}
+
+// InsertChatNestedCall authorizes as an update of the owning chat.
+func (f *forkQuerier) InsertChatNestedCall(ctx context.Context, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatNestedCall{}, err
+	}
+	return f.db.InsertChatNestedCall(ctx, arg)
+}
+
+// ListChatNestedCallEvents authorizes through the owning chat.
+func (f *forkQuerier) ListChatNestedCallEvents(ctx context.Context, arg forkdb.ListChatNestedCallEventsParams) ([]forkdb.ChatNestedCallEvent, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatNestedCallEvents(ctx, arg)
+}
+
+// ListChatNestedCalls authorizes through the owning chat.
+func (f *forkQuerier) ListChatNestedCalls(ctx context.Context, arg forkdb.ListChatNestedCallsParams) ([]forkdb.ChatNestedCall, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatNestedCalls(ctx, arg)
+}
+
+// ListChatNestedCallsLeaseExpired reads calls of every chat, so it is
+// system-only.
+func (f *forkQuerier) ListChatNestedCallsLeaseExpired(ctx context.Context, arg forkdb.ListChatNestedCallsLeaseExpiredParams) ([]forkdb.ChatNestedCall, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceSystem); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatNestedCallsLeaseExpired(ctx, arg)
+}
+
+func (f *forkQuerier) PurgeChatNestedCallPayloads(ctx context.Context, arg forkdb.PurgeChatNestedCallPayloadsParams) (int64, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionDelete, rbac.ResourceSystem); err != nil {
+		return 0, err
+	}
+	return f.db.PurgeChatNestedCallPayloads(ctx, arg)
+}
+
+// UpdateChatNestedCall authorizes as an update of the owning chat.
+func (f *forkQuerier) UpdateChatNestedCall(ctx context.Context, arg forkdb.UpdateChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatNestedCall{}, err
+	}
+	return f.db.UpdateChatNestedCall(ctx, arg)
+}
+
+// DeleteChatClientPendingCall authorizes as an update of the owning chat.
+func (f *forkQuerier) DeleteChatClientPendingCall(ctx context.Context, arg forkdb.DeleteChatClientPendingCallParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.DeleteChatClientPendingCall(ctx, arg)
+}
+
+// DeleteChatClientPendingCalls authorizes as an update of the owning chat.
+func (f *forkQuerier) DeleteChatClientPendingCalls(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, chatID); err != nil {
+		return 0, err
+	}
+	return f.db.DeleteChatClientPendingCalls(ctx, chatID)
+}
+
+// GetChatClientPendingCall returns the private effective input that the
+// hooks produced, which the transcript does not show, so like secret answers
+// it requires update access to the owning chat, not read access.
+func (f *forkQuerier) GetChatClientPendingCall(ctx context.Context, arg forkdb.GetChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatClientPendingCall{}, err
+	}
+	return f.db.GetChatClientPendingCall(ctx, arg)
+}
+
+// InsertChatClientPendingCall authorizes as an update of the owning chat.
+func (f *forkQuerier) InsertChatClientPendingCall(ctx context.Context, arg forkdb.InsertChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatClientPendingCall{}, err
+	}
+	return f.db.InsertChatClientPendingCall(ctx, arg)
+}
+
+// ClaimChatClientPendingMarkerPost authorizes as an update of the owning
+// chat, like the marker it claims.
+func (f *forkQuerier) ClaimChatClientPendingMarkerPost(ctx context.Context, arg forkdb.ClaimChatClientPendingMarkerPostParams) (forkdb.ChatClientPendingMarker, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatClientPendingMarker{}, err
+	}
+	return f.db.ClaimChatClientPendingMarkerPost(ctx, arg)
+}
+
+// DeleteChatClientPendingMarker authorizes as an update of the owning chat.
+func (f *forkQuerier) DeleteChatClientPendingMarker(ctx context.Context, arg forkdb.DeleteChatClientPendingMarkerParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.DeleteChatClientPendingMarker(ctx, arg)
+}
+
+// DeleteChatClientPendingMarkers authorizes as an update of the owning chat.
+func (f *forkQuerier) DeleteChatClientPendingMarkers(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, chatID); err != nil {
+		return 0, err
+	}
+	return f.db.DeleteChatClientPendingMarkers(ctx, chatID)
+}
+
+// GetChatClientPendingMarker requires update access to the owning chat, like
+// the pending row it marks, because only the chat state transitions read it.
+func (f *forkQuerier) GetChatClientPendingMarker(ctx context.Context, arg forkdb.GetChatClientPendingMarkerParams) (forkdb.ChatClientPendingMarker, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatClientPendingMarker{}, err
+	}
+	return f.db.GetChatClientPendingMarker(ctx, arg)
+}
+
+// InsertChatClientPendingMarker authorizes as an update of the owning chat.
+func (f *forkQuerier) InsertChatClientPendingMarker(ctx context.Context, arg forkdb.InsertChatClientPendingMarkerParams) (forkdb.ChatClientPendingMarker, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return forkdb.ChatClientPendingMarker{}, err
+	}
+	return f.db.InsertChatClientPendingMarker(ctx, arg)
+}
+
 // GetChatTodosByChatID authorizes through the owning chat.
 func (f *forkQuerier) GetChatTodosByChatID(ctx context.Context, chatID uuid.UUID) (forkdb.ChatTodo, error) {
 	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {

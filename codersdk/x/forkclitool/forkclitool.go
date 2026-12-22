@@ -301,6 +301,9 @@ const (
 	ErrorVersionMismatch ErrorCode = "version_mismatch"
 	ErrorBusy            ErrorCode = "busy"
 	ErrorInternal        ErrorCode = "internal"
+	// ErrorTurnFailed is a call that failed the agent's turn. Its effects
+	// may have happened, so it is never retried.
+	ErrorTurnFailed ErrorCode = "turn_failed"
 )
 
 // ExitCode maps an error to the CLI exit code: 2 when the input was wrong,

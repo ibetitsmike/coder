@@ -15,6 +15,11 @@ import {
 	getAsyncAnswerPrefix,
 	parseAsyncAnswer,
 } from "../components/ChatElements/tools/asyncAnswer";
+import { useForkExperiment } from "../components/ChatElements/tools/forkToolUtils";
+import {
+	getForkMessageOrigin,
+	isForkUserOrigin,
+} from "../components/ChatElements/tools/forkVersionedParts";
 import type { SendChatMessageOptions } from "../components/ChatPageContent";
 import type { ChatComposerContentPart } from "../utils/chatInputContent";
 import {
@@ -23,6 +28,7 @@ import {
 	type ParsedDraft,
 	parseStoredDraft,
 } from "../utils/draftStorage";
+import { useForkSecretDraftGuard } from "./useForkSecretGuards";
 import type { ComposerMode } from "./useQueuedMessageEdit";
 
 export class BuiltInCommandPendingError extends Error {}
@@ -174,8 +180,10 @@ export function useConversationEditingState(deps: {
 		targetContent,
 		onLoadedTargetChange,
 	} = deps;
+	const forkInlineComments = useForkExperiment("fork-versioned-parts");
 
 	const draftStorageKey = `${draftInputStorageKeyPrefix}${chatID}`;
+	const blocksForkSecretDraft = useForkSecretDraftGuard();
 	// Holds the SavedQueuedEdit of an open queued edit, so typed text survives
 	// a reload or a return to the chat until the edit ends. Every tab shares
 	// it, and loads it only while the row still has the content it was typed
@@ -283,6 +291,9 @@ export function useConversationEditingState(deps: {
 			storedDraftRef.current = null;
 			return;
 		}
+		if (blocksForkSecretDraft(draft)) {
+			return;
+		}
 		try {
 			localStorage.setItem(draftStorageKey, draft);
 			storedDraftRef.current = draft;
@@ -380,8 +391,13 @@ export function useConversationEditingState(deps: {
 			return;
 		}
 
-		const payload = getEditableContentPayload(targetContent);
-		const asyncAnswer = parseAsyncAnswer(payload.text);
+		const payload = getEditableContentPayload(targetContent, {
+			forkInlineComments,
+		});
+		// An edit keeps the answer prefix only of the user's own answer.
+		const asyncAnswer = isForkUserOrigin(getForkMessageOrigin(targetContent))
+			? parseAsyncAnswer(payload.text)
+			: undefined;
 		const text = asyncAnswer?.body ?? payload.text;
 		const { fileBlocks, editorState } = payload;
 		if (draftBeforeEdit === null) {
@@ -389,8 +405,11 @@ export function useConversationEditingState(deps: {
 			// persisted; the initialEditorState React state is stale.
 			setDraftBeforeEdit({
 				text: inputValueRef.current,
-				editorState: parseStoredDraft(localStorage.getItem(draftStorageKey))
-					.editorState,
+				editorState: blocksForkSecretDraft(
+					serializedEditorStateRef.current ?? "",
+				)
+					? serializedEditorStateRef.current
+					: parseStoredDraft(localStorage.getItem(draftStorageKey)).editorState,
 			});
 		}
 		loadEditorText(text, editorState);
@@ -564,7 +583,9 @@ export function useConversationEditingState(deps: {
 
 		if (loadedTarget?.target.kind === "queued") {
 			const loaded = loadedTarget.target;
-			if (isEditorChanged() && (content.trim() || hasFileReferences)) {
+			if (blocksForkSecretDraft(serializedEditorState)) {
+				// Keep the last saved edit; this text is not stored.
+			} else if (isEditorChanged() && (content.trim() || hasFileReferences)) {
 				const savedEdit: SavedQueuedEdit = {
 					base: loadedTarget.base,
 					state: serializedEditorState,
