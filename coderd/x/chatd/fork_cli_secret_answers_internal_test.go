@@ -272,6 +272,9 @@ func TestForkCLISecretCallInput(t *testing.T) {
 		{name: "Number", tool: write, input: `{"n":` + "12345678" + `}`, want: `{"n":12345678}`},
 		{name: "NotJSON", tool: write, input: forkCLISecretValue, err: errForkCLISecretStringOnly},
 		{name: "NotJSONNoValue", tool: write, input: `{"a":`, want: `{"a":`},
+		{name: "DuplicateKey", tool: write, input: `{"content":"` + forkCLISecretValue + `","content":"x"}`, err: errForkCLISecretStringOnly},
+		{name: "DuplicateKeyNotTaken", tool: read, input: `{"path":"` + forkCLISecretValue + `","path":"/a"}`, err: errForkCLISecretStringOnly},
+		{name: "DuplicateKeyReplaced", tool: write, input: `{"content":"` + forkCLISecretValue + `","content":"a ` + forkCLISecretValue + `"}`, want: `{"content":"a {{secret:call_s}}"}`},
 		{name: "TrailingData", tool: write, input: `{} "` + forkCLISecretValue + `"`, err: errForkCLISecretStringOnly},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -130,7 +130,8 @@ func forkCLISecretCall(ctx context.Context, req forkclitool.CallRequest) (forkcl
 // refuses the call, and so does a placeholder in an object key of a tool
 // that takes answers. The input changes only when a value became a
 // placeholder, so the journal binds the call to text that holds no value.
-// Input that does not decode is refused when its text holds a value.
+// Input that does not decode, or that is kept as it is, is refused when
+// its text holds a value.
 func forkCLISecretCallInput(toolID string, input json.RawMessage, answers []forkdb.ChatSecretAnswer) (json.RawMessage, error) {
 	forms, pairs := secretClearForms(answers)
 	takes := forkCLISecretInputToolIDs[toolID]
@@ -181,6 +182,11 @@ func forkCLISecretCallInput(toolID string, input json.RawMessage, answers []fork
 		return nil, err
 	}
 	if !changed {
+		// The walk sees only what decoded, so a value the decoder dropped,
+		// such as one under a repeated key, stays in the text.
+		if holds(string(input)) {
+			return nil, errForkCLISecretStringOnly
+		}
 		return input, nil
 	}
 	data, err := encodeSecretJSON(out)
