@@ -40,8 +40,8 @@ type ChatNestedCall struct {
 	FinishedAt *time.Time              `json:"finished_at,omitempty" format:"date-time"`
 }
 
-// ChatNestedCallSnapshot is one page of the nested calls of a chat, in start
-// order.
+// ChatNestedCallSnapshot is one page of the nested calls of a chat, in the
+// order of their assistant messages and then in start order.
 type ChatNestedCallSnapshot struct {
 	// Cursor is the position to watch events after. Every page of one
 	// snapshot carries the cursor of its first page, and a page shows each
@@ -54,10 +54,17 @@ type ChatNestedCallSnapshot struct {
 }
 
 // ChatNestedCallsRequest selects a page of nested calls. The zero value
-// reads the first page at the default size.
+// reads the first page of the whole chat at the default size.
 type ChatNestedCallsRequest struct {
-	// Page is the NextPage of the page before.
+	// Page is the NextPage of the page before. It keeps the message bounds
+	// of the first page, so a request with Page sets neither of them.
 	Page string
+	// MinMessageID starts at the calls of that assistant message. Zero
+	// starts at the oldest call.
+	MinMessageID int64
+	// BeforeMessageID ends before the calls of that assistant message. Zero
+	// reads to the newest call.
+	BeforeMessageID int64
 	// Limit is the page size, from 1 to 200. Zero uses the default of 50.
 	Limit int
 }
@@ -67,6 +74,12 @@ func (c *Client) ChatNestedCalls(ctx context.Context, chatID uuid.UUID, req Chat
 	query := url.Values{}
 	if req.Page != "" {
 		query.Set("page", req.Page)
+	}
+	if req.MinMessageID != 0 {
+		query.Set("min_message_id", strconv.FormatInt(req.MinMessageID, 10))
+	}
+	if req.BeforeMessageID != 0 {
+		query.Set("before_message_id", strconv.FormatInt(req.BeforeMessageID, 10))
 	}
 	if req.Limit != 0 {
 		query.Set("limit", strconv.Itoa(req.Limit))
@@ -128,4 +141,8 @@ func (c *Client) WatchChatNestedCalls(ctx context.Context, chatID uuid.UUID, aft
 type ChatNestedCallEvent struct {
 	Cursor int64             `json:"cursor"`
 	Event  forkclitool.Event `json:"event"`
+	// Call is the call as it is stored when the event is sent, the same view
+	// as in a snapshot. Its Seq is that of the event or later. When several
+	// events of one call are sent together, only the last one carries it.
+	Call *ChatNestedCall `json:"call,omitempty"`
 }
