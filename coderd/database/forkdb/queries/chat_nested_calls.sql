@@ -32,8 +32,20 @@ RETURNING *;
 -- name: GetChatNestedCall :one
 SELECT * FROM chat_nested_calls WHERE request_id = @request_id::uuid AND chat_id = @chat_id::uuid;
 
+-- GetChatNestedCallForUpdate locks the chat row before the call row. A fenced
+-- claim locks the chat row FOR UPDATE and then its calls, so every writer
+-- takes the locks in the order chat, call, cursor and cannot deadlock. A
+-- missing chat or call returns no row.
 -- name: GetChatNestedCallForUpdate :one
-SELECT * FROM chat_nested_calls WHERE request_id = @request_id::uuid AND chat_id = @chat_id::uuid FOR UPDATE;
+WITH chat AS (
+    SELECT id FROM chats WHERE id = @chat_id::uuid FOR KEY SHARE
+)
+SELECT chat_nested_calls.*
+FROM chat_nested_calls
+JOIN chat ON chat.id = chat_nested_calls.chat_id
+WHERE chat_nested_calls.request_id = @request_id::uuid
+    AND chat_nested_calls.chat_id = @chat_id::uuid
+FOR UPDATE OF chat_nested_calls;
 
 -- UpdateChatNestedCall writes the next state of a call that the caller read
 -- with GetChatNestedCallForUpdate. It changes the row only while fence still

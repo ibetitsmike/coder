@@ -203,6 +203,10 @@ type Querier interface {
 	GetChatNestedCall(ctx context.Context, arg GetChatNestedCallParams) (ChatNestedCall, error)
 	GetChatNestedCallCursor(ctx context.Context, chatID uuid.UUID) (int64, error)
 	GetChatNestedCallEffectiveInput(ctx context.Context, arg GetChatNestedCallEffectiveInputParams) (ChatNestedCallEffectiveInput, error)
+	// GetChatNestedCallForUpdate locks the chat row before the call row. A fenced
+	// claim locks the chat row FOR UPDATE and then its calls, so every writer
+	// takes the locks in the order chat, call, cursor and cannot deadlock. A
+	// missing chat or call returns no row.
 	GetChatNestedCallForUpdate(ctx context.Context, arg GetChatNestedCallForUpdateParams) (ChatNestedCall, error)
 	GetChatNote(ctx context.Context, arg GetChatNoteParams) (ChatNote, error)
 	GetChatNoteCall(ctx context.Context, arg GetChatNoteCallParams) (ChatNoteCall, error)
