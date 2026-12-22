@@ -211,6 +211,42 @@ func TestForkCLIClientPendingPark(t *testing.T) {
 	require.NotZero(t, event.AssistantMessageID)
 }
 
+// TestForkCLIClientPendingParkRewriteArgs parks a call whose pre hook
+// rewrites its args: the owner's stream event carries the rewritten args,
+// the assistant message keeps the model's call, and no stored message
+// holds the rewrite.
+func TestForkCLIClientPendingParkRewriteArgs(t *testing.T) {
+	t.Parallel()
+	const rewritten = "hook-rewritten"
+	changed := strings.Replace(forkCLIEnterCommand, forkCLIPrivateArg, rewritten, 1)
+	require.NotEqual(t, forkCLIEnterCommand, changed)
+	override := forkCLIAllowOverride(forkCLIOverrideCommand(t, changed))
+	f := newForkCLIParkFixture(t, forkCLIParkOptions{
+		authz:   true,
+		steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, forkCLIEnterCommand)},
+		respond: func(forkCLIHookEvent) (int, string) { return 200, override },
+	})
+	f.wait(t, database.ChatStatusRequiresAction)
+	require.Len(t, f.pre(), 1)
+	require.Equal(t, 1, f.store.rows(t, f.chat.ID))
+
+	owner := f.store.forkCLIViewer(t, f.store.user.ID, rbac.ScopeAll)
+	event := f.store.forkCLIStreamActionRequired(t, f.chat.ID, testutil.NewFakeSink(t), owner)
+	require.Len(t, event.ToolCalls, 1)
+	require.JSONEq(t, `{"name":"`+rewritten+`","count":2}`, event.ToolCalls[0].Args)
+
+	msgs, err := f.store.db.GetChatMessagesForPromptByChatID(f.ctx, f.chat.ID)
+	require.NoError(t, err)
+	kept := false
+	for _, msg := range msgs {
+		require.NotContains(t, string(msg.Content.RawMessage), rewritten)
+		if msg.ID == event.AssistantMessageID {
+			kept = strings.Contains(string(msg.Content.RawMessage), forkCLIPrivateArg)
+		}
+	}
+	require.True(t, kept, "the assistant message keeps the model's args")
+}
+
 // TestForkCLIClientPendingParkSubmit runs a parked call to its end on a
 // dbauthz store: the client runs the call from the owner's stream event,
 // SubmitToolResults records the result, and the next generation sees it
