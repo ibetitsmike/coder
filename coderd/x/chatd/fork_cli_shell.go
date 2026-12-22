@@ -33,18 +33,20 @@ func (p *Server) forkCLIShell(ctx context.Context, workspace *turnWorkspaceConte
 			slog.F("chat_id", chat.ID), slog.Error(err))
 		return forkCLIShellUnknown
 	}
-	agent, loaded := workspace.loadedAgent(chat.WorkspaceID)
-	return forkCLIShellOf(build, agent, loaded, p.clock.Now(), p.agentInactiveDisconnectTimeout)
+	var agent *database.WorkspaceAgent
+	if loaded, ok := workspace.loadedAgent(chat.WorkspaceID); ok {
+		agent = &loaded
+	}
+	return forkCLIShellOf(build, agent, p.clock.Now(), p.agentInactiveDisconnectTimeout)
 }
 
 // forkCLIShellOf maps the latest build and the bound agent to a shell
 // state. A build that has not succeeded, an agent the step could not load
-// and an agent that is not connected are all unknown, so the shell is used
-// only when the server last saw it work.
+// (nil) and an agent that is not connected are all unknown, so the shell is
+// used only when the server last saw it work.
 func forkCLIShellOf(
 	build database.GetLatestWorkspaceBuildWithStatusByWorkspaceIDRow,
-	agent database.WorkspaceAgent,
-	loaded bool,
+	agent *database.WorkspaceAgent,
 	now time.Time,
 	inactiveTimeout time.Duration,
 ) forkCLIShellState {
@@ -57,7 +59,7 @@ func forkCLIShellOf(
 	case database.WorkspaceTransitionDelete:
 		return forkCLIShellDetached
 	case database.WorkspaceTransitionStart:
-		if loaded && agent.Status(now, inactiveTimeout).Status == database.WorkspaceAgentStatusConnected {
+		if agent != nil && agent.Status(now, inactiveTimeout).Status == database.WorkspaceAgentStatusConnected {
 			return forkCLIShellReady
 		}
 	}

@@ -74,6 +74,8 @@ type forkCLIParkOptions struct {
 	seed func(store database.Store, org database.Organization, model database.ChatModelConfig)
 	// onStream runs before the model answers streaming request i.
 	onStream func(i int)
+	// setup configures the server before it starts.
+	setup func(server *Server, db database.Store, user database.User, org database.Organization)
 }
 
 // forkCLIParkFixture is a running server with a mock model, a hook
@@ -128,6 +130,9 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 	)
 	if opts.seed != nil {
 		opts.seed(db, org, model)
+	}
+	if opts.setup != nil {
+		opts.setup(server, db, user, org)
 	}
 	var workspaceID, buildID, agentID uuid.NullUUID
 	if opts.conn != nil {
