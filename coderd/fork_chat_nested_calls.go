@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -33,10 +34,13 @@ const (
 
 // chatNestedCallsPage is the decoded NextPage of a snapshot. It carries the
 // cursor of the first page, so every page of one snapshot answers with it.
+// It also carries the end bound, so a page never reads past it.
 type chatNestedCallsPage struct {
-	Cursor    int64     `json:"c"`
-	CreatedAt time.Time `json:"t"`
-	RequestID uuid.UUID `json:"r"`
+	Cursor          int64     `json:"c"`
+	MessageID       int64     `json:"m"`
+	CreatedAt       time.Time `json:"t"`
+	RequestID       uuid.UUID `json:"r"`
+	BeforeMessageID int64     `json:"b,omitempty"`
 }
 
 func encodeChatNestedCallsPage(p chatNestedCallsPage) string {
@@ -53,10 +57,46 @@ func decodeChatNestedCallsPage(s string) (chatNestedCallsPage, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return p, err
 	}
-	if p.Cursor < 0 || p.RequestID == uuid.Nil {
+	if p.Cursor < 0 || p.RequestID == uuid.Nil || p.MessageID < 1 || p.BeforeMessageID < 0 {
 		return p, xerrors.New("invalid page")
 	}
 	return p, nil
+}
+
+func chatNestedCallSDK(c forkclijournal.Call) codersdk.ChatNestedCall {
+	return codersdk.ChatNestedCall{
+		Key:          c.Key,
+		ToolID:       c.ToolID,
+		RewrittenBy:  c.RewrittenBy,
+		State:        c.State,
+		Seq:          c.Seq,
+		Associations: c.Associations,
+		Input:        c.Input,
+		Result:       c.Result,
+		UserResult:   c.UserResult,
+		Deliveries:   c.Deliveries,
+		CreatedAt:    c.CreatedAt,
+		FinishedAt:   c.FinishedAt,
+	}
+}
+
+// chatNestedCallsBounds reads the message bounds of a first page.
+func chatNestedCallsBounds(query url.Values) (forkclijournal.Page, error) {
+	var first forkclijournal.Page
+	for name, bound := range map[string]*int64{
+		"min_message_id":    &first.MessageID,
+		"before_message_id": &first.BeforeMessageID,
+	} {
+		if !query.Has(name) {
+			continue
+		}
+		n, err := strconv.ParseInt(query.Get(name), 10, 64)
+		if err != nil || n < 1 {
+			return forkclijournal.Page{}, xerrors.Errorf("%s must be a message ID", name)
+		}
+		*bound = n
+	}
+	return first, nil
 }
 
 func (api *API) chatNestedCallJournal() *forkclijournal.Journal {
@@ -71,11 +111,14 @@ func (api *API) chatNestedCallJournal() *forkclijournal.Journal {
 // @Param chat path string true "Chat ID" format(uuid)
 // @Param page query string false "Next page of the page before"
 // @Param limit query int false "Page size, 1 to 200"
+// @Param min_message_id query int false "First assistant message to include. Not with page"
+// @Param before_message_id query int false "Assistant message to end before. Not with page"
 // @Success 200 {object} codersdk.ChatNestedCallSnapshot
 // @Router /api/v2/chats/fork/{chat}/nested-calls [get]
 // @x-apidocgen {"skip": true}
 // @Description Returns a page of the calls that commands of the chat made
 // @Description through the coder tool CLI, with the cursor to watch after.
+// @Description A page token keeps the message bounds of its first page.
 func (api *API) listChatNestedCalls(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	chat := httpmw.ChatParam(r)
@@ -92,9 +135,23 @@ func (api *API) listChatNestedCalls(rw http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	var after forkclijournal.Page
+	after, err := chatNestedCallsBounds(r.URL.Query())
+	if err != nil {
+		httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
+			Message: "Invalid message bound.",
+			Detail:  err.Error(),
+		})
+		return
+	}
 	var first *chatNestedCallsPage
 	if s := r.URL.Query().Get("page"); s != "" {
+		if after != (forkclijournal.Page{}) {
+			httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
+				Message: "Invalid message bound.",
+				Detail:  "The page keeps the bounds of the first page, so it takes none.",
+			})
+			return
+		}
 		p, err := decodeChatNestedCallsPage(s)
 		if err != nil {
 			httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
@@ -103,7 +160,9 @@ func (api *API) listChatNestedCalls(rw http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		after = forkclijournal.Page{CreatedAt: p.CreatedAt, RequestID: p.RequestID}
+		after = forkclijournal.Page{
+			MessageID: p.MessageID, CreatedAt: p.CreatedAt, RequestID: p.RequestID, BeforeMessageID: p.BeforeMessageID,
+		}
 		first = &p
 	}
 
@@ -121,23 +180,13 @@ func (api *API) listChatNestedCalls(rw http.ResponseWriter, r *http.Request) {
 	}
 	out := codersdk.ChatNestedCallSnapshot{Cursor: cursor, Calls: make([]codersdk.ChatNestedCall, 0, len(calls))}
 	for _, c := range calls {
-		out.Calls = append(out.Calls, codersdk.ChatNestedCall{
-			Key:          c.Key,
-			ToolID:       c.ToolID,
-			RewrittenBy:  c.RewrittenBy,
-			State:        c.State,
-			Seq:          c.Seq,
-			Associations: c.Associations,
-			Input:        c.Input,
-			Result:       c.Result,
-			UserResult:   c.UserResult,
-			Deliveries:   c.Deliveries,
-			CreatedAt:    c.CreatedAt,
-			FinishedAt:   c.FinishedAt,
-		})
+		out.Calls = append(out.Calls, chatNestedCallSDK(c))
 	}
 	if next != nil {
-		out.NextPage = encodeChatNestedCallsPage(chatNestedCallsPage{Cursor: cursor, CreatedAt: next.CreatedAt, RequestID: next.RequestID})
+		out.NextPage = encodeChatNestedCallsPage(chatNestedCallsPage{
+			Cursor: cursor, MessageID: next.MessageID, CreatedAt: next.CreatedAt, RequestID: next.RequestID,
+			BeforeMessageID: next.BeforeMessageID,
+		})
 	}
 	httpapi.Write(ctx, rw, http.StatusOK, out)
 }
@@ -153,7 +202,8 @@ func (api *API) listChatNestedCalls(rw http.ResponseWriter, r *http.Request) {
 // @Router /api/v2/chats/fork/{chat}/nested-calls/watch [get]
 // @x-apidocgen {"skip": true}
 // @Description Streams the nested call events of the chat after a cursor
-// @Description over a websocket, in order.
+// @Description over a websocket, in order. The last event of each call that
+// @Description is sent at once carries the stored call.
 func (api *API) watchChatNestedCalls(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	chat := httpmw.ChatParam(r)
@@ -197,7 +247,12 @@ func (api *API) watchChatNestedCalls(rw http.ResponseWriter, r *http.Request) {
 	defer poll.Stop()
 	for {
 		for _, e := range events {
-			if err := encoder.Encode(codersdk.ChatNestedCallEvent{Cursor: e.Cursor, Event: e.Event}); err != nil {
+			out := codersdk.ChatNestedCallEvent{Cursor: e.Cursor, Event: e.Event}
+			if e.Call != nil {
+				call := chatNestedCallSDK(*e.Call)
+				out.Call = &call
+			}
+			if err := encoder.Encode(out); err != nil {
 				logger.Debug(ctx, "send nested call event", slog.Error(err))
 				return
 			}

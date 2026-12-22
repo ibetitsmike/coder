@@ -5593,6 +5593,62 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 ```json
 {
+  "call": {
+    "associations": [
+      {
+        "id": "string",
+        "kind": "string"
+      }
+    ],
+    "created_at": "2019-08-24T14:15:22Z",
+    "deliveries": 0,
+    "finished_at": "2019-08-24T14:15:22Z",
+    "input": {},
+    "key": {
+      "assistant_message_id": 0,
+      "chat_id": "string",
+      "organization_id": "string",
+      "provider_call_id": "string",
+      "request_id": "string"
+    },
+    "result": {
+      "attachments": [
+        {
+          "file_id": "string",
+          "kind": "file",
+          "media_type": "string",
+          "name": "string",
+          "size_bytes": 0,
+          "state": "attached"
+        }
+      ],
+      "content": [
+        {
+          "json": {},
+          "text": "string",
+          "type": "string"
+        }
+      ],
+      "error": {
+        "code": "usage",
+        "exit_code": 0,
+        "message": "string",
+        "retryable": true
+      },
+      "notices": [
+        "string"
+      ],
+      "request_id": "string",
+      "status": "completed",
+      "tool_id": "string",
+      "version": "string"
+    },
+    "rewritten_by": "string",
+    "seq": 0,
+    "state": "started",
+    "tool_id": "string",
+    "user_result": {}
+  },
   "cursor": 0,
   "event": {
     "association": {
@@ -5625,10 +5681,11 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 ### Properties
 
-| Name     | Type                                   | Required | Restrictions | Description |
-|----------|----------------------------------------|----------|--------------|-------------|
-| `cursor` | integer                                | false    |              |             |
-| `event`  | [forkclitool.Event](#forkclitoolevent) | false    |              |             |
+| Name     | Type                                               | Required | Restrictions | Description                                                                                                                                                                                                      |
+|----------|----------------------------------------------------|----------|--------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `call`   | [codersdk.ChatNestedCall](#codersdkchatnestedcall) | false    |              | Call is the call as it is stored when the event is sent, the same view as in a snapshot. Its Seq is that of the event or later. When several events of one call are sent together, only the last one carries it. |
+| `cursor` | integer                                            | false    |              |                                                                                                                                                                                                                  |
+| `event`  | [forkclitool.Event](#forkclitoolevent)             | false    |              |                                                                                                                                                                                                                  |
 
 ## codersdk.ChatNestedCallSnapshot
 

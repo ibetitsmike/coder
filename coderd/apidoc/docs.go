@@ -8324,7 +8324,7 @@ const docTemplate = `{
         },
         "/api/v2/chats/fork/{chat}/nested-calls": {
             "get": {
-                "description": "Returns a page of the calls that commands of the chat made\nthrough the coder tool CLI, with the cursor to watch after.",
+                "description": "Returns a page of the calls that commands of the chat made\nthrough the coder tool CLI, with the cursor to watch after.\nA page token keeps the message bounds of its first page.",
                 "produces": [
                     "application/json"
                 ],
@@ -8353,6 +8353,18 @@ const docTemplate = `{
                         "description": "Page size, 1 to 200",
                         "name": "limit",
                         "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "First assistant message to include. Not with page",
+                        "name": "min_message_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Assistant message to end before. Not with page",
+                        "name": "before_message_id",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -8375,7 +8387,7 @@ const docTemplate = `{
         },
         "/api/v2/chats/fork/{chat}/nested-calls/watch": {
             "get": {
-                "description": "Streams the nested call events of the chat after a cursor\nover a websocket, in order.",
+                "description": "Streams the nested call events of the chat after a cursor\nover a websocket, in order. The last event of each call that\nis sent at once carries the stored call.",
                 "produces": [
                     "application/json"
                 ],
@@ -29552,6 +29564,14 @@ const docTemplate = `{
         "codersdk.ChatNestedCallEvent": {
             "type": "object",
             "properties": {
+                "call": {
+                    "description": "Call is the call as it is stored when the event is sent, the same view\nas in a snapshot. Its Seq is that of the event or later. When several\nevents of one call are sent together, only the last one carries it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatNestedCall"
+                        }
+                    ]
+                },
                 "cursor": {
                     "type": "integer"
                 },

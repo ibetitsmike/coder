@@ -20,12 +20,13 @@ const (
 )
 
 // boundInput returns the copy of input that the journal stores: secrets by
-// key name redacted, and a placeholder when it is too large.
+// key name redacted, except the flags true, false and null, and a
+// placeholder when it is too large.
 func boundInput(input json.RawMessage) json.RawMessage {
 	if len(input) == 0 {
 		return json.RawMessage(`null`)
 	}
-	stored := chatdebug.RedactJSONSecrets(input)
+	stored := chatdebug.RedactJSONSecretsKeepFlags(input)
 	if len(stored) > maxStoredInput {
 		return json.RawMessage(fmt.Sprintf(`{"omitted":"input too large","bytes":%d}`, len(input)))
 	}
@@ -54,7 +55,7 @@ func encodeResult(result forkclitool.CallResult, userResult json.RawMessage) (js
 	row.Error = boundError(row.Error)
 	encode := func() json.RawMessage {
 		out, _ := json.Marshal(row) //nolint:errcheck // The same row as above.
-		return chatdebug.RedactJSONSecrets(out)
+		return chatdebug.RedactJSONSecretsKeepFlags(out)
 	}
 	out := encode()
 	if len(out) > maxStoredResult && row.UserResult != nil {
@@ -80,7 +81,7 @@ func encodeResult(result forkclitool.CallResult, userResult json.RawMessage) (js
 // encodeError returns the stored copy of an event error.
 func encodeError(cerr *forkclitool.Error) json.RawMessage {
 	stored, _ := json.Marshal(boundError(cerr))
-	return chatdebug.RedactJSONSecrets(stored)
+	return chatdebug.RedactJSONSecretsKeepFlags(stored)
 }
 
 func boundError(cerr *forkclitool.Error) *forkclitool.Error {
