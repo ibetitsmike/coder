@@ -235,7 +235,7 @@ func newForkCLIBridgeHarness(t *testing.T, d *forkCLIDispatcher) *forkCLIBridgeH
 
 func (h *forkCLIBridgeHarness) start(ctx context.Context, t *testing.T) (*forkCLIBridge, error) {
 	t.Helper()
-	b, err := startForkCLIBridge(ctx, h.req)
+	b, err := startForkCLIBridge(ctx, ctx, h.req)
 	if b != nil {
 		t.Cleanup(func() { b.Close() })
 	}
@@ -304,6 +304,27 @@ func TestForkCLIBridgeStart(t *testing.T) {
 	require.Equal(t, h.d.Scope.ProcessID, whoami.Grant.ProcessID)
 	require.Equal(t, h.d.Scope.ChatID, whoami.Grant.ChatID)
 	require.Equal(t, []forkclitool.Capability{forkclitool.CapabilityCancel}, whoami.Capabilities)
+}
+
+// TestForkCLIBridgeStartContext checks that the context of the start bounds
+// only the start: the bridge serves calls after it ends.
+func TestForkCLIBridgeStartContext(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	h := newForkCLIBridgeHarness(t, newForkCLITestDispatcher(t, nil, newForkCLITestTool("todo_read")))
+	startCtx, cancel := context.WithCancel(ctx)
+
+	b, err := startForkCLIBridge(ctx, startCtx, h.req)
+	require.NoError(t, err)
+	t.Cleanup(func() { b.Close() })
+	cancel()
+	peer := testutil.RequireReceive(ctx, t, h.agent.peers)
+	t.Cleanup(func() { _ = peer.ws.CloseNow() })
+
+	called := forkCLIBridgeResult[forkclitool.CallResult](t, peer.do(ctx, 1, forkclitool.MethodCall, forkCLIBridgeCallRequest(uuid.New(), "todo_read", `{}`)))
+	require.Equal(t, forkclitool.CallCompleted, called.Status)
+	require.NoError(t, b.Close().Err)
+	require.Equal(t, websocket.StatusNormalClosure, peer.closed(ctx))
 }
 
 func TestForkCLIBridgeDial(t *testing.T) {
@@ -808,7 +829,7 @@ func TestForkCLIBridgeTTL(t *testing.T) {
 	defer trap.Close()
 	started := make(chan *forkCLIBridge, 1)
 	go func() {
-		b, err := startForkCLIBridge(ctx, h.req)
+		b, err := startForkCLIBridge(ctx, ctx, h.req)
 		assert.NoError(t, err)
 		started <- b
 	}()

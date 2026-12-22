@@ -39,6 +39,8 @@ type forkCLIScriptAgent struct {
 	bridge *forkCLIBridgeAgent
 	// dial, when set, fails the dial of an attempt with its error.
 	dial func(attempt int) error
+	// hold makes every dial wait for its context to end.
+	hold bool
 	// output, when set, answers ProcessOutput.
 	output   func(ctx context.Context, id string, opts *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error)
 	killErr  error
@@ -145,6 +147,10 @@ func (a *forkCLIScriptBridgedAgent) ForkDialBridgedProcess(ctx context.Context) 
 		if err := a.dial(attempt); err != nil {
 			return nil, err
 		}
+	}
+	if a.hold {
+		<-ctx.Done()
+		return nil, ctx.Err()
 	}
 	return a.bridge.ForkDialBridgedProcess(ctx)
 }
@@ -556,6 +562,66 @@ func TestForkCLIScriptLostStart(t *testing.T) {
 	require.Equal(t, 2, counts.dials)
 	require.Equal(t, map[string]int{id.String(): 1}, counts.launched)
 	require.Zero(t, counts.starts)
+}
+
+// TestForkCLIScriptStartBound checks that a start that hangs ends at the
+// foreground threshold, without a retry, while the bash call's context
+// lasts.
+func TestForkCLIScriptStartBound(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	h := newForkCLIScriptHarness(t, nil, nil)
+	h.agent.hold = true
+	call := forkCLIBashCall(forkCLIScriptAsyncJSON(t, forkCLIScriptCommand, testutil.IntervalMedium.Milliseconds()))
+	stepCtx := h.step(ctx, call)
+
+	result := forkCLIScriptExecuteResult(t, h.run(stepCtx, uuid.New(), call))
+
+	require.False(t, result.Success)
+	require.Contains(t, result.Error, "start process")
+	require.Contains(t, result.Error, context.DeadlineExceeded.Error())
+	require.NoError(t, ctx.Err())
+	counts := h.agent.counts()
+	require.Equal(t, 1, counts.dials)
+	require.Zero(t, counts.starts)
+	require.NoError(t, forkCLIScriptReportOf(stepCtx, t, call.ToolCallID).err)
+}
+
+// TestForkCLIScriptToolAccessNotes checks the notes of a command that
+// names `coder tool` and started without tool access: a start that found
+// the first one, and a start the agent did not bridge.
+func TestForkCLIScriptToolAccessNotes(t *testing.T) {
+	t.Parallel()
+	const command = "coder tool read_file --path x | head"
+	for _, tc := range []struct {
+		name    string
+		prepare func(*forkCLIScriptAgent)
+		note    string
+	}{
+		{name: "Replayed", prepare: func(a *forkCLIScriptAgent) { a.loseFirst = true }, note: forkCLIScriptReplayedNote},
+		{name: "NotBridged", prepare: func(a *forkCLIScriptAgent) {
+			a.bridge.answer = func(started forkclitool.BridgedStarted) forkclitool.BridgedStarted {
+				started = a.answer(started)
+				started.Bridged = false
+				return started
+			}
+		}, note: forkCLIScriptNoBridgeNote},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			h := newForkCLIScriptHarness(t, nil, nil)
+			tc.prepare(h.agent)
+			call := forkCLIBashCall(forkCLIShellJSON(t, command))
+			id := uuid.New()
+
+			result := forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), id, call))
+
+			require.True(t, result.Success)
+			require.Equal(t, tc.note, result.Note)
+			require.Equal(t, map[string]int{id.String(): 1}, h.agent.counts().launched)
+		})
+	}
 }
 
 // TestForkCLIScriptDial checks how the start answers a dial that fails. An

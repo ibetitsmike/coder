@@ -142,8 +142,9 @@ type forkCLIBridge struct {
 // cannot bridge returns errForkCLIBridgeUnsupported, and only then may the
 // caller start the process another way. Any other error means the process
 // may or may not have started. A replayed or unbridged start returns a
-// bridge that serves nothing.
-func startForkCLIBridge(ctx context.Context, req forkCLIBridgeRequest) (*forkCLIBridge, error) {
+// bridge that serves nothing. startCtx bounds the dial and the handshake,
+// and the bridge serves under ctx.
+func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest) (*forkCLIBridge, error) {
 	d := req.Dispatcher
 	toolCallID, err := uuid.Parse(d.Scope.ProcessID)
 	if err != nil || toolCallID.String() != d.Scope.ProcessID {
@@ -181,7 +182,7 @@ func startForkCLIBridge(ctx context.Context, req forkCLIBridgeRequest) (*forkCLI
 		return nil, xerrors.Errorf("the start exceeds %d bytes", forkclitool.MaxBridgedStartBytes)
 	}
 
-	ws, err := req.Conn.ForkDialBridgedProcess(ctx)
+	ws, err := req.Conn.ForkDialBridgedProcess(startCtx)
 	if err != nil {
 		var sdkErr *codersdk.Error
 		if errors.As(err, &sdkErr) {
@@ -196,7 +197,7 @@ func startForkCLIBridge(ctx context.Context, req forkCLIBridgeRequest) (*forkCLI
 		}
 		return nil, xerrors.Errorf("dial bridged process: %w", err)
 	}
-	started, err := forkCLIBridgeHandshake(ctx, ws, payload)
+	started, err := forkCLIBridgeHandshake(startCtx, ws, payload)
 	if err != nil {
 		_ = ws.Close(websocket.StatusProtocolError, "no start")
 		return nil, err

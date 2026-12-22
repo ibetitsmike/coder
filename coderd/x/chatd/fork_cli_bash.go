@@ -41,6 +41,15 @@ const (
 	// forkCLIScriptUnbridgedNote starts the note of a bash result whose
 	// command names `coder tool` and ran on an agent without the bridge.
 	forkCLIScriptUnbridgedNote = "`coder tool` does not work inside a script on this workspace agent"
+	// forkCLIScriptReplayedNote is the note of a bash result whose command
+	// names `coder tool` and whose start found an earlier one: the server
+	// lost the stream of the first start, and tool access with it.
+	forkCLIScriptReplayedNote = "Tool access ended because the server lost its first connection to this command, " +
+		"so its `coder tool` calls fail. Check what the command already did before you run it again."
+	// forkCLIScriptNoBridgeNote is the note of a bash result whose command
+	// names `coder tool` and whose agent started it without the bridge.
+	forkCLIScriptNoBridgeNote = "The workspace agent could not open the tool bridge for this command, " +
+		"so its `coder tool` calls fail. Try the call again."
 )
 
 // forkCLIUnbridged tells why an agent connection runs bash without the
@@ -278,8 +287,15 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 			resp = forkCLIScriptNote(resp, result, forkCLIScriptHandoffNote)
 		}
 	}
-	if parsed && unbridged != forkCLIBridged && strings.Contains(input.Command, "coder tool") {
-		resp = forkCLIScriptNote(resp, result, unbridged.note())
+	if parsed && strings.Contains(input.Command, "coder tool") {
+		switch {
+		case unbridged != forkCLIBridged:
+			resp = forkCLIScriptNote(resp, result, unbridged.note())
+		case bridge != nil && bridge.Replayed():
+			resp = forkCLIScriptNote(resp, result, forkCLIScriptReplayedNote)
+		case bridge != nil && !bridge.Bridged():
+			resp = forkCLIScriptNote(resp, result, forkCLIScriptNoBridgeNote)
+		}
 	}
 
 	st.mu.Lock()
@@ -387,7 +403,9 @@ func forkCLIScriptLimits(limits forkclitool.Limits, ttl time.Duration) forkclito
 // bridge.
 type forkCLIScriptStarter struct {
 	// ctx is the bash call's context. The bridge serves calls under it, so
-	// the foreground threshold does not end tool access before Close.
+	// the foreground threshold does not end tool access before Close. The
+	// start itself is bounded by the context execute starts the process
+	// with.
 	ctx        context.Context
 	runtime    *forkCLIScriptRuntime
 	dispatcher *forkCLIDispatcher
@@ -407,7 +425,9 @@ type forkCLIScriptStarter struct {
 // leaves the start unknown it tries again with the same tool call ID, so
 // the agent either starts the process or reports the earlier start, and it
 // never starts the process another way. A refusal is not tried again: the
-// agent started nothing.
+// agent started nothing. The dial, the handshake and the retries end with
+// ctx, which is the foreground threshold of a foreground call. A
+// background call has no threshold, so its start gets the default one.
 func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.AgentConn, req workspacesdk.StartProcessRequest) (workspacesdk.StartProcessResponse, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -423,8 +443,14 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 	if !ok {
 		return conn.StartProcess(ctx, req)
 	}
+	startCtx := ctx
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		startCtx, cancel = context.WithTimeout(ctx, forkCLIShellAsyncAfterDefault)
+		defer cancel()
+	}
 	for attempt := 0; ; attempt++ {
-		bridge, err := startForkCLIBridge(r.ctx, forkCLIBridgeRequest{
+		bridge, err := startForkCLIBridge(r.ctx, startCtx, forkCLIBridgeRequest{
 			Conn:       bridged,
 			Dispatcher: r.dispatcher,
 			Process:    req,
@@ -442,7 +468,7 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 			r.runtime.rememberUnbridged(conn, r.unbridged)
 			return conn.StartProcess(ctx, req)
 		case errors.Is(err, errForkCLIBridgeUnsupported), errors.As(err, &refusal),
-			r.ctx.Err() != nil, attempt+1 >= forkCLIScriptStartAttempts:
+			startCtx.Err() != nil, attempt+1 >= forkCLIScriptStartAttempts:
 			return workspacesdk.StartProcessResponse{}, err
 		}
 		r.dispatcher.Logger.Debug(r.ctx, "retry the bridged start of a bash call",
