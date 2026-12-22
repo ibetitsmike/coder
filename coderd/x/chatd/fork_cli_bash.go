@@ -416,6 +416,9 @@ type forkCLIScriptStarter struct {
 	dispatcher *forkCLIDispatcher
 	ttl        time.Duration
 	limits     forkclitool.Limits
+	// journal claims the script's calls. It is nil when the turn does not
+	// journal them.
+	journal *forkCLIJournalScope
 
 	mu      sync.Mutex
 	started bool
@@ -461,6 +464,7 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 			Process:    req,
 			TTL:        r.ttl,
 			Limits:     r.limits,
+			Journal:    r.journal,
 		})
 		if err == nil {
 			r.bridge = bridge
@@ -472,7 +476,7 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 			r.unbridged = forkCLIUnbridgedOf(err)
 			r.runtime.rememberUnbridged(conn, r.unbridged)
 			return conn.StartProcess(ctx, req)
-		case errors.Is(err, errForkCLIBridgeUnsupported), errors.As(err, &refusal),
+		case errors.Is(err, errForkCLIBridgeUnsupported), errors.Is(err, errForkCLIBridgeJournal), errors.As(err, &refusal),
 			startCtx.Err() != nil, attempt+1 >= forkCLIScriptStartAttempts:
 			return workspacesdk.StartProcessResponse{}, err
 		}
