@@ -43,6 +43,15 @@ type forkCLIParkOptions struct {
 	wrap func(database.Store) database.Store
 	// shell is the shell of the turn, detached when empty.
 	shell forkCLIShellState
+	// control runs the turn's server control actions with this journal
+	// scope, and the turn's tools bind under forkCLIBuiltinOnly.
+	control *forkCLIJournalScope
+	// respondAll answers every hook event. It replaces respond.
+	respondAll func(forkCLIHookEvent) (int, string)
+	// admit is the turn's shell policy, nil for one that admits every call.
+	admit func(forkCLIShellInput) error
+	// wrapControl wraps the tools that the control dispatcher binds.
+	wrapControl func(fantasy.AgentTool) fantasy.AgentTool
 }
 
 // forkCLIParkFixture is a running server with a mock model, a hook
@@ -92,11 +101,19 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 		withInternalTestServerTransportFactory(chattest.NewMockAIBridgeTransport(t, anthropicURL, chattest.WithPreservePath())),
 	)
 	trigger, consumer := newForkCLIHookTrigger(t, opts.respond)
+	if opts.respondAll != nil {
+		trigger, consumer = newForkCLIEventHookTrigger(t, opts.respondAll)
+	}
 	server.hooks = trigger
 	other := newForkCLITestTool("other")
 	if !opts.noSource {
 		server.forkCLITurnSource = func(_ context.Context, env *turnEnvironment) (*forkCLITurn, error) {
-			snap, err := (&forkCLIDispatcher{Env: *env}).snapshot()
+			var classify func(forkCLIToolIdentity) forkCLIAuthority
+			if opts.control != nil {
+				classify = forkCLIBuiltinOnly
+			}
+			unprojected := *env
+			snap, err := (&forkCLIDispatcher{Env: *env, Classify: classify}).snapshot()
 			if err != nil {
 				return nil, err
 			}
@@ -110,7 +127,25 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 			if shell == "" {
 				shell = forkCLIShellDetached
 			}
-			return &forkCLITurn{snap: snap, shell: shell, admit: func(forkCLIShellInput) error { return nil }}, nil
+			admit := opts.admit
+			if admit == nil {
+				admit = func(forkCLIShellInput) error { return nil }
+			}
+			turn := &forkCLITurn{snap: snap, shell: shell, admit: admit}
+			if opts.control != nil {
+				if opts.wrapControl != nil {
+					tools := make([]fantasy.AgentTool, len(unprojected.Tools))
+					for i, tool := range unprojected.Tools {
+						tools[i] = opts.wrapControl(tool)
+					}
+					unprojected.Tools = tools
+				}
+				turn.control = &forkCLIControlRuntime{
+					Dispatcher: forkCLIDispatcher{Env: unprojected, Classify: classify},
+					Journal:    *opts.control,
+				}
+			}
+			return turn, nil
 		}
 	}
 	server.Start()

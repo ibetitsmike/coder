@@ -336,7 +336,8 @@ type Querier interface {
 	// inserts only for an assistant message of the chat that is not deleted, in
 	// a chat of the organization that is not archived. It returns no row when
 	// the request ID is recorded already or the message does not qualify, and
-	// the caller reads the row to tell the two apart.
+	// the caller reads the row to tell the two apart. A bare ON CONFLICT covers
+	// both unique constraints, so concurrent retries never fail the insert.
 	InsertChatNestedCall(ctx context.Context, arg InsertChatNestedCallParams) (ChatNestedCall, error)
 	InsertChatPinnedSkills(ctx context.Context, arg InsertChatPinnedSkillsParams) error
 	// Enables a pack of the chat's organization for the chat. It returns no row

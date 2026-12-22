@@ -124,51 +124,57 @@ func InputDigest(requestID uuid.UUID, input json.RawMessage) []byte {
 // Begin records a call before its dispatch, or answers a retry of the same
 // request ID from the journal.
 func (j *Journal) Begin(ctx context.Context, s Start) (Claim, error) {
+	var claim Claim
+	err := forkdb.InTx(j.db, func(_ database.Store, tx forkdb.Store) error {
+		var err error
+		claim, err = j.BeginTx(ctx, tx, s)
+		return err
+	}, nil)
+	return claim, err
+}
+
+// BeginTx is Begin on tx, the store of a transaction the caller holds, so
+// the claim commits with whatever else the transaction checks or writes and
+// rolls back with it.
+func (j *Journal) BeginTx(ctx context.Context, tx forkdb.Store, s Start) (Claim, error) {
 	if s.Key.RequestID == uuid.Nil || s.ToolID == "" || s.Key.ProviderCallID == "" {
 		return Claim{}, ErrNotFound
 	}
-	var claim Claim
-	err := forkdb.InTx(j.db, func(_ database.Store, tx forkdb.Store) error {
-		now := j.clock.Now()
-		row, err := tx.InsertChatNestedCall(ctx, j.insertParams(s, now, string(forkclitool.EventStarted)))
-		if err == nil {
-			claim = Claim{Decision: Dispatch, Fence: row.Fence}
-			return appendEvent(ctx, tx, row, forkclitool.EventStarted, 0, nil, nil, now)
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return xerrors.Errorf("insert nested call: %w", err)
-		}
-		row, err = j.lockBound(ctx, tx, s)
+	now := j.clock.Now()
+	row, err := tx.InsertChatNestedCall(ctx, j.insertParams(s, now, string(forkclitool.EventStarted)))
+	if err == nil {
+		return Claim{Decision: Dispatch, Fence: row.Fence}, appendEvent(ctx, tx, row, forkclitool.EventStarted, 0, nil, nil, now)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return Claim{}, xerrors.Errorf("insert nested call: %w", err)
+	}
+	row, err = j.lockBound(ctx, tx, s)
+	if err != nil {
+		return Claim{}, err
+	}
+	if forkclitool.EventState(row.State).Terminal() {
+		return Claim{Decision: Replay, Fence: row.Fence, Result: storedResult(row)}, nil
+	}
+	if row.LeaseExpiresAt.Valid && row.LeaseExpiresAt.Time.After(now) {
+		return Claim{}, ErrBusy
+	}
+	assocs := associations(row)
+	if len(assocs) == 0 && !row.ReplaySafe {
+		row, err = endLost(ctx, tx, row, "the call was lost and may have run", now)
 		if err != nil {
-			return err
+			return Claim{}, err
 		}
-		if forkclitool.EventState(row.State).Terminal() {
-			claim = Claim{Decision: Replay, Fence: row.Fence, Result: storedResult(row)}
-			return nil
-		}
-		if row.LeaseExpiresAt.Valid && row.LeaseExpiresAt.Time.After(now) {
-			return ErrBusy
-		}
-		assocs := associations(row)
-		if len(assocs) == 0 && !row.ReplaySafe {
-			row, err = endLost(ctx, tx, row, "the call was lost and may have run", now)
-			if err != nil {
-				return err
-			}
-			claim = Claim{Decision: Replay, Fence: row.Fence, Result: storedResult(row)}
-			return nil
-		}
-		row, err = tx.UpdateChatNestedCall(ctx, j.takeoverParams(row, s.Owner, now))
-		if err != nil {
-			return xerrors.Errorf("take over nested call: %w", err)
-		}
-		claim = Claim{Decision: Dispatch, Fence: row.Fence, Associations: assocs}
-		if len(assocs) > 0 {
-			claim.Decision = Reconcile
-		}
-		return nil
-	}, nil)
-	return claim, err
+		return Claim{Decision: Replay, Fence: row.Fence, Result: storedResult(row)}, nil
+	}
+	row, err = tx.UpdateChatNestedCall(ctx, j.takeoverParams(row, s.Owner, now))
+	if err != nil {
+		return Claim{}, xerrors.Errorf("take over nested call: %w", err)
+	}
+	claim := Claim{Decision: Dispatch, Fence: row.Fence, Associations: assocs}
+	if len(assocs) > 0 {
+		claim.Decision = Reconcile
+	}
+	return claim, nil
 }
 
 // Deny records a call that policy refused before it started.
