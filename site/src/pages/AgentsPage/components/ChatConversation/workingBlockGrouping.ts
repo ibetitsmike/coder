@@ -510,11 +510,8 @@ const getRowPieces = (
 		return row.type === "live" ? splitRowPieces(blocks, tools) : undefined;
 	}
 
-	if (
-		withNestedTools(visibleTools).some((tool) =>
-			UNCOLLAPSIBLE_TOOLS.has(tool.name),
-		)
-	) {
+	const toolsWithNested = withNestedTools(visibleTools);
+	if (toolsWithNested.some((tool) => UNCOLLAPSIBLE_TOOLS.has(tool.name))) {
 		return undefined;
 	}
 
@@ -522,7 +519,7 @@ const getRowPieces = (
 	// waiting on a client, so it stays visible like a question.
 	if (
 		!options.isTurnActive &&
-		visibleTools.some((tool) => tool.status === "running")
+		toolsWithNested.some((tool) => tool.status === "running")
 	) {
 		return undefined;
 	}

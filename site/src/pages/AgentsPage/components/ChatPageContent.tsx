@@ -304,6 +304,7 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 				</div>
 				{forkNestedCalls.hasFailed && (
 					<ForkNestedCallsAlert
+						error={forkNestedCalls.error}
 						isRetrying={forkNestedCalls.isRetrying}
 						onRetry={forkNestedCalls.onRetry}
 					/>

@@ -162,6 +162,8 @@ const answeredQuestion: ChatMessage[] = [
 const spyOnRenders = () => {
 	const group = vi.spyOn(nestedCallsModule, "ForkNestedCalls");
 	const card = vi.spyOn(toolRenderers, "list_templates");
+	const failedCard = vi.spyOn(toolRenderers, "read_skill");
+	const question = vi.spyOn(toolRenderers, "ask_user_question");
 	return {
 		reset: () => {
 			group.mockClear();
@@ -169,6 +171,12 @@ const spyOnRenders = () => {
 		},
 		groups: () => group.mock.calls.map(([{ toolCallId }]) => toolCallId),
 		cards: () => card.mock.calls.map(([{ toolCallId }]) => toolCallId),
+		/** How many completed calls, failed calls and questions rendered. */
+		counts: () =>
+			[card, failedCard, question].map(
+				({ mock }) =>
+					new Set(mock.calls.map(([{ toolCallId }]) => toolCallId)).size,
+			),
 	};
 };
 
@@ -362,7 +370,7 @@ describe("useForkNestedCalls", () => {
 		expect(url.searchParams.get("after")).toBe("7");
 	});
 
-	it("shows a part of the calls of a long script", async () => {
+	it("renders a part of the calls of a long script", async () => {
 		const failures = Array.from({ length: 30 }, (_, index) =>
 			mockNestedCall(index + 201, {
 				tool_id: "builtin:read_skill",
@@ -383,45 +391,72 @@ describe("useForkNestedCalls", () => {
 				question,
 			],
 		});
-		const cards = {
-			completed: () => screen.queryAllByText("Listed 1 template").length,
-			failed: () => screen.queryAllByText("Read skill deploy").length,
-			question: () => screen.queryAllByText("No questions available.").length,
-		};
-		const countCards = () => [
-			cards.completed(),
-			cards.failed(),
-			cards.question(),
-		];
+		const renders = spyOnRenders();
 		renderTimeline(MockBashMessages, "waiting");
 		const header = await screen.findByRole("button", {
 			name: "231 tool calls, 30 failed",
 		});
-		expect(countCards()).toEqual([0, 20, 1]);
+		expect(renders.counts()).toEqual([0, 20, 1]);
 
 		await userEvent.click(header);
-		expect(countCards()).toEqual([100, 20, 1]);
+		expect(renders.counts()).toEqual([100, 20, 1]);
 
 		const showMore = () => userEvent.click(screen.getByText(/^Show more/));
 		await showMore();
-		expect(countCards()).toEqual([200, 20, 1]);
+		expect(renders.counts()).toEqual([200, 20, 1]);
 		await showMore();
-		expect(countCards()).toEqual([200, 30, 1]);
+		expect(renders.counts()).toEqual([200, 30, 1]);
 	});
 
 	it("keeps Retry in place until a failed read has its calls", async () => {
 		const failure = { status: 400 };
 		const retried = Promise.withResolvers<SnapshotAnswer>();
-		serveSnapshots(failure, failure, failure, failure, retried.promise);
+		const requests = serveSnapshots(
+			failure,
+			failure,
+			failure,
+			failure,
+			retried.promise,
+		);
 		renderTimeline(MockBashMessages, "waiting");
 		const retry = await screen.findByRole("button", { name: "Retry" });
 		await userEvent.click(retry);
+		// The same button, so the alert stays during the read.
 		await waitFor(() => expect(retry).toBeDisabled());
-		expect(retry).toBeInTheDocument();
+		expect(requests).toHaveLength(5);
 
 		retried.resolve({ cursor: 7, calls: [mockNestedCall(1)] });
 		await nestedCount(1);
-		expect(retry).not.toBeInTheDocument();
+		expect(requests).toHaveLength(5);
+	});
+
+	it("keeps the state of a pinned card when the group opens and closes", async () => {
+		const failure = mockNestedCall(30, {
+			tool_id: "builtin:execute",
+			input: { command: "make deploy" },
+			error: { code: "tool_failed", message: "exit status 2" },
+		});
+		serveSnapshots({
+			cursor: 7,
+			calls: [
+				...Array.from({ length: 29 }, (_, index) => mockNestedCall(index + 1)),
+				failure,
+			],
+		});
+		renderTimeline(MockBashMessages, "waiting");
+		const header = await nestedCount(30);
+		const [, failedCard] = screen.getAllByRole("button", {
+			name: "Expand command",
+		});
+		await userEvent.click(failedCard);
+		const countOpenCards = () =>
+			screen.queryAllByRole("button", { name: "Collapse command" }).length;
+		expect(countOpenCards()).toBe(1);
+
+		await userEvent.click(header);
+		expect(countOpenCards()).toBe(1);
+		await userEvent.click(header);
+		expect(countOpenCards()).toBe(1);
 	});
 
 	it("does not read again or watch without access", async () => {
@@ -452,6 +487,16 @@ describe("useForkNestedCalls", () => {
 		expect(isRefreshed()).toBe(false);
 		act(() => watch.send(eventOf(9, create(2, "completed"))));
 		await waitFor(() => expect(isRefreshed()).toBe(true));
+	});
+
+	it("keeps an open call out of the folded steps of an ended turn", async () => {
+		serveSnapshots({
+			cursor: 7,
+			calls: [mockNestedCall(1), mockNestedCall(2, { state: "started" })],
+		});
+		mockWebSocketServer(`${nestedCallsPath}/watch`);
+		renderTimeline(MockBashMessages, "waiting", { collapsesSteps: true });
+		await nestedCount(2);
 	});
 });
 
