@@ -286,6 +286,16 @@ func TestUserResult(t *testing.T) {
 
 	require.JSONEq(t, string(ui), string(userResult(f.call(ctx, t, s))))
 	require.JSONEq(t, string(ui), string(snapshot(s).UserResult))
+	events, _, err := f.journal.Events(ctx, f.chat.ID, 0, 100)
+	require.NoError(t, err)
+	var carried *forkclijournal.Call
+	for _, e := range events {
+		if e.Call != nil && e.Call.Key.RequestID == s.Key.RequestID {
+			carried = e.Call
+		}
+	}
+	require.NotNil(t, carried, "the last event of the call carries it")
+	require.JSONEq(t, string(ui), string(carried.UserResult), "an event call holds what a snapshot holds")
 	replay, err := f.journal.Begin(ctx, s)
 	require.NoError(t, err)
 	require.Equal(t, forkclijournal.Replay, replay.Decision)
