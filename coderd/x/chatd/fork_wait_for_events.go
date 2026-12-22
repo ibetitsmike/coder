@@ -504,6 +504,11 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 	// lines. A fired watch in its cool-down is not due, so a run at its end
 	// delivers it.
 	var lineCooldowns []time.Duration
+	// The scrub of the secret answers of the chat for the output and the
+	// commands of its processes, read once per pass, and whether it read
+	// them.
+	var scrubProcess func(string) string
+	processScrubbed := false
 	// Whether the run time has come. Before it, a watch whose send failed
 	// waits for it.
 	polled := !now.Before(wakeup.NextRunAt.Time)
@@ -579,6 +584,14 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 				pullRequestUnpolled = true
 			}
 		case forkdb.ChatWakeupWatchKindProcess:
+			if scrubProcess == nil {
+				scrubProcess, processScrubbed = p.processOutputScrub(ctx, chat.ID)
+			}
+			if processScrubbed {
+				event.Command = scrubProcess(event.Command)
+			} else {
+				event.Command = processCommandWithheld
+			}
 			if seconds, ok := processLinesCooldown(watch, event); ok {
 				lineCooldowns = append(lineCooldowns, seconds)
 			}
@@ -587,7 +600,7 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 			// after the last message of the wake-up.
 			cooling := processLinesCooling(wakeup, watch, event, now)
 			if next == nil && watch.FiredAt.Valid && !cooling && (polled || !watch.FailedAt.Valid) {
-				if text, done := processFiredText(wakeup, watch, event, now, lateFinalPoll); text != "" {
+				if text, done := processFiredText(wakeup, watch, event, now, lateFinalPoll, scrubProcess); text != "" {
 					next = &wakeupDelivery{
 						text:         wakeup.Prompt,
 						event:        text,
