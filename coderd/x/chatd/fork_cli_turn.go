@@ -2,6 +2,7 @@ package chatd
 
 import (
 	"context"
+	"encoding/json"
 
 	"charm.land/fantasy"
 
@@ -23,6 +24,9 @@ type forkCLITurn struct {
 	shell forkCLIShellState
 	// admit is the turn's shell policy, forkCLIShellHooks.Admit.
 	admit func(forkCLIShellInput) error
+	// control runs the bash calls that admitShell routes to a server
+	// control action. Without it such a call is refused. Only tests set it.
+	control *forkCLIControlRuntime
 }
 
 // forkWithCLITurn sets the CLI runtime of the step on env. Without a source
@@ -57,16 +61,21 @@ type forkCLIPark struct {
 // false and the caller admits the step as upstream does.
 //
 // Each unanswered bash call runs its pre tool use hooks once, through
-// forkCLIShellHooks, never through the generic hooks. Only a client control
-// action may run: any other bash call is refused before its hooks, and so
-// is a client control action that shares its step with another call,
-// answered or not, because the client runs it alone. A client control
-// action whose hooks admit it and whose row would bind becomes the park.
-// The other calls are admitted by admitStepToolCalls. The bash calls run
-// their hooks before the other calls do.
+// forkCLIShellHooks, never through the generic hooks. Only a control action
+// may run: a client one, or a server one when the turn has the control
+// runtime. Any other bash call is refused before its hooks, and so is a
+// control action that shares its step with another call, answered or not,
+// because it runs alone. A client control action whose hooks admit it and
+// whose row would bind becomes the park. A server control action whose
+// hooks admit it stays unanswered, and executeLocalTools runs it through
+// forkExecuteCLIControl. The other calls are admitted by
+// admitStepToolCalls. The bash calls run their hooks before the other calls
+// do.
 //
-// The messages keep the model's bash input: no override is set for a bash
-// call, and the effective input goes only into the row of the park.
+// The messages of a client control action keep the model's bash input, and
+// the effective input goes only into the row of the park. A server control
+// action whose hooks rewrote it is committed with the effective input as an
+// override, so the call that runs is the call the hooks admitted.
 func (s *taskStarter) forkAdmitCLIStep(
 	ctx context.Context,
 	input chatWorkerTaskStartInput,
@@ -117,12 +126,25 @@ func (s *taskStarter) forkAdmitCLIStep(
 			refuse(call, decision.Refusal.Error())
 			continue
 		}
-		if decision.Kind != forkCLIForegroundControl || decision.Route != forkCLIControlClient {
+		client := decision.Kind == forkCLIForegroundControl && decision.Route == forkCLIControlClient
+		server := turn.control != nil && decision.Route == forkCLIControlServer &&
+			(decision.Kind == forkCLIForegroundControl || decision.Kind == forkCLIForegroundBootstrap)
+		if !client && !server {
 			refuse(call, "bash is not available in this chat yet")
 			continue
 		}
+		if server {
+			if message := forkCLIControlUnsupported(prepared, decision.Entry.Name); message != "" {
+				refuse(call, message)
+				continue
+			}
+		}
 		if len(pending) > 1 {
-			refuse(call, decision.Entry.Name+" runs on the client, so it must be the only tool call of its step. Call it again alone.")
+			side := "client"
+			if server {
+				side = "server"
+			}
+			refuse(call, decision.Entry.Name+" runs on the "+side+", so it must be the only tool call of its step. Call it again alone.")
 			continue
 		}
 		plan := turn.snap.preflightShell(ctx, hooks, turn.shell, call)
@@ -136,6 +158,15 @@ func (s *taskStarter) forkAdmitCLIStep(
 		}
 		if plan.Preflight.Result != nil {
 			out.Denied = append(out.Denied, *plan.Preflight.Result)
+			continue
+		}
+		if server {
+			if plan.Preflight.Call.Input != call.Input {
+				if out.Overrides == nil {
+					out.Overrides = make(map[string]json.RawMessage)
+				}
+				out.Overrides[call.ToolCallID] = json.RawMessage(plan.Preflight.Call.Input)
+			}
 			continue
 		}
 		pendingCall, err := turn.snap.clientPendingPlan(call, plan)
@@ -162,6 +193,8 @@ func (s *taskStarter) forkAdmitCLIStep(
 	}
 	out.Denied = append(out.Denied, others.Denied...)
 	out.Results = append(out.Results, others.Results...)
+	// A bash call that carries an override is the only call of its step,
+	// so others has none.
 	if len(others.Overrides) > 0 {
 		out.Overrides = others.Overrides
 	}

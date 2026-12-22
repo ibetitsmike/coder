@@ -15,6 +15,7 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
+	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/x/agenthooks"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/quartz"
@@ -55,7 +56,9 @@ var forkCLIShellToolNames = map[string]bool{
 }
 
 // forkCLIDispatcher runs one script tool call through the admission, hook
-// and execution steps of a model tool call. It has no caller yet.
+// and execution steps of a model tool call. Dispatch has no caller yet.
+// control runs a server control action through the same steps, for the
+// server control step.
 type forkCLIDispatcher struct {
 	Env turnEnvironment
 	// MCPSources names the source of inline and internal MCP server IDs, as
@@ -95,6 +98,10 @@ type forkCLIOutcome struct {
 	Billed *chatloop.BilledInterval
 	// Err fails the turn, as a hook dispatch failure does for a model call.
 	Err error
+	// claimed is set when this attempt claimed the call in the journal, so
+	// its hooks ran or may have run. A replay, a lost call, a busy call and
+	// a call refused before its claim leave it unset.
+	claimed bool
 	// touchedPaths are the paths a started call of a built-in file tool
 	// read, wrote or edited, from the input it ran with after its pre tool
 	// use hooks, in the form touchedFilePaths reads from a model call's
@@ -160,7 +167,7 @@ func forkCLIFailedTurn(result forkclitool.CallResult) bool {
 // claims a request ID nor reads what the journal holds for it. With a
 // journal, the call is claimed after it is authorized and before its hooks
 // run, and its outcome is recorded when it returns.
-func (d *forkCLIDispatcher) dispatch(ctx context.Context, grant forkclitool.Grant, inv forkCLIInvocation, schedule forkCLIScheduler, journal *forkCLIJournalScope) (out forkCLIOutcome) {
+func (d *forkCLIDispatcher) dispatch(ctx context.Context, grant forkclitool.Grant, inv forkCLIInvocation, schedule forkCLIScheduler, journal *forkCLIJournalScope) forkCLIOutcome {
 	result := forkclitool.CallResult{
 		Version:   forkclitool.Version,
 		RequestID: inv.RequestID,
@@ -197,7 +204,6 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, grant forkclitool.Gran
 		return refuse(refusal)
 	}
 	entry := snap.catalog.Entries[index]
-	tool := entry.Tool
 	// The policy decision of the snapshot applies on every call, a replay
 	// included, whatever the grant covered.
 	if refusal := snap.refusals[index]; refusal != nil {
@@ -212,6 +218,36 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, grant forkclitool.Gran
 		}
 		return forkCLIOutcome{Result: result}
 	}
+	return d.run(ctx, snap, entry, inv, schedule, journal, forkCLIRunOptions{})
+}
+
+// forkCLIRunOptions are what the server control path adds to a run. The
+// zero value is a script call's run.
+type forkCLIRunOptions struct {
+	// Publish receives the parts the tool streams. Nil publishes nothing.
+	Publish func(codersdk.ChatMessageRole, codersdk.ChatMessagePart)
+	// Billing receives the start and completion of the run under
+	// BillingIndex, beside the run's own recorder. Nil records nothing else.
+	Billing      chatloop.ToolBillingRecorder
+	BillingIndex int
+}
+
+// run is the part of a call that follows its authorization: the journal
+// claim, the pre tool use hooks under the bound tool's name, the run, the
+// post tool use hooks and the record of the outcome. The caller has bound
+// inv to entry in snap and checked that policy lets it run.
+func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entry forkCLICatalogEntry, inv forkCLIInvocation, schedule forkCLIScheduler, journal *forkCLIJournalScope, opts forkCLIRunOptions) (out forkCLIOutcome) {
+	result := forkclitool.CallResult{
+		Version:   forkclitool.Version,
+		RequestID: inv.RequestID,
+		ToolID:    inv.ToolID,
+	}
+	fail := func(status forkclitool.CallStatus, code forkclitool.ErrorCode, message string) forkCLIOutcome {
+		result.Status = status
+		result.Error = forkclitool.NewError(code, message)
+		return forkCLIOutcome{Result: result, claimed: out.claimed}
+	}
+	tool := entry.Tool
 	if journal != nil {
 		claim, final, dispatched := journal.begin(ctx, inv)
 		if final != nil {
@@ -227,6 +263,7 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, grant forkclitool.Gran
 			return out
 		}
 		ctx = claim.ctx
+		out.claimed = true
 		// Registered before the slot settles, so it runs after.
 		defer func() { out.Result = claim.finish(out.Result) }()
 	}
@@ -306,7 +343,7 @@ func (d *forkCLIDispatcher) dispatch(ctx context.Context, grant forkclitool.Gran
 	if admission.halted != nil {
 		content = []fantasy.Content{*admission.halted}
 	} else {
-		run := d.execute(admission.ctx, snap.env, tool, call)
+		run := d.execute(admission.ctx, snap.env, tool, call, opts)
 		out.Billed = run.billed
 		if run.started {
 			out.touchedPaths = forkCLITouchedFilePaths(entry, call.Input)
@@ -390,12 +427,12 @@ type forkCLIExecution struct {
 	err     error
 }
 
-func (d *forkCLIDispatcher) execute(ctx context.Context, env turnEnvironment, tool fantasy.AgentTool, call fantasy.ToolCallContent) forkCLIExecution {
+func (d *forkCLIDispatcher) execute(ctx context.Context, env turnEnvironment, tool fantasy.AgentTool, call fantasy.ToolCallContent, opts forkCLIRunOptions) forkCLIExecution {
 	clock := d.Clock
 	if clock == nil {
 		clock = quartz.NewReal()
 	}
-	recorder := &forkCLIBillingRecorder{}
+	recorder := &forkCLIBillingRecorder{tee: opts.Billing, teeIndex: opts.BillingIndex}
 	step, err := chatloop.ExecuteLocalTools(ctx, chatloop.ExecuteLocalToolsOptions{
 		Tools:              []fantasy.AgentTool{tool},
 		AllowInactiveTools: map[string]bool{call.ToolName: true},
@@ -407,6 +444,7 @@ func (d *forkCLIDispatcher) execute(ctx context.Context, env turnEnvironment, to
 		UnbilledToolNames:  unbilledSubagentToolNames,
 		BillingRecorder:    recorder,
 		ToolCallContext:    d.ToolCallContext,
+		PublishMessagePart: opts.Publish,
 		Stages:             d.Stages,
 		StageModel:         env.StageModel,
 		Logger:             d.Logger,
@@ -500,22 +538,32 @@ func (p turnEnvironment) modelName() string {
 	return p.Model.ModelID()
 }
 
+// forkCLIBillingRecorder keeps the interval of one run. tee, when set, also
+// gets each record under teeIndex, the place of the call that runs it.
 type forkCLIBillingRecorder struct {
-	mu    sync.Mutex
-	start time.Time
-	end   time.Time
+	mu       sync.Mutex
+	start    time.Time
+	end      time.Time
+	tee      chatloop.ToolBillingRecorder
+	teeIndex int
 }
 
 func (r *forkCLIBillingRecorder) RecordStart(_ int, startedAt time.Time) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.start = startedAt
+	r.mu.Unlock()
+	if r.tee != nil {
+		r.tee.RecordStart(r.teeIndex, startedAt)
+	}
 }
 
 func (r *forkCLIBillingRecorder) RecordComplete(_ int, completedAt time.Time) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.end = completedAt
+	r.mu.Unlock()
+	if r.tee != nil {
+		r.tee.RecordComplete(r.teeIndex, completedAt)
+	}
 }
 
 func (r *forkCLIBillingRecorder) started() bool {
