@@ -487,3 +487,56 @@ func TestChatNestedCallAdmission(t *testing.T) {
 	require.NoError(t, sqlDB.QueryRowContext(ctx, "SELECT count(*) FROM chat_nested_call_effective_inputs WHERE chat_id = $1", chat.ID).Scan(&left))
 	require.Zero(t, left)
 }
+
+// TestChatNestedCallTouchedPaths proves the reader returns the recorded paths
+// of exactly the bash calls it names, paired by position, in the order the
+// calls started, and skips a call that recorded none.
+func TestChatNestedCallTouchedPaths(t *testing.T) {
+	t.Parallel()
+
+	db, _, _ := dbtestutil.NewDBWithSQLDB(t)
+	fdb := mustFrom(t, db)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	now := dbtime.Now()
+	chat := wakeupTestChat(t, db)
+	first := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
+	second := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
+
+	call := func(chat database.Chat, msg database.ChatMessage, providerCallID string, at time.Time, paths ...string) {
+		t.Helper()
+		params := nestedCallParams(chat, msg, at)
+		params.ProviderCallID = providerCallID
+		_, err := fdb.InsertChatNestedCall(ctx, params)
+		require.NoError(t, err)
+		if paths == nil {
+			return
+		}
+		_, err = fdb.RecordChatNestedCallAdmission(ctx, forkdb.RecordChatNestedCallAdmissionParams{
+			TouchedPaths: paths, RequestID: params.RequestID, ChatID: chat.ID, Fence: 1, Now: at,
+		})
+		require.NoError(t, err)
+	}
+	call(chat, second, "call_b", now, "/w/b.go")
+	call(chat, first, "call_a", now.Add(time.Second), "/w/a2.go")
+	call(chat, first, "call_a", now, "/w/a1.go", "/w/shared.go")
+	call(chat, first, "call_a", now.Add(2*time.Second))
+	call(chat, first, "call_other", now, "/w/other.go")
+	other := wakeupTestChat(t, db)
+	otherMsg := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: other.ID, Role: database.ChatMessageRoleAssistant})
+	call(other, otherMsg, "call_a", now, "/w/foreign.go")
+
+	list := func(chatID uuid.UUID, messageIDs []int64, callIDs []string) [][]string {
+		t.Helper()
+		got, err := fdb.ListChatNestedCallTouchedPaths(ctx, forkdb.ListChatNestedCallTouchedPathsParams{
+			ChatID: chatID, AssistantMessageIds: messageIDs, ProviderCallIds: callIDs,
+		})
+		require.NoError(t, err)
+		return got
+	}
+	require.Equal(t, [][]string{{"/w/a1.go", "/w/shared.go"}, {"/w/a2.go"}, {"/w/b.go"}},
+		list(chat.ID, []int64{second.ID, first.ID}, []string{"call_b", "call_a"}))
+	require.Empty(t, list(chat.ID, []int64{first.ID, second.ID}, []string{"call_b", "call_a"}), "the pairs are positional")
+	require.Empty(t, list(other.ID, []int64{first.ID}, []string{"call_a"}), "another chat reads none")
+	require.Equal(t, [][]string{{"/w/foreign.go"}}, list(other.ID, []int64{otherMsg.ID}, []string{"call_a"}))
+	require.Empty(t, list(chat.ID, nil, nil))
+}

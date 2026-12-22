@@ -451,6 +451,14 @@ func (f *forkQuerier) ListChatNestedCalls(ctx context.Context, arg forkdb.ListCh
 	return f.db.ListChatNestedCalls(ctx, arg)
 }
 
+// ListChatNestedCallTouchedPaths authorizes through the owning chat.
+func (f *forkQuerier) ListChatNestedCallTouchedPaths(ctx context.Context, arg forkdb.ListChatNestedCallTouchedPathsParams) ([][]string, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatNestedCallTouchedPaths(ctx, arg)
+}
+
 // ListChatNestedCallsLeaseExpired reads calls of every chat, so it is
 // system-only.
 func (f *forkQuerier) ListChatNestedCallsLeaseExpired(ctx context.Context, arg forkdb.ListChatNestedCallsLeaseExpiredParams) ([]forkdb.ChatNestedCall, error) {
