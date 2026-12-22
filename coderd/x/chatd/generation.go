@@ -723,6 +723,7 @@ func (s *taskStarter) runGenerationStep(
 		cleanup()
 		return input, false, s.finishGenerationTurn(ctx, machine, input, generationAttemptNotRequired)
 	case generationActionGenerateAssistant:
+		ctx = s.server.forkWithPendingSchemaNotice(ctx, prepared)
 		actionErr = s.generateAssistant(ctx, machine, input, prepared)
 	case generationActionExecuteLocalTools:
 		actionErr = s.executeLocalTools(ctx, machine, input, prepared, decision)
@@ -977,6 +978,9 @@ func (s *taskStarter) generateAssistant(
 	if len(outcome.Step.Content) == 0 {
 		return s.finishGenerationTurn(ctx, machine, input, requireGenerationAttempt(attempt.number))
 	}
+	if handled, err := s.forkGenerateClientPending(ctx, machine, input, prepared, attempt.number, outcome.Step); handled {
+		return err
+	}
 	preflight, err := s.admitStepToolCalls(ctx, input, prepared, outcome.Step.Content)
 	if err != nil {
 		return err
@@ -998,6 +1002,7 @@ func (s *taskStarter) generateAssistant(
 	if err != nil {
 		return s.finishGenerationError(ctx, machine, input, err, requireGenerationAttempt(attempt.number))
 	}
+	messages.Messages = s.server.forkWithSchemaNotice(ctx, prepared, messages.Messages)
 	return s.commitGenerationStep(ctx, machine, input, attempt.number, generationActionGenerateAssistant, messages, generationCommitHooks{})
 }
 
@@ -1784,9 +1789,12 @@ func (s *taskStarter) finishGenerationTurnWithoutHook(
 	fence generationAttemptFence,
 ) error {
 	var promotedQueuedAt time.Time
-	committed, err := machine.Update(ctx, func(tx *chatstate.Tx, _ database.Store, snapshot *chatstate.ChatSnapshot) error {
+	committed, err := machine.Update(ctx, func(tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
 		if _, err := verifyLockedGenerationFence(snapshot, input, fence); err != nil {
 			return xerrors.Errorf("verify generation fence: %w", err)
+		}
+		if err := forkCommitPendingSchemaNotice(ctx, tx, store, snapshot); err != nil {
+			return err
 		}
 		finishResult, err := tx.FinishTurn(chatstate.FinishTurnInput{Snapshot: snapshot})
 		if err != nil {
@@ -1849,9 +1857,12 @@ func (s *taskStarter) finishGenerationTurn(
 	continueTurn := strings.TrimSpace(response.GetModelContext()) != "" && input.StopNudges.claim(nudgeKey)
 
 	var promotedQueuedAt time.Time
-	committed, err := machine.Update(ctx, func(tx *chatstate.Tx, _ database.Store, snapshot *chatstate.ChatSnapshot) error {
+	committed, err := machine.Update(ctx, func(tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
 		if _, err := verifyLockedGenerationFence(snapshot, input, fence); err != nil {
 			return xerrors.Errorf("verify generation fence: %w", err)
+		}
+		if err := forkCommitPendingSchemaNotice(ctx, tx, store, snapshot); err != nil {
+			return err
 		}
 		if len(stopMessages) > 0 {
 			if _, err := tx.CommitStep(chatstate.CommitStepInput{Snapshot: snapshot, Messages: stopMessages}); err != nil {
@@ -1911,9 +1922,12 @@ func (s *taskStarter) finishGenerationError(
 		slog.Error(cause),
 	)
 	lastError, message := generationLastError(cause)
-	committed, err := machine.Update(ctx, func(tx *chatstate.Tx, _ database.Store, snapshot *chatstate.ChatSnapshot) error {
+	committed, err := machine.Update(ctx, func(tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
 		if _, err := verifyLockedGenerationFence(snapshot, input, fence); err != nil {
 			return xerrors.Errorf("verify generation fence: %w", err)
+		}
+		if err := forkCommitPendingSchemaNotice(ctx, tx, store, snapshot); err != nil {
+			return err
 		}
 		if _, err := tx.FinishError(chatstate.FinishErrorInput{Snapshot: snapshot, LastError: lastError}); err != nil {
 			return xerrors.Errorf("tx.FinishError: %w", err)

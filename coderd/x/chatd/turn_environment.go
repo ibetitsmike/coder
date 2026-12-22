@@ -85,6 +85,9 @@ type turnEnvironment struct {
 
 	Debug *generationDebug
 
+	forkSchemaNotice string
+	forkCLI          *forkCLITurn
+
 	cleanup func()
 }
 
@@ -873,6 +876,7 @@ func (p *Server) buildTurnEnvironment(
 	// Append sources in trust order so less trusted tools cannot replace
 	// trusted tools: built-in, internal, admin, workspace, then inline.
 	// Apply the plan-mode filter after all sources join.
+	forkSchemaNotice := p.forkAdaptMCPSchemas(ctx, logger, resolved, &mcpTools, &workspaceMCPTools, &inlineMCPTools)
 	tools = mcpclient.AppendTools(ctx, logger, tools, internalMCPTools)
 	// Exclude rejected tools from deferral so a name collision cannot
 	// hide the winning tool through the rejected tool's deferral policy.
@@ -1100,7 +1104,7 @@ func (p *Server) buildTurnEnvironment(
 		refreshedChat = chat
 	}
 
-	return turnEnvironment{
+	return p.forkWithCLITurn(ctx, turnEnvironment{
 		Chat:                 refreshedChat,
 		Messages:             input.Messages,
 		PromptRows:           promptRows,
@@ -1134,9 +1138,10 @@ func (p *Server) buildTurnEnvironment(
 			Options:         compactionOptions,
 			PendingUserRows: pendingUserRows,
 		},
-		Debug:   debug,
-		cleanup: cleanup,
-	}, nil
+		Debug:            debug,
+		forkSchemaNotice: forkSchemaNotice,
+		cleanup:          cleanup,
+	})
 }
 
 // mcpConnectOutcome returns an error only when no server connected.

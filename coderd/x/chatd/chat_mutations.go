@@ -70,7 +70,7 @@ func (p *Server) SendMessage(
 		return SendMessageResult{}, err
 	}
 	submittedParts := contentParts
-	contentParts, forkLoop, err := p.forkLoopCommand(contentParts)
+	contentParts, forkLoop, err := p.forkLoopCommandFrom(forkSendOrigin(ctx, opts), contentParts)
 	if err != nil {
 		return SendMessageResult{}, err
 	}
@@ -127,6 +127,7 @@ func (p *Server) SendMessage(
 		}
 	}
 
+	contentParts = p.forkStampSendOrigins(ctx, opts, submittedParts, contentParts)
 	content, err := chatprompt.MarshalParts(contentParts)
 	if err != nil {
 		return SendMessageResult{}, xerrors.Errorf("marshal message content: %w", err)
@@ -369,6 +370,7 @@ func (p *Server) EditMessage(
 		}
 	}
 
+	contentParts = p.forkStampEditOrigins(ctx, contentParts)
 	content, err := chatprompt.MarshalParts(contentParts)
 	if err != nil {
 		return EditMessageResult{}, xerrors.Errorf("marshal message content: %w", err)
@@ -693,6 +695,7 @@ func (p *Server) EditQueuedMessage(
 	}
 
 	if len(contentParts) > 0 {
+		contentParts = p.forkStampEditOrigins(ctx, contentParts)
 		content, err := chatprompt.MarshalParts(contentParts)
 		if err != nil {
 			return xerrors.Errorf("marshal message content: %w", err)
@@ -770,6 +773,9 @@ func (p *Server) SubmitToolResults(
 	ctx context.Context,
 	opts SubmitToolResultsOptions,
 ) error {
+	if routed, err := p.forkSubmitClientPending(ctx, opts); routed {
+		return err
+	}
 	var hookSuffix []chatstate.Message
 	if p.hooks.Enabled() {
 		state, err := loadDynamicPostToolUseState(ctx, p.newChatMachine(opts.ChatID), opts)
@@ -809,11 +815,12 @@ func (p *Server) SubmitToolResults(
 			modelConfigID = locked.LastModelConfigID
 		}
 		if _, err := tx.CompleteRequiresAction(chatstate.CompleteRequiresActionInput{
-			Snapshot:       snapshot,
-			CreatedBy:      opts.UserID,
-			ModelConfigID:  modelConfigID,
-			Results:        toolResults,
-			SuffixMessages: hookSuffix,
+			Snapshot:           snapshot,
+			CreatedBy:          opts.UserID,
+			ModelConfigID:      modelConfigID,
+			Results:            toolResults,
+			SuffixMessages:     hookSuffix,
+			AssistantMessageID: opts.AssistantMessageID,
 		}); err != nil {
 			if !errors.Is(err, chatstate.ErrInvalidState) &&
 				locked.Status != database.ChatStatusRequiresAction &&

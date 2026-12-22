@@ -17,10 +17,12 @@ import { getErrorMessage } from "#/api/errors";
 import { createChatMessageByChatId } from "#/api/queries/chats";
 import type * as TypesGen from "#/api/typesGenerated";
 import { Button } from "#/components/Button/Button";
+import type { MessageScrollerScrollOptions } from "#/vendor/message-scroller";
 import { getChatFileURL } from "../../utils/chatAttachments";
 import { getAttachmentDownload } from "./AttachmentBlocks";
 import { AttachmentDownloadLink } from "./AttachmentDownloadLink";
 import { FileProbeProvider } from "./FileProbeContext";
+import { ForkInlineCommentSourcesProvider } from "./ForkInlineCommentSources";
 import {
 	forkHtmlMessageIntervalMs,
 	formatForkHtmlMessage,
@@ -38,21 +40,41 @@ const LatestHtmlAttachmentsContext = createContext<
 
 /**
  * Wraps the upstream FileProbeProvider so the timeline needs one hook line,
- * and tells each HTML attachment whether it is the newest agent page of its
- * name.
+ * tells each HTML attachment whether it is the newest agent page of its
+ * name, and gives inline comments their sources.
  */
 export const ForkFileProbeProvider: React.FC<
 	React.PropsWithChildren<{
 		evictedFileIds: ReadonlySet<string>;
 		entries: readonly Pick<ParsedMessageEntry, "message">[];
 		liveBlocks?: readonly RenderBlock[];
+		/** Lets an inline comment jump to the reply that it quotes. */
+		scrollToMessage?: (
+			messageId: string,
+			options?: MessageScrollerScrollOptions,
+		) => boolean;
+		/** The timeline item of each message, for a jump into a working block. */
+		messageItemKeys?: ReadonlyMap<number, string>;
 	}>
-> = ({ evictedFileIds, entries, liveBlocks, children }) => (
+> = ({
+	evictedFileIds,
+	entries,
+	liveBlocks,
+	scrollToMessage,
+	messageItemKeys,
+	children,
+}) => (
 	<FileProbeProvider evictedFileIds={evictedFileIds}>
 		<LatestHtmlAttachmentsContext.Provider
 			value={latestForkHtmlAttachmentIds(entries, liveBlocks)}
 		>
-			{children}
+			<ForkInlineCommentSourcesProvider
+				entries={entries}
+				scrollToMessage={scrollToMessage}
+				itemKeys={messageItemKeys}
+			>
+				{children}
+			</ForkInlineCommentSourcesProvider>
 		</LatestHtmlAttachmentsContext.Provider>
 	</FileProbeProvider>
 );

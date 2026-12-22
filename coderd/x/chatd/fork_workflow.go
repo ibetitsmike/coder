@@ -796,6 +796,7 @@ func (r *workflowRun) notify(ctx context.Context) {
 		CreatedBy:    r.parent.OwnerID,
 		Content:      []codersdk.ChatMessagePart{codersdk.ChatMessageText(text)},
 		BusyBehavior: SendMessageBusyBehaviorQueue, // an idle parent starts a new turn
+		forkOrigin:   codersdk.ChatPartOriginExternal,
 	})
 	if err != nil {
 		r.p.logger.Warn(ctx, "send workflow end message",
