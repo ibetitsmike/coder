@@ -214,6 +214,167 @@ func TestWakeupEventsProcessExit(t *testing.T) {
 	require.Zero(t, dials.Load(), "a delivery does not dial the agent")
 }
 
+// The output of a watched process reaches the model with the chat's secret
+// answers replaced: the tail of a process that exited before its watch was
+// registered is stored scrubbed, and a fired row that holds a value is
+// scrubbed when it is delivered. When the answers cannot be read, the
+// watch still fires and the wake-up still arrives, without the output and
+// the command.
+func TestWakeupEventsProcessSecretAnswer(t *testing.T) {
+	t.Parallel()
+	const value = "s3cr3t-value-1"
+	exitedAt := wakeupTestSlot.Add(-time.Minute).Unix()
+	scrubbed := "Background process proc-1 (`sleep 600`) exited with code 3.\n\nLast 1 lines of output:\n```\ntoken " + secretPlaceholder("ask") + "\n```"
+	withheld := "Background process proc-1 (`" + processCommandWithheld + "`) exited with code 3.\n\nLast 1 lines of output:\n```\n" + forkdb.ChatProcessOutputWithheld + "\n```"
+	for _, tc := range []struct {
+		name       string
+		registered bool
+		readFails  bool
+		want       string
+	}{
+		{name: "Registered", registered: true, want: scrubbed},
+		{name: "Reported", want: scrubbed},
+		{name: "RegisteredReadFails", registered: true, readFails: true, want: withheld},
+		{name: "ReportedReadFails", readFails: true, want: withheld},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newWorkerTestFixture(t)
+			ctx := testutil.Context(t, testutil.WaitLong)
+			chat := f.createWakeupChat(t)
+			_, _, agent := f.bindProcessWorkspace(t, chat)
+			fdb, err := forkdb.From(f.db)
+			require.NoError(t, err)
+			require.NoError(t, fdb.InsertChatSecretAnswer(ctx, forkdb.InsertChatSecretAnswerParams{ChatID: chat.ID, ToolCallID: "ask", Value: value}))
+			wakeup := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{
+				Kind: forkdb.ChatWakeupKindEvents,
+			}, processExitEvents(t, agent.ID, "proc-1")...)
+			worker := f.newArchiveWorker(t, nil, nil, nil)
+			if tc.readFails {
+				worker.server.db = secretReadFailStore{Store: worker.server.db}
+			}
+			now := wakeupTestSlot.Add(time.Second)
+			if tc.registered {
+				conn := processTestConn(t, worker.server, chat, agent)
+				conn.set("proc-1", workspacesdk.ForkWatchProcessResponse{Known: true, Command: "sleep 600", ExitCode: new(3), ExitedAt: &exitedAt, OutputTail: "token " + value + "\n"})
+				require.Empty(t, worker.server.registerProcessWatches(dbauthz.AsChatd(ctx), chat, wakeup))
+				watches, err := fdb.ListChatWakeupWatchesByWakeupID(ctx, wakeup.ID)
+				require.NoError(t, err)
+				require.Len(t, watches, 1)
+				require.True(t, watches[0].FiredAt.Valid, "a failed read does not keep the watch from firing")
+				require.NotContains(t, string(watches[0].FiredPayload.RawMessage), value, "the stored tail holds no value")
+			} else {
+				failingAgentConn(worker.server)
+				require.Equal(t, []uuid.UUID{chat.ID}, f.fireProcessExit(t, chat, agent.ID, "proc-1", 3, "token "+value+"\n", now))
+			}
+
+			worker.wakeupOnce(ctx, now.Add(eventsPollInterval))
+			require.Equal(t, []string{wakeup.Prompt + "\n\n" + tc.want}, f.wakeMessages(t, chat, wakeup.Prompt))
+		})
+	}
+}
+
+// The command that the agent reports holds the values that execute put in
+// place of their placeholders. wait_for_events stores it scrubbed in the
+// spec of the watch, which the wake-ups API returns as it is, and stores it
+// withheld when the answers cannot be read.
+func TestWaitForEventsProcessCommandSecretAnswer(t *testing.T) {
+	t.Parallel()
+	const value = "s3cr3t-value-1"
+	for _, tc := range []struct {
+		name      string
+		readFails bool
+		want      string
+	}{
+		{name: "Scrubbed", want: "deploy --token " + secretPlaceholder("ask")},
+		{name: "ReadFails", readFails: true, want: processCommandWithheld},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newWorkerTestFixture(t)
+			ctx := chatdTestContext(t)
+			chat := f.createWakeupChat(t)
+			_, _, agent := f.bindProcessWorkspace(t, chat)
+			fdb, err := forkdb.From(f.db)
+			require.NoError(t, err)
+			require.NoError(t, fdb.InsertChatSecretAnswer(ctx, forkdb.InsertChatSecretAnswerParams{ChatID: chat.ID, ToolCallID: "ask", Value: value}))
+
+			mClock := quartz.NewMock(t)
+			mClock.Set(wakeupTestSlot)
+			server := newUnstartedServer(t, f.pubsub, f.db, withInternalTestServerClock(mClock))
+			server.experiments = codersdk.Experiments{codersdk.ExperimentForkChatWakeups}
+			conn := processTestConn(t, server, chat, agent)
+			conn.set("proc-1", workspacesdk.ForkWatchProcessResponse{Known: true, Running: true, Command: "deploy --token " + value})
+			if tc.readFails {
+				server.db = secretReadFailStore{Store: server.db}
+			}
+
+			watchID := uuid.New()
+			result, content := callWaitForEvents(ctx, t, server, chat, watchID, waitForEventsArgs{ProcessIDs: []string{"proc-1"}}, false)
+			require.NotContains(t, content, value)
+			require.Equal(t, []waitForEventsProcess{{ProcessID: "proc-1", Command: tc.want}}, result.Processes)
+
+			watches, err := fdb.ListChatWakeupWatchesByWakeupID(ctx, watchID)
+			require.NoError(t, err)
+			require.Len(t, watches, 1)
+			require.NotContains(t, string(watches[0].Spec), value, "the stored spec holds no value")
+			// The wake-ups API answers with the command of the spec as it is.
+			var spec struct {
+				Command string `json:"command"`
+			}
+			require.NoError(t, json.Unmarshal(watches[0].Spec, &spec))
+			require.Equal(t, tc.want, spec.Command)
+		})
+	}
+}
+
+// A tool that caps its output or the agent's tail can cut a value. The
+// scrub of process output replaces a cut value that keeps at least
+// secretFragmentMinBytes of its start or its end, and leaves a shorter
+// part as it is.
+func TestProcessOutputScrubCutValue(t *testing.T) {
+	t.Parallel()
+	const value = "s3cr3t-value-0123456789"
+	f := newWorkerTestFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	chat := f.createWakeupChat(t)
+	fdb, err := forkdb.From(f.db)
+	require.NoError(t, err)
+	require.NoError(t, fdb.InsertChatSecretAnswer(ctx, forkdb.InsertChatSecretAnswerParams{ChatID: chat.ID, ToolCallID: "ask", Value: value}))
+	worker := f.newArchiveWorker(t, nil, nil, nil)
+	scrubProcess, ok := worker.server.processOutputScrub(ctx, chat.ID)
+	require.True(t, ok)
+	reported, err := ForkSecretAnswerScrubber(f.db)(ctx, chat.ID)
+	require.NoError(t, err)
+	placeholder := secretPlaceholder("ask")
+	for _, tc := range []struct {
+		name, tail, want string
+	}{
+		{name: "SuffixAtStart", tail: value[len(value)-secretFragmentMinBytes:] + "\nok\n", want: placeholder + "\nok\n"},
+		{name: "PrefixAtEnd", tail: "ok\ntoken " + value[:secretFragmentMinBytes], want: "ok\ntoken " + placeholder},
+		{name: "ShortSuffixAtStart", tail: value[len(value)-secretFragmentMinBytes+1:] + "\nok\n", want: value[len(value)-secretFragmentMinBytes+1:] + "\nok\n"},
+		{name: "ShortPrefixAtEnd", tail: "ok\ntoken " + value[:secretFragmentMinBytes-1], want: "ok\ntoken " + value[:secretFragmentMinBytes-1]},
+	} {
+		require.Equal(t, tc.want, scrubProcess(tc.tail), tc.name)
+		require.Equal(t, tc.want, reported(tc.tail), tc.name)
+	}
+}
+
+// secretReadFailStore fails every read of the secret answers of a chat.
+type secretReadFailStore struct{ database.Store }
+
+func (s secretReadFailStore) ForkUnwrap() database.Store { return s.Store }
+
+func (secretReadFailStore) ForkWrap(inner forkdb.Store) forkdb.Store {
+	return secretReadFailForkStore{Store: inner}
+}
+
+type secretReadFailForkStore struct{ forkdb.Store }
+
+func (secretReadFailForkStore) GetChatSecretAnswersByChatID(context.Context, uuid.UUID) ([]forkdb.ChatSecretAnswer, error) {
+	return nil, xerrors.New("secret answers are unavailable")
+}
+
 // An exit that the agent reports while the wake-up is paused is kept, and
 // the wake-up delivers it once it is resumed.
 func TestWakeupEventsProcessExitWhilePaused(t *testing.T) {
@@ -1031,7 +1192,7 @@ func TestProcessFiredText(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			text, done := processFiredText(wakeup(tc.expired), watch(tc.fired, tc.deliveries), event, wakeupTestSlot, false)
+			text, done := processFiredText(wakeup(tc.expired), watch(tc.fired, tc.deliveries), event, wakeupTestSlot, false, nil)
 			require.Equal(t, tc.wantText, text)
 			require.Equal(t, tc.wantDone, done)
 		})
