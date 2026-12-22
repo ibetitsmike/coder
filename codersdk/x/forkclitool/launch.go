@@ -8,9 +8,18 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
-
-	"github.com/coder/coder/v2/codersdk/workspacesdk"
 )
+
+// ProcessRequest is the process a bridged start runs. It has the fields and
+// JSON of workspacesdk.StartProcessRequest and converts to it. It is its own
+// type because workspacesdk imports codersdk, which imports this package.
+type ProcessRequest struct {
+	Command    string            `json:"command"`
+	WorkDir    string            `json:"workdir,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
+	Background bool              `json:"background,omitempty"`
+	TimeoutMs  int64             `json:"timeout_ms,omitempty"`
+}
 
 // Launch is everything that decides what a bridged process runs, as the
 // broker asked for it.
@@ -20,7 +29,7 @@ type Launch struct {
 	// ProcessID is the agent process ID, the provider call ID of the bash
 	// call.
 	ProcessID string
-	Request   workspacesdk.StartProcessRequest
+	Request   ProcessRequest
 }
 
 const launchDomain = "coder-tool-bridge/launch/v1"
