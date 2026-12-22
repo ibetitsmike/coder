@@ -19,11 +19,13 @@ import (
 )
 
 const (
-	// forkCLIClientPendingHookTimeout bounds the post_tool_use hooks of a
-	// submission. They run after the claim, on a context detached from
-	// the request, so a client that goes away does not leave the call
-	// claimed and unanswered. It stays far below the five minute deadline
-	// of requires_action.
+	// forkCLIClientPendingHookTimeout bounds each group of post_tool_use
+	// hooks of a submission: the client tool's hooks, then the execute
+	// hooks. They run after the claim, on a context detached from the
+	// request, so a client that goes away does not leave the call claimed
+	// and unanswered. Each group gets its own bound, so a client tool hook
+	// that uses up its time leaves the execute hooks theirs. The 60 seconds
+	// of both stay far below the five minute deadline of requires_action.
 	forkCLIClientPendingHookTimeout = 30 * time.Second
 	// forkCLIClientPendingFinishTimeout bounds the finish of a claimed
 	// submission. It runs on its own detached context, so the call is
@@ -38,8 +40,8 @@ const (
 var ErrForkCLIClientPendingClosed = xerrors.New("the pending client call was closed before its result was recorded")
 
 // forkCLIClientPendingPost runs the post_tool_use hooks of the result of
-// the client for pending on chat. It returns the results of the hooks that
-// ran and the first error.
+// the client for pending on chat, within their own bounds. It returns the
+// results of the hooks that ran and the first error.
 type forkCLIClientPendingPost func(ctx context.Context, chat database.Chat, pending forkCLIClientPendingCall, result chatstate.ToolResultInput) ([]*chathooks.Result, error)
 
 // forkCLIClientPendingSubmission is one submission of the results of the
@@ -59,15 +61,26 @@ type forkCLIClientPendingSubmission struct {
 // Hooks see the result twice, as they see the call: first as the result of
 // the client tool under its own name, then as an execute result. The
 // execute hooks run even when the client tool's hooks failed, as they do
-// for a server control action.
+// for a server control action. Each group runs within
+// forkCLIClientPendingHookTimeout.
 func (p *Server) forkCLIClientPendingPost() forkCLIClientPendingPost {
 	if !p.hooks.Enabled() {
 		return nil
 	}
+	return forkCLIClientPendingPostWithin(p.hooks, forkCLIClientPendingHookTimeout)
+}
+
+// forkCLIClientPendingPostWithin is the runner of forkCLIClientPendingPost
+// on trigger, with bound as the timeout of each group of hooks.
+func forkCLIClientPendingPostWithin(trigger *chathooks.Trigger, bound time.Duration) forkCLIClientPendingPost {
 	return func(ctx context.Context, chat database.Chat, pending forkCLIClientPendingCall, result chatstate.ToolResultInput) ([]*chathooks.Result, error) {
-		hooks := forkCLIShellHooks{Hooks: p.hooks, Chat: chathooks.ChatFor(chat, nil)}
-		results, err := hooks.postClientTool(ctx, pending, result)
-		bash, bashErr := hooks.Post(ctx, forkCLIClientPendingToolResult(pending, result))
+		hooks := forkCLIShellHooks{Hooks: trigger, Chat: chathooks.ChatFor(chat, nil)}
+		clientCtx, cancelClient := context.WithTimeout(ctx, bound)
+		results, err := hooks.postClientTool(clientCtx, pending, result)
+		cancelClient()
+		bashCtx, cancelBash := context.WithTimeout(ctx, bound)
+		bash, bashErr := hooks.Post(bashCtx, forkCLIClientPendingToolResult(pending, result))
+		cancelBash()
 		if err == nil {
 			err = bashErr
 		}
@@ -82,7 +95,7 @@ func (p *Server) forkCLIClientPendingPost() forkCLIClientPendingPost {
 // It validates the results against the one bash call of in.Pending before
 // any write and any hook. With hooks disabled it completes the call in one
 // transaction. Otherwise it claims the call, runs the post_tool_use hooks
-// on a context detached from ctx with a bounded timeout, and finishes the
+// on a context detached from ctx, which in.Post bounds, and finishes the
 // call under the claim with the result of the client and the effects of
 // the hooks. A hook error or an effect that does not convert still
 // finishes the call, parked in error with the effects of the hooks that
@@ -124,9 +137,7 @@ func (p *Server) submitClientPending(ctx context.Context, in forkCLIClientPendin
 		modelConfigID = claimed.LastModelConfigID
 	}
 	detached := context.WithoutCancel(ctx)
-	hookCtx, cancelHooks := context.WithTimeout(detached, forkCLIClientPendingHookTimeout)
-	hookResults, hookErr := in.Post(hookCtx, claimed, in.Pending, in.Results[0])
-	cancelHooks()
+	hookResults, hookErr := in.Post(detached, claimed, in.Pending, in.Results[0])
 
 	effects, convErr := chathooks.EventMessagesForResults(hookResults, modelConfigID)
 	if convErr != nil {

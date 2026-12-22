@@ -274,31 +274,35 @@ func TestForkCLIClientPendingSubmitHooksFailure(t *testing.T) {
 		store.requireHookNotice(t, c.chat.ID, "notice")
 		require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 	})
-	// Timeout checks the bound of the hooks without waiting for it: the
-	// deadline is forkCLIClientPendingHookTimeout after the hooks start,
-	// and hooks that hit it return their partial results with
-	// context.DeadlineExceeded.
+	// Timeout blocks the client tool's hook until its bound ends. The
+	// execute hook then runs within a bound of its own, and its effect is
+	// kept with the result of the client.
 	t.Run("Timeout", func(t *testing.T) {
 		t.Parallel()
 		c := store.cancelFixture(t)
-		s := newForkCLISubmitServer(t, store, nil)
-		var deadline, entered time.Time
-		var hasDeadline bool
-		in := c.submission(c.pending(t), func(ctx context.Context, _ database.Chat, _ forkCLIClientPendingCall, _ chatstate.ToolResultInput) ([]*chathooks.Result, error) {
-			entered = time.Now()
-			deadline, hasDeadline = ctx.Deadline()
-			return []*chathooks.Result{{UserMessage: "notice"}}, context.DeadlineExceeded
-		}, c.result(`"done"`, false))
+		release := make(chan struct{})
+		hooks, consumer := newForkCLIEventHookTrigger(t, func(event forkCLIHookEvent) (int, string) {
+			if event.Type == agenthooks.EventPostToolUse && event.ToolName == "sdk_tool" {
+				<-release
+				return http.StatusOK, `{"user_message":"client notice"}`
+			}
+			return http.StatusOK, `{"user_message":"execute notice"}`
+		})
+		t.Cleanup(func() { close(release) })
+		s := newForkCLISubmitServer(t, store, hooks)
+		const bound = 500 * time.Millisecond
 		start := time.Now()
 
-		_, err := s.submit(t, in)
+		_, err := s.submit(t, c.submission(c.pending(t), forkCLIClientPendingPostWithin(hooks, bound), c.result(`"done"`, false)))
 
 		require.NoError(t, err)
-		require.True(t, hasDeadline)
-		require.False(t, deadline.Before(start.Add(forkCLIClientPendingHookTimeout)))
-		require.False(t, deadline.After(entered.Add(forkCLIClientPendingHookTimeout)))
-		requireParkedError(t, store, c)
-		store.requireHookNotice(t, c.chat.ID, "notice")
+		require.GreaterOrEqual(t, time.Since(start), bound)
+		requireForkCLIClientPostToolUse(t, consumer, c.call.ToolCallID)
+		chat := requireParkedError(t, store, c)
+		var lastError codersdk.ChatError
+		require.NoError(t, json.Unmarshal(chat.LastError.RawMessage, &lastError))
+		require.Equal(t, codersdk.ChatErrorKindHookDispatchFailed, lastError.Kind)
+		store.requireHookNotice(t, c.chat.ID, "execute notice")
 		require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 	})
 }
@@ -315,11 +319,9 @@ func TestForkCLIClientPendingSubmitHooksDetached(t *testing.T) {
 	ctx, cancel := context.WithCancel(testutil.Context(t, testutil.WaitLong))
 	defer cancel()
 	var hookErr error
-	var hasDeadline bool
 	in := c.submission(c.pending(t), func(hookCtx context.Context, _ database.Chat, _ forkCLIClientPendingCall, _ chatstate.ToolResultInput) ([]*chathooks.Result, error) {
 		cancel()
 		hookErr = hookCtx.Err()
-		_, hasDeadline = hookCtx.Deadline()
 		return nil, nil
 	}, c.result(`"done"`, false))
 
@@ -328,7 +330,6 @@ func TestForkCLIClientPendingSubmitHooksDetached(t *testing.T) {
 	require.NoError(t, err)
 	require.Error(t, ctx.Err())
 	require.NoError(t, hookErr)
-	require.True(t, hasDeadline)
 	c.requireCompleted(t, store, before, `"done"`, false)
 	require.Equal(t, 1, s.statusEvents(t, c.chat.ID))
 }
