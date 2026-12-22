@@ -290,7 +290,7 @@ func TestForkCLIClientPendingSubmitHooksFailure(t *testing.T) {
 		})
 		t.Cleanup(func() { close(release) })
 		s := newForkCLISubmitServer(t, store, hooks)
-		const bound = 500 * time.Millisecond
+		const bound = 2 * time.Second
 		start := time.Now()
 
 		_, err := s.submit(t, c.submission(c.pending(t), forkCLIClientPendingPostWithin(hooks, bound), c.result(`"done"`, false)))

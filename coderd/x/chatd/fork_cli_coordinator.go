@@ -29,8 +29,8 @@ import (
 // The first turn failure is recorded before the failing call ends, so no
 // call that waits for it starts. After a turn failure or Close no call is
 // admitted, and running calls are canceled. Calls that do not wait for the
-// failing call may already be running and end as canceled or uncertain. It
-// has no caller yet.
+// failing call may already be running and end as canceled or uncertain. The
+// bridge of a bash process runs its calls through one coordinator.
 //
 // A journal replay of a call that a worker claimed takes a slot of its own
 // and settles the recorded outcome in it, so it halts and adds its prior
