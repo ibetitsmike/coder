@@ -22,6 +22,7 @@ import (
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+	"github.com/coder/quartz"
 )
 
 const (
@@ -49,8 +50,16 @@ type forkManager struct {
 	// forkFreeBytes.
 	freeBytes func(path string) (uint64, error)
 	// logQuota counts the bytes of the job logs. Its lock comes after the
-	// manager's, a process's and a log's.
+	// manager's and a log's, and it never holds a process's.
 	logQuota forkJobLogQuota
+	// sweepOnce makes the first job log of the manager remove old logs.
+	sweepOnce sync.Once
+
+	// reapTimer and reapAt are guarded by the manager's mutex. reapTimer
+	// forgets exited processes with logs at reapAt, so their logs go
+	// without a list.
+	reapTimer *quartz.Timer
+	reapAt    time.Time
 }
 
 // forkJob is the job state of a process whose start named a shell.
@@ -169,6 +178,9 @@ func (m *manager) forkWait(proc *process) error {
 	if j == nil {
 		return err
 	}
+	// The job counts as exited before it stops running, also when a
+	// detached process still writes its output.
+	defer j.log.exited()
 	proc.mu.Lock()
 	j.signal = forkExitSignal(err)
 	proc.mu.Unlock()

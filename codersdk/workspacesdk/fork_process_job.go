@@ -77,17 +77,22 @@ const (
 	// ForkJobLogCutWriteFailed means the agent could not create or write
 	// the log, for example because the disk is full.
 	ForkJobLogCutWriteFailed = "write_failed"
+	// ForkJobLogCutEvicted means the quota of a chat or of the agent
+	// evicted the log of the exited job to make room for the logs of other
+	// jobs. An evicted log reads as 404.
+	ForkJobLogCutEvicted = "evicted"
 )
 
 // ForkJobLog describes the log of a job that a chat started. The log holds
 // all output of the job, beyond the head and tail the process output keeps,
 // up to its caps. The agent removes it when it forgets the process and when
-// it shuts down.
+// it shuts down. When a log needs room that its chat or the agent has no
+// more of, the logs of exited jobs make room, oldest first.
 type ForkJobLog struct {
 	// Path is the log file on the workspace, or "" when no file was
-	// created.
+	// created or the log was evicted.
 	Path string `json:"path,omitempty"`
-	// Bytes and Lines count what the log holds. Lines counts newlines.
+	// Bytes and Lines count what the log took. Lines counts newlines.
 	Bytes int64 `json:"bytes"`
 	Lines int64 `json:"lines"`
 	// Cut is one of the ForkJobLogCut reasons when the log stopped taking
@@ -97,8 +102,11 @@ type ForkJobLog struct {
 
 // ForkReadJobLogResponse is a range of a job log.
 type ForkReadJobLogResponse struct {
-	// Data is the range. Bytes that are not valid UTF-8, including a
-	// character the range splits, read as U+FFFD.
+	// Data is the range. When more of the log follows, the range does not
+	// split a character: it may end up to 3 bytes past the limit for a
+	// character that starts it, and it is empty while a growing log holds
+	// only part of its first character. Bytes that are not valid UTF-8
+	// read as U+FFFD.
 	Data string `json:"data"`
 	// Offset is the offset of Data in the log, and NextOffset the offset
 	// after it.

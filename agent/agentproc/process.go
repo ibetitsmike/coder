@@ -259,6 +259,7 @@ func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, 
 		}
 		proc.exitCode = &code
 		proc.mu.Unlock()
+		m.forkExited(proc)
 
 		// Wake any waiters blocked on new output or
 		// process exit before closing the done channel.
@@ -368,7 +369,7 @@ func (m *manager) Close() error {
 	for _, p := range procs {
 		<-p.done
 	}
-	forkRemoveLogs(procs)
+	m.forkClose(procs)
 
 	return nil
 }

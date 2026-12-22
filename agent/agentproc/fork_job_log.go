@@ -16,7 +16,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
+	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -34,6 +37,13 @@ const (
 	// forkJobLogReadDefault and forkJobLogReadMax bound one read of a log.
 	forkJobLogReadDefault = 64 << 10
 	forkJobLogReadMax     = 1 << 20
+	// forkJobLogLeftoverAge is the age, by modification time, past which the
+	// first job log of an agent run removes the job logs it finds in the
+	// home directory. They are left over from an earlier run. Another agent
+	// that shares the home directory keeps a log only while its job runs
+	// and for an hour after, so it loses one only for a job that wrote
+	// nothing for this long.
+	forkJobLogLeftoverAge = 7 * 24 * time.Hour
 )
 
 var errForkJobLogRemoved = xerrors.New("the log was removed")
@@ -66,20 +76,56 @@ func forkDefaultJobLogLimits() forkJobLogLimits {
 }
 
 // forkJobLogQuota counts the bytes the job logs hold, per chat and for the
-// agent.
+// agent. When a log needs bytes that its chat or the agent has no more of,
+// the logs of exited jobs give theirs up, oldest first.
 type forkJobLogQuota struct {
 	mu    sync.Mutex
 	agent int64
 	chats map[uuid.UUID]int64
+	// exited holds the logs of exited jobs in the order they exited. A job
+	// whose shell exited while a detached process still writes its output
+	// counts as exited.
+	exited []*forkJobLog
 }
 
-// reserve takes up to n bytes of the quota of chat chatID and of the agent.
-// It returns how many it took and, when that is fewer than n, the reason.
-func (q *forkJobLogQuota) reserve(lim forkJobLogLimits, chatID uuid.UUID, n int64) (int64, string) {
+// reserve takes up to n bytes for l of the quota of its chat and of the
+// agent. When the quota of the chat falls short, it evicts the logs of the
+// chat's exited jobs, oldest first; when the quota of the agent falls
+// short of what the chat allows, those of any chat. It cuts only when no
+// such log is left. It returns how many bytes it took and, when that is
+// fewer than n, the reason.
+//
+// It removes the files of the evicted logs after it let go of q.mu, and it
+// takes no lock of a log while it holds q.mu, so a writer that holds the
+// write lock of its own log can evict others.
+func (q *forkJobLogQuota) reserve(lim forkJobLogLimits, l *forkJobLog, n int64) (int64, string) {
 	q.mu.Lock()
-	defer q.mu.Unlock()
+	var evicted []*forkJobLog
+	defer func() {
+		q.mu.Unlock()
+		for _, v := range evicted {
+			v.evict()
+		}
+	}()
+	if l.gone {
+		return 0, workspacesdk.ForkJobLogCutEvicted
+	}
+	for {
+		var victim *forkJobLog
+		if q.chats[l.chatID]+n > lim.chatBytes {
+			victim = q.oldestExitedLocked(l, l.chatID)
+		}
+		if want := min(n, max(lim.chatBytes-q.chats[l.chatID], 0)); victim == nil && q.agent+want > lim.agentBytes {
+			victim = q.oldestExitedLocked(l, uuid.Nil)
+		}
+		if victim == nil {
+			break
+		}
+		q.dropLocked(victim)
+		evicted = append(evicted, victim)
+	}
 	got, cut := n, ""
-	if left := max(lim.chatBytes-q.chats[chatID], 0); got > left {
+	if left := max(lim.chatBytes-q.chats[l.chatID], 0); got > left {
 		got, cut = left, workspacesdk.ForkJobLogCutChatQuota
 	}
 	if left := max(lim.agentBytes-q.agent, 0); got > left {
@@ -89,29 +135,78 @@ func (q *forkJobLogQuota) reserve(lim forkJobLogLimits, chatID uuid.UUID, n int6
 		if q.chats == nil {
 			q.chats = make(map[uuid.UUID]int64)
 		}
-		q.chats[chatID] += got
+		q.chats[l.chatID] += got
 		q.agent += got
+		l.held += got
 	}
 	return got, cut
 }
 
-// release gives n bytes back to the quota of chat chatID and of the agent.
-func (q *forkJobLogQuota) release(chatID uuid.UUID, n int64) {
+// oldestExitedLocked returns the oldest exited log other than l that holds
+// bytes, of chat chatID unless it is uuid.Nil, or nil. The caller holds
+// q.mu.
+func (q *forkJobLogQuota) oldestExitedLocked(l *forkJobLog, chatID uuid.UUID) *forkJobLog {
+	for _, v := range q.exited {
+		if v != l && v.held > 0 && (chatID == uuid.Nil || v.chatID == chatID) {
+			return v
+		}
+	}
+	return nil
+}
+
+// release gives back n of the bytes l holds.
+func (q *forkJobLogQuota) release(l *forkJobLog, n int64) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.releaseLocked(l, n)
+}
+
+func (q *forkJobLogQuota) releaseLocked(l *forkJobLog, n int64) {
+	n = min(n, l.held)
 	if n <= 0 {
 		return
 	}
+	l.held -= n
+	q.agent -= n
+	if left := q.chats[l.chatID] - n; left > 0 {
+		q.chats[l.chatID] = left
+	} else {
+		delete(q.chats, l.chatID)
+	}
+}
+
+// exited records that the job of l exited, so its log may be evicted.
+func (q *forkJobLogQuota) exitedLog(l *forkJobLog) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.agent -= n
-	if left := q.chats[chatID] - n; left > 0 {
-		q.chats[chatID] = left
-	} else {
-		delete(q.chats, chatID)
+	if !l.gone {
+		q.exited = append(q.exited, l)
+	}
+}
+
+// drop gives back all bytes l holds and takes no more for it.
+func (q *forkJobLogQuota) drop(l *forkJobLog) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.dropLocked(l)
+}
+
+func (q *forkJobLogQuota) dropLocked(l *forkJobLog) {
+	q.releaseLocked(l, l.held)
+	l.gone = true
+	for i, v := range q.exited {
+		if v == l {
+			q.exited = append(q.exited[:i], q.exited[i+1:]...)
+			break
+		}
 	}
 }
 
 // forkJobLog is the log of a job. A failed write cuts the log and leaves
 // the job and its process output as they are.
+//
+// The locks come in this order: wmu, then mu, then the quota's. reserve
+// runs under wmu alone.
 type forkJobLog struct {
 	logger    slog.Logger
 	fs        afero.Fs
@@ -119,6 +214,9 @@ type forkJobLog struct {
 	freeBytes func(path string) (uint64, error)
 	quota     *forkJobLogQuota
 	chatID    uuid.UUID
+
+	// wmu makes writes one at a time.
+	wmu sync.Mutex
 
 	mu sync.Mutex
 	// path is "" when no file was created.
@@ -130,7 +228,14 @@ type forkJobLog struct {
 	// unchecked counts the bytes taken since free space was checked.
 	unchecked int64
 	cut       string
-	removed   bool
+	// removed is set once the file is gone: the manager forgot the job, or
+	// the quota evicted its log.
+	removed bool
+
+	// held and gone are guarded by the quota's lock. held counts the bytes
+	// of the quota l holds. gone is set once l takes no more of it.
+	held int64
+	gone bool
 }
 
 // forkChatJobLogDir returns the directory of the job logs of chat chatID in
@@ -168,6 +273,7 @@ func (m *manager) forkNewJobLog(chatID uuid.UUID, id string) *forkJobLog {
 		l.fail("job log name", err)
 		return l
 	}
+	m.fork.sweepOnce.Do(m.forkSweepJobLogs)
 	dir, err := m.forkEnsureChatDir(chatID, forkChatJobLogDir)
 	if err != nil {
 		l.fail("create job log directory", err)
@@ -205,10 +311,50 @@ func (l *forkJobLog) lowDisk(dir string) bool {
 // write copies what fits under the caps of p to the log. The first byte
 // that does not fit cuts the log.
 func (l *forkJobLog) write(p []byte) {
+	l.wmu.Lock()
+	defer l.wmu.Unlock()
+	n, cut, ok := l.fit(p)
+	if !ok {
+		return
+	}
+	if n > 0 {
+		if got, quotaCut := l.quota.reserve(l.lim, l, n); got < n {
+			n, cut = got, quotaCut
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.file == nil {
+		// The quota evicted the log meanwhile.
+		l.quota.release(l, n)
 		return
+	}
+	var err error
+	written := 0
+	if n > 0 {
+		written, err = l.file.Write(p[:n])
+	}
+	l.quota.release(l, n-int64(written))
+	l.bytes += int64(written)
+	l.lines += int64(bytes.Count(p[:written], []byte{'\n'}))
+	l.unchecked += int64(written)
+	switch {
+	case err != nil:
+		l.fail("write job log", err)
+	case cut != "":
+		l.cut = cut
+		l.closeFile()
+	}
+}
+
+// fit returns how many bytes of p fit under the caps of the job and the
+// free space of the disk, the reason when that is fewer than all, and
+// false when the log takes no more output. The caller holds l.wmu.
+func (l *forkJobLog) fit(p []byte) (int64, string, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.file == nil {
+		return 0, "", false
 	}
 	n, cut := int64(len(p)), ""
 	if left := l.lim.jobBytes - l.bytes; n > left {
@@ -223,25 +369,7 @@ func (l *forkJobLog) write(p []byte) {
 			n, cut = 0, workspacesdk.ForkJobLogCutLowDisk
 		}
 	}
-	if got, quotaCut := l.quota.reserve(l.lim, l.chatID, n); got < n {
-		n, cut = got, quotaCut
-	}
-	var err error
-	written := 0
-	if n > 0 {
-		written, err = l.file.Write(p[:n])
-	}
-	l.quota.release(l.chatID, n-int64(written))
-	l.bytes += int64(written)
-	l.lines += int64(bytes.Count(p[:written], []byte{'\n'}))
-	l.unchecked += int64(written)
-	switch {
-	case err != nil:
-		l.fail("write job log", err)
-	case cut != "":
-		l.cut = cut
-		l.closeFile()
-	}
+	return n, cut, true
 }
 
 // forkLinesEnd returns the offset after newline k of p, and false when p
@@ -269,6 +397,15 @@ func (l *forkJobLog) finish() {
 	l.closeFile()
 }
 
+// exited records that the job of l exited, so the quota may evict its log.
+// A nil l does nothing.
+func (l *forkJobLog) exited() {
+	if l == nil {
+		return
+	}
+	l.quota.exitedLog(l)
+}
+
 // remove closes and removes the file of l and gives its bytes back to the
 // quota. A nil l does nothing.
 func (l *forkJobLog) remove() {
@@ -277,6 +414,23 @@ func (l *forkJobLog) remove() {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.removeFile()
+	l.quota.drop(l)
+}
+
+// evict removes the file of l after the quota dropped it.
+func (l *forkJobLog) evict() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.removed {
+		return
+	}
+	l.cut = workspacesdk.ForkJobLogCutEvicted
+	l.removeFile()
+}
+
+// removeFile closes and removes the file of l once. The caller holds l.mu.
+func (l *forkJobLog) removeFile() {
 	if l.removed {
 		return
 	}
@@ -287,7 +441,6 @@ func (l *forkJobLog) remove() {
 			l.logger.Warn(context.Background(), "failed to remove job log", slog.F("path", l.path), slog.Error(err))
 		}
 	}
-	l.quota.release(l.chatID, l.bytes)
 }
 
 // closeFile closes the file of l. The caller holds l.mu.
@@ -308,7 +461,11 @@ func (l *forkJobLog) status() *workspacesdk.ForkJobLog {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return &workspacesdk.ForkJobLog{Path: l.path, Bytes: l.bytes, Lines: l.lines, Cut: l.cut}
+	path := l.path
+	if l.cut == workspacesdk.ForkJobLogCutEvicted {
+		path = ""
+	}
+	return &workspacesdk.ForkJobLog{Path: path, Bytes: l.bytes, Lines: l.lines, Cut: l.cut}
 }
 
 // read returns at most limit bytes of l from offset.
@@ -331,14 +488,71 @@ func (l *forkJobLog) read(offset, limit int64) (workspacesdk.ForkReadJobLogRespo
 		return workspacesdk.ForkReadJobLogResponse{}, xerrors.Errorf("open job log: %w", err)
 	}
 	defer f.Close()
-	buf := make([]byte, min(limit, size-offset))
+	// Read up to a character's worth past limit, so the range can end
+	// after the character that starts at its last byte.
+	buf := make([]byte, min(limit+utf8.UTFMax-1, size-offset))
 	n, err := f.ReadAt(buf, offset)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return workspacesdk.ForkReadJobLogResponse{}, xerrors.Errorf("read job log: %w", err)
 	}
-	resp.Data = string(buf[:n])
-	resp.NextOffset = offset + int64(n)
+	buf = buf[:n]
+	end := min(int(limit), n)
+	if end < n || growing {
+		end = forkRangeEnd(buf, end, growing)
+	}
+	resp.Data = string(buf[:end])
+	resp.NextOffset = offset + int64(end)
 	return resp, nil
+}
+
+// forkRangeEnd moves end, the end of a range of buf, so the range does not
+// split a character when more of the log follows. A character that starts
+// in the range and ends in buf extends it; one that starts at the range's
+// first byte and does not end in buf ends the range at its start when the
+// log grows, so the range is empty until the rest arrives. Invalid bytes
+// keep end, so a read makes progress.
+func forkRangeEnd(buf []byte, end int, growing bool) int {
+	if end == 0 {
+		return 0
+	}
+	i := end - 1
+	for i > 0 && i > end-utf8.UTFMax && !utf8.RuneStart(buf[i]) {
+		i--
+	}
+	if !utf8.RuneStart(buf[i]) {
+		return end
+	}
+	need := i + forkRuneLen(buf[i])
+	switch {
+	case need <= end:
+		return end
+	case i > 0:
+		return i
+	case need <= len(buf):
+		if utf8.Valid(buf[:need]) {
+			return need
+		}
+		return end
+	case growing:
+		return 0
+	default:
+		return end
+	}
+}
+
+// forkRuneLen returns the length of the character that byte b starts, by
+// its leading bits, or 1 for a byte no character starts with.
+func forkRuneLen(b byte) int {
+	switch {
+	case b&0xF8 == 0xF0:
+		return 4
+	case b&0xF0 == 0xE0:
+		return 3
+	case b&0xE0 == 0xC0:
+		return 2
+	default:
+		return 1
+	}
 }
 
 // forkLogTee writes to the process output and to the log of the job.
@@ -373,6 +587,149 @@ func forkRemoveLogs(procs []*process) {
 	}
 }
 
+// forkReapAt returns when the reap timer forgets a process that exited at
+// exitedAt, in Unix seconds.
+func forkReapAt(exitedAt int64) time.Time {
+	return time.Unix(exitedAt, 0).Add(exitedProcessReapAge + time.Second)
+}
+
+// forkExited arms the reap timer for proc after it exited, when proc has a
+// log. Without the timer only a list forgets processes, and a log would
+// hold its file and quota until one runs.
+func (m *manager) forkExited(proc *process) {
+	if proc.fork == nil || proc.fork.log == nil {
+		return
+	}
+	proc.mu.Lock()
+	exitedAt := proc.exitedAt
+	proc.mu.Unlock()
+	if exitedAt == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.forkArmReapLocked(forkReapAt(*exitedAt))
+}
+
+// forkArmReapLocked makes the one reap timer of the manager fire at at,
+// unless it fires sooner. The caller holds m.mu.
+func (m *manager) forkArmReapLocked(at time.Time) {
+	if m.closed || (!m.fork.reapAt.IsZero() && !at.Before(m.fork.reapAt)) {
+		return
+	}
+	m.fork.reapAt = at
+	d := m.clock.Until(at)
+	if m.fork.reapTimer == nil {
+		m.fork.reapTimer = m.clock.AfterFunc(d, m.forkReap, "agentproc", "reap")
+		return
+	}
+	m.fork.reapTimer.Reset(d, "agentproc", "reap")
+}
+
+// forkReap forgets the processes that exited more than exitedProcessReapAge
+// ago, as list does, and arms the timer for the next process with a log.
+func (m *manager) forkReap() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fork.reapAt = time.Time{}
+	if m.closed {
+		return
+	}
+	now := m.clock.Now()
+	var next time.Time
+	for k, proc := range m.procs {
+		proc.mu.Lock()
+		running, exitedAt := proc.running, proc.exitedAt
+		proc.mu.Unlock()
+		if running || exitedAt == nil {
+			continue
+		}
+		if now.Sub(time.Unix(*exitedAt, 0)) > exitedProcessReapAge {
+			proc.forkForget()
+			delete(m.procs, k)
+			continue
+		}
+		if proc.fork == nil || proc.fork.log == nil {
+			continue
+		}
+		if at := forkReapAt(*exitedAt); next.IsZero() || at.Before(next) {
+			next = at
+		}
+	}
+	if !next.IsZero() {
+		m.forkArmReapLocked(next)
+	}
+}
+
+// forkClose stops the reap timer and removes the logs of procs, once the
+// manager is closed and procs are done.
+func (m *manager) forkClose(procs []*process) {
+	m.mu.Lock()
+	if m.fork.reapTimer != nil {
+		m.fork.reapTimer.Stop("agentproc", "reap")
+	}
+	m.mu.Unlock()
+	forkRemoveLogs(procs)
+}
+
+// forkSweepJobLogs removes the job logs in the home directory that are
+// older than forkJobLogLeftoverAge. Only files named after a job ID in the
+// jobs directory of a chat count; it leaves links and other files alone.
+func (m *manager) forkSweepJobLogs() {
+	home, err := m.envInfo.HomeDir()
+	if err != nil || home == "" {
+		return
+	}
+	chats := filepath.Dir(filepath.Dir(forkChatJobLogDir(home, uuid.Nil)))
+	entries, err := afero.ReadDir(m.fs, chats)
+	if err != nil {
+		return
+	}
+	before := m.clock.Now().Add(-forkJobLogLeftoverAge)
+	for _, chat := range entries {
+		if !chat.IsDir() {
+			continue
+		}
+		chatID, err := uuid.Parse(chat.Name())
+		if err != nil || chatID.String() != chat.Name() {
+			continue
+		}
+		dir := forkChatJobLogDir(home, chatID)
+		if !forkIsDir(m.fs, dir) {
+			continue
+		}
+		logs, err := afero.ReadDir(m.fs, dir)
+		if err != nil {
+			continue
+		}
+		for _, f := range logs {
+			name, ok := strings.CutSuffix(f.Name(), ".log")
+			if !ok || !f.Mode().IsRegular() || !f.ModTime().Before(before) {
+				continue
+			}
+			if id, err := uuid.Parse(name); err != nil || id.String() != name {
+				continue
+			}
+			path := filepath.Join(dir, f.Name())
+			if err := m.fs.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				m.logger.Warn(context.Background(), "failed to remove old job log", slog.F("path", path), slog.Error(err))
+			}
+		}
+	}
+}
+
+// forkIsDir reports whether path is a directory and not a link to one.
+func forkIsDir(fs afero.Fs, path string) bool {
+	var fi os.FileInfo
+	var err error
+	if l, ok := fs.(afero.Lstater); ok {
+		fi, _, err = l.LstatIfPossible(path)
+	} else {
+		fi, err = fs.Stat(path)
+	}
+	return err == nil && fi.IsDir()
+}
+
 // forkHandleJobLog answers a read of a job log with the offset and limit
 // query parameters.
 func (api *API) forkHandleJobLog(rw http.ResponseWriter, r *http.Request) {
@@ -402,9 +759,12 @@ func (api *API) forkHandleJobLog(rw http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := proc.fork.log.read(offset, limit)
 	if errors.Is(err, errForkJobLogRemoved) {
-		httpapi.Write(ctx, rw, http.StatusNotFound, codersdk.Response{
-			Message: fmt.Sprintf("Process %q has no log.", id),
-		})
+		resp := codersdk.Response{Message: fmt.Sprintf("Process %q has no log.", id)}
+		if cut := proc.fork.log.status().Cut; cut == workspacesdk.ForkJobLogCutEvicted {
+			resp.Message = fmt.Sprintf("The log of process %q was evicted.", id)
+			resp.Detail = cut
+		}
+		httpapi.Write(ctx, rw, http.StatusNotFound, resp)
 		return
 	}
 	if err != nil {
