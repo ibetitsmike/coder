@@ -163,6 +163,64 @@ func TestForkCLIScriptSecretAnswers(t *testing.T) {
 	}
 }
 
+// TestForkCLIScriptSecretAnswersStoreNoFile runs a bash turn whose chat
+// holds a secret answer. It stores no chat file: a script cannot call
+// attach_file, the attach_file the model sees does not run, and the calls
+// of a script run with the file guard on their context.
+func TestForkCLIScriptSecretAnswersStoreNoFile(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	h := newForkCLIScriptHarness(t, nil, nil)
+	tools := newForkCLISecretTools()
+	attach := newForkCLITestTool(attachFileToolName)
+	tools[attachFileToolName] = attach
+	guarded := make(chan bool, 1)
+	read := tools[forkCLISecretReadFile]
+	read.run = func(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+		guarded <- forkSecretRecordingWithheld(ctx)
+		return fantasy.NewTextResponse("got " + call.Input), nil
+	}
+	tools[forkCLISecretReadFile] = read
+	tools.install(t, h, forkCLISecretAnswer)
+
+	results := make(chan []forkclitool.CallResult, 1)
+	h.agent.output = func(context.Context, string, *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+		peer := h.peer(ctx)
+		results <- []forkclitool.CallResult{
+			forkCLIBridgeResult[forkclitool.CallResult](t, peer.do(ctx, 1, forkclitool.MethodCall, forkCLIBridgeCallRequest(uuid.New(), attachFileToolName, `{"path":"/a"}`))),
+			forkCLIBridgeResult[forkclitool.CallResult](t, peer.do(ctx, 2, forkclitool.MethodCall, forkCLIBridgeCallRequest(uuid.New(), forkCLISecretReadFile, `{"path":"/a"}`))),
+		}
+		return workspacesdk.ProcessOutputResponse{ExitCode: forkCLIScriptExit(0)}, nil
+	}
+	call := forkCLIBashCall(forkCLIShellJSON(t, "true"))
+	result := forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), uuid.New(), call))
+	require.True(t, result.Success)
+
+	got := testutil.RequireReceive(ctx, t, results)
+	require.Equal(t, forkclitool.CallError, got[0].Status, forkCLICallResultText(got[0]))
+	require.NotNil(t, got[0].Error)
+	require.Equal(t, forkclitool.ErrorUnavailable, got[0].Error.Code)
+	require.Equal(t, forkclitool.CallCompleted, got[1].Status, forkCLICallResultText(got[1]))
+	require.True(t, testutil.RequireReceive(ctx, t, guarded), "a script call runs with the file guard")
+	require.Contains(t, forkCLICallResultText(got[1]), recordingWithheldNote)
+
+	projection := buildForkCLICatalog(h.prepared.forkCLI.script.Dispatcher.Env, nil).project()
+	var native fantasy.AgentTool
+	for _, tool := range projection.Tools {
+		if tool.Info().Name == attachFileToolName {
+			native = tool
+		}
+	}
+	require.NotNil(t, native, "the model sees attach_file")
+	for _, runCtx := range []context.Context{ctx, withSecretScriptRoute(ctx, &secretScriptRoute{answers: []forkdb.ChatSecretAnswer{forkCLISecretAnswer}})} {
+		resp, err := native.Run(runCtx, fantasy.ToolCall{ID: "call_a", Name: attachFileToolName, Input: `{"path":"/a"}`})
+		require.NoError(t, err)
+		require.True(t, resp.IsError)
+		require.Equal(t, attachWithheldNote, resp.Content)
+	}
+	require.Empty(t, attach.calls(), "attach_file never runs")
+}
+
 // TestForkCLIScriptSecretAnswersUnbridged runs a script on an agent that
 // cannot bridge. The command still gets the value and its output is
 // scrubbed.
