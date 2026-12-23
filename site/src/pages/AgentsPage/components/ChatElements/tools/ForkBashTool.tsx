@@ -1,15 +1,12 @@
-import { ForkNestedCalls } from "../../ChatConversation/ForkNestedCalls";
+import {
+	ForkCallNote,
+	ForkNestedCalls,
+} from "../../ChatConversation/ForkNestedCalls";
 import { ExecuteTool } from "./ExecuteTool";
+import { getForkBashRenderData } from "./forkBashRenderData";
 import type { ForkToolRendererProps } from "./forkToolRenderers";
 import { ToolResultMedia } from "./ToolResultMedia";
-import { getExecuteRenderData } from "./toolVisibility";
-import {
-	asString,
-	formatResultOutput,
-	parseArgs,
-	parseJSON,
-	parseMediaToolResult,
-} from "./utils";
+import { asString, parseArgs } from "./utils";
 
 /**
  * Renders the bash tool of the server as a command that its description
@@ -30,25 +27,17 @@ export const ForkBashToolRenderer: React.FC<ForkToolRendererProps> = ({
 		return <Fallback {...props} />;
 	}
 
-	// An image that a tool returned holds the result of the command as text.
-	const media = props.isMedia ? parseMediaToolResult(props.result) : null;
-	const result = media ? (parseJSON(media.text) ?? media.text) : props.result;
-	const data = getExecuteRenderData(args, result);
+	const data = getForkBashRenderData(
+		args,
+		props.result,
+		props.isMedia === true,
+	);
 	const description = asString(parsedArgs.description).trim();
-	// A command that ran one server tool has the result of that tool.
-	const fallbackOutput =
-		data.transcriptBlocks.length === 0 && data.durationMs === undefined
-			? formatResultOutput(result)
-			: null;
 	return (
 		<>
 			<ExecuteTool
 				command={data.command}
-				transcriptBlocks={
-					fallbackOutput
-						? [{ kind: "output", text: fallbackOutput }]
-						: data.transcriptBlocks
-				}
+				transcriptBlocks={data.transcriptBlocks}
 				status={status}
 				isError={isError}
 				errorText={data.errorText}
@@ -63,7 +52,8 @@ export const ForkBashToolRenderer: React.FC<ForkToolRendererProps> = ({
 						: description
 				}
 			/>
-			{media && <ToolResultMedia media={{ ...media, text: "" }} />}
+			{data.media && <ToolResultMedia media={data.media} />}
+			{data.note && <ForkCallNote>{data.note}</ForkCallNote>}
 			<ForkNestedCalls toolCallId={props.toolCallId} />
 		</>
 	);

@@ -7,9 +7,9 @@ package agentproc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/google/uuid"
@@ -152,7 +152,7 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 
 	// A process that gets no socket still runs, unbridged.
 	fork := forkLaunch{setsid: true}
-	ln, err := forktoolbridge.Listen(os.TempDir())
+	ln, err := forktoolbridge.ListenTemp()
 	if err != nil {
 		logger.Warn(ctx, "listen for tool bridge", slog.Error(err))
 	} else {
@@ -188,7 +188,7 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 			})
 		}
 		if err != nil {
-			logger.Warn(ctx, "serve tool bridge", slog.Error(err))
+			forkLogServeBridge(ctx, logger, err)
 			_ = ln.Close()
 			srv, relay = nil, nil
 		}
@@ -211,6 +211,16 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 	_ = srv.Close()
 	_ = relay.Close()
 	return true
+}
+
+// forkLogServeBridge logs why a bridged process got no bridge. A command that
+// ended before the bridge opened is no failure.
+func forkLogServeBridge(ctx context.Context, logger slog.Logger, err error) {
+	if errors.Is(err, forktoolbridge.ErrProcessExited) {
+		logger.Debug(ctx, "command ended before the tool bridge opened")
+		return
+	}
+	logger.Warn(ctx, "serve tool bridge", slog.Error(err))
 }
 
 // forkReplay writes the BridgedStarted of the process an earlier start of

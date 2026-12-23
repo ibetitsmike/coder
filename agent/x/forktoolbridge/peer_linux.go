@@ -3,6 +3,8 @@
 package forktoolbridge
 
 import (
+	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"strconv"
@@ -116,8 +118,11 @@ func (p *sessionPeer) Check() error {
 // /proc/<pid>/stat.
 func readStat(pid int) (procStat, error) {
 	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ESRCH) {
+		return procStat{}, ErrProcessExited
+	}
 	if err != nil {
-		return procStat{}, xerrors.New("the process does not exist")
+		return procStat{}, xerrors.Errorf("read process stat: %w", err)
 	}
 	// The command name may contain spaces and parentheses, so the fields
 	// start after the last closing parenthesis, at field 3 (state).
@@ -139,7 +144,7 @@ func readStat(pid int) (procStat, error) {
 		return procStat{}, xerrors.New("malformed process stat")
 	}
 	if fields[0] == "Z" || fields[0] == "X" {
-		return procStat{}, xerrors.New("the process has exited")
+		return procStat{}, ErrProcessExited
 	}
 	return procStat{session: session, start: start}, nil
 }

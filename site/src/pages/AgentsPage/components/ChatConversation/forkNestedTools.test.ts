@@ -3,8 +3,10 @@ import type {
 	ChatMessage,
 	ChatNestedCall,
 	ChatStatus,
+	ChatToolResultPart,
 } from "#/api/typesGenerated";
 import { MockMCPServerConfig } from "#/testHelpers/chatEntities";
+import { MockPngBase64 } from "#/testHelpers/files";
 import {
 	MockBashMessages,
 	mockNestedCall,
@@ -330,6 +332,49 @@ describe("forkAttachNestedTools", () => {
 		};
 		expect(getSignals("process-1")).toEqual(["kill", "kill", undefined]);
 		expect(getSignals("process-2")).toEqual([undefined, undefined, undefined]);
+	});
+
+	describe("the notices of the server", () => {
+		const notice = "the tool returned image/png media, which scripts lack";
+		const getNote = (
+			resultPart: Partial<ChatToolResultPart>,
+			options: Parameters<typeof mockNestedCall>[1] = {},
+		) => {
+			const [prompt, bashCall, bashResult] = MockBashMessages;
+			const messages = [
+				prompt,
+				bashCall,
+				{
+					...bashResult,
+					content: bashResult.content?.map((part) =>
+						part.type === "tool-result" ? { ...part, ...resultPart } : part,
+					),
+				},
+			];
+			const call = mockNestedCall(1, {
+				tool_id: "builtin:view_image",
+				result: { notices: [notice] },
+				...options,
+			});
+			return attachTo(messages, [call], "waiting").forkNestedCalls?.[0]
+				.forkNote;
+		};
+		const image = {
+			is_media: true,
+			result: { data: MockPngBase64, mime_type: "image/png", text: "{}" },
+		};
+
+		it("show when the bash card has no image", () => {
+			expect(getNote({})).toBe(notice);
+			expect(getNote({ ...image, is_media: false })).toBe(notice);
+		});
+
+		it("do not show next to the image", () => {
+			expect(getNote(image)).toBeUndefined();
+			expect(getNote(image, { rewritten_by: "pre_tool_use" })).toBe(
+				"A policy changed the input. The card shows the original.",
+			);
+		});
 	});
 
 	it("says when an open command misses live updates", () => {

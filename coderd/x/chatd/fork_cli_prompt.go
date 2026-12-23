@@ -192,7 +192,7 @@ func forkCLIGuidance(snap *forkCLISnapshot, shell forkCLIShellState, agentOS str
 			"`--output json` prints the whole result.")
 		line("Exit code 0 means the tool completed, 1 that it failed, was denied or canceled, or that its outcome is unknown, and 2 that the command or its input was wrong.",
 			"After an unknown outcome, check whether the call took effect before you run it again.",
-			"A wait that times out still completes: it exits 0, and its result says it timed out.")
+			"A wait that times out still completes, and its result says it timed out.")
 		paths := []string{"Give file tools absolute paths."}
 		if scripts {
 			paths = append(paths, "A tool does not see a `cd` in the script.",

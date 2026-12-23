@@ -355,13 +355,42 @@ export const CommandFailed: Story = {
 	},
 };
 
+const mockLegacyAgentNote =
+	"This workspace agent is older than this server: it ran the command with sh and kept no log, so only the output in this result is kept. A restart of the workspace updates the agent.";
+const mockUnbridgedAgentNote =
+	"`coder tool` does not work inside a script on this workspace agent. A restart of the workspace updates the agent. To call a tool, run one `coder tool` command alone in the bash call, without a pipe and without async_after_ms, and the server runs it. That works for a tool call whose input is inline, as flags or as `--json '<object>'`, and for `coder tool list`, `coder tool whoami` and `coder tool <name> --help`. Input from `@file` or `--json -` needs a script, so it does not work on this agent.";
+
+export const OutdatedAgent: Story = {
+	args: {
+		parsedMessages: buildEntries([], {
+			result: {
+				output: "sh: 1: coder: not found",
+				exit_code: 127,
+				note: `${mockUnbridgedAgentNote}\n${mockLegacyAgentNote}`,
+			},
+		}),
+	},
+};
+
+export const OutdatedAgentWithoutOutput: Story = {
+	args: {
+		parsedMessages: buildEntries([], {
+			args: { command: "mkdir -p build", description: "Make the directory" },
+			result: { output: "", exit_code: 0, note: mockLegacyAgentNote },
+		}),
+	},
+};
+
 export const CommandInBackground: Story = {
 	args: {
 		parsedMessages: buildEntries([mockNestedCall(1, { state: "started" })], {
 			result: {
 				success: true,
+				exit_code: 0,
 				backgrounded: true,
 				background_process_id: "process-1",
+				note: "Tool access ended when the bash call returned. The command keeps running, but its `coder tool` calls now fail.",
+				job: { process_id: "process-1", shell: "bash" },
 			},
 		}),
 	},
@@ -542,6 +571,11 @@ export const ImageResult: Story = {
 					tool_id: "builtin:view_image",
 					input: { path: "/repo/chart.png" },
 					text: "chart.png, 640x480",
+					result: {
+						notices: [
+							"the tool returned image/png media, which scripts do not receive. Run the tool as a whole bash call to see it.",
+						],
+					},
 				}),
 			],
 			{
@@ -554,7 +588,12 @@ export const ImageResult: Story = {
 					result: {
 						data: MockPngBase64,
 						mime_type: "image/png",
-						text: '{"output":"chart.png, 640x480","exit_code":0,"wall_duration_ms":120}',
+						text: JSON.stringify({
+							output: "chart.png, 640x480",
+							exit_code: 0,
+							wall_duration_ms: 120,
+							note: mockLegacyAgentNote,
+						}),
 					},
 				},
 			},
