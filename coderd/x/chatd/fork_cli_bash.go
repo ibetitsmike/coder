@@ -467,12 +467,15 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	}
 	starter.limits = forkCLIScriptLimits(st.turn.script.Limits, starter.ttl)
 	conn := forkCLIScriptConn{AgentConn: binding.conn, starter: starter}
-	execute := chattool.Execute(chattool.ExecuteOptions{
+	execute, err := st.s.server.forkWorktreeExecute(ctx, st.prepared.Chat, chattool.Execute(chattool.ExecuteOptions{
 		GetWorkspaceConn: func(context.Context) (workspacesdk.AgentConn, error) {
 			return conn, nil
 		},
 		AgentBrowserSession: st.prepared.Chat.ID.String(),
-	})
+	}))
+	if err != nil {
+		return fantasy.NewTextErrorResponse(err.Error())
+	}
 	if secrets {
 		// The command gets the values as an execute call does, bridged or
 		// not, and its output comes back scrubbed.
