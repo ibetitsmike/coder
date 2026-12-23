@@ -48,6 +48,11 @@ export type MergedTool = {
 	foundPages?: readonly SourceLink[];
 	/** Fork: the calls a bash command made through the coder tool CLI. */
 	forkNestedCalls?: readonly MergedTool[];
+	/** Fork: what the tool that a bash call ran published on the bash call. */
+	forkInnerResult?: Pick<
+		MergedTool,
+		"name" | "result" | "reasoning" | "status" | "isError"
+	>;
 	/** Fork: what the card of a nested call does not say itself. */
 	forkNote?: string;
 };

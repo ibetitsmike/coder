@@ -2,6 +2,7 @@ import type * as TypesGen from "#/api/typesGenerated";
 import { asRecord, asString } from "../ChatElements/runtimeTypeUtils";
 import { isSubagentToolName } from "../ChatElements/tools/subagentDescriptor";
 import { parseJSON } from "../ChatElements/tools/utils";
+import { getForkInnerFields } from "./forkInnerResult";
 import type { MergedTool, ParsedMessageEntry } from "./types";
 
 /** The nested tools of each bash call, by getBashCallKey. */
@@ -137,9 +138,10 @@ const toMergedTool = (
 	// card must not show. An open call can still get a new input.
 	const hidesContent = writesFiles && (isOpen || Boolean(call.rewritten_by));
 	const result =
-		call.result && !(hidesContent && !isError)
+		call.user_result ??
+		(call.result && !(hidesContent && !isError)
 			? parseResult(identity.name, call.result)
-			: undefined;
+			: undefined);
 	const modelIntent = asString(asRecord(input)?.model_intent);
 	return {
 		...identity,
@@ -223,7 +225,12 @@ const getStableList = (tools: readonly MergedTool[]): readonly MergedTool[] => {
 };
 
 type AttachedFields = Pick<MergedTool, "forkNote" | "killedBySignal"> &
-	Partial<Pick<MergedTool, "forkNestedCalls" | "result">>;
+	Partial<
+		Pick<
+			MergedTool,
+			"forkNestedCalls" | "result" | "reasoning" | "status" | "isError"
+		>
+	>;
 
 const hasFields = (tool: MergedTool, fields: AttachedFields): boolean =>
 	(Object.keys(fields) as (keyof AttachedFields)[]).every(
@@ -394,6 +401,7 @@ const attachToTool = (
 				result: bashResult ?? call.result,
 				forkNote: isComplete && !call.hookRewritten ? undefined : call.forkNote,
 				killedBySignal: getKilledBySignal(call, signals),
+				...getForkInnerFields(call, tool),
 			});
 		});
 	return withFields(tool, {
