@@ -1896,6 +1896,7 @@ func (c *turnWorkspaceContext) getWorkspaceBinding(ctx context.Context) (workspa
 					c.clearCachedWorkspaceState()
 					continue
 				}
+				binding = binding.forkWithFreshAgent(freshAgent, err)
 			}
 			c.trackWorkspaceUsage(ctx, chatSnapshot)
 			return binding, nil

@@ -131,6 +131,7 @@ type forkCLIBridge struct {
 	processID  string
 	bridged    bool
 	replayed   bool
+	shell      string
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -264,6 +265,7 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 		processID:  started.ProcessID,
 		bridged:    started.Bridged,
 		replayed:   started.Replayed,
+		shell:      started.Shell,
 		done:       make(chan struct{}),
 		frames:     make(map[uint64]bool),
 		calls:      make(map[uuid.UUID]*forkCLIBridgeCall),
@@ -296,8 +298,10 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 // anything: it answers with a version_mismatch error in its own version,
 // or, as every agent of BridgedVersion does for a start it cannot parse,
 // closes the stream with a policy violation. Both are refusals and are not
-// tried again. Only the typed version_mismatch is a forkCLIBridgeVersionError,
-// so only it may fall back to a start without the bridge.
+// tried again with the same start. Only the typed version_mismatch is a
+// forkCLIBridgeVersionError, so only it may fall back to a start without
+// the bridge. The policy violation is a *forkCLIBridgeUnreadError, so the
+// caller may try a start with fewer features.
 func forkCLIBridgeHandshake(ctx context.Context, ws *websocket.Conn, payload []byte) (forkclitool.BridgedStarted, error) {
 	var started forkclitool.BridgedStarted
 	writeCtx, cancel := context.WithTimeout(ctx, forkCLIBridgeStartTimeout)
@@ -313,7 +317,7 @@ func forkCLIBridgeHandshake(ctx context.Context, ws *websocket.Conn, payload []b
 	if err != nil {
 		var closeErr websocket.CloseError
 		if errors.As(err, &closeErr) && closeErr.Code == websocket.StatusPolicyViolation {
-			return started, forkCLIBridgeStartRefusal("it closed the stream: " + closeErr.Reason)
+			return started, &forkCLIBridgeUnreadError{refusal: forkCLIBridgeStartRefusal("it closed the stream: " + closeErr.Reason)}
 		}
 		return started, xerrors.Errorf("read started: %w", err)
 	}
@@ -343,6 +347,17 @@ func forkCLIBridgeStartRefusal(detail string) *forkclitool.Error {
 		"the workspace agent refused the start of tool bridge "+forkclitool.BridgedVersion+
 			" and started nothing ("+detail+"); the agent and this server speak different bridge versions")
 }
+
+// forkCLIBridgeUnreadError is the refusal of an agent that closed the stream
+// on a start it could not parse, such as an agent from before #723 that
+// does not know ProcessRequest.Shell. It unwraps to the refusal.
+type forkCLIBridgeUnreadError struct {
+	refusal *forkclitool.Error
+}
+
+func (e *forkCLIBridgeUnreadError) Error() string { return e.refusal.Error() }
+
+func (e *forkCLIBridgeUnreadError) Unwrap() error { return e.refusal }
 
 // forkCLIBridgeVersionError is the refusal of an agent that answered with a
 // typed version_mismatch. It is both the refusal and errForkCLIBridgeVersion.
@@ -379,6 +394,9 @@ func (b *forkCLIBridge) Bridged() bool { return b.bridged }
 // Replayed reports whether the process came from an earlier start of the
 // same bash call.
 func (b *forkCLIBridge) Replayed() bool { return b.replayed }
+
+// Shell is the shell the agent reported for a start that named one, or "".
+func (b *forkCLIBridge) Shell() string { return b.shell }
 
 // Done is closed when the stream has closed.
 func (b *forkCLIBridge) Done() <-chan struct{} { return b.done }
