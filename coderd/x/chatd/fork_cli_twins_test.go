@@ -5,18 +5,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/coderd/aibridge"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/db2sdk"
@@ -25,6 +26,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/coderd/x/chatd"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatadvisor"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
@@ -861,4 +863,183 @@ func TestForkCLITwinMCPInvocation(t *testing.T) {
 	}
 	require.True(t, foundToolMessage,
 		"MCP tool result should be persisted as a tool message in the database")
+}
+
+// TestForkCLITwinAdvisor is the CLI twin of TestAdvisorHappyPath_RootChat.
+// The parent model runs `coder tool advisor` in bash, the advisor model
+// gets the question and the conversation, and its answer comes back as the
+// bash result.
+func TestForkCLITwinAdvisor(t *testing.T) {
+	t.Parallel()
+
+	db, ps := dbtestutil.NewDB(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	const (
+		question         = "how should I approach this refactor?"
+		advisorReply     = "break the problem into smaller pieces first"
+		advisorReasoning = "advisor-only reasoning: compare the refactoring risks"
+	)
+	advisorDeltas := []string{"break the problem ", "into smaller pieces first"}
+	callChunk := chattest.OpenAIToolCallChunk("bash", forkCLIToolBash(t, chatadvisor.ToolName, `{"question":"`+question+`"}`, 0))
+	callID := callChunk.Choices[0].ToolCalls[0].ID
+
+	// The nested stream waits until the live subscriber has the deltas,
+	// as in the flat test, because the deltas are only streamed.
+	var (
+		liveMu        sync.Mutex
+		liveDeltas    []string
+		liveReasoning []string
+		liveNames     []string
+	)
+	liveCaptured := func() bool {
+		liveMu.Lock()
+		defer liveMu.Unlock()
+		return slices.Equal(advisorDeltas, liveDeltas) && slices.Equal([]string{advisorReasoning}, liveReasoning)
+	}
+
+	var requests forkCLITwinRecorder
+	openAIURL := chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
+		if !req.Stream {
+			return chattest.OpenAINonStreamingResponse("title")
+		}
+		switch requests.record(req) {
+		case 1:
+			return chattest.OpenAIStreamingResponse(callChunk)
+		case 2:
+			chunks := make(chan chattest.OpenAIChunk)
+			go func() {
+				defer close(chunks)
+				chunks <- chattest.OpenAIChunk{Choices: []chattest.OpenAIChunkChoice{{ReasoningDelta: advisorReasoning}}}
+				for _, chunk := range chattest.OpenAITextChunks(advisorDeltas...) {
+					chunks <- chunk
+				}
+				deadline := time.NewTimer(testutil.WaitLong)
+				defer deadline.Stop()
+				for !liveCaptured() {
+					select {
+					case <-deadline.C:
+						return
+					case <-time.After(testutil.IntervalFast):
+					}
+				}
+			}()
+			return chattest.OpenAIResponse{StreamingChunks: chunks}
+		default:
+			return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks("acknowledged")...)
+		}
+	})
+
+	user, org, model := seedChatDependenciesWithProvider(t, db, "openai-compat", openAIURL)
+	seedAdvisorConfig(ctx, t, db, codersdk.AdvisorConfig{
+		Enabled:         true,
+		MaxUsesPerRun:   3,
+		MaxOutputTokens: 16384,
+	})
+	server := newTestServer(t, db, ps, uuid.New(), func(cfg *chatd.Config) {
+		cfg.ForkCLITools = true
+		cfg.AIBridgeTransportFactory = chatAIGatewayTransportFactoryPointer(chattest.NewMockAIBridgeTransport(t, openAIURL))
+	})
+
+	chat, err := server.CreateChat(ctx, chatd.CreateOptions{
+		OrganizationID:     org.ID,
+		OwnerID:            user.ID,
+		Title:              "advisor-cli",
+		ModelConfigID:      model.ID,
+		InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("help me refactor this module")},
+	})
+	require.NoError(t, err)
+
+	_, events, cancelLive, ok := server.Subscribe(ctx, chat.ID, nil, 0, 0)
+	require.True(t, ok)
+	collectorDone := make(chan struct{})
+	go func() {
+		defer close(collectorDone)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case event, ok := <-events:
+				if !ok {
+					return
+				}
+				if event.Type != codersdk.ChatStreamEventTypeMessagePart || event.MessagePart == nil {
+					continue
+				}
+				part := event.MessagePart.Part
+				if event.MessagePart.Role != codersdk.ChatMessageRoleTool || part.Type != codersdk.ChatMessagePartTypeToolResult || part.ToolCallID != callID {
+					continue
+				}
+				liveMu.Lock()
+				if part.ResultDelta != "" {
+					liveDeltas = append(liveDeltas, part.ResultDelta)
+					liveNames = append(liveNames, part.ToolName)
+				}
+				if part.ReasoningDelta != "" {
+					liveReasoning = append(liveReasoning, part.ReasoningDelta)
+				}
+				liveMu.Unlock()
+			}
+		}
+	}()
+
+	server.Start()
+	got := waitForChatStatus(ctx, t, db, chat.ID, database.ChatStatusWaiting)
+	require.False(t, got.LastError.Valid, "last_error=%q", chatLastErrorMessage(got.LastError))
+
+	recorded := requests.all()
+	require.Len(t, recorded, 3)
+	parent, nested, final := recorded[0], recorded[1], recorded[2]
+	requireForkCLITools(t, recordOpenAIRequest(t, &parent).Tools)
+	requireForkCLITools(t, recordOpenAIRequest(t, &final).Tools)
+	require.True(t, openAIMessagesContain(parent.Messages, chatadvisor.ParentGuidanceBlock),
+		"the parent's first request must carry the advisor guidance")
+
+	// The nested call offers no tools, gets the question and the
+	// conversation, and sees its own bash call as pending.
+	require.Empty(t, nested.Tools, "the advisor's nested call must run without tools")
+	require.True(t, openAIMessagesContain(nested.Messages, question))
+	require.True(t, slices.ContainsFunc(nested.Messages, func(msg chattest.OpenAIMessage) bool {
+		return msg.Role == "user" && strings.Contains(msg.Content, "help me refactor this module")
+	}), "the advisor must get the conversation")
+	require.False(t, openAIMessagesContain(nested.Messages, chatadvisor.ParentGuidanceBlock))
+	require.False(t, openAIMessagesContain(nested.Messages, "did not receive a result"),
+		"the advisor must not see its own pending call as interrupted")
+	require.True(t, slices.ContainsFunc(nested.Messages, func(msg chattest.OpenAIMessage) bool {
+		return strings.Contains(msg.Content, "ran the bash tool") && strings.Contains(msg.Content, "Result: pending")
+	}), "the advisor must see its own bash call marked as pending")
+
+	// The answer comes back to the parent as the bash result.
+	require.True(t, slices.ContainsFunc(final.Messages, func(msg chattest.OpenAIMessage) bool {
+		return msg.Role == "tool" && strings.Contains(msg.Content, advisorReply)
+	}), "the parent must see the advisor reply as the bash result")
+	require.False(t, openAIMessagesContain(final.Messages, advisorReasoning))
+
+	require.Eventually(t, liveCaptured, testutil.WaitLong, testutil.IntervalFast,
+		"the advisor deltas must stream into the bash tool card")
+	cancelLive()
+	<-collectorDone
+	liveMu.Lock()
+	require.Equal(t, advisorDeltas, liveDeltas)
+	require.Equal(t, []string{advisorReasoning}, liveReasoning)
+	for _, name := range liveNames {
+		require.Equal(t, chatadvisor.ToolName, name, "a part only the user reads keeps the inner name")
+	}
+	liveMu.Unlock()
+
+	var results []codersdk.ChatMessagePart
+	for _, part := range chatToolParts(ctx, t, db, chat.ID) {
+		if part.Type == codersdk.ChatMessagePartTypeToolResult {
+			results = append(results, part)
+		}
+	}
+	require.Len(t, results, 1)
+	require.Equal(t, callID, results[0].ToolCallID)
+	require.Equal(t, "bash", results[0].ToolName)
+	require.False(t, results[0].IsError, "bash result: %s", results[0].Result)
+	require.Contains(t, string(results[0].Result), advisorReply)
+	for _, msg := range chatMessages(ctx, t, db, chat.ID) {
+		require.NotContains(t, string(msg.Content.RawMessage), advisorReasoning)
+		require.NotContains(t, string(msg.Content.RawMessage), "result_delta", "advisor deltas are stream only")
+	}
 }
