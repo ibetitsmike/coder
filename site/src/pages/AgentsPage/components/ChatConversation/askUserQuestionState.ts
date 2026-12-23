@@ -6,6 +6,7 @@ import {
 } from "../ChatElements/tools/forkVersionedParts";
 import { isAsyncAskUserQuestionResult } from "../ChatElements/tools/utils";
 import { isPendingRowID } from "./chatStore";
+import { withNestedTools } from "./forkNestedTools";
 import { getMessageText, parseAsyncAnswerContent } from "./messageParsing";
 import type { MergedTool, ParsedMessageEntry } from "./types";
 
@@ -32,6 +33,15 @@ const isValidAskUserQuestion = (tool: MergedTool): boolean =>
 	tool.name === "ask_user_question" &&
 	tool.status === "completed" &&
 	tool.result !== undefined;
+
+// Fork: a question from the CLI counts once its bash call has a result too,
+// which is when the server ends the turn for it.
+const getQuestionTools = (tools: readonly MergedTool[]): MergedTool[] =>
+	tools.flatMap((tool) =>
+		tool.status === "completed" && tool.result !== undefined
+			? withNestedTools([tool])
+			: [tool],
+	);
 
 // Providers can reuse a call ID, so an answer queued before the newest call
 // with its ID answers an older call.
@@ -65,7 +75,7 @@ export const deriveAskUserQuestionState = (
 		if (message.role === "tool") {
 			continue;
 		}
-		for (const tool of parsed.tools) {
+		for (const tool of getQuestionTools(parsed.tools)) {
 			if (!isValidAskUserQuestion(tool)) {
 				continue;
 			}

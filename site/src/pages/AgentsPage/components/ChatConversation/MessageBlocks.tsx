@@ -19,6 +19,7 @@ import {
 import { groupSequentialReadFileBlocks } from "./blockUtils";
 import { ForkAttachmentPreview } from "./ForkAttachmentPreview";
 import { ForkResponseSource } from "./ForkInlineCommentSources";
+import { withForkNestedCalls } from "./ForkNestedCalls";
 import { ReasoningDisclosure, ResponseBlock } from "./MessageText";
 import type { MergedTool, RenderBlock } from "./types";
 
@@ -82,7 +83,7 @@ export type BlockListProps = {
 // Encapsulates the response / thinking / tool / file / sources switch so both
 // consumers stay in sync. PascalCase so the React Compiler auto-memoizes every
 // element inside.
-export const BlockList: React.FC<BlockListProps> = ({
+const BlockListView: React.FC<BlockListProps> = ({
 	organizationId,
 	blocks,
 	tools,
@@ -345,3 +346,5 @@ export const BlockList: React.FC<BlockListProps> = ({
 		</>
 	);
 };
+
+export const BlockList = withForkNestedCalls(BlockListView);
