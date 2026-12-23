@@ -2,6 +2,7 @@ package chatd
 
 import (
 	"context"
+	"slices"
 	"strconv"
 
 	"charm.land/fantasy"
@@ -183,6 +184,13 @@ func (p *Server) forkCLIReplaySafe(chat database.Chat) func(forkCLICatalogEntry)
 // forkCLIReaddressParts publishes the parts of the inner call, which carry
 // its request ID, as parts of the bash call that ran it. Other parts pass
 // as they are.
+//
+// A part that only the user reads keeps the inner tool's name, so every
+// reader treats it as the inner tool's part: a live delta or reset, which
+// the tool's card renders, and the result of a tool in
+// userOnlyResultToolNames, which is the user projection, not the model
+// result. The interrupted step's conversion then stores that result for the
+// user only, as for a native call. Any other result takes the bash name.
 func forkCLIReaddressParts(publish func(codersdk.ChatMessageRole, codersdk.ChatMessagePart), innerID string, bash fantasy.ToolCallContent) func(codersdk.ChatMessageRole, codersdk.ChatMessagePart) {
 	if publish == nil {
 		return nil
@@ -190,24 +198,39 @@ func forkCLIReaddressParts(publish func(codersdk.ChatMessageRole, codersdk.ChatM
 	return func(role codersdk.ChatMessageRole, part codersdk.ChatMessagePart) {
 		if part.ToolCallID == innerID {
 			part.ToolCallID = bash.ToolCallID
-			part.ToolName = bash.ToolName
+			if !forkCLIUserOnlyPart(part) {
+				part.ToolName = bash.ToolName
+			}
 		}
 		publish(role, part)
 	}
+}
+
+// forkCLIUserOnlyPart reports whether part of an inner call reaches only
+// the user: a live tool result delta or reset, or the result of a tool
+// whose published result is its user projection.
+func forkCLIUserOnlyPart(part codersdk.ChatMessagePart) bool {
+	if part.Type != codersdk.ChatMessagePartTypeToolResult {
+		return false
+	}
+	return part.ResultDelta != "" || part.ReasoningDelta != "" || part.ResultReset ||
+		slices.Contains(userOnlyResultToolNames, part.ToolName)
 }
 
 // forkCLIDropToolResult is forkCLIReaddressParts without the inner call's
 // tool result. A literal server call answers the bash call with the output
 // `coder tool` prints, which the step commits, not the inner result. A
 // control action that runs inside the step has its result committed and
-// published by the step too.
+// published by the step too. A part that forkCLIUserOnlyPart takes still
+// passes: the step's result carries no user projection, and an interrupted
+// step must keep the inner one for the user, not the model.
 func forkCLIDropToolResult(publish func(codersdk.ChatMessageRole, codersdk.ChatMessagePart), innerID string, bash fantasy.ToolCallContent) func(codersdk.ChatMessageRole, codersdk.ChatMessagePart) {
 	readdress := forkCLIReaddressParts(publish, innerID, bash)
 	if readdress == nil {
 		return nil
 	}
 	return func(role codersdk.ChatMessageRole, part codersdk.ChatMessagePart) {
-		if part.ToolCallID == innerID && part.Type == codersdk.ChatMessagePartTypeToolResult {
+		if part.ToolCallID == innerID && part.Type == codersdk.ChatMessagePartTypeToolResult && !forkCLIUserOnlyPart(part) {
 			return
 		}
 		readdress(role, part)

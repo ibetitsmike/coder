@@ -16,11 +16,15 @@ import (
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
+	"github.com/coder/coder/v2/coderd/x/chatd/messagepartbuffer"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/x/agenthooks"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/testutil"
+	"github.com/coder/quartz"
 )
 
 // forkCLIControlFixture is a detached turn whose bash call call_bash runs
@@ -423,12 +427,134 @@ func TestForkCLIReaddressParts(t *testing.T) {
 	publish := forkCLIReaddressParts(func(_ codersdk.ChatMessageRole, part codersdk.ChatMessagePart) {
 		got = append(got, part)
 	}, "inner", fantasy.ToolCallContent{ToolCallID: "call_bash", ToolName: forkCLIBashToolName})
+	result := codersdk.ChatMessagePartTypeToolResult
 	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{ToolCallID: "inner", ToolName: "create_workspace"})
 	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{ToolCallID: "other", ToolName: "other"})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "create_workspace", Result: json.RawMessage(`{}`)})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "advisor", ResultDelta: "a"})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "advisor", ReasoningDelta: "r"})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "advisor", ResultReset: true})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "acp_wait_agent", Result: json.RawMessage(`{}`)})
 	require.Equal(t, []codersdk.ChatMessagePart{
 		{ToolCallID: "call_bash", ToolName: forkCLIBashToolName},
 		{ToolCallID: "other", ToolName: "other"},
+		{Type: result, ToolCallID: "call_bash", ToolName: forkCLIBashToolName, Result: json.RawMessage(`{}`)},
+		{Type: result, ToolCallID: "call_bash", ToolName: "advisor", ResultDelta: "a"},
+		{Type: result, ToolCallID: "call_bash", ToolName: "advisor", ReasoningDelta: "r"},
+		{Type: result, ToolCallID: "call_bash", ToolName: "advisor", ResultReset: true},
+		{Type: result, ToolCallID: "call_bash", ToolName: "acp_wait_agent", Result: json.RawMessage(`{}`)},
+	}, got, "a part only the user reads keeps the inner name")
+}
+
+// TestForkCLIDropToolResult drops the inner call's model result and keeps
+// what only the user reads.
+func TestForkCLIDropToolResult(t *testing.T) {
+	t.Parallel()
+	require.Nil(t, forkCLIDropToolResult(nil, "inner", fantasy.ToolCallContent{}))
+	var got []codersdk.ChatMessagePart
+	publish := forkCLIDropToolResult(func(_ codersdk.ChatMessageRole, part codersdk.ChatMessagePart) {
+		got = append(got, part)
+	}, "inner", fantasy.ToolCallContent{ToolCallID: "call_bash", ToolName: forkCLIBashToolName})
+	result := codersdk.ChatMessagePartTypeToolResult
+	publish(codersdk.ChatMessageRoleAssistant, codersdk.ChatMessagePart{Type: codersdk.ChatMessagePartTypeText, ToolCallID: "inner", ToolName: "create_workspace"})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "create_workspace", Result: json.RawMessage(`{}`)})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "other", ToolName: "other", Result: json.RawMessage(`{}`)})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "advisor", ResultDelta: "a"})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "advisor", Result: json.RawMessage(`{}`)})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "acp_wait_agent", Result: json.RawMessage(`{}`)})
+	require.Equal(t, []codersdk.ChatMessagePart{
+		{Type: codersdk.ChatMessagePartTypeText, ToolCallID: "call_bash", ToolName: forkCLIBashToolName},
+		{Type: result, ToolCallID: "other", ToolName: "other", Result: json.RawMessage(`{}`)},
+		{Type: result, ToolCallID: "call_bash", ToolName: "advisor", ResultDelta: "a"},
+		{Type: result, ToolCallID: "call_bash", ToolName: "acp_wait_agent", Result: json.RawMessage(`{}`)},
 	}, got)
+}
+
+// TestForkCLIControlUserOnlyInterrupt interrupts a whole-call
+// acp_wait_agent after its result is published and before the step
+// commits, on the standalone and the stepped control route. The UI keeps
+// the transcript under the inner name and the bash call ID, and the next
+// prompt holds neither the transcript nor its reasoning.
+func TestForkCLIControlUserOnlyInterrupt(t *testing.T) {
+	t.Parallel()
+	for _, stepped := range []bool{false, true} {
+		t.Run(map[bool]string{false: "Standalone", true: "Stepped"}[stepped], func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			model := `{"response":"answer"}`
+			user := json.RawMessage(`{"messages":[{"role":"assistant","content":[{"type":"reasoning","text":"private reasoning"}]}]}`)
+			delta := `{"part":{"type":"reasoning","text":"private reasoning"}}` + "\n"
+			c := newForkCLIControlFixture(t, nil, "acp_wait_agent")
+			c.setRun("acp_wait_agent", func(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+				chatloop.MessagePartPublisherFromContext(ctx)(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{
+					Type:        codersdk.ChatMessagePartTypeToolResult,
+					ToolCallID:  call.ID,
+					ToolName:    "acp_wait_agent",
+					ResultDelta: delta,
+				})
+				return chattool.WithUserResult(fantasy.NewTextResponse(model), user), nil
+			})
+
+			clock := quartz.NewMock(t)
+			buffer := messagepartbuffer.New(messagepartbuffer.Options{Clock: clock})
+			t.Cleanup(buffer.Close)
+			key := messagepartbuffer.Key{ChatID: c.f.chat.ID, HistoryVersion: 1, GenerationAttempt: 1}
+			require.NoError(t, buffer.CreateEpisode(key))
+			call := c.call(t, `coder tool acp_wait_agent --json '{}'`)
+			require.NoError(t, buffer.AddPart(key, codersdk.ChatMessageRoleAssistant, codersdk.ChatMessageToolCall(call.Call.ToolCallID, call.Call.ToolName, json.RawMessage(call.Call.Input))))
+			call.StepResult = stepped
+			call.Publish = func(role codersdk.ChatMessageRole, part codersdk.ChatMessagePart) {
+				require.NoError(t, buffer.AddPart(key, role, part))
+			}
+			out := c.d.control(ctx, call)
+			require.NoError(t, out.Err)
+			require.Equal(t, forkclitool.CallCompleted, out.Result.Status)
+
+			// Interrupt after the result is published but before the step commits.
+			require.NoError(t, buffer.CloseEpisode(key))
+			parts, err := buffer.GetParts(key)
+			require.NoError(t, err)
+			require.Len(t, parts, 3)
+			live := parts[1].MessagePart
+			require.Equal(t, "call_bash", live.ToolCallID)
+			require.Equal(t, "acp_wait_agent", live.ToolName, "the card reads the live transcript")
+			require.Equal(t, delta, live.ResultDelta)
+			final := parts[2].MessagePart
+			require.Equal(t, "call_bash", final.ToolCallID)
+			require.Equal(t, "acp_wait_agent", final.ToolName)
+			require.JSONEq(t, string(user), string(final.Result))
+
+			partial, err := bufferedPartsToPartialMessages(bufferedPartsToPartialMessagesInput{
+				parts:          parts,
+				contentVersion: chatprompt.CurrentContentVersion,
+				logger:         testutil.Logger(t),
+				interruptedAt:  clock.Now(),
+			})
+			require.NoError(t, err)
+			require.Len(t, partial, 3)
+			require.Equal(t, database.ChatMessageVisibilityUser, partial[1].Visibility)
+			userPart := parseMessageParts(t, partial[1].Role, partial[1].Content)[0]
+			require.Equal(t, "call_bash", userPart.ToolCallID)
+			require.Equal(t, "acp_wait_agent", userPart.ToolName)
+			require.JSONEq(t, string(user), string(userPart.Result))
+			require.Equal(t, database.ChatMessageVisibilityModel, partial[2].Visibility)
+			modelPart := parseMessageParts(t, partial[2].Role, partial[2].Content)[0]
+			require.Equal(t, "call_bash", modelPart.ToolCallID)
+			require.True(t, modelPart.IsError)
+			require.JSONEq(t, `{"error":"tool call was interrupted"}`, string(modelPart.Result))
+
+			rows := make([]database.ChatMessage, 0, len(partial))
+			for _, message := range partial {
+				rows = append(rows, database.ChatMessage{Role: message.Role, Content: message.Content, Visibility: message.Visibility, ContentVersion: message.ContentVersion})
+			}
+			prompt, err := chatprompt.ConvertMessagesWithFiles(ctx, rows, nil, testutil.Logger(t), nil, uuid.NullUUID{})
+			require.NoError(t, err)
+			encoded, err := json.Marshal(prompt)
+			require.NoError(t, err)
+			require.NotContains(t, string(encoded), "private reasoning")
+			require.Contains(t, string(encoded), "tool call was interrupted")
+		})
+	}
 }
 
 // setRun gives the test tool name of c the run function run.
