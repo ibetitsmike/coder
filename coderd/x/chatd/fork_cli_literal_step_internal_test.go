@@ -362,6 +362,65 @@ func TestForkCLILiteralStepBesideScript(t *testing.T) {
 	require.ElementsMatch(t, []string{"read /tmp/a.txt", "start " + forkCLIScriptCommand}, conn.recorded())
 }
 
+// forkCLIPlatformConn is the connection of a current agent whose platform
+// has no tool bridge: its bridged route answers 501, and its jobs run with
+// bash and keep a log.
+type forkCLIPlatformConn struct {
+	forkCLIScriptParityConn
+}
+
+func (c forkCLIPlatformConn) StartProcess(ctx context.Context, req workspacesdk.StartProcessRequest) (workspacesdk.StartProcessResponse, error) {
+	resp, err := c.forkCLIScriptParityConn.StartProcess(ctx, req)
+	resp.Shell = forkclitool.ShellBash
+	return resp, err
+}
+
+func (c forkCLIPlatformConn) ProcessOutput(ctx context.Context, id string, opts *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+	resp, err := c.forkCLIScriptParityConn.ProcessOutput(ctx, id, opts)
+	resp.Shell = forkclitool.ShellBash
+	resp.Log = &workspacesdk.ForkJobLog{Path: "/tmp/p1.log"}
+	return resp, err
+}
+
+func (forkCLIPlatformConn) ForkDialBridgedProcess(context.Context) (*websocket.Conn, error) {
+	return nil, forkCLIScriptDialStatus(http.StatusNotImplemented)
+}
+
+// TestForkCLILiteralStepNoBridgePlatform runs a step on a macOS agent whose
+// bridged route answers 501. The guidance asks for one `coder tool` command
+// per bash call, the literal read runs on the server, and a script with
+// `coder tool` runs without the bridge and gets the platform note.
+func TestForkCLILiteralStepNoBridgePlatform(t *testing.T) {
+	t.Parallel()
+	conn := forkCLIPlatformConn{forkCLIScriptParityConn{&forkCLIParityConn{}}}
+	script := "coder tool read_file --path /tmp/a.txt | head"
+	f := newForkCLIParkFixture(t, forkCLIParkOptions{
+		conn:    conn,
+		ready:   true,
+		agentOS: "darwin",
+		script:  true,
+		control: forkCLIControlScope(),
+		steps: [][]chattest.AnthropicChunk{forkCLITwoCallStep(
+			forkCLIBashStep(t, forkCLILiteralRead),
+			forkCLIBashStep(t, script),
+		)},
+	})
+	f.wait(t, database.ChatStatusWaiting)
+	system := forkCLIRequestSystem(t, f.streams()[0])
+	require.Contains(t, system, "This workspace agent runs on macOS, where `coder tool` does not work inside a script.")
+	require.NotContains(t, system, "`--json @file`")
+	results := f.literalResults(t)
+	require.Len(t, results, 2)
+	require.Equal(t, forkclitool.ExitOK, results[0].ExitCode, results[0].Output)
+	require.Contains(t, results[0].Output, "contents")
+	require.Empty(t, results[0].Note)
+	require.Equal(t, "ok", results[1].Output)
+	require.Equal(t, forkCLIUnbridgedPlatform.note(), results[1].Note)
+	row := f.literalRow(t, forkCLIReadFileTool)
+	require.Equal(t, string(forkclitool.EventCompleted), row.State)
+	require.ElementsMatch(t, []string{"read /tmp/a.txt", "start " + script}, conn.recorded())
+}
+
 // TestForkCLILiteralStepUnbridgedHint runs each command that
 // forkCLIScriptLiteralHint lists on an agent without the bridged route.
 // Inline input, as flags or as a JSON object, list, whoami and help run on
@@ -419,53 +478,6 @@ func TestForkCLILiteralStepUnbridgedHint(t *testing.T) {
 	for _, row := range rows {
 		require.Equal(t, "builtin:"+forkCLIReadFileTool, row.ToolID)
 	}
-}
-
-// forkCLIPlatformConn is the connection of an agent whose platform has no
-// tool bridge: its bridged route answers 501.
-type forkCLIPlatformConn struct {
-	forkCLIScriptParityConn
-}
-
-func (forkCLIPlatformConn) ForkDialBridgedProcess(context.Context) (*websocket.Conn, error) {
-	return nil, forkCLIScriptDialStatus(http.StatusNotImplemented)
-}
-
-// TestForkCLILiteralStepNoBridgePlatform runs a step on a macOS agent whose
-// bridged route answers 501. The guidance asks for one `coder tool` command
-// per bash call, the literal read runs on the server, and a script with
-// `coder tool` runs without the bridge and gets the platform note.
-func TestForkCLILiteralStepNoBridgePlatform(t *testing.T) {
-	t.Parallel()
-	conn := forkCLIPlatformConn{forkCLIScriptParityConn{&forkCLIParityConn{}}}
-	script := "coder tool read_file --path /tmp/a.txt | head"
-	f := newForkCLIParkFixture(t, forkCLIParkOptions{
-		conn:    conn,
-		ready:   true,
-		agentOS: "darwin",
-		script:  true,
-		control: forkCLIControlScope(),
-		steps: [][]chattest.AnthropicChunk{forkCLITwoCallStep(
-			forkCLIBashStep(t, forkCLILiteralRead),
-			forkCLIBashStep(t, script),
-		)},
-	})
-	f.wait(t, database.ChatStatusWaiting)
-	system := forkCLIRequestSystem(t, f.streams()[0])
-	require.Contains(t, system, "This workspace agent runs on macOS, where `coder tool` does not work inside a script.")
-	require.NotContains(t, system, "`--json @file`")
-	results := f.literalResults(t)
-	require.Len(t, results, 2)
-	require.Equal(t, forkclitool.ExitOK, results[0].ExitCode, results[0].Output)
-	require.Contains(t, results[0].Output, "contents")
-	require.Empty(t, results[0].Note)
-	require.Equal(t, "ok", results[1].Output)
-	// The parity connection reports no shell, so the script result also
-	// says the agent ran it with sh and kept no log.
-	require.Equal(t, forkCLIUnbridgedPlatform.note()+"\n"+forkCLIScriptLegacyNote, results[1].Note)
-	row := f.literalRow(t, forkCLIReadFileTool)
-	require.Equal(t, string(forkclitool.EventCompleted), row.State)
-	require.ElementsMatch(t, []string{"read /tmp/a.txt", "start " + script}, conn.recorded())
 }
 
 // TestForkCLILiteralStepBesideAttach sends a literal read and a native
