@@ -56,6 +56,7 @@ func (p *Server) forkWithCLITurn(ctx context.Context, workspace *turnWorkspaceCo
 			return turnEnvironment{}, err
 		}
 		turn.shell = shell
+		env = forkCLIWithGuidance(env, turn)
 	}
 	env.forkCLI = turn
 	return env, nil
