@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/coderd/database"
@@ -22,6 +24,7 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/coderd/x/chatd/forkclicommand"
 	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/codersdk/x/forktoolcli"
 )
 
@@ -115,20 +118,32 @@ func TestForkCLIPromptGuidance(t *testing.T) {
 		// shell is not ready.
 		noShell []string
 	}{
-		{name: "AttachedRoot", chat: func(*testing.T) database.Chat { return f.root },
-			want: []string{"read_file", spawnAgentToolName, waitAgentToolName}},
-		{name: "DetachedRoot", chat: func(t *testing.T) database.Chat { return rootChat(t, "", false, false) },
-			want: []string{spawnAgentToolName}, noShell: []string{"list_templates", "read_template"}},
-		{name: "PlanModeRoot", chat: func(t *testing.T) database.Chat { return rootChat(t, "", true, true) },
-			want: []string{"propose_plan"}},
+		{
+			name: "AttachedRoot", chat: func(*testing.T) database.Chat { return f.root },
+			want: []string{"read_file", spawnAgentToolName, waitAgentToolName},
+		},
+		{
+			name: "DetachedRoot", chat: func(t *testing.T) database.Chat { return rootChat(t, "", false, false) },
+			want: []string{spawnAgentToolName}, noShell: []string{"list_templates", "read_template"},
+		},
+		{
+			name: "PlanModeRoot", chat: func(t *testing.T) database.Chat { return rootChat(t, "", true, true) },
+			want: []string{"propose_plan"},
+		},
 		{name: "NoShellRootAgent", chat: func(t *testing.T) database.Chat { return rootChat(t, "no-shell", true, false) }},
 		{name: "ReadonlyRootAgent", chat: func(t *testing.T) database.Chat { return rootChat(t, "readonly", false, false) }},
-		{name: "GeneralChild", chat: func(t *testing.T) database.Chat { return child(t, subagentTypeGeneral) },
-			want: []string{"read_file"}},
-		{name: "ExploreChild", chat: func(t *testing.T) database.Chat { return child(t, subagentTypeExplore) },
-			want: []string{"read_file"}},
-		{name: "WorkflowStep", chat: func(t *testing.T) database.Chat { return step(t, subagentTypeGeneral) },
-			want: []string{workflowReportToolName}},
+		{
+			name: "GeneralChild", chat: func(t *testing.T) database.Chat { return child(t, subagentTypeGeneral) },
+			want: []string{"read_file"},
+		},
+		{
+			name: "ExploreChild", chat: func(t *testing.T) database.Chat { return child(t, subagentTypeExplore) },
+			want: []string{"read_file"},
+		},
+		{
+			name: "WorkflowStep", chat: func(t *testing.T) database.Chat { return step(t, subagentTypeGeneral) },
+			want: []string{workflowReportToolName},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -173,7 +188,6 @@ func requireForkCLIGuidanceRuns(t *testing.T, env turnEnvironment, snap *forkCLI
 		names = append(names, tool.Name)
 	}
 	sort.Strings(names)
-	entries := forkCLIEntriesByName(snap.catalog)
 	hasShell := shell == forkCLIShellReady && snap.permitsShell()
 	text := guidance + "\n" + addendum
 	require.Less(t, len(text), forkCLIGuidanceMaxBytes)
@@ -194,8 +208,10 @@ func requireForkCLIGuidanceRuns(t *testing.T, env turnEnvironment, snap *forkCLI
 		require.False(t, listed[spawnAgentToolName], "spawn_agent is listed but the quoting example is missing")
 		require.NotContains(t, guidance, "send several bash calls in one step")
 	}
-	for _, tool := range []string{"process_output", "wait_for_events", spawnAgentToolName, waitAgentToolName,
-		"ask_user_question", "todo_write", "read_skill", "propose_plan", workflowReportToolName} {
+	for _, tool := range []string{
+		"process_output", "wait_for_events", spawnAgentToolName, waitAgentToolName,
+		"ask_user_question", "todo_write", "read_skill", "propose_plan", workflowReportToolName,
+	} {
 		shown := strings.Contains(text, "`coder tool "+tool+" ")
 		want := listed[tool]
 		if tool == "process_output" || tool == "wait_for_events" {
@@ -205,23 +221,8 @@ func requireForkCLIGuidanceRuns(t *testing.T, env turnEnvironment, snap *forkCLI
 	}
 
 	for _, command := range commands {
-		invocation, err := forkclicommand.ParseInvocation(command)
-		require.NoError(t, err, command)
-		decision := snap.admitShell(shell, forkCLIShellInput{Command: command, Description: "test"})
-		require.NotEqual(t, forkCLIForegroundRejected, decision.Kind, "%s, shell %v: %v", command, shell, decision.Refusal)
-		if invocation.Kind != forktoolcli.KindTool {
-			require.Equal(t, forkCLIForegroundDiscovery, decision.Kind, command)
-			continue
-		}
-		require.True(t, listed[invocation.Tool], "%s is not listed", invocation.Tool)
-		schema, err := forkCLIInputSchema(entries[invocation.Tool].Tool)
-		require.NoError(t, err)
-		call, err := forkclicommand.ParseCall(schema, invocation)
-		require.NoError(t, err, command)
-		if call.Help {
-			continue
-		}
-		require.NoError(t, validateBuiltinToolInput(env, invocation.Tool, call.Input), command)
+		call, err := forkCLICheckCommand(env, snap, shell, command)
+		require.NoError(t, err, "shell %v", shell)
 		if command == forkCLILongPromptExample {
 			var input spawnAgentArgs
 			require.NoError(t, json.Unmarshal(call.Input, &input))
@@ -229,6 +230,45 @@ func requireForkCLIGuidanceRuns(t *testing.T, env turnEnvironment, snap *forkCLI
 			require.Equal(t, "Fix the flaky test", input.Title)
 		}
 	}
+}
+
+// forkCLICheckCommand checks that a coder tool command runs in the turn as
+// written: it parses, the turn admits it, a discovery command is answered
+// as discovery, and a tool call names a listed tool and validates against
+// the tool's schema. It returns the parsed call of a tool invocation.
+func forkCLICheckCommand(env turnEnvironment, snap *forkCLISnapshot, shell forkCLIShellState, command string) (forktoolcli.Call, error) {
+	invocation, err := forkclicommand.ParseInvocation(command)
+	if err != nil {
+		return forktoolcli.Call{}, xerrors.Errorf("%s: parse: %w", command, err)
+	}
+	decision := snap.admitShell(shell, forkCLIShellInput{Command: command, Description: "test"})
+	if decision.Kind == forkCLIForegroundRejected {
+		return forktoolcli.Call{}, xerrors.Errorf("%s: refused: %v", command, decision.Refusal)
+	}
+	if invocation.Kind != forktoolcli.KindTool {
+		if decision.Kind != forkCLIForegroundDiscovery {
+			return forktoolcli.Call{}, xerrors.Errorf("%s: admitted as %v, not discovery", command, decision.Kind)
+		}
+		return forktoolcli.Call{}, nil
+	}
+	if !slices.ContainsFunc(forkCLIBridgeListed(snap), func(tool forkclitool.ToolSummary) bool { return tool.Name == invocation.Tool }) {
+		return forktoolcli.Call{}, xerrors.Errorf("%s: %s is not listed", command, invocation.Tool)
+	}
+	schema, err := forkCLIInputSchema(forkCLIEntriesByName(snap.catalog)[invocation.Tool].Tool)
+	if err != nil {
+		return forktoolcli.Call{}, xerrors.Errorf("%s: schema: %w", command, err)
+	}
+	call, err := forkclicommand.ParseCall(schema, invocation)
+	if err != nil {
+		return forktoolcli.Call{}, xerrors.Errorf("%s: parse call: %w", command, err)
+	}
+	if call.Help {
+		return call, nil
+	}
+	if err := validateBuiltinToolInput(env, invocation.Tool, call.Input); err != nil {
+		return forktoolcli.Call{}, xerrors.Errorf("%s: validate: %w", command, err)
+	}
+	return call, nil
 }
 
 // forkCLIFillPlaceholders fills the placeholders of a command of the
@@ -259,6 +299,78 @@ func forkCLIFillPlaceholders(t *testing.T, command string, listed []string) stri
 		seen[placeholder]++
 		return value
 	})
+}
+
+// TestForkCLIDocsCommands checks that every coder tool command of the user
+// docs runs as written, with its placeholders filled, in the turn of an
+// attached root chat with a ready shell or of a root chat without a
+// workspace.
+func TestForkCLIDocsCommands(t *testing.T) {
+	t.Parallel()
+	doc, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "fork", "cli-tools.md"))
+	require.NoError(t, err)
+	matches := forkCLIGuidanceCommand.FindAllStringSubmatch(string(doc), -1)
+	require.GreaterOrEqual(t, len(matches), 15, "the docs show the common commands")
+
+	f := newAgentDefinitionsFixture(t,
+		codersdk.Experiments{codersdk.ExperimentForkAgentDefinitions, codersdk.ExperimentForkWorkflows, codersdk.ExperimentForkChatWakeups},
+		func(database.ChatModelConfig) map[string]string { return nil },
+		withInternalTestServerTransportFactory(&aibridgeTestFactory{}))
+	ctx := chatdTestContext(t)
+	detached, err := f.server.CreateChat(ctx, CreateOptions{
+		OrganizationID:     f.root.OrganizationID,
+		OwnerID:            f.root.OwnerID,
+		Title:              "docs",
+		ModelConfigID:      f.root.LastModelConfigID,
+		InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("hello")},
+	})
+	require.NoError(t, err)
+	detached, err = f.db.GetChatByID(ctx, detached.ID)
+	require.NoError(t, err)
+
+	type turn struct {
+		env   turnEnvironment
+		snap  *forkCLISnapshot
+		shell forkCLIShellState
+		names []string
+	}
+	var turns []turn
+	for _, tc := range []struct {
+		chat  database.Chat
+		shell forkCLIShellState
+	}{{f.root, forkCLIShellReady}, {detached, forkCLIShellDetached}} {
+		messages, err := f.db.GetChatMessagesByChatID(ctx, database.GetChatMessagesByChatIDParams{ChatID: tc.chat.ID})
+		require.NoError(t, err)
+		env, err := f.server.buildTurnEnvironment(ctx, generationPrepareInput{Chat: tc.chat, Messages: messages})
+		require.NoError(t, err)
+		t.Cleanup(env.Close)
+		snap, err := (&forkCLIDispatcher{
+			Env:      env,
+			Classify: forkCLIClassifyTool,
+			Logger:   slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
+		}).snapshot()
+		require.NoError(t, err)
+		var names []string
+		for _, tool := range forkCLIBridgeListed(snap) {
+			names = append(names, tool.Name)
+		}
+		sort.Strings(names)
+		turns = append(turns, turn{env: env, snap: snap, shell: tc.shell, names: names})
+	}
+
+	for _, match := range matches {
+		var failures []string
+		for _, turn := range turns {
+			command := forkCLIFillPlaceholders(t, match[1], turn.names)
+			_, err := forkCLICheckCommand(turn.env, turn.snap, turn.shell, command)
+			if err == nil {
+				failures = nil
+				break
+			}
+			failures = append(failures, fmt.Sprintf("shell %v: %v", turn.shell, err))
+		}
+		require.Empty(t, failures, "%s runs in no turn", match[1])
+	}
 }
 
 // TestForkCLIPromptLongExampleBash runs the quoting example in bash and
@@ -356,10 +468,14 @@ func TestForkCLIPromptRewriteSources(t *testing.T) {
 		attached string
 		worktree string
 	}{
-		{forkCLIShellReady, "This chat is attached to a workspace, and bash runs in it.",
-			" bash starts in the worktree, and relative paths in coder tool file tools resolve to it."},
-		{forkCLIShellStopped, "This chat is attached to a workspace.",
-			" Relative paths in coder tool file tools resolve to the worktree."},
+		{
+			forkCLIShellReady, "This chat is attached to a workspace, and bash runs in it.",
+			" bash starts in the worktree, and relative paths in coder tool file tools resolve to it.",
+		},
+		{
+			forkCLIShellStopped, "This chat is attached to a workspace.",
+			" Relative paths in coder tool file tools resolve to the worktree.",
+		},
 	} {
 		got := forkCLIRewritePrompt(prompt, forkCLIRewrites(snap, tc.shell))
 		require.Len(t, got, len(prompt))
