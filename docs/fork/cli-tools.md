@@ -122,9 +122,10 @@ A command that moved to the background keeps running, but its later `coder tool`
 ## Waits that time out
 
 A wait that times out still completes.
-`coder tool wait_agent --chat_id <id> --timeout_seconds 30` exits 0 when the child doesn't finish in time, and its result has `timed_out: true` and the child's status.
-A wait fails only when the child ended with an error or was interrupted or stopped.
-The failure carries the child's full result.
+`coder tool wait_agent --chat_id <id> --timeout_seconds 30` completes when the child doesn't finish in time, and its result has `timed_out: true` and the child's status.
+A `wait_agent` or `Task` call fails only when the child ended with an error.
+A `run_workflow` or `await_workflow` call fails when the workflow failed, was interrupted or was stopped.
+The failure carries the tool's full result.
 
 ## Live output of `acp_wait_agent`
 
@@ -159,7 +160,9 @@ It exits 1 and says the outcome is unknown, and the model checks whether the cal
 When the server loses a call while it runs, for example in a restart, and the CLI sends it again:
 
 - A replay safe call runs again under the same tool call ID and returns what the first run created.
-  Read-only tools, idempotent tools and tools that dedupe by the call ID are replay safe, such as `write_file`, `edit_files`, `run_workflow`, `spawn_agent` and `message_agent`.
+  Read-only tools, idempotent tools and tools that dedupe by the call ID are replay safe, such as `write_file`, `edit_files` and `run_workflow`.
+  `spawn_agent` and `message_agent` are replay safe only while nested subagents or the `Task` tool are on.
+  A call runs again only when it was replay safe at its first run and still is at the retry.
   Pre tool use hooks run again, and the first effect wins.
 - A workspace lifecycle call says it is safe to run again: it reads the chat's workspace first and redoes nothing that is done.
 - Any other call ends uncertain.
