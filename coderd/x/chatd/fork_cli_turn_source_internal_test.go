@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -176,13 +177,12 @@ func TestForkCLILegacyFlatStep(t *testing.T) {
 	started := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	before, after := started.Add(-time.Minute), started.Add(time.Minute)
 	proj := forkCLIProjection{Tools: []fantasy.AgentTool{forkCLITool(forkCLIBashToolName), forkCLITool("attach_file")}}
-	var id int64
+	var id atomic.Int64
 	message := func(t *testing.T, role database.ChatMessageRole, at time.Time, parts ...codersdk.ChatMessagePart) database.ChatMessage {
 		t.Helper()
 		content, err := chatprompt.MarshalParts(parts)
 		require.NoError(t, err)
-		id++
-		return database.ChatMessage{ID: id, Role: role, Content: content, ContentVersion: chatprompt.CurrentContentVersion, CreatedAt: at}
+		return database.ChatMessage{ID: id.Add(1), Role: role, Content: content, ContentVersion: chatprompt.CurrentContentVersion, CreatedAt: at}
 	}
 	call := func(callID, name string) codersdk.ChatMessagePart {
 		return codersdk.ChatMessageToolCall(callID, name, json.RawMessage(`{}`))
