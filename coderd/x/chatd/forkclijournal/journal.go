@@ -16,7 +16,9 @@
 // an idempotent tool, or a tool that dedupes by the tool call ID, such as
 // write_file, edit_files and run_workflow, and spawn_agent, message_agent
 // and Task while their replay wrappers are on. The tool then
-// returns what the first run created. Its pre tool use hooks run again on
+// returns what the first run created. The retry must declare the call
+// replay safe too, so a call whose replay wrapper went off since never runs
+// again. Its pre tool use hooks run again on
 // the rerun, as they do in other retry cases, and the first effect wins by
 // the tool call ID. Scripts are never replay safe. A lost call that is not
 // replay safe reconciles what it recorded, or ends uncertain. A built-in
@@ -198,7 +200,11 @@ func (j *Journal) BeginTx(ctx context.Context, tx forkdb.Store, s Start) (Claim,
 		return Claim{}, ErrBusy
 	}
 	assocs := associations(row)
-	if len(assocs) == 0 && !row.ReplaySafe {
+	// A lost call runs again only while both its first run and this retry
+	// declare it replay safe, so a tool whose replay wrapper went off since
+	// never runs twice.
+	safe := row.ReplaySafe && s.ReplaySafe
+	if len(assocs) == 0 && !safe {
 		row, err = endLost(ctx, tx, row, "the call was lost and may have run", now)
 		if err != nil {
 			return Claim{}, err
@@ -212,7 +218,7 @@ func (j *Journal) BeginTx(ctx context.Context, tx forkdb.Store, s Start) (Claim,
 	claim := Claim{Decision: Dispatch, Fence: row.Fence, Associations: assocs}
 	// A replay safe call runs again even when it created a child or a run:
 	// the tool returns what its first run created, by the tool call ID.
-	if len(assocs) > 0 && !row.ReplaySafe {
+	if len(assocs) > 0 && !safe {
 		claim.Decision = Reconcile
 	} else if row.RewrittenBy != "" {
 		// The call runs again from the input the CLI sent, and its pre tool

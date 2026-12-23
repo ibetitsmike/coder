@@ -76,6 +76,51 @@ func TestRerunAssociated(t *testing.T) {
 	require.Equal(t, []forkclitool.Association{child}, assocs, "the same child is recorded once")
 }
 
+// TestRerunNeedsCurrentReplaySafe proves a lost call runs again only while
+// the retry still declares it replay safe. A call that is replay safe only
+// by its first run ends uncertain, or reconciles what it created.
+func TestRerunNeedsCurrentReplaySafe(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		retrySafe  bool
+		associated bool
+		want       forkclijournal.Decision
+	}{
+		{name: "BothSafe", retrySafe: true, want: forkclijournal.Dispatch},
+		{name: "BothSafeAssociated", retrySafe: true, associated: true, want: forkclijournal.Dispatch},
+		{name: "RetryUnsafe", want: forkclijournal.Replay},
+		{name: "RetryUnsafeAssociated", associated: true, want: forkclijournal.Reconcile},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			ctx := testutil.Context(t, testutil.WaitLong)
+
+			first := f.start(`{"prompt":"x"}`, true)
+			claim, err := f.journal.Begin(ctx, first)
+			require.NoError(t, err)
+			if tc.associated {
+				child := forkclitool.Association{Kind: "chat", ID: uuid.NewString()}
+				require.NoError(t, f.journal.Associate(ctx, first.Key, claim.Fence, child))
+			}
+			f.clock.Advance(2 * time.Minute)
+			retry := first
+			retry.ReplaySafe = tc.retrySafe
+			got, err := f.journal.Begin(ctx, retry)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got.Decision)
+			if tc.want == forkclijournal.Replay {
+				require.Equal(t, forkclitool.CallUncertain, got.Result.Status)
+				require.Equal(t, forkclitool.ErrorUncertain, got.Result.Error.Code)
+				return
+			}
+			require.Greater(t, got.Fence, claim.Fence)
+			f.events(ctx, t)
+		})
+	}
+}
+
 // TestCancel proves a cancel fences out the running worker, ends an open
 // call uncertain, since it may have had its effect, and leaves a finished
 // call alone.
