@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -77,6 +78,17 @@ type forkCLIParkOptions struct {
 	// script gives the turn the script runtime, so a bash call that is no
 	// literal call runs as a script through conn.
 	script bool
+	// mcp adds these MCP tools to the turn, and the turn classifies its
+	// tools as production does.
+	mcp []fantasy.AgentTool
+	// deferMCP keeps the mcp tools inactive but callable, as
+	// configureDeferredMCPToolSearch defers them before find_tools.
+	deferMCP bool
+	// workspaceMCP seeds a workspace MCP server of this name with one echo
+	// tool on the bound agent, so the chat pins it, and the turn classifies
+	// its tools as production does. The server's tools stay deferred, as in
+	// production when find_tools never activated them.
+	workspaceMCP string
 	// clientType is the chat's client type, the default when empty.
 	clientType database.ChatClientType
 	// webpush receives the server's web pushes.
@@ -152,6 +164,9 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 	var workspaceID, buildID, agentID uuid.NullUUID
 	if opts.conn != nil {
 		workspace, build, agent := seedWorkspaceBinding(t, db, user.ID)
+		if opts.workspaceMCP != "" {
+			seedWorkspaceMCP(t, db, agent, opts.workspaceMCP, "")
+		}
 		workspaceID = uuid.NullUUID{UUID: workspace.ID, Valid: true}
 		buildID = uuid.NullUUID{UUID: build.ID, Valid: true}
 		agentID = uuid.NullUUID{UUID: agent.ID, Valid: true}
@@ -186,6 +201,30 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 			var classify func(forkCLIToolIdentity) forkCLIAuthority
 			if opts.control != nil {
 				classify = forkCLIBuiltinOnly
+			}
+			if opts.mcp != nil || opts.workspaceMCP != "" {
+				classify = forkCLIClassifyTool
+				if opts.deferMCP && len(env.ActiveTools) == 0 {
+					for _, tool := range env.Tools {
+						env.ActiveTools = append(env.ActiveTools, tool.Info().Name)
+					}
+				}
+				env.Tools = append(env.Tools, opts.mcp...)
+				switch {
+				case opts.deferMCP:
+					allow := maps.Clone(env.AllowInactiveTools)
+					if allow == nil {
+						allow = make(map[string]bool)
+					}
+					for _, tool := range opts.mcp {
+						allow[tool.Info().Name] = true
+					}
+					env.AllowInactiveTools = allow
+				case env.ActiveTools != nil:
+					for _, tool := range opts.mcp {
+						env.ActiveTools = append(env.ActiveTools, tool.Info().Name)
+					}
+				}
 			}
 			unprojected := *env
 			snap, err := (&forkCLIDispatcher{Env: *env, Classify: classify}).snapshot()
@@ -547,8 +586,10 @@ func TestForkCLIClientPendingParkRefusals(t *testing.T) {
 		// pre is the number of pre hooks, bash and the rest.
 		pre int
 	}{{
+		// A ready shell without a script runtime cannot run a script.
 		name:  "NotAvailable",
-		steps: func(t *testing.T) []chattest.AnthropicChunk { return forkCLIBashStep(t, "coder tool list") },
+		steps: func(t *testing.T) []chattest.AnthropicChunk { return forkCLIBashStep(t, "ls -la") },
+		ready: true,
 		text:  "bash is not available in this chat yet",
 	}, {
 		name:  "NoWorkspace",

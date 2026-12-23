@@ -395,13 +395,40 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 	if hookErr := chathooks.DispatchFailureFromResults(content); hookErr != nil {
 		out.Err = chathooks.GenerationDispatchError(agenthooks.EventUserPromptSubmit, hookErr)
 	}
-	postResults, postErr := d.Hooks.PostToolUseResults(ctx, d.HookChat, content)
+	postCtx, cancelPost := forkCLIPostHookContext(ctx)
+	defer cancelPost()
+	postResults, postErr := d.Hooks.PostToolUseResults(postCtx, d.HookChat, content)
 	out.HookResults = append(out.HookResults, postResults...)
-	if postErr != nil && out.Err == nil {
+	// A post tool use hook that a turn interrupt cut is not a hook failure:
+	// the tool ran, so the call keeps its outcome.
+	if postErr != nil && postCtx.Err() == nil && out.Err == nil {
 		out.Err = chathooks.GenerationDispatchError(agenthooks.EventPostToolUse, postErr)
 	}
 	out.Result = forkCLICallResult(result, content)
 	return out
+}
+
+// forkCLIHookScopeKey holds the context that bounds the post tool use hooks
+// of a script's calls: the script's own context, which ends on a turn
+// interrupt, a shutdown or a lost fence, but not when the bash call ends.
+type forkCLIHookScopeKey struct{}
+
+// forkCLIPostHookContext returns the context of the post tool use hooks of
+// a call that ran. A script cancel, a call timeout or the end of the bash
+// call cancels the call but not its post tool use hooks, which the hook
+// dispatcher bounds by its own timeout. They end only with the hook scope
+// of ctx, or with ctx when it carries none.
+func forkCLIPostHookContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	scope, ok := ctx.Value(forkCLIHookScopeKey{}).(context.Context)
+	if !ok {
+		scope = ctx
+	}
+	postCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(scope, cancel)
+	return postCtx, func() {
+		stop()
+		cancel()
+	}
 }
 
 // forkCLIRestoreSlot settles the recorded outcome of a replayed call in a
