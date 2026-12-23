@@ -631,8 +631,7 @@ func TestForkCLITwinDynamicTool(t *testing.T) {
 // TestForkCLIDynamicToolAcrossDeploy parks a flat dynamic call on a flat
 // server, then answers it on a server with the CLI runtime that started
 // later. The answer resumes the chat on the CLI surface, and a new flat
-// call of the dynamic tool by the model gets the answer of a tool the turn
-// does not offer.
+// call of the dynamic tool by the model gets the redirect to its command.
 func TestForkCLIDynamicToolAcrossDeploy(t *testing.T) {
 	t.Parallel()
 
@@ -730,7 +729,7 @@ func TestForkCLIDynamicToolAcrossDeploy(t *testing.T) {
 	for _, part := range chatToolParts(ctx, t, db, chat.ID) {
 		if part.Type == codersdk.ChatMessagePartTypeToolResult && part.ToolCallID == newCallID {
 			require.True(t, part.IsError, "result: %s", part.Result)
-			require.Contains(t, string(part.Result), "Tool not active in this turn: my_dynamic_tool")
+			require.Contains(t, string(part.Result), "my_dynamic_tool is a command here, not a tool. Run it with bash: `coder tool my_dynamic_tool --help` shows its flags.")
 			answered = true
 		}
 	}
