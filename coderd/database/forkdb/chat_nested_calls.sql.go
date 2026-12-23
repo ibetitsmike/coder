@@ -558,21 +558,48 @@ func (q *Queries) ListChatNestedCalls(ctx context.Context, arg ListChatNestedCal
 }
 
 const listChatNestedCallsLeaseExpired = `-- name: ListChatNestedCallsLeaseExpired :many
-SELECT request_id, organization_id, chat_id, assistant_message_id, provider_call_id, actor_id, agent_id, process_id, tool_id, rewritten_by, input_digest, input, result, result_digest, replay_safe, state, associations, fence, lease_owner, lease_expires_at, last_seq, deliveries, created_at, updated_at, finished_at, payload_purged_at, touched_paths FROM chat_nested_calls
-WHERE finished_at IS NULL AND lease_expires_at <= $1::timestamptz
-ORDER BY lease_expires_at
-LIMIT $2::integer
+SELECT chat_nested_calls.request_id, chat_nested_calls.organization_id, chat_nested_calls.chat_id, chat_nested_calls.assistant_message_id, chat_nested_calls.provider_call_id, chat_nested_calls.actor_id, chat_nested_calls.agent_id, chat_nested_calls.process_id, chat_nested_calls.tool_id, chat_nested_calls.rewritten_by, chat_nested_calls.input_digest, chat_nested_calls.input, chat_nested_calls.result, chat_nested_calls.result_digest, chat_nested_calls.replay_safe, chat_nested_calls.state, chat_nested_calls.associations, chat_nested_calls.fence, chat_nested_calls.lease_owner, chat_nested_calls.lease_expires_at, chat_nested_calls.last_seq, chat_nested_calls.deliveries, chat_nested_calls.created_at, chat_nested_calls.updated_at, chat_nested_calls.finished_at, chat_nested_calls.payload_purged_at, chat_nested_calls.touched_paths FROM chat_nested_calls
+JOIN chats c ON c.id = chat_nested_calls.chat_id
+WHERE chat_nested_calls.finished_at IS NULL
+    AND chat_nested_calls.lease_expires_at <= $1::timestamptz
+    AND (
+        NOT chat_nested_calls.replay_safe
+        OR chat_nested_calls.lease_expires_at <= $2::timestamptz
+        OR c.archived
+        OR c.status <> 'running'::chat_status
+        OR NOT EXISTS (
+            SELECT 1 FROM chat_messages m
+            WHERE m.id = chat_nested_calls.assistant_message_id
+                AND m.chat_id = chat_nested_calls.chat_id
+                AND NOT m.deleted
+        )
+        OR EXISTS (
+            SELECT 1 FROM chat_messages m
+            WHERE m.chat_id = chat_nested_calls.chat_id
+                AND m.role = 'assistant'
+                AND m.id > chat_nested_calls.assistant_message_id
+                AND NOT m.deleted
+        )
+    )
+ORDER BY chat_nested_calls.lease_expires_at
+LIMIT $3::integer
 `
 
 type ListChatNestedCallsLeaseExpiredParams struct {
-	Now        time.Time `db:"now" json:"now"`
-	LimitCount int32     `db:"limit_count" json:"limit_count"`
+	Now         time.Time `db:"now" json:"now"`
+	RerunBefore time.Time `db:"rerun_before" json:"rerun_before"`
+	LimitCount  int32     `db:"limit_count" json:"limit_count"`
 }
 
 // ListChatNestedCallsLeaseExpired returns open calls of every chat whose
 // owner stopped renewing the lease, for the sweep after agent or worker loss.
+// A call whose lease expired at or before now is listed, except a replay
+// safe call that a rerun may still claim: its chat runs and is not archived,
+// its assistant message is not deleted and is the latest assistant message
+// of the chat. Such a call is listed once its lease expired at or before
+// rerun_before, which is the earlier cutoff.
 func (q *Queries) ListChatNestedCallsLeaseExpired(ctx context.Context, arg ListChatNestedCallsLeaseExpiredParams) ([]ChatNestedCall, error) {
-	rows, err := q.db.QueryContext(ctx, listChatNestedCallsLeaseExpired, arg.Now, arg.LimitCount)
+	rows, err := q.db.QueryContext(ctx, listChatNestedCallsLeaseExpired, arg.Now, arg.RerunBefore, arg.LimitCount)
 	if err != nil {
 		return nil, err
 	}

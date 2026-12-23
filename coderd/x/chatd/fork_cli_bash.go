@@ -44,9 +44,13 @@ const (
 	// command names `coder tool` and ran on an agent without the bridge.
 	forkCLIScriptUnbridgedNote = "`coder tool` does not work inside a script on this workspace agent"
 	// forkCLIScriptLiteralHint ends the note of an unbridged bash result. It
-	// tells the model how to run a tool without the bridge.
+	// tells the model what the server runs without the bridge, as
+	// TestForkCLILiteralStepUnbridgedHint proves.
 	forkCLIScriptLiteralHint = " To call a tool, run one `coder tool` command alone in the bash call, " +
-		"without a pipe and without async_after_ms, and the server runs it."
+		"without a pipe and without async_after_ms, and the server runs it. " +
+		"That works for a tool call whose input is inline, as flags or as `--json '<object>'`, " +
+		"and for `coder tool list`, `coder tool whoami` and `coder tool <name> --help`. " +
+		"Input from `@file` or `--json -` needs a script, so it does not work on this agent."
 	// forkCLIScriptReplayedNote is the note of a bash result whose command
 	// names `coder tool` and whose start found an earlier one: the server
 	// lost the stream of the first start, and tool access with it.
@@ -68,12 +72,17 @@ const (
 	forkCLIUnbridgedOutdated
 	// forkCLIUnbridgedPlatform is an agent whose platform cannot bridge.
 	forkCLIUnbridgedPlatform
+	// forkCLIUnbridgedVersion is an agent that speaks another bridge
+	// version, older or newer than this server.
+	forkCLIUnbridgedVersion
 )
 
 // forkCLIUnbridgedOf returns the reason of a bridged start that failed
 // with errForkCLIBridgeUnsupported.
 func forkCLIUnbridgedOf(err error) forkCLIUnbridged {
 	switch {
+	case errors.Is(err, errForkCLIBridgeVersion):
+		return forkCLIUnbridgedVersion
 	case errors.Is(err, errForkCLIBridgePlatform):
 		return forkCLIUnbridgedPlatform
 	case errors.Is(err, errForkCLIBridgeUnsupported):
@@ -89,6 +98,9 @@ func (u forkCLIUnbridged) note() string {
 		return forkCLIScriptUnbridgedNote + ". A restart of the workspace updates the agent." + forkCLIScriptLiteralHint
 	case forkCLIUnbridgedPlatform:
 		return forkCLIScriptUnbridgedNote + ", because its platform does not support it." + forkCLIScriptLiteralHint
+	case forkCLIUnbridgedVersion:
+		return forkCLIScriptUnbridgedNote + ", because it speaks a different tool bridge version than this server. " +
+			"A restart of the workspace gives the agent the server's version." + forkCLIScriptLiteralHint
 	}
 	return ""
 }
@@ -118,14 +130,14 @@ type forkCLIScriptRuntime struct {
 	Journal *forkCLIJournalScope
 
 	mu sync.Mutex
-	// unbridged holds the agent connections of the turn that answered a
+	// unbridged holds the agent connections of the step that answered a
 	// bridged start with the bridge unsupported, so later bash calls on
 	// the same connection skip the dial. A new connection asks again.
 	unbridged map[workspacesdk.AgentConn]forkCLIUnbridged
 }
 
 // unbridgedOn returns why conn runs bash without the bridge, and false
-// when no bash call of the turn found out on conn.
+// when no bash call of the step found out on conn.
 func (r *forkCLIScriptRuntime) unbridgedOn(conn workspacesdk.AgentConn) (forkCLIUnbridged, bool) {
 	if !forkCLIConnKeyable(conn) {
 		return forkCLIBridged, false
@@ -232,7 +244,7 @@ func (s *taskStarter) forkCLIScriptContext(
 	var literals []string
 	discoveries := 0
 	for _, call := range allowed {
-		if turn.isLiteralCall(call) {
+		if turn.isStepCall(call) {
 			literals = append(literals, call.ToolCallID)
 		}
 		if turn.isDiscoveryCall(call) {
@@ -308,6 +320,11 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 			return fantasy.NewTextErrorResponse("bash is not available in this chat yet")
 		}
 	case forkCLIForegroundLiteral, forkCLIForegroundBootstrap:
+		return st.runLiteral(ctx, call)
+	case forkCLIForegroundControl:
+		if !st.turn.snap.steppedControl(decision) {
+			return fantasy.NewTextErrorResponse("bash is not available in this chat yet")
+		}
 		return st.runLiteral(ctx, call)
 	case forkCLIForegroundDiscovery:
 		return st.runDiscovery(ctx, call)
@@ -591,8 +608,10 @@ type forkCLIScriptStarter struct {
 // leaves the start unknown it tries again with the same tool call ID, so
 // the agent either starts the process or reports the earlier start, and it
 // never starts the process another way. A refusal is not tried again: the
-// agent started nothing. The dial, the handshake and the retries end with
-// ctx, which is the foreground threshold of a foreground call. A
+// agent started nothing. An agent of another bridge version refuses with a
+// typed version_mismatch before it claims the tool call ID, so it counts
+// as an agent that cannot bridge. The dial, the handshake and the retries
+// end with ctx, which is the foreground threshold of a foreground call. A
 // background call has no threshold, so its start gets the default one.
 func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.AgentConn, req workspacesdk.StartProcessRequest) (workspacesdk.StartProcessResponse, error) {
 	r.mu.Lock()

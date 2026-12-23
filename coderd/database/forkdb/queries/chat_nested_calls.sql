@@ -215,10 +215,36 @@ LIMIT @limit_count::integer;
 
 -- ListChatNestedCallsLeaseExpired returns open calls of every chat whose
 -- owner stopped renewing the lease, for the sweep after agent or worker loss.
+-- A call whose lease expired at or before now is listed, except a replay
+-- safe call that a rerun may still claim: its chat runs and is not archived,
+-- its assistant message is not deleted and is the latest assistant message
+-- of the chat. Such a call is listed once its lease expired at or before
+-- rerun_before, which is the earlier cutoff.
 -- name: ListChatNestedCallsLeaseExpired :many
-SELECT * FROM chat_nested_calls
-WHERE finished_at IS NULL AND lease_expires_at <= @now::timestamptz
-ORDER BY lease_expires_at
+SELECT chat_nested_calls.* FROM chat_nested_calls
+JOIN chats c ON c.id = chat_nested_calls.chat_id
+WHERE chat_nested_calls.finished_at IS NULL
+    AND chat_nested_calls.lease_expires_at <= @now::timestamptz
+    AND (
+        NOT chat_nested_calls.replay_safe
+        OR chat_nested_calls.lease_expires_at <= @rerun_before::timestamptz
+        OR c.archived
+        OR c.status <> 'running'::chat_status
+        OR NOT EXISTS (
+            SELECT 1 FROM chat_messages m
+            WHERE m.id = chat_nested_calls.assistant_message_id
+                AND m.chat_id = chat_nested_calls.chat_id
+                AND NOT m.deleted
+        )
+        OR EXISTS (
+            SELECT 1 FROM chat_messages m
+            WHERE m.chat_id = chat_nested_calls.chat_id
+                AND m.role = 'assistant'
+                AND m.id > chat_nested_calls.assistant_message_id
+                AND NOT m.deleted
+        )
+    )
+ORDER BY chat_nested_calls.lease_expires_at
 LIMIT @limit_count::integer;
 
 -- PurgeChatNestedCallPayloads clears the input and result of calls that

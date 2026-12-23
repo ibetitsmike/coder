@@ -24,8 +24,9 @@ const (
 )
 
 // runForkCLIJournalSweep sweeps the journal every interval until ctx ends.
-// A call ends once its lease expired more than one lease ago. Sweep logs
-// the calls it fails to end.
+// A call ends once its lease expired more than one lease ago, or more than
+// forkclijournal.DefaultRerunGrace ago for a replay safe call that a rerun
+// may still claim. Sweep logs the calls it fails to end.
 func runForkCLIJournalSweep(ctx context.Context, store database.Store, clock quartz.Clock, logger slog.Logger, interval time.Duration) {
 	//nolint:gocritic // The sweep reads the nested calls of every chat.
 	ctx = dbauthz.AsChatd(ctx)
@@ -40,7 +41,7 @@ func runForkCLIJournalSweep(ctx context.Context, store database.Store, clock qua
 		}
 		// Sweep warns about each call it fails to end, so the summary
 		// stays at debug.
-		ended, err := journal.Sweep(ctx, logger, forkclijournal.DefaultLease, forkCLIJournalSweepLimit)
+		ended, err := journal.Sweep(ctx, logger, forkclijournal.DefaultLease, forkclijournal.DefaultRerunGrace, forkCLIJournalSweepLimit)
 		if ended > 0 || err != nil {
 			logger.Debug(ctx, "swept nested calls", slog.F("ended", ended), slog.Error(err))
 		}

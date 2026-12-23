@@ -10,6 +10,22 @@
 // and the file paths it touches (fork issue #721). A call that no hook
 // rewrote and that touches no file gets no such write.
 //
+// A call whose worker was lost before it finished is a lost call. A lost
+// call that is replay safe runs again under the same tool call ID when the
+// CLI retries it, even when it recorded what it created: a read only tool,
+// an idempotent tool, or a tool that dedupes by the tool call ID, such as
+// write_file, edit_files and run_workflow, and spawn_agent, message_agent
+// and Task while their replay wrappers are on. The tool then
+// returns what the first run created. Its pre tool use hooks run again on
+// the rerun, as they do in other retry cases, and the first effect wins by
+// the tool call ID. Scripts are never replay safe. A lost call that is not
+// replay safe reconciles what it recorded, or ends uncertain. A built-in
+// tool that repeats its effect when it runs again ends uncertain with a
+// hint to check the effect first. The sweep spares a replay safe call for
+// DefaultRerunGrace after its lease expired while its chat still runs the
+// same turn, so a retry after a server restart still finds it. Every call
+// that the sweep ends, ends uncertain.
+//
 // The package has no callers in production until #729 switches the path on.
 package forkclijournal
 
@@ -35,6 +51,10 @@ import (
 const (
 	// DefaultLease is how long a worker owns an open call without renewing.
 	DefaultLease = time.Minute
+	// DefaultRerunGrace is how long after its lease expired the sweep spares
+	// a replay safe call that a rerun may still claim, such as after a
+	// server restart.
+	DefaultRerunGrace = 15 * time.Minute
 )
 
 var (
@@ -91,8 +111,9 @@ const (
 	// Replay returns Claim.Result, the recorded outcome, without running
 	// the tool.
 	Replay
-	// Reconcile resolves a lost call from Claim.Associations under
-	// Claim.Fence and then finishes it. The tool must not run again.
+	// Reconcile resolves a lost call that is not replay safe from
+	// Claim.Associations under Claim.Fence and then finishes it. The tool
+	// must not run again.
 	Reconcile
 )
 
@@ -175,11 +196,14 @@ func (j *Journal) BeginTx(ctx context.Context, tx forkdb.Store, s Start) (Claim,
 		return Claim{}, xerrors.Errorf("take over nested call: %w", err)
 	}
 	claim := Claim{Decision: Dispatch, Fence: row.Fence, Associations: assocs}
-	if len(assocs) > 0 {
+	// A replay safe call runs again even when it created a child or a run:
+	// the tool returns what its first run created, by the tool call ID.
+	if len(assocs) > 0 && !row.ReplaySafe {
 		claim.Decision = Reconcile
 	} else if row.RewrittenBy != "" {
-		// The call runs again from the input the CLI sent, and its hooks
-		// record their rewrite again, so the lost run's rewrite goes.
+		// The call runs again from the input the CLI sent, and its pre tool
+		// use hooks run again and record their rewrite again, so the lost
+		// run's rewrite goes.
 		if _, err := tx.ClearChatNestedCallRewrite(ctx, forkdb.ClearChatNestedCallRewriteParams{
 			Now: now, RequestID: row.RequestID, ChatID: row.ChatID, Fence: row.Fence,
 		}); err != nil {
@@ -351,14 +375,11 @@ func sameParams(row forkdb.ChatNestedCall, now time.Time) forkdb.UpdateChatNeste
 	}
 }
 
-// endLost ends an open call that will not report: canceled when running it
-// was safe and it created nothing, else uncertain. It moves the fence.
+// endLost ends an open call that will not report as uncertain. A replay
+// safe call too, since it may have run, and an outcome of canceled could
+// lead the model to run it again. It moves the fence.
 func endLost(ctx context.Context, tx forkdb.Store, row forkdb.ChatNestedCall, why string, now time.Time) (forkdb.ChatNestedCall, error) {
 	result := uncertainResult(row, why)
-	if row.ReplaySafe && len(associations(row)) == 0 {
-		result.Status = forkclitool.CallCanceled
-		result.Error = forkclitool.NewError(forkclitool.ErrorCanceled, why)
-	}
 	row.Fence++
 	return finishFenced(ctx, tx, row, row.Fence-1, result, now)
 }
