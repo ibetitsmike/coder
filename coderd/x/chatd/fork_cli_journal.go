@@ -2,6 +2,7 @@ package chatd
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"time"
@@ -48,8 +49,10 @@ type forkCLIJournalScope struct {
 	// ClaimTx, when set, runs the claim of a call in a transaction it opens
 	// and checks, such as one that fences the chat's generation, so the
 	// claim commits only while the check holds. An error that is not the
-	// claim's own refuses the call as canceled before it started, and the
-	// claim rolls back. Nil claims in a transaction of its own.
+	// claim's own refuses the call without running it: canceled when the
+	// check failed because the task lost the chat or its context ended,
+	// internal when the claim rolled back for another reason, and uncertain
+	// when it may have committed. Nil claims in a transaction of its own.
 	ClaimTx func(ctx context.Context, claim func(forkdb.Store) error) error
 
 	journal *forkclijournal.Journal
@@ -94,6 +97,7 @@ func (j *forkCLIJournalScope) start(inv forkCLIInvocation) forkclijournal.Start 
 		// No tool declares yet that a second run is safe, so a lost call
 		// ends uncertain instead of running again.
 		ReplaySafe: false,
+		NoAttach:   inv.NoAttach,
 		Owner:      j.Owner,
 	}
 }
@@ -143,18 +147,24 @@ type forkCLIJournalClaim struct {
 // policy refusal took none.
 func (j *forkCLIJournalScope) begin(ctx context.Context, inv forkCLIInvocation) (claim *forkCLIJournalClaim, final *forkclitool.CallResult, dispatched bool) {
 	start := j.start(inv)
-	claimed, refused, err := j.claim(ctx, start)
+	claimed, outcome, err := j.claim(ctx, start)
 	if err != nil {
-		if refused || ctx.Err() != nil {
-			result := forkCLIJournalResult(inv, forkclitool.CallCanceled, forkclitool.NewError(forkclitool.ErrorCanceled, "the call was canceled before it started"))
-			return nil, &result, false
+		var result forkclitool.CallResult
+		switch {
+		case outcome == forkCLIClaimUnknown:
+			result = forkCLIUncertainResult(inv, "the claim of the call may have been recorded")
+		case ctx.Err() != nil, outcome == forkCLIClaimRolledBack && forkCLIClaimStopped(err):
+			result = forkCLIJournalResult(inv, forkclitool.CallCanceled, forkclitool.NewError(forkclitool.ErrorCanceled, "the call was canceled before it started"))
+		case outcome == forkCLIClaimRolledBack:
+			result = forkCLIJournalResult(inv, forkclitool.CallError, forkclitool.NewError(forkclitool.ErrorInternal, "the call did not run; it can be tried again"))
+		default:
+			cerr := forkclijournal.CallError(err)
+			status := forkclitool.CallError
+			if cerr.Code == forkclitool.ErrorUncertain {
+				status = forkclitool.CallUncertain
+			}
+			result = forkCLIJournalResult(inv, status, cerr)
 		}
-		cerr := forkclijournal.CallError(err)
-		status := forkclitool.CallError
-		if cerr.Code == forkclitool.ErrorUncertain {
-			status = forkclitool.CallUncertain
-		}
-		result := forkCLIJournalResult(inv, status, cerr)
 		return nil, &result, false
 	}
 	claim = &forkCLIJournalClaim{scope: j, inv: inv, key: start.Key, fence: claimed.Fence, parent: ctx}
@@ -164,7 +174,7 @@ func (j *forkCLIJournalScope) begin(ctx context.Context, inv forkCLIInvocation) 
 	case forkclijournal.Reconcile:
 		// Nothing here can tell what the lost call created, so it ends
 		// uncertain and does not run again.
-		result := claim.record(forkCLIUncertainResult(inv, "the call was lost after it started work"))
+		result := claim.record(forkCLIUncertainResult(inv, "the call was lost after it started work"), nil)
 		return nil, &result, true
 	}
 
@@ -183,26 +193,82 @@ func (j *forkCLIJournalScope) begin(ctx context.Context, inv forkCLIInvocation) 
 	return claim, nil, false
 }
 
-// claim runs the journal's claim of start, in ClaimTx when it is set.
-// refused is set when ClaimTx failed for a reason other than the claim.
-func (j *forkCLIJournalScope) claim(ctx context.Context, start forkclijournal.Start) (claimed forkclijournal.Claim, refused bool, err error) {
+// forkCLIClaimOutcome says what a failed claim left in the journal.
+type forkCLIClaimOutcome int
+
+const (
+	// forkCLIClaimOwn is an error of the journal's claim itself.
+	forkCLIClaimOwn forkCLIClaimOutcome = iota
+	// forkCLIClaimRolledBack is a ClaimTx error that left no claim.
+	forkCLIClaimRolledBack
+	// forkCLIClaimUnknown is a ClaimTx error after a claim that wrote, when
+	// the journal shows that write or cannot be read.
+	forkCLIClaimUnknown
+)
+
+// forkCLIClaimProbeTimeout bounds the read that tells whether a claim
+// committed, which runs even after the call was canceled.
+const forkCLIClaimProbeTimeout = 10 * time.Second
+
+// forkCLIClaimStopped reports whether ClaimTx refused a claim because the
+// task no longer owns the chat, its generation moved, or the chat is gone.
+func forkCLIClaimStopped(err error) bool {
+	return errors.Is(normalizeTaskTransitionError(err, "claim script tool call"), errTaskExpectedExit)
+}
+
+// claim runs the journal's claim of start, in ClaimTx when it is set. The
+// outcome of an error says whether the claim may have committed.
+func (j *forkCLIJournalScope) claim(ctx context.Context, start forkclijournal.Start) (forkclijournal.Claim, forkCLIClaimOutcome, error) {
 	if j.ClaimTx == nil {
-		claimed, err = j.journal.Begin(ctx, start)
-		return claimed, false, err
+		claimed, err := j.journal.Begin(ctx, start)
+		return claimed, forkCLIClaimOwn, err
 	}
-	var claimErr error
-	err = j.ClaimTx(ctx, func(tx forkdb.Store) error {
+	var (
+		claimed  forkclijournal.Claim
+		claimErr error
+		ran      bool
+	)
+	err := j.ClaimTx(ctx, func(tx forkdb.Store) error {
+		ran = true
 		claimed, claimErr = j.journal.BeginTx(ctx, tx, start)
 		return claimErr
 	})
 	switch {
 	case err == nil:
-		return claimed, false, nil
+		return claimed, forkCLIClaimOwn, nil
 	case claimErr != nil:
-		return forkclijournal.Claim{}, false, claimErr
+		return forkclijournal.Claim{}, forkCLIClaimOwn, claimErr
+	}
+	j.Logger.Debug(ctx, "claim of script tool call refused", slog.F("request_id", start.Key.RequestID), slog.Error(err))
+	// A replay writes nothing this call depends on, and a later retry reads
+	// the journal again.
+	if !ran || claimed.Decision == forkclijournal.Replay {
+		return forkclijournal.Claim{}, forkCLIClaimRolledBack, err
+	}
+	return forkclijournal.Claim{}, j.probeClaim(ctx, start, claimed), err
+}
+
+// probeClaim tells whether a claim that wrote committed although ClaimTx
+// failed after it, as when the check after the claim or the commit failed.
+// The claim committed when the call holds its fence under this owner.
+func (j *forkCLIJournalScope) probeClaim(ctx context.Context, start forkclijournal.Start, claimed forkclijournal.Claim) forkCLIClaimOutcome {
+	fdb, err := forkdb.From(j.Store)
+	if err != nil {
+		return forkCLIClaimUnknown
+	}
+	probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forkCLIClaimProbeTimeout)
+	defer cancel()
+	row, err := fdb.GetChatNestedCall(probeCtx, forkdb.GetChatNestedCallParams{RequestID: start.Key.RequestID, ChatID: start.Key.ChatID})
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return forkCLIClaimRolledBack
+	case err != nil:
+		j.Logger.Warn(ctx, "read claim of script tool call", slog.F("request_id", start.Key.RequestID), slog.Error(err))
+		return forkCLIClaimUnknown
+	case row.Fence == claimed.Fence && row.LeaseOwner.Valid && row.LeaseOwner.UUID == start.Owner:
+		return forkCLIClaimUnknown
 	default:
-		j.Logger.Debug(ctx, "claim of script tool call refused", slog.F("request_id", start.Key.RequestID), slog.Error(err))
-		return forkclijournal.Claim{}, true, err
+		return forkCLIClaimRolledBack
 	}
 }
 
@@ -214,11 +280,12 @@ func forkCLIPolicyRefusal(result forkclitool.CallResult) bool {
 	return result.Status == forkclitool.CallDenied && (result.Error == nil || result.Error.Code != forkclitool.ErrorDenied)
 }
 
-// finish stops renewing and records the outcome. An outcome the journal
-// does not take is returned as uncertain to this caller. A retry may read
-// something else: the result already recorded, or busy while a write that
-// failed before commit leaves the lease live.
-func (c *forkCLIJournalClaim) finish(result forkclitool.CallResult) forkclitool.CallResult {
+// finish stops renewing and records the outcome, with the user-only result
+// of the tool for the journal row. An outcome the journal does not take is
+// returned as uncertain to this caller. A retry may read something else:
+// the result already recorded, or busy while a write that failed before
+// commit leaves the lease live.
+func (c *forkCLIJournalClaim) finish(result forkclitool.CallResult, userResult json.RawMessage) forkclitool.CallResult {
 	c.stopRenew()
 	// A renewal that failed was logged and canceled the call. The outcome
 	// is recorded either way, and the journal refuses it if the lease moved.
@@ -226,7 +293,7 @@ func (c *forkCLIJournalClaim) finish(result forkclitool.CallResult) forkclitool.
 		c.scope.Logger.Debug(c.parent, "script tool call renewal ended", slog.F("request_id", c.inv.RequestID), slog.Error(err))
 	}
 	c.cancel()
-	return c.record(result)
+	return c.record(result, userResult)
 }
 
 const (
@@ -267,10 +334,10 @@ func (c *forkCLIJournalClaim) recordAdmission(ctx context.Context, rewrittenBy s
 	return nil
 }
 
-func (c *forkCLIJournalClaim) record(result forkclitool.CallResult) forkclitool.CallResult {
+func (c *forkCLIJournalClaim) record(result forkclitool.CallResult, userResult json.RawMessage) forkclitool.CallResult {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.parent), forkCLIJournalWriteTimeout)
 	defer cancel()
-	if err := c.scope.journal.Finish(ctx, c.key, c.fence, result); err != nil {
+	if err := c.scope.journal.FinishWithUserResult(ctx, c.key, c.fence, result, userResult); err != nil {
 		c.scope.Logger.Warn(ctx, "record script tool call outcome", slog.F("request_id", c.inv.RequestID), slog.Error(err))
 		return forkCLIUncertainResult(c.inv, "the outcome of the call could not be recorded")
 	}

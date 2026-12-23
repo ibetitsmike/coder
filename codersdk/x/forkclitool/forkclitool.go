@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -279,11 +280,57 @@ type Content struct {
 	JSON json.RawMessage `json:"json,omitempty"`
 }
 
-// Attachment is a file the call attached to the chat.
+// AttachmentKind says what an attachment is for. Every file a tool
+// stores in the chat is a file. Media for the model is reserved.
+type AttachmentKind string
+
+const AttachmentKindFile AttachmentKind = "file"
+
+// AttachmentState says what happened to a file a call stored.
+type AttachmentState string
+
+const (
+	// AttachmentAttached files are linked to the chat and shown to the
+	// model.
+	AttachmentAttached AttachmentState = "attached"
+	// AttachmentSaved files are linked to the chat but not shown to the
+	// model, because the call asked for no_attach.
+	AttachmentSaved AttachmentState = "saved"
+	// AttachmentWithheld files are linked to the chat, but the result
+	// does not name the file, because it came from a secret answer.
+	AttachmentWithheld AttachmentState = "withheld"
+)
+
+// Attachment is a file the call stored in the chat. FileID is empty
+// when the state is withheld.
 type Attachment struct {
-	FileID    uuid.UUID `json:"file_id"`
-	Name      string    `json:"name"`
-	MediaType string    `json:"media_type"`
+	FileID    *uuid.UUID      `json:"file_id,omitempty"`
+	Name      string          `json:"name"`
+	MediaType string          `json:"media_type"`
+	SizeBytes int64           `json:"size_bytes"`
+	Kind      AttachmentKind  `json:"kind"`
+	State     AttachmentState `json:"state"`
+}
+
+// Summary is the one line of text that describes the attachment. The
+// CLI prints it, and a workspace agent that cannot decode attachments
+// gets it as a notice.
+func (a Attachment) Summary() string {
+	switch a.State {
+	case AttachmentWithheld:
+		return fmt.Sprintf("withheld %s (%s)", a.Name, a.MediaType)
+	case AttachmentSaved:
+		return fmt.Sprintf("saved %s (%s, file %s)", a.Name, a.MediaType, a.fileID())
+	default:
+		return fmt.Sprintf("attached %s (%s, file %s)", a.Name, a.MediaType, a.fileID())
+	}
+}
+
+func (a Attachment) fileID() string {
+	if a.FileID == nil {
+		return "unknown"
+	}
+	return a.FileID.String()
 }
 
 type ErrorCode string

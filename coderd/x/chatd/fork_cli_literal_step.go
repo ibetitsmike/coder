@@ -153,6 +153,11 @@ func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCa
 	dispatcher.ToolCallContext = func(ctx context.Context, _ fantasy.ToolCallContent) context.Context {
 		return workspacesdk.WithToolCallID(ctx, toolCallID)
 	}
+	// Upstream gives no tool call ID to a call with an empty or repeated
+	// provider ID. A file of such a call has no stable ID, so the call
+	// stores none.
+	_, keyed := workspacesdk.ToolCallIDFromContext(ctx)
+	dispatcher.fileKeyMissing = !keyed
 	if dispatcher.Env.Chat.ID == uuid.Nil {
 		dispatcher.Env.Chat = st.prepared.Chat
 	}

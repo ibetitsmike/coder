@@ -71,6 +71,9 @@ var (
 	errForkCLIBridgeCallTimeout = xerrors.New("the call ran past the call timeout")
 	// errForkCLIBridgeCanceled cancels a call the script canceled.
 	errForkCLIBridgeCanceled = xerrors.New("the script canceled the call")
+	// errForkCLIBridgeJournal is a start whose journal scope cannot journal
+	// the bash call. Nothing started, and a retry fails the same way.
+	errForkCLIBridgeJournal = xerrors.New("the script's tool calls cannot be journaled")
 )
 
 // forkCLIBridgeRequest starts one bridged bash process.
@@ -85,6 +88,14 @@ type forkCLIBridgeRequest struct {
 	// Limits.CallTimeoutMS.
 	TTL    time.Duration
 	Limits forkclitool.Limits
+	// FullResults sends call results with their attachments. A workspace
+	// agent from before attachments decodes results strictly, so without
+	// it the bridge sends each attachment as a notice instead.
+	FullResults bool
+	// Journal claims each call of the script in the nested call journal.
+	// It must name the bash call of the grant. Without it the calls run
+	// unjournaled.
+	Journal *forkCLIJournalScope
 }
 
 // forkCLIBridgeReport is what the calls of a bridged process left for the
@@ -116,6 +127,7 @@ type forkCLIBridge struct {
 	clock      quartz.Clock
 	grant      forkclitool.Grant
 	limits     forkclitool.Limits
+	full       bool
 	processID  string
 	bridged    bool
 	replayed   bool
@@ -185,6 +197,24 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 	if len(payload) > forkclitool.MaxBridgedStartBytes {
 		return nil, xerrors.Errorf("the start exceeds %d bytes", forkclitool.MaxBridgedStartBytes)
 	}
+	// The coordinator is built before the dial, so a journal scope that
+	// cannot journal this bash call starts nothing.
+	// The post tool use hooks of a call that ran outlive the bash call and
+	// end only with ctx, the script's context.
+	serveCtx, cancelServe := context.WithCancel(context.WithValue(ctx, forkCLIHookScopeKey{}, ctx))
+	serving := false
+	defer func() {
+		if !serving {
+			cancelServe()
+		}
+	}()
+	coord := newForkCLICoordinator(serveCtx, d, grant, req.Limits.MaxConcurrentCalls)
+	if req.Journal != nil {
+		coord, err = newForkCLIJournaledCoordinator(serveCtx, d, grant, req.Limits.MaxConcurrentCalls, req.Journal)
+		if err != nil {
+			return nil, xerrors.Errorf("%v: %w", err, errForkCLIBridgeJournal)
+		}
+	}
 
 	ws, err := req.Conn.ForkDialBridgedProcess(startCtx)
 	if err != nil {
@@ -230,6 +260,7 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 		clock:      clock,
 		grant:      grant,
 		limits:     req.Limits,
+		full:       req.FullResults,
 		processID:  started.ProcessID,
 		bridged:    started.Bridged,
 		replayed:   started.Replayed,
@@ -246,8 +277,9 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 		return b, nil
 	}
 	ws.SetReadLimit(req.Limits.MaxRequestBytes + forkCLIBridgeFrameOverhead)
-	b.ctx, b.cancel = context.WithCancel(ctx)
-	b.coord = newForkCLICoordinator(b.ctx, d, grant, req.Limits.MaxConcurrentCalls)
+	serving = true
+	b.ctx, b.cancel = serveCtx, cancelServe
+	b.coord = coord
 	b.ttl = clock.AfterFunc(clock.Until(grant.ExpiresAt), func() {
 		b.closeWith(websocket.StatusNormalClosure, "the bash call ended")
 	}, "forkcli", "bridge", "ttl")
@@ -453,7 +485,13 @@ func (b *forkCLIBridge) serve(frame forkclitool.Frame) bool {
 			return refuse(forkclitool.ErrorUsage, "invalid request")
 		}
 		version, counter, limit = req.Version, &b.inCalls, b.limits.MaxConcurrentCalls
-		admit = func() (func() (any, *forkclitool.Error), any, *forkclitool.Error) { return b.admitCall(req) }
+		req, secretRefused := forkCLISecretCall(b.ctx, req)
+		admit = func() (func() (any, *forkclitool.Error), any, *forkclitool.Error) {
+			if secretRefused != nil {
+				return nil, *secretRefused, nil
+			}
+			return b.admitCall(req)
+		}
 	case forkclitool.MethodCancel:
 		var req forkclitool.CancelRequest
 		if forkCLIBridgeDecode(frame.Params, &req) != nil {
@@ -524,7 +562,7 @@ func (b *forkCLIBridge) admitCall(req forkclitool.CallRequest) (func() (any, *fo
 		}, nil
 	}
 	b.callCount++
-	inv := forkCLIInvocation{RequestID: req.RequestID, ToolID: req.ToolID, Input: req.Input}
+	inv := forkCLIInvocation{RequestID: req.RequestID, ToolID: req.ToolID, Input: req.Input, NoAttach: req.NoAttach}
 	if b.tombstones[req.RequestID] {
 		return nil, forkclitool.CallResult{
 			Version:   forkclitool.Version,
@@ -554,6 +592,9 @@ func (b *forkCLIBridge) admitCall(req forkclitool.CallRequest) (func() (any, *fo
 				out.Result.Error = forkclitool.NewError(forkclitool.ErrorTimeout, "the call timed out after it started; its effects may already have happened")
 			}
 		}
+		if !b.full {
+			out.Result = forkCLISummarizedResult(out.Result)
+		}
 		if encoded, err := json.Marshal(out.Result); err != nil || int64(len(encoded)) > b.limits.MaxResultBytes {
 			out.Result = forkclitool.CallResult{
 				Version:   forkclitool.Version,
@@ -575,6 +616,24 @@ func (b *forkCLIBridge) admitCall(req forkclitool.CallRequest) (func() (any, *fo
 		b.mu.Unlock()
 		return out.Result, nil
 	}, nil, nil
+}
+
+// forkCLISummarizedResult is the form of result that a bridge without
+// full results sends. The journal keeps the full result and a replay
+// builds this form again, so the form follows the bridge and not the run
+// that stored the result. Each attachment becomes a notice that names the
+// file, and the status stays the same.
+func forkCLISummarizedResult(result forkclitool.CallResult) forkclitool.CallResult {
+	if len(result.Attachments) == 0 {
+		return result
+	}
+	notices := slices.Clone(result.Notices)
+	for _, attachment := range result.Attachments {
+		notices = append(notices, attachment.Summary())
+	}
+	result.Notices = notices
+	result.Attachments = nil
+	return result
 }
 
 // admitCancel cancels a call. It runs with b.mu held. A request ID that

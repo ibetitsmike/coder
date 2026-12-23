@@ -78,6 +78,9 @@ type Start struct {
 	Input json.RawMessage
 	// ReplaySafe is the tool's declaration that running it twice is safe.
 	ReplaySafe bool
+	// NoAttach is the call's --no-attach. It binds the call with its input,
+	// so a retry that changes it is another call.
+	NoAttach bool
 	// Owner names the worker that dispatches the call.
 	Owner uuid.UUID
 }
@@ -119,9 +122,20 @@ func New(db database.Store, clock quartz.Clock, lease time.Duration) *Journal {
 
 // InputDigest is sha256 of the request ID and the raw input.
 func InputDigest(requestID uuid.UUID, input json.RawMessage) []byte {
+	return CallDigest(requestID, input, false)
+}
+
+// CallDigest is the digest that binds a request ID to its call: the
+// InputDigest, with a no_attach mark when the call asked for it. A call
+// without --no-attach has the digest it had before the flag counted.
+func CallDigest(requestID uuid.UUID, input json.RawMessage, noAttach bool) []byte { //nolint:revive // noAttach is the call's --no-attach, which the digest binds.
 	h := sha256.New()
 	_, _ = h.Write(requestID[:])
 	_, _ = h.Write(input)
+	if noAttach {
+		// Valid JSON holds no NUL byte, so no input ends like this.
+		_, _ = h.Write([]byte("\x00no_attach"))
+	}
 	return h.Sum(nil)
 }
 
@@ -201,7 +215,7 @@ func (j *Journal) Deny(ctx context.Context, s Start, cerr *forkclitool.Error) (f
 		params := j.insertParams(s, now, string(forkclitool.EventDenied))
 		params.LeaseOwner, params.LeaseExpiresAt = uuid.NullUUID{}, sql.NullTime{}
 		params.FinishedAt = sql.NullTime{Time: now, Valid: true}
-		stored, digest := encodeResult(result)
+		stored, digest := encodeResult(result, nil)
 		params.Result = pqtype.NullRawMessage{RawMessage: stored, Valid: true}
 		params.ResultDigest = digest
 		row, err := tx.InsertChatNestedCall(ctx, params)
@@ -228,19 +242,26 @@ func (j *Journal) Deny(ctx context.Context, s Start, cerr *forkclitool.Error) (f
 // Finish records the outcome of a call under the fence of its claim. A
 // repeat of the same outcome is accepted, so a writer may retry.
 func (j *Journal) Finish(ctx context.Context, key forkclitool.JournalKey, fence int64, result forkclitool.CallResult) error {
+	return j.FinishWithUserResult(ctx, key, fence, result, nil)
+}
+
+// FinishWithUserResult is Finish with the user-only result of the tool,
+// such as a transcript for the UI. The journal row keeps it and the UI
+// reads it, but no result the CLI or a replay gets carries it.
+func (j *Journal) FinishWithUserResult(ctx context.Context, key forkclitool.JournalKey, fence int64, result forkclitool.CallResult, userResult json.RawMessage) error {
 	return forkdb.InTx(j.db, func(_ database.Store, tx forkdb.Store) error {
 		row, err := lockFenced(ctx, tx, key, fence)
 		if err != nil {
 			return err
 		}
 		if forkclitool.EventState(row.State).Terminal() {
-			_, digest := encodeResult(result)
+			_, digest := encodeResult(result, userResult)
 			if bytes.Equal(digest, row.ResultDigest) {
 				return nil
 			}
 			return ErrConflict
 		}
-		_, err = finishFenced(ctx, tx, row, row.Fence, result, j.clock.Now())
+		_, err = finishFenced(ctx, tx, row, row.Fence, result, userResult, j.clock.Now())
 		return err
 	}, nil)
 }
@@ -271,7 +292,7 @@ func (j *Journal) insertParams(s Start, now time.Time, state string) forkdb.Inse
 		AgentID:            uuid.NullUUID{UUID: s.AgentID, Valid: s.AgentID != uuid.Nil},
 		ProcessID:          s.ProcessID,
 		ToolID:             s.ToolID,
-		InputDigest:        InputDigest(s.Key.RequestID, s.Input),
+		InputDigest:        CallDigest(s.Key.RequestID, s.Input, s.NoAttach),
 		Input:              pqtype.NullRawMessage{RawMessage: boundInput(s.Input), Valid: true},
 		ReplaySafe:         s.ReplaySafe,
 		State:              state,
@@ -305,7 +326,7 @@ func (*Journal) lockBound(ctx context.Context, tx forkdb.Store, s Start) (forkdb
 		row.ActorID == s.ActorID &&
 		row.ProcessID == s.ProcessID &&
 		row.ToolID == s.ToolID &&
-		bytes.Equal(row.InputDigest, InputDigest(s.Key.RequestID, s.Input))
+		bytes.Equal(row.InputDigest, CallDigest(s.Key.RequestID, s.Input, s.NoAttach))
 	if !same {
 		return row, ErrBindingMismatch
 	}
@@ -360,16 +381,16 @@ func endLost(ctx context.Context, tx forkdb.Store, row forkdb.ChatNestedCall, wh
 		result.Error = forkclitool.NewError(forkclitool.ErrorCanceled, why)
 	}
 	row.Fence++
-	return finishFenced(ctx, tx, row, row.Fence-1, result, now)
+	return finishFenced(ctx, tx, row, row.Fence-1, result, nil, now)
 }
 
 // finishFenced writes the outcome of row, read under fence, and its event.
-func finishFenced(ctx context.Context, tx forkdb.Store, row forkdb.ChatNestedCall, fence int64, result forkclitool.CallResult, now time.Time) (forkdb.ChatNestedCall, error) {
+func finishFenced(ctx context.Context, tx forkdb.Store, row forkdb.ChatNestedCall, fence int64, result forkclitool.CallResult, userResult json.RawMessage, now time.Time) (forkdb.ChatNestedCall, error) {
 	state := outcomeState(result.Status)
 	if !forkclitool.ValidTransition(forkclitool.EventState(row.State), state) {
 		return row, xerrors.Errorf("nested call cannot go from %s to %s", row.State, state)
 	}
-	stored, digest := encodeResult(result)
+	stored, digest := encodeResult(result, userResult)
 	params := sameParams(row, now)
 	params.Fence = fence
 	params.State = string(state)
@@ -478,4 +499,19 @@ func storedResult(row forkdb.ChatNestedCall) forkclitool.CallResult {
 		result.Error = forkclitool.NewError(forkclitool.ErrorToolFailed, "the recorded error was purged")
 	}
 	return result
+}
+
+// storedUserResult returns the user-only result of a finished call, nil
+// when it has none or the payload purge cleared it.
+func storedUserResult(row forkdb.ChatNestedCall) json.RawMessage {
+	if row.PayloadPurgedAt.Valid || !row.Result.Valid {
+		return nil
+	}
+	var kept struct {
+		UserResult json.RawMessage `json:"user_result"`
+	}
+	if json.Unmarshal(row.Result.RawMessage, &kept) != nil {
+		return nil
+	}
+	return kept.UserResult
 }
