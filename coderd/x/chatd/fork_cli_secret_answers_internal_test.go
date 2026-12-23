@@ -164,9 +164,10 @@ func TestForkCLIScriptSecretAnswers(t *testing.T) {
 }
 
 // TestForkCLIScriptSecretAnswersStoreNoFile runs a bash turn whose chat
-// holds a secret answer. It stores no chat file: a script cannot call
-// attach_file, the attach_file the model sees does not run, and the calls
-// of a script run with the file guard on their context.
+// holds a secret answer. It stores no chat file: the attach_file of a
+// script fails with the withheld note, the attach_file the model sees does
+// not run, and the calls of a script run with the file guard on their
+// context.
 func TestForkCLIScriptSecretAnswersStoreNoFile(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
@@ -199,7 +200,8 @@ func TestForkCLIScriptSecretAnswersStoreNoFile(t *testing.T) {
 	got := testutil.RequireReceive(ctx, t, results)
 	require.Equal(t, forkclitool.CallError, got[0].Status, forkCLICallResultText(got[0]))
 	require.NotNil(t, got[0].Error)
-	require.Equal(t, forkclitool.ErrorUnavailable, got[0].Error.Code)
+	require.Equal(t, forkclitool.ErrorToolFailed, got[0].Error.Code)
+	require.Equal(t, attachWithheldNote, got[0].Error.Message)
 	require.Equal(t, forkclitool.CallCompleted, got[1].Status, forkCLICallResultText(got[1]))
 	require.True(t, testutil.RequireReceive(ctx, t, guarded), "a script call runs with the file guard")
 	require.Contains(t, forkCLICallResultText(got[1]), recordingWithheldNote)
