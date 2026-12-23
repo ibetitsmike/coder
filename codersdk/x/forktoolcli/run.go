@@ -60,6 +60,35 @@ func Run(ctx context.Context, env Env, args []string) int {
 	return r.run(ctx, args)
 }
 
+// Discovery answers the read-only bridge methods. A *Conn is one.
+type Discovery interface {
+	Whoami(ctx context.Context, req forkclitool.WhoamiRequest) (forkclitool.Whoami, error)
+	List(ctx context.Context, req forkclitool.ListRequest) (forkclitool.ListResult, error)
+	Describe(ctx context.Context, req forkclitool.DescribeRequest) (forkclitool.DescribeResult, error)
+}
+
+// Discover runs a help, list or whoami invocation, or a tool invocation
+// that asks for help, with the code Run uses for it, against d instead of
+// a bridge connection. It writes what Run writes and returns the same exit
+// code. It reads no input. handled is false only for a tool invocation
+// that does not ask for help, which Discover finds once d described the
+// tool, and then it has written nothing.
+func Discover(ctx context.Context, stdout, stderr io.Writer, invocation Invocation, d Discovery) (code int, handled bool) {
+	r := runner{env: Env{Stdout: stdout, Stderr: stderr}}
+	if invocation.Kind != KindTool {
+		return r.read(ctx, invocation, func(context.Context) (Discovery, error) { return d, nil }), true
+	}
+	describe, code, ok := r.describe(ctx, d, invocation.Tool)
+	if !ok {
+		return code, true
+	}
+	call, err := ParseCall(describe.InputSchema, invocation.Args, Inputs{})
+	if err != nil || !call.Help {
+		return 0, false
+	}
+	return r.write(WriteToolHelp(r.env.Stdout, call.Output, describe)), true
+}
+
 type runner struct {
 	env Env
 }
@@ -99,46 +128,76 @@ func (r runner) run(ctx context.Context, args []string) int {
 	if err != nil {
 		return r.fail(err)
 	}
-	switch invocation.Kind {
-	case KindHelp:
-		return r.write(WriteHelp(r.env.Stdout))
-	case KindList, KindWhoami:
-		options, err := ParseOptions(invocation.Args)
-		if err != nil {
-			return r.fail(err)
-		}
-		if options.Help {
-			return r.write(WriteHelp(r.env.Stdout))
-		}
-		conn, err := Connect(ctx, r.env.Dial, r.env.Client)
-		if err != nil {
-			return r.failCtx(ctx, err)
-		}
-		defer conn.Close()
-		if invocation.Kind == KindWhoami {
-			whoami, err := conn.Whoami(ctx, forkclitool.WhoamiRequest{Version: forkclitool.Version})
-			if err != nil {
-				return r.failCtx(ctx, err)
-			}
-			if err := checkVersion("whoami", whoami.Version); err != nil {
-				return r.fail(err)
-			}
-			return r.write(WriteWhoami(r.env.Stdout, options.Output, whoami))
-		}
-		list, err := conn.List(ctx, forkclitool.ListRequest{Version: forkclitool.Version})
-		if err != nil {
-			return r.failCtx(ctx, err)
-		}
-		if err := checkVersion("list", list.Version); err != nil {
-			return r.fail(err)
-		}
-		if options.Output == OutputText && len(ListedTools(list).Tools) == 0 {
-			r.printf("no tools are available")
-		}
-		return r.write(WriteList(r.env.Stdout, options.Output, list))
-	default:
+	if invocation.Kind == KindTool {
 		return r.tool(ctx, invocation)
 	}
+	var conn *Conn
+	defer func() {
+		if conn != nil {
+			_ = conn.Close()
+		}
+	}()
+	return r.read(ctx, invocation, func(ctx context.Context) (Discovery, error) {
+		var err error
+		conn, err = Connect(ctx, r.env.Dial, r.env.Client)
+		return conn, err
+	})
+}
+
+// read runs a help, list or whoami invocation. It calls connect only once
+// the flags parsed and do not ask for help.
+func (r runner) read(ctx context.Context, invocation Invocation, connect func(context.Context) (Discovery, error)) int {
+	if invocation.Kind == KindHelp {
+		return r.write(WriteHelp(r.env.Stdout))
+	}
+	options, err := ParseOptions(invocation.Args)
+	if err != nil {
+		return r.fail(err)
+	}
+	if options.Help {
+		return r.write(WriteHelp(r.env.Stdout))
+	}
+	d, err := connect(ctx)
+	if err != nil {
+		return r.failCtx(ctx, err)
+	}
+	if invocation.Kind == KindWhoami {
+		whoami, err := d.Whoami(ctx, forkclitool.WhoamiRequest{Version: forkclitool.Version})
+		if err != nil {
+			return r.failCtx(ctx, err)
+		}
+		if err := checkVersion("whoami", whoami.Version); err != nil {
+			return r.fail(err)
+		}
+		return r.write(WriteWhoami(r.env.Stdout, options.Output, whoami))
+	}
+	list, err := d.List(ctx, forkclitool.ListRequest{Version: forkclitool.Version})
+	if err != nil {
+		return r.failCtx(ctx, err)
+	}
+	if err := checkVersion("list", list.Version); err != nil {
+		return r.fail(err)
+	}
+	if options.Output == OutputText && len(ListedTools(list).Tools) == 0 {
+		r.printf("no tools are available")
+	}
+	return r.write(WriteList(r.env.Stdout, options.Output, list))
+}
+
+// describe describes the tool a call names and checks that a script may
+// call it. ok is false once it reported a failure with code.
+func (r runner) describe(ctx context.Context, d Discovery, name string) (forkclitool.DescribeResult, int, bool) {
+	describe, err := d.Describe(ctx, forkclitool.DescribeRequest{Version: forkclitool.Version, Name: name})
+	if err != nil {
+		return describe, r.failCtx(ctx, err), false
+	}
+	if err := checkDescribe(name, describe); err != nil {
+		return describe, r.fail(err), false
+	}
+	if !describe.Tool.Disposition.Listed() {
+		return describe, r.fail(usageError("%s cannot be called through coder tool (disposition %s)", name, describe.Tool.Disposition)), false
+	}
+	return describe, 0, true
 }
 
 func (r runner) tool(ctx context.Context, invocation Invocation) int {
@@ -147,15 +206,9 @@ func (r runner) tool(ctx context.Context, invocation Invocation) int {
 		return r.failCtx(ctx, err)
 	}
 	defer conn.Close()
-	describe, err := conn.Describe(ctx, forkclitool.DescribeRequest{Version: forkclitool.Version, Name: invocation.Tool})
-	if err != nil {
-		return r.failCtx(ctx, err)
-	}
-	if err := checkDescribe(invocation.Tool, describe); err != nil {
-		return r.fail(err)
-	}
-	if !describe.Tool.Disposition.Listed() {
-		return r.fail(usageError("%s cannot be called through coder tool (disposition %s)", invocation.Tool, describe.Tool.Disposition))
+	describe, code, ok := r.describe(ctx, conn, invocation.Tool)
+	if !ok {
+		return code
 	}
 
 	hello, _ := conn.Negotiated()

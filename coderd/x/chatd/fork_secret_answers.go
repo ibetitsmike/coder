@@ -36,9 +36,39 @@ import (
 // keep the placeholder.
 var secretInputTools = []string{chattool.ExecuteToolName, chattool.WriteFileToolName, chattool.EditFilesToolName}
 
+// attachFileToolName is the name chattool.AttachFile gives its tool.
+const attachFileToolName = "attach_file"
+
 // secretMediaWithheldNote replaces the image, document or attachments of a
 // tool result while the chat holds secret answers.
 const secretMediaWithheldNote = "The media output and attachments of this tool are withheld while this chat holds secret answers."
+
+// A chat file is linked to the chat, and everyone who may read the chat
+// sees its name and can download it, so no file is stored while the chat
+// that would get it holds secret answers.
+const (
+	attachWithheldNote    = "Not attached: this chat holds secret answers, so attach_file stores nothing. You may give the user the workspace path instead."
+	recordingWithheldNote = "The desktop recording of this agent was not stored, because this chat holds secret answers."
+)
+
+// secretFileGuard marks the context of a tool call while the chat holds
+// secret answers, so a file store deeper in the call stores nothing.
+type secretFileGuard struct {
+	recordingWithheld bool
+}
+
+type secretFileGuardKey struct{}
+
+// forkSecretRecordingWithheld reports whether the chat that runs the call
+// of ctx holds secret answers, so its desktop recording is not stored.
+func forkSecretRecordingWithheld(ctx context.Context) bool {
+	guard, ok := ctx.Value(secretFileGuardKey{}).(*secretFileGuard)
+	if !ok {
+		return false
+	}
+	guard.recordingWithheld = true
+	return true
+}
 
 // secretPlaceholder is the text the model writes where a secret answer
 // belongs, and the text that replaces the value in tool output.
@@ -158,6 +188,11 @@ func (t secretAnswerTool) Run(ctx context.Context, call fantasy.ToolCall) (fanta
 	if len(answers) == 0 {
 		return t.AgentTool.Run(ctx, call)
 	}
+	if t.Info().Name == attachFileToolName {
+		return fantasy.NewTextErrorResponse(attachWithheldNote), nil
+	}
+	guard := &secretFileGuard{}
+	ctx = context.WithValue(ctx, secretFileGuardKey{}, guard)
 	switch {
 	case t.Info().Name == chattool.ExecuteToolName:
 		input, err := substituteExecuteSecretAnswers(call.Input, answers)
@@ -188,12 +223,36 @@ func (t secretAnswerTool) Run(ctx context.Context, call fantasy.ToolCall) (fanta
 	if withheld {
 		resp.Content = strings.TrimSpace(resp.Content + "\n" + secretMediaWithheldNote)
 	}
+	if guard.recordingWithheld {
+		resp.Content = withRecordingWithheldNote(resp.Content)
+	}
 	if err != nil {
 		if scrubbed := scrubSecretAnswers(err.Error(), answers); scrubbed != err.Error() {
 			err = errors.New(scrubbed)
 		}
 	}
 	return resp, err
+}
+
+// withRecordingWithheldNote adds the note to the JSON object of a
+// wait_agent result, or after any other content.
+func withRecordingWithheldNote(content string) string {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(content), &fields); err != nil || fields == nil {
+		return strings.TrimSpace(content + "\n" + recordingWithheldNote)
+	}
+	note, err := json.Marshal(recordingWithheldNote)
+	if err != nil {
+		return strings.TrimSpace(content + "\n" + recordingWithheldNote)
+	}
+	fields["recording_withheld"] = note
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(fields); err != nil {
+		return strings.TrimSpace(content + "\n" + recordingWithheldNote)
+	}
+	return strings.TrimSpace(out.String())
 }
 
 // runScrubbingPanic runs the wrapped tool. A panic goes on with its text
@@ -225,6 +284,27 @@ func (p *Server) secretAnswers(ctx context.Context, chatID uuid.UUID) ([]forkdb.
 		return nil, err
 	}
 	return fdb.GetChatSecretAnswersByChatID(ctx, chatID)
+}
+
+// ForkSecretAnswerScrubber returns the function that reads the secret
+// answers of a chat from db and returns the scrub of them, for output that
+// reaches the chat outside its tools, such as the process events that
+// workspace agents report. A chat without answers gets text as it is.
+func ForkSecretAnswerScrubber(db database.Store) func(ctx context.Context, chatID uuid.UUID) (func(string) string, error) {
+	return func(ctx context.Context, chatID uuid.UUID) (func(string) string, error) {
+		fdb, err := forkdb.From(db)
+		if err != nil {
+			return nil, err
+		}
+		answers, err := fdb.GetChatSecretAnswersByChatID(ctx, chatID)
+		if err != nil {
+			return nil, err
+		}
+		if len(answers) == 0 {
+			return func(text string) string { return text }, nil
+		}
+		return func(text string) string { return scrubSecretAnswers(text, answers) }, nil
+	}
 }
 
 // substituteSecretAnswers replaces each placeholder in input, a JSON

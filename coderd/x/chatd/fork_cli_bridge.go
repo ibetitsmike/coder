@@ -67,6 +67,9 @@ var (
 	errForkCLIBridgeCallTimeout = xerrors.New("the call ran past the call timeout")
 	// errForkCLIBridgeCanceled cancels a call the script canceled.
 	errForkCLIBridgeCanceled = xerrors.New("the script canceled the call")
+	// errForkCLIBridgeJournal is a start whose journal scope cannot journal
+	// the bash call. Nothing started, and a retry fails the same way.
+	errForkCLIBridgeJournal = xerrors.New("the script's tool calls cannot be journaled")
 )
 
 // forkCLIBridgeRequest starts one bridged bash process.
@@ -85,6 +88,10 @@ type forkCLIBridgeRequest struct {
 	// agent from before attachments decodes results strictly, so without
 	// it the bridge sends each attachment as a notice instead.
 	FullResults bool
+	// Journal claims each call of the script in the nested call journal.
+	// It must name the bash call of the grant. Without it the calls run
+	// unjournaled.
+	Journal *forkCLIJournalScope
 }
 
 // forkCLIBridgeReport is what the calls of a bridged process left for the
@@ -186,6 +193,22 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 	if len(payload) > forkclitool.MaxBridgedStartBytes {
 		return nil, xerrors.Errorf("the start exceeds %d bytes", forkclitool.MaxBridgedStartBytes)
 	}
+	// The coordinator is built before the dial, so a journal scope that
+	// cannot journal this bash call starts nothing.
+	serveCtx, cancelServe := context.WithCancel(ctx)
+	serving := false
+	defer func() {
+		if !serving {
+			cancelServe()
+		}
+	}()
+	coord := newForkCLICoordinator(serveCtx, d, grant, req.Limits.MaxConcurrentCalls)
+	if req.Journal != nil {
+		coord, err = newForkCLIJournaledCoordinator(serveCtx, d, grant, req.Limits.MaxConcurrentCalls, req.Journal)
+		if err != nil {
+			return nil, xerrors.Errorf("%v: %w", err, errForkCLIBridgeJournal)
+		}
+	}
 
 	ws, err := req.Conn.ForkDialBridgedProcess(startCtx)
 	if err != nil {
@@ -248,8 +271,9 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 		return b, nil
 	}
 	ws.SetReadLimit(req.Limits.MaxRequestBytes + forkCLIBridgeFrameOverhead)
-	b.ctx, b.cancel = context.WithCancel(ctx)
-	b.coord = newForkCLICoordinator(b.ctx, d, grant, req.Limits.MaxConcurrentCalls)
+	serving = true
+	b.ctx, b.cancel = serveCtx, cancelServe
+	b.coord = coord
 	b.ttl = clock.AfterFunc(clock.Until(grant.ExpiresAt), func() {
 		b.closeWith(websocket.StatusNormalClosure, "the bash call ended")
 	}, "forkcli", "bridge", "ttl")
@@ -694,11 +718,16 @@ func (b *forkCLIBridge) list() (any, *forkclitool.Error) {
 	if refusal != nil {
 		return nil, refusal
 	}
+	return forkCLIListResult(snap), nil
+}
+
+// forkCLIListResult answers list from the snapshot.
+func forkCLIListResult(snap *forkCLISnapshot) forkclitool.ListResult {
 	tools := forkCLIBridgeListed(snap)
 	if tools == nil {
 		tools = []forkclitool.ToolSummary{}
 	}
-	return forkclitool.ListResult{Version: forkclitool.Version, Tools: tools}, nil
+	return forkclitool.ListResult{Version: forkclitool.Version, Tools: tools}
 }
 
 func (b *forkCLIBridge) describe(name string) (any, *forkclitool.Error) {
@@ -706,6 +735,15 @@ func (b *forkCLIBridge) describe(name string) (any, *forkclitool.Error) {
 	if refusal != nil {
 		return nil, refusal
 	}
+	result, refusal := forkCLIDescribeResult(snap, name)
+	if refusal != nil {
+		return nil, refusal
+	}
+	return result, nil
+}
+
+// forkCLIDescribeResult answers describe from the snapshot.
+func forkCLIDescribeResult(snap *forkCLISnapshot, name string) (forkclitool.DescribeResult, *forkclitool.Error) {
 	for _, summary := range forkCLIBridgeListed(snap) {
 		if summary.Name != name {
 			continue
@@ -716,7 +754,7 @@ func (b *forkCLIBridge) describe(name string) (any, *forkclitool.Error) {
 			}
 			schema, err := forkCLIInputSchema(entry.Tool)
 			if err != nil {
-				return nil, forkclitool.NewError(forkclitool.ErrorInternal, "the input schema could not be read")
+				return forkclitool.DescribeResult{}, forkclitool.NewError(forkclitool.ErrorInternal, "the input schema could not be read")
 			}
 			return forkclitool.DescribeResult{
 				Version:     forkclitool.Version,
@@ -726,7 +764,7 @@ func (b *forkCLIBridge) describe(name string) (any, *forkclitool.Error) {
 			}, nil
 		}
 	}
-	return nil, forkclitool.NewError(forkclitool.ErrorUnknownTool, "no tool named "+name+" is available in this chat")
+	return forkclitool.DescribeResult{}, forkclitool.NewError(forkclitool.ErrorUnknownTool, "no tool named "+name+" is available in this chat")
 }
 
 // respond writes the response to frame id. A response that cannot be

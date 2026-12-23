@@ -97,18 +97,19 @@ func TestForkCLIPreflightShellStates(t *testing.T) {
 	commands := []struct {
 		name    string
 		command string
-		// kind is the decision without a shell. A ready shell takes every
-		// command that is not a control action, a literal bootstrap call or
-		// a literal server call as a script.
+		// kind is the decision without a shell. A ready shell takes a
+		// command with shell set as a script.
 		kind  forkCLIForegroundKind
+		shell bool
 		route forkCLIControlRoute
 		id    string
 		async string
 	}{
-		{name: "Script", command: "ls -la | head", kind: forkCLIForegroundScript},
+		{name: "Script", command: "ls -la | head", kind: forkCLIForegroundScript, shell: true},
 		{name: "WorkspaceTool", command: "coder tool read_file --path a.txt", kind: forkCLIForegroundLiteral, route: forkCLIControlServer, id: "builtin:read_file"},
-		{name: "WorkspaceToolAsync", command: "coder tool read_file --path a.txt", async: "5000", kind: forkCLIForegroundScript},
+		{name: "WorkspaceToolAsync", command: "coder tool read_file --path a.txt", async: "5000", kind: forkCLIForegroundScript, shell: true},
 		{name: "Discovery", command: "coder tool list", kind: forkCLIForegroundDiscovery},
+		{name: "Whoami", command: "coder tool whoami", kind: forkCLIForegroundDiscovery},
 		{name: "ServerControl", command: "coder tool create_workspace", kind: forkCLIForegroundControl, route: forkCLIControlServer, id: "builtin:create_workspace"},
 		{name: "ClientControl", command: `coder tool client_tool --json '{}'`, kind: forkCLIForegroundControl, route: forkCLIControlClient, id: "dynamic:client_tool"},
 		{name: "Bootstrap", command: "coder tool list_templates --query go", kind: forkCLIForegroundBootstrap, route: forkCLIControlServer, id: "builtin:list_templates"},
@@ -131,7 +132,7 @@ func TestForkCLIPreflightShellStates(t *testing.T) {
 				plan := f.snap.preflightShell(ctx, f.hooks, state.shell, call)
 
 				kind := tc.kind
-				if state.ready && !kind.serverKind() {
+				if state.ready && tc.shell {
 					kind = forkCLIForegroundScript
 				}
 				route, id := tc.route, tc.id
