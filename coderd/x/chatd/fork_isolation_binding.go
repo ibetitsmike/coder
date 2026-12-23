@@ -93,6 +93,10 @@ func (p *Server) forkWorktreeAgent(ctx context.Context, chat database.Chat, agen
 	return agent
 }
 
+// subagentWorktreePaths ends the worktree prompt of a child. A CLI turn
+// rewrites it, see forkCLIRewrites.
+const subagentWorktreePaths = " Relative paths in file tools, and execute's working directory, resolve to the worktree."
+
 // withSubagentWorktreePrompt returns the child's initial messages with a
 // system message naming its worktree before the child's prompt, which is the
 // last message.
@@ -102,7 +106,7 @@ func withSubagentWorktreePrompt(input chatstate.CreateChatInput, worktree subage
 		text = fmt.Sprintf("This chat shares its parent chat's git worktree at %s, on branch %s.", worktree.path, worktree.branch)
 	}
 	text += " Make every change in that worktree and commit it on that branch; do not edit other checkouts." +
-		" Relative paths in file tools, and execute's working directory, resolve to the worktree."
+		subagentWorktreePaths
 	content, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{codersdk.ChatMessageText(text)})
 	if err != nil {
 		return nil, xerrors.Errorf("marshal worktree prompt: %w", err)

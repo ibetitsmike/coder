@@ -16,14 +16,67 @@ import (
 const forkCLILongPromptExample = "coder tool spawn_agent --type general --title 'Fix the flaky test' " +
 	"--prompt 'Fix TestWait in `wait_test.go`.\nIt'\\''s flaky when $CI is set. Do not change the API.'"
 
+// forkCLIFileToolsLine is the line of DefaultSystemPrompt that tells the
+// model to prefer file tools over shell commands. A CLI turn drops it.
+const forkCLIFileToolsLine = "When workspace file tools are available, use read_file, edit_files, and write_file for reading and changing files instead of cat, sed, or shell redirection; use execute for searches, builds, tests, and other commands.\n"
+
+// forkCLIRewrites returns the replacer of the flat tool text in the system
+// messages of a CLI turn. Each old text is an exact copy of an upstream or
+// fork prompt text, so a change there stops the rewrite and fails
+// TestForkCLIPromptRewriteSources. The awareness of a limited root agent
+// replaces workspaceAttachedAwareness at creation, so it is not rewritten.
+func forkCLIRewrites(snap *forkCLISnapshot, shell forkCLIShellState) *strings.Replacer {
+	attached := "This chat is attached to a workspace."
+	worktree := " Relative paths in coder tool file tools resolve to the worktree."
+	if shell == forkCLIShellReady && snap.permitsShell() {
+		attached = "This chat is attached to a workspace, and bash runs in it."
+		worktree = " bash starts in the worktree, and relative paths in coder tool file tools resolve to it."
+	}
+	return strings.NewReplacer(
+		workspaceAttachedAwareness, attached,
+		forkCLIFileToolsLine, "",
+		subagentWorktreePaths, worktree,
+	)
+}
+
+// forkCLIRewritePrompt returns the prompt with the replacer applied to the
+// text parts of its system messages. It copies what it changes.
+func forkCLIRewritePrompt(prompt []fantasy.Message, replacer *strings.Replacer) []fantasy.Message {
+	out := make([]fantasy.Message, len(prompt))
+	for i, message := range prompt {
+		out[i] = message
+		if message.Role != fantasy.MessageRoleSystem {
+			continue
+		}
+		content := make([]fantasy.MessagePart, len(message.Content))
+		for j, part := range message.Content {
+			content[j] = part
+			if text, ok := fantasy.AsMessagePart[fantasy.TextPart](part); ok {
+				if rewritten := replacer.Replace(text.Text); rewritten != text.Text {
+					text.Text = rewritten
+					content[j] = text
+				}
+			}
+		}
+		out[i].Content = content
+	}
+	return out
+}
+
 // forkCLIWithGuidance adds the CLI guidance of the turn to the prompt and
-// to the compaction prompt, so the summarizer reads what the model reads.
+// to the compaction prompt, so the summarizer reads what the model reads,
+// and rewrites the flat tool text of both.
 func forkCLIWithGuidance(env turnEnvironment, turn *forkCLITurn) turnEnvironment {
 	if turn.snap == nil {
 		return env
 	}
 	guidance, addendum := forkCLIGuidance(turn.snap, turn.shell)
+	if guidance == "" {
+		return env
+	}
+	replacer := forkCLIRewrites(turn.snap, turn.shell)
 	insert := func(prompt []fantasy.Message) []fantasy.Message {
+		prompt = forkCLIRewritePrompt(prompt, replacer)
 		return chatprompt.InsertSystem(chatprompt.InsertSystem(prompt, guidance), addendum)
 	}
 	env.Prompt = insert(env.Prompt)
@@ -101,7 +154,7 @@ func forkCLIGuidance(snap *forkCLISnapshot, shell forkCLIShellState) (guidance, 
 			"A wait that times out still completes: it exits 0, and its result says it timed out.")
 		paths := []string{"Give file tools absolute paths."}
 		if hasShell {
-			paths = append(paths, "A tool runs on the workspace agent, so it does not see a `cd` in the script.",
+			paths = append(paths, "A tool does not see a `cd` in the script.",
 				"Only `--json` reads from the script: `--json @file` reads a file from the script's current directory, and `--json -` reads stdin.")
 		}
 		line(paths...)
@@ -135,6 +188,7 @@ func forkCLIGuidance(snap *forkCLISnapshot, shell forkCLIShellState) (guidance, 
 		if listed[spawnAgentToolName] {
 			line("This is one literal command:")
 			line(forkCLILongPromptExample)
+			line("To start several children at once, send several bash calls in one step.")
 		}
 	}
 

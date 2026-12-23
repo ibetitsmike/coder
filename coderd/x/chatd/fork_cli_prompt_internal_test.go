@@ -188,9 +188,11 @@ func requireForkCLIGuidanceRuns(t *testing.T, env turnEnvironment, snap *forkCLI
 	}
 	if strings.Contains(guidance, forkCLILongPromptExample) {
 		require.True(t, listed[spawnAgentToolName])
+		require.Contains(t, guidance, "send several bash calls in one step")
 		commands = append(commands, forkCLILongPromptExample)
 	} else {
 		require.False(t, listed[spawnAgentToolName], "spawn_agent is listed but the quoting example is missing")
+		require.NotContains(t, guidance, "send several bash calls in one step")
 	}
 	for _, tool := range []string{"process_output", "wait_for_events", spawnAgentToolName, waitAgentToolName,
 		"ask_user_question", "todo_write", "read_skill", "propose_plan", workflowReportToolName} {
@@ -305,14 +307,72 @@ func TestForkCLIPromptWithGuidance(t *testing.T) {
 	got := forkCLIWithGuidance(env, &forkCLITurn{snap: snap, shell: forkCLIShellStopped})
 	guidance, addendum := forkCLIGuidance(snap, forkCLIShellStopped)
 	require.NotEmpty(t, addendum)
+	require.Contains(t, forkCLISystemText(prompt), workspaceAttachedAwareness)
 	for _, messages := range [][]fantasy.Message{got.Prompt, got.Compaction.Options.Messages} {
 		text := forkCLISystemText(messages)
 		require.Contains(t, text, guidance)
 		require.Contains(t, text, addendum)
+		require.NotContains(t, text, workspaceAttachedAwareness)
+		require.Contains(t, text, "This chat is attached to a workspace.")
 	}
+	ready := forkCLIWithGuidance(env, &forkCLITurn{snap: snap, shell: forkCLIShellReady})
+	require.Contains(t, forkCLISystemText(ready.Prompt), "This chat is attached to a workspace, and bash runs in it.")
+	require.Contains(t, forkCLISystemText(prompt), workspaceAttachedAwareness, "the source prompt is not changed")
 	require.NotSame(t, compaction, got.Compaction)
 	require.Equal(t, prompt, compaction.Options.Messages, "the compaction of the source env is not changed")
 	require.Equal(t, len(prompt)+2, len(got.Prompt))
+}
+
+// TestForkCLIPromptRewriteSources checks that the old text of each rewrite
+// is still in its source, so an upstream change cannot leave flat tool text
+// in a CLI prompt unnoticed, and rewrites a prompt that holds all of them.
+func TestForkCLIPromptRewriteSources(t *testing.T) {
+	t.Parallel()
+	require.Contains(t, DefaultSystemPrompt, forkCLIFileToolsLine)
+
+	worktree := "This chat works in its own git worktree at /w, on branch b." + subagentWorktreePaths
+	user := fantasy.Message{Role: fantasy.MessageRoleUser, Content: []fantasy.MessagePart{fantasy.TextPart{Text: workspaceAttachedAwareness}}}
+	prompt := []fantasy.Message{
+		{Role: fantasy.MessageRoleSystem, Content: []fantasy.MessagePart{fantasy.TextPart{Text: DefaultSystemPrompt}}},
+		{Role: fantasy.MessageRoleSystem, Content: []fantasy.MessagePart{&fantasy.TextPart{Text: workspaceAttachedAwareness}}},
+		{Role: fantasy.MessageRoleSystem, Content: []fantasy.MessagePart{fantasy.TextPart{Text: worktree}}},
+		user,
+	}
+	snap := &forkCLISnapshot{
+		env:     turnEnvironment{BuiltinToolNames: map[string]bool{"execute": true}},
+		catalog: forkCLICatalog{Entries: []forkCLICatalogEntry{{Name: "execute", Disposition: forkCLIShell, Source: forkCLISourceBuiltin}}},
+		names:   map[string]int{"execute": 1},
+	}
+	require.True(t, snap.permitsShell())
+	textOf := func(message fantasy.Message) string {
+		t.Helper()
+		require.Len(t, message.Content, 1)
+		text, ok := fantasy.AsMessagePart[fantasy.TextPart](message.Content[0])
+		require.True(t, ok)
+		return text.Text
+	}
+	for _, tc := range []struct {
+		shell    forkCLIShellState
+		attached string
+		worktree string
+	}{
+		{forkCLIShellReady, "This chat is attached to a workspace, and bash runs in it.",
+			" bash starts in the worktree, and relative paths in coder tool file tools resolve to it."},
+		{forkCLIShellStopped, "This chat is attached to a workspace.",
+			" Relative paths in coder tool file tools resolve to the worktree."},
+	} {
+		got := forkCLIRewritePrompt(prompt, forkCLIRewrites(snap, tc.shell))
+		require.Len(t, got, len(prompt))
+		text := forkCLISystemText(got)
+		for _, old := range []string{forkCLIFileToolsLine, workspaceAttachedAwareness, subagentWorktreePaths, "use execute for"} {
+			require.NotContains(t, text, old, "shell %v", tc.shell)
+		}
+		require.Equal(t, strings.Replace(DefaultSystemPrompt, forkCLIFileToolsLine, "", 1), textOf(got[0]))
+		require.Equal(t, tc.attached, textOf(got[1]))
+		require.Equal(t, "This chat works in its own git worktree at /w, on branch b."+tc.worktree, textOf(got[2]))
+		require.Equal(t, user, got[3], "a user message is not rewritten")
+	}
+	require.Equal(t, DefaultSystemPrompt, textOf(prompt[0]), "the source prompt is not changed")
 }
 
 func forkCLISystemText(messages []fantasy.Message) string {
