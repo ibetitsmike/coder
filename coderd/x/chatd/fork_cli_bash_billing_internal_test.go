@@ -39,9 +39,14 @@ func TestForkCLIScriptSiblingBilling(t *testing.T) {
 			}
 		})
 		results := make(chan forkclitool.CallResult, 2)
+		answered := make(chan struct{})
 		h.agent.output = func(context.Context, string, *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
 			peer := h.peer(ctx)
 			results <- forkCLIBridgeResult[forkclitool.CallResult](t, peer.do(ctx, 1, forkclitool.MethodCall, forkCLIBridgeCallRequest(uuid.New(), "read_file", `{}`)))
+			// The two bash calls share the peers channel, so this peer can
+			// belong to the other call. A bash call closes its bridge when it
+			// ends, so neither ends before both scripts have their answer.
+			testutil.TryReceive(ctx, t, answered)
 			return workspacesdk.ProcessOutputResponse{Output: "ok", ExitCode: forkCLIScriptExit(0)}, nil
 		}
 		a := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
@@ -71,12 +76,13 @@ func TestForkCLIScriptSiblingBilling(t *testing.T) {
 		testutil.RequireReceive(ctx, t, started)
 		testutil.RequireReceive(ctx, t, started)
 		close(release)
-		aRan, bRan := testutil.RequireReceive(ctx, t, aDone), testutil.RequireReceive(ctx, t, bDone)
-		require.True(t, forkCLIScriptExecuteResult(t, aRan.resp).Success)
-		require.True(t, forkCLIScriptExecuteResult(t, bRan.resp).Success)
 		for range 2 {
 			require.Equal(t, forkclitool.CallCompleted, testutil.RequireReceive(ctx, t, results).Status)
 		}
+		close(answered)
+		aRan, bRan := testutil.RequireReceive(ctx, t, aDone), testutil.RequireReceive(ctx, t, bDone)
+		require.True(t, forkCLIScriptExecuteResult(t, aRan.resp).Success)
+		require.True(t, forkCLIScriptExecuteResult(t, bRan.resp).Success)
 
 		for _, call := range []fantasy.ToolCallContent{a, b} {
 			report := forkCLIScriptReportOf(stepCtx, t, call.ToolCallID)
