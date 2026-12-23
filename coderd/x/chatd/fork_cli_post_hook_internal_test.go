@@ -233,7 +233,11 @@ func TestForkCLIBridgePostHookFailure(t *testing.T) {
 			require.Equal(t, forkclitool.CallError, called.Status)
 			require.Equal(t, forkclitool.ErrorTurnFailed, called.Error.Code)
 			require.Error(t, b.Close().Err)
-			require.Equal(t, 1, h.postHooks())
+			// A hook that times out may end before its request reaches
+			// the consumer.
+			if tc.open {
+				require.Equal(t, 1, h.postHooks())
+			}
 		})
 	}
 }
