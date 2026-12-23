@@ -2,6 +2,7 @@ package chatd
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync"
 	"testing"
@@ -327,35 +328,57 @@ func TestForkCLIControlCrash(t *testing.T) {
 }
 
 // TestForkCLIControlClaimTx claims the call in the caller's transaction.
-// A transaction that fails, before or after the claim, refuses the call as
-// canceled with no row and no hook.
+// A transaction that fails refuses the call without running it: canceled
+// when the task lost the chat, internal when it failed for another reason
+// and rolled back, and uncertain when the claim committed although the
+// transaction reported an error. Only the uncertain claim leaves a row.
 func TestForkCLIControlClaimTx(t *testing.T) {
 	t.Parallel()
 	command := `coder tool create_workspace --json '{}'`
-	fenced := xerrors.New("the generation moved")
-	cases := []struct {
-		name    string
-		claimTx func(db database.Store) func(context.Context, func(forkdb.Store) error) error
-		ran     bool
-	}{
-		{name: "Commits", ran: true, claimTx: func(db database.Store) func(context.Context, func(forkdb.Store) error) error {
-			return func(_ context.Context, claim func(forkdb.Store) error) error {
-				return forkdb.InTx(db, func(_ database.Store, tx forkdb.Store) error { return claim(tx) }, nil)
-			}
-		}},
-		{name: "FencedBefore", claimTx: func(database.Store) func(context.Context, func(forkdb.Store) error) error {
-			return func(context.Context, func(forkdb.Store) error) error { return fenced }
-		}},
-		{name: "FencedAfter", claimTx: func(db database.Store) func(context.Context, func(forkdb.Store) error) error {
+	fenced := errors.Join(errTaskExpectedExit, xerrors.New("the generation moved"))
+	failed := xerrors.New("the database went away")
+	commits := func(db database.Store) func(context.Context, func(forkdb.Store) error) error {
+		return func(_ context.Context, claim func(forkdb.Store) error) error {
+			return forkdb.InTx(db, func(_ database.Store, tx forkdb.Store) error { return claim(tx) }, nil)
+		}
+	}
+	before := func(err error) func(database.Store) func(context.Context, func(forkdb.Store) error) error {
+		return func(database.Store) func(context.Context, func(forkdb.Store) error) error {
+			return func(context.Context, func(forkdb.Store) error) error { return err }
+		}
+	}
+	after := func(fail error) func(database.Store) func(context.Context, func(forkdb.Store) error) error {
+		return func(db database.Store) func(context.Context, func(forkdb.Store) error) error {
 			return func(_ context.Context, claim func(forkdb.Store) error) error {
 				return forkdb.InTx(db, func(_ database.Store, tx forkdb.Store) error {
 					if err := claim(tx); err != nil {
 						return err
 					}
-					return fenced
+					return fail
 				}, nil)
 			}
-		}},
+		}
+	}
+	cases := []struct {
+		name    string
+		claimTx func(db database.Store) func(context.Context, func(forkdb.Store) error) error
+		status  forkclitool.CallStatus
+		code    forkclitool.ErrorCode
+		row     bool
+	}{
+		{name: "Commits", claimTx: commits, status: forkclitool.CallCompleted, row: true},
+		{name: "FencedBefore", claimTx: before(fenced), status: forkclitool.CallCanceled, code: forkclitool.ErrorCanceled},
+		{name: "FencedAfter", claimTx: after(fenced), status: forkclitool.CallCanceled, code: forkclitool.ErrorCanceled},
+		{name: "FailsBefore", claimTx: before(failed), status: forkclitool.CallError, code: forkclitool.ErrorInternal},
+		{name: "FailsAfter", claimTx: after(failed), status: forkclitool.CallError, code: forkclitool.ErrorInternal},
+		{name: "CommitUnknown", claimTx: func(db database.Store) func(context.Context, func(forkdb.Store) error) error {
+			return func(ctx context.Context, claim func(forkdb.Store) error) error {
+				if err := commits(db)(ctx, claim); err != nil {
+					return err
+				}
+				return failed
+			}
+		}, status: forkclitool.CallUncertain, code: forkclitool.ErrorUncertain, row: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -366,19 +389,28 @@ func TestForkCLIControlClaimTx(t *testing.T) {
 			call.Journal.ClaimTx = tc.claimTx(c.f.db)
 			out := c.d.control(ctx, call)
 			_, ok := c.f.row(ctx, t, c.requestID())
-			if tc.ran {
+			require.Equal(t, tc.row, ok)
+			if tc.status == forkclitool.CallCompleted {
 				require.True(t, out.claimed)
 				require.Equal(t, forkclitool.CallCompleted, out.Result.Status)
 				require.Len(t, c.tool("create_workspace").calls(), 1)
 				require.Len(t, c.consumer.recorded(), 2)
-				require.True(t, ok)
 				return
 			}
-			requireForkCLIError(t, out, forkclitool.CallCanceled, forkclitool.ErrorCanceled)
+			requireForkCLIError(t, out, tc.status, tc.code)
 			require.False(t, out.claimed)
 			requireForkCLINoneRan(t, c.tools)
 			require.Empty(t, c.consumer.recorded())
-			require.False(t, ok, "a fenced claim leaves no row")
+			if tc.code != forkclitool.ErrorInternal {
+				return
+			}
+			// The call did not run and left nothing, so a retry runs it.
+			retry := c.call(t, command)
+			retry.Journal.ClaimTx = commits(c.f.db)
+			out = c.d.control(ctx, retry)
+			require.True(t, out.claimed)
+			require.Equal(t, forkclitool.CallCompleted, out.Result.Status)
+			require.Len(t, c.tool("create_workspace").calls(), 1)
 		})
 	}
 }
