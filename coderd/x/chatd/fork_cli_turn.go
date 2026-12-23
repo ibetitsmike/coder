@@ -104,9 +104,10 @@ type forkCLIPark struct {
 //
 // The messages of a client control action keep the model's bash input, and
 // the effective input, after the rewrites of both hooks, goes only into the
-// row of the park. A server control action or a script whose hooks rewrote
-// it is committed with the effective input as an override, so the call
-// that runs is the call the hooks admitted.
+// row of the park. A rewrite by the client tool's hooks marks the call hook
+// rewritten in the messages of the park. A server control action or a
+// script whose hooks rewrote it is committed with the effective input as an
+// override, so the call that runs is the call the hooks admitted.
 func (s *taskStarter) forkAdmitCLIStep(
 	ctx context.Context,
 	input chatWorkerTaskStartInput,
