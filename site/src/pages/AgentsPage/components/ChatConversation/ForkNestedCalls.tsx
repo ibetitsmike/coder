@@ -85,6 +85,10 @@ const groupReads = (tools: readonly MergedTool[]): MergedTool[][] => {
 	return groups;
 };
 
+const CallNote: React.FC<{ children: string }> = ({ children }) => (
+	<p className="m-0 text-xs text-content-secondary">{children}</p>
+);
+
 type ForkNestedCallsProps = {
 	toolCallId?: string;
 };
@@ -96,11 +100,11 @@ export const ForkNestedCalls: React.FC<ForkNestedCallsProps> = ({
 	const nested = useContext(NestedBlockListContext);
 	const [expandedChoice, setExpandedChoice] = useState<boolean>();
 	const [shownCount, setShownCount] = useState(SHOWN_CALL_STEP);
-	const tools = nested?.props.tools.find(
-		({ id }) => id === toolCallId,
-	)?.forkNestedCalls;
+	const bash = nested?.props.tools.find(({ id }) => id === toolCallId);
+	const bashNote = bash?.forkNote && <CallNote>{bash.forkNote}</CallNote>;
+	const tools = bash?.forkNestedCalls;
 	if (!nested || !tools) {
-		return null;
+		return bashNote;
 	}
 
 	const { BlockList, props } = nested;
@@ -123,47 +127,48 @@ export const ForkNestedCalls: React.FC<ForkNestedCallsProps> = ({
 						blocks={group.map((tool) => ({ type: "tool", id: tool.id }))}
 						tools={group}
 					/>
-					{forkNote && (
-						<p className="m-0 text-xs text-content-secondary">{forkNote}</p>
-					)}
+					{forkNote && <CallNote>{forkNote}</CallNote>}
 				</div>
 			);
 		});
 
 	return (
-		<ToolCall.Root
-			status="completed"
-			hasContent={canCollapse}
-			expanded={isExpanded}
-			onExpandedChange={setExpandedChoice}
-			className="mt-1.5 ml-2 flex flex-col gap-2 border-l pl-4"
-		>
-			<ToolCall.HeaderButton>
-				<ToolCall.LeadingIcon>
-					<TerminalIcon
-						aria-hidden
-						className="size-4 shrink-0 stroke-[1.5] text-current"
-					/>
-				</ToolCall.LeadingIcon>
-				<ToolCall.Label>{getGroupLabel(tools)}</ToolCall.Label>
-				<ToolCall.Chevron />
-			</ToolCall.HeaderButton>
-			{/* One list, so a card keeps its state when it changes its part. */}
-			{[
-				...renderTools(firstTools),
-				isExpanded && hiddenCount > 0 && (
-					<Button
-						key="show-more"
-						variant="subtle"
-						size="sm"
-						className="self-start"
-						onClick={() => setShownCount(shownCount + SHOWN_CALL_STEP)}
-					>
-						{`Show more (${hiddenCount.toLocaleString("en-US")} hidden)`}
-					</Button>
-				),
-				...renderTools(laterPinnedTools),
-			]}
-		</ToolCall.Root>
+		<>
+			<ToolCall.Root
+				status="completed"
+				hasContent={canCollapse}
+				expanded={isExpanded}
+				onExpandedChange={setExpandedChoice}
+				className="mt-1.5 ml-2 flex flex-col gap-2 border-l pl-4"
+			>
+				<ToolCall.HeaderButton>
+					<ToolCall.LeadingIcon>
+						<TerminalIcon
+							aria-hidden
+							className="size-4 shrink-0 stroke-[1.5] text-current"
+						/>
+					</ToolCall.LeadingIcon>
+					<ToolCall.Label>{getGroupLabel(tools)}</ToolCall.Label>
+					<ToolCall.Chevron />
+				</ToolCall.HeaderButton>
+				{/* One list, so a card keeps its state when it changes its part. */}
+				{[
+					...renderTools(firstTools),
+					isExpanded && hiddenCount > 0 && (
+						<Button
+							key="show-more"
+							variant="subtle"
+							size="sm"
+							className="self-start"
+							onClick={() => setShownCount(shownCount + SHOWN_CALL_STEP)}
+						>
+							{`Show more (${hiddenCount.toLocaleString("en-US")} hidden)`}
+						</Button>
+					),
+					...renderTools(laterPinnedTools),
+				]}
+			</ToolCall.Root>
+			{bashNote}
+		</>
 	);
 };
