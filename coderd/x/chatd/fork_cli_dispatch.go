@@ -134,6 +134,10 @@ type forkCLIOutcome struct {
 	// logged or prompted, though the same strings can appear in the call's
 	// input, hooks or output.
 	touchedPaths []string
+	// media is the image the tool returned, for a literal server call to
+	// show to the model. It is never serialized or journaled, so a replay
+	// has none.
+	media *forkCLIImage
 }
 
 // Dispatch runs one call under grant, which the server issued for the bash
@@ -299,6 +303,7 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 		if out.Err != nil {
 			out.Result = forkCLIJournalResult(inv, forkclitool.CallError, forkclitool.NewError(forkclitool.ErrorTurnFailed, forkCLITurnFailedMessage))
 			out.userResult = nil
+			out.media = nil
 		}
 	}()
 
@@ -424,6 +429,7 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 	out.Result = forkCLICallResult(result, content)
 	out.Result.Attachments = media.attachments()
 	out.userResult = d.forkCLIUserResult(ctx, inv, content)
+	out.media = forkCLIImageMedia(content)
 	return out
 }
 
@@ -578,7 +584,7 @@ func forkCLICallResult(result forkclitool.CallResult, content []fantasy.Content)
 			if output.Text != "" {
 				result.Content = []forkclitool.Content{{Type: "text", Text: output.Text}}
 			}
-			result.Notices = []string{"the tool returned " + output.MediaType + " media, which scripts do not receive"}
+			result.Notices = []string{forkCLIScriptMediaNotice(output.MediaType)}
 		default:
 			result.Status = forkclitool.CallError
 			result.Error = forkclitool.NewError(forkclitool.ErrorToolFailed, forkCLIResultText(toolResult.Result))

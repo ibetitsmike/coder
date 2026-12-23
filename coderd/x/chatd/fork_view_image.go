@@ -509,7 +509,7 @@ func (p *Server) promptViewTool(chat database.Chat, policy *customAgentToolPolic
 // media counts toward the byte budget, and limitViewedImages does not change it.
 // An attach_file result that forkResultMedia delivered as media counts as a
 // viewed image, with its own notes, and so does an image that it delivered
-// in a bash media message.
+// in a bash media message, and the image of a bash result.
 func limitViewedImages(messages, pending []fantasy.Message, model *chatprovider.Model) []fantasy.Message {
 	return limitPromptImages(messages, pending, model, viewImageToolName)
 }
@@ -559,7 +559,7 @@ func limitPromptImages(messages, pending []fantasy.Message, model *chatprovider.
 				continue
 			}
 			media, isMedia := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentMedia](result.Output)
-			if tool := callTools[result.ToolCallID]; i < n && ((viewTool != "" && tool == viewTool) || (tool == forkAttachFileToolName && isMedia)) {
+			if tool := callTools[result.ToolCallID]; i < n && ((viewTool != "" && tool == viewTool) || ((tool == forkAttachFileToolName || tool == forkCLIBashToolName) && isMedia)) {
 				results = append(results, position{i, j, tool, false})
 			} else if isMedia {
 				otherBytes += base64DecodedLen(media.Data)
@@ -591,11 +591,12 @@ func limitPromptImages(messages, pending []fantasy.Message, model *chatprovider.
 			size = base64DecodedLen(media.Data)
 		}
 		attached := tool == forkAttachFileToolName
+		bash := tool == forkCLIBashToolName
 		var note string
 		switch {
-		case sizeLimit >= 0 && size > sizeLimit && attached:
+		case sizeLimit >= 0 && size > sizeLimit && (attached || bash):
 			note = fmt.Sprintf("[image omitted: %d bytes is larger than the image limit of %d bytes for this model.]", size, sizeLimit)
-		case sizeLimit >= 0 && size > sizeLimit && !attached:
+		case sizeLimit >= 0 && size > sizeLimit && !attached && !bash:
 			note = fmt.Sprintf("[image omitted: %d bytes is larger than the view_image limit of %d bytes for this model. Scale the image down and call view_image again.]", size, sizeLimit)
 		case kept < maxViewedImagesInPrompt && otherImages+kept < maxImagesInPrompt && (kept == 0 || keptBytes+size <= maxViewedImageBytesInPrompt):
 			kept++
@@ -603,6 +604,8 @@ func limitPromptImages(messages, pending []fantasy.Message, model *chatprovider.
 			continue
 		case attached:
 			note = forkAttachedFileDroppedNote
+		case bash:
+			note = forkBashImageDroppedNote
 		default:
 			note = "[image no longer in context: only the newest viewed images are kept. Call view_image again to see it.]"
 		}

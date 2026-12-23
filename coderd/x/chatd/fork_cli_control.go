@@ -114,6 +114,9 @@ func (d *forkCLIDispatcher) control(ctx context.Context, c forkCLIControlCall) f
 	if literal {
 		output := decision.Options.Output
 		out.literal = &output
+		forkCLILiteralImage(ctx, &out)
+	} else {
+		out.media = nil
 	}
 	return out
 }

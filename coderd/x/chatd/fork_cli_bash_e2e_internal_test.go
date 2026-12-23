@@ -224,6 +224,11 @@ type forkCLIE2EOptions struct {
 	// chatOrg puts the workspace in the organization of the chat, as the
 	// API requires. Otherwise the workspace has an organization of its own.
 	chatOrg bool
+	// control runs literal server calls on the server, as the park fixture
+	// does. Otherwise such a call is refused.
+	control bool
+	// experiments are the server's experiments.
+	experiments codersdk.Experiments
 }
 
 // forkCLIE2E is a running server whose chat is bound to a real agent, with
@@ -276,6 +281,7 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 	serve := func() *Server {
 		server := newInternalTestServer(t, db, ps,
 			withInternalTestServerTransportFactory(chattest.NewMockAIBridgeTransport(t, anthropicURL, chattest.WithPreservePath())),
+			withInternalTestServerExperiments(opts.experiments),
 		)
 		server.hooks = trigger
 		server.agentConnFn = func(context.Context, uuid.UUID) (workspacesdk.AgentConn, func(), error) {
@@ -285,6 +291,16 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 			return realAgent.conn, func() {}, nil
 		}
 		server.forkCLITurnSource = forkCLIE2ETurnSource
+		if opts.control {
+			server.forkCLITurnSource = func(ctx context.Context, env *turnEnvironment) (*forkCLITurn, error) {
+				turn, err := forkCLIE2ETurnSource(ctx, env)
+				if err != nil {
+					return nil, err
+				}
+				turn.control = &forkCLIControlRuntime{Dispatcher: turn.script.Dispatcher, Journal: *forkCLIControlScope()}
+				return turn, nil
+			}
+		}
 		server.Start()
 		return server
 	}

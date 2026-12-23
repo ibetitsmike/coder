@@ -249,5 +249,5 @@ func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCa
 	default:
 		resp = fantasy.NewTextErrorResponse("the call returned no result")
 	}
-	return forkCLIBashWithRefs(ctx, st.chatFile, resp, out.Result.Attachments)
+	return forkCLIBashWithRefs(ctx, st.chatFile, forkCLILiteralImageResponse(resp, out.media), out.Result.Attachments)
 }
