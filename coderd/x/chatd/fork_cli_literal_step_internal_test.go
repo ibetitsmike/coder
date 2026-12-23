@@ -460,7 +460,9 @@ func TestForkCLILiteralStepNoBridgePlatform(t *testing.T) {
 	require.Contains(t, results[0].Output, "contents")
 	require.Empty(t, results[0].Note)
 	require.Equal(t, "ok", results[1].Output)
-	require.Equal(t, forkCLIUnbridgedPlatform.note(), results[1].Note)
+	// The parity connection reports no shell, so the script result also
+	// says the agent ran it with sh and kept no log.
+	require.Equal(t, forkCLIUnbridgedPlatform.note()+"\n"+forkCLIScriptLegacyNote, results[1].Note)
 	row := f.literalRow(t, forkCLIReadFileTool)
 	require.Equal(t, string(forkclitool.EventCompleted), row.State)
 	require.ElementsMatch(t, []string{"read /tmp/a.txt", "start " + script}, conn.recorded())
