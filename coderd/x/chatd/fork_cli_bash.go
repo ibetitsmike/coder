@@ -508,13 +508,14 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	}
 
 	result, parsed := forkCLIScriptResult(resp)
-	running := !parsed || result.BackgroundProcessID != ""
+	descendants := starter.descendantsRunning()
+	running := !parsed || result.BackgroundProcessID != "" || descendants
 	var notes []string
 	if bridge != nil && bridge.Bridged() {
 		if report.Err != nil && running {
 			st.kill(ctx, binding.conn, bridge.ProcessID())
 		}
-		if parsed && result.BackgroundProcessID != "" {
+		if parsed && (result.BackgroundProcessID != "" || descendants) {
 			notes = append(notes, forkCLIScriptHandoffNote)
 		}
 	}
@@ -956,6 +957,14 @@ func (r *forkCLIScriptStarter) observe(id string, job workspacesdk.ForkProcessJo
 	}
 }
 
+// descendantsRunning reports whether the last output read of the started
+// process found its shell exited while processes it started still run.
+func (r *forkCLIScriptStarter) descendantsRunning() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.job != nil && r.job.DescendantsRunning
+}
+
 // result returns the job of the started process, or nil when nothing
 // started. When no output read reported the job, as for a background
 // call, it reads the job once from conn, unless the agent reported no
@@ -1007,6 +1016,13 @@ func (c forkCLIScriptConn) ProcessOutput(ctx context.Context, id string, opts *w
 	resp, err := c.AgentConn.ProcessOutput(ctx, id, opts)
 	if err == nil {
 		c.starter.observe(id, resp.ForkProcessJob)
+		if resp.Running && resp.DescendantsRunning && resp.ExitCode != nil {
+			// The shell exited and processes it started still run. The
+			// job stays running, but execute waits for the shell, so it
+			// returns the exit code and the output now, and the result
+			// shows the job.
+			resp.Running = false
+		}
 	}
 	return resp, err
 }

@@ -3,6 +3,7 @@ package chatd
 import (
 	"context"
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 
 	"charm.land/fantasy"
@@ -99,6 +100,58 @@ func TestForkCLIScriptPlainResult(t *testing.T) {
 	require.Equal(t, want.IsError, resp.IsError)
 	require.Equal(t, forkCLIScriptWithoutWallTime(t, want.Content), forkCLIScriptWithoutWallTime(t, resp.Content))
 	require.Nil(t, forkCLIBashResultOf(t, resp.Content).Job)
+}
+
+// TestForkCLIScriptShellExitedDescendants checks that a bash call whose
+// shell exited while processes it started still run returns with the
+// shell's exit code and output after one wait, and that its result shows
+// the job that still runs.
+func TestForkCLIScriptShellExitedDescendants(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	h := newForkCLIScriptHarness(t, nil, nil)
+	var reads atomic.Int32
+	h.agent.output = func(_ context.Context, id string, _ *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+		if reads.Add(1) > 1 {
+			// A second read means execute kept waiting: end the group so
+			// the loop stops and the count check below fails.
+			return workspacesdk.ProcessOutputResponse{Output: "ready\n", ExitCode: forkCLIScriptExit(0)}, nil
+		}
+		job := forkCLIScriptJob(id, forkclitool.ShellBash)
+		job.DescendantsRunning = true
+		return workspacesdk.ProcessOutputResponse{
+			Output: "ready\n", Running: true, ExitCode: forkCLIScriptExit(0), ForkProcessJob: job,
+		}, nil
+	}
+	call := forkCLIBashCall(forkCLIScriptAsyncJSON(t, forkCLIScriptCommand, 3_000))
+	id := uuid.New()
+	stepCtx := h.step(ctx, call)
+
+	resp := h.run(stepCtx, id, call)
+
+	require.False(t, resp.IsError, resp.Content)
+	result := forkCLIBashResultOf(t, resp.Content)
+	require.True(t, result.Success)
+	require.Zero(t, result.ExitCode)
+	require.Equal(t, "ready\n", result.Output)
+	require.Empty(t, result.BackgroundProcessID)
+	require.Empty(t, result.Error)
+	require.Equal(t, forkCLIScriptHandoffNote+"\n"+
+		"The shell exited, but processes it started still run. `coder tool process_output` with process_id "+id.String()+
+		" reads their output, and `coder tool process_signal` stops them.", result.Note)
+	require.Equal(t, &forkCLIBashJob{
+		ProcessID:          id.String(),
+		Shell:              forkclitool.ShellBash,
+		PID:                42,
+		Tracking:           workspacesdk.ForkTrackingProcessGroup,
+		DescendantsRunning: true,
+		Log:                &workspacesdk.ForkJobLog{Path: "/logs/" + id.String() + ".log"},
+	}, result.Job)
+	require.Equal(t, websocket.StatusNormalClosure, h.peer(ctx).closed(ctx))
+	require.NoError(t, forkCLIScriptReportOf(stepCtx, t, call.ToolCallID).err)
+	counts := h.agent.counts()
+	require.Equal(t, 1, counts.outputs, "execute waited again for a shell that had exited")
+	require.Empty(t, counts.signals)
 }
 
 // forkCLIScriptWithoutWallTime returns the content of an execute result
