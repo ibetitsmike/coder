@@ -78,8 +78,9 @@ func (c *forkEventsClient) ReportChatProcessEvents(_ context.Context, req *proto
 func forkTestAPI(t *testing.T, clock quartz.Clock) (*API, http.Handler) {
 	t.Helper()
 	logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}).Leveled(slog.LevelDebug)
-	api := NewAPI(logger, agentexec.DefaultExecer, nil, nil, nil, nil, nil)
+	api := NewAPI(logger, agentexec.DefaultExecer, nil, nil, forkHomeEnvInfo{home: t.TempDir()}, nil, nil)
 	api.manager.clock = clock
+	api.manager.fork.freeBytes = forkPlentyFree
 	t.Cleanup(func() { _ = api.Close() })
 	return api, agentchat.Middleware(api.Routes())
 }

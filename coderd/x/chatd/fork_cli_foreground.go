@@ -38,7 +38,10 @@ const (
 	// makes and refuses every control action.
 	forkCLIForegroundScript
 	// forkCLIForegroundDiscovery is literal help, list or whoami that the
-	// server answers when the turn has no shell.
+	// server answers from the turn's snapshot, with the output the CLI
+	// prints. It claims nothing and runs on the server in every shell state.
+	// whoami there names the chat, its owner and its workspace, but no
+	// process, expiry or capability, since no process runs the call.
 	forkCLIForegroundDiscovery
 	// forkCLIForegroundControl is one literal call of a tool that must be
 	// the only foreground command of the bash call.
@@ -82,8 +85,8 @@ type forkCLIForegroundDecision struct {
 	Refusal    *forkclitool.Error
 	Invocation forktoolcli.Invocation
 	Options    forktoolcli.Options
-	// Entry is the bound tool of a control action, a bootstrap call or
-	// tool help.
+	// Entry is the bound tool of a control action, a bootstrap call or a
+	// literal call.
 	Entry forkCLICatalogEntry
 	Route forkCLIControlRoute
 	// Input is the inline input of a control action or a bootstrap call.
@@ -110,9 +113,11 @@ func forkCLIRejectForeground(err error) forkCLIForegroundDecision {
 // call of a bootstrap tool is admitted under the same rules as a control
 // action in every shell state, when the turn offers it and lets scripts
 // call it. One literal foreground call of any other workspace tool a script
-// may call runs on the server too, in every shell state. A call that sets
+// may call runs on the server too, in every shell state, built in or from
+// an MCP server, workspace MCP included. So does literal help, list and
+// whoami. A call that sets
 // async_after_ms, which a background or timeout request also sets, goes to
-// the shell instead.
+// the shell instead when the turn has one.
 func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLIShellInput) forkCLIForegroundDecision {
 	if len(input.Command) > forkclicommand.MaxCommandBytes {
 		return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorTooLarge,
@@ -136,18 +141,29 @@ func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLI
 	}
 
 	if invocation.Kind != forktoolcli.KindTool {
-		if hasShell {
-			return forkCLIForegroundDecision{Kind: forkCLIForegroundScript, Invocation: invocation}
+		var options forktoolcli.Options
+		if s.hasCLI() {
+			options, err = forkclicommand.ParseOptions(invocation)
 		}
-		if !s.hasCLI() {
+		switch {
+		case hasShell && (!s.hasCLI() || err != nil || input.AsyncAfterMS != nil):
+			return forkCLIForegroundDecision{Kind: forkCLIForegroundScript, Invocation: invocation}
+		case !s.hasCLI():
 			return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorUnavailable,
 				"this chat has no coder tool commands"))
-		}
-		options, err := forkclicommand.ParseOptions(invocation)
-		if err != nil {
+		case err != nil:
 			return forkCLIRejectForeground(err)
 		}
 		return forkCLIForegroundDecision{Kind: forkCLIForegroundDiscovery, Invocation: invocation, Options: options}
+	}
+
+	// Help is answered from what describe returns, so it runs for a tool
+	// the turn cannot call too, with the CLI's error.
+	if help, ok := s.toolHelp(invocation); ok {
+		if hasShell && input.AsyncAfterMS != nil {
+			return forkCLIForegroundDecision{Kind: forkCLIForegroundScript, Invocation: invocation}
+		}
+		return forkCLIForegroundDecision{Kind: forkCLIForegroundDiscovery, Invocation: invocation, Options: help.Options}
 	}
 
 	i := slices.IndexFunc(s.catalog.Entries, func(e forkCLICatalogEntry) bool { return e.Name == invocation.Tool })
@@ -181,12 +197,9 @@ func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLI
 		return forkCLIRejectForeground(err)
 	}
 	if call.Help {
-		if hasShell {
-			return forkCLIForegroundDecision{Kind: forkCLIForegroundScript, Invocation: invocation}
-		}
-		return forkCLIForegroundDecision{
-			Kind: forkCLIForegroundDiscovery, Invocation: invocation, Options: call.Options, Entry: entry,
-		}
+		// toolHelp parses with the same schema, so only a schema that
+		// changed between the two parses gets here.
+		return forkCLIForegroundDecision{Kind: forkCLIForegroundDiscovery, Invocation: invocation, Options: call.Options}
 	}
 	kind := forkCLIForegroundControl
 	if !control {
@@ -254,23 +267,49 @@ func (s *forkCLISnapshot) controlRoute(i int) (forkCLIControlRoute, bool) {
 	}
 }
 
-// isBootstrap reports whether entry i is an active built-in bootstrap
-// tool. The caller has bound the entry by its unique name and checked that
-// the dispatcher does not refuse it, which refuses a builtin the turn does
-// not offer, a name a client tool shares and a standalone tool.
+// isBootstrap reports whether entry i is a built-in bootstrap tool. The
+// caller has bound the entry by its unique name and checked that the
+// dispatcher does not refuse it, which refuses a builtin the turn does not
+// offer, a name a client tool shares and a standalone tool. A deferred
+// entry counts, as on the script route: deferral only keeps a schema out
+// of the provider request, and the CLI has no find_tools to lift it.
 func (s *forkCLISnapshot) isBootstrap(i int) bool {
 	entry := s.catalog.Entries[i]
-	return forkCLIBootstrapTools[entry.Name] && entry.ID == string(forkCLISourceBuiltin)+":"+entry.Name && !entry.Deferred
+	return forkCLIBootstrapTools[entry.Name] && entry.ID == string(forkCLISourceBuiltin)+":"+entry.Name
 }
 
-// isServerLiteral reports whether entry i is an active built-in workspace
-// tool that a script may call, which the server runs for one literal
-// foreground call. The caller has bound the entry by its unique name and
-// checked that the dispatcher does not refuse it.
+// isServerLiteral reports whether entry i is a workspace tool that a
+// script may call, built in or from an MCP server, which the server runs
+// for one literal foreground call. A workspace MCP tool runs from the
+// server through the agent connection, as read_file does. A deferred
+// entry counts, as in isBootstrap. The caller has bound the entry by its
+// unique name and checked that the dispatcher does not refuse it.
 func (s *forkCLISnapshot) isServerLiteral(i int) bool {
 	entry := s.catalog.Entries[i]
-	return entry.Source == forkCLISourceBuiltin && entry.Disposition == forkCLIWorkspaceCLI &&
-		entry.ID == string(forkCLISourceBuiltin)+":"+entry.Name && !entry.Deferred && s.names[entry.Name] == 1
+	if entry.Disposition != forkCLIWorkspaceCLI || s.names[entry.Name] != 1 {
+		return false
+	}
+	switch entry.Source {
+	case forkCLISourceBuiltin:
+		return entry.ID == string(forkCLISourceBuiltin)+":"+entry.Name
+	case forkCLISourceMCP, forkCLISourceMCPInline, forkCLISourceMCPInternal, forkCLISourceWorkspaceMCP:
+		return entry.ID != ""
+	default:
+		return false
+	}
+}
+
+// toolHelp reports whether a tool invocation asks for help. A flag that
+// takes a value can take --help as its value, so the parse uses the schema
+// describe returns, the one the answer shows. A tool describe does not
+// know parses with no flags, so its help gets describe's error.
+func (s *forkCLISnapshot) toolHelp(invocation forktoolcli.Invocation) (forktoolcli.Call, bool) {
+	schema := json.RawMessage(`{"type":"object"}`)
+	if describe, refusal := forkCLIDescribeResult(s, invocation.Tool); refusal == nil {
+		schema = describe.InputSchema
+	}
+	call, err := forkclicommand.ParseCall(schema, invocation)
+	return call, err == nil && call.Help
 }
 
 // permitsShell reports whether the turn offers exactly one active built-in

@@ -1158,3 +1158,62 @@ func TestRunMCPNames(t *testing.T) {
 		})
 	}
 }
+
+// harnessDiscovery answers Discover from the harness bridge's handlers.
+type harnessDiscovery struct{ bridge *forktoolclitest.Bridge }
+
+func (d harnessDiscovery) Whoami(ctx context.Context, req forkclitool.WhoamiRequest) (forkclitool.Whoami, error) {
+	return d.bridge.Whoami(ctx, req)
+}
+
+func (d harnessDiscovery) List(ctx context.Context, req forkclitool.ListRequest) (forkclitool.ListResult, error) {
+	return d.bridge.List(ctx, req)
+}
+
+func (d harnessDiscovery) Describe(ctx context.Context, req forkclitool.DescribeRequest) (forkclitool.DescribeResult, error) {
+	return d.bridge.Describe(ctx, req)
+}
+
+// TestDiscover runs help, list, whoami and tool help through Discover and
+// through Run on the same answers: both write the same output and return
+// the same exit code. A tool invocation that does not ask for help is not
+// handled and writes nothing.
+func TestDiscover(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	for _, args := range [][]string{
+		{"help"},
+		{"--help"},
+		{"list"},
+		{"list", "--output", "json"},
+		{"list", "--help"},
+		{"list", "--nope"},
+		{"whoami"},
+		{"whoami", "--output", "json"},
+		{"search", "--help"},
+		{"search", "--json", "-", "--nope", "--help", "--output", "json"},
+		{"help", "attach_file"},
+		{"nope", "--help"},
+		{"execute", "--help"},
+	} {
+		want := run(t, h.env(), args...)
+		invocation, err := forktoolcli.ParseInvocation(args)
+		require.NoError(t, err, args)
+		var stdout, stderr bytes.Buffer
+		code, handled := forktoolcli.Discover(testutil.Context(t, testutil.WaitMedium), &stdout, &stderr, invocation, harnessDiscovery{bridge: h.bridge})
+		require.True(t, handled, args)
+		require.Equal(t, want.code, code, args)
+		require.Equal(t, want.stdout, stdout.String(), args)
+		require.Equal(t, want.stderr, stderr.String(), args)
+	}
+
+	invocation, err := forktoolcli.ParseInvocation([]string{"search", "--query", "a"})
+	require.NoError(t, err)
+	var stdout, stderr bytes.Buffer
+	_, handled := forktoolcli.Discover(testutil.Context(t, testutil.WaitMedium), &stdout, &stderr, invocation, harnessDiscovery{bridge: h.bridge})
+	require.False(t, handled)
+	require.Empty(t, stdout.String())
+	require.Empty(t, stderr.String())
+	_, calls, _ := h.recorded()
+	require.Empty(t, calls)
+}

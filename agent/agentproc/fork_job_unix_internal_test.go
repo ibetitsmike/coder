@@ -109,7 +109,7 @@ func forkRelease(t *testing.T, gate string) {
 	require.NoError(t, os.WriteFile(gate, []byte("go\n"), 0o600))
 }
 
-var forkJobFields = []string{"shell", "pid", "signal", "descendants_running", "detached", "tracking"}
+var forkJobFields = []string{"shell", "pid", "signal", "descendants_running", "detached", "tracking", "log"}
 
 func TestForkJobWithoutShellIsUnchanged(t *testing.T) {
 	t.Parallel()
