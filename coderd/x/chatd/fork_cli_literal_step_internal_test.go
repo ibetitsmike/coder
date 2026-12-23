@@ -362,10 +362,24 @@ func TestForkCLILiteralStepBesideScript(t *testing.T) {
 	require.ElementsMatch(t, []string{"read /tmp/a.txt", "start " + forkCLIScriptCommand}, conn.recorded())
 }
 
-// forkCLIPlatformConn is the connection of an agent whose platform has no
-// tool bridge: its bridged route answers 501.
+// forkCLIPlatformConn is the connection of a current agent whose platform
+// has no tool bridge: its bridged route answers 501, and its jobs run with
+// bash and keep a log.
 type forkCLIPlatformConn struct {
 	forkCLIScriptParityConn
+}
+
+func (c forkCLIPlatformConn) StartProcess(ctx context.Context, req workspacesdk.StartProcessRequest) (workspacesdk.StartProcessResponse, error) {
+	resp, err := c.forkCLIScriptParityConn.StartProcess(ctx, req)
+	resp.Shell = forkclitool.ShellBash
+	return resp, err
+}
+
+func (c forkCLIPlatformConn) ProcessOutput(ctx context.Context, id string, opts *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+	resp, err := c.forkCLIScriptParityConn.ProcessOutput(ctx, id, opts)
+	resp.Shell = forkclitool.ShellBash
+	resp.Log = &workspacesdk.ForkJobLog{Path: "/tmp/p1.log"}
+	return resp, err
 }
 
 func (forkCLIPlatformConn) ForkDialBridgedProcess(context.Context) (*websocket.Conn, error) {
