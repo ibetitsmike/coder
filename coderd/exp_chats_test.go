@@ -11158,6 +11158,7 @@ func TestChatOpenAIResponsesWebSearch(t *testing.T) {
 			// the generation attempt, the stream never relays its parts.
 			streamedResultSeen := make(chan struct{})
 			var requestIncludes atomic.Pointer[[]string]
+			var requestToolTypes atomic.Pointer[[]string]
 			followUpBody := make(chan []byte, 1)
 			baseURL := chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
 				if !req.Stream {
@@ -11176,6 +11177,11 @@ func TestChatOpenAIResponsesWebSearch(t *testing.T) {
 				if err := json.Unmarshal(req.RawBody, &body); err == nil {
 					requestIncludes.Store(&body.Include)
 				}
+				toolTypes := make([]string, 0, len(req.Tools))
+				for _, tool := range req.Tools {
+					toolTypes = append(toolTypes, tool.Type)
+				}
+				requestToolTypes.Store(&toolTypes)
 				chunks := make(chan chattest.OpenAIChunk)
 				go func() {
 					defer close(chunks)
@@ -11253,7 +11259,11 @@ func TestChatOpenAIResponsesWebSearch(t *testing.T) {
 				require.True(t, result.ProviderExecuted)
 				require.Equal(t, tt.wantError, result.IsError)
 				require.JSONEq(t, tt.wantResult, string(result.Result))
-				require.Equal(t, tt.wantFound, foundURLs)
+				// Fork #729: ordinary chats send no web_search tool, so the
+				// request does not ask for the found pages and the fake
+				// sends none. TestForkCLIStoredWebSearchSources covers the
+				// sources an old chat stored.
+				require.Empty(t, foundURLs)
 			}
 			isWebSearchPart := func(part codersdk.ChatMessagePart, partType codersdk.ChatMessagePartType) bool {
 				return part.Type == partType && part.ToolName == "web_search" && part.ToolCallID == webSearchID
@@ -11301,7 +11311,10 @@ func TestChatOpenAIResponsesWebSearch(t *testing.T) {
 
 			includes := requestIncludes.Load()
 			require.NotNil(t, includes, "the provider did not receive the streaming request")
-			require.Contains(t, *includes, "web_search_call.action.sources")
+			require.NotContains(t, *includes, "web_search_call.action.sources")
+			toolTypes := requestToolTypes.Load()
+			require.NotNil(t, toolTypes)
+			require.NotContains(t, *toolTypes, "web_search", "fork #729: ordinary chats send no web_search tool")
 
 			// Reloading the conversation reads the persisted rows.
 			messages, err := client.GetChatMessages(ctx, chat.ID, nil)
