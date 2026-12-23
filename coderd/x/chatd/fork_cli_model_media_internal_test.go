@@ -12,6 +12,7 @@ import (
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
+	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/xerrors"
 
@@ -532,5 +533,40 @@ func TestForkModelMediaLimitViewedImages(t *testing.T) {
 		messages := forkModelMediaTurn("a", forkAttachFileToolName, `{"ok":true}`)
 		out := limitViewedImages(messages, nil, nil)
 		require.Same(t, &messages[0], &out[0])
+	})
+
+	// A caller-supplied view_image owns the name while fork-view-image is
+	// off. Its results stay, but they count toward the image limit, so an
+	// attached image still gets dropped, in the prompt and in compaction.
+	t.Run("DynamicViewImage", func(t *testing.T) {
+		t.Parallel()
+		db, ps := dbtestutil.NewDB(t)
+		server := newInternalTestServer(t, db, ps)
+		ctx := chatdTestContext(t)
+		user, org, modelConfig := seedInternalChatDeps(t, db)
+		chat, err := server.CreateChat(ctx, CreateOptions{OrganizationID: org.ID, OwnerID: user.ID, Title: "view", ModelConfigID: modelConfig.ID, InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("hello")}})
+		require.NoError(t, err)
+		require.NoError(t, WaitUntilIdleForTest(ctx, server))
+		chat.DynamicTools = pqtype.NullRawMessage{RawMessage: json.RawMessage(`[{"name":"view_image"}]`), Valid: true}
+		require.True(t, server.dynamicToolOwnsViewImage(chat, nil))
+
+		prompt := turn("attach", forkAttachFileToolName, media(10, "image/png", "attach"))
+		for i := range maxImagesInPrompt {
+			prompt = append(prompt, turn(fmt.Sprint(i), viewImageToolName, media(10, "image/png", fmt.Sprint("view ", i)))...)
+		}
+		original := prompt
+		model := routedModel("anthropic", "anthropic")
+		_, err = server.appendForkTools(ctx, nil, chat, chat.LastModelConfigID, forkToolsWithModel(model, &prompt, nil))
+		require.NoError(t, err)
+		compaction := server.limitViewedImagesForModel(chat, nil, original, model)
+		for name, out := range map[string][]fantasy.Message{"prompt": prompt, "compaction": compaction} {
+			got, ok := text(out[1])
+			require.True(t, ok, "the %s keeps the attached image", name)
+			require.Equal(t, forkAttachedFileDroppedNote+"\n\nattach", got)
+			for i := 1; i <= maxImagesInPrompt; i++ {
+				_, ok := text(out[2*i+1])
+				require.False(t, ok, "the %s drops view_image result %d", name, i-1)
+			}
+		}
 	})
 }

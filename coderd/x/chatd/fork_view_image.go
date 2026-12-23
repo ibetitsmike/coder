@@ -480,10 +480,18 @@ func (p *Server) dynamicToolOwnsViewImage(chat database.Chat, policy *customAgen
 // the turn's, such as a compaction override. The override can have a lower
 // view_image size limit than the chat model.
 func (p *Server) limitViewedImagesForModel(chat database.Chat, policy *customAgentToolPolicy, messages []fantasy.Message, model chatprovider.Model) []fantasy.Message {
+	return limitPromptImages(messages, nil, &model, p.promptViewTool(chat, policy))
+}
+
+// promptViewTool returns the tool name whose results limitPromptImages bounds
+// as viewed images. A caller-supplied view_image owns the name while
+// fork-view-image is off, and its results are not viewed images, so the name
+// is empty then. Attached images stay bounded either way.
+func (p *Server) promptViewTool(chat database.Chat, policy *customAgentToolPolicy) string {
 	if p.dynamicToolOwnsViewImage(chat, policy) {
-		return messages
+		return ""
 	}
-	return limitViewedImages(messages, nil, &model)
+	return viewImageToolName
 }
 
 // limitViewedImages keeps the newest view_image results of messages as images,
@@ -502,6 +510,13 @@ func (p *Server) limitViewedImagesForModel(chat database.Chat, policy *customAge
 // An attach_file result that forkResultMedia delivered as media counts as a
 // viewed image, with its own notes.
 func limitViewedImages(messages, pending []fantasy.Message, model *chatprovider.Model) []fantasy.Message {
+	return limitPromptImages(messages, pending, model, viewImageToolName)
+}
+
+// limitPromptImages is limitViewedImages with viewTool as the name of the
+// view_image tool. With an empty viewTool, no view_image result is bounded and
+// each one counts as other media, but attached images stay bounded.
+func limitPromptImages(messages, pending []fantasy.Message, model *chatprovider.Model, viewTool string) []fantasy.Message {
 	sizeLimit := -1
 	if model != nil {
 		sizeLimit, _ = viewImageSizeLimit(*model)
@@ -537,7 +552,7 @@ func limitViewedImages(messages, pending []fantasy.Message, model *chatprovider.
 				continue
 			}
 			media, isMedia := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentMedia](result.Output)
-			if tool := callTools[result.ToolCallID]; i < n && (tool == viewImageToolName || (tool == forkAttachFileToolName && isMedia)) {
+			if tool := callTools[result.ToolCallID]; i < n && ((viewTool != "" && tool == viewTool) || (tool == forkAttachFileToolName && isMedia)) {
 				results = append(results, position{i, j, tool})
 			} else if isMedia {
 				otherBytes += base64DecodedLen(media.Data)
