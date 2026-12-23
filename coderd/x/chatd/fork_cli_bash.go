@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -60,7 +61,36 @@ const (
 	// names `coder tool` and whose agent started it without the bridge.
 	forkCLIScriptNoBridgeNote = "The workspace agent could not open the tool bridge for this command, " +
 		"so its `coder tool` calls fail. Try the call again."
+	// forkCLIScriptJobReadTimeout bounds the read of the job of a bash call
+	// whose execute result read none, such as a background call.
+	forkCLIScriptJobReadTimeout = 5 * time.Second
 )
+
+// forkCLIStartLevel is a set of features of a process start, newest
+// first. An agent that cannot parse a bridged start closes the stream
+// before it starts anything, so the start steps down one level and is
+// tried again, and the step remembers the level for the connection.
+type forkCLIStartLevel int
+
+const (
+	// forkCLIStartShell names bash as the shell, so the agent runs the
+	// command as a job with a log (#723).
+	forkCLIStartShell forkCLIStartLevel = iota
+	// forkCLIStartPlain is the start of the first bridge version.
+	// #726 adds the next level, with `cwd` and the attachment fields.
+	forkCLIStartPlain
+	// forkCLIStartLevels counts the levels.
+	forkCLIStartLevels
+)
+
+// apply returns req with the features of level l.
+func (l forkCLIStartLevel) apply(req workspacesdk.StartProcessRequest) workspacesdk.StartProcessRequest {
+	req.Shell = ""
+	if l <= forkCLIStartShell {
+		req.Shell = forkclitool.ShellBash
+	}
+	return req
+}
 
 // forkCLIUnbridged tells why an agent connection runs bash without the
 // bridge. The zero value is a connection that bridges or was not asked.
@@ -116,7 +146,7 @@ var forkCLIScriptDefaultLimits = forkclitool.Limits{
 
 // forkCLIScriptRuntime runs the bash calls that admitShell admits as a
 // script. Without it such a call is refused. Only tests set it. A runtime
-// belongs to one turn.
+// belongs to one step.
 type forkCLIScriptRuntime struct {
 	// Dispatcher runs the script's tool calls. The step fills in the
 	// scope, hooks and telemetry of each bash call.
@@ -130,10 +160,49 @@ type forkCLIScriptRuntime struct {
 	Journal *forkCLIJournalScope
 
 	mu sync.Mutex
-	// unbridged holds the agent connections of the step that answered a
-	// bridged start with the bridge unsupported, so later bash calls on
-	// the same connection skip the dial. A new connection asks again.
-	unbridged map[workspacesdk.AgentConn]forkCLIUnbridged
+	// agents holds what the bash calls of the step found out about each
+	// agent connection, so later calls on the same connection skip the
+	// dial or the levels it refused. A new connection asks again. What
+	// holds for the agent run beyond the step is in forkCLIAgentMemory.
+	agents map[workspacesdk.AgentConn]forkCLIAgentStart
+}
+
+// forkCLIAgentStart is what a step knows about the starts of one agent
+// connection.
+type forkCLIAgentStart struct {
+	// unbridged is why the connection runs bash without the bridge, once
+	// probed is set.
+	unbridged forkCLIUnbridged
+	probed    bool
+	// level is the newest start level the agent did not refuse.
+	level forkCLIStartLevel
+	// noted holds the job notes a bash call of the step already showed.
+	noted forkCLIJobNote
+}
+
+// forkCLIJobNote is a job note that a chat shows once per agent run, or
+// once per connection in a step when the agent run is not known.
+type forkCLIJobNote uint8
+
+const (
+	forkCLIJobNoteLegacy forkCLIJobNote = 1 << iota
+	forkCLIJobNoteSh
+	forkCLIJobNoteNoLog
+)
+
+// firstNote reports whether no bash call of the step showed note n on conn
+// yet, and records that one did. A connection that cannot be remembered
+// gets every note.
+func (r *forkCLIScriptRuntime) firstNote(conn workspacesdk.AgentConn, n forkCLIJobNote) bool {
+	if !forkCLIConnKeyable(conn) {
+		return true
+	}
+	var first bool
+	r.update(conn, func(a *forkCLIAgentStart) {
+		first = a.noted&n == 0
+		a.noted |= n
+	})
+	return first
 }
 
 // unbridgedOn returns why conn runs bash without the bridge, and false
@@ -144,20 +213,48 @@ func (r *forkCLIScriptRuntime) unbridgedOn(conn workspacesdk.AgentConn) (forkCLI
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	u, ok := r.unbridged[conn]
-	return u, ok
+	a, ok := r.agents[conn]
+	return a.unbridged, ok && a.probed
 }
 
 func (r *forkCLIScriptRuntime) rememberUnbridged(conn workspacesdk.AgentConn, u forkCLIUnbridged) {
+	r.update(conn, func(a *forkCLIAgentStart) {
+		a.unbridged, a.probed = u, true
+	})
+}
+
+// levelOn returns the start level of the bridged starts on conn.
+func (r *forkCLIScriptRuntime) levelOn(conn workspacesdk.AgentConn) forkCLIStartLevel {
+	if !forkCLIConnKeyable(conn) {
+		return forkCLIStartShell
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.agents[conn].level
+}
+
+// rememberLevel records that conn took a start of level l. The level only
+// steps down.
+func (r *forkCLIScriptRuntime) rememberLevel(conn workspacesdk.AgentConn, l forkCLIStartLevel) {
+	r.update(conn, func(a *forkCLIAgentStart) {
+		if l > a.level {
+			a.level = l
+		}
+	})
+}
+
+func (r *forkCLIScriptRuntime) update(conn workspacesdk.AgentConn, f func(*forkCLIAgentStart)) {
 	if !forkCLIConnKeyable(conn) {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.unbridged == nil {
-		r.unbridged = make(map[workspacesdk.AgentConn]forkCLIUnbridged)
+	if r.agents == nil {
+		r.agents = make(map[workspacesdk.AgentConn]forkCLIAgentStart)
 	}
-	r.unbridged[conn] = u
+	a := r.agents[conn]
+	f(&a)
+	r.agents[conn] = a
 }
 
 // forkCLIConnKeyable reports whether conn can key a map without a panic.
@@ -244,7 +341,7 @@ func (s *taskStarter) forkCLIScriptContext(
 	var literals []string
 	discoveries := 0
 	for _, call := range allowed {
-		if turn.isLiteralCall(call) {
+		if turn.isStepCall(call) {
 			literals = append(literals, call.ToolCallID)
 		}
 		if turn.isDiscoveryCall(call) {
@@ -321,6 +418,11 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 		}
 	case forkCLIForegroundLiteral, forkCLIForegroundBootstrap:
 		return st.runLiteral(ctx, call)
+	case forkCLIForegroundControl:
+		if !st.turn.snap.steppedControl(decision) {
+			return fantasy.NewTextErrorResponse("bash is not available in this chat yet")
+		}
+		return st.runLiteral(ctx, call)
 	case forkCLIForegroundDiscovery:
 		return st.runDiscovery(ctx, call)
 	case forkCLIForegroundRejected:
@@ -358,7 +460,7 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	}
 	starter := &forkCLIScriptStarter{
 		ctx:        scriptCtx,
-		runtime:    st.turn.script,
+		facts:      newForkCLIAgentFacts(st.turn.script, &st.s.server.forkCLIAgents, binding, st.prepared.Chat.ID),
 		dispatcher: st.dispatcher(binding, id, call.ID),
 		ttl:        forkCLIScriptTTL(input),
 		journal:    journal,
@@ -402,24 +504,38 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	}
 
 	result, parsed := forkCLIScriptResult(resp)
-	running := !parsed || result.BackgroundProcessID != ""
+	descendants := starter.descendantsRunning()
+	running := !parsed || result.BackgroundProcessID != "" || descendants
+	var notes []string
 	if bridge != nil && bridge.Bridged() {
 		if report.Err != nil && running {
 			st.kill(ctx, binding.conn, bridge.ProcessID())
 		}
-		if parsed && result.BackgroundProcessID != "" {
-			resp = forkCLIScriptNote(resp, result, forkCLIScriptHandoffNote)
+		if parsed && (result.BackgroundProcessID != "" || descendants) {
+			notes = append(notes, forkCLIScriptHandoffNote)
 		}
 	}
 	if parsed && strings.Contains(input.Command, "coder tool") {
 		switch {
 		case unbridged != forkCLIBridged:
-			resp = forkCLIScriptNote(resp, result, unbridged.note())
+			notes = append(notes, unbridged.note())
 		case bridge != nil && bridge.Replayed():
-			resp = forkCLIScriptNote(resp, result, forkCLIScriptReplayedNote)
+			notes = append(notes, forkCLIScriptReplayedNote)
 		case bridge != nil && !bridge.Bridged():
-			resp = forkCLIScriptNote(resp, result, forkCLIScriptNoBridgeNote)
+			notes = append(notes, forkCLIScriptNoBridgeNote)
 		}
+	}
+	if parsed {
+		job := starter.result(ctx, binding.conn)
+		if job != nil {
+			notes = append(notes, job.notes(result, starter.facts.firstNote, func(name string) string {
+				return forkCLIToolRef(st.prepared, name)
+			})...)
+			if !job.shown(result) {
+				job = nil
+			}
+		}
+		resp = forkCLIScriptRespond(resp, result, job, notes)
 	}
 	resp = forkCLIBashWithRefs(ctx, st.chatFile, resp, report.Attachments)
 
@@ -541,18 +657,155 @@ func forkCLIScriptResult(resp fantasy.ToolResponse) (chattool.ExecuteResult, boo
 	return result, true
 }
 
-// forkCLIScriptNote returns result with note added to its notes, or resp
-// when result does not encode.
-func forkCLIScriptNote(resp fantasy.ToolResponse, result chattool.ExecuteResult, note string) fantasy.ToolResponse {
-	if result.Note != "" {
-		result.Note += "\n"
+// forkCLIToolRef is how a note names the tool name: as the model calls it
+// when the turn offers it, and as its `coder tool` command otherwise.
+func forkCLIToolRef(prepared turnEnvironment, name string) string {
+	for _, tool := range prepared.Tools {
+		if tool.Info().Name != name {
+			continue
+		}
+		if len(prepared.ActiveTools) == 0 || slices.Contains(prepared.ActiveTools, name) {
+			return name
+		}
 	}
-	result.Note += note
-	data, err := json.Marshal(result)
+	return "`coder tool " + name + "`"
+}
+
+// forkCLIBashResult is the result of a script bash call: the execute
+// result, the job that ran the command, when the result shows it, and the
+// files its calls stored.
+type forkCLIBashResult struct {
+	chattool.ExecuteResult
+	Job         *forkCLIBashJob  `json:"job,omitempty"`
+	Attachments []forkCLIBashRef `json:"attachments,omitempty"`
+}
+
+// forkCLIScriptRespond returns result with job and with notes added to its
+// notes, resp when there is nothing to add, or resp when the result does
+// not encode.
+func forkCLIScriptRespond(resp fantasy.ToolResponse, result chattool.ExecuteResult, job *forkCLIBashJob, notes []string) fantasy.ToolResponse {
+	if job == nil && len(notes) == 0 {
+		return resp
+	}
+	if result.Note != "" {
+		notes = append([]string{result.Note}, notes...)
+	}
+	result.Note = strings.Join(notes, "\n")
+	data, err := json.Marshal(forkCLIBashResult{ExecuteResult: result, Job: job})
 	if err != nil {
 		return resp
 	}
 	return fantasy.NewTextResponse(string(data))
+}
+
+// forkCLIBashJob is the job of a bash call as its result shows it. Shell
+// is always set: "bash", or "sh" when the agent found no bash or is too
+// old to say.
+type forkCLIBashJob struct {
+	ProcessID          string                   `json:"process_id"`
+	Shell              string                   `json:"shell"`
+	PID                int                      `json:"pid,omitempty"`
+	Signal             string                   `json:"signal,omitempty"`
+	Tracking           string                   `json:"tracking,omitempty"`
+	DescendantsRunning bool                     `json:"descendants_running,omitempty"`
+	Detached           bool                     `json:"detached,omitempty"`
+	Log                *workspacesdk.ForkJobLog `json:"log,omitempty"`
+
+	// observed is set when an output read reported the job.
+	observed bool
+	// legacy is set when the agent reported no shell: it is from before
+	// #723, ran the command with sh and kept no log.
+	legacy bool
+}
+
+const (
+	forkCLIScriptLegacyNote = "This workspace agent is older than this server: it ran the command with sh " +
+		"and kept no log, so only the output in this result is kept. A restart of the workspace updates the agent."
+	forkCLIScriptShNote    = "The workspace has no bash on its PATH, so the command ran with sh."
+	forkCLIScriptNoLogNote = "This workspace agent keeps no log of the command, so only the output in this result is kept. " +
+		"A restart of the workspace updates the agent."
+	forkCLIScriptEvictedNote = "The log of this command was removed to make room for newer logs, " +
+		"so only the output in this result is kept."
+	forkCLIScriptDetachedNote = "Work the command started left its process group and still held its output " +
+		"when the group ended. That work is not tracked, so stopping the job does not stop it."
+)
+
+// shown reports whether the result of the job's bash call shows the job:
+// when the call went to the background or truncated its output, or the job
+// is not a plain bash run with a whole log.
+func (j *forkCLIBashJob) shown(result chattool.ExecuteResult) bool {
+	return result.BackgroundProcessID != "" || result.Truncated != nil ||
+		j.Shell == forkclitool.ShellSh || j.Signal != "" || j.DescendantsRunning || j.Detached ||
+		(j.Log != nil && j.Log.Cut != "")
+}
+
+// notes returns the notes of a job that ran with sh or kept less than all
+// of its output, the log of an output the result truncated, and the work
+// the job left running. first reports whether the chat has not shown a
+// note on the agent yet, and the legacy, sh and no log notes show
+// once, except that the lack of a log is said again for a result that
+// needs it. tool names a tool in a note.
+func (j *forkCLIBashJob) notes(result chattool.ExecuteResult, first func(forkCLIJobNote) bool, tool func(string) string) []string {
+	wantsLog := result.Truncated != nil || result.BackgroundProcessID != ""
+	var notes []string
+	if j.legacy {
+		switch {
+		case first(forkCLIJobNoteLegacy):
+			notes = append(notes, forkCLIScriptLegacyNote)
+		case wantsLog:
+			notes = append(notes, forkCLIScriptNoLogNote)
+		}
+		return notes
+	}
+	if j.Shell == forkclitool.ShellSh && first(forkCLIJobNoteSh) {
+		notes = append(notes, forkCLIScriptShNote)
+	}
+	switch log := j.Log; {
+	case !j.observed:
+	case log == nil:
+		if first(forkCLIJobNoteNoLog) || wantsLog {
+			notes = append(notes, forkCLIScriptNoLogNote)
+		}
+	case log.Cut == workspacesdk.ForkJobLogCutEvicted:
+		notes = append(notes, forkCLIScriptEvictedNote)
+	case log.Cut != "" && log.Path == "":
+		notes = append(notes, "No log of this command was kept because "+forkCLIJobLogCutReason(log.Cut)+
+			", so only the output in this result is kept.")
+	case log.Cut != "":
+		notes = append(notes, "The log at "+log.Path+" stopped taking output because "+forkCLIJobLogCutReason(log.Cut)+
+			". It holds what the command wrote before then.")
+	case result.Truncated != nil && log.Path != "":
+		notes = append(notes, "The output in this result is truncated. The log at "+log.Path+
+			" holds all of it: read the part you need with tail or grep.")
+	}
+	if j.DescendantsRunning {
+		notes = append(notes, "The shell exited, but processes it started still run. "+
+			tool("process_output")+" with process_id "+j.ProcessID+" reads their output, and "+
+			tool("process_signal")+" stops them.")
+	}
+	if j.Detached {
+		notes = append(notes, forkCLIScriptDetachedNote)
+	}
+	return notes
+}
+
+// forkCLIJobLogCutReason says why a job log stopped taking output.
+func forkCLIJobLogCutReason(cut string) string {
+	switch cut {
+	case workspacesdk.ForkJobLogCutJobBytes:
+		return "the command wrote more than a log holds"
+	case workspacesdk.ForkJobLogCutJobLines:
+		return "the command wrote more lines than a log holds"
+	case workspacesdk.ForkJobLogCutChatQuota:
+		return "the logs of this chat reached their quota"
+	case workspacesdk.ForkJobLogCutAgentQuota:
+		return "the logs on this workspace reached their quota"
+	case workspacesdk.ForkJobLogCutLowDisk:
+		return "the workspace disk is low on free space"
+	case workspacesdk.ForkJobLogCutWriteFailed:
+		return "the workspace agent could not write it"
+	}
+	return "the workspace agent stopped it"
 }
 
 // forkCLIScriptTTL is the grant lifetime of a bash call: its foreground
@@ -582,12 +835,13 @@ type forkCLIScriptStarter struct {
 	// the foreground threshold does not end tool access before Close. The
 	// start itself is bounded by the context execute starts the process
 	// with.
-	ctx        context.Context
-	runtime    *forkCLIScriptRuntime
+	ctx context.Context
+	// facts is what the step and the server know about the agent.
+	facts      forkCLIAgentFacts
 	dispatcher *forkCLIDispatcher
 	ttl        time.Duration
 	limits     forkclitool.Limits
-	// journal claims the script's calls. It is nil when the turn does not
+	// journal claims the script's calls. It is nil when the step does not
 	// journal them.
 	journal *forkCLIJournalScope
 
@@ -596,18 +850,27 @@ type forkCLIScriptStarter struct {
 	bridge  *forkCLIBridge
 	// unbridged is why the process started without the bridge.
 	unbridged forkCLIUnbridged
+	// processID and shell are the ID of the started process and the shell
+	// its start reported.
+	processID string
+	shell     string
+	// job is what the last output read of the process reported.
+	job *workspacesdk.ForkProcessJob
 }
 
 // start starts the process. An agent that cannot bridge gets the process
 // without tool access, but only when that is the answer to the first
-// start, and the turn remembers it for the connection. After an error that
+// start, and the step remembers it for the connection, and the server for
+// the agent run when the binding names one. After an error that
 // leaves the start unknown it tries again with the same tool call ID, so
 // the agent either starts the process or reports the earlier start, and it
 // never starts the process another way. A refusal is not tried again: the
-// agent started nothing. An agent of another bridge version refuses with a
-// typed version_mismatch before it claims the tool call ID, so it counts
-// as an agent that cannot bridge. The dial, the handshake and the retries
-// end with ctx, which is the foreground threshold of a foreground call. A
+// agent started nothing. A start the agent could not parse is the one
+// exception: it steps down a start level, as forkCLIStartLevel says. An
+// agent of another bridge version refuses with a typed version_mismatch
+// before it claims the tool call ID, so it counts as an agent that cannot
+// bridge. The dial, the handshake and the retries end with ctx, which is
+// the foreground threshold of a foreground call. A
 // background call has no threshold, so its start gets the default one.
 func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.AgentConn, req workspacesdk.StartProcessRequest) (workspacesdk.StartProcessResponse, error) {
 	r.mu.Lock()
@@ -616,13 +879,13 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 		return workspacesdk.StartProcessResponse{}, xerrors.New("the bash call already started its process")
 	}
 	r.started = true
-	if u, ok := r.runtime.unbridgedOn(conn); ok {
+	if u, ok := r.facts.unbridged(); ok {
 		r.unbridged = u
-		return conn.StartProcess(ctx, req)
+		return r.startPlain(ctx, conn, req)
 	}
 	bridged, ok := conn.(workspacesdk.ForkBridgedConn)
 	if !ok {
-		return conn.StartProcess(ctx, req)
+		return r.startPlain(ctx, conn, req)
 	}
 	startCtx := ctx
 	if _, ok := ctx.Deadline(); !ok {
@@ -630,37 +893,112 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 		startCtx, cancel = context.WithTimeout(ctx, forkCLIShellAsyncAfterDefault)
 		defer cancel()
 	}
-	for attempt := 0; ; attempt++ {
+	level := r.facts.level()
+	for attempt := 0; ; {
 		bridge, err := startForkCLIBridge(r.ctx, startCtx, forkCLIBridgeRequest{
 			Conn:       bridged,
 			Dispatcher: r.dispatcher,
-			Process:    req,
+			Process:    level.apply(req),
 			TTL:        r.ttl,
 			Limits:     r.limits,
 			Journal:    r.journal,
 		})
 		if err == nil {
 			r.bridge = bridge
-			return workspacesdk.StartProcessResponse{ID: bridge.ProcessID(), Started: true}, nil
+			r.processID, r.shell = bridge.ProcessID(), bridge.Shell()
+			return workspacesdk.StartProcessResponse{ID: bridge.ProcessID(), Started: true, Shell: bridge.Shell()}, nil
+		}
+		// An agent that could not parse the start started nothing, so a
+		// start with fewer features is not a second attempt.
+		var unread *forkCLIBridgeUnreadError
+		if errors.As(err, &unread) && level+1 < forkCLIStartLevels && startCtx.Err() == nil {
+			level++
+			r.facts.rememberLevel(level)
+			r.dispatcher.Logger.Debug(r.ctx, "step down the bridged start of a bash call",
+				slog.F("process_id", r.dispatcher.Scope.ProcessID), slog.F("level", int(level)), slog.Error(err))
+			continue
 		}
 		var refusal *forkclitool.Error
 		switch {
 		case errors.Is(err, errForkCLIBridgeUnsupported) && attempt == 0:
 			r.unbridged = forkCLIUnbridgedOf(err)
-			r.runtime.rememberUnbridged(conn, r.unbridged)
-			return conn.StartProcess(ctx, req)
+			r.facts.rememberUnbridged(r.unbridged)
+			return r.startPlain(ctx, conn, req)
 		case errors.Is(err, errForkCLIBridgeUnsupported), errors.Is(err, errForkCLIBridgeJournal), errors.As(err, &refusal),
 			startCtx.Err() != nil, attempt+1 >= forkCLIScriptStartAttempts:
 			return workspacesdk.StartProcessResponse{}, err
 		}
+		attempt++
 		r.dispatcher.Logger.Debug(r.ctx, "retry the bridged start of a bash call",
-			slog.F("process_id", r.dispatcher.Scope.ProcessID), slog.F("attempt", attempt+1), slog.Error(err))
+			slog.F("process_id", r.dispatcher.Scope.ProcessID), slog.F("attempt", attempt), slog.Error(err))
 	}
 }
 
+// startPlain starts the process without the bridge, with bash as the
+// shell. An agent from before #723 ignores the shell and reports none.
+func (r *forkCLIScriptStarter) startPlain(ctx context.Context, conn workspacesdk.AgentConn, req workspacesdk.StartProcessRequest) (workspacesdk.StartProcessResponse, error) {
+	resp, err := conn.StartProcess(ctx, forkCLIStartShell.apply(req))
+	if err == nil {
+		r.processID, r.shell = resp.ID, resp.Shell
+	}
+	return resp, err
+}
+
+// observe records the job an output read of process id reported.
+func (r *forkCLIScriptStarter) observe(id string, job workspacesdk.ForkProcessJob) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if id == r.processID {
+		r.job = &job
+	}
+}
+
+// descendantsRunning reports whether the last output read of the started
+// process found its shell exited while processes it started still run.
+func (r *forkCLIScriptStarter) descendantsRunning() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.job != nil && r.job.DescendantsRunning
+}
+
+// result returns the job of the started process, or nil when nothing
+// started. When no output read reported the job, as for a background
+// call, it reads the job once from conn, unless the agent reported no
+// shell and so has no job to report.
+func (r *forkCLIScriptStarter) result(ctx context.Context, conn workspacesdk.AgentConn) *forkCLIBashJob {
+	r.mu.Lock()
+	id, shell, observed := r.processID, r.shell, r.job
+	r.mu.Unlock()
+	if id == "" {
+		return nil
+	}
+	if observed == nil && shell != "" {
+		readCtx, cancel := context.WithTimeout(ctx, forkCLIScriptJobReadTimeout)
+		resp, err := conn.ProcessOutput(readCtx, id, nil)
+		cancel()
+		if err == nil {
+			observed = &resp.ForkProcessJob
+		}
+	}
+	job := &forkCLIBashJob{ProcessID: id, Shell: shell}
+	if observed != nil {
+		job.observed = true
+		if job.Shell == "" {
+			job.Shell = observed.Shell
+		}
+		job.PID, job.Signal, job.Tracking = observed.PID, observed.Signal, observed.Tracking
+		job.DescendantsRunning, job.Detached, job.Log = observed.DescendantsRunning, observed.Detached, observed.Log
+	}
+	if job.Shell == "" {
+		job.Shell, job.legacy = forkclitool.ShellSh, true
+	}
+	return job
+}
+
 // forkCLIScriptConn is the agent connection execute sees for a script
-// bash call. Only StartProcess differs, so execute reads the output and
-// hands the command off as it does for its own calls.
+// bash call. StartProcess goes through the starter, and ProcessOutput
+// also tells the starter the job, so execute reads the output and hands
+// the command off as it does for its own calls.
 type forkCLIScriptConn struct {
 	workspacesdk.AgentConn
 	starter *forkCLIScriptStarter
@@ -668,6 +1006,21 @@ type forkCLIScriptConn struct {
 
 func (c forkCLIScriptConn) StartProcess(ctx context.Context, req workspacesdk.StartProcessRequest) (workspacesdk.StartProcessResponse, error) {
 	return c.starter.start(ctx, c.AgentConn, req)
+}
+
+func (c forkCLIScriptConn) ProcessOutput(ctx context.Context, id string, opts *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+	resp, err := c.AgentConn.ProcessOutput(ctx, id, opts)
+	if err == nil {
+		c.starter.observe(id, resp.ForkProcessJob)
+		if resp.Running && resp.DescendantsRunning && resp.ExitCode != nil {
+			// The shell exited and processes it started still run. The
+			// job stays running, but execute waits for the shell, so it
+			// returns the exit code and the output now, and the result
+			// shows the job.
+			resp.Running = false
+		}
+	}
+	return resp, err
 }
 
 // forkPostToolUseResults runs the post tool use hooks of a step's results

@@ -180,18 +180,6 @@ const getMergedTool = (
 	return tool;
 };
 
-const getStableList = (tools: readonly MergedTool[]): readonly MergedTool[] => {
-	const cached = cachedLists.get(tools[0]);
-	if (
-		cached?.length === tools.length &&
-		cached.every((tool, index) => tool === tools[index])
-	) {
-		return cached;
-	}
-	cachedLists.set(tools[0], tools);
-	return tools;
-};
-
 /** Groups the calls by the bash call that made them, in start order. */
 export const getNestedToolsByCall = (
 	calls: Iterable<TypesGen.ChatNestedCall>,
@@ -212,47 +200,250 @@ export const getNestedToolsByCall = (
 		tools.push(getMergedTool(call, mcpServers));
 		byCall.set(key, tools);
 	}
-	return new Map(
-		Array.from(byCall, ([key, tools]) => [key, getStableList(tools)]),
-	);
+	return byCall;
 };
 
 /** Each tool, followed by the tools that it called. */
 export const withNestedTools = (tools: readonly MergedTool[]): MergedTool[] =>
 	tools.flatMap((tool) => [tool, ...(tool.forkNestedCalls ?? [])]);
 
-const attachNestedTools = (
-	entry: ParsedMessageEntry,
-	nestedTools: NestedToolsByCall,
-): ParsedMessageEntry => {
-	const { message, parsed } = entry;
-	const getNested = ({ id }: MergedTool) =>
-		nestedTools.get(getBashCallKey(message.id, id));
-	if (!parsed.tools.some(getNested)) {
-		return entry;
-	}
-	const cached = cachedEntries.get(entry);
-	if (
-		cached?.parsed.tools.every(
-			(tool) => tool.forkNestedCalls === getNested(tool),
-		)
-	) {
+const isSameList = (
+	a: readonly MergedTool[],
+	b: readonly MergedTool[] | undefined,
+): boolean =>
+	a.length === b?.length && a.every((tool, index) => tool === b[index]);
+
+const getStableList = (tools: readonly MergedTool[]): readonly MergedTool[] => {
+	const cached = cachedLists.get(tools[0]);
+	if (cached && isSameList(tools, cached)) {
 		return cached;
 	}
-	const tools = parsed.tools.map((tool) => {
-		const forkNestedCalls = getNested(tool);
-		return forkNestedCalls ? { ...tool, forkNestedCalls } : tool;
+	cachedLists.set(tools[0], tools);
+	return tools;
+};
+
+type AttachedFields = Pick<MergedTool, "forkNote" | "killedBySignal"> &
+	Partial<Pick<MergedTool, "forkNestedCalls" | "result">>;
+
+const hasFields = (tool: MergedTool, fields: AttachedFields): boolean =>
+	(Object.keys(fields) as (keyof AttachedFields)[]).every(
+		(key) => tool[key] === fields[key],
+	);
+
+const cachedCopies = new WeakMap<MergedTool, MergedTool>();
+
+/** Returns the tool, or its last copy, when it has the fields already. */
+const withFields = (tool: MergedTool, fields: AttachedFields): MergedTool => {
+	if (hasFields(tool, fields)) {
+		return tool;
+	}
+	const cached = cachedCopies.get(tool);
+	if (cached && hasFields(cached, fields)) {
+		return cached;
+	}
+	const copy = { ...tool, ...fields };
+	cachedCopies.set(tool, copy);
+	return copy;
+};
+
+/** The result of these holds all that their card shows. */
+const USER_CONTROL_TOOLS: ReadonlySet<string> = new Set([
+	"ask_user_question",
+	"propose_plan",
+]);
+
+/**
+ * Only a bash call of their own runs these, never a script. The names are
+ * those of forkCLIStandaloneCLI in coderd/x/chatd/fork_cli_catalog.go.
+ */
+const WHOLE_CALL_TOOLS: ReadonlySet<string> = new Set([
+	...USER_CONTROL_TOOLS,
+	"Task",
+	"acp_interrupt_agent",
+	"acp_message_agent",
+	"acp_spawn_agent",
+	"acp_wait_agent",
+	"advisor",
+	"archive_agent",
+	"await_workflow",
+	"consolidate_memory",
+	"create_workspace",
+	"delete_memory",
+	"interrupt_agent",
+	"list_agents",
+	"list_family_chats",
+	"list_workflows",
+	"manage_automations",
+	"message_agent",
+	"message_family_chat",
+	"new_context",
+	"notify_user",
+	"read_chat_transcript",
+	"read_memory",
+	"run_workflow",
+	"save_memory",
+	"schedule_wakeup",
+	"search_chats",
+	"spawn_agent",
+	"start_workspace",
+	"stop_workspace",
+	"wait_agent",
+	"wait_for_events",
+	"workflow_report",
+]);
+
+/**
+ * The journal drops large and old results. A bash call that ran one of the
+ * whole-call tools has the result of that tool, so a question, a plan or a
+ * link never disappears.
+ */
+const getBashResult = (nested: MergedTool, bash: MergedTool): unknown => {
+	const isDropped =
+		WHOLE_CALL_TOOLS.has(nested.name) &&
+		nested.status === "completed" &&
+		nested.result === undefined;
+	// Without the original input the card would show the questions of the
+	// result, which are the changed ones.
+	const showsChangedInput =
+		nested.name === "ask_user_question" &&
+		nested.hookRewritten &&
+		nested.args === undefined;
+	return isDropped && !showsChangedInput && !bash.isError
+		? bash.result
+		: undefined;
+};
+
+type Signals = ReadonlyMap<string, MergedTool["killedBySignal"]>;
+
+const getSignals = (tools: readonly MergedTool[]): Signals =>
+	new Map(
+		tools.flatMap(({ name, args, result }) => {
+			const input = asRecord(args);
+			const signal = input?.signal;
+			return name === "process_signal" &&
+				asRecord(result)?.success === true &&
+				(signal === "kill" || signal === "terminate")
+				? [[asString(input?.process_id), signal] as const]
+				: [];
+		}),
+	);
+
+const PROCESS_TOOLS: ReadonlySet<string> = new Set([
+	"execute",
+	"bash",
+	"process_output",
+]);
+
+/** The parser handles the signals of direct calls to direct calls only. */
+const getKilledBySignal = (
+	{ name, args, result, killedBySignal }: MergedTool,
+	signals: Signals,
+): MergedTool["killedBySignal"] => {
+	if (killedBySignal || !PROCESS_TOOLS.has(name)) {
+		return killedBySignal;
+	}
+	const output = asRecord(result);
+	return signals.get(
+		asString(output?.background_process_id) ||
+			asString(output?.process_id) ||
+			asString(asRecord(args)?.process_id),
+	);
+};
+
+type AttachContext = {
+	nestedTools: NestedToolsByCall;
+	signals: Signals;
+	isWaitingForClient: boolean;
+	isWatchPaused: boolean;
+};
+
+/** What an open bash call waits for, or nothing once it and its calls ended. */
+const getBashNote = (
+	{ name, status }: MergedTool,
+	nested: readonly MergedTool[] | undefined,
+	{ isWaitingForClient, isWatchPaused }: AttachContext,
+): string | undefined => {
+	const isRunning = name === "bash" && status === "running";
+	const notes: string[] = [];
+	if (isWaitingForClient && isRunning) {
+		notes.push("Waiting for a connected client.");
+	}
+	if (
+		isWatchPaused &&
+		(isRunning || nested?.some((call) => call.status === "running"))
+	) {
+		notes.push("Live updates are paused. They will catch up.");
+	}
+	return notes.join(" ") || undefined;
+};
+
+const attachToTool = (
+	tool: MergedTool,
+	messageId: number,
+	context: AttachContext,
+): MergedTool => {
+	const { nestedTools, signals } = context;
+	const nested = nestedTools
+		.get(getBashCallKey(messageId, tool.id))
+		?.map((call) => {
+			const bashResult = getBashResult(call, tool);
+			const isComplete =
+				bashResult !== undefined &&
+				(call.args !== undefined || USER_CONTROL_TOOLS.has(call.name));
+			return withFields(call, {
+				result: bashResult ?? call.result,
+				forkNote: isComplete && !call.hookRewritten ? undefined : call.forkNote,
+				killedBySignal: getKilledBySignal(call, signals),
+			});
+		});
+	return withFields(tool, {
+		forkNestedCalls: nested && getStableList(nested),
+		forkNote: getBashNote(tool, nested, context),
+		killedBySignal: getKilledBySignal(tool, signals),
 	});
+};
+
+const attachToEntry = (
+	entry: ParsedMessageEntry,
+	context: AttachContext,
+): ParsedMessageEntry => {
+	const { message, parsed } = entry;
+	const tools = parsed.tools.map((tool) =>
+		attachToTool(tool, message.id, context),
+	);
+	const known = [entry, cachedEntries.get(entry)].find((candidate) =>
+		isSameList(tools, candidate?.parsed.tools),
+	);
+	if (known) {
+		return known;
+	}
 	const attached = { ...entry, parsed: { ...parsed, tools } };
 	cachedEntries.set(entry, attached);
 	return attached;
 };
 
-/** Puts the nested tools on their bash call. Other entries stay the same. */
+/**
+ * Puts the nested tools on their bash call, with what they, the chat's status
+ * and the watch say about it. Other entries stay the same.
+ */
 export const forkAttachNestedTools = (
 	entries: ParsedMessageEntry[],
 	nestedTools: NestedToolsByCall,
-): ParsedMessageEntry[] =>
-	nestedTools.size === 0
-		? entries
-		: entries.map((entry) => attachNestedTools(entry, nestedTools));
+	chatStatus: TypesGen.ChatStatus | null,
+	isWatchPaused = false,
+): ParsedMessageEntry[] => {
+	const isWaitingForClient = chatStatus === "requires_action";
+	if (nestedTools.size === 0 && !isWaitingForClient && !isWatchPaused) {
+		return entries;
+	}
+	const context = {
+		nestedTools,
+		signals: getSignals([
+			...entries.flatMap(({ parsed }) => parsed.tools),
+			...Array.from(nestedTools.values()).flat(),
+		]),
+		isWaitingForClient,
+		isWatchPaused,
+	};
+	return entries.map((entry) => attachToEntry(entry, context));
+};

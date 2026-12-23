@@ -400,8 +400,12 @@ func TestForkCLILiteralStepUnbridgedHint(t *testing.T) {
 	require.Contains(t, results[2].Output, forkCLIReadFileTool)
 	require.Contains(t, results[3].Output, f.chat.ID.String())
 	require.Contains(t, results[4].Output, "--path")
+	// An agent without the bridged route also reports no shell, so a
+	// script result also says the agent ran it with sh and kept no log.
+	// The fixture's agent row has no started_at, so no step remembers
+	// that the note was shown.
 	for _, got := range results[5:] {
-		require.Equal(t, forkCLIUnbridgedOutdated.note(), got.Note)
+		require.Equal(t, forkCLIUnbridgedOutdated.note()+"\n"+forkCLIScriptLegacyNote, got.Note)
 	}
 	require.Equal(t, []string{
 		"read /tmp/a.txt",
@@ -601,7 +605,8 @@ func TestForkCLILiteralStepInterrupt(t *testing.T) {
 
 // TestForkCLILiteralStepLostLease takes the lease of a running literal
 // write_file, as a worker that found it expired would. The write's context
-// ends, the call ends uncertain, and the write never runs a second time.
+// ends and this worker ends the call uncertain. write_file is replay safe,
+// so a later worker that finds the lease expired may run it again.
 func TestForkCLILiteralStepLostLease(t *testing.T) {
 	t.Parallel()
 	conn := newForkCLIBlockingConn()
@@ -613,7 +618,7 @@ func TestForkCLILiteralStepLostLease(t *testing.T) {
 	})
 	testutil.RequireReceive(f.ctx, t, conn.started)
 	row := f.literalRow(t, chattool.WriteFileToolName)
-	require.False(t, row.ReplaySafe)
+	require.True(t, row.ReplaySafe)
 	f.takeLease(t, row)
 	require.ErrorIs(t, testutil.RequireReceive(f.ctx, t, conn.canceled), context.Canceled)
 

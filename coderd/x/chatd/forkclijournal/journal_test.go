@@ -35,12 +35,19 @@ type fixture struct {
 
 func newFixture(t *testing.T) fixture {
 	t.Helper()
+	return newFixtureStatus(t, database.ChatStatusWaiting)
+}
+
+// newFixtureStatus returns a fixture whose chat has status.
+func newFixtureStatus(t *testing.T, status database.ChatStatus) fixture {
+	t.Helper()
 	db, _ := dbtestutil.NewDB(t)
 	clock := quartz.NewMock(t)
 	chat := dbgen.Chat(t, db, database.Chat{
 		OrganizationID:    dbgen.Organization(t, db, database.Organization{}).ID,
 		OwnerID:           dbgen.User(t, db, database.User{}).ID,
 		LastModelConfigID: dbgen.ChatModelConfig(t, db, database.ChatModelConfig{}).ID,
+		Status:            status,
 	})
 	msg := dbgen.ChatMessage(t, db, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
 	return fixture{db: db, clock: clock, journal: forkclijournal.New(db, clock, time.Minute), chat: chat, msg: msg}

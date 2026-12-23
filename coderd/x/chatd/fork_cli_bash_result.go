@@ -36,13 +36,6 @@ type forkCLIBashRef struct {
 	NotShown   string `json:"not_shown,omitempty"`
 }
 
-// forkCLIBashResult is the execute result of a bash call with the files
-// its calls stored.
-type forkCLIBashResult struct {
-	chattool.ExecuteResult
-	Attachments []forkCLIBashRef `json:"attachments,omitempty"`
-}
-
 // forkCLIBashWithRefs returns resp with refs, the files that the calls of
 // one bash call stored, in the order the calls ended. The calls store at
 // most forkCLIBashMaxFiles, so it names all of them. Each attached raster
@@ -66,8 +59,8 @@ func forkCLIBashWithRefs(
 		}
 	}
 
-	execute, parsed := forkCLIScriptResult(resp)
-	if !parsed {
+	var result forkCLIBashResult
+	if _, parsed := forkCLIScriptResult(resp); !parsed || json.Unmarshal([]byte(resp.Content), &result) != nil {
 		lines := make([]string, 0, len(refs))
 		for _, ref := range refs {
 			ref.Name = forkCLIBashSafeText(ref.Name)
@@ -76,7 +69,6 @@ func forkCLIBashWithRefs(
 		resp.Content = strings.TrimSpace(resp.Content + "\n" + strings.Join(lines, "\n"))
 		return chattool.WithAttachments(resp, metadata...)
 	}
-	result := forkCLIBashResult{ExecuteResult: execute}
 	for _, ref := range refs {
 		out := forkCLIBashRef{Attachment: ref}
 		if ref.State == forkclitool.AttachmentAttached && ref.FileID != nil &&
