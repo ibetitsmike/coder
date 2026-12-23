@@ -64,6 +64,11 @@ func (p *Server) forkCLIProductionTurn() func(context.Context, *turnEnvironment)
 		}
 		*env = unprojected
 		env.Tools, env.ActiveTools, env.ProviderTools = proj.Tools, proj.ActiveTools, proj.ProviderTools
+		// The model reaches a dynamic tool only through bash, so a flat call
+		// to one runs as a local call and gets the not active answer, not a
+		// park. The dispatcher keeps the names for the `coder tool` client
+		// route.
+		env.DynamicToolNames = nil
 		return &forkCLITurn{
 			snap: snap,
 			// The snapshot decides what the shell may run: a turn without
