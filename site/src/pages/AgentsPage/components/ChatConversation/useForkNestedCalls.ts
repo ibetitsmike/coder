@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { type UseQueryResult, useQueries } from "react-query";
+import { type UseQueryResult, useQueries, useQueryClient } from "react-query";
 import { watchChatNestedCalls } from "#/api/forkChatNestedCalls";
 import {
 	chatNestedCalls,
@@ -13,12 +13,16 @@ import {
 	getNestedToolsByCall,
 	type NestedToolsByCall,
 } from "./forkNestedTools";
+import { refreshAfterWorkspaceEvent } from "./forkWorkspaceRefresh";
 
 /**
  * How long a watch stays open after the last reason for it. The server reads
  * new events every second, so this covers its last reads.
  */
 const WATCH_LINGER_MS = 5_000;
+
+/** A shorter drop catches up before the reader misses anything. */
+const WATCH_PAUSED_NOTICE_MS = 10_000;
 
 /** Whether the server ran part as a bash call, so it can have nested calls. */
 const isBashCall = (
@@ -117,6 +121,8 @@ export type UseForkNestedCallsOptions = {
 
 type ForkNestedCallsState = {
 	nestedTools: NestedToolsByCall;
+	/** The watch is down for so long that open calls may look stale. */
+	isWatchPaused: boolean;
 	hasFailed: boolean;
 	/** Why a read failed. It is empty while the read runs again. */
 	error: unknown;
@@ -135,6 +141,7 @@ export const useForkNestedCalls = ({
 	messages,
 	mcpServers,
 }: UseForkNestedCallsOptions): ForkNestedCallsState => {
+	const queryClient = useQueryClient();
 	// The oldest message of each read, newest first. Older history adds a read
 	// of the messages before the last one.
 	const [lowerBounds, setLowerBounds] = useState<readonly number[]>([]);
@@ -196,8 +203,9 @@ export const useForkNestedCalls = ({
 						console.warn("Failed to parse nested call event:", parseError);
 						return;
 					}
-					const { cursor, call } = parsedMessage;
+					const { cursor, event, call } = parsedMessage;
 					cursorRef.current = cursor;
+					refreshAfterWorkspaceEvent(queryClient, chatId, event);
 					if (call) {
 						setWatchedCalls((calls) => foldNestedCalls(calls.values(), [call]));
 					}
@@ -211,7 +219,23 @@ export const useForkNestedCalls = ({
 			closeWatch();
 			setIsConnected(false);
 		};
-	}, [chatId, firstCursor, isWatching]);
+	}, [chatId, firstCursor, isWatching, queryClient]);
 
-	return { nestedTools, ...readState, onRetry: retry };
+	const [isWatchPaused, setIsWatchPaused] = useState(false);
+	const isWatchDown = isWatching && firstCursor !== undefined && !isConnected;
+	useEffect(() => {
+		if (!isWatchDown) {
+			return;
+		}
+		const timer = setTimeout(
+			() => setIsWatchPaused(true),
+			WATCH_PAUSED_NOTICE_MS,
+		);
+		return () => {
+			clearTimeout(timer);
+			setIsWatchPaused(false);
+		};
+	}, [isWatchDown]);
+
+	return { nestedTools, isWatchPaused, ...readState, onRetry: retry };
 };
