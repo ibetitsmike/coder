@@ -532,6 +532,7 @@ func (p *Server) buildTurnEnvironment(
 		if err != nil {
 			return xerrors.Errorf("build chat prompt: %w", err)
 		}
+		prompt = p.forkResultMedia(ctx, logger, chat, promptRows[:pendingRowsStart], prompt, model)
 		prompt = replaceUnsupportedMedia(ctx, logger, prompt, model)
 		if pendingRowsStart < len(promptRows) {
 			pendingPrompt, err = chatprompt.ConvertMessagesWithFiles(ctx, promptRows[pendingRowsStart:], fileResolver, logger, acceptsFilePart, chat.WorkspaceID)
@@ -1896,6 +1897,7 @@ func (c *turnWorkspaceContext) getWorkspaceBinding(ctx context.Context) (workspa
 					c.clearCachedWorkspaceState()
 					continue
 				}
+				binding = binding.forkWithFreshAgent(freshAgent, err)
 			}
 			c.trackWorkspaceUsage(ctx, chatSnapshot)
 			return binding, nil

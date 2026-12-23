@@ -31,7 +31,8 @@ Flags:
   --output text|json       The format of stdout. json prints the whole result.
   --json <object|-|@file>  The tool input as a JSON object, inline, from stdin
                            (-) or from a file (@file). Field flags override it.
-  --no-attach              Do not attach the files a tool returns to the chat.
+  --no-attach              Save the files a tool returns to the chat without
+                           showing them to the model.
   --help                   Show help.
 
 Exit codes:
@@ -161,7 +162,8 @@ coder tool flags:
   --json <object|-|@file>  The input as a JSON object, inline, from stdin (-)
                            or from a file (@file). Field flags override it.
   --output text|json       The format of stdout.
-  --no-attach              Do not attach the files the tool returns.
+  --no-attach              Save the files the tool returns to the chat without
+                           showing them to the model.
   --help                   Show this help.
 `)
 	_, err = io.WriteString(w, b.String())
@@ -216,7 +218,7 @@ func WriteResult(stdout, stderr io.Writer, output Output, result forkclitool.Cal
 			}
 		}
 		for _, attachment := range result.Attachments {
-			_, _ = fmt.Fprintf(stderr, "attached %s (%s, file %s)\n", attachment.Name, attachment.MediaType, attachment.FileID)
+			_, _ = fmt.Fprintln(stderr, attachment.Summary())
 		}
 	}
 	if message := resultMessage(result); message != "" {

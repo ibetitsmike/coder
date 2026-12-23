@@ -17,7 +17,7 @@ import (
 
 // isLiteralCall reports whether call is a bash call that the turn runs on
 // the server as one literal or bootstrap call, inside the step beside its
-// siblings.
+// siblings. isStepCall also takes the control actions that run there.
 func (t *forkCLITurn) isLiteralCall(call fantasy.ToolCallContent) bool {
 	if t.control == nil || call.ToolName != forkCLIBashToolName {
 		return false
@@ -83,7 +83,8 @@ func forkCLIStepFenceError(ctx context.Context) error {
 }
 
 // runLiteral runs one literal or bootstrap bash call of the step on the
-// server. The call is decided again on the current tools and policy,
+// server, or one control action that steppedControl admits. The call is
+// decided again on the current tools and policy,
 // without hooks. Then the dispatcher claims it in the journal under the
 // generation fence, with its own key, runs the bound tool's hooks and the
 // tool, and records the outcome. The step's coordinator places the inner
@@ -153,6 +154,11 @@ func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCa
 	dispatcher.ToolCallContext = func(ctx context.Context, _ fantasy.ToolCallContent) context.Context {
 		return workspacesdk.WithToolCallID(ctx, toolCallID)
 	}
+	// Upstream gives no tool call ID to a call with an empty or repeated
+	// provider ID. A file of such a call has no stable ID, so the call
+	// stores none.
+	_, keyed := workspacesdk.ToolCallIDFromContext(ctx)
+	dispatcher.fileKeyMissing = !keyed
 	if dispatcher.Env.Chat.ID == uuid.Nil {
 		dispatcher.Env.Chat = st.prepared.Chat
 	}
@@ -187,11 +193,13 @@ func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCa
 		fence.Reset()
 		start := clock.Now()
 		out = dispatcher.control(ctx, forkCLIControlCall{
-			Shell:    turn.shell,
-			Call:     content,
-			Journal:  &journal,
-			Publish:  st.attempt.publish,
-			Schedule: schedule,
+			Shell:      turn.shell,
+			Call:       content,
+			Journal:    &journal,
+			Publish:    st.attempt.publish,
+			Schedule:   schedule,
+			StepResult: true,
+			ReplaySafe: st.s.server.forkCLIReplaySafe(st.prepared.Chat),
 		})
 		wall = clock.Since(start)
 		if fenceErr := fence.Err(); fenceErr != nil {
@@ -230,17 +238,20 @@ func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCa
 	} else {
 		chatloop.ForkUnbillCall(ctx)
 	}
-	result := forkCLIReplayedToolResult(content, forkCLILifecycleUncertain(out.Result))
+	hinted := forkCLIUncertainHint(out.Result)
+	result := forkCLIReplayedToolResult(content, forkCLIControlStatus(hinted))
 	if out.literal != nil {
-		result = forkCLILiteralResult(content, *out.literal, out.Result, wall)
+		result = forkCLILiteralResult(content, *out.literal, hinted, wall)
 	}
 	report(forkCLIScriptReport{hookResults: out.HookResults, err: out.Err, skipPost: !out.claimed})
+	var resp fantasy.ToolResponse
 	switch r := result.Result.(type) {
 	case fantasy.ToolResultOutputContentText:
-		return fantasy.NewTextResponse(r.Text)
+		resp = fantasy.NewTextResponse(r.Text)
 	case fantasy.ToolResultOutputContentError:
-		return fantasy.NewTextErrorResponse(r.Error.Error())
+		resp = fantasy.NewTextErrorResponse(r.Error.Error())
 	default:
-		return fantasy.NewTextErrorResponse("the call returned no result")
+		resp = fantasy.NewTextErrorResponse("the call returned no result")
 	}
+	return forkCLIBashWithRefs(ctx, st.chatFile, forkCLILiteralImageResponse(resp, out.media), out.Result.Attachments)
 }

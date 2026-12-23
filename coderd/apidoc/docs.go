@@ -29554,6 +29554,10 @@ const docTemplate = `{
                 },
                 "tool_id": {
                     "type": "string"
+                },
+                "user_result": {
+                    "description": "UserResult is the part of the tool's result that only the user sees.\nThe model and the CLI never get it.",
+                    "type": "object"
                 }
             }
         },
@@ -44422,13 +44426,44 @@ const docTemplate = `{
                 "file_id": {
                     "type": "string"
                 },
+                "kind": {
+                    "$ref": "#/definitions/forkclitool.AttachmentKind"
+                },
                 "media_type": {
                     "type": "string"
                 },
                 "name": {
                     "type": "string"
+                },
+                "size_bytes": {
+                    "type": "integer"
+                },
+                "state": {
+                    "$ref": "#/definitions/forkclitool.AttachmentState"
                 }
             }
+        },
+        "forkclitool.AttachmentKind": {
+            "type": "string",
+            "enum": [
+                "file"
+            ],
+            "x-enum-varnames": [
+                "AttachmentKindFile"
+            ]
+        },
+        "forkclitool.AttachmentState": {
+            "type": "string",
+            "enum": [
+                "attached",
+                "saved",
+                "withheld"
+            ],
+            "x-enum-varnames": [
+                "AttachmentAttached",
+                "AttachmentSaved",
+                "AttachmentWithheld"
+            ]
         },
         "forkclitool.CallResult": {
             "type": "object",

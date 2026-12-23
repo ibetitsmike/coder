@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
@@ -22,6 +23,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
+	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/x/agenthooks"
@@ -428,13 +430,14 @@ func TestForkCLIDispatchRedaction(t *testing.T) {
 		require.Contains(t, text, secretMediaWithheldNote)
 		require.Contains(t, text, forkCLIRedactionPlaceholder)
 		require.Empty(t, cli.Result.Notices)
+		require.Nil(t, cli.media, "a withheld image reaches no literal call")
 		r.requireNoSecret(t, model, modelEffects, cli, cliEffects)
 	})
 
 	// A user-only projection in result metadata reaches the model path's
-	// client metadata scrubbed. Its UI-only field reaches no model-visible
-	// text, script, hook, log or journal row. Attachments are dropped on
-	// both paths.
+	// client metadata scrubbed. The script path stores it, scrubbed, in the
+	// journal for the UI read. Its UI-only field reaches no model-visible
+	// text, script, hook or log. Attachments are dropped on both paths.
 	t.Run("UIOnlyMetadata", func(t *testing.T) {
 		t.Parallel()
 		r := newForkCLIRedaction(t, echoed)
@@ -477,8 +480,13 @@ func TestForkCLIDispatchRedaction(t *testing.T) {
 		require.Equal(t, cli.Result.Content, journaled.Result.Content)
 		rows, stored := r.journal(t)
 		require.Len(t, rows, 1)
-		requireNoUIOnly("journal", stored)
+		require.Contains(t, stored, forkCLIRedactionUIOnly, "the journal keeps the user-only result")
 		requireForkCLINoSecret(t, "journal", stored)
+		_, read, _, err := forkclijournal.New(r.server.db, quartz.NewReal(), time.Minute).Snapshot(chatdTestContext(t), r.chat.ID, forkclijournal.Page{}, 10)
+		require.NoError(t, err)
+		require.Len(t, read, 1)
+		require.JSONEq(t, `{"shown":"`+forkCLIRedactionPlaceholder+`","ui_only":"`+forkCLIRedactionUIOnly+`"}`, string(read[0].UserResult), "the UI reads the user-only result")
+		requireNoUIOnly("journal result", forkCLIRedactionJSON(t, read[0].Result))
 		replayed := retry.Call(chatdTestContext(t), inv)
 		require.NoError(t, replayed.Err)
 		require.Equal(t, journaled.Result, replayed.Result, "a retry replays the stored result")

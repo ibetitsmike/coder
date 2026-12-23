@@ -10,6 +10,24 @@
 // and the file paths it touches (fork issue #721). A call that no hook
 // rewrote and that touches no file gets no such write.
 //
+// A call whose worker was lost before it finished is a lost call. A lost
+// call that is replay safe runs again under the same tool call ID when the
+// CLI retries it, even when it recorded what it created: a read only tool,
+// an idempotent tool, or a tool that dedupes by the tool call ID, such as
+// write_file, edit_files and run_workflow, and spawn_agent, message_agent
+// and Task while their replay wrappers are on. The tool then
+// returns what the first run created. The retry must declare the call
+// replay safe too, so a call whose replay wrapper went off since never runs
+// again. Its pre tool use hooks run again on
+// the rerun, as they do in other retry cases, and the first effect wins by
+// the tool call ID. Scripts are never replay safe. A lost call that is not
+// replay safe reconciles what it recorded, or ends uncertain. A built-in
+// tool that repeats its effect when it runs again ends uncertain with a
+// hint to check the effect first. The sweep spares a replay safe call for
+// DefaultRerunGrace after its lease expired while its chat still runs the
+// same turn, so a retry after a server restart still finds it. Every call
+// that the sweep ends, ends uncertain.
+//
 // The package has no callers in production until #729 switches the path on.
 package forkclijournal
 
@@ -35,6 +53,10 @@ import (
 const (
 	// DefaultLease is how long a worker owns an open call without renewing.
 	DefaultLease = time.Minute
+	// DefaultRerunGrace is how long after its lease expired the sweep spares
+	// a replay safe call that a rerun may still claim, such as after a
+	// server restart.
+	DefaultRerunGrace = 15 * time.Minute
 )
 
 var (
@@ -78,6 +100,9 @@ type Start struct {
 	Input json.RawMessage
 	// ReplaySafe is the tool's declaration that running it twice is safe.
 	ReplaySafe bool
+	// NoAttach is the call's --no-attach. It binds the call with its input,
+	// so a retry that changes it is another call.
+	NoAttach bool
 	// Owner names the worker that dispatches the call.
 	Owner uuid.UUID
 }
@@ -91,8 +116,9 @@ const (
 	// Replay returns Claim.Result, the recorded outcome, without running
 	// the tool.
 	Replay
-	// Reconcile resolves a lost call from Claim.Associations under
-	// Claim.Fence and then finishes it. The tool must not run again.
+	// Reconcile resolves a lost call that is not replay safe from
+	// Claim.Associations under Claim.Fence and then finishes it. The tool
+	// must not run again.
 	Reconcile
 )
 
@@ -119,9 +145,20 @@ func New(db database.Store, clock quartz.Clock, lease time.Duration) *Journal {
 
 // InputDigest is sha256 of the request ID and the raw input.
 func InputDigest(requestID uuid.UUID, input json.RawMessage) []byte {
+	return CallDigest(requestID, input, false)
+}
+
+// CallDigest is the digest that binds a request ID to its call: the
+// InputDigest, with a no_attach mark when the call asked for it. A call
+// without --no-attach has the digest it had before the flag counted.
+func CallDigest(requestID uuid.UUID, input json.RawMessage, noAttach bool) []byte { //nolint:revive // noAttach is the call's --no-attach, which the digest binds.
 	h := sha256.New()
 	_, _ = h.Write(requestID[:])
 	_, _ = h.Write(input)
+	if noAttach {
+		// Valid JSON holds no NUL byte, so no input ends like this.
+		_, _ = h.Write([]byte("\x00no_attach"))
+	}
 	return h.Sum(nil)
 }
 
@@ -163,7 +200,11 @@ func (j *Journal) BeginTx(ctx context.Context, tx forkdb.Store, s Start) (Claim,
 		return Claim{}, ErrBusy
 	}
 	assocs := associations(row)
-	if len(assocs) == 0 && !row.ReplaySafe {
+	// A lost call runs again only while both its first run and this retry
+	// declare it replay safe, so a tool whose replay wrapper went off since
+	// never runs twice.
+	safe := row.ReplaySafe && s.ReplaySafe
+	if len(assocs) == 0 && !safe {
 		row, err = endLost(ctx, tx, row, "the call was lost and may have run", now)
 		if err != nil {
 			return Claim{}, err
@@ -175,11 +216,14 @@ func (j *Journal) BeginTx(ctx context.Context, tx forkdb.Store, s Start) (Claim,
 		return Claim{}, xerrors.Errorf("take over nested call: %w", err)
 	}
 	claim := Claim{Decision: Dispatch, Fence: row.Fence, Associations: assocs}
-	if len(assocs) > 0 {
+	// A replay safe call runs again even when it created a child or a run:
+	// the tool returns what its first run created, by the tool call ID.
+	if len(assocs) > 0 && !safe {
 		claim.Decision = Reconcile
 	} else if row.RewrittenBy != "" {
-		// The call runs again from the input the CLI sent, and its hooks
-		// record their rewrite again, so the lost run's rewrite goes.
+		// The call runs again from the input the CLI sent, and its pre tool
+		// use hooks run again and record their rewrite again, so the lost
+		// run's rewrite goes.
 		if _, err := tx.ClearChatNestedCallRewrite(ctx, forkdb.ClearChatNestedCallRewriteParams{
 			Now: now, RequestID: row.RequestID, ChatID: row.ChatID, Fence: row.Fence,
 		}); err != nil {
@@ -201,7 +245,7 @@ func (j *Journal) Deny(ctx context.Context, s Start, cerr *forkclitool.Error) (f
 		params := j.insertParams(s, now, string(forkclitool.EventDenied))
 		params.LeaseOwner, params.LeaseExpiresAt = uuid.NullUUID{}, sql.NullTime{}
 		params.FinishedAt = sql.NullTime{Time: now, Valid: true}
-		stored, digest := encodeResult(result)
+		stored, digest := encodeResult(result, nil)
 		params.Result = pqtype.NullRawMessage{RawMessage: stored, Valid: true}
 		params.ResultDigest = digest
 		row, err := tx.InsertChatNestedCall(ctx, params)
@@ -228,19 +272,26 @@ func (j *Journal) Deny(ctx context.Context, s Start, cerr *forkclitool.Error) (f
 // Finish records the outcome of a call under the fence of its claim. A
 // repeat of the same outcome is accepted, so a writer may retry.
 func (j *Journal) Finish(ctx context.Context, key forkclitool.JournalKey, fence int64, result forkclitool.CallResult) error {
+	return j.FinishWithUserResult(ctx, key, fence, result, nil)
+}
+
+// FinishWithUserResult is Finish with the user-only result of the tool,
+// such as a transcript for the UI. The journal row keeps it and the UI
+// reads it, but no result the CLI or a replay gets carries it.
+func (j *Journal) FinishWithUserResult(ctx context.Context, key forkclitool.JournalKey, fence int64, result forkclitool.CallResult, userResult json.RawMessage) error {
 	return forkdb.InTx(j.db, func(_ database.Store, tx forkdb.Store) error {
 		row, err := lockFenced(ctx, tx, key, fence)
 		if err != nil {
 			return err
 		}
 		if forkclitool.EventState(row.State).Terminal() {
-			_, digest := encodeResult(result)
+			_, digest := encodeResult(result, userResult)
 			if bytes.Equal(digest, row.ResultDigest) {
 				return nil
 			}
 			return ErrConflict
 		}
-		_, err = finishFenced(ctx, tx, row, row.Fence, result, j.clock.Now())
+		_, err = finishFenced(ctx, tx, row, row.Fence, result, userResult, j.clock.Now())
 		return err
 	}, nil)
 }
@@ -271,7 +322,7 @@ func (j *Journal) insertParams(s Start, now time.Time, state string) forkdb.Inse
 		AgentID:            uuid.NullUUID{UUID: s.AgentID, Valid: s.AgentID != uuid.Nil},
 		ProcessID:          s.ProcessID,
 		ToolID:             s.ToolID,
-		InputDigest:        InputDigest(s.Key.RequestID, s.Input),
+		InputDigest:        CallDigest(s.Key.RequestID, s.Input, s.NoAttach),
 		Input:              pqtype.NullRawMessage{RawMessage: boundInput(s.Input), Valid: true},
 		ReplaySafe:         s.ReplaySafe,
 		State:              state,
@@ -305,7 +356,7 @@ func (*Journal) lockBound(ctx context.Context, tx forkdb.Store, s Start) (forkdb
 		row.ActorID == s.ActorID &&
 		row.ProcessID == s.ProcessID &&
 		row.ToolID == s.ToolID &&
-		bytes.Equal(row.InputDigest, InputDigest(s.Key.RequestID, s.Input))
+		bytes.Equal(row.InputDigest, CallDigest(s.Key.RequestID, s.Input, s.NoAttach))
 	if !same {
 		return row, ErrBindingMismatch
 	}
@@ -351,25 +402,22 @@ func sameParams(row forkdb.ChatNestedCall, now time.Time) forkdb.UpdateChatNeste
 	}
 }
 
-// endLost ends an open call that will not report: canceled when running it
-// was safe and it created nothing, else uncertain. It moves the fence.
+// endLost ends an open call that will not report as uncertain. A replay
+// safe call too, since it may have run, and an outcome of canceled could
+// lead the model to run it again. It moves the fence.
 func endLost(ctx context.Context, tx forkdb.Store, row forkdb.ChatNestedCall, why string, now time.Time) (forkdb.ChatNestedCall, error) {
 	result := uncertainResult(row, why)
-	if row.ReplaySafe && len(associations(row)) == 0 {
-		result.Status = forkclitool.CallCanceled
-		result.Error = forkclitool.NewError(forkclitool.ErrorCanceled, why)
-	}
 	row.Fence++
-	return finishFenced(ctx, tx, row, row.Fence-1, result, now)
+	return finishFenced(ctx, tx, row, row.Fence-1, result, nil, now)
 }
 
 // finishFenced writes the outcome of row, read under fence, and its event.
-func finishFenced(ctx context.Context, tx forkdb.Store, row forkdb.ChatNestedCall, fence int64, result forkclitool.CallResult, now time.Time) (forkdb.ChatNestedCall, error) {
+func finishFenced(ctx context.Context, tx forkdb.Store, row forkdb.ChatNestedCall, fence int64, result forkclitool.CallResult, userResult json.RawMessage, now time.Time) (forkdb.ChatNestedCall, error) {
 	state := outcomeState(result.Status)
 	if !forkclitool.ValidTransition(forkclitool.EventState(row.State), state) {
 		return row, xerrors.Errorf("nested call cannot go from %s to %s", row.State, state)
 	}
-	stored, digest := encodeResult(result)
+	stored, digest := encodeResult(result, userResult)
 	params := sameParams(row, now)
 	params.Fence = fence
 	params.State = string(state)
@@ -478,4 +526,19 @@ func storedResult(row forkdb.ChatNestedCall) forkclitool.CallResult {
 		result.Error = forkclitool.NewError(forkclitool.ErrorToolFailed, "the recorded error was purged")
 	}
 	return result
+}
+
+// storedUserResult returns the user-only result of a finished call, nil
+// when it has none or the payload purge cleared it.
+func storedUserResult(row forkdb.ChatNestedCall) json.RawMessage {
+	if row.PayloadPurgedAt.Valid || !row.Result.Valid {
+		return nil
+	}
+	var kept struct {
+		UserResult json.RawMessage `json:"user_result"`
+	}
+	if json.Unmarshal(row.Result.RawMessage, &kept) != nil {
+		return nil
+	}
+	return kept.UserResult
 }

@@ -260,6 +260,8 @@ func forkCLIUnwrapTool(tool fantasy.AgentTool) fantasy.AgentTool {
 		return wrapped.AgentTool
 	case secretAnswerMCPTool:
 		return wrapped.AgentTool
+	case forkModelMediaTool:
+		return forkCLIUnwrapTool(wrapped.AgentTool)
 	default:
 		return tool
 	}

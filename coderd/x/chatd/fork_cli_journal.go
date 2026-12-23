@@ -55,7 +55,12 @@ type forkCLIJournalScope struct {
 	// when it may have committed. Nil claims in a transaction of its own.
 	ClaimTx func(ctx context.Context, claim func(forkdb.Store) error) error
 
-	journal *forkclijournal.Journal
+	// replaySafe marks a lost call of the bound tool as one that may run
+	// again under the same tool call ID. Only a server control or literal
+	// call sets it. A script call keeps it false, so a lost script call
+	// ends uncertain.
+	replaySafe bool
+	journal    *forkclijournal.Journal
 }
 
 // bind returns a copy of the scope with its journal, or an error when the
@@ -88,15 +93,14 @@ func (j *forkCLIJournalScope) start(inv forkCLIInvocation) forkclijournal.Start 
 	key := j.Key
 	key.RequestID = inv.RequestID
 	return forkclijournal.Start{
-		Key:       key,
-		ActorID:   j.ActorID,
-		AgentID:   j.AgentID,
-		ProcessID: j.ProcessID,
-		ToolID:    inv.ToolID,
-		Input:     inv.Input,
-		// No tool declares yet that a second run is safe, so a lost call
-		// ends uncertain instead of running again.
-		ReplaySafe: false,
+		Key:        key,
+		ActorID:    j.ActorID,
+		AgentID:    j.AgentID,
+		ProcessID:  j.ProcessID,
+		ToolID:     inv.ToolID,
+		Input:      inv.Input,
+		ReplaySafe: j.replaySafe,
+		NoAttach:   inv.NoAttach,
 		Owner:      j.Owner,
 	}
 }
@@ -171,13 +175,15 @@ func (j *forkCLIJournalScope) begin(ctx context.Context, inv forkCLIInvocation) 
 	case forkclijournal.Replay:
 		return nil, &claimed.Result, !forkCLIPolicyRefusal(claimed.Result)
 	case forkclijournal.Reconcile:
-		// Nothing here can tell what the lost call created, so it ends
-		// uncertain and does not run again.
-		result := claim.record(forkCLIUncertainResult(inv, "the call was lost after it started work"))
+		// A lost call that is not replay safe and created something ends
+		// uncertain and does not run again: nothing here can tell what
+		// else it did. A replay safe call runs again instead, and its tool
+		// returns what the first run created.
+		result := claim.record(forkCLIUncertainResult(inv, "the call was lost after it started work"), nil)
 		return nil, &result, true
 	}
 
-	claim.ctx, claim.cancel = context.WithCancel(ctx)
+	claim.ctx, claim.cancel = context.WithCancel(claim.withAssociate(ctx))
 	var renewCtx context.Context
 	renewCtx, claim.stopRenew = context.WithCancel(claim.ctx)
 	// A call whose lease cannot be renewed may be taken over, so it stops.
@@ -279,11 +285,12 @@ func forkCLIPolicyRefusal(result forkclitool.CallResult) bool {
 	return result.Status == forkclitool.CallDenied && (result.Error == nil || result.Error.Code != forkclitool.ErrorDenied)
 }
 
-// finish stops renewing and records the outcome. An outcome the journal
-// does not take is returned as uncertain to this caller. A retry may read
-// something else: the result already recorded, or busy while a write that
-// failed before commit leaves the lease live.
-func (c *forkCLIJournalClaim) finish(result forkclitool.CallResult) forkclitool.CallResult {
+// finish stops renewing and records the outcome, with the user-only result
+// of the tool for the journal row. An outcome the journal does not take is
+// returned as uncertain to this caller. A retry may read something else:
+// the result already recorded, or busy while a write that failed before
+// commit leaves the lease live.
+func (c *forkCLIJournalClaim) finish(result forkclitool.CallResult, userResult json.RawMessage) forkclitool.CallResult {
 	c.stopRenew()
 	// A renewal that failed was logged and canceled the call. The outcome
 	// is recorded either way, and the journal refuses it if the lease moved.
@@ -291,7 +298,7 @@ func (c *forkCLIJournalClaim) finish(result forkclitool.CallResult) forkclitool.
 		c.scope.Logger.Debug(c.parent, "script tool call renewal ended", slog.F("request_id", c.inv.RequestID), slog.Error(err))
 	}
 	c.cancel()
-	return c.record(result)
+	return c.record(result, userResult)
 }
 
 const (
@@ -332,10 +339,10 @@ func (c *forkCLIJournalClaim) recordAdmission(ctx context.Context, rewrittenBy s
 	return nil
 }
 
-func (c *forkCLIJournalClaim) record(result forkclitool.CallResult) forkclitool.CallResult {
+func (c *forkCLIJournalClaim) record(result forkclitool.CallResult, userResult json.RawMessage) forkclitool.CallResult {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.parent), forkCLIJournalWriteTimeout)
 	defer cancel()
-	if err := c.scope.journal.Finish(ctx, c.key, c.fence, result); err != nil {
+	if err := c.scope.journal.FinishWithUserResult(ctx, c.key, c.fence, result, userResult); err != nil {
 		c.scope.Logger.Warn(ctx, "record script tool call outcome", slog.F("request_id", c.inv.RequestID), slog.Error(err))
 		return forkCLIUncertainResult(c.inv, "the outcome of the call could not be recorded")
 	}

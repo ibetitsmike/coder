@@ -39,9 +39,12 @@ type forkCLIBridgeAgent struct {
 	// refuse, when set, closes the stream after the start, as an agent
 	// does with a start it cannot read.
 	refuse bool
-	starts chan forkclitool.BridgedStart
-	peers  chan *forkCLIBridgePeer
-	stop   chan struct{}
+	// refuseShell, when set, refuses as refuse does any start that names a
+	// shell, as an agent from before #723 does.
+	refuseShell bool
+	starts      chan forkclitool.BridgedStart
+	peers       chan *forkCLIBridgePeer
+	stop        chan struct{}
 }
 
 var _ workspacesdk.ForkBridgedConn = (*forkCLIBridgeAgent)(nil)
@@ -72,7 +75,7 @@ func (a *forkCLIBridgeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.starts <- start
-	if a.refuse {
+	if a.refuse || (a.refuseShell && start.Process.Shell != "") {
 		_ = ws.Close(websocket.StatusPolicyViolation, "invalid start")
 		return
 	}
@@ -86,6 +89,7 @@ func (a *forkCLIBridgeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ProcessID:    start.ToolCallID.String(),
 		Bridged:      true,
 		LaunchDigest: digest,
+		Shell:        start.Process.Shell,
 	}
 	if a.answer != nil {
 		started = a.answer(started)
@@ -550,12 +554,14 @@ func TestForkCLIBridgeStarted(t *testing.T) {
 	}
 
 	// An agent that cannot read the start refuses it and starts nothing.
-	// The refusal is final, so the bash call is not tried again.
+	// Only the typed version_mismatch lets the caller start the process
+	// without the bridge. The policy violation close stays final.
 	for _, tc := range []struct {
-		name   string
-		refuse bool
-		answer func(forkclitool.BridgedStarted) forkclitool.BridgedStarted
-		err    string
+		name    string
+		refuse  bool
+		answer  func(forkclitool.BridgedStarted) forkclitool.BridgedStarted
+		err     string
+		version bool
 	}{
 		{
 			name: "OtherVersionRefused",
@@ -565,7 +571,8 @@ func TestForkCLIBridgeStarted(t *testing.T) {
 					Error:   forkclitool.NewError(forkclitool.ErrorVersionMismatch, "this agent speaks coder-tool-bridge/v9"),
 				}
 			},
-			err: `it speaks "coder-tool-bridge/v9": this agent speaks coder-tool-bridge/v9`,
+			err:     `it speaks "coder-tool-bridge/v9": this agent speaks coder-tool-bridge/v9`,
+			version: true,
 		},
 		{name: "InvalidStartClosed", refuse: true, err: "it closed the stream: invalid start"},
 	} {
@@ -584,7 +591,11 @@ func TestForkCLIBridgeStarted(t *testing.T) {
 			require.ErrorAs(t, err, &refusal)
 			require.Equal(t, forkclitool.ErrorVersionMismatch, refusal.Code)
 			require.False(t, refusal.Retryable)
-			require.False(t, errors.Is(err, errForkCLIBridgeUnsupported))
+			require.Equal(t, tc.version, errors.Is(err, errForkCLIBridgeUnsupported))
+			require.Equal(t, tc.version, errors.Is(err, errForkCLIBridgeVersion))
+			if tc.version {
+				require.Equal(t, forkCLIUnbridgedVersion, forkCLIUnbridgedOf(err))
+			}
 		})
 	}
 }

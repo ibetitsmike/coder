@@ -142,7 +142,7 @@ func (p *Server) processWaitEvents(ctx context.Context, chat database.Chat, ids 
 		return nil, xerrors.Errorf("get chat: %w", err)
 	}
 	if !chat.AgentID.Valid {
-		return nil, xerrors.New("this chat has no workspace agent: start the process with execute first")
+		return nil, xerrors.New("this chat has no workspace agent: start the process with execute or bash first")
 	}
 	// A process that an active wake-up still watches would otherwise wake
 	// the chat once per wake-up.
@@ -184,7 +184,7 @@ func (p *Server) processWaitEvents(ctx context.Context, chat database.Chat, ids 
 			return nil, xerrors.Errorf("read process %q: %w", id, err)
 		}
 		if !process.Known {
-			return nil, xerrors.Errorf("process %q is not a process of this chat: pass the background_process_id that execute returned", id)
+			return nil, xerrors.Errorf("process %q is not a process of this chat: pass the background_process_id that execute or bash returned", id)
 		}
 		event := output
 		event.Type = wakeupEventProcessExit

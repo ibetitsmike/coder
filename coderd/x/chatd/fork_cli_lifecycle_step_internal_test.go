@@ -3,6 +3,7 @@ package chatd
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/toolsdk/workspacetools"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/testutil"
@@ -182,7 +184,7 @@ func TestForkCLILifecycleStep(t *testing.T) {
 	var tools []string
 	for _, row := range f.controlRows(t) {
 		require.Equal(t, string(forkclitool.EventCompleted), row.State, row.ToolID)
-		require.False(t, row.ReplaySafe, row.ToolID)
+		require.True(t, row.ReplaySafe, row.ToolID)
 		tools = append(tools, row.ToolID)
 	}
 	require.ElementsMatch(t, []string{
@@ -227,7 +229,7 @@ func TestForkCLILifecycleStepLostLease(t *testing.T) {
 	require.Len(t, rows, 1)
 	row := rows[0]
 	require.Equal(t, "builtin:create_workspace", row.ToolID)
-	require.False(t, row.ReplaySafe)
+	require.True(t, row.ReplaySafe)
 	_, err := f.store.fdb.UpdateChatNestedCall(f.ctx, forkdb.UpdateChatNestedCallParams{
 		State:          row.State,
 		Associations:   row.Associations,
@@ -292,9 +294,127 @@ func TestForkCLILifecycleStepInterrupt(t *testing.T) {
 	}
 }
 
-// TestForkCLILifecycleUncertain adds the hint only to an uncertain result
-// of a lifecycle tool, and leaves the result it was given unchanged.
-func TestForkCLILifecycleUncertain(t *testing.T) {
+// TestForkCLILifecycleStepRefresh creates a workspace from bash in a chat
+// that has none, and checks that the next steps of the same turn see the
+// new binding, not the snapshot of the first step. After the create,
+// whoami names the new workspace and agent with a new catalog digest, list
+// shows the new agent's MCP tool, and a script runs on the new agent. When
+// a start build is still pending after the create, the next step's shell is
+// building: whoami names the workspace, no agent's tools join the catalog
+// and the script starts nowhere.
+func TestForkCLILifecycleStepRefresh(t *testing.T) {
+	t.Parallel()
+	whoami := func(t *testing.T, result workspacetools.ExecuteResult) forkclitool.Whoami {
+		t.Helper()
+		require.Equal(t, forkclitool.ExitOK, result.ExitCode, result.Output)
+		var got forkclitool.Whoami
+		require.NoError(t, json.Unmarshal([]byte(result.Output), &got), result.Output)
+		require.NotEmpty(t, got.Grant.PolicyDigest)
+		return got
+	}
+	for _, pending := range []bool{false, true} {
+		name := "Ready"
+		if pending {
+			name = "Building"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			parity := &forkCLIParityConn{}
+			w := newForkCLILifecycle(t)
+			w.conn = forkCLIScriptParityConn{parity}
+			setup := func(server *Server, db database.Store, user database.User, org database.Organization) {
+				w.setup(server, db, user, org)
+				server.createWorkspaceFn = func(ctx context.Context, ownerID, chatID uuid.UUID, req codersdk.CreateWorkspaceRequest) (codersdk.Workspace, database.Chat, error) {
+					workspace, chat, err := w.create(ctx, ownerID, chatID, req)
+					if err != nil {
+						return workspace, chat, err
+					}
+					agents, err := db.GetWorkspaceAgentsInLatestBuildByWorkspaceID(ctx, workspace.ID)
+					if err != nil || len(agents) != 1 {
+						return workspace, chat, xerrors.Errorf("the new workspace has %d agents: %v", len(agents), err)
+					}
+					seedWorkspaceMCP(t, db, agents[0], "workspace", "")
+					if pending {
+						latest, err := db.GetLatestWorkspaceBuildByWorkspaceID(ctx, workspace.ID)
+						if err != nil {
+							return workspace, chat, err
+						}
+						table, err := db.GetWorkspaceByID(ctx, workspace.ID)
+						if err != nil {
+							return workspace, chat, err
+						}
+						dbfake.WorkspaceBuild(t, db, table.WorkspaceTable()).
+							Seed(database.WorkspaceBuild{BuildNumber: latest.BuildNumber + 1, Transition: database.WorkspaceTransitionStart}).
+							Starting().
+							Do()
+					}
+					return workspace, chat, nil
+				}
+			}
+			steps := [][]chattest.AnthropicChunk{
+				forkCLIBashStep(t, "coder tool whoami --output json"),
+				forkCLIBashStep(t, w.createCommand()),
+				forkCLIBashStep(t, "coder tool whoami --output json"),
+				forkCLIBashStep(t, "coder tool list"),
+				forkCLIBashStep(t, "echo hi"),
+			}
+			f := newForkCLIParkFixture(t, forkCLIParkOptions{
+				control:      forkCLIControlScope(),
+				script:       true,
+				workspaceMCP: "workspace",
+				setup:        setup,
+				steps:        steps,
+			})
+			chat := f.wait(t, database.ChatStatusWaiting)
+			w.mu.Lock()
+			require.Len(t, w.created, 1)
+			workspaceID := w.created[0].ID
+			w.mu.Unlock()
+			require.Equal(t, uuid.NullUUID{UUID: workspaceID, Valid: true}, chat.WorkspaceID)
+
+			results := f.toolParts(t, codersdk.ChatMessagePartTypeToolResult)
+			require.Len(t, results, len(steps))
+			execute := make([]workspacetools.ExecuteResult, len(results))
+			for i, part := range results[:4] {
+				require.NoError(t, json.Unmarshal(part.Result, &execute[i]), string(part.Result))
+			}
+			before := whoami(t, execute[0])
+			require.Equal(t, uuid.Nil, before.Grant.WorkspaceID)
+			require.Equal(t, uuid.Nil, before.Grant.AgentID)
+			require.Equal(t, forkclitool.ExitOK, execute[1].ExitCode, execute[1].Output)
+			after := whoami(t, execute[2])
+			require.Equal(t, workspaceID, after.Grant.WorkspaceID)
+			require.Equal(t, forkclitool.ExitOK, execute[3].ExitCode, execute[3].Output)
+
+			if pending {
+				// The pending build has no agent yet, so no agent's tools
+				// join the catalog and no script starts.
+				require.NotContains(t, execute[3].Output, "workspace__echo")
+				require.Contains(t, string(results[4].Result), "the workspace is building")
+				require.Empty(t, parity.recorded())
+				return
+			}
+			require.NotEqual(t, before.Grant.PolicyDigest, after.Grant.PolicyDigest)
+			require.Contains(t, execute[3].Output, "workspace__echo")
+			w.mu.Lock()
+			agents := w.agents[workspaceID]
+			w.mu.Unlock()
+			require.Len(t, agents, 1)
+			require.Equal(t, agents[0], after.Grant.AgentID)
+			var script workspacetools.ExecuteResult
+			require.NoError(t, json.Unmarshal(results[4].Result, &script), string(results[4].Result))
+			// The parity agent reports no shell, so the script result
+			// has the old agent note and no other.
+			require.Equal(t, forkCLIScriptLegacyNote, script.Note)
+			require.Equal(t, []string{"start echo hi"}, parity.recorded())
+		})
+	}
+}
+
+// TestForkCLIUncertainHint adds a hint only to an uncertain result of a
+// lifecycle tool or of a built-in tool that repeats its effect, and leaves
+// the result it was given unchanged.
+func TestForkCLIUncertainHint(t *testing.T) {
 	t.Parallel()
 	const message = "the call was lost after it started work"
 	uncertain := func(tool string) forkclitool.CallResult {
@@ -306,18 +426,29 @@ func TestForkCLILifecycleUncertain(t *testing.T) {
 	}
 	for _, tool := range []string{"create_workspace", "start_workspace", "stop_workspace"} {
 		in := uncertain(tool)
-		out := forkCLILifecycleUncertain(in)
+		out := forkCLIUncertainHint(in)
 		require.Equal(t, message, in.Error.Message)
 		require.Contains(t, out.Error.Message, message+". The workspace may have changed.")
 		require.Contains(t, out.Error.Message, "It is safe to run the same command again")
 	}
+	for _, tool := range []string{"process_signal", "attach_file", "manage_automations", "not_declared"} {
+		in := uncertain(tool)
+		out := forkCLIUncertainHint(in)
+		require.Equal(t, message, in.Error.Message)
+		require.Equal(t, message+". The command may have taken effect. Running it again repeats its effect, so check whether it took effect before you run it again", out.Error.Message, tool)
+	}
 
-	other := uncertain(forkCLIListTemplates)
-	require.Equal(t, other, forkCLILifecycleUncertain(other))
+	for _, tool := range []string{forkCLIListTemplates, "write_file", spawnAgentToolName} {
+		other := uncertain(tool)
+		require.Equal(t, other, forkCLIUncertainHint(other), tool)
+	}
+	mcp := uncertain("process_signal")
+	mcp.ToolID = forkclitool.ToolID{Source: forkclitool.SourceMCPWorkspace, Scope: "srv", Name: "process_signal"}.String()
+	require.Equal(t, mcp, forkCLIUncertainHint(mcp))
 	failed := uncertain("create_workspace")
 	failed.Status = forkclitool.CallError
-	require.Equal(t, failed, forkCLILifecycleUncertain(failed))
-	empty := uncertain("create_workspace")
+	require.Equal(t, failed, forkCLIUncertainHint(failed))
+	empty := uncertain("attach_file")
 	empty.Error = nil
-	require.Equal(t, empty, forkCLILifecycleUncertain(empty))
+	require.Equal(t, empty, forkCLIUncertainHint(empty))
 }

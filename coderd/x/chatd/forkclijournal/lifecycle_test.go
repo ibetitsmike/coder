@@ -1,6 +1,8 @@
 package forkclijournal_test
 
 import (
+	"context"
+	"encoding/json"
 	"math"
 	"sync"
 	"testing"
@@ -10,20 +12,23 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"cdr.dev/slog/v3/sloggers/slogtest"
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/testutil"
 )
 
-// TestReconcile proves a lost call with associations is reconciled instead
-// of run again, and that the lost owner cannot add to it.
+// TestReconcile proves a lost call with associations that is not replay
+// safe is reconciled instead of run again, and that the lost owner cannot
+// add to it.
 func TestReconcile(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	ctx := testutil.Context(t, testutil.WaitLong)
 
-	spawn := f.start(`{"prompt":"x"}`, true)
+	spawn := f.start(`{"prompt":"x"}`, false)
 	first, err := f.journal.Begin(ctx, spawn)
 	require.NoError(t, err)
 	child := forkclitool.Association{Kind: "chat", ID: uuid.NewString()}
@@ -43,8 +48,82 @@ func TestReconcile(t *testing.T) {
 	require.Equal(t, child.ID, events[1].AssociationID)
 }
 
-// TestCancel proves a cancel fences out the running worker, ends a call that
-// may have had its effect uncertain, and leaves a finished call alone.
+// TestRerunAssociated proves a lost replay safe call runs again even when it
+// created a child, keeps its associations, and records the same child once.
+func TestRerunAssociated(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	spawn := f.start(`{"prompt":"x"}`, true)
+	first, err := f.journal.Begin(ctx, spawn)
+	require.NoError(t, err)
+	child := forkclitool.Association{Kind: "chat", ID: uuid.NewString()}
+	require.NoError(t, f.journal.Associate(ctx, spawn.Key, first.Fence, child))
+	f.clock.Advance(2 * time.Minute)
+	claim, err := f.journal.Begin(ctx, spawn)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.Dispatch, claim.Decision)
+	require.Greater(t, claim.Fence, first.Fence)
+	require.Equal(t, []forkclitool.Association{child}, claim.Associations)
+	require.ErrorIs(t, f.journal.Associate(ctx, spawn.Key, first.Fence, child), forkclijournal.ErrFenced)
+	require.NoError(t, f.journal.Associate(ctx, spawn.Key, claim.Fence, child), "the rerun finds the same child")
+	require.NoError(t, f.journal.Finish(ctx, spawn.Key, claim.Fence, completed(spawn, "child done")))
+
+	require.Equal(t, []forkclitool.EventState{"started", "associated", "completed"}, states(f.events(ctx, t), spawn.Key.RequestID))
+	var assocs []forkclitool.Association
+	require.NoError(t, json.Unmarshal(f.call(ctx, t, spawn).Associations, &assocs))
+	require.Equal(t, []forkclitool.Association{child}, assocs, "the same child is recorded once")
+}
+
+// TestRerunNeedsCurrentReplaySafe proves a lost call runs again only while
+// the retry still declares it replay safe. A call that is replay safe only
+// by its first run ends uncertain, or reconciles what it created.
+func TestRerunNeedsCurrentReplaySafe(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		retrySafe  bool
+		associated bool
+		want       forkclijournal.Decision
+	}{
+		{name: "BothSafe", retrySafe: true, want: forkclijournal.Dispatch},
+		{name: "BothSafeAssociated", retrySafe: true, associated: true, want: forkclijournal.Dispatch},
+		{name: "RetryUnsafe", want: forkclijournal.Replay},
+		{name: "RetryUnsafeAssociated", associated: true, want: forkclijournal.Reconcile},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			ctx := testutil.Context(t, testutil.WaitLong)
+
+			first := f.start(`{"prompt":"x"}`, true)
+			claim, err := f.journal.Begin(ctx, first)
+			require.NoError(t, err)
+			if tc.associated {
+				child := forkclitool.Association{Kind: "chat", ID: uuid.NewString()}
+				require.NoError(t, f.journal.Associate(ctx, first.Key, claim.Fence, child))
+			}
+			f.clock.Advance(2 * time.Minute)
+			retry := first
+			retry.ReplaySafe = tc.retrySafe
+			got, err := f.journal.Begin(ctx, retry)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got.Decision)
+			if tc.want == forkclijournal.Replay {
+				require.Equal(t, forkclitool.CallUncertain, got.Result.Status)
+				require.Equal(t, forkclitool.ErrorUncertain, got.Result.Error.Code)
+				return
+			}
+			require.Greater(t, got.Fence, claim.Fence)
+			f.events(ctx, t)
+		})
+	}
+}
+
+// TestCancel proves a cancel fences out the running worker, ends an open
+// call uncertain, since it may have had its effect, and leaves a finished
+// call alone.
 func TestCancel(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -62,7 +141,7 @@ func TestCancel(t *testing.T) {
 	require.NoError(t, f.journal.Finish(ctx, done.Key, doneClaim.Fence, completed(done, "ok")))
 
 	for s, want := range map[*forkclijournal.Start]forkclitool.CallStatus{
-		&safe: forkclitool.CallCanceled, &unsafe: forkclitool.CallUncertain, &done: forkclitool.CallCompleted,
+		&safe: forkclitool.CallUncertain, &unsafe: forkclitool.CallUncertain, &done: forkclitool.CallCompleted,
 	} {
 		status, err := f.journal.Cancel(ctx, s.Key, forkclitool.CancelTurnInterrupt)
 		require.NoError(t, err)
@@ -72,7 +151,7 @@ func TestCancel(t *testing.T) {
 	claim, err := f.journal.Begin(ctx, safe)
 	require.NoError(t, err)
 	require.Equal(t, forkclijournal.Replay, claim.Decision)
-	require.Equal(t, forkclitool.ErrorCanceled, claim.Result.Error.Code)
+	require.Equal(t, forkclitool.ErrorUncertain, claim.Result.Error.Code)
 	f.events(ctx, t)
 }
 
@@ -105,7 +184,8 @@ func TestDeliver(t *testing.T) {
 }
 
 // TestSweep proves the sweep ends calls whose owner and CLI are both gone,
-// after the grace a reconnect gets.
+// after the grace a reconnect gets. The chat does not run, so no rerun
+// comes and a replay safe call ends after the same grace.
 func TestSweep(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -119,14 +199,14 @@ func TestSweep(t *testing.T) {
 	require.NoError(t, err)
 
 	f.clock.Advance(90 * time.Second)
-	ended, err := f.journal.Sweep(ctx, slogtest.Make(t, nil), time.Minute, 10)
+	ended, err := f.journal.Sweep(ctx, slogtest.Make(t, nil), time.Minute, forkclijournal.DefaultRerunGrace, 10)
 	require.NoError(t, err)
 	require.Zero(t, ended, "a reconnect still has time to retry")
 	f.clock.Advance(time.Minute)
-	ended, err = f.journal.Sweep(ctx, slogtest.Make(t, nil), time.Minute, 10)
+	ended, err = f.journal.Sweep(ctx, slogtest.Make(t, nil), time.Minute, forkclijournal.DefaultRerunGrace, 10)
 	require.NoError(t, err)
 	require.Equal(t, 2, ended)
-	ended, err = f.journal.Sweep(ctx, slogtest.Make(t, nil), time.Minute, 10)
+	ended, err = f.journal.Sweep(ctx, slogtest.Make(t, nil), time.Minute, forkclijournal.DefaultRerunGrace, 10)
 	require.NoError(t, err)
 	require.Zero(t, ended, "an ended call is not listed again")
 
@@ -137,10 +217,10 @@ func TestSweep(t *testing.T) {
 		got[c.Key.RequestID] = c.State
 		require.NotNil(t, c.FinishedAt)
 	}
-	require.Equal(t, forkclitool.EventCanceled, got[safe.Key.RequestID])
+	require.Equal(t, forkclitool.EventUncertain, got[safe.Key.RequestID])
 	require.Equal(t, forkclitool.EventUncertain, got[unsafe.Key.RequestID])
 	events := f.events(ctx, t)
-	require.Equal(t, []forkclitool.EventState{"started", "canceled"}, states(events, safe.Key.RequestID))
+	require.Equal(t, []forkclitool.EventState{"started", "uncertain"}, states(events, safe.Key.RequestID))
 	require.Equal(t, []forkclitool.EventState{"started", "uncertain"}, states(events, unsafe.Key.RequestID))
 }
 
@@ -160,7 +240,7 @@ func TestSweepConcurrent(t *testing.T) {
 	errs := make([]error, 2)
 	for i := range 2 {
 		wg.Go(func() {
-			results[i], errs[i] = f.journal.Sweep(ctx, slogtest.Make(t, nil), time.Minute, 10)
+			results[i], errs[i] = f.journal.Sweep(ctx, slogtest.Make(t, nil), time.Minute, forkclijournal.DefaultRerunGrace, 10)
 		})
 	}
 	wg.Wait()
@@ -184,14 +264,125 @@ func TestSweepArchived(t *testing.T) {
 	f.clock.Advance(3 * time.Minute)
 
 	sink := testutil.NewFakeSink(t)
-	ended, err := f.journal.Sweep(ctx, sink.Logger(), time.Minute, 10)
+	ended, err := f.journal.Sweep(ctx, sink.Logger(), time.Minute, forkclijournal.DefaultRerunGrace, 10)
 	require.NoError(t, err)
 	require.Equal(t, 1, ended)
-	ended, err = f.journal.Sweep(ctx, sink.Logger(), time.Minute, 10)
+	ended, err = f.journal.Sweep(ctx, sink.Logger(), time.Minute, forkclijournal.DefaultRerunGrace, 10)
 	require.NoError(t, err)
 	require.Zero(t, ended)
 	require.Empty(t, sink.Entries())
 	require.Equal(t, []forkclitool.EventState{"started", "uncertain"}, states(f.events(ctx, t), s.Key.RequestID))
+}
+
+// TestSweepRerunGrace proves the sweep spares a lost replay safe call for
+// the rerun grace while a rerun may still claim it, and ends every other
+// lost call after one lease.
+func TestSweepRerunGrace(t *testing.T) {
+	t.Parallel()
+	archive := func(ctx context.Context, t *testing.T, f fixture) {
+		_, err := f.db.ArchiveChatByID(ctx, f.chat.ID)
+		require.NoError(t, err)
+	}
+	deleteMessage := func(ctx context.Context, t *testing.T, f fixture) {
+		require.NoError(t, f.db.SoftDeleteChatMessagesAfterID(ctx, database.SoftDeleteChatMessagesAfterIDParams{ChatID: f.chat.ID, AfterID: f.msg.ID - 1}))
+	}
+	newerMessage := func(_ context.Context, t *testing.T, f fixture) {
+		dbgen.ChatMessage(t, f.db, database.ChatMessage{ChatID: f.chat.ID, Role: database.ChatMessageRoleAssistant})
+	}
+	running, waiting := database.ChatStatusRunning, database.ChatStatusWaiting
+	cases := []struct {
+		name       string
+		status     database.ChatStatus
+		replaySafe bool
+		expiredAgo time.Duration
+		change     func(ctx context.Context, t *testing.T, f fixture)
+		ends       bool
+	}{
+		{name: "RerunWithinGrace", status: running, replaySafe: true, expiredAgo: 5 * time.Minute},
+		{name: "RerunGraceOver", status: running, replaySafe: true, expiredAgo: 16 * time.Minute, ends: true},
+		{name: "NotReplaySafe", status: running, expiredAgo: 2 * time.Minute, ends: true},
+		{name: "ChatNotRunning", status: waiting, replaySafe: true, expiredAgo: 2 * time.Minute, ends: true},
+		{name: "ChatArchived", status: running, replaySafe: true, expiredAgo: 2 * time.Minute, change: archive, ends: true},
+		{name: "MessageDeleted", status: running, replaySafe: true, expiredAgo: 2 * time.Minute, change: deleteMessage, ends: true},
+		{name: "NewerAssistantMessage", status: running, replaySafe: true, expiredAgo: 2 * time.Minute, change: newerMessage, ends: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixtureStatus(t, tc.status)
+			ctx := testutil.Context(t, testutil.WaitLong)
+			s := f.start(`{}`, tc.replaySafe)
+			first, err := f.journal.Begin(ctx, s)
+			require.NoError(t, err)
+			if tc.change != nil {
+				tc.change(ctx, t, f)
+			}
+			f.clock.Advance(forkclijournal.DefaultLease + tc.expiredAgo)
+
+			ended, err := f.journal.Sweep(ctx, slogtest.Make(t, nil), forkclijournal.DefaultLease, forkclijournal.DefaultRerunGrace, 10)
+			require.NoError(t, err)
+			if tc.ends {
+				require.Equal(t, 1, ended)
+				require.Equal(t, forkclitool.EventUncertain, forkclitool.EventState(f.call(ctx, t, s).State))
+				return
+			}
+			require.Zero(t, ended, "a rerun may still claim the call")
+			claim, err := f.journal.Begin(ctx, s)
+			require.NoError(t, err)
+			require.Equal(t, forkclijournal.Dispatch, claim.Decision, "the rerun runs the call again")
+			require.Greater(t, claim.Fence, first.Fence)
+			row := f.call(ctx, t, s)
+			require.Equal(t, s.Key.ProviderCallID, row.ProviderCallID, "the rerun keeps the call")
+			require.Equal(t, claim.Fence, row.Fence)
+		})
+	}
+}
+
+// TestSweepRerunRace proves a sweep and a rerun that race for a lost replay
+// safe call have one winner. Either the sweep ends the call and the rerun
+// replays that outcome, or the rerun takes the call and the sweep, fenced
+// out, writes nothing.
+func TestSweepRerunRace(t *testing.T) {
+	t.Parallel()
+	f := newFixtureStatus(t, database.ChatStatusRunning)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	for range 10 {
+		s := f.start(`{}`, true)
+		first, err := f.journal.Begin(ctx, s)
+		require.NoError(t, err)
+		f.clock.Advance(forkclijournal.DefaultLease + forkclijournal.DefaultRerunGrace + time.Minute)
+
+		var (
+			wg               sync.WaitGroup
+			ended            int
+			claim            forkclijournal.Claim
+			sweepErr, runErr error
+		)
+		wg.Go(func() {
+			ended, sweepErr = f.journal.Sweep(ctx, slogtest.Make(t, nil), forkclijournal.DefaultLease, forkclijournal.DefaultRerunGrace, 10)
+		})
+		wg.Go(func() {
+			claim, runErr = f.journal.Begin(ctx, s)
+		})
+		wg.Wait()
+		require.NoError(t, sweepErr)
+		require.NoError(t, runErr)
+
+		row := f.call(ctx, t, s)
+		if ended == 1 {
+			require.Equal(t, forkclijournal.Replay, claim.Decision, "the rerun replays the sweep's outcome")
+			require.Equal(t, forkclitool.CallUncertain, claim.Result.Status)
+			require.Equal(t, forkclitool.EventUncertain, forkclitool.EventState(row.State))
+			continue
+		}
+		require.Zero(t, ended)
+		require.Equal(t, forkclijournal.Dispatch, claim.Decision)
+		require.Greater(t, claim.Fence, first.Fence)
+		require.Equal(t, claim.Fence, row.Fence, "the sweep did not move the fence")
+		require.False(t, forkclitool.EventState(row.State).Terminal(), "the sweep wrote nothing")
+		require.NoError(t, f.journal.Finish(ctx, s.Key, claim.Fence, completed(s, "rerun")))
+	}
+	f.events(ctx, t)
 }
 
 // TestSnapshotPages proves a snapshot larger than one page loses no call:

@@ -2,6 +2,7 @@ package chatd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"sync"
@@ -15,11 +16,15 @@ import (
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
+	"github.com/coder/coder/v2/coderd/x/chatd/messagepartbuffer"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/x/agenthooks"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/testutil"
+	"github.com/coder/quartz"
 )
 
 // forkCLIControlFixture is a detached turn whose bash call call_bash runs
@@ -213,7 +218,7 @@ func TestForkCLIControlRefuses(t *testing.T) {
 			call.Call.Input = forkCLIShellJSON(t, `coder tool read_file --path /tmp/x | head`)
 		}},
 		{name: "NoShell", extra: []string{chattool.ExecuteToolName}, code: forkclitool.ErrorUnavailable, edit: func(t *testing.T, _ forkCLIControlFixture, call *forkCLIControlCall) {
-			call.Call.Input = forkCLIShellJSON(t, `coder tool attach_file --json '{}'`)
+			call.Call.Input = forkCLIShellJSON(t, `coder tool execute --json '{}'`)
 		}},
 		{name: "Discovery", code: forkclitool.ErrorUnavailable, edit: func(t *testing.T, _ forkCLIControlFixture, call *forkCLIControlCall) {
 			call.Call.Input = forkCLIShellJSON(t, `coder tool create_workspace --help`)
@@ -422,10 +427,303 @@ func TestForkCLIReaddressParts(t *testing.T) {
 	publish := forkCLIReaddressParts(func(_ codersdk.ChatMessageRole, part codersdk.ChatMessagePart) {
 		got = append(got, part)
 	}, "inner", fantasy.ToolCallContent{ToolCallID: "call_bash", ToolName: forkCLIBashToolName})
+	result := codersdk.ChatMessagePartTypeToolResult
 	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{ToolCallID: "inner", ToolName: "create_workspace"})
 	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{ToolCallID: "other", ToolName: "other"})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "create_workspace", Result: json.RawMessage(`{}`)})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "advisor", ResultDelta: "a"})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "advisor", ReasoningDelta: "r"})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "advisor", ResultReset: true})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "acp_wait_agent", Result: json.RawMessage(`{}`)})
 	require.Equal(t, []codersdk.ChatMessagePart{
 		{ToolCallID: "call_bash", ToolName: forkCLIBashToolName},
 		{ToolCallID: "other", ToolName: "other"},
+		{Type: result, ToolCallID: "call_bash", ToolName: forkCLIBashToolName, Result: json.RawMessage(`{}`)},
+		{Type: result, ToolCallID: "call_bash", ToolName: "advisor", ResultDelta: "a"},
+		{Type: result, ToolCallID: "call_bash", ToolName: "advisor", ReasoningDelta: "r"},
+		{Type: result, ToolCallID: "call_bash", ToolName: "advisor", ResultReset: true},
+		{Type: result, ToolCallID: "call_bash", ToolName: "acp_wait_agent", Result: json.RawMessage(`{}`)},
+	}, got, "a part only the user reads keeps the inner name")
+}
+
+// TestForkCLIDropToolResult drops the inner call's model result and keeps
+// what only the user reads.
+func TestForkCLIDropToolResult(t *testing.T) {
+	t.Parallel()
+	require.Nil(t, forkCLIDropToolResult(nil, "inner", fantasy.ToolCallContent{}))
+	var got []codersdk.ChatMessagePart
+	publish := forkCLIDropToolResult(func(_ codersdk.ChatMessageRole, part codersdk.ChatMessagePart) {
+		got = append(got, part)
+	}, "inner", fantasy.ToolCallContent{ToolCallID: "call_bash", ToolName: forkCLIBashToolName})
+	result := codersdk.ChatMessagePartTypeToolResult
+	publish(codersdk.ChatMessageRoleAssistant, codersdk.ChatMessagePart{Type: codersdk.ChatMessagePartTypeText, ToolCallID: "inner", ToolName: "create_workspace"})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "create_workspace", Result: json.RawMessage(`{}`)})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "other", ToolName: "other", Result: json.RawMessage(`{}`)})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "advisor", ResultDelta: "a"})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "advisor", Result: json.RawMessage(`{}`)})
+	publish(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{Type: result, ToolCallID: "inner", ToolName: "acp_wait_agent", Result: json.RawMessage(`{}`)})
+	require.Equal(t, []codersdk.ChatMessagePart{
+		{Type: codersdk.ChatMessagePartTypeText, ToolCallID: "call_bash", ToolName: forkCLIBashToolName},
+		{Type: result, ToolCallID: "other", ToolName: "other", Result: json.RawMessage(`{}`)},
+		{Type: result, ToolCallID: "call_bash", ToolName: "advisor", ResultDelta: "a"},
+		{Type: result, ToolCallID: "call_bash", ToolName: "acp_wait_agent", Result: json.RawMessage(`{}`)},
 	}, got)
+}
+
+// TestForkCLIControlUserOnlyInterrupt interrupts a whole-call
+// acp_wait_agent after its result is published and before the step
+// commits, on the standalone and the stepped control route. The UI keeps
+// the transcript under the inner name and the bash call ID, and the next
+// prompt holds neither the transcript nor its reasoning.
+func TestForkCLIControlUserOnlyInterrupt(t *testing.T) {
+	t.Parallel()
+	for _, stepped := range []bool{false, true} {
+		t.Run(map[bool]string{false: "Standalone", true: "Stepped"}[stepped], func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			model := `{"response":"answer"}`
+			user := json.RawMessage(`{"messages":[{"role":"assistant","content":[{"type":"reasoning","text":"private reasoning"}]}]}`)
+			delta := `{"part":{"type":"reasoning","text":"private reasoning"}}` + "\n"
+			c := newForkCLIControlFixture(t, nil, "acp_wait_agent")
+			c.setRun("acp_wait_agent", func(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+				chatloop.MessagePartPublisherFromContext(ctx)(codersdk.ChatMessageRoleTool, codersdk.ChatMessagePart{
+					Type:        codersdk.ChatMessagePartTypeToolResult,
+					ToolCallID:  call.ID,
+					ToolName:    "acp_wait_agent",
+					ResultDelta: delta,
+				})
+				return chattool.WithUserResult(fantasy.NewTextResponse(model), user), nil
+			})
+
+			clock := quartz.NewMock(t)
+			buffer := messagepartbuffer.New(messagepartbuffer.Options{Clock: clock})
+			t.Cleanup(buffer.Close)
+			key := messagepartbuffer.Key{ChatID: c.f.chat.ID, HistoryVersion: 1, GenerationAttempt: 1}
+			require.NoError(t, buffer.CreateEpisode(key))
+			call := c.call(t, `coder tool acp_wait_agent --json '{}'`)
+			require.NoError(t, buffer.AddPart(key, codersdk.ChatMessageRoleAssistant, codersdk.ChatMessageToolCall(call.Call.ToolCallID, call.Call.ToolName, json.RawMessage(call.Call.Input))))
+			call.StepResult = stepped
+			call.Publish = func(role codersdk.ChatMessageRole, part codersdk.ChatMessagePart) {
+				require.NoError(t, buffer.AddPart(key, role, part))
+			}
+			out := c.d.control(ctx, call)
+			require.NoError(t, out.Err)
+			require.Equal(t, forkclitool.CallCompleted, out.Result.Status)
+
+			// Interrupt after the result is published but before the step commits.
+			require.NoError(t, buffer.CloseEpisode(key))
+			parts, err := buffer.GetParts(key)
+			require.NoError(t, err)
+			require.Len(t, parts, 3)
+			live := parts[1].MessagePart
+			require.Equal(t, "call_bash", live.ToolCallID)
+			require.Equal(t, "acp_wait_agent", live.ToolName, "the card reads the live transcript")
+			require.Equal(t, delta, live.ResultDelta)
+			final := parts[2].MessagePart
+			require.Equal(t, "call_bash", final.ToolCallID)
+			require.Equal(t, "acp_wait_agent", final.ToolName)
+			require.JSONEq(t, string(user), string(final.Result))
+
+			partial, err := bufferedPartsToPartialMessages(bufferedPartsToPartialMessagesInput{
+				parts:          parts,
+				contentVersion: chatprompt.CurrentContentVersion,
+				logger:         testutil.Logger(t),
+				interruptedAt:  clock.Now(),
+			})
+			require.NoError(t, err)
+			require.Len(t, partial, 3)
+			require.Equal(t, database.ChatMessageVisibilityUser, partial[1].Visibility)
+			userPart := parseMessageParts(t, partial[1].Role, partial[1].Content)[0]
+			require.Equal(t, "call_bash", userPart.ToolCallID)
+			require.Equal(t, "acp_wait_agent", userPart.ToolName)
+			require.JSONEq(t, string(user), string(userPart.Result))
+			require.Equal(t, database.ChatMessageVisibilityModel, partial[2].Visibility)
+			modelPart := parseMessageParts(t, partial[2].Role, partial[2].Content)[0]
+			require.Equal(t, "call_bash", modelPart.ToolCallID)
+			require.True(t, modelPart.IsError)
+			require.JSONEq(t, `{"error":"tool call was interrupted"}`, string(modelPart.Result))
+
+			rows := make([]database.ChatMessage, 0, len(partial))
+			for _, message := range partial {
+				rows = append(rows, database.ChatMessage{Role: message.Role, Content: message.Content, Visibility: message.Visibility, ContentVersion: message.ContentVersion})
+			}
+			prompt, err := chatprompt.ConvertMessagesWithFiles(ctx, rows, nil, testutil.Logger(t), nil, uuid.NullUUID{})
+			require.NoError(t, err)
+			encoded, err := json.Marshal(prompt)
+			require.NoError(t, err)
+			require.NotContains(t, string(encoded), "private reasoning")
+			require.Contains(t, string(encoded), "tool call was interrupted")
+		})
+	}
+}
+
+// setRun gives the test tool name of c the run function run.
+func (c forkCLIControlFixture) setRun(name string, run func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error)) {
+	for i, tool := range c.d.Env.Tools {
+		if fake, ok := tool.(forkCLIFakeTool); ok && fake.name == name {
+			fake.run = run
+			c.d.Env.Tools[i] = fake
+			return
+		}
+	}
+	panic("no test tool " + name)
+}
+
+// forkCLIRowAssociations decodes what the journal recorded on row.
+func forkCLIRowAssociations(t *testing.T, row forkdb.ChatNestedCall) []forkclitool.Association {
+	t.Helper()
+	var out []forkclitool.Association
+	if len(row.Associations) > 0 {
+		require.NoError(t, json.Unmarshal(row.Associations, &out))
+	}
+	return out
+}
+
+// TestForkCLIControlRerun covers the association a control call records
+// and a call an earlier worker lost. A replay safe call runs again under
+// the same tool call ID, with its hooks, even after the first run recorded
+// what it created. A call that is not replay safe and recorded something
+// ends uncertain and does not run.
+func TestForkCLIControlRerun(t *testing.T) {
+	t.Parallel()
+	command := `coder tool spawn_agent --json '{}'`
+	child := forkclitool.Association{Kind: forkCLIAssociationChat, ID: uuid.NewString()}
+	inv := func(c forkCLIControlFixture) forkCLIInvocation {
+		return forkCLIInvocation{RequestID: c.requestID(), ToolID: "builtin:" + spawnAgentToolName, Input: []byte(`{}`)}
+	}
+	setup := func(t *testing.T) (forkCLIControlFixture, *sync.Mutex, *[]string) {
+		t.Helper()
+		c := newForkCLIControlFixture(t, nil, spawnAgentToolName)
+		var (
+			mu  sync.Mutex
+			ids []string
+		)
+		c.setRun(spawnAgentToolName, func(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			mu.Lock()
+			ids = append(ids, call.ID)
+			mu.Unlock()
+			forkCLIAssociate(ctx, child.Kind, child.ID)
+			return fantasy.NewTextResponse("spawned " + child.ID), nil
+		})
+		return c, &mu, &ids
+	}
+	// lose claims the call as an earlier worker that recorded the child and
+	// then lost the lease would.
+	lose := func(ctx context.Context, t *testing.T, c forkCLIControlFixture, replaySafe bool) {
+		t.Helper()
+		scope := c.f.bound(t)
+		scope.replaySafe = replaySafe
+		start := scope.start(inv(c))
+		claimed, err := scope.journal.Begin(ctx, start)
+		require.NoError(t, err)
+		require.NoError(t, scope.journal.Associate(ctx, start.Key, claimed.Fence, child))
+		c.f.clock.Advance(forkCLIJournalLease + time.Second).MustWait(ctx)
+	}
+	always := func(forkCLICatalogEntry) bool { return true }
+
+	t.Run("FirstRun", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		c, mu, ids := setup(t)
+		call := c.call(t, command)
+		call.ReplaySafe = always
+		out := c.d.control(ctx, call)
+		require.NoError(t, out.Err)
+		require.True(t, out.claimed)
+		require.Equal(t, forkclitool.CallCompleted, out.Result.Status)
+		mu.Lock()
+		require.Equal(t, []string{c.requestID().String()}, *ids)
+		mu.Unlock()
+		row, ok := c.f.row(ctx, t, c.requestID())
+		require.True(t, ok)
+		require.True(t, row.ReplaySafe)
+		require.Equal(t, string(forkclitool.EventCompleted), row.State)
+		require.Equal(t, []forkclitool.Association{child}, forkCLIRowAssociations(t, row))
+	})
+
+	t.Run("ReplaySafe", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		c, mu, ids := setup(t)
+		lose(ctx, t, c, true)
+		call := c.call(t, command)
+		call.ReplaySafe = always
+		out := c.d.control(ctx, call)
+		require.NoError(t, out.Err)
+		require.True(t, out.claimed)
+		require.Equal(t, forkclitool.CallCompleted, out.Result.Status)
+		require.Equal(t, c.requestID(), out.Result.RequestID)
+		mu.Lock()
+		require.Equal(t, []string{c.requestID().String()}, *ids, "the rerun keeps the tool call ID")
+		mu.Unlock()
+		require.Len(t, c.consumer.recorded(), 2, "the rerun runs the hooks again")
+		row, ok := c.f.row(ctx, t, c.requestID())
+		require.True(t, ok)
+		require.Equal(t, string(forkclitool.EventCompleted), row.State)
+		require.Equal(t, []forkclitool.Association{child}, forkCLIRowAssociations(t, row), "the rerun records the child once")
+	})
+
+	t.Run("NotReplaySafe", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		c, mu, ids := setup(t)
+		lose(ctx, t, c, false)
+		out := c.d.control(ctx, c.call(t, command))
+		requireForkCLIError(t, out, forkclitool.CallUncertain, forkclitool.ErrorUncertain)
+		require.False(t, out.claimed)
+		mu.Lock()
+		require.Empty(t, *ids)
+		mu.Unlock()
+		require.Empty(t, c.consumer.recorded())
+		row, ok := c.f.row(ctx, t, c.requestID())
+		require.True(t, ok)
+		require.Equal(t, string(forkclitool.EventUncertain), row.State)
+	})
+}
+
+// TestForkCLIAssociateOutsideCall checks that a tool outside a claimed
+// call, as in a model step, records nothing and does not panic.
+func TestForkCLIAssociateOutsideCall(t *testing.T) {
+	t.Parallel()
+	forkCLIAssociate(context.Background(), forkCLIAssociationChat, uuid.NewString())
+}
+
+// TestForkCLIReplaySafe follows the declaration of each built-in tool, and
+// keeps spawn_agent and message_agent uncertain unless their replay safe
+// wrapper applies.
+func TestForkCLIReplaySafe(t *testing.T) {
+	t.Parallel()
+	off := &Server{}
+	nested := &Server{experiments: codersdk.Experiments{codersdk.ExperimentForkNestedSubagents}}
+	task := &Server{experiments: codersdk.Experiments{codersdk.ExperimentForkTaskTool}}
+	computerUse := database.Chat{Mode: database.NullChatMode{ChatMode: database.ChatModeComputerUse, Valid: true}}
+	builtin := func(name string) forkCLICatalogEntry {
+		return forkCLICatalogEntry{Name: name, Source: forkCLISourceBuiltin}
+	}
+	cases := []struct {
+		name   string
+		server *Server
+		chat   database.Chat
+		entry  forkCLICatalogEntry
+		want   bool
+	}{
+		{name: "ReadOnly", server: off, entry: builtin("read_file"), want: true},
+		{name: "Idempotent", server: off, entry: builtin("create_workspace"), want: true},
+		{name: "CallID", server: off, entry: builtin("write_file"), want: true},
+		{name: "AtLeastOnce", server: off, entry: builtin("process_signal")},
+		{name: "NotDeclared", server: off, entry: builtin("not_declared")},
+		{name: "MCP", server: off, entry: forkCLICatalogEntry{Name: "read_file", Source: forkCLISourceMCP}},
+		{name: "SpawnWithoutWrapper", server: off, entry: builtin(spawnAgentToolName)},
+		{name: "MessageWithoutWrapper", server: off, entry: builtin(messageAgentToolName)},
+		{name: "SpawnNested", server: nested, entry: builtin(spawnAgentToolName), want: true},
+		{name: "MessageNested", server: nested, entry: builtin(messageAgentToolName), want: true},
+		{name: "SpawnTask", server: task, entry: builtin(spawnAgentToolName), want: true},
+		{name: "SpawnTaskCannotSpawn", server: task, chat: computerUse, entry: builtin(spawnAgentToolName)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, tc.server.forkCLIReplaySafe(tc.chat)(tc.entry))
+		})
+	}
 }
