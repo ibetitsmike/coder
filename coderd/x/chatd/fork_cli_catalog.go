@@ -315,7 +315,10 @@ type forkCLIBashTool struct {
 	// restricted is set when the turn has no shell, so bash may only run
 	// `coder tool` commands.
 	restricted bool
-	opts       fantasy.ProviderOptions
+	// noBridge names the platform of a workspace agent without the tool
+	// bridge, where `coder tool` does not work inside a script.
+	noBridge string
+	opts     fantasy.ProviderOptions
 }
 
 func (t *forkCLIBashTool) Info() fantasy.ToolInfo {
@@ -325,6 +328,9 @@ func (t *forkCLIBashTool) Info() fantasy.ToolInfo {
 		description = "Run coder tool commands. This turn has no shell, so only `coder tool` commands run. " +
 			"Run `coder tool list` to see the tools, `coder tool <name> --help` for a tool's input, " +
 			"and `coder tool <name> [flags]` to call one."
+	} else if t.noBridge != "" {
+		description += " `coder tool` does not work inside a script on this " + t.noBridge +
+			" agent, so run one `coder tool` command per bash call."
 	}
 	return fantasy.ToolInfo{
 		Name:        forkCLIBashToolName,

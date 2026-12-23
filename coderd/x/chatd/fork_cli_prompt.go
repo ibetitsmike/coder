@@ -63,16 +63,50 @@ func forkCLIRewritePrompt(prompt []fantasy.Message, replacer *strings.Replacer) 
 	return out
 }
 
+// forkCLINoBridgePlatform names the platform of a workspace agent that has
+// no tool bridge, from the operating_system of its row, when the turn has a
+// shell, or returns "". Only a linux agent has the bridge, so only its
+// scripts run `coder tool`. An empty value is an agent of unknown platform,
+// and it keeps the text of a bridged agent.
+func forkCLINoBridgePlatform(snap *forkCLISnapshot, shell forkCLIShellState, agentOS string) string {
+	if shell != forkCLIShellReady || !snap.permitsShell() {
+		return ""
+	}
+	switch agentOS {
+	case "", "linux":
+		return ""
+	case "darwin":
+		return "macOS"
+	case "windows":
+		return "Windows"
+	default:
+		return agentOS
+	}
+}
+
 // forkCLIWithGuidance adds the CLI guidance of the turn to the prompt and
 // to the compaction prompt, so the summarizer reads what the model reads,
-// and rewrites the flat tool text of both.
+// and rewrites the flat tool text of both. On an agent without the tool
+// bridge, the bash tool of a turn with a shell says so too.
 func forkCLIWithGuidance(env turnEnvironment, turn *forkCLITurn) turnEnvironment {
 	if turn.snap == nil {
 		return env
 	}
-	guidance, addendum := forkCLIGuidance(turn.snap, turn.shell)
+	guidance, addendum := forkCLIGuidance(turn.snap, turn.shell, turn.agentOS)
 	if guidance == "" {
 		return env
+	}
+	if platform := forkCLINoBridgePlatform(turn.snap, turn.shell, turn.agentOS); platform != "" {
+		tools := make([]fantasy.AgentTool, len(env.Tools))
+		for i, tool := range env.Tools {
+			tools[i] = tool
+			if bash, ok := tool.(*forkCLIBashTool); ok && !bash.restricted {
+				noBridge := *bash
+				noBridge.noBridge = platform
+				tools[i] = &noBridge
+			}
+		}
+		env.Tools = tools
 	}
 	replacer := forkCLIRewrites(turn.snap, turn.shell)
 	insert := func(prompt []fantasy.Message) []fantasy.Message {
@@ -91,9 +125,11 @@ func forkCLIWithGuidance(env turnEnvironment, turn *forkCLITurn) turnEnvironment
 // forkCLIGuidance returns the system text that teaches a CLI turn its
 // projected tools, and the addendum of a turn without a shell. It reads
 // only the snapshot and the server's shell state, and names a tool only
-// when `coder tool list` would list it. Both are empty when the turn has no
-// bash tool.
-func forkCLIGuidance(snap *forkCLISnapshot, shell forkCLIShellState) (guidance, addendum string) {
+// when `coder tool list` would list it. On an agent whose platform has no
+// tool bridge, a turn with a shell shows no `coder tool` inside a script
+// and asks for one command per bash call, which the server runs. Both are
+// empty when the turn has no bash tool.
+func forkCLIGuidance(snap *forkCLISnapshot, shell forkCLIShellState, agentOS string) (guidance, addendum string) {
 	var (
 		bash, attach, control bool
 		listed                = make(map[string]bool)
@@ -119,6 +155,8 @@ func forkCLIGuidance(snap *forkCLISnapshot, shell forkCLIShellState) (guidance, 
 	}
 	hasShell := shell == forkCLIShellReady && snap.permitsShell()
 	hasCLI := len(listed) > 0
+	noBridge := forkCLINoBridgePlatform(snap, shell, agentOS)
+	scripts := hasShell && noBridge == ""
 
 	var b strings.Builder
 	line := func(sentences ...string) {
@@ -153,11 +191,17 @@ func forkCLIGuidance(snap *forkCLISnapshot, shell forkCLIShellState) (guidance, 
 			"After an unknown outcome, check whether the call took effect before you run it again.",
 			"A wait that times out still completes: it exits 0, and its result says it timed out.")
 		paths := []string{"Give file tools absolute paths."}
-		if hasShell {
+		if scripts {
 			paths = append(paths, "A tool does not see a `cd` in the script.",
 				"Only `--json` reads from the script: `--json @file` reads a file from the script's current directory, and `--json -` reads stdin.")
 		}
 		line(paths...)
+		if noBridge != "" {
+			line("This workspace agent runs on "+noBridge+", where `coder tool` does not work inside a script.",
+				"Run one `coder tool` command per bash call, with nothing else in the command: inline flags or `--json '<object>'`, in the foreground, and no pipe, variable, `--json -` or `@file`.",
+				"The server runs such a call.",
+				"Shell commands without `coder tool` run as usual.")
+		}
 
 		mapping := "When any text names a tool, such as \"use read_file\" in a skill, in instructions or in a tool's help, run it as the `coder tool` command of that name."
 		if listed["read_file"] {
@@ -179,7 +223,7 @@ func forkCLIGuidance(snap *forkCLISnapshot, shell forkCLIShellState) (guidance, 
 			"They include questions, plans, waits, workspaces, other chats, notifications and workflows.",
 			"Such a call returns the tool's own result instead of an exit code.",
 		}
-		if hasShell {
+		if scripts {
 			whole = append(whole, "Other tools also run inside scripts and pipes.")
 		}
 		line(whole...)

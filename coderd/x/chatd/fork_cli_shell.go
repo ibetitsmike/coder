@@ -34,6 +34,21 @@ func (p *Server) forkCLIShell(ctx context.Context, workspace *turnWorkspaceConte
 	return forkCLIShellOf(build, chat.AgentID), nil
 }
 
+// forkCLIAgentOS is the operating system of the agent row the turn loaded
+// for the chat's current workspace, or "" when the turn has not loaded it.
+// It reads only the turn's cache, so it costs no query and dials nothing.
+func (c *turnWorkspaceContext) forkCLIAgentOS() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.agentLoaded || !nullUUIDEqual(c.cachedWorkspaceID, c.currentChatSnapshot().WorkspaceID) {
+		return ""
+	}
+	return c.agent.OperatingSystem
+}
+
 // forkCLIShellOf maps the latest build to a shell state. A succeeded start
 // is ready whatever the agent row says. A failed or canceled build is ready
 // when the chat is bound to an agent, because native tools still dial that

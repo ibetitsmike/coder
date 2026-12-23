@@ -30,6 +30,10 @@ type forkCLITurn struct {
 	// script runs the bash calls that admitShell admits as a script.
 	// Without it such a call is refused. Only tests set it.
 	script *forkCLIScriptRuntime
+	// agentOS is the operating_system of the workspace agent row, or ""
+	// when the turn did not load the row. It picks the guidance of an
+	// agent whose platform has no tool bridge.
+	agentOS string
 }
 
 // forkWithCLITurn sets the CLI runtime of the step on env. Without a source
@@ -56,6 +60,7 @@ func (p *Server) forkWithCLITurn(ctx context.Context, workspace *turnWorkspaceCo
 			return turnEnvironment{}, err
 		}
 		turn.shell = shell
+		turn.agentOS = workspace.forkCLIAgentOS()
 		env = forkCLIWithGuidance(env, turn)
 	}
 	env.forkCLI = turn
