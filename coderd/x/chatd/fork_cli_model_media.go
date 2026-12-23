@@ -144,9 +144,11 @@ type forkAttachedFile struct {
 
 // forkResultMedia returns prompt with each marked attach_file result as the
 // attached image in tool result media, with the result JSON as its text.
-// rows are the rows the prompt was built from. A result is delivered only
-// when its file is a file part of an assistant row, linked to the chat, of
-// the chat's owner and organization, of a type view_image returns, of a type
+// rows are the rows the prompt was built from. A marked result counts only
+// when only the server wrote its row, so the text of a result that a client
+// posted is left as it is. A result is delivered only when its file is a
+// file part of an assistant row, linked to the chat, of the chat's owner
+// and organization, of a type view_image returns, of a type
 // the model accepts and within the image size limit of the model. The model
 // can change between turns, so those checks run on every build. The image
 // itself was checked when it was attached, so a build decodes nothing. It
@@ -203,6 +205,13 @@ func (p *Server) forkResultMedia(
 			}
 		}
 	}
+	if len(candidates) == 0 {
+		return prompt
+	}
+	server := forkServerToolResults(rows)
+	candidates = slices.DeleteFunc(candidates, func(c forkAttachedFile) bool {
+		return !server[chatprompt.ForkToolCallID(c.result.ToolCallID)]
+	})
 	if len(candidates) == 0 {
 		return prompt
 	}
@@ -399,6 +408,36 @@ func forkMarkedAttachment(text string) (uuid.UUID, bool) {
 		return uuid.Nil, false
 	}
 	return fileID, true
+}
+
+// forkServerToolResults returns the prompt tool call IDs of the results in
+// rows that only the server wrote. A client posts the result of a dynamic
+// tool and of a client call, and that row has CreatedBy. A dynamic tool can
+// have the name bash or attach_file, so its text can look like a result the
+// server checked.
+func forkServerToolResults(rows []database.ChatMessage) map[string]bool {
+	ids := map[string]bool{}
+	for _, row := range rows {
+		if row.Role != database.ChatMessageRoleTool {
+			continue
+		}
+		parts, err := chatprompt.ParseContent(row)
+		if err != nil {
+			continue
+		}
+		for _, part := range parts {
+			if part.Type != codersdk.ChatMessagePartTypeToolResult {
+				continue
+			}
+			id := chatprompt.ForkToolCallID(part.ToolCallID)
+			if row.CreatedBy.Valid {
+				ids[id] = false
+			} else if _, seen := ids[id]; !seen {
+				ids[id] = true
+			}
+		}
+	}
+	return ids
 }
 
 // forkAssistantFileIDs returns the file IDs of the file parts of the

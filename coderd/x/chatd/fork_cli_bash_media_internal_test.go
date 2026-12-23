@@ -378,6 +378,26 @@ func TestForkResultMediaBash(t *testing.T) {
 		require.Empty(t, f.store.loads)
 	})
 
+	// A client posts the result of a dynamic tool named bash and of a bash
+	// call it ran, as text it chose. A marked ref in that text is not one
+	// the server checked, so it adds no message and reads nothing, even for
+	// a file of an assistant row.
+	t.Run("ClientResult", func(t *testing.T) {
+		t.Parallel()
+		f := newForkModelMediaFixture(t)
+		id := f.file(t, "image/png", png)
+		prompt := forkBashMediaStep([]string{"a"}, map[string]string{"a": forkBashMediaText(t, forkBashMediaRef(id, "plot.png"))}, "a")
+		rows := []database.ChatMessage{
+			forkModelMediaRow(t, database.ChatMessageVisibilityBoth, id),
+			forkModelMediaToolRow(t, "a", uuid.NullUUID{UUID: f.chat.OwnerID, Valid: true}),
+		}
+
+		out := f.run(t, rows, prompt)
+
+		require.Equal(t, prompt, out)
+		require.Empty(t, f.store.loads)
+	})
+
 	// A marked ref of a file that no assistant row of the chat holds gets a
 	// note in place of the image.
 	t.Run("NotAnAttachment", func(t *testing.T) {
