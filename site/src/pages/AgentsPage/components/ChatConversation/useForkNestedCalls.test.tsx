@@ -1,6 +1,7 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
+import { useEffect } from "react";
 import { QueryClientProvider } from "react-query";
 import { defaultUrlTransform } from "streamdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -429,33 +430,37 @@ describe("useForkNestedCalls", () => {
 		expect(requests).toHaveLength(5);
 	});
 
-	it("keeps the state of a pinned card when the group opens and closes", async () => {
-		const failure = mockNestedCall(30, {
-			tool_id: "builtin:execute",
-			input: { command: "make deploy" },
-			error: { code: "tool_failed", message: "exit status 2" },
-		});
+	it("keeps a pinned card mounted when the group opens and closes", async () => {
+		const onMount = vi.fn();
+		const onUnmount = vi.fn();
+		vi.spyOn(toolRenderers, "read_skill").mockImplementation(
+			function PinnedCard() {
+				useEffect(() => {
+					onMount();
+					return onUnmount;
+				}, []);
+				return null;
+			},
+		);
 		serveSnapshots({
 			cursor: 7,
 			calls: [
 				...Array.from({ length: 29 }, (_, index) => mockNestedCall(index + 1)),
-				failure,
+				mockNestedCall(30, {
+					tool_id: "builtin:read_skill",
+					input: { name: "deploy" },
+					error: { code: "tool_failed", message: "skill not found" },
+				}),
 			],
 		});
 		renderTimeline(MockBashMessages, "waiting");
 		const header = await nestedCount(30);
-		const [, failedCard] = screen.getAllByRole("button", {
-			name: "Expand command",
-		});
-		await userEvent.click(failedCard);
-		const countOpenCards = () =>
-			screen.queryAllByRole("button", { name: "Collapse command" }).length;
-		expect(countOpenCards()).toBe(1);
+		expect(onMount).toHaveBeenCalledTimes(1);
 
 		await userEvent.click(header);
-		expect(countOpenCards()).toBe(1);
 		await userEvent.click(header);
-		expect(countOpenCards()).toBe(1);
+		expect(onMount).toHaveBeenCalledTimes(1);
+		expect(onUnmount).not.toHaveBeenCalled();
 	});
 
 	it("does not read again or watch without access", async () => {
