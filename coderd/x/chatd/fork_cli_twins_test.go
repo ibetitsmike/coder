@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
@@ -623,6 +624,115 @@ func TestForkCLITwinDynamicTool(t *testing.T) {
 	// request do.
 	require.True(t, openAIMessagesContain(recorded[1].Messages, "my_dynamic_tool"),
 		"coder tool list should list the dynamic tool")
+}
+
+// TestForkCLIDynamicToolAcrossDeploy parks a flat dynamic call on a flat
+// server, then answers it on a server with the CLI runtime that started
+// later. The answer resumes the chat on the CLI surface, and a new flat
+// call of the dynamic tool by the model gets the answer of a tool the turn
+// does not offer.
+func TestForkCLIDynamicToolAcrossDeploy(t *testing.T) {
+	t.Parallel()
+
+	db, ps := dbtestutil.NewDB(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	parkedChunk := chattest.OpenAIToolCallChunk("my_dynamic_tool", `{"input":"before"}`)
+	newChunk := chattest.OpenAIToolCallChunk("my_dynamic_tool", `{"input":"after"}`)
+	newCallID := newChunk.Choices[0].ToolCalls[0].ID
+	var requests forkCLITwinRecorder
+	openAIURL := chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
+		if !req.Stream {
+			return chattest.OpenAINonStreamingResponse("title")
+		}
+		switch requests.record(req) {
+		case 1:
+			return chattest.OpenAIStreamingResponse(parkedChunk)
+		case 2:
+			return chattest.OpenAIStreamingResponse(newChunk)
+		default:
+			return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks("done")...)
+		}
+	})
+	user, org, model := seedChatDependenciesWithProvider(t, db, "openai-compat", openAIURL)
+	dynamicToolsJSON, err := json.Marshal([]mcp.Tool{{
+		Name:        "my_dynamic_tool",
+		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"input": map[string]any{"type": "string"}}},
+	}})
+	require.NoError(t, err)
+
+	serverConfig := func(cli bool) chatd.Config {
+		return chatd.Config{
+			Logger:                     slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
+			Database:                   db,
+			ReplicaID:                  uuid.New(),
+			PendingChatAcquireInterval: 10 * time.Millisecond,
+			InFlightChatStaleAfter:     testutil.WaitSuperLong,
+			Experiments:                codersdk.ExperimentsKnown,
+			AIBridgeTransportFactory:   chatAIGatewayTransportFactoryPointer(chattest.NewMockAIBridgeTransport(t, openAIURL)),
+			ForkCLITools:               cli,
+		}
+	}
+	waitForStatus := func(chatID uuid.UUID, want database.ChatStatus) database.Chat {
+		var got database.Chat
+		testutil.Eventually(ctx, t, func(ctx context.Context) bool {
+			got, err = db.GetChatByID(ctx, chatID)
+			return err == nil && (got.Status == want || got.Status == database.ChatStatusError)
+		}, testutil.IntervalFast)
+		require.Equal(t, want, got.Status, "last_error=%q", chatLastErrorMessage(got.LastError))
+		return got
+	}
+
+	// 1. A flat server parks the flat call.
+	flat := newChatdServer(t, ps, serverConfig(false))
+	flat.Start()
+	chat, err := flat.CreateChat(ctx, chatd.CreateOptions{
+		OrganizationID:     org.ID,
+		OwnerID:            user.ID,
+		Title:              "dynamic-tool-across-deploy",
+		ModelConfigID:      model.ID,
+		InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("Call the dynamic tool.")},
+		DynamicTools:       dynamicToolsJSON,
+	})
+	require.NoError(t, err)
+	parked := waitForStatus(chat.ID, database.ChatStatusRequiresAction)
+	require.NoError(t, flat.Close())
+	require.Contains(t, recordOpenAIRequest(t, &requests.all()[0]).Tools, "my_dynamic_tool")
+
+	// 2. The CLI server answers the call that was parked before it
+	// started.
+	cli := newChatdServer(t, ps, serverConfig(true))
+	cli.Start()
+	t.Cleanup(func() { require.NoError(t, cli.Close()) })
+	err = cli.SubmitToolResults(ctx, chatd.SubmitToolResultsOptions{
+		ChatID:        chat.ID,
+		UserID:        user.ID,
+		ModelConfigID: parked.LastModelConfigID,
+		Results: []codersdk.ToolResult{{
+			ToolCallID: parkedChunk.Choices[0].ToolCalls[0].ID,
+			Output:     json.RawMessage(`{"result":"dynamic tool output"}`),
+		}},
+	})
+	require.NoError(t, err)
+	waitForStatus(chat.ID, database.ChatStatusWaiting)
+
+	// 3. The resumed requests offer only the CLI surface. The first has
+	// the answer, and the second the answer to the new call.
+	recorded := requests.all()
+	require.Len(t, recorded, 3)
+	for _, req := range recorded[1:] {
+		requireForkCLITools(t, recordOpenAIRequest(t, &req).Tools)
+	}
+	require.True(t, openAIMessagesContain(recorded[1].Messages, "dynamic tool output"))
+	var answered bool
+	for _, part := range chatToolParts(ctx, t, db, chat.ID) {
+		if part.Type == codersdk.ChatMessagePartTypeToolResult && part.ToolCallID == newCallID {
+			require.True(t, part.IsError, "result: %s", part.Result)
+			require.Contains(t, string(part.Result), "Tool not active in this turn: my_dynamic_tool")
+			answered = true
+		}
+	}
+	require.True(t, answered, "the new flat call should get an error result")
 }
 
 // TestForkCLITwinMCPInvocation is the CLI twin of
