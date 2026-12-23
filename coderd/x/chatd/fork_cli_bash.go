@@ -155,8 +155,8 @@ var forkCLIScriptDefaultLimits = forkclitool.Limits{
 }
 
 // forkCLIScriptRuntime runs the bash calls that admitShell admits as a
-// script. Without it such a call is refused. Only tests set it. A runtime
-// belongs to one step.
+// script. Without it such a call is refused. The turn source sets it on
+// every CLI turn. A runtime belongs to one step.
 type forkCLIScriptRuntime struct {
 	// Dispatcher runs the script's tool calls. The step fills in the
 	// scope, hooks and telemetry of each bash call.
