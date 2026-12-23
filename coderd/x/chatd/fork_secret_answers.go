@@ -226,6 +226,27 @@ func (p *Server) secretAnswers(ctx context.Context, chatID uuid.UUID) ([]forkdb.
 	return fdb.GetChatSecretAnswersByChatID(ctx, chatID)
 }
 
+// ForkSecretAnswerScrubber returns the function that reads the secret
+// answers of a chat from db and returns the scrub of them, for output that
+// reaches the chat outside its tools, such as the process events that
+// workspace agents report. A chat without answers gets text as it is.
+func ForkSecretAnswerScrubber(db database.Store) func(ctx context.Context, chatID uuid.UUID) (func(string) string, error) {
+	return func(ctx context.Context, chatID uuid.UUID) (func(string) string, error) {
+		fdb, err := forkdb.From(db)
+		if err != nil {
+			return nil, err
+		}
+		answers, err := fdb.GetChatSecretAnswersByChatID(ctx, chatID)
+		if err != nil {
+			return nil, err
+		}
+		if len(answers) == 0 {
+			return func(text string) string { return text }, nil
+		}
+		return func(text string) string { return scrubSecretAnswers(text, answers) }, nil
+	}
+}
+
 // substituteSecretAnswers replaces each placeholder in input, a JSON
 // object, with its value escaped for a JSON string, so the input stays
 // valid JSON.

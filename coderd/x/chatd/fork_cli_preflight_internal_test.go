@@ -48,7 +48,7 @@ func forkCLIShellJSON(t *testing.T, command string) string {
 
 // forkCLIShellRefusals is the refusal of every command that needs a shell.
 func forkCLIShellRefusals(text string) map[string]string {
-	return map[string]string{"Script": text, "WorkspaceTool": text}
+	return map[string]string{"Script": text, "WorkspaceToolAsync": text}
 }
 
 // requireForkCLIPlanRefused checks that the call does not run and that the
@@ -86,7 +86,7 @@ func TestForkCLIPreflightShellStates(t *testing.T) {
 		{name: "Restricted", shell: forkCLIShellReady, ready: true, policy: restricted, refusals: map[string]string{"Script": "the mode does not allow ls"}},
 		{name: "NotOffered", shell: forkCLIShellReady, setup: func(d *forkCLIDispatcher) {
 			delete(d.Env.BuiltinToolNames, chattool.ExecuteToolName)
-		}, refusals: map[string]string{"Script": string(forkclitool.ErrorUsage), "WorkspaceTool": "read_file needs a shell"}},
+		}, refusals: map[string]string{"Script": string(forkclitool.ErrorUsage), "WorkspaceToolAsync": "read_file runs without a shell only in the foreground"}},
 		{name: "Detached", shell: forkCLIShellDetached, refusals: forkCLIShellRefusals("unavailable: this chat has no workspace attached, so bash runs only literal coder tool commands that need no shell")},
 		{name: "Stopped", shell: forkCLIShellStopped, refusals: forkCLIShellRefusals("unavailable: the workspace is stopped")},
 		{name: "Unknown", shell: forkCLIShellUnknown, refusals: forkCLIShellRefusals("unavailable: the workspace shell is not available")},
@@ -97,16 +97,19 @@ func TestForkCLIPreflightShellStates(t *testing.T) {
 	commands := []struct {
 		name    string
 		command string
-		// kind is the decision without a shell. A ready shell takes every
-		// command that is not a control action or a literal bootstrap call
-		// as a script.
+		// kind is the decision without a shell. A ready shell takes a
+		// command with shell set as a script.
 		kind  forkCLIForegroundKind
+		shell bool
 		route forkCLIControlRoute
 		id    string
+		async string
 	}{
-		{name: "Script", command: "ls -la | head", kind: forkCLIForegroundScript},
-		{name: "WorkspaceTool", command: "coder tool read_file --path a.txt", kind: forkCLIForegroundScript},
+		{name: "Script", command: "ls -la | head", kind: forkCLIForegroundScript, shell: true},
+		{name: "WorkspaceTool", command: "coder tool read_file --path a.txt", kind: forkCLIForegroundLiteral, route: forkCLIControlServer, id: "builtin:read_file"},
+		{name: "WorkspaceToolAsync", command: "coder tool read_file --path a.txt", async: "5000", kind: forkCLIForegroundScript, shell: true},
 		{name: "Discovery", command: "coder tool list", kind: forkCLIForegroundDiscovery},
+		{name: "Whoami", command: "coder tool whoami", kind: forkCLIForegroundDiscovery},
 		{name: "ServerControl", command: "coder tool create_workspace", kind: forkCLIForegroundControl, route: forkCLIControlServer, id: "builtin:create_workspace"},
 		{name: "ClientControl", command: `coder tool client_tool --json '{}'`, kind: forkCLIForegroundControl, route: forkCLIControlClient, id: "dynamic:client_tool"},
 		{name: "Bootstrap", command: "coder tool list_templates --query go", kind: forkCLIForegroundBootstrap, route: forkCLIControlServer, id: "builtin:list_templates"},
@@ -120,12 +123,16 @@ func TestForkCLIPreflightShellStates(t *testing.T) {
 				if state.policy != nil {
 					f.hooks.Admit = state.policy
 				}
-				call := forkCLIBashCall(forkCLIShellJSON(t, tc.command))
+				input := forkCLIShellJSON(t, tc.command)
+				if tc.async != "" {
+					input = strings.TrimSuffix(input, "}") + `,"async_after_ms":` + tc.async + "}"
+				}
+				call := forkCLIBashCall(input)
 
 				plan := f.snap.preflightShell(ctx, f.hooks, state.shell, call)
 
 				kind := tc.kind
-				if state.ready && kind != forkCLIForegroundControl && kind != forkCLIForegroundBootstrap {
+				if state.ready && tc.shell {
 					kind = forkCLIForegroundScript
 				}
 				route, id := tc.route, tc.id
@@ -189,7 +196,8 @@ func TestForkCLIPreflightBootstrapRefusals(t *testing.T) {
 		{name: "Ampersand", command: "coder tool list_templates &"},
 		{name: "Pipe", command: "coder tool list_templates | head"},
 		{name: "Script", command: "ls"},
-		{name: "WorkspaceTool", command: "coder tool read_file --path a.txt"},
+		{name: "WorkspaceToolAsync", command: "coder tool read_file --path a.txt", async: "5000"},
+		{name: "WorkspaceToolBadFlag", command: "coder tool read_file --bogus x", refusal: usage},
 	}
 	for _, state := range states {
 		for _, tc := range commands {
@@ -283,7 +291,20 @@ func TestForkCLIPreflightRewrite(t *testing.T) {
 		{name: "BootstrapToDiscovery", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool list"}`, refusal: "the rewrite changes how the call runs"},
 		{name: "BootstrapToScript", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"ls"}`, refusal: "no workspace attached"},
 		{name: "BootstrapToAmpersand", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool list_templates &"}`, refusal: "no workspace attached"},
-		{name: "BootstrapToWorkspaceTool", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool read_file --path a"}`, refusal: "no workspace attached"},
+		{name: "BootstrapToWorkspaceTool", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool read_file --path a"}`, refusal: "the rewrite changes how the call runs"},
+		{name: "LiteralToBootstrap", shell: forkCLIShellReady, command: "coder tool read_file --path a", override: `{"command":"coder tool list_templates"}`, refusal: "the rewrite changes how the call runs"},
+		{name: "LiteralToControl", shell: forkCLIShellDetached, command: "coder tool read_file --path a", override: `{"command":"coder tool create_workspace"}`, refusal: "the rewrite changes how the call runs"},
+		{name: "LiteralToScript", shell: forkCLIShellReady, command: "coder tool read_file --path a", override: `{"command":"cat a"}`, refusal: "the rewrite changes how the call runs"},
+		{name: "ScriptToLiteral", shell: forkCLIShellReady, command: "cat a", override: `{"command":"coder tool read_file --path a"}`, refusal: "the rewrite changes how the call runs"},
+		// A timeout sends the call to a ready shell, and without a shell the
+		// call cannot run.
+		{name: "LiteralToTimeout", shell: forkCLIShellReady, command: "coder tool read_file --path a", override: `{"command":"coder tool read_file --path a","timeout":"10s"}`, refusal: "the rewrite changes how the call runs"},
+		{name: "LiteralToTimeoutStopped", shell: forkCLIShellStopped, command: "coder tool read_file --path a", override: `{"command":"coder tool read_file --path a","timeout":"10s"}`, refusal: "unavailable: the workspace is stopped"},
+		{
+			name: "LiteralInput", shell: forkCLIShellReady, command: "coder tool read_file --path a",
+			override: `{"command":"coder tool read_file --path b"}`, kind: forkCLIForegroundLiteral, input: `{"path":"b"}`,
+			want: forkCLIShellInput{Command: "coder tool read_file --path b", Description: "d"},
+		},
 		// This turn offers a shell it cannot use. A rewrite that is still a
 		// literal list_templates call keeps its own refusal, which a shell
 		// would not fix.
