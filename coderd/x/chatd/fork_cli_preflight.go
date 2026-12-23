@@ -28,6 +28,9 @@ type forkCLIShellPlan struct {
 	// for another call or snapshot.
 	origin   *forkCLISnapshot
 	original fantasy.ToolCallContent
+	// clientRewritten is true when a pre hook of the client tool rewrote
+	// Decision.Input.
+	clientRewritten bool
 }
 
 // preflightShell runs the pre tool use hooks of one bash call under the

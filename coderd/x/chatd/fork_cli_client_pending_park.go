@@ -2,7 +2,9 @@ package chatd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 
 	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/xerrors"
@@ -50,7 +52,7 @@ func (s *taskStarter) forkGenerateClientPending(
 	if park == nil {
 		return true, s.forkCommitAdmittedStep(ctx, machine, input, prepared, attempt, step, preflight)
 	}
-	messages, err := s.forkStepMessages(ctx, prepared, step, preflight)
+	messages, err := s.forkStepMessages(ctx, prepared, step, preflight, park)
 	if err != nil {
 		return true, s.finishGenerationError(ctx, machine, input, err, requireGenerationAttempt(attempt))
 	}
@@ -84,7 +86,7 @@ func (s *taskStarter) forkCommitAdmittedStep(
 	step chatloop.PersistedStep,
 	preflight chathooks.PreToolUseExecutionResult,
 ) error {
-	messages, err := s.forkStepMessages(ctx, prepared, step, preflight)
+	messages, err := s.forkStepMessages(ctx, prepared, step, preflight, nil)
 	if err != nil {
 		return s.finishGenerationError(ctx, machine, input, err, requireGenerationAttempt(attempt))
 	}
@@ -93,12 +95,28 @@ func (s *taskStarter) forkCommitAdmittedStep(
 
 // forkStepMessages builds the messages of an admitted step as
 // generateAssistant does. It does not change step.
+//
+// park is the step's park, nil for a step that commits without one. When a
+// pre hook of the parked client tool rewrote its input, the bash call is
+// marked hook rewritten and keeps the model's command, because no journal
+// row records the rewrite and the pending row is deleted when the call
+// completes. The mark is not an override, so ApplyAdmittedToolCalls
+// leaves the bash input as the model sent it.
 func (s *taskStarter) forkStepMessages(
 	ctx context.Context,
 	prepared turnEnvironment,
 	step chatloop.PersistedStep,
 	preflight chathooks.PreToolUseExecutionResult,
+	park *forkCLIPark,
 ) (stepMessagesForCommit, error) {
+	rewritten := preflight.Overrides
+	if park != nil && park.plan.clientRewritten {
+		rewritten = maps.Clone(preflight.Overrides)
+		if rewritten == nil {
+			rewritten = make(map[string]json.RawMessage, 1)
+		}
+		rewritten[park.call.ToolCallID] = park.plan.Decision.Input
+	}
 	step.Content = chathooks.ApplyAdmittedToolCalls(step.Content, preflight)
 	messages, err := buildCommitStepMessages(buildCommitStepMessagesInput{
 		modelConfigID:          prepared.ModelConfigID,
@@ -106,7 +124,7 @@ func (s *taskStarter) forkStepMessages(
 		toolNameToConfigID:     prepared.ToolNameToConfigID,
 		logger:                 s.opts.Logger,
 		contentVersion:         chatprompt.CurrentContentVersion,
-		hookRewrittenToolCalls: preflight.Overrides,
+		hookRewrittenToolCalls: rewritten,
 		reasoningProvenance:    prepared.stepReasoningProvenance(),
 	})
 	if err != nil {

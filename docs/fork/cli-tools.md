@@ -147,6 +147,15 @@ When the workspace agent reports macOS or Windows, the model's guidance and the 
 They ask for one `coder tool` command per bash call and show no `coder tool` inside a script, a pipe or `@file`.
 An agent that reports no platform keeps the usual guidance, and the bash result note still says why a script failed.
 
+## Hooks
+
+Tool use hooks see a bash call as an `execute` call with the same call ID.
+A bash call that names one tool, such as `coder tool read_file --path <file>`, also fires the hooks of that tool, under the tool's name and the same `tool_use_id`.
+So a hook gets two pre tool use events for one call.
+Key a decision on `tool_use_id` and `tool_name` together.
+A hook that keys on `tool_use_id` alone and answers the `execute` event with input meant for the tool breaks the rewrite, and the call fails closed: the turn ends with a hook failure and nothing runs.
+The tool calls that a script makes fire their own hooks, once per call.
+
 ## Failure recovery
 
 `coder tool` sends a call that the bridge didn't run up to 3 times, with a wait that starts at 250&nbsp;ms and doubles.
