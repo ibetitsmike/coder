@@ -393,6 +393,9 @@ describe("useForkNestedCalls", () => {
 			],
 		});
 		const renders = spyOnRenders();
+		// Role queries are slow next to hundreds of full cards.
+		vi.spyOn(toolRenderers, "list_templates").mockReturnValue(null);
+		vi.spyOn(toolRenderers, "read_skill").mockReturnValue(null);
 		renderTimeline(MockBashMessages, "waiting");
 		const header = await screen.findByRole("button", {
 			name: "231 tool calls, 30 failed",
