@@ -860,7 +860,7 @@ func (p *Server) buildTurnEnvironment(
 		tools = append(tools, chattool.ReadMemory(memoryStore), chattool.SaveMemory(memoryStore, memoryProjectName), chattool.DeleteMemory(memoryStore, memoryProjectName), chattool.ConsolidateMemory(memoryStore, memoryProjectName))
 	}
 	if advisorRuntime != nil {
-		tools = append(tools, chatadvisor.Tool(chatadvisor.ToolOptions{
+		tools = append(tools, forkCLIAdvisorTool(chatadvisor.ToolOptions{
 			Runtime: advisorRuntime,
 			GetConversationSnapshot: func() []fantasy.Message {
 				return stripAdvisorGuidanceBlock(slices.Clone(advisorPromptSnapshot))
