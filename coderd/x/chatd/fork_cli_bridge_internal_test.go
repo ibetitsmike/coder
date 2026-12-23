@@ -15,7 +15,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
+	"github.com/coder/coder/v2/coderd/database/dbmock"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
@@ -361,6 +363,41 @@ func TestForkCLIBridgeDial(t *testing.T) {
 				require.ErrorAs(t, err, &refusal)
 				require.True(t, refusal.Retryable)
 			}
+		})
+	}
+}
+
+// TestForkCLIBridgeJournalScope checks that a journal scope that cannot
+// journal the bash call starts nothing.
+func TestForkCLIBridgeJournalScope(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		scope func(d *forkCLIDispatcher) *forkCLIJournalScope
+	}{
+		{name: "NoStore", scope: func(*forkCLIDispatcher) *forkCLIJournalScope {
+			return &forkCLIJournalScope{Owner: uuid.New()}
+		}},
+		{name: "OtherCall", scope: func(d *forkCLIDispatcher) *forkCLIJournalScope {
+			return &forkCLIJournalScope{
+				Store:     dbmock.NewMockStore(gomock.NewController(t)),
+				Owner:     uuid.New(),
+				ProcessID: d.Scope.ProcessID,
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			h := newForkCLIBridgeHarness(t, newForkCLITestDispatcher(t, nil))
+			h.req.Journal = tc.scope(h.d)
+
+			b, err := h.start(ctx, t)
+
+			require.Nil(t, b)
+			require.ErrorIs(t, err, errForkCLIBridgeJournal)
+			require.False(t, errors.Is(err, errForkCLIBridgeUnsupported))
+			require.Empty(t, h.agent.starts, "the agent got a start")
 		})
 	}
 }

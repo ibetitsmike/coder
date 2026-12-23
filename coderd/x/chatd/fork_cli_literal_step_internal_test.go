@@ -559,6 +559,21 @@ func TestForkCLILiteralStepLostLease(t *testing.T) {
 	testutil.RequireReceive(f.ctx, t, conn.started)
 	row := f.literalRow(t, chattool.WriteFileToolName)
 	require.False(t, row.ReplaySafe)
+	f.takeLease(t, row)
+	require.ErrorIs(t, testutil.RequireReceive(f.ctx, t, conn.canceled), context.Canceled)
+
+	f.wait(t, database.ChatStatusWaiting)
+	require.Len(t, f.streams(), 2)
+	got := f.literalResult(t)
+	require.Equal(t, forkclitool.ExitToolError, got.ExitCode)
+	require.Contains(t, got.Output, "the outcome of the call could not be recorded")
+	require.Equal(t, []string{"write /tmp/a.txt"}, conn.recorded())
+}
+
+// takeLease gives row's lease to another worker, as a worker that took
+// over the call would.
+func (f *forkCLIParkFixture) takeLease(t *testing.T, row forkdb.ChatNestedCall) {
+	t.Helper()
 	_, err := f.store.fdb.UpdateChatNestedCall(f.ctx, forkdb.UpdateChatNestedCallParams{
 		State:          row.State,
 		Associations:   row.Associations,
@@ -576,14 +591,6 @@ func TestForkCLILiteralStepLostLease(t *testing.T) {
 		Fence:          row.Fence,
 	})
 	require.NoError(t, err)
-	require.ErrorIs(t, testutil.RequireReceive(f.ctx, t, conn.canceled), context.Canceled)
-
-	f.wait(t, database.ChatStatusWaiting)
-	require.Len(t, f.streams(), 2)
-	got := f.literalResult(t)
-	require.Equal(t, forkclitool.ExitToolError, got.ExitCode)
-	require.Contains(t, got.Output, "the outcome of the call could not be recorded")
-	require.Equal(t, []string{"write /tmp/a.txt"}, conn.recorded())
 }
 
 // forkCLIHoldConn is a meet connection whose reads, after they meet, also
