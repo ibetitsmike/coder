@@ -344,6 +344,9 @@ type Querier interface {
 	// row for a pack that does not exist or is in another organization.
 	InsertChatExcludedPluginPack(ctx context.Context, arg InsertChatExcludedPluginPackParams) (ChatExcludedPluginPack, error)
 	InsertChatFamilyMessage(ctx context.Context, arg InsertChatFamilyMessageParams) error
+	// Inserts a chat file with a caller-chosen ID. A second insert with the same
+	// ID does nothing, so a nested tool call that runs again stores one file.
+	InsertChatFileIfAbsent(ctx context.Context, arg InsertChatFileIfAbsentParams) (int64, error)
 	// InsertChatNestedCall records a nested call before its first dispatch. It
 	// inserts only for an assistant message of the chat that is not deleted, in
 	// a chat of the organization that is not archived. It returns no row when
@@ -428,6 +431,11 @@ type Querier interface {
 	ListChatNestedCalls(ctx context.Context, arg ListChatNestedCallsParams) ([]ChatNestedCall, error)
 	// ListChatNestedCallsLeaseExpired returns open calls of every chat whose
 	// owner stopped renewing the lease, for the sweep after agent or worker loss.
+	// A call whose lease expired at or before now is listed, except a replay
+	// safe call that a rerun may still claim: its chat runs and is not archived,
+	// its assistant message is not deleted and is the latest assistant message
+	// of the chat. Such a call is listed once its lease expired at or before
+	// rerun_before, which is the earlier cutoff.
 	ListChatNestedCallsLeaseExpired(ctx context.Context, arg ListChatNestedCallsLeaseExpiredParams) ([]ChatNestedCall, error)
 	ListChatNotes(ctx context.Context, chatID uuid.UUID) ([]ListChatNotesRow, error)
 	// Lists the watches of the wake-ups of the chat whose ID is in @wakeup_ids.

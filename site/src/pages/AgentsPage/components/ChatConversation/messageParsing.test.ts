@@ -1297,6 +1297,7 @@ describe("parseMessagesWithMergedTools — killedBySignal annotation", () => {
 	it.each([
 		{
 			name: "annotates an execute result the user canceled as killed",
+			toolName: "execute",
 			result: {
 				success: false,
 				output: "partial",
@@ -1307,22 +1308,29 @@ describe("parseMessagesWithMergedTools — killedBySignal annotation", () => {
 			want: "kill",
 		},
 		{
+			name: "annotates a bash result the user canceled as killed",
+			toolName: "bash",
+			result: { success: false, canceled: true },
+			want: "kill",
+		},
+		{
 			name: "does not annotate a failed execute result that was not canceled",
+			toolName: "execute",
 			result: { success: false, output: "partial", exit_code: 1 },
 			want: undefined,
 		},
-	])("$name", ({ result, want }) => {
+	])("$name", ({ toolName, result, want }) => {
 		const parsed = parseMessagesWithMergedTools([
 			msg(1, "assistant", [
-				toolCall("tc1", "execute", { command: "sleep 300" }),
+				toolCall("tc1", toolName, { command: "sleep 300" }),
 			]),
-			msg(2, "assistant", [toolResult("tc1", "execute", result)]),
+			msg(2, "assistant", [toolResult("tc1", toolName, result)]),
 		]);
 
-		const executeTool = parsed
+		const shellTool = parsed
 			.flatMap((e) => e.parsed.tools)
-			.find((t) => t.name === "execute");
-		expect(executeTool?.killedBySignal).toBe(want);
+			.find((t) => t.name === toolName);
+		expect(shellTool?.killedBySignal).toBe(want);
 	});
 });
 

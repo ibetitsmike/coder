@@ -62,6 +62,9 @@ func (p *Server) forkWithCLITurn(ctx context.Context, workspace *turnWorkspaceCo
 		turn.shell = shell
 		turn.agentOS = workspace.forkCLIAgentOS()
 		env = forkCLIWithGuidance(env, turn)
+		// The source took its snapshot, so script calls keep the unmarked
+		// tool.
+		env.Tools = forkWithModelMediaTool(env, p.db.GetChatFileByID)
 	}
 	env.forkCLI = turn
 	return env, nil
@@ -169,9 +172,11 @@ func (s *taskStarter) forkAdmitCLIStep(
 			}
 		}
 		// A literal, bootstrap or discovery call runs inside the step beside
-		// its siblings. A control action ends or changes the turn, so it runs
-		// alone.
-		stepped := discovery || server && (decision.Kind == forkCLIForegroundLiteral || decision.Kind == forkCLIForegroundBootstrap)
+		// its siblings, and so does a control action that steppedControl
+		// admits. Any other control action ends or changes the turn, so it
+		// runs alone, and only that call is refused.
+		stepped := discovery || server && (decision.Kind == forkCLIForegroundLiteral ||
+			decision.Kind == forkCLIForegroundBootstrap || turn.snap.steppedControl(decision))
 		if len(pending) > 1 && !script && !stepped {
 			side := "client"
 			if server {

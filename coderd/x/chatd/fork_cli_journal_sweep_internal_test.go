@@ -81,7 +81,7 @@ func TestForkCLIJournalSweepMatchesRetry(t *testing.T) {
 
 	// Only the older call expired more than one lease ago.
 	ended, err := forkclijournal.New(f.db, f.clock, forkclijournal.DefaultLease).
-		Sweep(ctx, slogtest.Make(t, nil), forkclijournal.DefaultLease, forkCLIJournalSweepLimit)
+		Sweep(ctx, slogtest.Make(t, nil), forkclijournal.DefaultLease, forkclijournal.DefaultRerunGrace, forkCLIJournalSweepLimit)
 	require.NoError(t, err)
 	require.Equal(t, 1, ended)
 	row, ok := f.row(ctx, t, swept.RequestID)

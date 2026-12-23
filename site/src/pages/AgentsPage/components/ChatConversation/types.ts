@@ -46,6 +46,10 @@ export type MergedTool = {
 	startedAt?: string;
 	providerExecuted?: boolean;
 	foundPages?: readonly SourceLink[];
+	/** Fork: the calls a bash command made through the coder tool CLI. */
+	forkNestedCalls?: readonly MergedTool[];
+	/** Fork: what the card of a nested call does not say itself. */
+	forkNote?: string;
 };
 
 export type RenderBlock =

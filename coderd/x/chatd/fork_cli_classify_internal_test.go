@@ -22,7 +22,7 @@ import (
 // TestForkCLIClassifyEveryBuiltin until it gets a row here.
 var forkCLIWantBuiltinAuthority = map[string]forkCLIAuthority{
 	chattool.ExecuteToolName: forkCLIAuthorityUnknown,
-	"attach_file":            forkCLIAuthorityUnknown,
+	"attach_file":            forkCLIAuthorityScript,
 	chattool.FindToolsName:   forkCLIAuthorityUnknown,
 
 	"read_file":                  forkCLIAuthorityScript,
@@ -154,7 +154,7 @@ func TestForkCLIClassifyTool(t *testing.T) {
 		for _, disposition := range dispositions {
 			want := forkCLIAuthorityUnknown
 			switch {
-			case source == forkCLISourceBuiltin && disposition == forkCLIWorkspaceCLI:
+			case source == forkCLISourceBuiltin && (disposition == forkCLIWorkspaceCLI || disposition == forkCLINative):
 				want = forkCLIAuthorityScript
 			case source == forkCLISourceBuiltin && disposition == forkCLIStandaloneCLI:
 				want = forkCLIAuthorityStandalone

@@ -842,6 +842,15 @@ func (f *forkQuerier) InsertChatFamilyMessage(ctx context.Context, arg forkdb.In
 	return f.db.InsertChatFamilyMessage(ctx, arg)
 }
 
+// InsertChatFileIfAbsent authorizes as a create of a chat of the file owner
+// in the file organization, like upstream's InsertChatFile.
+func (f *forkQuerier) InsertChatFileIfAbsent(ctx context.Context, arg forkdb.InsertChatFileIfAbsentParams) (int64, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionCreate, rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID)); err != nil {
+		return 0, err
+	}
+	return f.db.InsertChatFileIfAbsent(ctx, arg)
+}
+
 // InsertChatSecretAnswer authorizes as an update of the owning chat.
 // InsertChatPinnedSkills authorizes as an update of the owning chat.
 func (f *forkQuerier) InsertChatPinnedSkills(ctx context.Context, arg forkdb.InsertChatPinnedSkillsParams) error {
