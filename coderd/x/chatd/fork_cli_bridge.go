@@ -195,7 +195,9 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 	}
 	// The coordinator is built before the dial, so a journal scope that
 	// cannot journal this bash call starts nothing.
-	serveCtx, cancelServe := context.WithCancel(ctx)
+	// The post tool use hooks of a call that ran outlive the bash call and
+	// end only with ctx, the script's context.
+	serveCtx, cancelServe := context.WithCancel(context.WithValue(ctx, forkCLIHookScopeKey{}, ctx))
 	serving := false
 	defer func() {
 		if !serving {
@@ -466,7 +468,13 @@ func (b *forkCLIBridge) serve(frame forkclitool.Frame) bool {
 			return refuse(forkclitool.ErrorUsage, "invalid request")
 		}
 		version, counter, limit = req.Version, &b.inCalls, b.limits.MaxConcurrentCalls
-		admit = func() (func() (any, *forkclitool.Error), any, *forkclitool.Error) { return b.admitCall(req) }
+		req, secretRefused := forkCLISecretCall(b.ctx, req)
+		admit = func() (func() (any, *forkclitool.Error), any, *forkclitool.Error) {
+			if secretRefused != nil {
+				return nil, *secretRefused, nil
+			}
+			return b.admitCall(req)
+		}
 	case forkclitool.MethodCancel:
 		var req forkclitool.CancelRequest
 		if forkCLIBridgeDecode(frame.Params, &req) != nil {

@@ -312,6 +312,7 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 // calls bind under forkCLIBuiltinOnly and claim in the journal. The server
 // sets the shell state.
 func forkCLIE2ETurnSource(_ context.Context, env *turnEnvironment) (*forkCLITurn, error) {
+	env.Tools = forkCLINameBashInQuestions(env.Tools)
 	unprojected := *env
 	snap, err := (&forkCLIDispatcher{Env: *env, Classify: forkCLIBuiltinOnly}).snapshot()
 	if err != nil {
