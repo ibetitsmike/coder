@@ -151,7 +151,7 @@ func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, 
 	// all processes. context.Background() is the parent so
 	// the process is not tied to any HTTP request.
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := m.forkCommand(ctx, req, &fork)
+	cmd := m.forkCommand(ctx, req, chatID, id, &fork)
 	cmd.Dir = m.resolveWorkingDirectory(req.WorkDir)
 	cmd.Stdin = nil
 	cmd.SysProcAttr = procSysProcAttr()
@@ -227,6 +227,7 @@ func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, 
 		// process we just started.
 		cancel()
 		_ = cmd.Wait()
+		proc.forkForget()
 		return nil, xerrors.New("manager is closed")
 	}
 	m.procs[k] = proc
@@ -258,6 +259,7 @@ func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, 
 		}
 		proc.exitCode = &code
 		proc.mu.Unlock()
+		m.forkExited(proc)
 
 		// Wake any waiters blocked on new output or
 		// process exit before closing the done channel.
@@ -367,6 +369,7 @@ func (m *manager) Close() error {
 	for _, p := range procs {
 		<-p.done
 	}
+	m.forkClose(procs)
 
 	return nil
 }

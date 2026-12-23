@@ -144,6 +144,13 @@ func newForkCLIHookTrigger(t *testing.T, respond func(forkCLIHookEvent) (int, st
 // every event.
 func newForkCLIEventHookTrigger(t *testing.T, respond func(forkCLIHookEvent) (int, string)) (*chathooks.Trigger, *forkCLIHookConsumer) {
 	t.Helper()
+	return newForkCLITimedHookTrigger(t, testutil.WaitShort, respond)
+}
+
+// newForkCLITimedHookTrigger is newForkCLIEventHookTrigger with timeout as
+// the hook dispatch timeout.
+func newForkCLITimedHookTrigger(t *testing.T, timeout time.Duration, respond func(forkCLIHookEvent) (int, string)) (*chathooks.Trigger, *forkCLIHookConsumer) {
+	t.Helper()
 	consumer := &forkCLIHookConsumer{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
@@ -180,7 +187,7 @@ func newForkCLIEventHookTrigger(t *testing.T, respond func(forkCLIHookEvent) (in
 		server.URL,
 		false,
 		"test-hook-secret-32-bytes-minimum!!",
-		testutil.WaitShort,
+		timeout,
 		"test-deployment",
 		"test-version",
 		prometheus.NewRegistry(),

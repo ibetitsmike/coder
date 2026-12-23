@@ -67,6 +67,9 @@ var (
 	errForkCLIBridgeCallTimeout = xerrors.New("the call ran past the call timeout")
 	// errForkCLIBridgeCanceled cancels a call the script canceled.
 	errForkCLIBridgeCanceled = xerrors.New("the script canceled the call")
+	// errForkCLIBridgeJournal is a start whose journal scope cannot journal
+	// the bash call. Nothing started, and a retry fails the same way.
+	errForkCLIBridgeJournal = xerrors.New("the script's tool calls cannot be journaled")
 )
 
 // forkCLIBridgeRequest starts one bridged bash process.
@@ -81,6 +84,10 @@ type forkCLIBridgeRequest struct {
 	// Limits.CallTimeoutMS.
 	TTL    time.Duration
 	Limits forkclitool.Limits
+	// Journal claims each call of the script in the nested call journal.
+	// It must name the bash call of the grant. Without it the calls run
+	// unjournaled.
+	Journal *forkCLIJournalScope
 }
 
 // forkCLIBridgeReport is what the calls of a bridged process left for the
@@ -181,6 +188,24 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 	if len(payload) > forkclitool.MaxBridgedStartBytes {
 		return nil, xerrors.Errorf("the start exceeds %d bytes", forkclitool.MaxBridgedStartBytes)
 	}
+	// The coordinator is built before the dial, so a journal scope that
+	// cannot journal this bash call starts nothing.
+	// The post tool use hooks of a call that ran outlive the bash call and
+	// end only with ctx, the script's context.
+	serveCtx, cancelServe := context.WithCancel(context.WithValue(ctx, forkCLIHookScopeKey{}, ctx))
+	serving := false
+	defer func() {
+		if !serving {
+			cancelServe()
+		}
+	}()
+	coord := newForkCLICoordinator(serveCtx, d, grant, req.Limits.MaxConcurrentCalls)
+	if req.Journal != nil {
+		coord, err = newForkCLIJournaledCoordinator(serveCtx, d, grant, req.Limits.MaxConcurrentCalls, req.Journal)
+		if err != nil {
+			return nil, xerrors.Errorf("%v: %w", err, errForkCLIBridgeJournal)
+		}
+	}
 
 	ws, err := req.Conn.ForkDialBridgedProcess(startCtx)
 	if err != nil {
@@ -242,8 +267,9 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 		return b, nil
 	}
 	ws.SetReadLimit(req.Limits.MaxRequestBytes + forkCLIBridgeFrameOverhead)
-	b.ctx, b.cancel = context.WithCancel(ctx)
-	b.coord = newForkCLICoordinator(b.ctx, d, grant, req.Limits.MaxConcurrentCalls)
+	serving = true
+	b.ctx, b.cancel = serveCtx, cancelServe
+	b.coord = coord
 	b.ttl = clock.AfterFunc(clock.Until(grant.ExpiresAt), func() {
 		b.closeWith(websocket.StatusNormalClosure, "the bash call ended")
 	}, "forkcli", "bridge", "ttl")
@@ -436,7 +462,13 @@ func (b *forkCLIBridge) serve(frame forkclitool.Frame) bool {
 			return refuse(forkclitool.ErrorUsage, "invalid request")
 		}
 		version, counter, limit = req.Version, &b.inCalls, b.limits.MaxConcurrentCalls
-		admit = func() (func() (any, *forkclitool.Error), any, *forkclitool.Error) { return b.admitCall(req) }
+		req, secretRefused := forkCLISecretCall(b.ctx, req)
+		admit = func() (func() (any, *forkclitool.Error), any, *forkclitool.Error) {
+			if secretRefused != nil {
+				return nil, *secretRefused, nil
+			}
+			return b.admitCall(req)
+		}
 	case forkclitool.MethodCancel:
 		var req forkclitool.CancelRequest
 		if forkCLIBridgeDecode(frame.Params, &req) != nil {
