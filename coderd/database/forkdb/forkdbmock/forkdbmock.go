@@ -1749,6 +1749,21 @@ func (mr *MockStoreMockRecorder) InsertChatFamilyMessage(ctx, arg any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertChatFamilyMessage", reflect.TypeOf((*MockStore)(nil).InsertChatFamilyMessage), ctx, arg)
 }
 
+// InsertChatFileIfAbsent mocks base method.
+func (m *MockStore) InsertChatFileIfAbsent(ctx context.Context, arg forkdb.InsertChatFileIfAbsentParams) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InsertChatFileIfAbsent", ctx, arg)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// InsertChatFileIfAbsent indicates an expected call of InsertChatFileIfAbsent.
+func (mr *MockStoreMockRecorder) InsertChatFileIfAbsent(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertChatFileIfAbsent", reflect.TypeOf((*MockStore)(nil).InsertChatFileIfAbsent), ctx, arg)
+}
+
 // InsertChatNestedCall mocks base method.
 func (m *MockStore) InsertChatNestedCall(ctx context.Context, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
 	m.ctrl.T.Helper()

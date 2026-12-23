@@ -34,10 +34,13 @@ type ChatNestedCall struct {
 	Input json.RawMessage `json:"input,omitempty"`
 	// Result is empty while the call is open. After the retention purge it
 	// keeps only the status and the error code.
-	Result     *forkclitool.CallResult `json:"result,omitempty"`
-	Deliveries int                     `json:"deliveries"`
-	CreatedAt  time.Time               `json:"created_at" format:"date-time"`
-	FinishedAt *time.Time              `json:"finished_at,omitempty" format:"date-time"`
+	Result *forkclitool.CallResult `json:"result,omitempty"`
+	// UserResult is the part of the tool's result that only the user sees.
+	// The model and the CLI never get it.
+	UserResult json.RawMessage `json:"user_result,omitempty"`
+	Deliveries int             `json:"deliveries"`
+	CreatedAt  time.Time       `json:"created_at" format:"date-time"`
+	FinishedAt *time.Time      `json:"finished_at,omitempty" format:"date-time"`
 }
 
 // ChatNestedCallSnapshot is one page of the nested calls of a chat, in the
