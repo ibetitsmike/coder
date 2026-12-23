@@ -839,6 +839,38 @@ func TestForkCLIE2ETurnFailure(t *testing.T) {
 	require.Len(t, f.events("read_file"), 1)
 }
 
+// TestForkCLIE2ETurnFailureShellExited fails the turn from a script call
+// whose pre hook fails, and the shell exits after the call while a process
+// it started still runs: the bash call returns at once and still kills the
+// process group, so the child is gone.
+func TestForkCLIE2ETurnFailureShellExited(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, forkCLIE2ETimeout)
+	path, _ := forkCLIE2ENote(t)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+
+	command := fmt.Sprintf("sleep 1000 & echo $! > %s; %s", forkCLIE2EQuote(pidFile),
+		forkCLIE2EClient(t, "read_file", "--path", path))
+	f := newForkCLIE2E(t, forkCLIE2EOptions{
+		steps: [][]chattest.AnthropicChunk{
+			chattest.AnthropicToolCallChunks(forkCLIBashToolName, forkCLIScriptAsyncJSON(t, command, 60_000)),
+		},
+		respond: func(event forkCLIHookEvent) (int, string) {
+			if event.ToolName == "read_file" {
+				return http.StatusInternalServerError, ""
+			}
+			return http.StatusOK, "{}"
+		},
+	})
+	chat := f.wait(t, database.ChatStatusError)
+	require.Contains(t, string(chat.LastError.RawMessage), "hook_dispatch_failed")
+
+	pid, err := os.ReadFile(pidFile)
+	require.NoError(t, err)
+	forkCLIE2EGone(ctx, t, string(pid))
+	require.Len(t, f.events("read_file"), 1)
+}
+
 // TestForkCLIE2EInterrupt interrupts the chat while its bash call runs: the
 // process of the call and its child are gone.
 func TestForkCLIE2EInterrupt(t *testing.T) {
@@ -1250,6 +1282,85 @@ func TestForkCLIE2EExitWake(t *testing.T) {
 	require.Contains(t, wake, "Background process "+id)
 	require.Contains(t, wake, "exited with code 3")
 	require.Contains(t, wake, "finished")
+	f.awaitStreams(t, 4)
+}
+
+// forkCLIE2EJobPattern finds the first process_id key in the tool results
+// of a model request. A bash result names it only in its job.
+var forkCLIE2EJobPattern = regexp.MustCompile(`[{,]\s*\\*"process_id\\*"\s*:\s*\\*"([^"\\]+)`)
+
+// TestForkCLIE2EShellExitedDescendants runs a bash call whose shell exits
+// while a process it started still runs. The call returns with the shell's
+// exit code and output well before its foreground limit, and its job names
+// the process group. A watch of the job fires once a signal, as
+// process_signal sends it, ends the group.
+func TestForkCLIE2EShellExitedDescendants(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, forkCLIE2ETimeout)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	const prompt = "The server stopped."
+	const limit = 20_000
+
+	command := fmt.Sprintf("sleep 300 & echo $! > %s; echo ready", forkCLIE2EQuote(pidFile))
+	f := newForkCLIE2E(t, forkCLIE2EOptions{
+		steps: [][]chattest.AnthropicChunk{chattest.AnthropicToolCallChunks(forkCLIBashToolName, forkCLIScriptAsyncJSON(t, command, limit))},
+		step: func(i int, req *chattest.AnthropicRequest) []chattest.AnthropicChunk {
+			if i != 1 {
+				return nil
+			}
+			raw, err := json.Marshal(req.Messages)
+			if err != nil {
+				return nil
+			}
+			match := forkCLIE2EJobPattern.FindSubmatch(raw)
+			if match == nil {
+				return chattest.AnthropicTextChunks("no job")
+			}
+			input, _ := json.Marshal(forkCLIShellInput{Command: "coder tool wait_for_events --process_ids " +
+				forkCLIE2EQuote(string(match[1])) + " --prompt " + forkCLIE2EQuote(prompt), Description: "d"})
+			return chattest.AnthropicToolCallChunks(forkCLIBashToolName, string(input))
+		},
+		wakeups: newForkCLIE2EReports(),
+	})
+	f.wait(t, database.ChatStatusWaiting)
+
+	var parts []codersdk.ChatMessagePart
+	for _, part := range f.results(t) {
+		if part.ToolName == forkCLIBashToolName {
+			parts = append(parts, part)
+		}
+	}
+	require.Len(t, parts, 2)
+	result := forkCLIBashResultOf(t, string(parts[0].Result))
+	require.True(t, result.Success, "%+v", result)
+	require.Zero(t, result.ExitCode)
+	require.Equal(t, "ready\n", result.Output)
+	require.Empty(t, result.BackgroundProcessID)
+	require.Less(t, result.WallDurationMs, int64(limit/2), "the call waited for the child, not the shell")
+	require.NotNil(t, result.Job, "%+v", result)
+	require.True(t, result.Job.DescendantsRunning, "%+v", result.Job)
+	require.Contains(t, result.Note, forkCLIScriptHandoffNote)
+	require.Contains(t, result.Note, "processes it started still run")
+	id := result.Job.ProcessID
+	require.NotEmpty(t, id)
+
+	require.False(t, parts[1].IsError, string(parts[1].Result))
+	var watch waitForEventsResult
+	require.NoError(t, json.Unmarshal(parts[1].Result, &watch), string(parts[1].Result))
+	require.Empty(t, watch.Warning)
+	require.Len(t, watch.Processes, 1, string(parts[1].Result))
+	require.Len(t, f.streams(), 3)
+
+	pid, err := os.ReadFile(pidFile)
+	require.NoError(t, err)
+	require.True(t, forkCLIE2EAlive(t, string(pid)))
+	require.Empty(t, f.wakes(t, prompt), "the child still runs")
+
+	require.NoError(t, f.agent.conn.SignalProcess(ctx, id, "kill"))
+	forkCLIE2EGone(ctx, t, string(pid))
+	wake := f.awaitWakes(t, prompt, 1)[0]
+	require.Contains(t, wake, "Background process "+id)
+	require.Contains(t, wake, "exited with code 0.", "the wake carries the shell's exit code")
 	f.awaitStreams(t, 4)
 }
 

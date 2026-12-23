@@ -516,14 +516,18 @@ func TestForkCLIScriptBackground(t *testing.T) {
 func TestForkCLIScriptTurnFailure(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name    string
-		exits   bool
-		killErr error
-		killed  bool
+		name  string
+		exits bool
+		// descendants makes the shell exit while processes it started
+		// still run.
+		descendants bool
+		killErr     error
+		killed      bool
 	}{
 		{name: "Running", killed: true},
 		{name: "KillFails", killErr: xerrors.New("agent gone"), killed: true},
 		{name: "Exited", exits: true},
+		{name: "DescendantsRunning", descendants: true, killed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -535,12 +539,17 @@ func TestForkCLIScriptTurnFailure(t *testing.T) {
 				return http.StatusOK, "{}"
 			}, nil)
 			h.agent.killErr = tc.killErr
-			h.agent.output = func(context.Context, string, *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+			h.agent.output = func(_ context.Context, id string, _ *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
 				peer := h.peer(ctx)
 				frame := peer.do(ctx, 1, forkclitool.MethodCall, forkCLIBridgeCallRequest(uuid.New(), "read_file", `{}`))
 				require.False(t, frame.Error == nil && forkCLIBridgeResult[forkclitool.CallResult](t, frame).Status == forkclitool.CallCompleted)
 				if tc.exits {
 					return workspacesdk.ProcessOutputResponse{Output: "ok", ExitCode: forkCLIScriptExit(1)}, nil
+				}
+				if tc.descendants {
+					job := forkCLIScriptJob(id, forkclitool.ShellBash)
+					job.DescendantsRunning = true
+					return workspacesdk.ProcessOutputResponse{Output: "ok", Running: true, ExitCode: forkCLIScriptExit(1), ForkProcessJob: job}, nil
 				}
 				return forkCLIScriptHandoff(), nil
 			}
