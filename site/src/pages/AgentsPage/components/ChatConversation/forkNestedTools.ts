@@ -1,7 +1,7 @@
 import type * as TypesGen from "#/api/typesGenerated";
 import { asRecord, asString } from "../ChatElements/runtimeTypeUtils";
 import { isSubagentToolName } from "../ChatElements/tools/subagentDescriptor";
-import { parseJSON } from "../ChatElements/tools/utils";
+import { parseJSON, parseMediaToolResult } from "../ChatElements/tools/utils";
 import { getForkInnerFields } from "./forkInnerResult";
 import type { MergedTool, ParsedMessageEntry } from "./types";
 
@@ -120,7 +120,6 @@ const getNote = (
 					: "A policy changed the input. The card shows the original.",
 			);
 		}
-		notes.push(...(call.result?.notices ?? []));
 	}
 	return notes.join(" ") || undefined;
 };
@@ -154,6 +153,8 @@ const toMergedTool = (
 		hookRewritten: Boolean(call.rewritten_by),
 		startedAt: call.created_at,
 		forkNote: getNote(call, writesFiles),
+		// Without the input the details are gone, and the note says so.
+		forkNotices: call.input === undefined ? undefined : call.result?.notices,
 	};
 };
 
@@ -384,6 +385,20 @@ const getBashNote = (
 	return notes.join(" ") || undefined;
 };
 
+/**
+ * An image shows on the bash card, but the journal says that the command did
+ * not get it. The bash card has the right notices in its output.
+ */
+const getNestedNote = (
+	{ forkNote, forkNotices = [] }: MergedTool,
+	bash: MergedTool,
+): string | undefined => {
+	const showsImage =
+		bash.isMedia === true && parseMediaToolResult(bash.result) !== null;
+	const notes = [forkNote, ...(showsImage ? [] : forkNotices)];
+	return notes.filter(Boolean).join(" ") || undefined;
+};
+
 const attachToTool = (
 	tool: MergedTool,
 	messageId: number,
@@ -399,7 +414,10 @@ const attachToTool = (
 				(call.args !== undefined || USER_CONTROL_TOOLS.has(call.name));
 			return withFields(call, {
 				result: bashResult ?? call.result,
-				forkNote: isComplete && !call.hookRewritten ? undefined : call.forkNote,
+				forkNote:
+					isComplete && !call.hookRewritten
+						? undefined
+						: getNestedNote(call, tool),
 				killedBySignal: getKilledBySignal(call, signals),
 				...getForkInnerFields(call, tool),
 			});

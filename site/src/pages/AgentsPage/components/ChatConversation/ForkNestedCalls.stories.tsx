@@ -542,6 +542,11 @@ export const ImageResult: Story = {
 					tool_id: "builtin:view_image",
 					input: { path: "/repo/chart.png" },
 					text: "chart.png, 640x480",
+					result: {
+						notices: [
+							"the tool returned image/png media, which scripts do not receive. Run the tool as a whole bash call to see it.",
+						],
+					},
 				}),
 			],
 			{

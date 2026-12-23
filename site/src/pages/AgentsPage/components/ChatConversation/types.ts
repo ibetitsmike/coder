@@ -53,6 +53,8 @@ export type MergedTool = {
 		MergedTool,
 		"name" | "result" | "reasoning" | "status" | "isError"
 	>;
+	/** Fork: what the server wrote for the model about a nested call. */
+	forkNotices?: readonly string[];
 	/** Fork: what the card of a nested call does not say itself. */
 	forkNote?: string;
 };
