@@ -9,6 +9,7 @@ import (
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
@@ -45,6 +46,10 @@ type forkCLIControlCall struct {
 	// Schedule, when set, places the inner call among the other calls of
 	// the step, as a script's coordinator places its calls.
 	Schedule forkCLIScheduler
+	// ReplaySafe reports whether a lost run of the bound tool may run again
+	// under the same tool call ID. Nil reports false for every tool, so a
+	// lost call ends uncertain.
+	ReplaySafe func(forkCLICatalogEntry) bool
 }
 
 // control runs one bash call that admitShell routes to a server control
@@ -101,6 +106,7 @@ func (d *forkCLIDispatcher) control(ctx context.Context, c forkCLIControlCall) f
 		return refuse(forkclitool.ErrorUnavailable, "the command is not a server control action")
 	}
 	inv := forkCLIInvocation{RequestID: result.RequestID, ToolID: decision.Entry.ID, Input: decision.Input}
+	journal.replaySafe = c.ReplaySafe != nil && c.ReplaySafe(decision.Entry)
 	literal := decision.Kind == forkCLIForegroundLiteral || decision.Kind == forkCLIForegroundBootstrap
 	publish := forkCLIReaddressParts(c.Publish, inv.RequestID.String(), c.Call)
 	if literal {
@@ -136,6 +142,35 @@ func (d *forkCLIDispatcher) controlScopeError(journal *forkCLIJournalScope, call
 		return xerrors.New("the journal scope names another actor")
 	}
 	return nil
+}
+
+// forkCLIReplaySafe returns the ReplaySafe test of a control or literal
+// call in chat. It follows the declaration of a built-in tool: a read_only
+// or idempotent tool, and a call_id tool, which records its effect under
+// the tool call ID that the step derives from the bash call. A rerun of a
+// call_id tool returns that first effect. spawn_agent and message_agent
+// key their effect by that ID only when their replay safe wrapper applies,
+// so without it they stay uncertain. Every other tool, and any tool that
+// is not built in, ends uncertain when it is lost.
+func (p *Server) forkCLIReplaySafe(chat database.Chat) func(forkCLICatalogEntry) bool {
+	subagents := p.nestedSubagentsEnabled() || p.forkTaskToolActive(chat)
+	return func(entry forkCLICatalogEntry) bool {
+		if entry.Source != forkCLISourceBuiltin {
+			return false
+		}
+		decl, ok := forkToolDeclarations[entry.Name]
+		switch {
+		case !ok:
+			return false
+		case decl.replay == forkReplayReadOnly, decl.replay == forkReplayIdempotent:
+			return true
+		case decl.replay != forkReplayCallID:
+			return false
+		case entry.Name == spawnAgentToolName, entry.Name == messageAgentToolName:
+			return subagents
+		}
+		return true
+	}
 }
 
 // forkCLIReaddressParts publishes the parts of the inner call, which carry

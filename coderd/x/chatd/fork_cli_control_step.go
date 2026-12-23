@@ -156,11 +156,12 @@ func (s *taskStarter) forkExecuteCLIControl(
 	for busy := 0; ; busy++ {
 		fence.Reset()
 		out = dispatcher.control(ctx, forkCLIControlCall{
-			Shell:   turn.shell,
-			Call:    call,
-			Journal: &journal,
-			Publish: attempt.publish,
-			Billing: billing,
+			Shell:      turn.shell,
+			Call:       call,
+			Journal:    &journal,
+			Publish:    attempt.publish,
+			Billing:    billing,
+			ReplaySafe: s.server.forkCLIReplaySafe(prepared.Chat),
 		})
 		if fenceErr := fence.Err(); fenceErr != nil {
 			return true, normalizeTaskTransitionError(fenceErr, "claim control action")
@@ -182,7 +183,7 @@ func (s *taskStarter) forkExecuteCLIControl(
 		}
 	}
 
-	result := forkCLIReplayedToolResult(call, forkCLILifecycleUncertain(out.Result))
+	result := forkCLIReplayedToolResult(call, forkCLIUncertainHint(out.Result))
 	hookResults := out.HookResults
 	postErr := out.Err
 	if out.claimed {
@@ -216,17 +217,40 @@ var forkCLILifecycleTools = map[string]struct{}{
 	forkCLIControlPauseToolID("stop_workspace"):   {},
 }
 
-// forkCLILifecycleUncertain tells the model what is safe after a lifecycle
-// call that may have run: the same call again. Without it the model may
-// ask the user or give up.
-func forkCLILifecycleUncertain(result forkclitool.CallResult) forkclitool.CallResult {
-	if _, ok := forkCLILifecycleTools[result.ToolID]; !ok || result.Status != forkclitool.CallUncertain || result.Error == nil {
+// forkCLIUncertainHint tells the model what is safe after a call that may
+// have run. A lifecycle call is safe to run again. A built-in tool that
+// declares at_least_once repeats its effect when it runs again, so the model
+// checks the effect first. Without the hint the model may ask the user, give
+// up, or repeat an effect.
+func forkCLIUncertainHint(result forkclitool.CallResult) forkclitool.CallResult {
+	if result.Status != forkclitool.CallUncertain || result.Error == nil {
+		return result
+	}
+	var hint string
+	if _, ok := forkCLILifecycleTools[result.ToolID]; ok {
+		hint = ". The workspace may have changed. It is safe to run the same command again: it reads the chat's workspace first, returns it as it is, and creates, starts or stops nothing that is already done"
+	} else if forkCLIAtLeastOnce(result.ToolID) {
+		hint = ". The command may have taken effect. Running it again repeats its effect, so check whether it took effect before you run it again"
+	}
+	if hint == "" {
 		return result
 	}
 	hinted := *result.Error
-	hinted.Message += ". The workspace may have changed. It is safe to run the same command again: it reads the chat's workspace first, returns it as it is, and creates, starts or stops nothing that is already done"
+	hinted.Message += hint
 	result.Error = &hinted
 	return result
+}
+
+// forkCLIAtLeastOnce reports whether toolID names a built-in tool that
+// repeats its effect when it runs again. A built-in tool without a
+// declaration counts as one.
+func forkCLIAtLeastOnce(toolID string) bool {
+	id, err := forkclitool.ParseToolID(toolID)
+	if err != nil || id.Source != forkclitool.SourceBuiltin {
+		return false
+	}
+	decl, ok := forkToolDeclarations[id.Name]
+	return !ok || decl.replay == forkReplayAtLeastOnce
 }
 
 // forkCLIControlBusyWait is how long the step waits before it claims a busy

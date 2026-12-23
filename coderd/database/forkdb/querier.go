@@ -428,6 +428,11 @@ type Querier interface {
 	ListChatNestedCalls(ctx context.Context, arg ListChatNestedCallsParams) ([]ChatNestedCall, error)
 	// ListChatNestedCallsLeaseExpired returns open calls of every chat whose
 	// owner stopped renewing the lease, for the sweep after agent or worker loss.
+	// A call whose lease expired at or before now is listed, except a replay
+	// safe call that a rerun may still claim: its chat runs and is not archived,
+	// its assistant message is not deleted and is the latest assistant message
+	// of the chat. Such a call is listed once its lease expired at or before
+	// rerun_before, which is the earlier cutoff.
 	ListChatNestedCallsLeaseExpired(ctx context.Context, arg ListChatNestedCallsLeaseExpiredParams) ([]ChatNestedCall, error)
 	ListChatNotes(ctx context.Context, chatID uuid.UUID) ([]ListChatNotesRow, error)
 	// Lists the watches of the wake-ups of the chat whose ID is in @wakeup_ids.

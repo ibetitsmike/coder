@@ -182,7 +182,7 @@ func TestForkCLILifecycleStep(t *testing.T) {
 	var tools []string
 	for _, row := range f.controlRows(t) {
 		require.Equal(t, string(forkclitool.EventCompleted), row.State, row.ToolID)
-		require.False(t, row.ReplaySafe, row.ToolID)
+		require.True(t, row.ReplaySafe, row.ToolID)
 		tools = append(tools, row.ToolID)
 	}
 	require.ElementsMatch(t, []string{
@@ -227,7 +227,7 @@ func TestForkCLILifecycleStepLostLease(t *testing.T) {
 	require.Len(t, rows, 1)
 	row := rows[0]
 	require.Equal(t, "builtin:create_workspace", row.ToolID)
-	require.False(t, row.ReplaySafe)
+	require.True(t, row.ReplaySafe)
 	_, err := f.store.fdb.UpdateChatNestedCall(f.ctx, forkdb.UpdateChatNestedCallParams{
 		State:          row.State,
 		Associations:   row.Associations,
@@ -292,9 +292,10 @@ func TestForkCLILifecycleStepInterrupt(t *testing.T) {
 	}
 }
 
-// TestForkCLILifecycleUncertain adds the hint only to an uncertain result
-// of a lifecycle tool, and leaves the result it was given unchanged.
-func TestForkCLILifecycleUncertain(t *testing.T) {
+// TestForkCLIUncertainHint adds a hint only to an uncertain result of a
+// lifecycle tool or of a built-in tool that repeats its effect, and leaves
+// the result it was given unchanged.
+func TestForkCLIUncertainHint(t *testing.T) {
 	t.Parallel()
 	const message = "the call was lost after it started work"
 	uncertain := func(tool string) forkclitool.CallResult {
@@ -306,18 +307,29 @@ func TestForkCLILifecycleUncertain(t *testing.T) {
 	}
 	for _, tool := range []string{"create_workspace", "start_workspace", "stop_workspace"} {
 		in := uncertain(tool)
-		out := forkCLILifecycleUncertain(in)
+		out := forkCLIUncertainHint(in)
 		require.Equal(t, message, in.Error.Message)
 		require.Contains(t, out.Error.Message, message+". The workspace may have changed.")
 		require.Contains(t, out.Error.Message, "It is safe to run the same command again")
 	}
+	for _, tool := range []string{"process_signal", "attach_file", "manage_automations", "not_declared"} {
+		in := uncertain(tool)
+		out := forkCLIUncertainHint(in)
+		require.Equal(t, message, in.Error.Message)
+		require.Equal(t, message+". The command may have taken effect. Running it again repeats its effect, so check whether it took effect before you run it again", out.Error.Message, tool)
+	}
 
-	other := uncertain(forkCLIListTemplates)
-	require.Equal(t, other, forkCLILifecycleUncertain(other))
+	for _, tool := range []string{forkCLIListTemplates, "write_file", spawnAgentToolName} {
+		other := uncertain(tool)
+		require.Equal(t, other, forkCLIUncertainHint(other), tool)
+	}
+	mcp := uncertain("process_signal")
+	mcp.ToolID = forkclitool.ToolID{Source: forkclitool.SourceMCPWorkspace, Scope: "srv", Name: "process_signal"}.String()
+	require.Equal(t, mcp, forkCLIUncertainHint(mcp))
 	failed := uncertain("create_workspace")
 	failed.Status = forkclitool.CallError
-	require.Equal(t, failed, forkCLILifecycleUncertain(failed))
-	empty := uncertain("create_workspace")
+	require.Equal(t, failed, forkCLIUncertainHint(failed))
+	empty := uncertain("attach_file")
 	empty.Error = nil
-	require.Equal(t, empty, forkCLILifecycleUncertain(empty))
+	require.Equal(t, empty, forkCLIUncertainHint(empty))
 }
