@@ -244,12 +244,14 @@ func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCa
 		result = forkCLILiteralResult(content, *out.literal, hinted, wall)
 	}
 	report(forkCLIScriptReport{hookResults: out.HookResults, err: out.Err, skipPost: !out.claimed})
+	var resp fantasy.ToolResponse
 	switch r := result.Result.(type) {
 	case fantasy.ToolResultOutputContentText:
-		return fantasy.NewTextResponse(r.Text)
+		resp = fantasy.NewTextResponse(r.Text)
 	case fantasy.ToolResultOutputContentError:
-		return fantasy.NewTextErrorResponse(r.Error.Error())
+		resp = fantasy.NewTextErrorResponse(r.Error.Error())
 	default:
-		return fantasy.NewTextErrorResponse("the call returned no result")
+		resp = fantasy.NewTextErrorResponse("the call returned no result")
 	}
+	return forkCLIBashWithRefs(ctx, st.chatFile, forkCLILiteralImageResponse(resp, out.media), out.Result.Attachments)
 }

@@ -281,12 +281,20 @@ func (s *forkCLISnapshot) isBootstrap(i int) bool {
 // isServerLiteral reports whether entry i is a workspace tool that a
 // script may call, built in or from an MCP server, which the server runs
 // for one literal foreground call. A workspace MCP tool runs from the
-// server through the agent connection, as read_file does. A deferred
-// entry counts, as in isBootstrap. The caller has bound the entry by its
-// unique name and checked that the dispatcher does not refuse it.
+// server through the agent connection, as read_file does. The built-in
+// native attach_file counts too, so a literal call stores its file as a
+// script call does. A deferred entry counts, as in isBootstrap. The
+// caller has bound the entry by its unique name and checked that the
+// dispatcher does not refuse it.
 func (s *forkCLISnapshot) isServerLiteral(i int) bool {
 	entry := s.catalog.Entries[i]
-	if entry.Disposition != forkCLIWorkspaceCLI || s.names[entry.Name] != 1 {
+	if s.names[entry.Name] != 1 {
+		return false
+	}
+	if entry.Disposition == forkCLINative {
+		return entry.Source == forkCLISourceBuiltin && entry.ID == string(forkCLISourceBuiltin)+":"+entry.Name
+	}
+	if entry.Disposition != forkCLIWorkspaceCLI {
 		return false
 	}
 	switch entry.Source {

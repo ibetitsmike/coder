@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -359,6 +360,11 @@ type forkCLIE2EOptions struct {
 	// chatOrg puts the workspace in the organization of the chat, as the
 	// API requires. Otherwise the workspace has an organization of its own.
 	chatOrg bool
+	// control runs literal server calls on the server, as the park fixture
+	// does. Otherwise such a call is refused.
+	control bool
+	// experiments are the server's experiments.
+	experiments codersdk.Experiments
 }
 
 // forkCLIE2E is a running server whose chat is bound to a real agent, with
@@ -420,8 +426,12 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 	// current is the server that the last serve started, which the Agent
 	// API pokes when a process watch fires.
 	var current atomic.Pointer[Server]
+	experiments := opts.experiments
 	if opts.wakeups != nil {
-		serverOpts = append(serverOpts, withInternalTestServerExperiments(append(upstreamExperimentsKnown(), codersdk.ExperimentForkChatWakeups)))
+		if experiments == nil {
+			experiments = upstreamExperimentsKnown()
+		}
+		experiments = append(slices.Clone(experiments), codersdk.ExperimentForkChatWakeups)
 		api := agentapi.New(agentapi.Options{
 			AgentID:          dbAgent.ID,
 			AuthenticatedCtx: testutil.Context(t, forkCLIE2ETimeout),
@@ -442,6 +452,9 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 		}
 		realAgent.mu.Unlock()
 	}
+	if experiments != nil {
+		serverOpts = append(serverOpts, withInternalTestServerExperiments(experiments))
+	}
 	conn := realAgent.conn
 	if opts.conn != nil {
 		conn = opts.conn(conn)
@@ -456,6 +469,16 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 			return conn, func() {}, nil
 		}
 		server.forkCLITurnSource = forkCLIE2ETurnSource
+		if opts.control {
+			server.forkCLITurnSource = func(ctx context.Context, env *turnEnvironment) (*forkCLITurn, error) {
+				turn, err := forkCLIE2ETurnSource(ctx, env)
+				if err != nil {
+					return nil, err
+				}
+				turn.control = &forkCLIControlRuntime{Dispatcher: turn.script.Dispatcher, Journal: *forkCLIControlScope()}
+				return turn, nil
+			}
+		}
 		current.Store(server)
 		server.Start()
 		return server
