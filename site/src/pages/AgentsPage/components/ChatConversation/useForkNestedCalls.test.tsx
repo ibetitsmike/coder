@@ -3,8 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { useEffect } from "react";
 import { QueryClientProvider } from "react-query";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import { defaultUrlTransform } from "streamdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as nestedCallsAPI from "#/api/forkChatNestedCalls";
+import * as workflowsAPI from "#/api/forkWorkflows";
+import { chatEntityKey } from "#/api/queries/chats";
 import { preferenceSettingsKey } from "#/api/queries/users";
 import type {
 	ChatMessage,
@@ -13,7 +17,7 @@ import type {
 	ChatStatus,
 } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
-import { MockChat } from "#/testHelpers/chatEntities";
+import { MockChat, MockOpenPreviewResult } from "#/testHelpers/chatEntities";
 import {
 	MockAppearanceConfig,
 	MockBuildInfo,
@@ -25,17 +29,30 @@ import {
 	mockNestedCall,
 } from "#/testHelpers/forkNestedCalls";
 import {
+	MockChatWorkflowRunDetail,
+	MockForkWorkflowRunId,
+	MockForkWorkflowStartedResult,
+	seedChatWriteAccess,
+} from "#/testHelpers/forkWorkflows";
+import {
 	createTestQueryClient,
 	renderComponent,
 } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
 import { mockWebSocketServer } from "#/testHelpers/websocketServer";
+import { OneWayWebSocket } from "#/utils/OneWayWebSocket";
 import { MessageScroller } from "#/vendor/message-scroller";
+import { ChatWorkspaceContext } from "../../context/ChatWorkspaceContext";
 import { toolRenderers } from "../ChatElements/tools/Tool";
 import { ChatPageTimeline } from "../ChatPageContent";
+import {
+	FORK_WORKFLOW_RESUME_EVENT,
+	forkWorkflowResumeEventForChat,
+} from "../ForkWorkflows/forkWorkflowResume";
 import * as nestedCallsAlertModule from "../ForkNestedCallsAlert";
 import { createChatStore } from "./chatStore";
 import * as nestedCallsModule from "./ForkNestedCalls";
+import * as nestedToolsModule from "./forkNestedTools";
 import {
 	MockAsyncQuestionResult,
 	MockCollapsedStepsPreferences,
@@ -67,13 +84,20 @@ const serveSnapshots = (
 
 type TimelineOptions = Pick<
 	React.ComponentProps<typeof ChatPageTimeline>,
-	"onSendAskUserQuestionResponse"
-> & { collapsesSteps?: boolean };
+	"onImplementPlan" | "onSendAskUserQuestionResponse"
+> & {
+	collapsesSteps?: boolean;
+	onOpenPreview?: () => void;
+};
 
 const renderTimeline = (
 	messages: ChatMessage[],
 	status: ChatStatus,
-	{ collapsesSteps = false, ...handlers }: TimelineOptions = {},
+	{
+		collapsesSteps = false,
+		onOpenPreview = vi.fn(),
+		...handlers
+	}: TimelineOptions = {},
 ) => {
 	const store = createChatStore();
 	store.seed({
@@ -89,12 +113,46 @@ const renderTimeline = (
 		...MockCollapsedStepsPreferences,
 		collapse_assistant_steps: collapsesSteps,
 	});
+	const router = createMemoryRouter(
+		[
+			{
+				path: "/agents/:agentId",
+				element: (
+					<ChatWorkspaceContext
+						value={{
+							workspaceId: MockOpenPreviewResult.workspace_id,
+							agentName: MockOpenPreviewResult.agent_name,
+							previewAccess: { open: onOpenPreview },
+						}}
+					>
+						<MessageScroller.Provider autoScroll defaultScrollPosition="end">
+							<ChatPageTimeline
+								organizationId="organization-id"
+								store={store}
+								persistedError={undefined}
+								hasMoreMessages={false}
+								isFetchingMoreMessages={false}
+								hasFetchMoreError={false}
+								onFetchMoreMessages={vi.fn()}
+								urlTransform={defaultUrlTransform}
+								mcpServers={[]}
+								isReadOnly={false}
+								chat={{ id: MockChat.id }}
+								{...handlers}
+							/>
+						</MessageScroller.Provider>
+					</ChatWorkspaceContext>
+				),
+			},
+		],
+		{ initialEntries: [`/agents/${MockChat.id}`] },
+	);
 	const { unmount } = renderComponent(
 		<QueryClientProvider client={queryClient}>
 			<DashboardContext.Provider
 				value={{
 					entitlements: MockEntitlements,
-					experiments: [],
+					experiments: ["fork-workflows"],
 					appearance: MockAppearanceConfig,
 					buildInfo: MockBuildInfo,
 					organizations: [MockDefaultOrganization],
@@ -102,26 +160,11 @@ const renderTimeline = (
 					canViewOrganizationSettings: false,
 				}}
 			>
-				<MessageScroller.Provider autoScroll defaultScrollPosition="end">
-					<ChatPageTimeline
-						organizationId="organization-id"
-						store={store}
-						persistedError={undefined}
-						hasMoreMessages={false}
-						isFetchingMoreMessages={false}
-						hasFetchMoreError={false}
-						onFetchMoreMessages={vi.fn()}
-						urlTransform={defaultUrlTransform}
-						mcpServers={[]}
-						isReadOnly={false}
-						chat={{ id: MockChat.id }}
-						{...handlers}
-					/>
-				</MessageScroller.Provider>
+				<RouterProvider router={router} />
 			</DashboardContext.Provider>
 		</QueryClientProvider>,
 	);
-	return { store, queryClient, unmount };
+	return { store, queryClient, router, unmount };
 };
 
 const nextTurn = MockBashMessages.map((message) => ({
@@ -277,6 +320,44 @@ describe("useForkNestedCalls", () => {
 		act(() => first.close());
 		const second = await socket.connection(1);
 		expect(second.url.searchParams.get("after")).toBe("8");
+	});
+
+	it("reports a paused watch after 10 seconds, until it is back", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const open = mockNestedCall(2, { state: "started" });
+		serveSnapshots({ cursor: 7, calls: [mockNestedCall(1), open] });
+		const socket = mockWebSocketServer(`${nestedCallsPath}/watch`);
+		const attach = vi.spyOn(nestedToolsModule, "forkAttachNestedTools");
+		const isPaused = () => attach.mock.lastCall?.[3];
+		renderTimeline(MockBashMessages, "waiting");
+		const first = await socket.connection();
+		await nestedCount(2);
+
+		const refuse = vi
+			.spyOn(nestedCallsAPI, "watchChatNestedCalls")
+			.mockImplementation(
+				() =>
+					new OneWayWebSocket({
+						apiRoute: "/api/v2/refused",
+						websocketInit: (url) => {
+							const socket = new WebSocket(url);
+							socket.close();
+							return socket;
+						},
+					}),
+			);
+		act(() => first.close());
+		await act(() => vi.advanceTimersByTimeAsync(9_000));
+		expect(isPaused()).toBe(false);
+		await act(() => vi.advanceTimersByTimeAsync(1_500));
+		expect(isPaused()).toBe(true);
+		expect(refuse.mock.calls.length).toBeGreaterThan(1);
+
+		refuse.mockRestore();
+		await act(() => vi.advanceTimersByTimeAsync(15_000));
+		const second = await socket.connection(1);
+		await waitFor(() => expect(isPaused()).toBe(false));
+		expect(second.url.searchParams.get("after")).toBe("7");
 	});
 
 	it("watches after a slow first read when the chat stopped", async () => {
@@ -477,6 +558,25 @@ describe("useForkNestedCalls", () => {
 		expect(alert).not.toHaveBeenCalled();
 	});
 
+	it("refreshes the chat once a command changed its workspace", async () => {
+		const create = (n: number, state: "started" | "completed") =>
+			mockNestedCall(n, { tool_id: "builtin:create_workspace", state });
+		serveSnapshots({ cursor: 7, calls: [create(1, "completed")] });
+		const socket = mockWebSocketServer(`${nestedCallsPath}/watch`);
+		const { queryClient } = renderTimeline(MockBashMessages, "running");
+		const chatKey = chatEntityKey(MockChat.id);
+		queryClient.setQueryData(chatKey, MockChat);
+		const isRefreshed = () => queryClient.getQueryState(chatKey)?.isInvalidated;
+		const watch = await socket.connection();
+		await nestedCount(1);
+
+		act(() => watch.send(eventOf(8, create(2, "started"))));
+		await nestedCount(2);
+		expect(isRefreshed()).toBe(false);
+		act(() => watch.send(eventOf(9, create(2, "completed"))));
+		await waitFor(() => expect(isRefreshed()).toBe(true));
+	});
+
 	it("keeps an open call out of the folded steps of an ended turn", async () => {
 		serveSnapshots({
 			cursor: 7,
@@ -534,6 +634,136 @@ describe("controls of nested calls", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Submit" }));
 		expect(onSendAskUserQuestionResponse).toHaveBeenCalledExactlyOnceWith(
 			"Frontend first, then the API.",
+		);
+	});
+
+	it("implements a plan", async () => {
+		serveSnapshots({
+			cursor: 7,
+			calls: [
+				mockNestedCall(1, {
+					tool_id: "builtin:propose_plan",
+					input: { path: "/home/coder/PLAN.md" },
+					text: JSON.stringify({
+						ok: true,
+						path: "/home/coder/PLAN.md",
+						kind: "plan",
+						file_id: "plan-file",
+						media_type: "text/markdown",
+					}),
+				}),
+			],
+		});
+		server.use(
+			http.get("*/chats/files/plan-file", () => HttpResponse.text("# Plan")),
+		);
+		const onImplementPlan = vi.fn();
+		renderTimeline(MockBashMessages, "waiting", { onImplementPlan });
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Implement plan" }),
+		);
+		expect(onImplementPlan).toHaveBeenCalledOnce();
+	});
+
+	it("opens a preview", async () => {
+		serveSnapshots({
+			cursor: 7,
+			calls: [
+				mockNestedCall(1, {
+					tool_id: "builtin:open_preview",
+					input: { title: MockOpenPreviewResult.title, port: "3000" },
+					text: JSON.stringify(MockOpenPreviewResult),
+				}),
+			],
+		});
+		const onOpenPreview = vi.fn();
+		renderTimeline(MockBashMessages, "waiting", {
+			onOpenPreview,
+			collapsesSteps: true,
+		});
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Open preview" }),
+		);
+		expect(onOpenPreview).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ slug: MockOpenPreviewResult.preview_slug }),
+		);
+	});
+
+	it("opens a child agent", async () => {
+		serveSnapshots({
+			cursor: 7,
+			calls: [
+				mockNestedCall(1, {
+					tool_id: "builtin:spawn_agent",
+					input: { title: "Review the API", prompt: "Review it." },
+					text: '{"chat_id":"child-chat","status":"running"}',
+				}),
+			],
+		});
+		const { router } = renderTimeline(MockBashMessages, "waiting");
+		await userEvent.click(
+			await screen.findByRole("link", { name: "View agent" }),
+		);
+		expect(router.state.location.pathname).toBe("/agents/child-chat");
+	});
+
+	it("stops and resumes a workflow run", async () => {
+		serveSnapshots({
+			cursor: 7,
+			calls: [
+				mockNestedCall(1, {
+					tool_id: "builtin:run_workflow",
+					input: { script: MockChatWorkflowRunDetail.script },
+					text: JSON.stringify(MockForkWorkflowStartedResult),
+				}),
+			],
+		});
+		const getRun = vi.spyOn(workflowsAPI, "getChatWorkflowRun");
+		const openCard = async (status: "running" | "interrupted") => {
+			const run = {
+				...MockChatWorkflowRunDetail,
+				chat_id: MockChat.id,
+				status,
+				result: undefined,
+				finished_at: undefined,
+			};
+			getRun.mockResolvedValue(run);
+			const { queryClient, unmount } = renderTimeline(
+				MockBashMessages,
+				"waiting",
+			);
+			seedChatWriteAccess(queryClient, MockChat.id, true);
+			await userEvent.click(
+				await screen.findByRole("button", { name: /^Started workflow/ }),
+			);
+			return { run, unmount };
+		};
+
+		const { run, unmount } = await openCard("running");
+		const stopRun = vi
+			.spyOn(workflowsAPI, "stopChatWorkflowRun")
+			.mockResolvedValue({ ...run, status: "stopped" });
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Stop workflow run" }),
+		);
+		await userEvent.click(screen.getByRole("button", { name: "Stop run" }));
+		expect(stopRun).toHaveBeenCalledExactlyOnceWith(
+			MockChat.id,
+			MockForkWorkflowRunId,
+		);
+		unmount();
+
+		await openCard("interrupted");
+		const onResume = vi.fn();
+		const listen = (event: Event) =>
+			onResume(forkWorkflowResumeEventForChat(event, MockChat.id));
+		window.addEventListener(FORK_WORKFLOW_RESUME_EVENT, listen);
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Resume run" }),
+		);
+		window.removeEventListener(FORK_WORKFLOW_RESUME_EVENT, listen);
+		expect(onResume).toHaveBeenCalledExactlyOnceWith(
+			`Resume workflow run ${MockForkWorkflowRunId}`,
 		);
 	});
 });

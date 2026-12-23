@@ -476,6 +476,7 @@ describe("deriveAskUserQuestionState", () => {
 				forkAttachNestedTools(
 					parseMessagesWithMergedTools(messages),
 					getNestedToolsByCall([question], []),
+					"waiting",
 				),
 				[],
 				[],
