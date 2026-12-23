@@ -21,6 +21,8 @@ In a bash turn, the model gets at most these tools:
 Every other tool the chat can use is a `coder tool` command that the model runs inside `bash`.
 The chat keeps the same tools as before: agent rules, plan mode, read-only agents and denied tools decide what `coder tool list` lists.
 The `execute` tool becomes `bash`, and its `run_in_background` becomes `async_after_ms` 0.
+When a model still calls `execute` or a listed tool by its own name, the call doesn't run and no hook fires.
+The error names the `bash` form to use instead.
 
 A few tools are not commands:
 
