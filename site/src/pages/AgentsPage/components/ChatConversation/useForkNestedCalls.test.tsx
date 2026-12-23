@@ -1,6 +1,7 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
+import { useEffect } from "react";
 import { QueryClientProvider } from "react-query";
 import { defaultUrlTransform } from "streamdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -32,6 +33,7 @@ import { mockWebSocketServer } from "#/testHelpers/websocketServer";
 import { MessageScroller } from "#/vendor/message-scroller";
 import { toolRenderers } from "../ChatElements/tools/Tool";
 import { ChatPageTimeline } from "../ChatPageContent";
+import * as nestedCallsAlertModule from "../ForkNestedCallsAlert";
 import { createChatStore } from "./chatStore";
 import * as nestedCallsModule from "./ForkNestedCalls";
 import {
@@ -391,6 +393,9 @@ describe("useForkNestedCalls", () => {
 			],
 		});
 		const renders = spyOnRenders();
+		// Role queries are slow next to hundreds of full cards.
+		vi.spyOn(toolRenderers, "list_templates").mockReturnValue(null);
+		vi.spyOn(toolRenderers, "read_skill").mockReturnValue(null);
 		renderTimeline(MockBashMessages, "waiting");
 		const header = await screen.findByRole("button", {
 			name: "231 tool calls, 30 failed",
@@ -400,7 +405,8 @@ describe("useForkNestedCalls", () => {
 		await userEvent.click(header);
 		expect(renders.counts()).toEqual([100, 20, 1]);
 
-		const showMore = () => userEvent.click(screen.getByText(/^Show more/));
+		const showMore = () =>
+			userEvent.click(screen.getByRole("button", { name: /^Show more/ }));
 		await showMore();
 		expect(renders.counts()).toEqual([200, 20, 1]);
 		await showMore();
@@ -410,6 +416,7 @@ describe("useForkNestedCalls", () => {
 	it("keeps Retry in place until a failed read has its calls", async () => {
 		const failure = { status: 400 };
 		const retried = Promise.withResolvers<SnapshotAnswer>();
+		const alert = vi.spyOn(nestedCallsAlertModule, "ForkNestedCallsAlert");
 		const requests = serveSnapshots(
 			failure,
 			failure,
@@ -418,10 +425,8 @@ describe("useForkNestedCalls", () => {
 			retried.promise,
 		);
 		renderTimeline(MockBashMessages, "waiting");
-		const retry = await screen.findByRole("button", { name: "Retry" });
-		await userEvent.click(retry);
-		// The same button, so the alert stays during the read.
-		await waitFor(() => expect(retry).toBeDisabled());
+		await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(alert.mock.lastCall?.[0].isRetrying).toBe(true));
 		expect(requests).toHaveLength(5);
 
 		retried.resolve({ cursor: 7, calls: [mockNestedCall(1)] });
@@ -429,36 +434,39 @@ describe("useForkNestedCalls", () => {
 		expect(requests).toHaveLength(5);
 	});
 
-	it("keeps the state of a pinned card when the group opens and closes", async () => {
-		const failure = mockNestedCall(30, {
-			tool_id: "builtin:execute",
-			input: { command: "make deploy" },
-			error: { code: "tool_failed", message: "exit status 2" },
+	it("keeps a pinned card mounted when the group opens and closes", async () => {
+		const onMount = vi.fn();
+		const onUnmount = vi.fn();
+		vi.spyOn(toolRenderers, "read_skill").mockImplementation(() => {
+			useEffect(() => {
+				onMount();
+				return onUnmount;
+			}, []);
+			return null;
 		});
 		serveSnapshots({
 			cursor: 7,
 			calls: [
 				...Array.from({ length: 29 }, (_, index) => mockNestedCall(index + 1)),
-				failure,
+				mockNestedCall(30, {
+					tool_id: "builtin:read_skill",
+					input: { name: "deploy" },
+					error: { code: "tool_failed", message: "skill not found" },
+				}),
 			],
 		});
 		renderTimeline(MockBashMessages, "waiting");
 		const header = await nestedCount(30);
-		const [, failedCard] = screen.getAllByRole("button", {
-			name: "Expand command",
-		});
-		await userEvent.click(failedCard);
-		const countOpenCards = () =>
-			screen.queryAllByRole("button", { name: "Collapse command" }).length;
-		expect(countOpenCards()).toBe(1);
+		expect(onMount).toHaveBeenCalledTimes(1);
 
 		await userEvent.click(header);
-		expect(countOpenCards()).toBe(1);
 		await userEvent.click(header);
-		expect(countOpenCards()).toBe(1);
+		expect(onMount).toHaveBeenCalledTimes(1);
+		expect(onUnmount).not.toHaveBeenCalled();
 	});
 
 	it("does not read again or watch without access", async () => {
+		const alert = vi.spyOn(nestedCallsAlertModule, "ForkNestedCallsAlert");
 		const requests = serveSnapshots({ status: 404 });
 		const socket = mockWebSocketServer(`${nestedCallsPath}/watch`);
 		const { queryClient } = renderTimeline(MockBashMessages, "running");
@@ -466,7 +474,7 @@ describe("useForkNestedCalls", () => {
 		await waitFor(() => expect(queryClient.isFetching()).toBe(0));
 		expect(requests).toHaveLength(1);
 		expect(socket.connections).toHaveLength(0);
-		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+		expect(alert).not.toHaveBeenCalled();
 	});
 
 	it("keeps an open call out of the folded steps of an ended turn", async () => {
@@ -475,8 +483,9 @@ describe("useForkNestedCalls", () => {
 			calls: [mockNestedCall(1), mockNestedCall(2, { state: "started" })],
 		});
 		mockWebSocketServer(`${nestedCallsPath}/watch`);
+		const renders = spyOnRenders();
 		renderTimeline(MockBashMessages, "waiting", { collapsesSteps: true });
-		await nestedCount(2);
+		await waitFor(() => expect(renders.groups()).toContain("call-bash"));
 	});
 });
 
