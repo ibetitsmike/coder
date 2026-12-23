@@ -104,6 +104,7 @@ func (p *Server) withSecretAnswers(ctx context.Context, tools []fantasy.AgentToo
 		}
 		// Turn setup reads the MCP server of a tool through this interface.
 		if mcp, ok := tool.(mcpclient.MCPToolIdentifier); ok {
+			wrapped.mcp = true
 			tools[i] = secretAnswerMCPTool{secretAnswerTool: wrapped, mcp: mcp}
 			continue
 		}
@@ -119,6 +120,9 @@ type secretAnswerTool struct {
 	answers     []forkdb.ChatSecretAnswer
 	readPerCall bool
 	substitute  bool
+	// mcp marks the tool of an MCP server, which the script route of bash
+	// never gives a value, whatever its name.
+	mcp bool
 }
 
 // The chat loop finds these optional methods by type assertion, so the
@@ -177,7 +181,12 @@ func (t secretAnswerMCPTool) MCPServerConfigID() uuid.UUID {
 
 func (t secretAnswerTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	answers := t.answers
-	if t.readPerCall {
+	// A nested call of a script uses the answers of its bash call, which
+	// the bridge checked its input against.
+	route := secretScriptRouteFrom(ctx)
+	if route != nil {
+		answers = route.answers
+	} else if t.readPerCall {
 		var err error
 		answers, err = t.server.secretAnswers(ctx, t.chatID)
 		if err != nil {
@@ -194,6 +203,16 @@ func (t secretAnswerTool) Run(ctx context.Context, call fantasy.ToolCall) (fanta
 	guard := &secretFileGuard{}
 	ctx = context.WithValue(ctx, secretFileGuardKey{}, guard)
 	switch {
+	case route != nil:
+		// Only write_file and edit_files get a value on the script route.
+		// Every other tool, execute included, gets the placeholder.
+		if t.substitute && !t.mcp && t.Info().Name != chattool.ExecuteToolName {
+			input, err := substituteSecretAnswersJSON(call.Input, answers)
+			if err != nil {
+				return fantasy.NewTextErrorResponse(err.Error()), nil
+			}
+			call.Input = input
+		}
 	case t.Info().Name == chattool.ExecuteToolName:
 		input, err := substituteExecuteSecretAnswers(call.Input, answers)
 		if err != nil {
@@ -204,6 +223,7 @@ func (t secretAnswerTool) Run(ctx context.Context, call fantasy.ToolCall) (fanta
 		call.Input = substituteSecretAnswers(call.Input, answers)
 	}
 	resp, err := t.runScrubbingPanic(ctx, call, answers)
+	forkCLIMediaWithhold(ctx, func(s string) string { return scrubSecretAnswers(s, answers) })
 	resp.Content = scrubSecretAnswers(resp.Content, answers)
 	resp.Metadata = scrubSecretAnswers(resp.Metadata, answers)
 	// An image, a document or an attached file can show a value that no

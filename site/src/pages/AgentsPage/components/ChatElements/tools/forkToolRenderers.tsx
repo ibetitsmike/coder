@@ -3,6 +3,7 @@
 
 import type React from "react";
 import type { Experiment } from "#/api/typesGenerated";
+import { ForkBashToolRenderer } from "./ForkBashTool";
 import { ForkChatTranscriptToolRenderer } from "./ForkChatTranscriptTool";
 import {
 	ForkListFamilyChatsToolRenderer,
@@ -55,6 +56,7 @@ export const createForkToolRenderers = (
 		fallback,
 	);
 	return {
+		bash: (props) => <ForkBashToolRenderer {...props} fallback={fallback} />,
 		todo_write: todoRenderer,
 		todo_read: todoRenderer,
 		search_chats: gate(

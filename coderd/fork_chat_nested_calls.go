@@ -73,6 +73,7 @@ func chatNestedCallSDK(c forkclijournal.Call) codersdk.ChatNestedCall {
 		Associations: c.Associations,
 		Input:        c.Input,
 		Result:       c.Result,
+		UserResult:   c.UserResult,
 		Deliveries:   c.Deliveries,
 		CreatedAt:    c.CreatedAt,
 		FinishedAt:   c.FinishedAt,

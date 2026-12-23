@@ -4,8 +4,13 @@ import {
 	MockChatMessage,
 	MockChatQueuedMessage,
 } from "#/testHelpers/chatEntities";
+import {
+	MockBashMessages,
+	mockNestedCall,
+} from "#/testHelpers/forkNestedCalls";
 import { MockInlineComments } from "#/testHelpers/forkVersionedParts";
 import { deriveAskUserQuestionState } from "./askUserQuestionState";
+import { forkAttachNestedTools, getNestedToolsByCall } from "./forkNestedTools";
 import { parseMessagesWithMergedTools } from "./messageParsing";
 import { MockAsyncQuestionResult } from "./storyFixtures";
 import type { MergedTool } from "./types";
@@ -459,5 +464,49 @@ describe("deriveAskUserQuestionState", () => {
 			derive(messages, { liveTools: [liveQuestion("completed")] }).latestTool
 				?.id,
 		).toBe("live-call");
+	});
+
+	it("takes a question from the CLI once its bash call has a result", () => {
+		const question = mockNestedCall(1, {
+			tool_id: "builtin:ask_user_question",
+			text: JSON.stringify(MockAsyncQuestionResult),
+		});
+		const openQuestionId = (messages: ChatMessage[]) =>
+			deriveAskUserQuestionState(
+				forkAttachNestedTools(
+					parseMessagesWithMergedTools(messages),
+					getNestedToolsByCall([question], []),
+				),
+				[],
+				[],
+			).openAsyncQuestion?.id;
+		const [prompt, bashCall, bashResult] = MockBashMessages;
+		const requestId = question.key.request_id;
+
+		expect(openQuestionId([prompt, bashCall])).toBeUndefined();
+		expect(
+			openQuestionId([
+				prompt,
+				bashCall,
+				{
+					...bashResult,
+					content: bashResult.content?.map((part) =>
+						part.type === "tool-result" ? { ...part, is_error: true } : part,
+					),
+				},
+			]),
+		).toBeUndefined();
+		expect(openQuestionId(MockBashMessages)).toBe(requestId);
+		expect(
+			openQuestionId([
+				...MockBashMessages,
+				{
+					...userMessage(
+						`Answer to ask_user_question call ${requestId}:\nBackend first.`,
+					),
+					id: 4,
+				},
+			]),
+		).toBeUndefined();
 	});
 });

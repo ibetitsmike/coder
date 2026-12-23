@@ -109,10 +109,7 @@ func TestForkJobDetachedOutlivesReap(t *testing.T) {
 	require.True(t, resp.Detached)
 	require.Equal(t, "hi\n", resp.Output)
 
-	clock.Advance(exitedProcessReapAge + 2*time.Second).MustWait(ctx)
-	f.api.manager.list(f.chatID)
-	_, ok = f.api.manager.get(f.chatID, id)
-	require.False(t, ok, "the manager forgot the process")
+	f.advanceToReap(ctx, t, clock, id)
 
 	forkRelease(t, gate)
 	testutil.Eventually(ctx, t, func(context.Context) bool {
@@ -128,6 +125,83 @@ func TestForkJobDetachedOutlivesReap(t *testing.T) {
 	forkRelease(t, last)
 	testutil.TryReceive(ctx, t, proc.fork.eof)
 	require.Equal(t, "hi\n", string(proc.buf.Bytes()))
+}
+
+// A job whose shell exited while a detached process still writes its
+// output counts as exited, so its log can be evicted.
+func TestForkJobLogDetachedEvicted(t *testing.T) {
+	t.Parallel()
+	forkRequireBash(t)
+	if _, err := os.Stat("/usr/bin/setsid"); err != nil {
+		t.Skip("setsid is not installed")
+	}
+	ctx := testutil.Context(t, testutil.WaitLong)
+	f := newForkLogTest(t, func(l *forkJobLogLimits) { l.chatBytes = 10 })
+	ready, gate := forkGate(t), forkGate(t)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	t.Cleanup(func() {
+		if data, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+
+	detached := `printf 012345; echo $$ > "$P"; echo > "$R"; read x < "$G"`
+	first, _ := f.start(t, forkJobRequest(`/usr/bin/setsid bash -c '`+detached+`' & read x < "$R"`, map[string]string{
+		"R": ready, "G": gate, "P": pidFile,
+	}))
+	proc, ok := f.api.manager.get(f.chatID, first)
+	require.True(t, ok)
+	resp := f.waitEnded(ctx, t, first)
+	require.True(t, resp.Detached)
+	testutil.Eventually(ctx, t, func(context.Context) bool {
+		return proc.fork.log.status().Bytes == 6
+	}, testutil.IntervalFast)
+	path := proc.fork.log.status().Path
+
+	id, _ := f.start(t, forkJobRequest(`printf 6789ab`, nil))
+	log, _ := f.jobLog(ctx, t, id)
+	require.Equal(t, int64(6), log.Bytes)
+	require.Empty(t, log.Cut)
+	f.requireEvicted(ctx, t, first, path)
+	forkRelease(t, gate)
+}
+
+// A job whose shell exited while a child of its process group still runs
+// keeps its log, so a later log of its chat is cut for the quota instead.
+func TestForkJobLogLiveGroupKept(t *testing.T) {
+	t.Parallel()
+	forkRequireBash(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	f := newForkLogTest(t, func(l *forkJobLogLimits) { l.chatBytes = 10 })
+	gate := forkGate(t)
+
+	first, _ := f.start(t, forkJobRequest(`(read x < "$G") & printf 012345`, map[string]string{"G": gate}))
+	var path string
+	testutil.Eventually(ctx, t, func(ctx context.Context) bool {
+		resp, _ := f.output(ctx, t, first)
+		if resp.ExitCode == nil || !resp.DescendantsRunning || resp.Log == nil || resp.Log.Bytes != 6 {
+			return false
+		}
+		path = resp.Log.Path
+		return true
+	}, testutil.IntervalFast)
+
+	id, _ := f.start(t, forkJobRequest(`printf 6789ab`, nil))
+	log, _ := f.jobLog(ctx, t, id)
+	require.Equal(t, int64(4), log.Bytes)
+	require.Equal(t, workspacesdk.ForkJobLogCutChatQuota, log.Cut)
+
+	resp, _ := f.output(ctx, t, first)
+	require.True(t, resp.Running)
+	require.NotNil(t, resp.Log)
+	require.Empty(t, resp.Log.Cut)
+	require.Equal(t, path, resp.Log.Path)
+	require.FileExists(t, path)
+
+	forkRelease(t, gate)
+	f.waitEnded(ctx, t, first)
 }
 
 // The wait for a job's group checks every forkJobPoll for a minute, then

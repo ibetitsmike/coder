@@ -33,6 +33,7 @@ import (
 	"github.com/coder/coder/v2/agent"
 	"github.com/coder/coder/v2/agent/agenttest"
 	"github.com/coder/coder/v2/agent/proto"
+	"github.com/coder/coder/v2/agent/usershell"
 	"github.com/coder/coder/v2/buildinfo"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
@@ -113,6 +114,9 @@ type forkCLIE2EAgent struct {
 	manifest    agentsdk.Manifest
 	coordinator tailnet.Coordinator
 	conn        workspacesdk.AgentConn
+	// home is the home directory of the agent, so its scratch directories
+	// and job logs stay out of the real one.
+	home string
 
 	mu    sync.Mutex
 	agent agent.Agent
@@ -134,6 +138,7 @@ func newForkCLIE2EAgent(t *testing.T, agentID uuid.UUID) *forkCLIE2EAgent {
 			DERPMap:       derpMap,
 		},
 		coordinator: tailnet.NewCoordinator(logger),
+		home:        t.TempDir(),
 	}
 	t.Cleanup(func() { _ = a.coordinator.Close() })
 	a.start()
@@ -179,6 +184,7 @@ func (a *forkCLIE2EAgent) start() {
 		Logger:               a.logger.Named("agent"),
 		EnvironmentVariables: map[string]string{},
 		StatsReportInterval:  agenttest.StatsInterval,
+		EnvInfo:              forkCLIE2EEnvInfo{home: a.home},
 	})
 	a.t.Cleanup(func() {
 		_ = agnt.Close()
@@ -189,6 +195,14 @@ func (a *forkCLIE2EAgent) start() {
 	a.agent = agnt
 	a.mu.Unlock()
 }
+
+// forkCLIE2EEnvInfo is the system environment with the home directory home.
+type forkCLIE2EEnvInfo struct {
+	usershell.SystemEnvInfo
+	home string
+}
+
+func (e forkCLIE2EEnvInfo) HomeDir() (string, error) { return e.home, nil }
 
 // restart closes the agent and starts a new one with the same ID.
 func (a *forkCLIE2EAgent) restart() {
@@ -390,6 +404,7 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 // calls bind under forkCLIBuiltinOnly and claim in the journal. The server
 // sets the shell state.
 func forkCLIE2ETurnSource(_ context.Context, env *turnEnvironment) (*forkCLITurn, error) {
+	env.Tools = forkCLINameBashInQuestions(env.Tools)
 	unprojected := *env
 	snap, err := (&forkCLIDispatcher{Env: *env, Classify: forkCLIBuiltinOnly}).snapshot()
 	if err != nil {

@@ -351,10 +351,18 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 		return fantasy.NewTextErrorResponse("the turn moved to another worker")
 	}
 
+	secrets, secretAnswers, err := st.secretAnswers(ctx)
+	if err != nil {
+		return fantasy.NewTextErrorResponse(err.Error())
+	}
 	journal, ctx, cancel := st.journal(ctx, binding, id, call.ID)
 	defer cancel()
+	scriptCtx := ctx
+	if secrets {
+		scriptCtx = withSecretScriptRoute(ctx, &secretScriptRoute{answers: secretAnswers})
+	}
 	starter := &forkCLIScriptStarter{
-		ctx:        ctx,
+		ctx:        scriptCtx,
 		runtime:    st.turn.script,
 		dispatcher: st.dispatcher(binding, id, call.ID),
 		ttl:        forkCLIScriptTTL(input),
@@ -368,11 +376,22 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 		},
 		AgentBrowserSession: st.prepared.Chat.ID.String(),
 	})
+	if secrets {
+		// The command gets the values as an execute call does, bridged or
+		// not, and its output comes back scrubbed.
+		execute = secretAnswerTool{
+			AgentTool:  execute,
+			server:     st.s.server,
+			chatID:     st.prepared.Chat.ID,
+			answers:    secretAnswers,
+			substitute: true,
+		}
+	}
 	view, err := json.Marshal(forkCLIExecuteView(input))
 	if err != nil {
 		return fantasy.NewTextErrorResponse("invalid input: " + err.Error())
 	}
-	resp, err := execute.Run(ctx, fantasy.ToolCall{ID: call.ID, Name: chattool.ExecuteToolName, Input: string(view)})
+	resp, err := execute.Run(withSecretScriptRoute(ctx, nil), fantasy.ToolCall{ID: call.ID, Name: chattool.ExecuteToolName, Input: string(view)})
 	if err != nil {
 		resp = fantasy.NewTextErrorResponse(err.Error())
 	}
@@ -416,6 +435,25 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	}
 	st.mu.Unlock()
 	return resp
+}
+
+// secretAnswers returns the answer set of one script bash call, and false
+// when the turn does not wrap its tools for secret answers. A turn that
+// could not read the answers at its start reads them here.
+func (st *forkCLIScriptStep) secretAnswers(ctx context.Context) (bool, []forkdb.ChatSecretAnswer, error) {
+	wrapped, ok := forkCLISecretTool(st.turn.script.Dispatcher.Env.Tools)
+	if !ok {
+		return false, nil, nil
+	}
+	if !wrapped.readPerCall {
+		return true, wrapped.answers, nil
+	}
+	answers, err := st.s.server.secretAnswers(ctx, st.prepared.Chat.ID)
+	if err != nil {
+		st.s.opts.Logger.Error(ctx, "read secret answers", slog.F("chat_id", st.prepared.Chat.ID), slog.Error(err))
+		return false, nil, xerrors.New("failed to read the secret answers of this chat; try again")
+	}
+	return true, answers, nil
 }
 
 // dispatcher is the turn's script dispatcher for one bash call. The scope

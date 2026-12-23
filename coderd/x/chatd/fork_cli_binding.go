@@ -266,7 +266,7 @@ func (d *forkCLIDispatcher) decide(env turnEnvironment, entry forkCLICatalogEntr
 		entry.Disposition == forkCLIStandaloneCLI) {
 		return forkCLIStandaloneError(name)
 	}
-	if entry.Disposition != forkCLIWorkspaceCLI || d.Classify == nil {
+	if (entry.Disposition != forkCLIWorkspaceCLI && entry.Disposition != forkCLINative) || d.Classify == nil {
 		return forkCLIUnavailableError(name)
 	}
 	identity := forkCLIToolIdentity{
