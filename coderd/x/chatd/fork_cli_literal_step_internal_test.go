@@ -605,7 +605,8 @@ func TestForkCLILiteralStepInterrupt(t *testing.T) {
 
 // TestForkCLILiteralStepLostLease takes the lease of a running literal
 // write_file, as a worker that found it expired would. The write's context
-// ends, the call ends uncertain, and the write never runs a second time.
+// ends and this worker ends the call uncertain. write_file is replay safe,
+// so a later worker that finds the lease expired may run it again.
 func TestForkCLILiteralStepLostLease(t *testing.T) {
 	t.Parallel()
 	conn := newForkCLIBlockingConn()
@@ -617,7 +618,7 @@ func TestForkCLILiteralStepLostLease(t *testing.T) {
 	})
 	testutil.RequireReceive(f.ctx, t, conn.started)
 	row := f.literalRow(t, chattool.WriteFileToolName)
-	require.False(t, row.ReplaySafe)
+	require.True(t, row.ReplaySafe)
 	f.takeLease(t, row)
 	require.ErrorIs(t, testutil.RequireReceive(f.ctx, t, conn.canceled), context.Canceled)
 

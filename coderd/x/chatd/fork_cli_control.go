@@ -2,6 +2,7 @@ package chatd
 
 import (
 	"context"
+	"slices"
 	"strconv"
 
 	"charm.land/fantasy"
@@ -9,6 +10,7 @@ import (
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
@@ -45,6 +47,14 @@ type forkCLIControlCall struct {
 	// Schedule, when set, places the inner call among the other calls of
 	// the step, as a script's coordinator places its calls.
 	Schedule forkCLIScheduler
+	// StepResult is set when the step commits the bash call's result and
+	// the chat loop publishes it, so the inner call's result is not
+	// published as the bash call's result a second time.
+	StepResult bool
+	// ReplaySafe reports whether a lost run of the bound tool may run again
+	// under the same tool call ID. Nil reports false for every tool, so a
+	// lost call ends uncertain.
+	ReplaySafe func(forkCLICatalogEntry) bool
 }
 
 // control runs one bash call that admitShell routes to a server control
@@ -101,9 +111,10 @@ func (d *forkCLIDispatcher) control(ctx context.Context, c forkCLIControlCall) f
 		return refuse(forkclitool.ErrorUnavailable, "the command is not a server control action")
 	}
 	inv := forkCLIInvocation{RequestID: result.RequestID, ToolID: decision.Entry.ID, Input: decision.Input, NoAttach: decision.Options.NoAttach}
+	journal.replaySafe = c.ReplaySafe != nil && c.ReplaySafe(decision.Entry)
 	literal := decision.Kind == forkCLIForegroundLiteral || decision.Kind == forkCLIForegroundBootstrap
 	publish := forkCLIReaddressParts(c.Publish, inv.RequestID.String(), c.Call)
-	if literal {
+	if literal || c.StepResult {
 		publish = forkCLIDropToolResult(c.Publish, inv.RequestID.String(), c.Call)
 	}
 	out := d.run(ctx, snap, decision.Entry, inv, c.Schedule, journal, forkCLIRunOptions{
@@ -138,9 +149,45 @@ func (d *forkCLIDispatcher) controlScopeError(journal *forkCLIJournalScope, call
 	return nil
 }
 
+// forkCLIReplaySafe returns the ReplaySafe test of a control or literal
+// call in chat. It follows the declaration of a built-in tool: a read_only
+// or idempotent tool, and a call_id tool, which records its effect under
+// the tool call ID that the step derives from the bash call. A rerun of a
+// call_id tool returns that first effect. spawn_agent and message_agent
+// key their effect by that ID only when their replay safe wrapper applies,
+// so without it they stay uncertain. Every other tool, and any tool that
+// is not built in, ends uncertain when it is lost.
+func (p *Server) forkCLIReplaySafe(chat database.Chat) func(forkCLICatalogEntry) bool {
+	subagents := p.nestedSubagentsEnabled() || p.forkTaskToolActive(chat)
+	return func(entry forkCLICatalogEntry) bool {
+		if entry.Source != forkCLISourceBuiltin {
+			return false
+		}
+		decl, ok := forkToolDeclarations[entry.Name]
+		switch {
+		case !ok:
+			return false
+		case decl.replay == forkReplayReadOnly, decl.replay == forkReplayIdempotent:
+			return true
+		case decl.replay != forkReplayCallID:
+			return false
+		case entry.Name == spawnAgentToolName, entry.Name == messageAgentToolName:
+			return subagents
+		}
+		return true
+	}
+}
+
 // forkCLIReaddressParts publishes the parts of the inner call, which carry
 // its request ID, as parts of the bash call that ran it. Other parts pass
 // as they are.
+//
+// A part that only the user reads keeps the inner tool's name, so every
+// reader treats it as the inner tool's part: a live delta or reset, which
+// the tool's card renders, and the result of a tool in
+// userOnlyResultToolNames, which is the user projection, not the model
+// result. The interrupted step's conversion then stores that result for the
+// user only, as for a native call. Any other result takes the bash name.
 func forkCLIReaddressParts(publish func(codersdk.ChatMessageRole, codersdk.ChatMessagePart), innerID string, bash fantasy.ToolCallContent) func(codersdk.ChatMessageRole, codersdk.ChatMessagePart) {
 	if publish == nil {
 		return nil
@@ -148,22 +195,39 @@ func forkCLIReaddressParts(publish func(codersdk.ChatMessageRole, codersdk.ChatM
 	return func(role codersdk.ChatMessageRole, part codersdk.ChatMessagePart) {
 		if part.ToolCallID == innerID {
 			part.ToolCallID = bash.ToolCallID
-			part.ToolName = bash.ToolName
+			if !forkCLIUserOnlyPart(part) {
+				part.ToolName = bash.ToolName
+			}
 		}
 		publish(role, part)
 	}
 }
 
+// forkCLIUserOnlyPart reports whether part of an inner call reaches only
+// the user: a live tool result delta or reset, or the result of a tool
+// whose published result is its user projection.
+func forkCLIUserOnlyPart(part codersdk.ChatMessagePart) bool {
+	if part.Type != codersdk.ChatMessagePartTypeToolResult {
+		return false
+	}
+	return part.ResultDelta != "" || part.ReasoningDelta != "" || part.ResultReset ||
+		slices.Contains(userOnlyResultToolNames, part.ToolName)
+}
+
 // forkCLIDropToolResult is forkCLIReaddressParts without the inner call's
 // tool result. A literal server call answers the bash call with the output
-// `coder tool` prints, which the step commits, not the inner result.
+// `coder tool` prints, which the step commits, not the inner result. A
+// control action that runs inside the step has its result committed and
+// published by the step too. A part that forkCLIUserOnlyPart takes still
+// passes: the step's result carries no user projection, and an interrupted
+// step must keep the inner one for the user, not the model.
 func forkCLIDropToolResult(publish func(codersdk.ChatMessageRole, codersdk.ChatMessagePart), innerID string, bash fantasy.ToolCallContent) func(codersdk.ChatMessageRole, codersdk.ChatMessagePart) {
 	readdress := forkCLIReaddressParts(publish, innerID, bash)
 	if readdress == nil {
 		return nil
 	}
 	return func(role codersdk.ChatMessageRole, part codersdk.ChatMessagePart) {
-		if part.ToolCallID == innerID && part.Type == codersdk.ChatMessagePartTypeToolResult {
+		if part.ToolCallID == innerID && part.Type == codersdk.ChatMessagePartTypeToolResult && !forkCLIUserOnlyPart(part) {
 			return
 		}
 		readdress(role, part)
