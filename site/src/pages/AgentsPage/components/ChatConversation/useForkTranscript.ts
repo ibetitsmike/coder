@@ -31,9 +31,15 @@ const useParsedMessages = ({
 /** Parses the messages and puts the nested calls on their bash calls. */
 export const useForkTranscript = (options: UseForkTranscriptOptions) => {
 	const entries = useParsedMessages(options);
-	const { nestedTools, ...nestedCalls } = useForkNestedCalls(options);
+	const { nestedTools, isWatchPaused, ...nestedCalls } =
+		useForkNestedCalls(options);
 	return {
 		...nestedCalls,
-		parsedMessages: forkAttachNestedTools(entries, nestedTools),
+		parsedMessages: forkAttachNestedTools(
+			entries,
+			nestedTools,
+			options.chatStatus,
+			isWatchPaused,
+		),
 	};
 };

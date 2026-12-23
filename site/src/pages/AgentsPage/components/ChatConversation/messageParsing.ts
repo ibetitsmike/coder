@@ -24,6 +24,7 @@ import {
 import { serializeMessageDraft } from "../ChatMessageInput/SkillInvocationNode";
 import { appendResponseText, appendTextBlock } from "./blockUtils";
 import { forkTagResponseSources } from "./forkInlineComments";
+import { withNestedTools } from "./forkNestedTools";
 import type {
 	MergedTool,
 	ParsedMessageContent,
@@ -594,9 +595,10 @@ export const parseMessagesWithMergedTools = (
 	}
 	for (const { parsed } of rawParsed) {
 		for (const tool of parsed.tools) {
-			if (tool.name !== "execute" && tool.name !== "process_output") continue;
+			const isShellCall = tool.name === "execute" || tool.name === "bash";
+			if (!isShellCall && tool.name !== "process_output") continue;
 			const rec = asRecord(tool.result);
-			if (tool.name === "execute" && rec?.canceled === true) {
+			if (isShellCall && rec?.canceled === true) {
 				tool.killedBySignal = "kill";
 				continue;
 			}
@@ -623,7 +625,7 @@ export const buildSubagentMaps = (
 	const variants = new Map<string, SubagentVariant>();
 
 	for (const { parsed } of parsedMessages) {
-		for (const tool of parsed.tools) {
+		for (const tool of withNestedTools(parsed.tools)) {
 			if (!isSubagentToolName(tool.name)) {
 				continue;
 			}

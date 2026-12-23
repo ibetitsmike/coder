@@ -25,15 +25,16 @@ type BashCallOptions = {
 	args?: Record<string, string>;
 	result?: Record<string, unknown>;
 	isError?: boolean;
-	/** The command has no result yet. */
-	isRunning?: boolean;
+	/** The status of a chat whose command has no result yet. */
+	pendingStatus?: "running" | "requires_action";
+	isWatchPaused?: boolean;
 };
 
 const buildEntries = (
 	calls: readonly TypesGen.ChatNestedCall[],
-	{ args, result, isError, isRunning }: BashCallOptions = {},
+	{ args, result, isError, pendingStatus, isWatchPaused }: BashCallOptions = {},
 ) => {
-	const messages = MockBashMessages.slice(0, isRunning ? 2 : 3).map(
+	const messages = MockBashMessages.slice(0, pendingStatus ? 2 : 3).map(
 		(message): TypesGen.ChatMessage => ({
 			...message,
 			content: message.content?.map((part) => {
@@ -48,9 +49,11 @@ const buildEntries = (
 	);
 	return forkAttachNestedTools(
 		parseMessagesWithMergedTools(messages, {
-			pendingToolCallIDs: isRunning ? new Set(["call-bash"]) : undefined,
+			pendingToolCallIDs: pendingStatus ? new Set(["call-bash"]) : undefined,
 		}),
 		getNestedToolsByCall(calls, [MockMCPServerConfig]),
+		pendingStatus ?? "waiting",
+		isWatchPaused,
 	);
 };
 
@@ -182,7 +185,7 @@ export const Running: Story = {
 					state: "started",
 				}),
 			],
-			{ isRunning: true },
+			{ pendingStatus: "running" },
 		),
 	},
 };
@@ -193,8 +196,32 @@ export const RunningWithoutDescription: Story = {
 		chatStatus: "running",
 		parsedMessages: buildEntries([], {
 			args: { command: "coder tool list_templates" },
-			isRunning: true,
+			pendingStatus: "running",
 		}),
+	},
+};
+
+export const WaitingForClient: Story = {
+	args: {
+		chatStatus: "requires_action",
+		parsedMessages: buildEntries([], { pendingStatus: "requires_action" }),
+	},
+};
+
+export const LiveUpdatesPaused: Story = {
+	args: {
+		chatStatus: "running",
+		parsedMessages: buildEntries(
+			[
+				mockNestedCall(1),
+				mockNestedCall(2, {
+					tool_id: "builtin:execute",
+					input: { command: "make test" },
+					state: "started",
+				}),
+			],
+			{ pendingStatus: "running", isWatchPaused: true },
+		),
 	},
 };
 
@@ -358,5 +385,18 @@ export const QuestionInFoldedTurn: Story = {
 		queries: [
 			{ key: preferenceSettingsKey, data: MockCollapsedStepsPreferences },
 		],
+	},
+};
+
+export const Plan: Story = {
+	args: {
+		parsedMessages: buildEntries([
+			mockNestedCall(1, {
+				tool_id: "builtin:propose_plan",
+				input: { path: "/home/coder/PLAN.md" },
+				text: JSON.stringify({ content: "# Plan\n\n1. Add the route." }),
+			}),
+		]),
+		onImplementPlan: fn(),
 	},
 };
