@@ -185,6 +185,15 @@ func (a *forkCLIScriptBridgedAgent) ForkDialBridgedProcess(ctx context.Context) 
 
 func forkCLIScriptExit(code int) *int { return &code }
 
+// forkCLIScriptOtherVersion answers a bridged start as an agent of another
+// bridge version does: a typed refusal, before it claims the tool call ID.
+func forkCLIScriptOtherVersion(forkclitool.BridgedStarted) forkclitool.BridgedStarted {
+	return forkclitool.BridgedStarted{
+		Version: "coder-tool-bridge/v9",
+		Error:   forkclitool.NewError(forkclitool.ErrorVersionMismatch, "this agent speaks coder-tool-bridge/v9"),
+	}
+}
+
 func forkCLIScriptDialStatus(status int) error {
 	return codersdk.NewError(status, codersdk.Response{Message: "refused"})
 }
@@ -666,6 +675,7 @@ func TestForkCLIScriptDial(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		dial    func(attempt int) error
+		version bool
 		dials   int
 		started bool
 	}{
@@ -678,12 +688,21 @@ func TestForkCLIScriptDial(t *testing.T) {
 			}
 			return forkCLIScriptDialStatus(http.StatusNotFound)
 		}, dials: 2},
+		{name: "VersionAfterRetry", dial: func(attempt int) error {
+			if attempt == 0 {
+				return forkCLIScriptDialStatus(http.StatusInternalServerError)
+			}
+			return nil
+		}, version: true, dials: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := testutil.Context(t, testutil.WaitLong)
 			h := newForkCLIScriptHarness(t, nil, nil)
 			h.agent.dial = tc.dial
+			if tc.version {
+				h.agent.bridge.answer = forkCLIScriptOtherVersion
+			}
 			call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
 			id := uuid.New()
 			stepCtx := h.step(ctx, call)
@@ -709,14 +728,16 @@ func TestForkCLIScriptDial(t *testing.T) {
 }
 
 // TestForkCLIScriptUnbridged runs bash calls on an agent that answers the
-// bridged dial with 404 or 501. A command that names `coder tool` gets a
-// note, an ordinary one does not, and later calls of the step on the same
+// bridged dial with 404 or 501, or the start with a typed version_mismatch.
+// A command that names `coder tool` gets a note, an ordinary one does not,
+// and later calls of the step on the same
 // connection skip the dial. A new connection asks again.
 func TestForkCLIScriptUnbridged(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		status    int
+		version   bool
 		unbridged forkCLIUnbridged
 		note      string
 	}{
@@ -732,28 +753,44 @@ func TestForkCLIScriptUnbridged(t *testing.T) {
 			unbridged: forkCLIUnbridgedPlatform,
 			note:      "`coder tool` does not work inside a script on this workspace agent, because its platform does not support it." + forkCLIScriptLiteralHint,
 		},
+		{
+			// The agent refuses a start of another bridge version before it
+			// claims the tool call ID, so the plain start may use the ID.
+			name:      "Version",
+			version:   true,
+			unbridged: forkCLIUnbridgedVersion,
+			note: "`coder tool` does not work inside a script on this workspace agent, " +
+				"because it speaks a different tool bridge version than this server. " +
+				"A restart of the workspace gives the agent the server's version." + forkCLIScriptLiteralHint,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := testutil.Context(t, testutil.WaitLong)
 			h := newForkCLIScriptHarness(t, nil, nil)
-			h.agent.dial = func(int) error { return forkCLIScriptDialStatus(tc.status) }
-			run := func(command string) chattool.ExecuteResult {
+			if tc.version {
+				h.agent.bridge.answer = forkCLIScriptOtherVersion
+			} else {
+				h.agent.dial = func(int) error { return forkCLIScriptDialStatus(tc.status) }
+			}
+			run := func(id uuid.UUID, command string) chattool.ExecuteResult {
 				call := forkCLIBashCall(forkCLIShellJSON(t, command))
-				return forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), uuid.New(), call))
+				return forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), id, call))
 			}
 
-			result := run("coder tool read_file --path x | head")
+			first := uuid.New()
+			result := run(first, "coder tool read_file --path x | head")
 			require.True(t, result.Success)
 			require.Equal(t, tc.note, result.Note)
 			counts := h.agent.counts()
 			require.Equal(t, 1, counts.dials)
 			require.Equal(t, 1, counts.starts)
+			require.Equal(t, map[string]int{first.String(): 1}, counts.launched, "the plain start did not run once")
 
-			result = run(forkCLIScriptCommand)
+			result = run(uuid.New(), forkCLIScriptCommand)
 			require.True(t, result.Success)
 			require.Empty(t, result.Note)
-			result = run("for f in a b; do coder tool read_file --path $f; done")
+			result = run(uuid.New(), "for f in a b; do coder tool read_file --path $f; done")
 			require.Equal(t, tc.note, result.Note)
 			counts = h.agent.counts()
 			require.Equal(t, 1, counts.dials, "a later call of the step dialed again")
@@ -762,8 +799,9 @@ func TestForkCLIScriptUnbridged(t *testing.T) {
 			require.True(t, ok)
 			require.Equal(t, tc.unbridged, u)
 
+			// A restarted agent is a new connection, so it is asked again.
 			h.conn = &forkCLIScriptBridgedAgent{h.agent}
-			result = run(forkCLIScriptCommand)
+			result = run(uuid.New(), forkCLIScriptCommand)
 			require.Empty(t, result.Note)
 			counts = h.agent.counts()
 			require.Equal(t, 2, counts.dials, "a new connection did not dial")
