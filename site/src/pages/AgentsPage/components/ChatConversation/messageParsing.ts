@@ -24,6 +24,7 @@ import {
 import { serializeMessageDraft } from "../ChatMessageInput/SkillInvocationNode";
 import { appendResponseText, appendTextBlock } from "./blockUtils";
 import { forkTagResponseSources } from "./forkInlineComments";
+import { splitForkInnerResult } from "./forkInnerResult";
 import { withNestedTools } from "./forkNestedTools";
 import type {
 	MergedTool,
@@ -224,7 +225,7 @@ export const mergeTools = (
 			: options.pendingToolCallIDs?.has(call.id)
 				? "running"
 				: "completed";
-		merged.push({
+		const tool: MergedTool = {
 			id: call.id,
 			name: call.name,
 			args: call.args,
@@ -240,7 +241,8 @@ export const mergeTools = (
 			startedAt: call.startedAt,
 			providerExecuted: call.providerExecuted,
 			foundPages: call.foundPages,
-		});
+		};
+		merged.push(splitForkInnerResult(tool, result?.name));
 	}
 
 	for (const result of results) {

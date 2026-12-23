@@ -3,7 +3,13 @@ import { fn, userEvent, within } from "storybook/test";
 import { defaultUrlTransform } from "streamdown";
 import { preferenceSettingsKey } from "#/api/queries/users";
 import type * as TypesGen from "#/api/typesGenerated";
+import {
+	MockACPSessionArgs,
+	MockACPTranscriptDeltas,
+	MockACPWaitResult,
+} from "#/testHelpers/acp";
 import { MockMCPServerConfig } from "#/testHelpers/chatEntities";
+import { MockPngBase64 } from "#/testHelpers/files";
 import {
 	MockBashMessages,
 	mockNestedCall,
@@ -20,6 +26,8 @@ import {
 	MockEmptyQuestionState,
 	pinFixtureClock,
 } from "./storyFixtures";
+import { applyMessagePartToStreamState } from "./streamState";
+import type { StreamState } from "./types";
 
 type BashCallOptions = {
 	args?: Record<string, string>;
@@ -28,11 +36,26 @@ type BashCallOptions = {
 	/** The status of a chat whose command has no result yet. */
 	pendingStatus?: "running" | "requires_action";
 	isWatchPaused?: boolean;
+	/** What the command's tool streamed so far. */
+	liveParts?: readonly Omit<
+		Partial<TypesGen.ChatToolResultPart>,
+		"type" | "tool_call_id"
+	>[];
+	/** Replaces fields of the stored result. */
+	resultPart?: Partial<TypesGen.ChatToolResultPart>;
 };
 
 const buildEntries = (
 	calls: readonly TypesGen.ChatNestedCall[],
-	{ args, result, isError, pendingStatus, isWatchPaused }: BashCallOptions = {},
+	{
+		args,
+		result,
+		isError,
+		pendingStatus,
+		isWatchPaused,
+		liveParts = [],
+		resultPart,
+	}: BashCallOptions = {},
 ) => {
 	const messages = MockBashMessages.slice(0, pendingStatus ? 2 : 3).map(
 		(message): TypesGen.ChatMessage => ({
@@ -41,14 +64,27 @@ const buildEntries = (
 				if (part.type === "tool-call" && args) {
 					return { ...part, args };
 				}
+				if (part.type === "tool-result" && resultPart) {
+					return { ...part, ...resultPart };
+				}
 				return part.type === "tool-result" && (result || isError)
 					? { ...part, result: result ?? part.result, is_error: isError }
 					: part;
 			}),
 		}),
 	);
+	const streamState = liveParts.reduce<StreamState | null>(
+		(state, part) =>
+			applyMessagePartToStreamState(state, {
+				type: "tool-result",
+				tool_call_id: "call-bash",
+				...part,
+			}),
+		null,
+	);
 	return forkAttachNestedTools(
 		parseMessagesWithMergedTools(messages, {
+			liveToolResults: streamState?.toolResults,
 			pendingToolCallIDs: pendingStatus ? new Set(["call-bash"]) : undefined,
 		}),
 		getNestedToolsByCall(calls, [MockMCPServerConfig]),
@@ -398,5 +434,130 @@ export const Plan: Story = {
 			}),
 		]),
 		onImplementPlan: fn(),
+	},
+};
+
+const mockWaitCommand = {
+	command: "coder tool acp_wait_agent --json '{...}'",
+	description: "Wait for the ACP agent",
+};
+const mockWaitUserResult: Record<string, string> = JSON.parse(
+	JSON.stringify(MockACPWaitResult),
+);
+const mockWaitCall = (options: Parameters<typeof mockNestedCall>[1]) =>
+	mockNestedCall(1, {
+		tool_id: "builtin:acp_wait_agent",
+		input: MockACPSessionArgs,
+		text: JSON.stringify({
+			session_id: MockACPWaitResult.session_id,
+			harness_id: MockACPWaitResult.harness_id,
+			status: "idle",
+			response: "All affected tests pass.",
+		}),
+		...options,
+	});
+
+export const ACPWaitRunning: Story = {
+	args: {
+		chatStatus: "running",
+		parsedMessages: buildEntries([mockWaitCall({ state: "started" })], {
+			args: mockWaitCommand,
+			pendingStatus: "running",
+			liveParts: [
+				{
+					tool_name: "acp_wait_agent",
+					result_delta: MockACPTranscriptDeltas.slice(0, 3).join(""),
+				},
+			],
+		}),
+	},
+};
+
+export const ACPWaitCompleted: Story = {
+	args: {
+		parsedMessages: buildEntries(
+			[mockWaitCall({ user_result: mockWaitUserResult })],
+			{
+				args: mockWaitCommand,
+				result: { output: "All affected tests pass.", exit_code: 0 },
+			},
+		),
+	},
+};
+
+export const ACPWaitInterrupted: Story = {
+	args: {
+		parsedMessages: buildEntries(
+			[
+				mockWaitCall({
+					state: "canceled",
+					error: { code: "canceled", message: "the turn was interrupted" },
+				}),
+			],
+			{
+				args: mockWaitCommand,
+				resultPart: {
+					tool_name: "acp_wait_agent",
+					result: mockWaitUserResult,
+				},
+			},
+		),
+	},
+};
+
+export const AdvisorThinking: Story = {
+	args: {
+		chatStatus: "running",
+		parsedMessages: buildEntries(
+			[
+				mockNestedCall(1, {
+					tool_id: "builtin:advisor",
+					input: { question: "Which index should I add?" },
+					state: "started",
+				}),
+			],
+			{
+				args: {
+					command: "coder tool advisor --question 'Which index should I add?'",
+					description: "Ask the advisor about the index",
+				},
+				pendingStatus: "running",
+				liveParts: [
+					{
+						tool_name: "advisor",
+						reasoning_delta:
+							"The table is large, and the query filters by chat.",
+					},
+				],
+			},
+		),
+	},
+};
+
+export const ImageResult: Story = {
+	args: {
+		parsedMessages: buildEntries(
+			[
+				mockNestedCall(1, {
+					tool_id: "builtin:view_image",
+					input: { path: "/repo/chart.png" },
+					text: "chart.png, 640x480",
+				}),
+			],
+			{
+				args: {
+					command: "coder tool view_image --path /repo/chart.png",
+					description: "Look at the chart",
+				},
+				resultPart: {
+					is_media: true,
+					result: {
+						data: MockPngBase64,
+						mime_type: "image/png",
+						text: '{"output":"chart.png, 640x480","exit_code":0,"wall_duration_ms":120}',
+					},
+				},
+			},
+		),
 	},
 };
