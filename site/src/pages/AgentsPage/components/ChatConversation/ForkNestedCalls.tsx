@@ -85,8 +85,11 @@ const groupReads = (tools: readonly MergedTool[]): MergedTool[][] => {
 	return groups;
 };
 
-const CallNote: React.FC<{ children: string }> = ({ children }) => (
-	<p className="m-0 text-xs text-content-secondary">{children}</p>
+/** Quiet text under a card. Each note of the server is a line of its own. */
+export const ForkCallNote: React.FC<{ children: string }> = ({ children }) => (
+	<p className="m-0 whitespace-pre-line wrap-anywhere text-xs text-content-secondary">
+		{children}
+	</p>
 );
 
 type ForkNestedCallsProps = {
@@ -101,7 +104,9 @@ export const ForkNestedCalls: React.FC<ForkNestedCallsProps> = ({
 	const [expandedChoice, setExpandedChoice] = useState<boolean>();
 	const [shownCount, setShownCount] = useState(SHOWN_CALL_STEP);
 	const bash = nested?.props.tools.find(({ id }) => id === toolCallId);
-	const bashNote = bash?.forkNote && <CallNote>{bash.forkNote}</CallNote>;
+	const bashNote = bash?.forkNote && (
+		<ForkCallNote>{bash.forkNote}</ForkCallNote>
+	);
 	const tools = bash?.forkNestedCalls;
 	if (!nested || !tools) {
 		return bashNote;
@@ -127,7 +132,7 @@ export const ForkNestedCalls: React.FC<ForkNestedCallsProps> = ({
 						blocks={group.map((tool) => ({ type: "tool", id: tool.id }))}
 						tools={group}
 					/>
-					{forkNote && <CallNote>{forkNote}</CallNote>}
+					{forkNote && <ForkCallNote>{forkNote}</ForkCallNote>}
 				</div>
 			);
 		});
