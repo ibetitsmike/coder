@@ -117,10 +117,13 @@ func TestForkCLIPromptGuidance(t *testing.T) {
 		// noShell are tools whose commands the guidance shows when the
 		// shell is not ready.
 		noShell []string
+		// ready are tools whose commands the guidance shows when the
+		// shell is ready.
+		ready []string
 	}{
 		{
 			name: "AttachedRoot", chat: func(*testing.T) database.Chat { return f.root },
-			want: []string{"read_file", spawnAgentToolName, waitAgentToolName},
+			want: []string{"read_file", spawnAgentToolName, waitAgentToolName}, ready: []string{attachFileToolName},
 		},
 		{
 			name: "DetachedRoot", chat: func(t *testing.T) database.Chat { return rootChat(t, "", false, false) },
@@ -177,6 +180,11 @@ func TestForkCLIPromptGuidance(t *testing.T) {
 							require.Contains(t, addendum, "coder tool "+tool+" ", "%s, %s, shell %v", tool, agentOS, shell)
 						}
 					}
+					for _, tool := range tc.ready {
+						if shell == forkCLIShellReady && (agentOS == "linux" || agentOS == "") {
+							require.Contains(t, guidance, "coder tool "+tool+" ", "%s, %s, shell %v", tool, agentOS, shell)
+						}
+					}
 					if tc.name == "AttachedRoot" && agentOS == "darwin" && shell == forkCLIShellReady {
 						t.Logf("darwin guidance:\n%s", guidance)
 					}
@@ -228,14 +236,17 @@ func requireForkCLIGuidanceRuns(t *testing.T, env turnEnvironment, snap *forkCLI
 	}
 	for _, tool := range []string{
 		"process_output", "wait_for_events", spawnAgentToolName, waitAgentToolName,
-		"ask_user_question", "todo_write", "read_skill", "propose_plan", workflowReportToolName,
+		"ask_user_question", "todo_write", "read_skill", "propose_plan", workflowReportToolName, attachFileToolName,
 	} {
 		shown := strings.Contains(text, "`coder tool "+tool+" ")
 		want := listed[tool]
 		if tool == "process_output" || tool == "wait_for_events" {
 			want = want && hasShell && listed["process_output"]
 		}
-		require.Equal(t, want, shown, "%s, shell %v", tool, shell)
+		if tool == attachFileToolName {
+			want = want && scripts
+		}
+		require.Equal(t, want, shown, "%s, %s, shell %v", tool, agentOS, shell)
 	}
 
 	for _, command := range commands {
