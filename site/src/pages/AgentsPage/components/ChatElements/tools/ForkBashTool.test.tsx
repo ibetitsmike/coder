@@ -61,3 +61,25 @@ it("shows no image for a command that printed the same fields", () => {
 	const { media } = renderBash({ ...image, text: "a chart" }, false);
 	expect(media).not.toHaveBeenCalled();
 });
+
+it("shows no output for a command that started in the background", () => {
+	const process_id = "7c702260-3a5a-5506-8d38-91c7df232b87";
+	const { execute } = renderBash(
+		{
+			success: true,
+			exit_code: 0,
+			backgrounded: true,
+			background_process_id: process_id,
+			note: "Tool access ended when the bash call returned.",
+			job: {
+				process_id,
+				shell: "bash",
+				pid: 4242,
+				tracking: "process_group",
+				log: { path: "/home/coder/.coder/jobs/job.log", bytes: 0, lines: 0 },
+			},
+		},
+		false,
+	);
+	expect(execute).toMatchObject({ transcriptBlocks: [], isBackgrounded: true });
+});

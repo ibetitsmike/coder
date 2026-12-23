@@ -4,6 +4,7 @@ import type { ForkToolRendererProps } from "./forkToolRenderers";
 import { ToolResultMedia } from "./ToolResultMedia";
 import { getExecuteRenderData } from "./toolVisibility";
 import {
+	asRecord,
 	asString,
 	formatResultOutput,
 	parseArgs,
@@ -35,9 +36,11 @@ export const ForkBashToolRenderer: React.FC<ForkToolRendererProps> = ({
 	const result = media ? (parseJSON(media.text) ?? media.text) : props.result;
 	const data = getExecuteRenderData(args, result);
 	const description = asString(parsedArgs.description).trim();
-	// A command that ran one server tool has the result of that tool.
+	// A command that ran one server tool has the result of that tool. Its own
+	// result can have no output, as a command in the background does.
+	const isCommandResult = typeof asRecord(result)?.exit_code === "number";
 	const fallbackOutput =
-		data.transcriptBlocks.length === 0 && data.durationMs === undefined
+		data.transcriptBlocks.length === 0 && !isCommandResult
 			? formatResultOutput(result)
 			: null;
 	return (
