@@ -402,7 +402,8 @@ describe("useForkNestedCalls", () => {
 		await userEvent.click(header);
 		expect(renders.counts()).toEqual([100, 20, 1]);
 
-		const showMore = () => userEvent.click(screen.getByText(/^Show more/));
+		const showMore = () =>
+			userEvent.click(screen.getByRole("button", { name: /^Show more/ }));
 		await showMore();
 		expect(renders.counts()).toEqual([200, 20, 1]);
 		await showMore();
