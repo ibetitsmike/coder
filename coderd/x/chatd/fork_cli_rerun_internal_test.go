@@ -8,6 +8,7 @@ package chatd
 import (
 	"context"
 	"encoding/json"
+	"sort"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
@@ -203,4 +205,139 @@ func TestForkCLIRerunWorkflow(t *testing.T) {
 	runs, err := fdb.GetWorkflowRunsByChat(ctx, forkdb.GetWorkflowRunsByChatParams{ChatID: parent.ID, RowLimit: 10})
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
+}
+
+// TestForkCLIRerunSharedStep loses the server in the middle of a step that
+// spawns two children and waits for the first. The first spawn finished,
+// the second created its child and never finished, and the wait never ran.
+// The rerun of the step replays the first spawn, reruns the second and
+// runs the wait, so each spawn has its own child once, in the step's order.
+func TestForkCLIRerunSharedStep(t *testing.T) {
+	t.Parallel()
+	f := newNestedSubagentsFixture(t, codersdk.Experiments{codersdk.ExperimentForkNestedSubagents}, Limits{})
+	ctx := chatdTestContext(t)
+	tools, err := f.server.subagentTools(ctx, func() database.Chat { return f.root }, f.root.LastModelConfigID)
+	require.NoError(t, err)
+	tools, err = f.server.appendForkTools(ctx, tools, f.root, f.root.LastModelConfigID)
+	require.NoError(t, err)
+	jf := newForkCLIRerunJournal(ctx, t, f.db, f.root)
+	hooks, _ := newForkCLIHookTrigger(t, nil)
+	d := newForkCLITestDispatcher(t, hooks, tools...)
+	d.Env.Chat = f.root
+	d.Scope.ActorID, d.Scope.OrganizationID, d.Scope.ChatID = f.root.OwnerID, f.root.OrganizationID, f.root.ID
+
+	// Each worker has its own clock, so the renewer of the lost worker
+	// never ticks and the new worker finds its lease expired.
+	lost := quartz.NewMock(t)
+	lost.Set(time.Now()).MustWait(ctx)
+	next := quartz.NewMock(t)
+	next.Set(time.Now().Add(forkCLIJournalLease + time.Second)).MustWait(ctx)
+	lostOwner, nextOwner := uuid.New(), uuid.New()
+
+	const spawn = `coder tool spawn_agent --json '{"type":"general","prompt":"do the work"}'`
+	call := func(ctx context.Context, d *forkCLIDispatcher, clock *quartz.Mock, owner uuid.UUID, id, command string) forkCLIOutcome {
+		t.Helper()
+		toolCallID := chattool.ToolCallID(f.root.ID, jf.msg.ID, id)
+		d.ToolCallContext = func(ctx context.Context, _ fantasy.ToolCallContent) context.Context {
+			return workspacesdk.WithToolCallID(ctx, toolCallID)
+		}
+		scope := jf.scope(t)
+		scope.Key.ProviderCallID, scope.Owner, scope.Clock = id, owner, clock
+		return d.control(ctx, forkCLIControlCall{
+			Shell:      forkCLIShellDetached,
+			Call:       fantasy.ToolCallContent{ToolCallID: id, ToolName: forkCLIBashToolName, Input: forkCLIShellJSON(t, command)},
+			Journal:    scope,
+			ReplaySafe: f.server.forkCLIReplaySafe(f.root),
+		})
+	}
+	childOf := func(out forkCLIOutcome) string {
+		t.Helper()
+		require.NoError(t, out.Err)
+		require.Equal(t, forkclitool.CallCompleted, out.Result.Status, out.Result.Error)
+		for _, part := range out.Result.Content {
+			raw := part.JSON
+			if len(raw) == 0 {
+				raw = json.RawMessage(part.Text)
+			}
+			var res struct {
+				ChatID string `json:"chat_id"`
+			}
+			if json.Unmarshal(raw, &res) == nil && res.ChatID != "" {
+				return res.ChatID
+			}
+		}
+		require.FailNow(t, "the result names no child", "%+v", out.Result.Content)
+		return ""
+	}
+
+	// The lost worker runs the first spawn to its end.
+	first := call(ctx, d, lost, lostOwner, "call_spawn_a", spawn)
+	require.True(t, first.claimed)
+	childA := childOf(first)
+
+	// Its second spawn creates its child and then hangs until the server
+	// is lost.
+	hung := *d
+	spawned := make(chan string, 1)
+	hung.Env.Tools = make([]fantasy.AgentTool, len(tools))
+	for i, tool := range tools {
+		if tool.Info().Name != spawnAgentToolName {
+			hung.Env.Tools[i] = tool
+			continue
+		}
+		hung.Env.Tools[i] = forkCLIStubTool{AgentTool: tool, run: func(ctx context.Context, c fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			resp, err := tool.Run(ctx, c)
+			if err != nil {
+				return resp, err
+			}
+			id, _ := requireToolResponseMap(t, resp, false)["chat_id"].(string)
+			spawned <- id
+			<-ctx.Done()
+			return fantasy.ToolResponse{}, ctx.Err()
+		}}
+	}
+	lostCtx, lose := context.WithCancel(ctx)
+	defer lose()
+	done := make(chan forkCLIOutcome, 1)
+	go func() {
+		done <- call(lostCtx, &hung, lost, lostOwner, "call_spawn_b", spawn)
+	}()
+	childB := testutil.TryReceive(ctx, t, spawned)
+	require.NotEmpty(t, childB)
+	require.NotEqual(t, childA, childB)
+
+	// The new worker reruns the step on the real tools.
+	replayed := call(ctx, d, next, nextOwner, "call_spawn_a", spawn)
+	require.False(t, replayed.claimed, "the finished spawn replays")
+	require.Equal(t, childA, childOf(replayed))
+	rerun := call(ctx, d, next, nextOwner, "call_spawn_b", spawn)
+	require.True(t, rerun.claimed, "the lost spawn runs again")
+	require.Equal(t, childB, childOf(rerun), "the rerun returns the child the lost run created")
+	_, err = f.db.UpdateChatStatus(ctx, database.UpdateChatStatusParams{ID: uuid.MustParse(childA), Status: database.ChatStatusWaiting})
+	require.NoError(t, err)
+	wait := call(ctx, d, next, nextOwner, "call_wait", forkCLIWaitCommand(uuid.MustParse(childA)))
+	require.NoError(t, wait.Err)
+	require.True(t, wait.claimed)
+	require.Equal(t, forkclitool.CallCompleted, wait.Result.Status, wait.Result.Error)
+
+	// The lost worker ends late and changes nothing.
+	lose()
+	late := testutil.TryReceive(ctx, t, done)
+	require.True(t, late.claimed)
+	for id, child := range map[string]string{"call_spawn_a": childA, "call_spawn_b": childB} {
+		row, ok := jf.row(ctx, t, forkCLIControlRequestID(f.root.ID, jf.msg.ID, id))
+		require.True(t, ok, id)
+		require.True(t, row.ReplaySafe, id)
+		require.Equal(t, string(forkclitool.EventCompleted), row.State, id)
+		require.Equal(t, []forkclitool.Association{{Kind: forkCLIAssociationChat, ID: child}}, forkCLIRowAssociations(t, row), id)
+	}
+	row, ok := jf.row(ctx, t, forkCLIControlRequestID(f.root.ID, jf.msg.ID, "call_wait"))
+	require.True(t, ok)
+	require.Equal(t, string(forkclitool.EventCompleted), row.State)
+
+	children, err := f.db.GetChildChatsByParentIDs(ctx, database.GetChildChatsByParentIDsParams{ParentIds: []uuid.UUID{f.root.ID}})
+	require.NoError(t, err)
+	require.Len(t, children, 2, "each spawn has one child")
+	sort.Slice(children, func(i, j int) bool { return children[i].Chat.CreatedAt.Before(children[j].Chat.CreatedAt) })
+	require.Equal(t, []string{childA, childB}, []string{children[0].Chat.ID.String(), children[1].Chat.ID.String()}, "the children follow the step's order")
 }
