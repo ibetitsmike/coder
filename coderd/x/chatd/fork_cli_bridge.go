@@ -58,6 +58,10 @@ var (
 	// errForkCLIBridgePlatform is the 501 of an agent whose platform cannot
 	// bridge.
 	errForkCLIBridgePlatform = xerrors.Errorf("the workspace agent's platform does not support it: %w", errForkCLIBridgeUnsupported)
+	// errForkCLIBridgeVersion is the typed version_mismatch answer of an
+	// agent that speaks another bridge version. The agent sends it before
+	// it claims the tool call ID, so a start without the bridge is safe.
+	errForkCLIBridgeVersion = xerrors.Errorf("the workspace agent speaks another bridge version: %w", errForkCLIBridgeUnsupported)
 	// errForkCLIBridgeBusy is a start the agent refused for load. The bash
 	// call fails with it and may be retried. It never falls back to a
 	// process without a bridge.
@@ -296,8 +300,9 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 // An agent that cannot read the start refuses it before it starts
 // anything: it answers with a version_mismatch error in its own version,
 // or, as every agent of BridgedVersion does for a start it cannot parse,
-// closes the stream with a policy violation. Both are refusals, so the
-// bash call fails at once and is not tried again.
+// closes the stream with a policy violation. Both are refusals and are not
+// tried again. Only the typed version_mismatch is a forkCLIBridgeVersionError,
+// so only it may fall back to a start without the bridge.
 func forkCLIBridgeHandshake(ctx context.Context, ws *websocket.Conn, payload []byte) (forkclitool.BridgedStarted, error) {
 	var started forkclitool.BridgedStarted
 	writeCtx, cancel := context.WithTimeout(ctx, forkCLIBridgeStartTimeout)
@@ -325,7 +330,7 @@ func forkCLIBridgeHandshake(ctx context.Context, ws *websocket.Conn, payload []b
 		Error   *forkclitool.Error `json:"error"`
 	}
 	if json.Unmarshal(data, &head) == nil && head.Error != nil && head.Error.Code == forkclitool.ErrorVersionMismatch {
-		return started, forkCLIBridgeStartRefusal("it speaks " + strconv.Quote(head.Version) + ": " + head.Error.Message)
+		return started, &forkCLIBridgeVersionError{refusal: forkCLIBridgeStartRefusal("it speaks " + strconv.Quote(head.Version) + ": " + head.Error.Message)}
 	}
 	if err := forkCLIBridgeDecode(data, &started); err != nil {
 		return started, xerrors.Errorf("decode started: %w", err)
@@ -342,6 +347,18 @@ func forkCLIBridgeStartRefusal(detail string) *forkclitool.Error {
 	return forkclitool.NewError(forkclitool.ErrorVersionMismatch,
 		"the workspace agent refused the start of tool bridge "+forkclitool.BridgedVersion+
 			" and started nothing ("+detail+"); the agent and this server speak different bridge versions")
+}
+
+// forkCLIBridgeVersionError is the refusal of an agent that answered with a
+// typed version_mismatch. It is both the refusal and errForkCLIBridgeVersion.
+type forkCLIBridgeVersionError struct {
+	refusal *forkclitool.Error
+}
+
+func (e *forkCLIBridgeVersionError) Error() string { return e.refusal.Error() }
+
+func (e *forkCLIBridgeVersionError) Unwrap() []error {
+	return []error{e.refusal, errForkCLIBridgeVersion}
 }
 
 // forkCLIBridgeDecode decodes one frame payload, refusing unknown keys and
