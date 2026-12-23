@@ -71,6 +71,10 @@ const (
 	// workspace agent no longer knows, as after a restart of the agent.
 	forkCLIScriptLostNote = "The command ended with the workspace agent, which no longer knows the process, " +
 		"so it does not run now. Check what the command already did before you run it again."
+	// forkCLIExecuteFileDumpNote is the note execute gives a command that
+	// dumps a file. It names read_file, a command and not a tool on a CLI
+	// turn, so a bash result drops it.
+	forkCLIExecuteFileDumpNote = "Consider using read_file instead of dumping file contents with shell commands."
 	// forkCLIScriptJobReadTimeout bounds the read of the job of a bash call
 	// whose execute result read none, such as a background call.
 	forkCLIScriptJobReadTimeout = 5 * time.Second
@@ -712,10 +716,14 @@ type forkCLIBashResult struct {
 }
 
 // forkCLIScriptRespond returns result with job and with notes added to its
-// notes, resp when there is nothing to add, or resp when the result does
-// not encode.
+// notes, without the file dump note of execute, resp when there is nothing
+// to change, or resp when the result does not encode.
 func forkCLIScriptRespond(resp fantasy.ToolResponse, result chattool.ExecuteResult, job *forkCLIBashJob, notes []string) fantasy.ToolResponse {
-	if job == nil && len(notes) == 0 {
+	dump := result.Note == forkCLIExecuteFileDumpNote
+	if dump {
+		result.Note = ""
+	}
+	if job == nil && len(notes) == 0 && !dump {
 		return resp
 	}
 	if result.Note != "" {

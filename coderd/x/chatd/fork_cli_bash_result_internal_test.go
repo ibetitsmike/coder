@@ -102,6 +102,34 @@ func TestForkCLIScriptPlainResult(t *testing.T) {
 	require.Nil(t, forkCLIBashResultOf(t, resp.Content).Job)
 }
 
+// TestForkCLIScriptFileDumpNote checks that a bash call that dumps a file
+// does not carry the note execute gives it, which names read_file as a
+// tool, while execute itself keeps the note.
+func TestForkCLIScriptFileDumpNote(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	h := newForkCLIScriptHarness(t, nil, nil)
+	input := forkCLIShellInput{Command: "cat /etc/hosts", Description: "d"}
+	raw, err := json.Marshal(input)
+	require.NoError(t, err)
+	call := forkCLIBashCall(string(raw))
+
+	resp := h.run(h.step(ctx, call), uuid.New(), call)
+
+	require.False(t, resp.IsError, resp.Content)
+	require.Empty(t, forkCLIBashResultOf(t, resp.Content).Note)
+	view, err := json.Marshal(forkCLIExecuteView(input))
+	require.NoError(t, err)
+	execute := chattool.Execute(chattool.ExecuteOptions{
+		GetWorkspaceConn:    func(context.Context) (workspacesdk.AgentConn, error) { return h.agent, nil },
+		AgentBrowserSession: h.chat.ID.String(),
+	})
+	want, err := execute.Run(workspacesdk.WithToolCallID(ctx, uuid.New()),
+		fantasy.ToolCall{ID: "native", Name: chattool.ExecuteToolName, Input: string(view)})
+	require.NoError(t, err)
+	require.Equal(t, forkCLIExecuteFileDumpNote, forkCLIBashResultOf(t, want.Content).Note)
+}
+
 // TestForkCLIScriptShellExitedDescendants checks that a bash call whose
 // shell exited while processes it started still run returns with the
 // shell's exit code and output after one wait, and that its result shows
@@ -455,6 +483,12 @@ func TestForkCLIScriptRespond(t *testing.T) {
 	got := forkCLIBashResultOf(t, forkCLIScriptRespond(resp, result, nil, []string{"second", "third"}).Content)
 	require.Equal(t, "first\nsecond\nthird", got.Note)
 	require.Nil(t, got.Job)
+
+	dump := chattool.ExecuteResult{Success: true, Note: forkCLIExecuteFileDumpNote}
+	got = forkCLIBashResultOf(t, forkCLIScriptRespond(resp, dump, nil, nil).Content)
+	require.Empty(t, got.Note)
+	got = forkCLIBashResultOf(t, forkCLIScriptRespond(resp, dump, nil, []string{"second"}).Content)
+	require.Equal(t, "second", got.Note)
 }
 
 // TestForkCLIExecuteRequestNoShell checks that a start that names no shell
