@@ -298,6 +298,21 @@ describe("forkAttachNestedTools", () => {
 		expect(getSignals("process-2")).toEqual([undefined, undefined, undefined]);
 	});
 
+	it("says when an open command misses live updates", () => {
+		const getNote = (call: ChatNestedCall, isWatchPaused: boolean) =>
+			forkAttachNestedTools(
+				entries,
+				getNestedToolsByCall([call], []),
+				"waiting",
+				isWatchPaused,
+			)[1].parsed.tools[0].forkNote;
+		const open = mockNestedCall(1, { state: "started" });
+		const note = "Live updates are paused. They will catch up.";
+		expect(getNote(open, true)).toBe(note);
+		expect(getNote(open, false)).toBeUndefined();
+		expect(getNote(mockNestedCall(1), true)).toBeUndefined();
+	});
+
 	it("says when a command waits for a connected client", () => {
 		const pending = MockBashMessages.slice(0, 2);
 		expect(attachTo(pending, [], "requires_action").forkNote).toBe(

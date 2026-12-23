@@ -21,6 +21,9 @@ import { refreshAfterWorkspaceEvent } from "./forkWorkspaceRefresh";
  */
 const WATCH_LINGER_MS = 5_000;
 
+/** A shorter drop catches up before the reader misses anything. */
+const WATCH_PAUSED_NOTICE_MS = 10_000;
+
 /** Whether the server ran part as a bash call, so it can have nested calls. */
 const isBashCall = (
 	part: TypesGen.ChatMessagePart,
@@ -118,6 +121,8 @@ export type UseForkNestedCallsOptions = {
 
 type ForkNestedCallsState = {
 	nestedTools: NestedToolsByCall;
+	/** The watch is down for so long that open calls may look stale. */
+	isWatchPaused: boolean;
 	hasFailed: boolean;
 	/** Why a read failed. It is empty while the read runs again. */
 	error: unknown;
@@ -216,5 +221,21 @@ export const useForkNestedCalls = ({
 		};
 	}, [chatId, firstCursor, isWatching, queryClient]);
 
-	return { nestedTools, ...readState, onRetry: retry };
+	const [isWatchPaused, setIsWatchPaused] = useState(false);
+	const isWatchDown = isWatching && firstCursor !== undefined && !isConnected;
+	useEffect(() => {
+		if (!isWatchDown) {
+			return;
+		}
+		const timer = setTimeout(
+			() => setIsWatchPaused(true),
+			WATCH_PAUSED_NOTICE_MS,
+		);
+		return () => {
+			clearTimeout(timer);
+			setIsWatchPaused(false);
+		};
+	}, [isWatchDown]);
+
+	return { nestedTools, isWatchPaused, ...readState, onRetry: retry };
 };

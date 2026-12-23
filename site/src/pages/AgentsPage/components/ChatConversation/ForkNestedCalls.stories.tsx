@@ -27,11 +27,12 @@ type BashCallOptions = {
 	isError?: boolean;
 	/** The status of a chat whose command has no result yet. */
 	pendingStatus?: "running" | "requires_action";
+	isWatchPaused?: boolean;
 };
 
 const buildEntries = (
 	calls: readonly TypesGen.ChatNestedCall[],
-	{ args, result, isError, pendingStatus }: BashCallOptions = {},
+	{ args, result, isError, pendingStatus, isWatchPaused }: BashCallOptions = {},
 ) => {
 	const messages = MockBashMessages.slice(0, pendingStatus ? 2 : 3).map(
 		(message): TypesGen.ChatMessage => ({
@@ -52,6 +53,7 @@ const buildEntries = (
 		}),
 		getNestedToolsByCall(calls, [MockMCPServerConfig]),
 		pendingStatus ?? "waiting",
+		isWatchPaused,
 	);
 };
 
@@ -203,6 +205,23 @@ export const WaitingForClient: Story = {
 	args: {
 		chatStatus: "requires_action",
 		parsedMessages: buildEntries([], { pendingStatus: "requires_action" }),
+	},
+};
+
+export const LiveUpdatesPaused: Story = {
+	args: {
+		chatStatus: "running",
+		parsedMessages: buildEntries(
+			[
+				mockNestedCall(1),
+				mockNestedCall(2, {
+					tool_id: "builtin:execute",
+					input: { command: "make test" },
+					state: "started",
+				}),
+			],
+			{ pendingStatus: "running", isWatchPaused: true },
+		),
 	},
 };
 

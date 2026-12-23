@@ -4,6 +4,7 @@ import { HttpResponse, http } from "msw";
 import { QueryClientProvider } from "react-query";
 import { defaultUrlTransform } from "streamdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as nestedCallsAPI from "#/api/forkChatNestedCalls";
 import { chatEntityKey } from "#/api/queries/chats";
 import { preferenceSettingsKey } from "#/api/queries/users";
 import type {
@@ -30,6 +31,7 @@ import {
 } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
 import { mockWebSocketServer } from "#/testHelpers/websocketServer";
+import { OneWayWebSocket } from "#/utils/OneWayWebSocket";
 import { MessageScroller } from "#/vendor/message-scroller";
 import { toolRenderers } from "../ChatElements/tools/Tool";
 import { ChatPageTimeline } from "../ChatPageContent";
@@ -276,6 +278,45 @@ describe("useForkNestedCalls", () => {
 		act(() => first.close());
 		const second = await socket.connection(1);
 		expect(second.url.searchParams.get("after")).toBe("8");
+	});
+
+	it("says on an open card that a watch is down until it is back", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const open = mockNestedCall(2, { state: "started" });
+		serveSnapshots({ cursor: 7, calls: [mockNestedCall(1), open] });
+		const socket = mockWebSocketServer(`${nestedCallsPath}/watch`);
+		renderTimeline(MockBashMessages, "waiting");
+		const first = await socket.connection();
+		await nestedCount(2);
+		const countNotes = () =>
+			screen.queryAllByText(/^Live updates are paused/).length;
+
+		// A short drop says nothing.
+		const refuse = vi
+			.spyOn(nestedCallsAPI, "watchChatNestedCalls")
+			.mockImplementation(
+				() =>
+					new OneWayWebSocket({
+						apiRoute: "/api/v2/refused",
+						websocketInit: (url) => {
+							const socket = new WebSocket(url);
+							socket.close();
+							return socket;
+						},
+					}),
+			);
+		act(() => first.close());
+		await act(() => vi.advanceTimersByTimeAsync(9_000));
+		expect(countNotes()).toBe(0);
+		await act(() => vi.advanceTimersByTimeAsync(1_500));
+		expect(countNotes()).toBe(1);
+		expect(refuse.mock.calls.length).toBeGreaterThan(1);
+
+		refuse.mockRestore();
+		await act(() => vi.advanceTimersByTimeAsync(15_000));
+		const second = await socket.connection(1);
+		await waitFor(() => expect(countNotes()).toBe(0));
+		expect(second.url.searchParams.get("after")).toBe("7");
 	});
 
 	it("watches after a slow first read when the chat stopped", async () => {

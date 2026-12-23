@@ -313,13 +313,35 @@ type AttachContext = {
 	nestedTools: NestedToolsByCall;
 	signals: Signals;
 	isWaitingForClient: boolean;
+	isWatchPaused: boolean;
+};
+
+/** What an open bash call waits for, or nothing once it and its calls ended. */
+const getBashNote = (
+	{ name, status }: MergedTool,
+	nested: readonly MergedTool[] | undefined,
+	{ isWaitingForClient, isWatchPaused }: AttachContext,
+): string | undefined => {
+	const isRunning = name === "bash" && status === "running";
+	const notes: string[] = [];
+	if (isWaitingForClient && isRunning) {
+		notes.push("Waiting for a connected client.");
+	}
+	if (
+		isWatchPaused &&
+		(isRunning || nested?.some((call) => call.status === "running"))
+	) {
+		notes.push("Live updates are paused. They will catch up.");
+	}
+	return notes.join(" ") || undefined;
 };
 
 const attachToTool = (
 	tool: MergedTool,
 	messageId: number,
-	{ nestedTools, signals, isWaitingForClient }: AttachContext,
+	context: AttachContext,
 ): MergedTool => {
+	const { nestedTools, signals } = context;
 	const nested = nestedTools
 		.get(getBashCallKey(messageId, tool.id))
 		?.map((call) => {
@@ -335,10 +357,7 @@ const attachToTool = (
 		});
 	return withFields(tool, {
 		forkNestedCalls: nested && getStableList(nested),
-		forkNote:
-			isWaitingForClient && tool.name === "bash" && tool.status === "running"
-				? "Waiting for a connected client."
-				: undefined,
+		forkNote: getBashNote(tool, nested, context),
 		killedBySignal: getKilledBySignal(tool, signals),
 	});
 };
@@ -363,16 +382,17 @@ const attachToEntry = (
 };
 
 /**
- * Puts the nested tools on their bash call, with what they and the chat's
- * status say about it. Other entries stay the same.
+ * Puts the nested tools on their bash call, with what they, the chat's status
+ * and the watch say about it. Other entries stay the same.
  */
 export const forkAttachNestedTools = (
 	entries: ParsedMessageEntry[],
 	nestedTools: NestedToolsByCall,
 	chatStatus: TypesGen.ChatStatus | null,
+	isWatchPaused = false,
 ): ParsedMessageEntry[] => {
 	const isWaitingForClient = chatStatus === "requires_action";
-	if (nestedTools.size === 0 && !isWaitingForClient) {
+	if (nestedTools.size === 0 && !isWaitingForClient && !isWatchPaused) {
 		return entries;
 	}
 	const context = {
@@ -382,6 +402,7 @@ export const forkAttachNestedTools = (
 			...Array.from(nestedTools.values()).flat(),
 		]),
 		isWaitingForClient,
+		isWatchPaused,
 	};
 	return entries.map((entry) => attachToEntry(entry, context));
 };

@@ -133,39 +133,42 @@ export const ForkNestedCalls: React.FC<ForkNestedCallsProps> = ({
 		});
 
 	return (
-		<ToolCall.Root
-			status="completed"
-			hasContent={canCollapse}
-			expanded={isExpanded}
-			onExpandedChange={setExpandedChoice}
-			className="mt-1.5 ml-2 flex flex-col gap-2 border-l pl-4"
-		>
-			<ToolCall.HeaderButton>
-				<ToolCall.LeadingIcon>
-					<TerminalIcon
-						aria-hidden
-						className="size-4 shrink-0 stroke-[1.5] text-current"
-					/>
-				</ToolCall.LeadingIcon>
-				<ToolCall.Label>{getGroupLabel(tools)}</ToolCall.Label>
-				<ToolCall.Chevron />
-			</ToolCall.HeaderButton>
-			{/* One list, so a card keeps its state when it changes its part. */}
-			{[
-				...renderTools(firstTools),
-				isExpanded && hiddenCount > 0 && (
-					<Button
-						key="show-more"
-						variant="subtle"
-						size="sm"
-						className="self-start"
-						onClick={() => setShownCount(shownCount + SHOWN_CALL_STEP)}
-					>
-						{`Show more (${hiddenCount.toLocaleString("en-US")} hidden)`}
-					</Button>
-				),
-				...renderTools(laterPinnedTools),
-			]}
-		</ToolCall.Root>
+		<>
+			<ToolCall.Root
+				status="completed"
+				hasContent={canCollapse}
+				expanded={isExpanded}
+				onExpandedChange={setExpandedChoice}
+				className="mt-1.5 ml-2 flex flex-col gap-2 border-l pl-4"
+			>
+				<ToolCall.HeaderButton>
+					<ToolCall.LeadingIcon>
+						<TerminalIcon
+							aria-hidden
+							className="size-4 shrink-0 stroke-[1.5] text-current"
+						/>
+					</ToolCall.LeadingIcon>
+					<ToolCall.Label>{getGroupLabel(tools)}</ToolCall.Label>
+					<ToolCall.Chevron />
+				</ToolCall.HeaderButton>
+				{/* One list, so a card keeps its state when it changes its part. */}
+				{[
+					...renderTools(firstTools),
+					isExpanded && hiddenCount > 0 && (
+						<Button
+							key="show-more"
+							variant="subtle"
+							size="sm"
+							className="self-start"
+							onClick={() => setShownCount(shownCount + SHOWN_CALL_STEP)}
+						>
+							{`Show more (${hiddenCount.toLocaleString("en-US")} hidden)`}
+						</Button>
+					),
+					...renderTools(laterPinnedTools),
+				]}
+			</ToolCall.Root>
+			{bashNote}
+		</>
 	);
 };
