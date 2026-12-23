@@ -17,18 +17,19 @@ import (
 // forkCLITurn is the CLI runtime of one generation step: the snapshot of
 // the turn's tools, the server's shell state and the turn's shell policy.
 // A turn without it runs every tool call, bash included, on the upstream
-// path. Only forkCLITurnSource sets it, and nothing in production sets the
-// source yet, so ordinary chats never reach the fork path of the step.
+// path. Only forkCLITurnSource sets it. In production the source is
+// forkCLIProductionTurn, which leaves computer-use chats and legacy flat
+// steps without it.
 type forkCLITurn struct {
 	snap  *forkCLISnapshot
 	shell forkCLIShellState
 	// admit is the turn's shell policy, forkCLIShellHooks.Admit.
 	admit func(forkCLIShellInput) error
 	// control runs the bash calls that admitShell routes to a server
-	// control action. Without it such a call is refused. Only tests set it.
+	// control action. Without it such a call is refused.
 	control *forkCLIControlRuntime
 	// script runs the bash calls that admitShell admits as a script.
-	// Without it such a call is refused. Only tests set it.
+	// Without it such a call is refused.
 	script *forkCLIScriptRuntime
 	// agentOS is the operating_system of the workspace agent row, or ""
 	// when the turn did not load the row. It picks the guidance of an
@@ -65,6 +66,7 @@ func (p *Server) forkWithCLITurn(ctx context.Context, workspace *turnWorkspaceCo
 		// The source took its snapshot, so script calls keep the unmarked
 		// tool.
 		env.Tools = forkWithModelMediaTool(env, p.db.GetChatFileByID)
+		env = forkCLICompactionTools(env)
 	}
 	env.forkCLI = turn
 	return env, nil
