@@ -403,7 +403,9 @@ func TestForkCLILifecycleStepRefresh(t *testing.T) {
 			require.Equal(t, agents[0], after.Grant.AgentID)
 			var script workspacetools.ExecuteResult
 			require.NoError(t, json.Unmarshal(results[4].Result, &script), string(results[4].Result))
-			require.Empty(t, script.Note)
+			// The parity agent reports no shell, so the script result
+			// has the old agent note and no other.
+			require.Equal(t, forkCLIScriptLegacyNote, script.Note)
 			require.Equal(t, []string{"start echo hi"}, parity.recorded())
 		})
 	}

@@ -160,27 +160,25 @@ func TestForkCLIScriptStartLevels(t *testing.T) {
 
 // TestForkCLIScriptVersionMismatch checks that an agent that answers a
 // start with a version_mismatch error gets no start of a lower level: it
-// speaks another bridge version, which no level changes.
+// speaks another bridge version, which no level changes. The call runs
+// without the bridge instead, as TestForkCLIScriptUnbridged checks.
 func TestForkCLIScriptVersionMismatch(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
 	h := newForkCLIScriptHarness(t, nil, nil)
-	h.agent.bridge.answer = func(forkclitool.BridgedStarted) forkclitool.BridgedStarted {
-		return forkclitool.BridgedStarted{
-			Version: "coder-tool-bridge/v9",
-			Error:   forkclitool.NewError(forkclitool.ErrorVersionMismatch, "this agent speaks coder-tool-bridge/v9"),
-		}
-	}
+	h.agent.bridge.answer = forkCLIScriptOtherVersion
 	call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
 
 	result := forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), uuid.New(), call))
 
-	require.False(t, result.Success)
-	require.Contains(t, result.Error, "started nothing")
+	require.True(t, result.Success, "%+v", result)
 	counts := h.agent.counts()
 	require.Equal(t, 1, counts.dials)
-	require.Zero(t, counts.starts)
+	require.Equal(t, 1, counts.starts)
 	require.Equal(t, forkCLIStartShell, h.prepared.forkCLI.script.levelOn(h.conn))
+	u, ok := h.prepared.forkCLI.script.unbridgedOn(h.conn)
+	require.True(t, ok)
+	require.Equal(t, forkCLIUnbridgedVersion, u)
 }
 
 // TestForkCLIScriptPlainStart checks that a start without the bridge also
