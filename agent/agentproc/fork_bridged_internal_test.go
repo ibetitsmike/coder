@@ -9,7 +9,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
+	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/agent/x/forktoolbridge"
 	"github.com/coder/coder/v2/testutil"
 	"github.com/coder/quartz"
 	"github.com/coder/websocket"
@@ -29,6 +32,22 @@ func TestForkLaunchZeroValue(t *testing.T) {
 	forkLaunch{env: []string{"B=2"}, setsid: true}.apply(cmd)
 	require.Equal(t, []string{"A=1", "B=2"}, cmd.Env)
 	require.NotNil(t, cmd.SysProcAttr)
+}
+
+func TestForkLogServeBridge(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	sink := testutil.NewFakeSink(t)
+	logger := sink.Logger()
+
+	forkLogServeBridge(ctx, logger, xerrors.Errorf("bind: %w", forktoolbridge.ErrProcessExited))
+	forkLogServeBridge(ctx, logger, xerrors.New("the root process does not lead its session"))
+	entries := sink.Entries()
+	require.Len(t, entries, 2)
+	require.Equal(t, slog.LevelDebug, entries[0].Level)
+	require.Equal(t, "command ended before the tool bridge opened", entries[0].Message)
+	require.Equal(t, slog.LevelWarn, entries[1].Level)
+	require.Equal(t, "serve tool bridge", entries[1].Message)
 }
 
 // forkDialBridged dials the bridged route of handler for chatID with extra

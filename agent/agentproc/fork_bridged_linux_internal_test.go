@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
+	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/agent/agentchat"
 	"github.com/coder/coder/v2/agent/agenttoolcall"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
@@ -124,8 +125,11 @@ func TestForkBridged(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
 		api, handler := forkBridgedTestAPI(t, quartz.NewReal())
+		sink := testutil.NewFakeSink(t)
+		api.logger = sink.Logger()
 		chatID := uuid.New()
 		start := forkBridgedStart(fmt.Sprintf("%s=1 exec %q -test.run='^TestForkBridgedPeerHelper$' -test.v", forkBridgedPeerEnv, os.Args[0]))
+		start.Process.Env["FORK_TEST"] = "bridge-env-" + uuid.NewString()
 
 		ws, started := forkOpenBridged(ctx, t, handler, chatID, start)
 		require.Nil(t, started.Error)
@@ -160,6 +164,27 @@ func TestForkBridged(t *testing.T) {
 		out, _ := proc.output()
 		require.Contains(t, out, chatID.String(), out)
 		require.Contains(t, out, "--- PASS: TestForkBridgedPeerHelper", out)
+
+		// The agent logs the admitted hello with its grant scope, and never
+		// the command, its environment or the socket.
+		admitted := sink.Entries(func(e slog.SinkEntry) bool { return e.Message == "tool bridge hello admitted" })
+		require.Len(t, admitted, 1)
+		require.Equal(t, slog.LevelDebug, admitted[0].Level)
+		fields := map[string]any{}
+		for _, f := range admitted[0].Fields {
+			fields[f.Name] = f.Value
+		}
+		require.Equal(t, chatID, fields["chat_id"])
+		require.Equal(t, start.ToolCallID, fields["tool_call_id"])
+		require.Equal(t, forkclitool.Version, fields["version"])
+		require.Contains(t, fields, "capabilities")
+		for _, e := range sink.Entries() {
+			line := fmt.Sprint(e.Message, e.Fields)
+			require.NotContains(t, line, start.Process.Command)
+			require.NotContains(t, line, start.Process.Env["FORK_TEST"])
+			require.NotContains(t, line, forkclitool.BridgeEnv)
+			require.NotContains(t, line, "unix:")
+		}
 	})
 
 	t.Run("RepeatReplaysWithoutBridge", func(t *testing.T) {
