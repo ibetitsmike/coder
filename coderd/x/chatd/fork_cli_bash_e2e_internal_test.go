@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"cdr.dev/slog/v3"
 	"cdr.dev/slog/v3/sloggers/slogtest"
@@ -33,6 +36,7 @@ import (
 	"github.com/coder/coder/v2/agent/proto"
 	"github.com/coder/coder/v2/agent/usershell"
 	"github.com/coder/coder/v2/buildinfo"
+	"github.com/coder/coder/v2/coderd/agentapi"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
@@ -118,6 +122,9 @@ type forkCLIE2EAgent struct {
 
 	mu    sync.Mutex
 	agent agent.Agent
+	// events answers the process event reports of every agent of a, nil
+	// for an ack.
+	events func(context.Context, *proto.ReportChatProcessEventsRequest) (*proto.ReportChatProcessEventsResponse, error)
 }
 
 func newForkCLIE2EAgent(t *testing.T, agentID uuid.UUID) *forkCLIE2EAgent {
@@ -176,6 +183,7 @@ func (a *forkCLIE2EAgent) start() {
 		}
 	}()
 	client := agenttest.NewClient(a.t, a.logger.Named("agenttest"), a.manifest.AgentID, a.manifest, stats, a.coordinator)
+	client.SetChatProcessEventsHandler(a.reportEvents)
 	agnt := agent.New(agent.Options{
 		Client:               client,
 		Filesystem:           afero.NewOsFs(),
@@ -192,6 +200,17 @@ func (a *forkCLIE2EAgent) start() {
 	a.mu.Lock()
 	a.agent = agnt
 	a.mu.Unlock()
+}
+
+// reportEvents answers a process event report of the agent.
+func (a *forkCLIE2EAgent) reportEvents(ctx context.Context, req *proto.ReportChatProcessEventsRequest) (*proto.ReportChatProcessEventsResponse, error) {
+	a.mu.Lock()
+	events := a.events
+	a.mu.Unlock()
+	if events == nil {
+		return &proto.ReportChatProcessEventsResponse{AckedAt: timestamppb.Now()}, nil
+	}
+	return events(ctx, req)
 }
 
 // forkCLIE2EEnvInfo is the system environment with the home directory home.
@@ -227,6 +246,16 @@ func (*forkCLIE2EUnbridgedConn) ForkDialBridgedProcess(context.Context) (*websoc
 	return nil, forkCLIScriptDialStatus(404)
 }
 
+// ForkWatchProcess keeps the process watch API of the agent, which agents
+// had before the bridge.
+func (c *forkCLIE2EUnbridgedConn) ForkWatchProcess(ctx context.Context, id string, req workspacesdk.ForkWatchProcessRequest) (workspacesdk.ForkWatchProcessResponse, error) {
+	events, ok := c.AgentConn.(workspacesdk.ForkProcessEventsConn)
+	if !ok {
+		return workspacesdk.ForkWatchProcessResponse{}, xerrors.New("the agent connection has no process watch API")
+	}
+	return events.ForkWatchProcess(ctx, id, req)
+}
+
 type forkCLIE2EOptions struct {
 	// steps are the streaming replies of the model in order. Once they run
 	// out, the model answers "done".
@@ -235,6 +264,13 @@ type forkCLIE2EOptions struct {
 	respond func(forkCLIHookEvent) (int, string)
 	// unbridged dials the agent as one without the bridged route.
 	unbridged bool
+	// step, when set, is the reply of the model to its i-th streaming
+	// request. A nil reply falls back to steps.
+	step func(i int, req *chattest.AnthropicRequest) []chattest.AnthropicChunk
+	// wakeups turns on the fork-chat-wakeups experiment and hands the
+	// process events of the agent to a real Agent API, which fires the
+	// process watches of wait_for_events. It records the reports.
+	wakeups *forkCLIE2EReports
 }
 
 // forkCLIE2E is a running server whose chat is bound to a real agent, with
@@ -262,7 +298,13 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 		if !req.Stream {
 			return chattest.AnthropicNonStreamingResponse("title")
 		}
-		if i := int(streams.Add(1)) - 1; i < len(opts.steps) {
+		i := int(streams.Add(1)) - 1
+		if opts.step != nil {
+			if chunks := opts.step(i, req); chunks != nil {
+				return chattest.AnthropicStreamingResponse(chunks...)
+			}
+		}
+		if i < len(opts.steps) {
 			return chattest.AnthropicStreamingResponse(opts.steps[i]...)
 		}
 		return chattest.AnthropicStreamingResponse(chattest.AnthropicTextChunks("done")...)
@@ -275,10 +317,36 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 	realAgent := newForkCLIE2EAgent(t, dbAgent.ID)
 
 	trigger, consumer := newForkCLIHookTrigger(t, opts.respond)
+	serverOpts := []internalTestServerOpt{
+		withInternalTestServerTransportFactory(chattest.NewMockAIBridgeTransport(t, anthropicURL, chattest.WithPreservePath())),
+	}
+	// current is the server that the last serve started, which the Agent
+	// API pokes when a process watch fires.
+	var current atomic.Pointer[Server]
+	if opts.wakeups != nil {
+		serverOpts = append(serverOpts, withInternalTestServerExperiments(append(upstreamExperimentsKnown(), codersdk.ExperimentForkChatWakeups)))
+		api := agentapi.New(agentapi.Options{
+			AgentID:          dbAgent.ID,
+			AuthenticatedCtx: testutil.Context(t, forkCLIE2ETimeout),
+			Log:              realAgent.logger.Named("agentapi"),
+			Database:         db,
+			ForkChatProcessEvents: &agentapi.ForkChatProcessEvents{
+				Poke:  func(chatID uuid.UUID) { current.Load().ForkPokeChatWakeups(chatID) },
+				Scrub: ForkSecretAnswerScrubber(db),
+			},
+		}, database.Workspace{}, database.WorkspaceAgent{ID: dbAgent.ID})
+		realAgent.mu.Lock()
+		realAgent.events = func(ctx context.Context, req *proto.ReportChatProcessEventsRequest) (*proto.ReportChatProcessEventsResponse, error) {
+			resp, err := api.ReportChatProcessEvents(ctx, req)
+			if err == nil {
+				opts.wakeups.record(req)
+			}
+			return resp, err
+		}
+		realAgent.mu.Unlock()
+	}
 	serve := func() *Server {
-		server := newInternalTestServer(t, db, ps,
-			withInternalTestServerTransportFactory(chattest.NewMockAIBridgeTransport(t, anthropicURL, chattest.WithPreservePath())),
-		)
+		server := newInternalTestServer(t, db, ps, serverOpts...)
 		server.hooks = trigger
 		server.agentConnFn = func(context.Context, uuid.UUID) (workspacesdk.AgentConn, func(), error) {
 			if opts.unbridged {
@@ -287,6 +355,7 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 			return realAgent.conn, func() {}, nil
 		}
 		server.forkCLITurnSource = forkCLIE2ETurnSource
+		current.Store(server)
 		server.Start()
 		return server
 	}
@@ -311,8 +380,9 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 }
 
 // forkCLIE2ETurnSource gives each turn the script runtime, whose script
-// calls bind under forkCLIBuiltinOnly and claim in the journal. The server
-// sets the shell state.
+// calls bind under forkCLIBuiltinOnly and claim in the journal, and the
+// control runtime, which runs a literal server call such as
+// `coder tool wait_for_events`. The server sets the shell state.
 func forkCLIE2ETurnSource(_ context.Context, env *turnEnvironment) (*forkCLITurn, error) {
 	unprojected := *env
 	snap, err := (&forkCLIDispatcher{Env: *env, Classify: forkCLIBuiltinOnly}).snapshot()
@@ -324,6 +394,9 @@ func forkCLIE2ETurnSource(_ context.Context, env *turnEnvironment) (*forkCLITurn
 	return &forkCLITurn{
 		snap:  snap,
 		admit: forkCLIAllowShell,
+		control: &forkCLIControlRuntime{
+			Dispatcher: forkCLIDispatcher{Env: unprojected, Classify: forkCLIBuiltinOnly},
+		},
 		script: &forkCLIScriptRuntime{
 			Dispatcher: forkCLIDispatcher{Env: unprojected, Classify: forkCLIBuiltinOnly},
 			Journal:    &forkCLIJournalScope{},
@@ -894,4 +967,366 @@ func TestForkCLIE2ENoBridge(t *testing.T) {
 	require.Equal(t, forkCLIUnbridgedOutdated.note(), result.Note)
 	require.Zero(t, hits.Load())
 	require.Empty(t, f.events("read_file"))
+}
+
+// forkCLIE2EReports records the process event reports of the agent that
+// the Agent API accepted.
+type forkCLIE2EReports struct {
+	mu     sync.Mutex
+	events []*proto.ReportChatProcessEventsRequest_Event
+	// changed closes on the next report.
+	changed chan struct{}
+}
+
+func newForkCLIE2EReports() *forkCLIE2EReports {
+	return &forkCLIE2EReports{changed: make(chan struct{})}
+}
+
+func (r *forkCLIE2EReports) record(req *proto.ReportChatProcessEventsRequest) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, req.GetEvents()...)
+	close(r.changed)
+	r.changed = make(chan struct{})
+}
+
+// exit returns the reported exit of process id, nil while there is none,
+// and a channel that closes on the next report.
+func (r *forkCLIE2EReports) exit(id string) (*proto.ReportChatProcessEventsRequest_Event_Exit, <-chan struct{}) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, event := range r.events {
+		if event.GetProcessId() == id && event.GetExit() != nil {
+			return event.GetExit(), r.changed
+		}
+	}
+	return nil, r.changed
+}
+
+// awaitExit waits until the Agent API accepted the exit of process id.
+func (r *forkCLIE2EReports) awaitExit(ctx context.Context, id string) (*proto.ReportChatProcessEventsRequest_Event_Exit, error) {
+	for {
+		exit, changed := r.exit(id)
+		if exit != nil {
+			return exit, nil
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil, xerrors.Errorf("no exit of process %s: %w", id, ctx.Err())
+		}
+	}
+}
+
+// forkCLIE2EProcessIDPattern finds the background process ID in the
+// tool results of a model request.
+var forkCLIE2EProcessIDPattern = regexp.MustCompile(`background_process_id\\*"\s*:\s*\\*"([^"\\]+)`)
+
+// forkCLIE2EProcessID is the first background process ID in the tool
+// results of req, empty when there is none.
+func forkCLIE2EProcessID(req *chattest.AnthropicRequest) string {
+	raw, err := json.Marshal(req.Messages)
+	if err != nil {
+		return ""
+	}
+	match := forkCLIE2EProcessIDPattern.FindSubmatch(raw)
+	if match == nil {
+		return ""
+	}
+	return string(match[1])
+}
+
+// forkCLIE2EWatch is the second model step of a test whose first bash call
+// started a background process: a literal wait_for_events call for the
+// process with prompt and flags. before, when set, runs with the process
+// ID ahead of the call.
+func forkCLIE2EWatch(prompt string, flags []string, before func(id string)) func(int, *chattest.AnthropicRequest) []chattest.AnthropicChunk {
+	return func(i int, req *chattest.AnthropicRequest) []chattest.AnthropicChunk {
+		if i != 1 {
+			return nil
+		}
+		id := forkCLIE2EProcessID(req)
+		if id == "" {
+			return chattest.AnthropicTextChunks("no background process")
+		}
+		if before != nil {
+			before(id)
+		}
+		args := []string{"coder", "tool", "wait_for_events", "--process_ids", forkCLIE2EQuote(id), "--prompt", forkCLIE2EQuote(prompt)}
+		for _, flag := range flags {
+			args = append(args, forkCLIE2EQuote(flag))
+		}
+		input, _ := json.Marshal(forkCLIShellInput{Command: strings.Join(args, " "), Description: "d"})
+		return chattest.AnthropicToolCallChunks(forkCLIBashToolName, string(input))
+	}
+}
+
+// wakes returns, in order, the texts of the user messages from the chat
+// owner that start with prompt.
+func (f *forkCLIE2E) wakes(t *testing.T, prompt string) []string {
+	t.Helper()
+	messages, err := f.db.GetChatMessagesByChatID(f.ctx, database.GetChatMessagesByChatIDParams{ChatID: f.chat.ID})
+	require.NoError(t, err)
+	var texts []string
+	for _, msg := range messages {
+		if msg.Role != database.ChatMessageRoleUser || msg.CreatedBy.UUID != f.chat.OwnerID {
+			continue
+		}
+		parts, err := chatprompt.ParseContent(msg)
+		require.NoError(t, err)
+		var text strings.Builder
+		for _, part := range parts {
+			_, _ = text.WriteString(part.Text)
+		}
+		if strings.HasPrefix(text.String(), prompt) {
+			texts = append(texts, text.String())
+		}
+	}
+	return texts
+}
+
+// awaitWakes waits until the chat got n wake-up messages that start with
+// prompt, and returns them.
+func (f *forkCLIE2E) awaitWakes(t *testing.T, prompt string, n int) []string {
+	t.Helper()
+	var wakes []string
+	testutil.Eventually(f.ctx, t, func(context.Context) bool {
+		wakes = f.wakes(t, prompt)
+		return len(wakes) >= n
+	}, testutil.IntervalFast, "the chat got no wake-up")
+	require.Len(t, wakes, n, "%q", wakes)
+	return wakes
+}
+
+// awaitStreams waits until the model got n streaming requests and the chat
+// waits again.
+func (f *forkCLIE2E) awaitStreams(t *testing.T, n int) {
+	t.Helper()
+	testutil.Eventually(f.ctx, t, func(context.Context) bool {
+		return len(f.streams()) >= n
+	}, testutil.IntervalFast, "the wake-up started no turn")
+	f.wait(t, database.ChatStatusWaiting)
+	require.Len(t, f.streams(), n)
+}
+
+// backgrounded checks that the first bash call of the chat went to the
+// background and returns its process ID, and that the second one, the
+// watch, set up a wake-up for that process with the agent.
+func (f *forkCLIE2E) backgrounded(t *testing.T) string {
+	t.Helper()
+	var parts []codersdk.ChatMessagePart
+	for _, part := range f.results(t) {
+		if part.ToolName == forkCLIBashToolName {
+			parts = append(parts, part)
+		}
+	}
+	require.Len(t, parts, 2)
+	var started chattool.ExecuteResult
+	require.NoError(t, json.Unmarshal(parts[0].Result, &started), string(parts[0].Result))
+	require.True(t, started.Backgrounded, "%+v", started)
+	require.NotEmpty(t, started.BackgroundProcessID)
+
+	require.False(t, parts[1].IsError, string(parts[1].Result))
+	var watch waitForEventsResult
+	require.NoError(t, json.Unmarshal(parts[1].Result, &watch), string(parts[1].Result))
+	require.NotEqual(t, uuid.Nil, watch.ID, string(parts[1].Result))
+	require.Empty(t, watch.Warning)
+	require.Len(t, watch.Processes, 1, string(parts[1].Result))
+	return started.BackgroundProcessID
+}
+
+// TestForkCLIE2EExitWake starts a process in the background with bash and
+// watches it with a literal wait_for_events call. Its exit after the turn
+// ended wakes the chat with its exit code and output.
+func TestForkCLIE2EExitWake(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, forkCLIE2ETimeout)
+	release := forkCLIE2EFIFO(t, "release")
+	const prompt = "The build is done."
+
+	command := fmt.Sprintf("read x < %s; echo finished; exit 3", forkCLIE2EQuote(release))
+	f := newForkCLIE2E(t, forkCLIE2EOptions{
+		steps:   [][]chattest.AnthropicChunk{chattest.AnthropicToolCallChunks(forkCLIBashToolName, forkCLIScriptAsyncJSON(t, command, 0))},
+		step:    forkCLIE2EWatch(prompt, nil, nil),
+		wakeups: newForkCLIE2EReports(),
+	})
+	f.wait(t, database.ChatStatusWaiting)
+	id := f.backgrounded(t)
+	require.Empty(t, f.wakes(t, prompt), "the process still runs")
+	require.Len(t, f.streams(), 3)
+
+	forkCLIE2EWrite(ctx, t, release)
+	wake := f.awaitWakes(t, prompt, 1)[0]
+	require.Contains(t, wake, "Background process "+id)
+	require.Contains(t, wake, "exited with code 3")
+	require.Contains(t, wake, "finished")
+	f.awaitStreams(t, 4)
+}
+
+// TestForkCLIE2EExitBeforeWatch watches a background process that already
+// exited: the watch fires at once.
+func TestForkCLIE2EExitBeforeWatch(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, forkCLIE2ETimeout)
+	reports := newForkCLIE2EReports()
+	const prompt = "The build is done."
+
+	f := newForkCLIE2E(t, forkCLIE2EOptions{
+		steps: [][]chattest.AnthropicChunk{chattest.AnthropicToolCallChunks(forkCLIBashToolName, forkCLIScriptAsyncJSON(t, "echo early; exit 3", 0))},
+		step: forkCLIE2EWatch(prompt, nil, func(id string) {
+			_, _ = reports.awaitExit(ctx, id)
+		}),
+		wakeups: reports,
+	})
+	wake := f.awaitWakes(t, prompt, 1)[0]
+	id := f.backgrounded(t)
+	exit, err := reports.awaitExit(ctx, id)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, exit.GetExitCode())
+	require.Contains(t, wake, "Background process "+id)
+	require.Contains(t, wake, "exited with code 3")
+	require.Contains(t, wake, "early")
+	f.awaitStreams(t, 4)
+}
+
+// TestForkCLIE2EOutputWake watches the output of a background process: a
+// matching line wakes the chat while the process runs, and its exit wakes
+// it again.
+func TestForkCLIE2EOutputWake(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, forkCLIE2ETimeout)
+	first, second := forkCLIE2EFIFO(t, "first"), forkCLIE2EFIFO(t, "second")
+	const prompt = "The server printed."
+
+	command := fmt.Sprintf("read x < %s; echo ready; read x < %s; exit 4", forkCLIE2EQuote(first), forkCLIE2EQuote(second))
+	f := newForkCLIE2E(t, forkCLIE2EOptions{
+		steps: [][]chattest.AnthropicChunk{chattest.AnthropicToolCallChunks(forkCLIBashToolName, forkCLIScriptAsyncJSON(t, command, 0))},
+		step: forkCLIE2EWatch(prompt, []string{
+			"--process_output_pattern", "^ready$", "--process_output_cooldown_seconds", "0",
+		}, nil),
+		wakeups: newForkCLIE2EReports(),
+	})
+	f.wait(t, database.ChatStatusWaiting)
+	id := f.backgrounded(t)
+	require.Empty(t, f.wakes(t, prompt))
+
+	forkCLIE2EWrite(ctx, t, first)
+	wake := f.awaitWakes(t, prompt, 1)[0]
+	require.Contains(t, wake, "Background process "+id)
+	require.Contains(t, wake, "is still running and printed 1 new line matching `^ready$`")
+	f.awaitStreams(t, 4)
+
+	forkCLIE2EWrite(ctx, t, second)
+	wake = f.awaitWakes(t, prompt, 2)[1]
+	require.Contains(t, wake, "Background process "+id)
+	require.Contains(t, wake, "exited with code 4")
+	f.awaitStreams(t, 5)
+}
+
+// TestForkCLIE2EExitWakeServerRestart closes the server between the watch
+// and the exit. The Agent API fires the watch while no server runs, and
+// the next server delivers the wake-up.
+func TestForkCLIE2EExitWakeServerRestart(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, forkCLIE2ETimeout)
+	release := forkCLIE2EFIFO(t, "release")
+	reports := newForkCLIE2EReports()
+	const prompt = "The build is done."
+
+	command := fmt.Sprintf("read x < %s; echo finished; exit 3", forkCLIE2EQuote(release))
+	f := newForkCLIE2E(t, forkCLIE2EOptions{
+		steps:   [][]chattest.AnthropicChunk{chattest.AnthropicToolCallChunks(forkCLIBashToolName, forkCLIScriptAsyncJSON(t, command, 0))},
+		step:    forkCLIE2EWatch(prompt, nil, nil),
+		wakeups: reports,
+	})
+	f.wait(t, database.ChatStatusWaiting)
+	id := f.backgrounded(t)
+	require.NoError(t, f.server.Close())
+
+	forkCLIE2EWrite(ctx, t, release)
+	_, err := reports.awaitExit(ctx, id)
+	require.NoError(t, err)
+	require.Empty(t, f.wakes(t, prompt))
+
+	f.server = f.serve()
+	wake := f.awaitWakes(t, prompt, 1)[0]
+	require.Contains(t, wake, "Background process "+id)
+	require.Contains(t, wake, "exited with code 3")
+	f.awaitStreams(t, 4)
+}
+
+// TestForkCLIE2EExitWakeNoBridge runs the background process on an agent
+// without the bridge, which starts it as execute does. Its exit wakes the
+// chat the same way.
+func TestForkCLIE2EExitWakeNoBridge(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, forkCLIE2ETimeout)
+	release := forkCLIE2EFIFO(t, "release")
+	const prompt = "The build is done."
+
+	command := fmt.Sprintf("read x < %s; echo finished; exit 3", forkCLIE2EQuote(release))
+	f := newForkCLIE2E(t, forkCLIE2EOptions{
+		steps:     [][]chattest.AnthropicChunk{chattest.AnthropicToolCallChunks(forkCLIBashToolName, forkCLIScriptAsyncJSON(t, command, 0))},
+		step:      forkCLIE2EWatch(prompt, nil, nil),
+		unbridged: true,
+		wakeups:   newForkCLIE2EReports(),
+	})
+	f.wait(t, database.ChatStatusWaiting)
+	id := f.backgrounded(t)
+	require.Empty(t, f.wakes(t, prompt))
+
+	forkCLIE2EWrite(ctx, t, release)
+	wake := f.awaitWakes(t, prompt, 1)[0]
+	require.Contains(t, wake, "Background process "+id)
+	require.Contains(t, wake, "exited with code 3")
+	require.Contains(t, wake, "finished")
+	f.awaitStreams(t, 4)
+}
+
+// TestForkCLIE2EExitWakeSecretAnswer watches a background process that
+// prints a secret answer of the chat. The agent reports the value, and
+// the wake-up and the stored watch hold its placeholder instead.
+func TestForkCLIE2EExitWakeSecretAnswer(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, forkCLIE2ETimeout)
+	release := forkCLIE2EFIFO(t, "release")
+	reports := newForkCLIE2EReports()
+	value := "s3cr3t-" + uuid.NewString()
+	secret := filepath.Join(t.TempDir(), "secret")
+	require.NoError(t, os.WriteFile(secret, []byte(value+"\n"), 0o600))
+	const prompt = "The build is done."
+
+	command := fmt.Sprintf("read x < %s; cat %s", forkCLIE2EQuote(release), forkCLIE2EQuote(secret))
+	f := newForkCLIE2E(t, forkCLIE2EOptions{
+		steps:   [][]chattest.AnthropicChunk{chattest.AnthropicToolCallChunks(forkCLIBashToolName, forkCLIScriptAsyncJSON(t, command, 0))},
+		step:    forkCLIE2EWatch(prompt, nil, nil),
+		wakeups: reports,
+	})
+	fdb, err := forkdb.From(f.db)
+	require.NoError(t, err)
+	require.NoError(t, fdb.InsertChatSecretAnswer(ctx, forkdb.InsertChatSecretAnswerParams{ChatID: f.chat.ID, ToolCallID: "ask", Value: value}))
+	f.wait(t, database.ChatStatusWaiting)
+	id := f.backgrounded(t)
+
+	forkCLIE2EWrite(ctx, t, release)
+	exit, err := reports.awaitExit(ctx, id)
+	require.NoError(t, err)
+	require.Contains(t, exit.GetOutputTail(), value, "the agent reports the output as it is")
+	wake := f.awaitWakes(t, prompt, 1)[0]
+	require.Contains(t, wake, "Background process "+id)
+	require.Contains(t, wake, secretPlaceholder("ask"))
+	require.NotContains(t, wake, value)
+	f.awaitStreams(t, 4)
+
+	wakeups, err := fdb.ListChatWakeupsByChatID(ctx, forkdb.ListChatWakeupsByChatIDParams{ChatID: f.chat.ID})
+	require.NoError(t, err)
+	require.Len(t, wakeups, 1)
+	watches, err := fdb.ListChatWakeupWatchesByWakeupID(ctx, wakeups[0].ID)
+	require.NoError(t, err)
+	require.Len(t, watches, 1)
+	require.True(t, watches[0].DeliveredAt.Valid)
+	require.NotContains(t, string(watches[0].Spec), value)
+	for _, part := range f.results(t) {
+		require.NotContains(t, string(part.Result), value)
+	}
 }
