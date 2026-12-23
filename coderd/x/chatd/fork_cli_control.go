@@ -109,7 +109,7 @@ func (d *forkCLIDispatcher) control(ctx context.Context, c forkCLIControlCall) f
 	if !decision.Kind.serverKind() || decision.Route != forkCLIControlServer {
 		return refuse(forkclitool.ErrorUnavailable, "the command is not a server control action")
 	}
-	inv := forkCLIInvocation{RequestID: result.RequestID, ToolID: decision.Entry.ID, Input: decision.Input}
+	inv := forkCLIInvocation{RequestID: result.RequestID, ToolID: decision.Entry.ID, Input: decision.Input, NoAttach: decision.Options.NoAttach}
 	journal.replaySafe = c.ReplaySafe != nil && c.ReplaySafe(decision.Entry)
 	literal := decision.Kind == forkCLIForegroundLiteral || decision.Kind == forkCLIForegroundBootstrap
 	publish := forkCLIReaddressParts(c.Publish, inv.RequestID.String(), c.Call)

@@ -88,6 +88,10 @@ type forkCLIBridgeRequest struct {
 	// Limits.CallTimeoutMS.
 	TTL    time.Duration
 	Limits forkclitool.Limits
+	// FullResults sends call results with their attachments. A workspace
+	// agent from before attachments decodes results strictly, so without
+	// it the bridge sends each attachment as a notice instead.
+	FullResults bool
 	// Journal claims each call of the script in the nested call journal.
 	// It must name the bash call of the grant. Without it the calls run
 	// unjournaled.
@@ -123,6 +127,7 @@ type forkCLIBridge struct {
 	clock      quartz.Clock
 	grant      forkclitool.Grant
 	limits     forkclitool.Limits
+	full       bool
 	processID  string
 	bridged    bool
 	replayed   bool
@@ -256,6 +261,7 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 		clock:      clock,
 		grant:      grant,
 		limits:     req.Limits,
+		full:       req.FullResults,
 		processID:  started.ProcessID,
 		bridged:    started.Bridged,
 		replayed:   started.Replayed,
@@ -574,7 +580,7 @@ func (b *forkCLIBridge) admitCall(req forkclitool.CallRequest) (func() (any, *fo
 		}, nil
 	}
 	b.callCount++
-	inv := forkCLIInvocation{RequestID: req.RequestID, ToolID: req.ToolID, Input: req.Input}
+	inv := forkCLIInvocation{RequestID: req.RequestID, ToolID: req.ToolID, Input: req.Input, NoAttach: req.NoAttach}
 	if b.tombstones[req.RequestID] {
 		return nil, forkclitool.CallResult{
 			Version:   forkclitool.Version,
@@ -604,6 +610,9 @@ func (b *forkCLIBridge) admitCall(req forkclitool.CallRequest) (func() (any, *fo
 				out.Result.Error = forkclitool.NewError(forkclitool.ErrorTimeout, "the call timed out after it started; its effects may already have happened")
 			}
 		}
+		if !b.full {
+			out.Result = forkCLISummarizedResult(out.Result)
+		}
 		if encoded, err := json.Marshal(out.Result); err != nil || int64(len(encoded)) > b.limits.MaxResultBytes {
 			out.Result = forkclitool.CallResult{
 				Version:   forkclitool.Version,
@@ -625,6 +634,24 @@ func (b *forkCLIBridge) admitCall(req forkclitool.CallRequest) (func() (any, *fo
 		b.mu.Unlock()
 		return out.Result, nil
 	}, nil, nil
+}
+
+// forkCLISummarizedResult is the form of result that a bridge without
+// full results sends. The journal keeps the full result and a replay
+// builds this form again, so the form follows the bridge and not the run
+// that stored the result. Each attachment becomes a notice that names the
+// file, and the status stays the same.
+func forkCLISummarizedResult(result forkclitool.CallResult) forkclitool.CallResult {
+	if len(result.Attachments) == 0 {
+		return result
+	}
+	notices := slices.Clone(result.Notices)
+	for _, attachment := range result.Attachments {
+		notices = append(notices, attachment.Summary())
+	}
+	result.Notices = notices
+	result.Attachments = nil
+	return result
 }
 
 // admitCancel cancels a call. It runs with b.mu held. A request ID that

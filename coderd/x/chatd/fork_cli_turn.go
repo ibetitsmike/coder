@@ -57,6 +57,9 @@ func (p *Server) forkWithCLITurn(ctx context.Context, workspace *turnWorkspaceCo
 		}
 		turn.shell = shell
 		env = forkCLIWithGuidance(env, turn)
+		// The source took its snapshot, so script calls keep the unmarked
+		// tool.
+		env.Tools = forkWithModelMediaTool(env, p.db.GetChatFileByID)
 	}
 	env.forkCLI = turn
 	return env, nil

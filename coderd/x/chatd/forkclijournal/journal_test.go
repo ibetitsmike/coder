@@ -211,6 +211,7 @@ func TestBinding(t *testing.T) {
 		"provider call": func(s *forkclijournal.Start) { s.Key.ProviderCallID = "call_other" },
 		"actor":         func(s *forkclijournal.Start) { s.ActorID = uuid.New() },
 		"process":       func(s *forkclijournal.Start) { s.ProcessID = "proc-2" },
+		"no attach":     func(s *forkclijournal.Start) { s.NoAttach = true },
 	} {
 		changed := s
 		change(&changed)
@@ -230,6 +231,101 @@ func TestBinding(t *testing.T) {
 	_, err = f.journal.Begin(ctx, wrong)
 	require.ErrorIs(t, err, forkclijournal.ErrNotFound)
 	require.Equal(t, forkclitool.ErrorInvalidInput, forkclijournal.CallError(err).Code)
+}
+
+// TestCallDigest proves a call without --no-attach keeps the digest it had
+// before the flag counted, so rows written before it still bind, and that
+// --no-attach makes another call.
+func TestCallDigest(t *testing.T) {
+	t.Parallel()
+	id, input := uuid.New(), json.RawMessage(`{"path":"/a"}`)
+	require.Equal(t, forkclijournal.InputDigest(id, input), forkclijournal.CallDigest(id, input, false))
+	require.NotEqual(t, forkclijournal.InputDigest(id, input), forkclijournal.CallDigest(id, input, true))
+
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	s := f.start(`{"q":1}`, true)
+	_, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.InputDigest(s.Key.RequestID, s.Input), f.call(ctx, t, s).InputDigest)
+	noAttach := f.start(`{"q":1}`, true)
+	noAttach.NoAttach = true
+	_, err = f.journal.Begin(ctx, noAttach)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.CallDigest(noAttach.Key.RequestID, noAttach.Input, true), f.call(ctx, t, noAttach).InputDigest)
+}
+
+// TestUserResult proves the journal row keeps the user result for the UI,
+// that a replay never carries it, that it counts in the outcome digest, and
+// that it is the first thing dropped over the storage cap.
+func TestUserResult(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	userResult := func(row forkdb.ChatNestedCall) json.RawMessage {
+		var kept struct {
+			UserResult json.RawMessage `json:"user_result"`
+		}
+		require.NoError(t, json.Unmarshal(row.Result.RawMessage, &kept))
+		return kept.UserResult
+	}
+	snapshot := func(s forkclijournal.Start) forkclijournal.Call {
+		_, calls, _, err := f.journal.Snapshot(ctx, f.chat.ID, forkclijournal.Page{}, forkclijournal.MaxSnapshotLimit)
+		require.NoError(t, err)
+		for _, c := range calls {
+			if c.Key.RequestID == s.Key.RequestID {
+				return c
+			}
+		}
+		t.Fatalf("call %s is not in the snapshot", s.Key.RequestID)
+		return forkclijournal.Call{}
+	}
+
+	s := f.start(`{}`, true)
+	claim, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	result := completed(s, "ok")
+	ui := json.RawMessage(`{"transcript":"user-only-7f3a"}`)
+	require.NoError(t, f.journal.FinishWithUserResult(ctx, s.Key, claim.Fence, result, ui))
+	require.NoError(t, f.journal.FinishWithUserResult(ctx, s.Key, claim.Fence, result, ui), "a repeat of the outcome is accepted")
+	require.ErrorIs(t, f.journal.FinishWithUserResult(ctx, s.Key, claim.Fence, result, json.RawMessage(`{"transcript":"other"}`)), forkclijournal.ErrConflict)
+	require.ErrorIs(t, f.journal.Finish(ctx, s.Key, claim.Fence, result), forkclijournal.ErrConflict, "the user result is part of the outcome")
+
+	require.JSONEq(t, string(ui), string(userResult(f.call(ctx, t, s))))
+	require.JSONEq(t, string(ui), string(snapshot(s).UserResult))
+	events, _, err := f.journal.Events(ctx, f.chat.ID, 0, 100)
+	require.NoError(t, err)
+	var carried *forkclijournal.Call
+	for _, e := range events {
+		if e.Call != nil && e.Call.Key.RequestID == s.Key.RequestID {
+			carried = e.Call
+		}
+	}
+	require.NotNil(t, carried, "the last event of the call carries it")
+	require.JSONEq(t, string(ui), string(carried.UserResult), "an event call holds what a snapshot holds")
+	replay, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.Replay, replay.Decision)
+	require.Equal(t, result, replay.Result)
+	encoded, err := json.Marshal(replay.Result)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "user-only-7f3a", "a replay never carries the user result")
+
+	// Over the cap the user result goes and the content stays.
+	big := f.start(`{}`, true)
+	claim, err = f.journal.Begin(ctx, big)
+	require.NoError(t, err)
+	bigUI, err := json.Marshal(map[string]string{"transcript": strings.Repeat("u", 300<<10)})
+	require.NoError(t, err)
+	bigResult := completed(big, "kept")
+	require.NoError(t, f.journal.FinishWithUserResult(ctx, big.Key, claim.Fence, bigResult, bigUI))
+	row := f.call(ctx, t, big)
+	require.Nil(t, userResult(row))
+	require.Nil(t, snapshot(big).UserResult)
+	var stored forkclitool.CallResult
+	require.NoError(t, json.Unmarshal(row.Result.RawMessage, &stored))
+	require.Equal(t, bigResult.Content, stored.Content)
+	require.Empty(t, stored.Notices)
 }
 
 // TestTakeover proves a live lease makes a retry busy, that a replay safe

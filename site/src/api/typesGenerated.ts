@@ -4018,6 +4018,11 @@ export interface ChatNestedCall {
 	 * keeps only the status and the error code.
 	 */
 	readonly result?: ForkCLICallResult;
+	/**
+	 * UserResult is the part of the tool's result that only the user sees.
+	 * The model and the CLI never get it.
+	 */
+	readonly user_result?: Record<string, string>;
 	readonly deliveries: number;
 	readonly created_at: string;
 	readonly finished_at?: string;
@@ -7496,13 +7501,31 @@ export interface ForkCLIAssociation {
 
 // From forkclitool/forkclitool.go
 /**
- * Attachment is a file the call attached to the chat.
+ * Attachment is a file the call stored in the chat. FileID is empty
+ * when the state is withheld.
  */
 export interface ForkCLIAttachment {
-	readonly file_id: string;
+	readonly file_id?: string;
 	readonly name: string;
 	readonly media_type: string;
+	readonly size_bytes: number;
+	readonly kind: ForkCLIAttachmentKind;
+	readonly state: ForkCLIAttachmentState;
 }
+
+// From forkclitool/forkclitool.go
+export type ForkCLIAttachmentKind = "file";
+
+export const ForkCLIAttachmentKinds: ForkCLIAttachmentKind[] = ["file"];
+
+// From forkclitool/forkclitool.go
+export type ForkCLIAttachmentState = "attached" | "saved" | "withheld";
+
+export const ForkCLIAttachmentStates: ForkCLIAttachmentState[] = [
+	"attached",
+	"saved",
+	"withheld",
+];
 
 // From forkclitool/bridged.go
 /**

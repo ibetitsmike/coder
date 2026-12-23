@@ -282,7 +282,7 @@ func forkCLIWorkflowReport(ctx context.Context, db database.Store, chatID uuid.U
 	)
 	_, _, err = forkCLIControlPaused(ctx, db, chatID, pauses, func(pause forkCLIControlPause, call forkdb.ChatNestedCall) bool {
 		parsed, err := forkclicommand.ParseCall(schema, pause.invocation)
-		if err != nil || parsed.Help || !bytes.Equal(forkclijournal.InputDigest(call.RequestID, parsed.Input), call.InputDigest) {
+		if err != nil || parsed.Help || !bytes.Equal(forkclijournal.CallDigest(call.RequestID, parsed.Input, parsed.NoAttach), call.InputDigest) {
 			return false
 		}
 		if call.RewrittenBy == "" {

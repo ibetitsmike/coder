@@ -92,7 +92,7 @@ func (r forkCLIRerun) rerun(ctx context.Context, t *testing.T, run func(ctx cont
 	claim, final, _ := scope.begin(ctx, r.inv)
 	require.Nil(t, final, "a lost replay safe call runs again")
 	id := run(claim.ctx)
-	claim.finish(forkCLIJournalResult(r.inv, forkclitool.CallCompleted, nil))
+	claim.finish(forkCLIJournalResult(r.inv, forkclitool.CallCompleted, nil), nil)
 	r.requireAssociated(ctx, t, id, string(forkclitool.EventCompleted))
 	return id
 }

@@ -356,6 +356,9 @@ type forkCLIE2EOptions struct {
 	wakeups *forkCLIE2EReports
 	// conn, when set, wraps the connection to the real agent.
 	conn func(workspacesdk.AgentConn) workspacesdk.AgentConn
+	// chatOrg puts the workspace in the organization of the chat, as the
+	// API requires. Otherwise the workspace has an organization of its own.
+	chatOrg bool
 }
 
 // forkCLIE2E is a running server whose chat is bound to a real agent, with
@@ -395,7 +398,16 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 		return chattest.AnthropicStreamingResponse(chattest.AnthropicTextChunks("done")...)
 	})
 	user, org, model := promptLoadSeedDeps(t, db, anthropicURL)
-	workspace, build, dbAgent := seedWorkspaceBinding(t, db, user.ID)
+	var (
+		workspace database.WorkspaceTable
+		build     database.WorkspaceBuild
+		dbAgent   database.WorkspaceAgent
+	)
+	if opts.chatOrg {
+		workspace, build, dbAgent = forkSeedWorkspaceBindingInOrg(t, db, user.ID, org.ID)
+	} else {
+		workspace, build, dbAgent = seedWorkspaceBinding(t, db, user.ID)
+	}
 	// The server derives the shell state from the latest build, so the
 	// start build must have succeeded for bash to run scripts.
 	forkCLIMakeReady(t, db, build, dbAgent, forkCLIAgentConnected)
