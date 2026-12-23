@@ -117,10 +117,13 @@ func TestForkCLIPromptGuidance(t *testing.T) {
 		// noShell are tools whose commands the guidance shows when the
 		// shell is not ready.
 		noShell []string
+		// ready are tools whose commands the guidance shows when the
+		// shell is ready.
+		ready []string
 	}{
 		{
 			name: "AttachedRoot", chat: func(*testing.T) database.Chat { return f.root },
-			want: []string{"read_file", spawnAgentToolName, waitAgentToolName},
+			want: []string{"read_file", spawnAgentToolName, waitAgentToolName}, ready: []string{attachFileToolName},
 		},
 		{
 			name: "DetachedRoot", chat: func(t *testing.T) database.Chat { return rootChat(t, "", false, false) },
@@ -171,6 +174,11 @@ func TestForkCLIPromptGuidance(t *testing.T) {
 						require.Contains(t, addendum, "coder tool "+tool+" ", "%s, shell %v", tool, shell)
 					}
 				}
+				for _, tool := range tc.ready {
+					if shell == forkCLIShellReady {
+						require.Contains(t, guidance, "coder tool "+tool+" ", "%s, shell %v", tool, shell)
+					}
+				}
 				t.Logf("shell %v: %d bytes", shell, len(guidance)+len(addendum))
 			}
 		})
@@ -210,12 +218,15 @@ func requireForkCLIGuidanceRuns(t *testing.T, env turnEnvironment, snap *forkCLI
 	}
 	for _, tool := range []string{
 		"process_output", "wait_for_events", spawnAgentToolName, waitAgentToolName,
-		"ask_user_question", "todo_write", "read_skill", "propose_plan", workflowReportToolName,
+		"ask_user_question", "todo_write", "read_skill", "propose_plan", workflowReportToolName, attachFileToolName,
 	} {
 		shown := strings.Contains(text, "`coder tool "+tool+" ")
 		want := listed[tool]
 		if tool == "process_output" || tool == "wait_for_events" {
 			want = want && hasShell && listed["process_output"]
+		}
+		if tool == attachFileToolName {
+			want = want && hasShell
 		}
 		require.Equal(t, want, shown, "%s, shell %v", tool, shell)
 	}

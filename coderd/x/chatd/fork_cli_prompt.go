@@ -141,6 +141,9 @@ func forkCLIGuidance(snap *forkCLISnapshot, shell forkCLIShellState) (guidance, 
 	}
 	if attach {
 		intro = append(intro, "attach_file sends a workspace file to the user, or shows you an image a command rendered.")
+		if hasShell && listed[attachFileToolName] {
+			intro = append(intro, "In a script, `coder tool attach_file --path <file>` does the same.")
+		}
 	}
 	line(intro...)
 
