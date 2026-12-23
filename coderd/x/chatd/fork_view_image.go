@@ -550,7 +550,7 @@ func limitViewedImages(messages, pending []fantasy.Message, model *chatprovider.
 
 	var out []fantasy.Message
 	cloned := map[int]bool{}
-	kept, keptImages, keptBytes := 0, 0, otherBytes
+	kept, keptBytes := 0, otherBytes
 	for k := len(results) - 1; k >= 0; k-- {
 		i, j, tool := results[k].i, results[k].j, results[k].tool
 		result, _ := toolResultPartOf(messages[i].Content[j])
@@ -560,18 +560,14 @@ func limitViewedImages(messages, pending []fantasy.Message, model *chatprovider.
 		}
 		size := base64DecodedLen(media.Data)
 		attached := tool == forkAttachFileToolName
-		isImage := strings.HasPrefix(media.MediaType, "image/")
 		var note string
 		switch {
-		case sizeLimit >= 0 && size > sizeLimit && attached && chatfiles.IsRasterImageMediaType(chatfiles.BaseMediaType(media.MediaType)):
-			note = fmt.Sprintf("[file omitted: %d bytes is larger than the image limit of %d bytes for this model.]", size, sizeLimit)
+		case sizeLimit >= 0 && size > sizeLimit && attached:
+			note = fmt.Sprintf("[image omitted: %d bytes is larger than the image limit of %d bytes for this model.]", size, sizeLimit)
 		case sizeLimit >= 0 && size > sizeLimit && !attached:
 			note = fmt.Sprintf("[image omitted: %d bytes is larger than the view_image limit of %d bytes for this model. Scale the image down and call view_image again.]", size, sizeLimit)
-		case kept < maxViewedImagesInPrompt && (!isImage || otherImages+keptImages < maxImagesInPrompt) && (kept == 0 || keptBytes+size <= maxViewedImageBytesInPrompt):
+		case kept < maxViewedImagesInPrompt && otherImages+kept < maxImagesInPrompt && (kept == 0 || keptBytes+size <= maxViewedImageBytesInPrompt):
 			kept++
-			if isImage {
-				keptImages++
-			}
 			keptBytes += size
 			continue
 		case attached:
