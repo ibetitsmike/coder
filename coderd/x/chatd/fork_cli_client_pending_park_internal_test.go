@@ -119,6 +119,8 @@ type forkCLIParkFixture struct {
 	other    forkCLIFakeTool
 	chat     database.Chat
 	ctx      context.Context
+	// serve starts another server on the same database.
+	serve func() *Server
 }
 
 func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFixture {
@@ -154,10 +156,13 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 	if opts.authz {
 		serverDB = dbauthz.New(serverDB, rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry()), slogtest.Make(t, nil), nil)
 	}
-	server := newInternalTestServer(t, serverDB, ps,
-		withInternalTestServerTransportFactory(chattest.NewMockAIBridgeTransport(t, anthropicURL, chattest.WithPreservePath())),
-		withInternalTestServerExperiments(opts.experiments),
-	)
+	newServer := func() *Server {
+		return newInternalTestServer(t, serverDB, ps,
+			withInternalTestServerTransportFactory(chattest.NewMockAIBridgeTransport(t, anthropicURL, chattest.WithPreservePath())),
+			withInternalTestServerExperiments(opts.experiments),
+		)
+	}
+	server := newServer()
 	if opts.seed != nil {
 		opts.seed(db, org, model)
 	}
@@ -173,12 +178,6 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 		workspaceID = uuid.NullUUID{UUID: workspace.ID, Valid: true}
 		buildID = uuid.NullUUID{UUID: build.ID, Valid: true}
 		agentID = uuid.NullUUID{UUID: agent.ID, Valid: true}
-		server.agentConnFn = func(context.Context, uuid.UUID) (workspacesdk.AgentConn, func(), error) {
-			if opts.dialErr != nil {
-				return nil, nil, opts.dialErr
-			}
-			return opts.conn, func() {}, nil
-		}
 		if opts.stopped {
 			forkCLIMakeReady(t, db, build, agent, opts.agent)
 			dbfake.WorkspaceBuild(t, db, workspace).
@@ -187,7 +186,6 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 		}
 		if opts.ready {
 			forkCLIMakeReady(t, db, build, agent, opts.agent)
-			server.agentInactiveDisconnectTimeout = time.Hour
 		}
 		if opts.agentOS != "" {
 			_, err := sqlDB.ExecContext(chatdTestContext(t), "UPDATE workspace_agents SET operating_system = $1 WHERE id = $2", opts.agentOS, agent.ID)
@@ -198,76 +196,92 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 	if opts.respondAll != nil {
 		trigger, consumer = newForkCLIEventHookTrigger(t, opts.respondAll)
 	}
-	server.hooks = trigger
-	if opts.webpush != nil {
-		server.webpushDispatcher = opts.webpush
-	}
 	other := newForkCLITestTool("other")
-	if !opts.noSource {
-		server.forkCLITurnSource = func(_ context.Context, env *turnEnvironment) (*forkCLITurn, error) {
-			var classify func(forkCLIToolIdentity) forkCLIAuthority
-			if opts.control != nil {
-				classify = forkCLIBuiltinOnly
+	// configure sets up a server of the fixture before it starts, the first
+	// and each one that restart starts.
+	configure := func(server *Server) {
+		if opts.conn != nil {
+			server.agentConnFn = func(context.Context, uuid.UUID) (workspacesdk.AgentConn, func(), error) {
+				if opts.dialErr != nil {
+					return nil, nil, opts.dialErr
+				}
+				return opts.conn, func() {}, nil
 			}
-			if opts.mcp != nil || opts.workspaceMCP != "" {
-				classify = forkCLIClassifyTool
-				if opts.deferMCP && len(env.ActiveTools) == 0 {
-					for _, tool := range env.Tools {
-						env.ActiveTools = append(env.ActiveTools, tool.Info().Name)
+			if opts.ready {
+				server.agentInactiveDisconnectTimeout = time.Hour
+			}
+		}
+		server.hooks = trigger
+		if opts.webpush != nil {
+			server.webpushDispatcher = opts.webpush
+		}
+		if !opts.noSource {
+			server.forkCLITurnSource = func(_ context.Context, env *turnEnvironment) (*forkCLITurn, error) {
+				var classify func(forkCLIToolIdentity) forkCLIAuthority
+				if opts.control != nil {
+					classify = forkCLIBuiltinOnly
+				}
+				if opts.mcp != nil || opts.workspaceMCP != "" {
+					classify = forkCLIClassifyTool
+					if opts.deferMCP && len(env.ActiveTools) == 0 {
+						for _, tool := range env.Tools {
+							env.ActiveTools = append(env.ActiveTools, tool.Info().Name)
+						}
+					}
+					env.Tools = append(env.Tools, opts.mcp...)
+					switch {
+					case opts.deferMCP:
+						allow := maps.Clone(env.AllowInactiveTools)
+						if allow == nil {
+							allow = make(map[string]bool)
+						}
+						for _, tool := range opts.mcp {
+							allow[tool.Info().Name] = true
+						}
+						env.AllowInactiveTools = allow
+					case env.ActiveTools != nil:
+						for _, tool := range opts.mcp {
+							env.ActiveTools = append(env.ActiveTools, tool.Info().Name)
+						}
 					}
 				}
-				env.Tools = append(env.Tools, opts.mcp...)
-				switch {
-				case opts.deferMCP:
-					allow := maps.Clone(env.AllowInactiveTools)
-					if allow == nil {
-						allow = make(map[string]bool)
+				unprojected := *env
+				snap, err := (&forkCLIDispatcher{Env: *env, Classify: classify}).snapshot()
+				if err != nil {
+					return nil, err
+				}
+				proj := buildForkCLICatalog(*env, nil).project()
+				env.Tools, env.ActiveTools, env.ProviderTools = proj.Tools, proj.ActiveTools, proj.ProviderTools
+				if opts.other {
+					env.Tools = append(env.Tools, other)
+					env.ActiveTools = append(env.ActiveTools, other.name)
+				}
+				admit := opts.admit
+				if admit == nil {
+					admit = func(forkCLIShellInput) error { return nil }
+				}
+				turn := &forkCLITurn{snap: snap, admit: admit}
+				if opts.control != nil {
+					if opts.wrapControl != nil {
+						tools := make([]fantasy.AgentTool, len(unprojected.Tools))
+						for i, tool := range unprojected.Tools {
+							tools[i] = opts.wrapControl(tool)
+						}
+						unprojected.Tools = tools
 					}
-					for _, tool := range opts.mcp {
-						allow[tool.Info().Name] = true
-					}
-					env.AllowInactiveTools = allow
-				case env.ActiveTools != nil:
-					for _, tool := range opts.mcp {
-						env.ActiveTools = append(env.ActiveTools, tool.Info().Name)
+					turn.control = &forkCLIControlRuntime{
+						Dispatcher: forkCLIDispatcher{Env: unprojected, Classify: classify},
+						Journal:    *opts.control,
 					}
 				}
-			}
-			unprojected := *env
-			snap, err := (&forkCLIDispatcher{Env: *env, Classify: classify}).snapshot()
-			if err != nil {
-				return nil, err
-			}
-			proj := buildForkCLICatalog(*env, nil).project()
-			env.Tools, env.ActiveTools, env.ProviderTools = proj.Tools, proj.ActiveTools, proj.ProviderTools
-			if opts.other {
-				env.Tools = append(env.Tools, other)
-				env.ActiveTools = append(env.ActiveTools, other.name)
-			}
-			admit := opts.admit
-			if admit == nil {
-				admit = func(forkCLIShellInput) error { return nil }
-			}
-			turn := &forkCLITurn{snap: snap, admit: admit}
-			if opts.control != nil {
-				if opts.wrapControl != nil {
-					tools := make([]fantasy.AgentTool, len(unprojected.Tools))
-					for i, tool := range unprojected.Tools {
-						tools[i] = opts.wrapControl(tool)
-					}
-					unprojected.Tools = tools
+				if opts.script {
+					turn.script = &forkCLIScriptRuntime{Dispatcher: forkCLIDispatcher{Env: unprojected, Classify: classify}}
 				}
-				turn.control = &forkCLIControlRuntime{
-					Dispatcher: forkCLIDispatcher{Env: unprojected, Classify: classify},
-					Journal:    *opts.control,
-				}
+				return turn, nil
 			}
-			if opts.script {
-				turn.script = &forkCLIScriptRuntime{Dispatcher: forkCLIDispatcher{Env: unprojected, Classify: classify}}
-			}
-			return turn, nil
 		}
 	}
+	configure(server)
 	server.Start()
 
 	sdk := newForkCLISDKTool()
@@ -295,7 +309,24 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 	return &forkCLIParkFixture{
 		store: store, server: server, sdk: sdk, recorder: recorder,
 		consumer: consumer, other: other, chat: chat, ctx: ctx,
+		serve: func() *Server {
+			require.Nil(t, opts.setup, "serve does not run setup again")
+			server := newServer()
+			configure(server)
+			server.Start()
+			return server
+		},
 	}
+}
+
+// stop stops the server, as a graceful shutdown does. The chat stays
+// running, and serve starts the next server, as after a deploy.
+func (f *forkCLIParkFixture) stop(t *testing.T) {
+	t.Helper()
+	require.NoError(t, f.server.Close())
+	chat, err := f.store.db.GetChatByID(f.ctx, f.chat.ID)
+	require.NoError(t, err)
+	require.Equal(t, database.ChatStatusRunning, chat.Status)
 }
 
 // wait waits until the chat has status. The server must also go idle,

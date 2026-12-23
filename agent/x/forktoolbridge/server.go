@@ -75,6 +75,15 @@ type Config struct {
 	Logger   slog.Logger
 }
 
+// ErrProcessExited means the process has exited.
+var ErrProcessExited = xerrors.New("the process has exited")
+
+var errSocketPathTooLong = xerrors.Errorf("socket path is longer than %d bytes", maxSocketPath)
+
+// fallbackSocketParent holds the socket when the temporary directory gives a
+// path that is too long.
+const fallbackSocketParent = "/tmp"
+
 // Listener is the socket of one binding, in a directory only the agent user
 // can enter.
 type Listener struct {
@@ -100,7 +109,7 @@ func Listen(parent string) (*Listener, error) {
 	path := filepath.Join(dir, "s")
 	if len(path) > maxSocketPath {
 		_ = os.RemoveAll(dir)
-		return nil, xerrors.Errorf("socket path is longer than %d bytes", maxSocketPath)
+		return nil, errSocketPathTooLong
 	}
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
@@ -108,6 +117,17 @@ func Listen(parent string) (*Listener, error) {
 		return nil, xerrors.Errorf("listen: %w", err)
 	}
 	return &Listener{dir: dir, path: path, ln: ln}, nil
+}
+
+// ListenTemp creates a socket under the temporary directory, or under /tmp
+// when that path would be too long.
+func ListenTemp() (*Listener, error) {
+	parent := os.TempDir()
+	ln, err := Listen(parent)
+	if errors.Is(err, errSocketPathTooLong) && filepath.Clean(parent) != fallbackSocketParent {
+		return Listen(fallbackSocketParent)
+	}
+	return ln, err
 }
 
 // Locator is the CODER_TOOL_BRIDGE value of the socket.
@@ -396,6 +416,9 @@ func (c *conn) hello(frame forkclitool.Frame) bool {
 		c.respondError(frame.ID, cerr)
 		return false
 	}
+	c.s.cfg.Logger.Debug(c.ctx, "tool bridge hello admitted",
+		slog.F("version", result.Version),
+		slog.F("capabilities", result.Capabilities))
 	c.respond(frame, result)
 	return true
 }

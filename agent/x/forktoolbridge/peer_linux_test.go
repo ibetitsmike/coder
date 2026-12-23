@@ -4,6 +4,7 @@ package forktoolbridge_test
 
 import (
 	"bufio"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -172,5 +173,21 @@ func TestSessionVerifier(t *testing.T) {
 		t.Parallel()
 		_, err := forktoolbridge.NewSessionVerifier(os.Getpid())
 		require.Error(t, err)
+		require.NotErrorIs(t, err, forktoolbridge.ErrProcessExited)
+	})
+
+	t.Run("RootExited", func(t *testing.T) {
+		t.Parallel()
+		cmd := exec.Command("true")
+		require.NoError(t, cmd.Start())
+		pid := cmd.Process.Pid
+		// Until Wait, the root is a zombie.
+		require.Eventually(t, func() bool {
+			_, err := forktoolbridge.NewSessionVerifier(pid)
+			return errors.Is(err, forktoolbridge.ErrProcessExited)
+		}, testutil.WaitShort, testutil.IntervalFast)
+		require.NoError(t, cmd.Wait())
+		_, err := forktoolbridge.NewSessionVerifier(pid)
+		require.ErrorIs(t, err, forktoolbridge.ErrProcessExited)
 	})
 }
