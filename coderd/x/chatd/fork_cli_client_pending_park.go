@@ -97,8 +97,9 @@ func (s *taskStarter) forkCommitAdmittedStep(
 // generateAssistant does. It does not change step.
 //
 // park is the step's park, nil for a step that commits without one. When a
-// pre hook of the parked client tool rewrote its input, the bash call is
-// marked hook rewritten and keeps the model's command, because no journal
+// pre hook of the parked bash call or of its client tool rewrote the input,
+// the bash call is marked hook rewritten and keeps the model's command, as
+// an override marks the other bash calls, because no journal
 // row records the rewrite and the pending row is deleted when the call
 // completes. The mark is not an override, so ApplyAdmittedToolCalls
 // leaves the bash input as the model sent it.
@@ -110,7 +111,7 @@ func (s *taskStarter) forkStepMessages(
 	park *forkCLIPark,
 ) (stepMessagesForCommit, error) {
 	rewritten := preflight.Overrides
-	if park != nil && park.plan.clientRewritten {
+	if park != nil && park.plan.rewritten {
 		rewritten = maps.Clone(preflight.Overrides)
 		if rewritten == nil {
 			rewritten = make(map[string]json.RawMessage, 1)

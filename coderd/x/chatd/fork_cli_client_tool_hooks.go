@@ -58,7 +58,7 @@ func (h forkCLIShellHooks) preClientTool(ctx context.Context, plan forkCLIShellP
 	}
 	if override, overridden := preflight.Overrides[call.ToolCallID]; overridden {
 		plan.Decision.Input = append(json.RawMessage(nil), override...)
-		plan.clientRewritten = true
+		plan.rewritten = true
 	}
 	return plan
 }

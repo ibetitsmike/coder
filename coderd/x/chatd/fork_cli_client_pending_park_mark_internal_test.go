@@ -3,6 +3,7 @@ package chatd
 import (
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -14,9 +15,9 @@ import (
 )
 
 // TestForkCLIClientPendingParkHookRewritten marks the parked bash call hook
-// rewritten when a pre hook of the client tool rewrote its input, and keeps
-// the model's command as its args. Without a client rewrite, and when the
-// park is refused after the rewrite, the call has no mark.
+// rewritten when a pre hook of the bash call or of the client tool rewrote
+// its input, and keeps the model's command as its args. Without a rewrite,
+// and when the park is refused after the rewrite, the call has no mark.
 func TestForkCLIClientPendingParkHookRewritten(t *testing.T) {
 	t.Parallel()
 	clientRewrite := func(event forkCLIHookEvent) (int, string) {
@@ -25,6 +26,15 @@ func TestForkCLIClientPendingParkHookRewritten(t *testing.T) {
 		}
 		return 200, "{}"
 	}
+	changed := strings.Replace(forkCLIEnterCommand, forkCLIPrivateArg, "hook-rewritten", 1)
+	require.NotEqual(t, forkCLIEnterCommand, changed)
+	executeRewrite := func(event forkCLIHookEvent) (int, string) {
+		if event.ToolName == "execute" {
+			return 200, forkCLIAllowOverride(forkCLIOverrideCommand(t, changed))
+		}
+		return 200, "{}"
+	}
+	refuse := forkCLIMarkerFail(func(forkdb.InsertChatClientPendingMarkerParams) error { return sql.ErrNoRows })
 	for _, tc := range []struct {
 		name    string
 		respond func(forkCLIHookEvent) (int, string)
@@ -37,13 +47,23 @@ func TestForkCLIClientPendingParkHookRewritten(t *testing.T) {
 		status:  database.ChatStatusRequiresAction,
 		want:    true,
 	}, {
+		name:    "ExecuteRewrite",
+		respond: executeRewrite,
+		status:  database.ChatStatusRequiresAction,
+		want:    true,
+	}, {
 		name:    "NoRewrite",
 		respond: func(forkCLIHookEvent) (int, string) { return 200, "{}" },
 		status:  database.ChatStatusRequiresAction,
 	}, {
 		name:    "Refused",
 		respond: clientRewrite,
-		wrap:    forkCLIMarkerFail(func(forkdb.InsertChatClientPendingMarkerParams) error { return sql.ErrNoRows }),
+		wrap:    refuse,
+		status:  database.ChatStatusWaiting,
+	}, {
+		name:    "ExecuteRefused",
+		respond: executeRewrite,
+		wrap:    refuse,
 		status:  database.ChatStatusWaiting,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
