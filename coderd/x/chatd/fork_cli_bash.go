@@ -125,14 +125,14 @@ type forkCLIScriptRuntime struct {
 	Limits forkclitool.Limits
 
 	mu sync.Mutex
-	// unbridged holds the agent connections of the turn that answered a
+	// unbridged holds the agent connections of the step that answered a
 	// bridged start with the bridge unsupported, so later bash calls on
 	// the same connection skip the dial. A new connection asks again.
 	unbridged map[workspacesdk.AgentConn]forkCLIUnbridged
 }
 
 // unbridgedOn returns why conn runs bash without the bridge, and false
-// when no bash call of the turn found out on conn.
+// when no bash call of the step found out on conn.
 func (r *forkCLIScriptRuntime) unbridgedOn(conn workspacesdk.AgentConn) (forkCLIUnbridged, bool) {
 	if !forkCLIConnKeyable(conn) {
 		return forkCLIBridged, false

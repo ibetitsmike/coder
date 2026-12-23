@@ -417,9 +417,14 @@ type Querier interface {
 	// query does not read chat_messages. A call that recorded its paths and then
 	// never ran is included, since it may have touched them.
 	ListChatNestedCallTouchedPaths(ctx context.Context, arg ListChatNestedCallTouchedPathsParams) ([][]string, error)
-	// ListChatNestedCalls returns the calls of a chat in start order after a
-	// page position, without the calls of deleted messages. The first page
-	// passes the zero time and the nil UUID.
+	// ListChatNestedCalls returns the calls of a chat after a page position,
+	// without the calls of deleted messages, in the order of their assistant
+	// messages and then in start order. The first page passes the zero time and
+	// the nil UUID, so its after_message_id is the first message it includes.
+	// before_message_id excludes that message and every later one, and 0 leaves
+	// the end open. Both bounds are index conditions. The message is a scalar
+	// subquery, one primary key lookup per call read: as a join, the planner may
+	// merge from the oldest message of every chat.
 	ListChatNestedCalls(ctx context.Context, arg ListChatNestedCallsParams) ([]ChatNestedCall, error)
 	// ListChatNestedCallsLeaseExpired returns open calls of every chat whose
 	// owner stopped renewing the lease, for the sweep after agent or worker loss.
