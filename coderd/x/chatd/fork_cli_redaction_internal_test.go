@@ -430,6 +430,7 @@ func TestForkCLIDispatchRedaction(t *testing.T) {
 		require.Contains(t, text, secretMediaWithheldNote)
 		require.Contains(t, text, forkCLIRedactionPlaceholder)
 		require.Empty(t, cli.Result.Notices)
+		require.Nil(t, cli.media, "a withheld image reaches no literal call")
 		r.requireNoSecret(t, model, modelEffects, cli, cliEffects)
 	})
 

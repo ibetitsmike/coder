@@ -537,6 +537,7 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 		}
 		resp = forkCLIScriptRespond(resp, result, job, notes)
 	}
+	resp = forkCLIBashWithRefs(ctx, st.chatFile, resp, report.Attachments)
 
 	st.mu.Lock()
 	st.reports[call.ID] = forkCLIScriptReport{
@@ -671,10 +672,12 @@ func forkCLIToolRef(prepared turnEnvironment, name string) string {
 }
 
 // forkCLIBashResult is the result of a script bash call: the execute
-// result and the job that ran the command, when the result shows it.
+// result, the job that ran the command, when the result shows it, and the
+// files its calls stored.
 type forkCLIBashResult struct {
 	chattool.ExecuteResult
-	Job *forkCLIBashJob `json:"job,omitempty"`
+	Job         *forkCLIBashJob  `json:"job,omitempty"`
+	Attachments []forkCLIBashRef `json:"attachments,omitempty"`
 }
 
 // forkCLIScriptRespond returns result with job and with notes added to its

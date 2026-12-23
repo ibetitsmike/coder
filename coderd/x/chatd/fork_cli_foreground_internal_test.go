@@ -36,6 +36,8 @@ func newForkCLIForegroundDispatcher(t *testing.T, extra ...string) (*forkCLIDisp
 		switch name {
 		case "read_file":
 			tool.params, tool.required = map[string]any{"path": map[string]any{"type": "string"}}, []string{"path"}
+		case "attach_file":
+			tool.params = map[string]any{"path": map[string]any{"type": "string"}}
 		case forkCLIListTemplates:
 			tool.params = map[string]any{"query": map[string]any{"type": "string"}, "page": map[string]any{"type": "integer"}}
 		case forkCLIReadTemplate:
@@ -164,8 +166,7 @@ func TestForkCLIForegroundShellRoute(t *testing.T) {
 		{"ListPipe", "coder tool list | grep read", forkclitool.ErrorUsage, false},
 		// TestForkCLIForegroundLiteral covers a built-in workspace tool and
 		// TestForkCLIForegroundMCPLiteral an MCP tool, workspace MCP included.
-		// attach_file in the foreground is #726.
-		{"AttachFile", `coder tool attach_file --json '{}'`, forkclitool.ErrorUnavailable, false},
+		// TestForkCLIForegroundAttachFileLiteral covers attach_file.
 		{"FindTools", "coder tool find_tools", forkclitool.ErrorUnavailable, false},
 		{"Execute", "coder tool execute", forkclitool.ErrorUnavailable, false},
 		{"Provider", "coder tool computer", forkclitool.ErrorUnavailable, false},
@@ -331,6 +332,26 @@ func TestForkCLIForegroundLiteral(t *testing.T) {
 	}
 }
 
+// TestForkCLIForegroundAttachFileLiteral admits a literal call of the
+// native attach_file on the server in every shell state, as read_file.
+func TestForkCLIForegroundAttachFileLiteral(t *testing.T) {
+	t.Parallel()
+	for name, shell := range map[string]forkCLIShellState{
+		"Ready": forkCLIShellReady, "Stopped": forkCLIShellStopped, "Unknown": forkCLIShellUnknown, "Detached": forkCLIShellDetached,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d, tools := newForkCLIForegroundDispatcher(t, chattool.ExecuteToolName)
+			decision := forkCLITestAdmit(t, d, shell, "coder tool attach_file --path a.png", nil)
+			require.Equal(t, forkCLIForegroundLiteral, decision.Kind)
+			require.Equal(t, forkCLIControlServer, decision.Route)
+			require.Equal(t, "builtin:attach_file", decision.Entry.ID)
+			require.JSONEq(t, `{"path":"a.png"}`, string(decision.Input))
+			requireForkCLINoneRan(t, tools)
+		})
+	}
+}
+
 // TestForkCLIForegroundLiteralScope keeps every other tool off the literal
 // server route: a tool another source also names and a tool that a script
 // may not call.
@@ -346,7 +367,9 @@ func TestForkCLIForegroundLiteralScope(t *testing.T) {
 		{name: "DuplicateName", command: "coder tool read_file --path a", rejected: true, setup: func(d *forkCLIDispatcher) {
 			d.Env.Tools = append(d.Env.Tools, newForkCLITestTool("read_file"))
 		}},
-		{name: "AttachFile", command: `coder tool attach_file --json '{}'`},
+		{name: "AttachFileDuplicateName", command: "coder tool attach_file --path a", rejected: true, setup: func(d *forkCLIDispatcher) {
+			d.Env.Tools = append(d.Env.Tools, newForkCLITestTool("attach_file"))
+		}},
 		{name: "Execute", command: "coder tool execute"},
 	}
 	for _, tc := range cases {
