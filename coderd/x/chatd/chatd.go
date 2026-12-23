@@ -225,6 +225,7 @@ type Server struct {
 	forkPullRequestActivity ForkPullRequestActivityFunc
 	forkPacks               forkPackState
 	forkWakeupSpend         wakeupSpendCache
+	forkCLIAgents           forkCLIAgentMemory
 	// forkCLITurnSource sets the CLI runtime of a step. Production leaves
 	// it nil; only tests set it.
 	forkCLITurnSource func(context.Context, *turnEnvironment) (*forkCLITurn, error)

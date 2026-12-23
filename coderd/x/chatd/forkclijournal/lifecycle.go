@@ -63,8 +63,8 @@ func (j *Journal) Associate(ctx context.Context, key forkclitool.JournalKey, fen
 
 // Cancel ends an open call for reason and returns the call's status. It
 // moves the fence, so the worker that runs the call cannot record a result
-// after it. A call that is not replay safe may have had its effect, so it
-// ends uncertain. A finished call keeps its status.
+// after it. The call may have had its effect, so it ends uncertain. A
+// finished call keeps its status.
 func (j *Journal) Cancel(ctx context.Context, key forkclitool.JournalKey, reason forkclitool.CancelReason) (forkclitool.CallStatus, error) {
 	var status forkclitool.CallStatus
 	err := forkdb.InTx(j.db, func(_ database.Store, tx forkdb.Store) error {
@@ -116,18 +116,23 @@ func (j *Journal) Deliver(ctx context.Context, key forkclitool.JournalKey) (int,
 }
 
 // Sweep ends open calls whose lease expired more than grace ago, after a
-// worker or agent loss when no retry came. It returns how many it ended.
-// It logs a row that fails with its chat and request IDs, goes on with the
-// next row and returns the failures joined. The end of ctx stops it at
-// once, without a log.
-func (j *Journal) Sweep(ctx context.Context, logger slog.Logger, grace time.Duration, limit int32) (int, error) {
+// worker or agent loss when no retry came. A replay safe call that a rerun
+// may still claim, because its chat runs on the step of the call, ends only
+// once its lease expired more than rerunGrace ago, so a server restart
+// reruns it instead of ending it. ListChatNestedCallsLeaseExpired holds the
+// rule. Each call ends uncertain. A rerun that claims the call first moves
+// its fence, and the sweep then writes nothing. It returns how many it
+// ended. It logs a row that fails with its chat and request IDs, goes on
+// with the next row and returns the failures joined. The end of ctx stops
+// it at once, without a log.
+func (j *Journal) Sweep(ctx context.Context, logger slog.Logger, grace, rerunGrace time.Duration, limit int32) (int, error) {
 	now := j.clock.Now()
 	fdb, err := forkdb.From(j.db)
 	if err != nil {
 		return 0, err
 	}
 	rows, err := fdb.ListChatNestedCallsLeaseExpired(ctx, forkdb.ListChatNestedCallsLeaseExpiredParams{
-		Now: now.Add(-grace), LimitCount: limit,
+		Now: now.Add(-grace), RerunBefore: now.Add(-max(grace, rerunGrace)), LimitCount: limit,
 	})
 	if err != nil {
 		if ctx.Err() == nil {
