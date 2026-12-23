@@ -9,6 +9,7 @@ import {
 	MockBashMessages,
 	mockNestedCall,
 } from "#/testHelpers/forkNestedCalls";
+import { toolRendererNames } from "../ChatElements/tools/Tool";
 import { forkAttachNestedTools, getNestedToolsByCall } from "./forkNestedTools";
 import {
 	buildSubagentMaps,
@@ -41,6 +42,23 @@ describe("getNestedToolsByCall", () => {
 			mcpServerConfigId,
 		]);
 	});
+
+	// The nested cards use the block list of flat calls, so a card works once
+	// its tool has what a flat call has.
+	it.each(toolRendererNames)(
+		"gives the card of %s its input and result",
+		(name) => {
+			const input = { path: "/a.txt", files: [], title: "A" };
+			const result = { file_id: "file", chat_id: "chat", files: [] };
+			expect(
+				toTool({
+					tool_id: `builtin:${name}`,
+					input,
+					text: JSON.stringify(result),
+				}),
+			).toMatchObject({ name, args: input, result, status: "completed" });
+		},
+	);
 
 	it.each([
 		["JSON", { text: '{"templates":[]}' }, { templates: [] }],
@@ -77,6 +95,11 @@ describe("getNestedToolsByCall", () => {
 			status,
 			isError: status === "error",
 		});
+	});
+
+	it("marks a call that a policy changed", () => {
+		expect(toTool({ rewritten_by: "pre_tool_use" }).hookRewritten).toBe(true);
+		expect(toTool({}).hookRewritten).toBe(false);
 	});
 
 	it("shows a failed tool as an error", () => {

@@ -2,6 +2,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { QueryClientProvider } from "react-query";
+import { MemoryRouter } from "react-router";
 import { defaultUrlTransform } from "streamdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as nestedCallsAPI from "#/api/forkChatNestedCalls";
@@ -14,7 +15,7 @@ import type {
 	ChatStatus,
 } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
-import { MockChat } from "#/testHelpers/chatEntities";
+import { MockChat, MockOpenPreviewResult } from "#/testHelpers/chatEntities";
 import {
 	MockAppearanceConfig,
 	MockBuildInfo,
@@ -33,6 +34,7 @@ import { server } from "#/testHelpers/server";
 import { mockWebSocketServer } from "#/testHelpers/websocketServer";
 import { OneWayWebSocket } from "#/utils/OneWayWebSocket";
 import { MessageScroller } from "#/vendor/message-scroller";
+import { ChatWorkspaceContext } from "../../context/ChatWorkspaceContext";
 import { toolRenderers } from "../ChatElements/tools/Tool";
 import { ChatPageTimeline } from "../ChatPageContent";
 import { createChatStore } from "./chatStore";
@@ -69,12 +71,19 @@ const serveSnapshots = (
 type TimelineOptions = Pick<
 	React.ComponentProps<typeof ChatPageTimeline>,
 	"onImplementPlan" | "onSendAskUserQuestionResponse"
-> & { collapsesSteps?: boolean };
+> & {
+	collapsesSteps?: boolean;
+	onOpenPreview?: () => void;
+};
 
 const renderTimeline = (
 	messages: ChatMessage[],
 	status: ChatStatus,
-	{ collapsesSteps = false, ...handlers }: TimelineOptions = {},
+	{
+		collapsesSteps = false,
+		onOpenPreview = vi.fn(),
+		...handlers
+	}: TimelineOptions = {},
 ) => {
 	const store = createChatStore();
 	store.seed({
@@ -103,22 +112,32 @@ const renderTimeline = (
 					canViewOrganizationSettings: false,
 				}}
 			>
-				<MessageScroller.Provider autoScroll defaultScrollPosition="end">
-					<ChatPageTimeline
-						organizationId="organization-id"
-						store={store}
-						persistedError={undefined}
-						hasMoreMessages={false}
-						isFetchingMoreMessages={false}
-						hasFetchMoreError={false}
-						onFetchMoreMessages={vi.fn()}
-						urlTransform={defaultUrlTransform}
-						mcpServers={[]}
-						isReadOnly={false}
-						chat={{ id: MockChat.id }}
-						{...handlers}
-					/>
-				</MessageScroller.Provider>
+				<MemoryRouter>
+					<ChatWorkspaceContext
+						value={{
+							workspaceId: MockOpenPreviewResult.workspace_id,
+							agentName: MockOpenPreviewResult.agent_name,
+							previewAccess: { open: onOpenPreview },
+						}}
+					>
+						<MessageScroller.Provider autoScroll defaultScrollPosition="end">
+							<ChatPageTimeline
+								organizationId="organization-id"
+								store={store}
+								persistedError={undefined}
+								hasMoreMessages={false}
+								isFetchingMoreMessages={false}
+								hasFetchMoreError={false}
+								onFetchMoreMessages={vi.fn()}
+								urlTransform={defaultUrlTransform}
+								mcpServers={[]}
+								isReadOnly={false}
+								chat={{ id: MockChat.id }}
+								{...handlers}
+							/>
+						</MessageScroller.Provider>
+					</ChatWorkspaceContext>
+				</MemoryRouter>
 			</DashboardContext.Provider>
 		</QueryClientProvider>,
 	);
@@ -596,15 +615,64 @@ describe("controls of nested calls", () => {
 				mockNestedCall(1, {
 					tool_id: "builtin:propose_plan",
 					input: { path: "/home/coder/PLAN.md" },
-					text: '{"content":"# Plan"}',
+					text: JSON.stringify({
+						ok: true,
+						path: "/home/coder/PLAN.md",
+						kind: "plan",
+						file_id: "plan-file",
+						media_type: "text/markdown",
+					}),
 				}),
 			],
 		});
+		server.use(
+			http.get("*/chats/files/plan-file", () => HttpResponse.text("# Plan")),
+		);
 		const onImplementPlan = vi.fn();
 		renderTimeline(MockBashMessages, "waiting", { onImplementPlan });
 		await userEvent.click(
 			await screen.findByRole("button", { name: "Implement plan" }),
 		);
 		expect(onImplementPlan).toHaveBeenCalledOnce();
+	});
+
+	it("opens a preview", async () => {
+		serveSnapshots({
+			cursor: 7,
+			calls: [
+				mockNestedCall(1, {
+					tool_id: "builtin:open_preview",
+					input: { title: MockOpenPreviewResult.title, port: "3000" },
+					text: JSON.stringify(MockOpenPreviewResult),
+				}),
+			],
+		});
+		const onOpenPreview = vi.fn();
+		renderTimeline(MockBashMessages, "waiting", {
+			onOpenPreview,
+			collapsesSteps: true,
+		});
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Open preview" }),
+		);
+		expect(onOpenPreview).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ slug: MockOpenPreviewResult.preview_slug }),
+		);
+	});
+
+	it("links to a child agent", async () => {
+		serveSnapshots({
+			cursor: 7,
+			calls: [
+				mockNestedCall(1, {
+					tool_id: "builtin:spawn_agent",
+					input: { title: "Review the API", prompt: "Review it." },
+					text: '{"chat_id":"child-chat","status":"running"}',
+				}),
+			],
+		});
+		renderTimeline(MockBashMessages, "waiting");
+		const link = await screen.findByRole("link", { name: "View agent" });
+		expect(link).toHaveAttribute("href", "/agents/child-chat");
 	});
 });
