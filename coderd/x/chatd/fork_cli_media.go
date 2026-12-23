@@ -35,6 +35,9 @@ var errForkCLIFileKeyMissing = xerrors.New("the file was not stored: this tool c
 type forkCLIMedia struct {
 	requestID uuid.UUID
 	noAttach  bool
+	// files bounds the files of all calls of one bash call. It is nil for
+	// a call with no bound.
+	files *forkCLIFileSlots
 	// keyMissing is set when the call that runs the nested call has no
 	// stable tool call ID, such as a repeated provider call ID.
 	keyMissing bool
@@ -107,6 +110,37 @@ func (m *forkCLIMedia) record(a forkclitool.Attachment) {
 	m.items = append(m.items, a)
 }
 
+// forkCLIBashMaxFiles is the most files that the calls of one bash call
+// store. A bash result names every one, so each gets a card.
+const forkCLIBashMaxFiles = 8
+
+// errForkCLIFileCap refuses a file over the bound of one bash call.
+var errForkCLIFileCap = xerrors.Errorf("the file was not stored: one bash call stores at most %d files. Store the rest from another bash call", forkCLIBashMaxFiles)
+
+// forkCLIFileSlots counts the files that the calls of one bash call store.
+type forkCLIFileSlots struct {
+	mu   sync.Mutex
+	used int
+}
+
+// take reserves a slot for one file. It is false when none is left.
+func (s *forkCLIFileSlots) take() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.used >= forkCLIBashMaxFiles {
+		return false
+	}
+	s.used++
+	return true
+}
+
+// give returns a slot whose file was not stored.
+func (s *forkCLIFileSlots) give() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.used--
+}
+
 // forkCLIMaxUserResult bounds the user-only result a nested call keeps.
 const forkCLIMaxUserResult = 64 << 10
 
@@ -164,6 +198,9 @@ func (p *Server) forkCLIStoreAttachment(
 	if err != nil {
 		return chattool.AttachmentMetadata{}, err
 	}
+	if m.files != nil && !m.files.take() {
+		return chattool.AttachmentMetadata{}, errForkCLIFileCap
+	}
 	id := forkCLIFileID(chatSnapshot.ID, toolCallID, m.requestID, m.take())
 
 	var file database.ChatFile
@@ -193,6 +230,9 @@ func (p *Server) forkCLIStoreAttachment(
 		return chatstate.LinkFiles(ctx, tx, chatSnapshot.ID, []uuid.UUID{id}, p.chatLimits.MaxAttachmentsPerChat)
 	}, database.DefaultTXOptions().WithID("fork_cli_store_attachment"))
 	if err != nil {
+		if m.files != nil {
+			m.files.give()
+		}
 		return chattool.AttachmentMetadata{}, err
 	}
 

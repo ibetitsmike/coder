@@ -21,6 +21,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/codersdk"
 )
 
@@ -76,8 +77,52 @@ func (f *forkModelMediaFixture) file(t *testing.T, mediaType string, data []byte
 
 func (f *forkModelMediaFixture) run(t *testing.T, rows []database.ChatMessage, prompt []fantasy.Message) []fantasy.Message {
 	t.Helper()
+	return f.runModel(t, rows, prompt, routedModel("anthropic", "anthropic"))
+}
+
+// runModel builds prompt for model from rows and a tool row for each
+// result of prompt that rows lack. Those rows are written by the server,
+// as a step writes its tool results.
+func (f *forkModelMediaFixture) runModel(t *testing.T, rows []database.ChatMessage, prompt []fantasy.Message, model chatprovider.Model) []fantasy.Message {
+	t.Helper()
+	have := map[string]bool{}
+	for _, row := range rows {
+		if row.Role != database.ChatMessageRoleTool {
+			continue
+		}
+		parts, err := chatprompt.ParseContent(row)
+		require.NoError(t, err)
+		for _, part := range parts {
+			have[part.ToolCallID] = true
+		}
+	}
+	rows = slices.Clone(rows)
+	for _, msg := range prompt {
+		for _, part := range msg.Content {
+			if result, ok := toolResultPartOf(part); ok && !have[result.ToolCallID] {
+				rows = append(rows, forkModelMediaToolRow(t, result.ToolCallID, uuid.NullUUID{}))
+			}
+		}
+	}
 	logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
-	return f.srv.forkResultMedia(chatdTestContext(t), logger, f.chat, rows, prompt, routedModel("anthropic", "anthropic"))
+	return f.srv.forkResultMedia(chatdTestContext(t), logger, f.chat, rows, prompt, model)
+}
+
+// forkModelMediaToolRow is a tool row with the result of callID. A row
+// that a client posted has createdBy.
+func forkModelMediaToolRow(t *testing.T, callID string, createdBy uuid.NullUUID) database.ChatMessage {
+	t.Helper()
+	content, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{
+		codersdk.ChatMessageToolResult(callID, "", json.RawMessage(`{}`), false, false),
+	})
+	require.NoError(t, err)
+	return database.ChatMessage{
+		Role:           database.ChatMessageRoleTool,
+		Visibility:     database.ChatMessageVisibilityBoth,
+		Content:        content,
+		ContentVersion: chatprompt.CurrentContentVersion,
+		CreatedBy:      createdBy,
+	}
 }
 
 // forkModelMediaRow is an assistant row with a file part for each ID.
@@ -161,6 +206,25 @@ func TestForkResultMedia(t *testing.T) {
 		require.Empty(t, f.store.loads)
 	})
 
+	// A client posts the result of a dynamic tool, which can have the name
+	// attach_file on a turn without the native one. Its marker is text, so
+	// it is left as is and no file is read.
+	t.Run("ClientResult", func(t *testing.T) {
+		t.Parallel()
+		f := newForkModelMediaFixture(t)
+		id := f.file(t, "image/png", png)
+		prompt := forkModelMediaTurn("a", forkAttachFileToolName, forkModelMediaResult(id))
+		rows := []database.ChatMessage{
+			forkModelMediaRow(t, database.ChatMessageVisibilityBoth, id),
+			forkModelMediaToolRow(t, "a", uuid.NullUUID{UUID: f.chat.OwnerID, Valid: true}),
+		}
+
+		out := f.run(t, rows, prompt)
+
+		require.Same(t, &prompt[0], &out[0])
+		require.Empty(t, f.store.loads)
+	})
+
 	t.Run("NotShown", func(t *testing.T) {
 		t.Parallel()
 		f := newForkModelMediaFixture(t)
@@ -225,9 +289,7 @@ func TestForkResultMedia(t *testing.T) {
 		f := newForkModelMediaFixture(t)
 		id := f.file(t, "image/png", png)
 		prompt := forkModelMediaTurn("a", forkAttachFileToolName, forkModelMediaResult(id))
-		logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
-		out := f.srv.forkResultMedia(chatdTestContext(t), logger, f.chat,
-			[]database.ChatMessage{forkModelMediaRow(t, database.ChatMessageVisibilityBoth, id)}, prompt, routedModel("none", "none"))
+		out := f.runModel(t, []database.ChatMessage{forkModelMediaRow(t, database.ChatMessageVisibilityBoth, id)}, prompt, routedModel("none", "none"))
 		require.Equal(t, fantasy.ToolResultOutputContentText{
 			Text: "[file not shown: this model does not accept image/png files.]\n\n" + forkModelMediaResult(id),
 		}, forkModelMediaOutput(out[1]))

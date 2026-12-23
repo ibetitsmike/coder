@@ -64,6 +64,9 @@ type forkCLIParkOptions struct {
 	// agent is the connection state of the bound agent's row. The shell
 	// state ignores it, and conn decides the connection.
 	agent forkCLIAgentStatus
+	// agentOS is the operating_system of the bound agent's row, the seeded
+	// value when empty.
+	agentOS string
 	// control runs the turn's server control actions with this journal
 	// scope, and the turn's tools bind under forkCLIBuiltinOnly.
 	control *forkCLIJournalScope
@@ -185,6 +188,10 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 		if opts.ready {
 			forkCLIMakeReady(t, db, build, agent, opts.agent)
 			server.agentInactiveDisconnectTimeout = time.Hour
+		}
+		if opts.agentOS != "" {
+			_, err := sqlDB.ExecContext(chatdTestContext(t), "UPDATE workspace_agents SET operating_system = $1 WHERE id = $2", opts.agentOS, agent.ID)
+			require.NoError(t, err)
 		}
 	}
 	trigger, consumer := newForkCLIHookTrigger(t, opts.respond)

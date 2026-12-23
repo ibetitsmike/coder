@@ -88,14 +88,14 @@ type forkCLIBridgeRequest struct {
 	// Limits.CallTimeoutMS.
 	TTL    time.Duration
 	Limits forkclitool.Limits
-	// Journal claims each call of the script in the nested call journal.
-	// It must name the bash call of the grant. Without it the calls run
-	// unjournaled.
-	Journal *forkCLIJournalScope
 	// FullResults sends call results with their attachments. A workspace
 	// agent from before attachments decodes results strictly, so without
 	// it the bridge sends each attachment as a notice instead.
 	FullResults bool
+	// Journal claims each call of the script in the nested call journal.
+	// It must name the bash call of the grant. Without it the calls run
+	// unjournaled.
+	Journal *forkCLIJournalScope
 }
 
 // forkCLIBridgeReport is what the calls of a bridged process left for the
@@ -106,7 +106,10 @@ type forkCLIBridgeReport struct {
 	HookResults []*chathooks.Result
 	Usage       forkCLIScopeUsage
 	// Err is the first error that failed the turn.
-	Err          error
+	Err error
+	// Attachments are the files that the calls stored, in the order the
+	// calls ended.
+	Attachments  []forkclitool.Attachment
 	touchedPaths []string
 }
 
@@ -131,6 +134,7 @@ type forkCLIBridge struct {
 	processID  string
 	bridged    bool
 	replayed   bool
+	shell      string
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -151,6 +155,8 @@ type forkCLIBridge struct {
 	tombOrder   []uuid.UUID
 	hookResults []*chathooks.Result
 	touched     []string
+	attachments []forkclitool.Attachment
+	files       forkCLIFileSlots
 }
 
 // startForkCLIBridge starts the bash process on the agent and, when the
@@ -264,6 +270,7 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 		processID:  started.ProcessID,
 		bridged:    started.Bridged,
 		replayed:   started.Replayed,
+		shell:      started.Shell,
 		done:       make(chan struct{}),
 		frames:     make(map[uint64]bool),
 		calls:      make(map[uuid.UUID]*forkCLIBridgeCall),
@@ -296,8 +303,10 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 // anything: it answers with a version_mismatch error in its own version,
 // or, as every agent of BridgedVersion does for a start it cannot parse,
 // closes the stream with a policy violation. Both are refusals and are not
-// tried again. Only the typed version_mismatch is a forkCLIBridgeVersionError,
-// so only it may fall back to a start without the bridge.
+// tried again with the same start. Only the typed version_mismatch is a
+// forkCLIBridgeVersionError, so only it may fall back to a start without
+// the bridge. The policy violation is a *forkCLIBridgeUnreadError, so the
+// caller may try a start with fewer features.
 func forkCLIBridgeHandshake(ctx context.Context, ws *websocket.Conn, payload []byte) (forkclitool.BridgedStarted, error) {
 	var started forkclitool.BridgedStarted
 	writeCtx, cancel := context.WithTimeout(ctx, forkCLIBridgeStartTimeout)
@@ -313,7 +322,7 @@ func forkCLIBridgeHandshake(ctx context.Context, ws *websocket.Conn, payload []b
 	if err != nil {
 		var closeErr websocket.CloseError
 		if errors.As(err, &closeErr) && closeErr.Code == websocket.StatusPolicyViolation {
-			return started, forkCLIBridgeStartRefusal("it closed the stream: " + closeErr.Reason)
+			return started, &forkCLIBridgeUnreadError{refusal: forkCLIBridgeStartRefusal("it closed the stream: " + closeErr.Reason)}
 		}
 		return started, xerrors.Errorf("read started: %w", err)
 	}
@@ -343,6 +352,17 @@ func forkCLIBridgeStartRefusal(detail string) *forkclitool.Error {
 		"the workspace agent refused the start of tool bridge "+forkclitool.BridgedVersion+
 			" and started nothing ("+detail+"); the agent and this server speak different bridge versions")
 }
+
+// forkCLIBridgeUnreadError is the refusal of an agent that closed the stream
+// on a start it could not parse, such as an agent from before #723 that
+// does not know ProcessRequest.Shell. It unwraps to the refusal.
+type forkCLIBridgeUnreadError struct {
+	refusal *forkclitool.Error
+}
+
+func (e *forkCLIBridgeUnreadError) Error() string { return e.refusal.Error() }
+
+func (e *forkCLIBridgeUnreadError) Unwrap() error { return e.refusal }
 
 // forkCLIBridgeVersionError is the refusal of an agent that answered with a
 // typed version_mismatch. It is both the refusal and errForkCLIBridgeVersion.
@@ -380,6 +400,9 @@ func (b *forkCLIBridge) Bridged() bool { return b.bridged }
 // same bash call.
 func (b *forkCLIBridge) Replayed() bool { return b.replayed }
 
+// Shell is the shell the agent reported for a start that named one, or "".
+func (b *forkCLIBridge) Shell() string { return b.shell }
+
 // Done is closed when the stream has closed.
 func (b *forkCLIBridge) Done() <-chan struct{} { return b.done }
 
@@ -401,6 +424,7 @@ func (b *forkCLIBridge) Close() forkCLIBridgeReport {
 		HookResults:  slices.Clone(b.hookResults),
 		Usage:        usage,
 		Err:          b.coord.Err(),
+		Attachments:  slices.Clone(b.attachments),
 		touchedPaths: slices.Clone(b.touched),
 	}
 }
@@ -562,7 +586,7 @@ func (b *forkCLIBridge) admitCall(req forkclitool.CallRequest) (func() (any, *fo
 		}, nil
 	}
 	b.callCount++
-	inv := forkCLIInvocation{RequestID: req.RequestID, ToolID: req.ToolID, Input: req.Input, NoAttach: req.NoAttach}
+	inv := forkCLIInvocation{RequestID: req.RequestID, ToolID: req.ToolID, Input: req.Input, NoAttach: req.NoAttach, Files: &b.files}
 	if b.tombstones[req.RequestID] {
 		return nil, forkclitool.CallResult{
 			Version:   forkclitool.Version,
@@ -592,6 +616,7 @@ func (b *forkCLIBridge) admitCall(req forkclitool.CallRequest) (func() (any, *fo
 				out.Result.Error = forkclitool.NewError(forkclitool.ErrorTimeout, "the call timed out after it started; its effects may already have happened")
 			}
 		}
+		attachments := out.Result.Attachments
 		if !b.full {
 			out.Result = forkCLISummarizedResult(out.Result)
 		}
@@ -609,6 +634,7 @@ func (b *forkCLIBridge) admitCall(req forkclitool.CallRequest) (func() (any, *fo
 		b.mu.Lock()
 		b.hookResults = append(b.hookResults, out.HookResults...)
 		b.touched = append(b.touched, out.touchedPaths...)
+		b.attachments = append(b.attachments, attachments...)
 		if call != nil {
 			call.status = out.Result.Status
 			close(call.done)

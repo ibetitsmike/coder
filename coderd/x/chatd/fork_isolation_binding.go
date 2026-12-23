@@ -93,6 +93,10 @@ func (p *Server) forkWorktreeAgent(ctx context.Context, chat database.Chat, agen
 	return agent
 }
 
+// subagentWorktreePaths ends the worktree prompt of a child. A CLI turn
+// rewrites it, see forkCLIRewrites.
+const subagentWorktreePaths = " Relative paths in file tools, and execute's working directory, resolve to the worktree."
+
 // withSubagentWorktreePrompt returns the child's initial messages with a
 // system message naming its worktree before the child's prompt, which is the
 // last message.
@@ -102,7 +106,7 @@ func withSubagentWorktreePrompt(input chatstate.CreateChatInput, worktree subage
 		text = fmt.Sprintf("This chat shares its parent chat's git worktree at %s, on branch %s.", worktree.path, worktree.branch)
 	}
 	text += " Make every change in that worktree and commit it on that branch; do not edit other checkouts." +
-		" Relative paths in file tools, and execute's working directory, resolve to the worktree."
+		subagentWorktreePaths
 	content, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{codersdk.ChatMessageText(text)})
 	if err != nil {
 		return nil, xerrors.Errorf("marshal worktree prompt: %w", err)
@@ -138,6 +142,20 @@ func (p *Server) withForkWorktreeBinding(ctx context.Context, tools []fantasy.Ag
 		}
 	}
 	return tools, nil
+}
+
+// forkWorktreeExecute returns execute bound to the worktree chat works in,
+// if any, as withForkWorktreeBinding binds the registered execute. A bash
+// call builds its own execute, so it needs the binding too.
+func (p *Server) forkWorktreeExecute(ctx context.Context, chat database.Chat, execute fantasy.AgentTool) (fantasy.AgentTool, error) {
+	if !p.experiments.Enabled(codersdk.ExperimentForkSubagentIsolation) {
+		return execute, nil
+	}
+	tools, err := p.withForkWorktreeBinding(ctx, []fantasy.AgentTool{execute}, chat)
+	if err != nil {
+		return nil, err
+	}
+	return tools[0], nil
 }
 
 // worktreeBoundTool resolves the relative paths of a file or execute tool call
