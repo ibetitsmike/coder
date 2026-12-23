@@ -363,6 +363,38 @@ func TestTakeover(t *testing.T) {
 	require.Equal(t, "new owner", claim.Result.Content[0].Text)
 }
 
+// TestRelease proves the next claim takes over a released call at once and
+// runs it again under a new fence, with no event for the release. A
+// release under a lost fence, or of a finished call, changes nothing.
+func TestRelease(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	s := f.start(`{"q":1}`, true)
+	first, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	require.ErrorIs(t, f.journal.Release(ctx, s.Key, first.Fence+1), forkclijournal.ErrFenced)
+	_, err = f.journal.Begin(ctx, s)
+	require.ErrorIs(t, err, forkclijournal.ErrBusy, "a release under a lost fence keeps the lease")
+
+	require.NoError(t, f.journal.Release(ctx, s.Key, first.Fence))
+	row := f.call(ctx, t, s)
+	require.Equal(t, string(forkclitool.EventStarted), row.State)
+	require.Equal(t, first.Fence, row.Fence)
+	require.False(t, row.LeaseExpiresAt.Time.After(f.clock.Now()))
+	second, err := f.journal.Begin(ctx, s)
+	require.NoError(t, err)
+	require.Equal(t, forkclijournal.Dispatch, second.Decision)
+	require.Equal(t, first.Fence+1, second.Fence)
+	require.ErrorIs(t, f.journal.Release(ctx, s.Key, first.Fence), forkclijournal.ErrFenced)
+
+	require.NoError(t, f.journal.Finish(ctx, s.Key, second.Fence, completed(s, "again")))
+	require.ErrorIs(t, f.journal.Release(ctx, s.Key, second.Fence), forkclijournal.ErrFenced)
+	require.Equal(t, string(forkclitool.EventCompleted), f.call(ctx, t, s).State)
+	require.Equal(t, []forkclitool.EventState{"started", "completed"}, states(f.events(ctx, t), s.Key.RequestID))
+}
+
 // TestLostEffect proves a lost call that is not replay safe ends uncertain
 // and never runs again.
 func TestLostEffect(t *testing.T) {

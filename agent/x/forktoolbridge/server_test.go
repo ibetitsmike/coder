@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/xerrors"
 
+	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/agent/x/forktoolbridge"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/testutil"
@@ -312,6 +315,29 @@ func TestBeforeHello(t *testing.T) {
 	big.requireClosed()
 }
 
+func TestHelloLogged(t *testing.T) {
+	t.Parallel()
+	sink := testutil.NewFakeSink(t)
+	h := newHarness(t, func(cfg *forktoolbridge.Config) { cfg.Logger = sink.Logger() })
+	c := h.dial(t)
+	c.hello()
+
+	admitted := sink.Entries(func(e slog.SinkEntry) bool { return e.Message == "tool bridge hello admitted" })
+	require.Len(t, admitted, 1)
+	require.Equal(t, slog.LevelDebug, admitted[0].Level)
+	fields := map[string]any{}
+	for _, f := range admitted[0].Fields {
+		fields[f.Name] = f.Value
+	}
+	require.Equal(t, map[string]any{
+		"version":      forkclitool.Version,
+		"capabilities": []forkclitool.Capability{forkclitool.CapabilityCancel},
+	}, fields)
+	for _, e := range sink.Entries() {
+		require.NotContains(t, fmt.Sprint(e.Message, e.Fields), h.path)
+	}
+}
+
 func TestRequestLimit(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -447,6 +473,50 @@ func TestExpiryRevokes(t *testing.T) {
 	require.Error(t, err)
 	_, err = os.Stat(h.dir)
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestListenTemp(t *testing.T) { //nolint:paralleltest // It sets TMPDIR.
+	if runtime.GOOS == "windows" {
+		t.Skip("the fallback directory is /tmp")
+	}
+	t.Run("Short", func(t *testing.T) {
+		parent, err := os.MkdirTemp("", "ftb")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = os.RemoveAll(parent) })
+		t.Setenv("TMPDIR", parent)
+		ln, err := forktoolbridge.ListenTemp()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = ln.Close() })
+		path := strings.TrimPrefix(ln.Locator(), "unix:")
+		require.Equal(t, parent, filepath.Dir(filepath.Dir(path)))
+	})
+
+	t.Run("Long", func(t *testing.T) {
+		base, err := os.MkdirTemp("", "ftb")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = os.RemoveAll(base) })
+		parent := filepath.Join(base, strings.Repeat("x", 100))
+		require.NoError(t, os.Mkdir(parent, 0o700))
+		t.Setenv("TMPDIR", parent)
+		ln, err := forktoolbridge.ListenTemp()
+		require.NoError(t, err)
+		path := strings.TrimPrefix(ln.Locator(), "unix:")
+		dir := filepath.Dir(path)
+		require.Equal(t, "/tmp", filepath.Dir(dir))
+		info, err := os.Stat(dir)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+		conn, err := net.Dial("unix", path)
+		require.NoError(t, err)
+		_ = conn.Close()
+		left, err := os.ReadDir(parent)
+		require.NoError(t, err)
+		require.Empty(t, left, "the long directory keeps nothing")
+
+		require.NoError(t, ln.Close())
+		_, err = os.Stat(dir)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
 }
 
 func TestServeValidates(t *testing.T) {

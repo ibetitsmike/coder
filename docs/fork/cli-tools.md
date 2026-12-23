@@ -181,6 +181,20 @@ When the server loses a call while it runs, for example in a restart, and the CL
 
 The server keeps a lost replay safe call for 15&nbsp;minutes after its lease ends, while the chat runs the same turn, so a retry after a restart still finds it.
 
+When the server stops gracefully, as in a deploy, while a literal `coder tool` call runs, the chat records no bash result, and the next server runs the step again:
+
+- A replay safe call, such as `wait_agent`, gives up its claim with no outcome.
+  The next server runs it again under the same tool call ID, so a wait waits again.
+  The tool's pre tool use hooks run again, and its post hooks run only on the run that finishes.
+  The bash pre hooks ran when the step was recorded, and they don't run again.
+  Each run bills only its own time.
+- Any other call keeps the outcome it had when it stopped: canceled if it hadn't started, uncertain if it had.
+  The next server returns that outcome and doesn't run the call again.
+- A call inside a script keeps its outcome too, because a script call is never replay safe.
+- When the chat is interrupted after the stop and before the next server takes it, the bash call shows the interrupted result.
+  The server ends the call uncertain about a minute later.
+- When one call of a step loses its claim to another worker, the other literal calls of the step are canceled and keep that outcome.
+
 ## Secret answers
 
 An answer to a secret question reaches a tool as `{{secret:<call ID>}}`.

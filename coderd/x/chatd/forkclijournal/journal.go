@@ -25,8 +25,10 @@
 // tool that repeats its effect when it runs again ends uncertain with a
 // hint to check the effect first. The sweep spares a replay safe call for
 // DefaultRerunGrace after its lease expired while its chat still runs the
-// same turn, so a retry after a server restart still finds it. Every call
-// that the sweep ends, ends uncertain.
+// same turn, so a retry after a server restart still finds it. A worker
+// that stops a replay safe call because it leaves the chat, such as at a
+// graceful shutdown, releases the lease, so the rerun takes the call over
+// at once. Every call that the sweep ends, ends uncertain.
 //
 // The package has no callers in production until #729 switches the path on.
 package forkclijournal
@@ -309,6 +311,27 @@ func (j *Journal) Renew(ctx context.Context, key forkclitool.JournalKey, fence i
 		now := j.clock.Now()
 		params := sameParams(row, now)
 		params.LeaseExpiresAt = sql.NullTime{Time: now.Add(j.lease), Valid: true}
+		_, err = tx.UpdateChatNestedCall(ctx, params)
+		return err
+	}, nil)
+}
+
+// Release gives up the lease of an open call without an outcome, so the
+// next claim of its request ID takes it over at once instead of waiting
+// for the lease to expire. The call stays open, and the sweep treats it as
+// any call whose lease expired.
+func (j *Journal) Release(ctx context.Context, key forkclitool.JournalKey, fence int64) error {
+	return forkdb.InTx(j.db, func(_ database.Store, tx forkdb.Store) error {
+		row, err := lockFenced(ctx, tx, key, fence)
+		if err != nil {
+			return err
+		}
+		if forkclitool.EventState(row.State).Terminal() {
+			return ErrFenced
+		}
+		now := j.clock.Now()
+		params := sameParams(row, now)
+		params.LeaseExpiresAt = sql.NullTime{Time: now, Valid: true}
 		_, err = tx.UpdateChatNestedCall(ctx, params)
 		return err
 	}, nil)
