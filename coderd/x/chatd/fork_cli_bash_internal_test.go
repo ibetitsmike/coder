@@ -584,9 +584,9 @@ func TestForkCLIScriptTurnFailure(t *testing.T) {
 }
 
 // TestForkCLIScriptAgentRestart runs a command whose agent restarts while
-// it runs: the new agent answers its output reads with 404. The command
-// ended with the agent, so the result says so, hands nothing off, and
-// does not kill a process that is gone.
+// it runs: the new agent answers its output reads with 404. The server no
+// longer knows the process, so the result says so, hands nothing off, and
+// does not kill a process the agent cannot find.
 func TestForkCLIScriptAgentRestart(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

@@ -68,9 +68,12 @@ const (
 	forkCLIScriptKilledNote = "The server killed the command and the processes it started, " +
 		"because a `coder tool` call of the command failed the turn."
 	// forkCLIScriptLostNote is the note of a bash result whose process the
-	// workspace agent no longer knows, as after a restart of the agent.
-	forkCLIScriptLostNote = "The command ended with the workspace agent, which no longer knows the process, " +
-		"so it does not run now. Check what the command already did before you run it again."
+	// workspace agent no longer knows, as after a restart of the agent. The
+	// process can outlive the agent, so the note says only what the server
+	// knows.
+	forkCLIScriptLostNote = "The workspace agent restarted and no longer knows this process, " +
+		"so its output is lost and its `coder tool` calls fail. It has most likely ended. " +
+		"Check what the command already did before you run it again."
 	// forkCLIExecuteFileDumpNote is the note execute gives a command that
 	// dumps a file. It names read_file, a command and not a tool on a CLI
 	// turn, so a bash result drops it.
@@ -524,8 +527,9 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	result, parsed := forkCLIScriptResult(resp)
 	descendants := starter.descendantsRunning()
 	running := !parsed || result.BackgroundProcessID != "" || descendants
-	// A process the agent no longer knows ended with the agent, and one the
-	// server killed ended with the kill, so neither is handed off.
+	// The server cannot read or kill a process the agent no longer knows,
+	// and one the server killed ended with the kill, so neither is handed
+	// off.
 	lost := starter.lost()
 	var killed bool
 	var notes []string
