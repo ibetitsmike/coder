@@ -41,7 +41,7 @@ type waitForEventsArgs struct {
 	ExpiresInSeconds  *int     `json:"expires_in_seconds,omitempty" description:"Stop waiting this many seconds from now, at least 60. Defaults to 86400 (24 hours)."`
 	PullRequestURL    string   `json:"pull_request_url,omitempty" description:"A GitHub pull request URL, e.g. https://github.com/org/repo/pull/7, to watch. The chat gets one message when it has new activity by someone other than the chat owner. Without child_chat_ids, only the pull request is watched."`
 	PullRequestEvents []string `json:"pull_request_events,omitempty" description:"Which pull request activity wakes the chat: any of review, comment, checks (CI settled on a new result) and closed (closed or merged). Defaults to all four. Requires pull_request_url."`
-	ProcessIDs        []string `json:"process_ids,omitempty" description:"IDs of background processes of this chat to watch, the background_process_id that execute returns. The chat gets one message when each one exits, with its exit code and the end of its output. At most 10. Without child_chat_ids, only the processes (and the pull request) are watched."`
+	ProcessIDs        []string `json:"process_ids,omitempty" description:"IDs of background processes of this chat to watch, the background_process_id that execute or bash returns. The chat gets one message when each one exits, with its exit code and the end of its output. At most 10. Without child_chat_ids, only the processes (and the pull request) are watched."`
 	// The output pattern fields apply to every process of the call.
 	ProcessOutputPattern         string `json:"process_output_pattern,omitempty" description:"A regular expression (RE2 syntax) for output lines of the processes. While a process runs, the chat also gets a message when it printed new lines that match, with those lines. Requires process_ids."`
 	ProcessOutputCooldownSeconds *int   `json:"process_output_cooldown_seconds,omitempty" description:"Wait at least this many seconds after the last message of this wake-up before a message for matching lines, which collects the lines printed meanwhile. 0 to 86400. Defaults to 60. Requires process_output_pattern."`
@@ -188,8 +188,8 @@ func (p *Server) waitForEventsTool(chat database.Chat) fantasy.AgentTool {
 			"With pull_request_url, it also watches that GitHub pull request "+
 			"and sends one message when someone else reviews or comments, CI "+
 			"settles, or it closes. With process_ids, it watches background "+
-			"processes from execute and sends one message per process when it "+
-			"exits, with its exit code and the end of its output; a process "+
+			"processes from execute or bash and sends one message per process "+
+			"when it exits, with its exit code and the end of its output; a process "+
 			"that already exited wakes the chat right after this turn. The "+
 			"workspace agent reports the processes, so an agent too old for "+
 			"that fails the call. With "+

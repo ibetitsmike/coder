@@ -265,11 +265,40 @@ func TestForkCLIMediaAttachFile(t *testing.T) {
 			})
 		}
 	})
+
+	// The calls of one bash call store at most forkCLIBashMaxFiles. A call
+	// over the bound is refused and stores no file.
+	t.Run("FileCap", func(t *testing.T) {
+		t.Parallel()
+		p := newParity(t)
+		var slots forkCLIFileSlots
+		attach := func() forkCLIOutcome {
+			inv := forkCLITestCallID(p.attachID(), `{"path":"`+forkCLIMediaReport+`"}`)
+			inv.Files = &slots
+			return p.dispatch(t, inv)
+		}
+		for range forkCLIBashMaxFiles {
+			out := attach()
+			require.NoError(t, out.Err)
+			require.Equal(t, forkclitool.CallCompleted, out.Result.Status, out.Result.Error)
+			require.Len(t, out.Result.Attachments, 1)
+		}
+		out := attach()
+		require.NoError(t, out.Err)
+		requireForkCLIError(t, out, forkclitool.CallError, forkclitool.ErrorToolFailed)
+		require.Equal(t, errForkCLIFileCap.Error(), out.Result.Error.Message)
+		require.Empty(t, out.Result.Attachments)
+		require.Len(t, p.files(t), forkCLIBashMaxFiles, "a call over the bound stores no file")
+
+		// A call of another bash call has its own bound.
+		other := p.dispatch(t, forkCLITestCallID(p.attachID(), `{"path":"`+forkCLIMediaReport+`"}`))
+		require.Equal(t, forkclitool.CallCompleted, other.Result.Status, other.Result.Error)
+	})
 }
 
 // TestForkCLIMediaSecretWithheld runs attach_file in a chat with a secret
-// answer. Both paths link the file to the chat and add the same note, and
-// the CLI result names no file ID.
+// answer. Neither path stores a file, both give the same note, and the CLI
+// result is an error that says so.
 func TestForkCLIMediaSecretWithheld(t *testing.T) {
 	t.Parallel()
 	ctx := chatdTestContext(t)
@@ -291,19 +320,13 @@ func TestForkCLIMediaSecretWithheld(t *testing.T) {
 	require.NoError(t, model.Err)
 	require.NoError(t, cli.Err)
 	modelText, isErr := forkCLIParityModelText(t, model.Result)
-	require.False(t, isErr, modelText)
-	require.Contains(t, modelText, secretMediaWithheldNote)
+	require.True(t, isErr, modelText)
+	require.Equal(t, attachWithheldNote, modelText)
 	require.Empty(t, model.Result.ClientMetadata)
-	require.Equal(t, forkclitool.CallCompleted, cli.Result.Status, cli.Result.Error)
-	require.Len(t, cli.Result.Content, 1)
-	require.Contains(t, cli.Result.Content[0].Text, secretMediaWithheldNote)
-
-	require.Len(t, cli.Result.Attachments, 1)
-	withheld := cli.Result.Attachments[0]
-	require.Equal(t, forkclitool.AttachmentWithheld, withheld.State)
-	require.Nil(t, withheld.FileID)
-	require.Equal(t, "withheld report.txt ("+withheld.MediaType+")", withheld.Summary())
-	require.Len(t, p.files(t), 2, "both paths link the file to the chat")
+	requireForkCLIError(t, cli, forkclitool.CallError, forkclitool.ErrorToolFailed)
+	require.Equal(t, attachWithheldNote, cli.Result.Error.Message)
+	require.Empty(t, cli.Result.Attachments)
+	require.Empty(t, p.files(t), "neither path stores a file")
 }
 
 // TestForkCLIMediaStore covers the checks of a stored file that no tool
