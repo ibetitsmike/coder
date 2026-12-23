@@ -18,6 +18,8 @@ import (
 
 // forkInitCLITools installs the production turn source when on is set. New
 // calls it with Config.ForkCLITools.
+//
+//nolint:revive // on is Config.ForkCLITools, the one switch of #729.
 func (p *Server) forkInitCLITools(on bool) {
 	if on {
 		p.forkCLITurnSource = p.forkCLIProductionTurn()

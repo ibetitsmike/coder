@@ -28,6 +28,8 @@ import (
 // and attach_file. The shell policy admits every input, and the snapshot
 // refuses a plain shell command and runs one literal `coder tool` call on
 // the server.
+//
+//nolint:paralleltest,tparallel // The subtests change one workspace, so they run in sequence.
 func TestForkCLIProductionAdmit(t *testing.T) {
 	t.Parallel()
 
@@ -120,7 +122,6 @@ func TestForkCLIProductionAdmit(t *testing.T) {
 		require.Same(t, env.forkCLI.control.Dispatcher.schemaWarned, other.forkCLI.control.Dispatcher.schemaWarned)
 	}
 
-	// The subtests change the one workspace, so they run in order.
 	t.Run("ReadonlyRootReady", func(t *testing.T) {
 		forkCLIMakeReady(t, f.db, build, agent, forkCLIAgentConnected)
 		check(t, rootChat(t, "readonly", true), forkCLIShellReady)
