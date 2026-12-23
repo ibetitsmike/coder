@@ -239,7 +239,7 @@ func TestForkCLIDiscoveryTurns(t *testing.T) {
 		{
 			name:  "GeneralChild",
 			chat:  func(t *testing.T) database.Chat { return child(t, subagentTypeGeneral) },
-			exact: []string{"edit_files", "process_list", "process_output", "process_signal", "read_file", "write_file"},
+			exact: []string{"attach_file", "edit_files", "process_list", "process_output", "process_signal", "read_file", "write_file"},
 		},
 		{
 			name:  "ExploreChild",

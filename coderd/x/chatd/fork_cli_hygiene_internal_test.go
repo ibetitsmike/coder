@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
@@ -27,6 +28,7 @@ import (
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/codersdk/x/forktoolcli"
 	"github.com/coder/coder/v2/testutil"
+	"github.com/coder/quartz"
 )
 
 // These tests extend TestForkCLIDispatchRedaction to the surfaces it does
@@ -53,10 +55,33 @@ var (
 // and no UI-only value.
 func requireForkCLIHygiene(t *testing.T, surface, s string) {
 	t.Helper()
+	requireForkCLIHygieneNoSecret(t, surface, s)
+	require.NotContains(t, s, forkCLIRedactionUIOnly, "%s holds the UI-only value", surface)
+}
+
+// requireForkCLIHygieneNoSecret requires surface to hold no fragment of the
+// secret. The journal and the UI read keep the UI-only value.
+func requireForkCLIHygieneNoSecret(t *testing.T, surface, s string) {
+	t.Helper()
 	for _, fragment := range forkCLIHygieneFragments {
 		require.NotContains(t, s, fragment, "%s holds the secret", surface)
 	}
-	require.NotContains(t, s, forkCLIRedactionUIOnly, "%s holds the UI-only value", surface)
+}
+
+// requireForkCLIHygieneUIRead reads the journal as the UI does. The one
+// call holds the user-only result, scrubbed, and its result does not.
+func requireForkCLIHygieneUIRead(ctx context.Context, t *testing.T, db database.Store, chatID uuid.UUID, userResult string) {
+	t.Helper()
+	_, read, _, err := forkclijournal.New(db, quartz.NewReal(), time.Minute).Snapshot(ctx, chatID, forkclijournal.Page{}, 10)
+	require.NoError(t, err)
+	require.Len(t, read, 1)
+	requireForkCLIHygieneNoSecret(t, "UI read", forkCLIRedactionJSON(t, read[0]))
+	requireForkCLIHygiene(t, "UI read result", forkCLIRedactionJSON(t, read[0].Result))
+	if userResult == "" {
+		require.Empty(t, read[0].UserResult)
+		return
+	}
+	require.JSONEq(t, userResult, string(read[0].UserResult), "the UI reads the user-only result")
 }
 
 // forkCLIHygieneEscaped is text that holds the secret plain, in a JSON
@@ -134,7 +159,16 @@ func TestForkCLIHygieneProviderRequest(t *testing.T) {
 			require.NoError(t, err)
 			require.NotEmpty(t, events)
 			require.Len(t, f.controlRows(t), 1)
-			requireForkCLIHygiene(t, "journal", forkCLIRedactionJSON(t, map[string]any{"rows": f.controlRows(t), "events": events}))
+			journal := forkCLIRedactionJSON(t, map[string]any{"rows": f.controlRows(t), "events": events})
+			requireForkCLIHygieneNoSecret(t, "journal", journal)
+			userResult := ""
+			if tt.status == forkclitool.CallCompleted {
+				require.Contains(t, journal, forkCLIRedactionUIOnly, "the journal keeps the user-only result")
+				userResult = `{"shown":"` + forkCLIHygienePlaceholder + `","ui_only":"` + forkCLIRedactionUIOnly + `"}`
+			} else {
+				require.NotContains(t, journal, forkCLIRedactionUIOnly)
+			}
+			requireForkCLIHygieneUIRead(f.ctx, t, f.server.db, f.chat.ID, userResult)
 			require.Equal(t, forkCLIControlEvents, f.toolEvents(), "every hook saw the call")
 			requireForkCLIHygiene(t, "hook events", forkCLIRedactionJSON(t, f.consumer.recorded()))
 		})
@@ -316,7 +350,10 @@ func TestForkCLIHygieneHookOverride(t *testing.T) {
 	require.Equal(t, []string{"/home/coder/" + forkCLIHygienePlaceholder + ".env"}, row.TouchedPaths)
 	require.Equal(t, row.TouchedPaths, out.touchedPaths)
 
-	requireForkCLIHygiene(t, "journal", f.stored(ctx, t))
+	stored := f.stored(ctx, t)
+	requireForkCLIHygieneNoSecret(t, "journal", stored)
+	require.Contains(t, stored, forkCLIRedactionUIOnly, "the journal keeps the user-only result")
+	requireForkCLIHygieneUIRead(ctx, t, f.db, f.chat.ID, `{"ui_only":"`+forkCLIRedactionUIOnly+`"}`)
 	require.Len(t, consumer.recorded(), 2)
 	require.Contains(t, consumer.recorded()[1].Response, forkCLIHygienePlaceholder)
 	requireForkCLIHygiene(t, "hook events", forkCLIRedactionJSON(t, consumer.recorded()))

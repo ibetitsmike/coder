@@ -397,6 +397,32 @@ func TestFixtures(t *testing.T) {
 	})
 }
 
+// TestAttachmentSummary proves the line the CLI prints and an old agent
+// gets as a notice names the state, and that a withheld file shows no ID.
+func TestAttachmentSummary(t *testing.T) {
+	t.Parallel()
+
+	id := uuid.MustParse("88888888-8888-4888-8888-888888888888")
+	for _, tc := range []struct {
+		name string
+		in   forkclitool.Attachment
+		want string
+	}{
+		{"Attached", forkclitool.Attachment{FileID: &id, Name: "a.pdf", MediaType: "application/pdf", State: forkclitool.AttachmentAttached}, "attached a.pdf (application/pdf, file " + id.String() + ")"},
+		{"Saved", forkclitool.Attachment{FileID: &id, Name: "a.pdf", MediaType: "application/pdf", State: forkclitool.AttachmentSaved}, "saved a.pdf (application/pdf, file " + id.String() + ")"},
+		{"Withheld", forkclitool.Attachment{FileID: &id, Name: "a.pdf", MediaType: "application/pdf", State: forkclitool.AttachmentWithheld}, "withheld a.pdf (application/pdf)"},
+		// A result from before the state existed reads as attached.
+		{"NoState", forkclitool.Attachment{FileID: &id, Name: "a.pdf", MediaType: "application/pdf"}, "attached a.pdf (application/pdf, file " + id.String() + ")"},
+		{"NoFileID", forkclitool.Attachment{Name: "a.pdf", MediaType: "application/pdf", State: forkclitool.AttachmentSaved}, "saved a.pdf (application/pdf, file unknown)"},
+	} {
+		require.Equal(t, tc.want, tc.in.Summary(), tc.name)
+	}
+
+	encoded, err := json.Marshal(forkclitool.Attachment{Name: "a.pdf", State: forkclitool.AttachmentWithheld})
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "file_id", "a withheld file sends no ID")
+}
+
 func TestValidTransition(t *testing.T) {
 	t.Parallel()
 
