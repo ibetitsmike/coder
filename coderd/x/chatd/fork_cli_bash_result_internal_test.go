@@ -120,7 +120,7 @@ func forkCLIScriptWithoutWallTime(t *testing.T, content string) string {
 
 // TestForkCLIScriptStartLevels checks that an agent that cannot parse a
 // start with a shell gets the plain start in the same call, and that the
-// turn remembers it, so a later call on the connection dials once.
+// step remembers it, so a later call on the connection dials once.
 func TestForkCLIScriptStartLevels(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
@@ -150,7 +150,7 @@ func TestForkCLIScriptStartLevels(t *testing.T) {
 
 	result = forkCLIBashResultOf(t, resp.Content)
 	require.True(t, result.Success, resp.Content)
-	require.Empty(t, result.Note, "the turn said the agent is old a second time")
+	require.Empty(t, result.Note, "the step said the agent is old a second time")
 	require.NotNil(t, result.Job)
 	require.Equal(t, forkclitool.ShellSh, result.Job.Shell)
 	require.Empty(t, testutil.RequireReceive(ctx, t, h.agent.bridge.starts).Process.Shell)

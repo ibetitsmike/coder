@@ -193,9 +193,13 @@ func forkCLIScriptDialStatus(status int) error {
 // calls as scripts. Its catalog has a builtin execute, so the shell is
 // permitted, and read_file, which the scripts call.
 type forkCLIScriptHarness struct {
-	t        *testing.T
-	agent    *forkCLIScriptAgent
-	conn     workspacesdk.AgentConn
+	t     *testing.T
+	agent *forkCLIScriptAgent
+	conn  workspacesdk.AgentConn
+	// row is the agent row the binding reports. It names no agent run, so
+	// what the calls find out stays in the step unless a test sets
+	// StartedAt.
+	row      database.WorkspaceAgent
 	chat     database.Chat
 	read     forkCLIFakeTool
 	consumer *forkCLIHookConsumer
@@ -256,7 +260,8 @@ func newForkCLIScriptHarness(
 			},
 		},
 	}
-	agentID, workspaceID := uuid.New(), uuid.New()
+	workspaceID := uuid.New()
+	h.row = database.WorkspaceAgent{ID: uuid.New()}
 	h.prepared = turnEnvironment{
 		Chat:  chat,
 		Tools: []fantasy.AgentTool{&forkCLIBashTool{}},
@@ -267,7 +272,7 @@ func newForkCLIScriptHarness(
 			script: &forkCLIScriptRuntime{Dispatcher: *d},
 		},
 		forkBinding: func(context.Context) (workspaceBinding, error) {
-			return workspaceBinding{conn: h.conn, agent: database.WorkspaceAgent{ID: agentID}, workspaceID: workspaceID}, nil
+			return workspaceBinding{conn: h.conn, agent: h.row, workspaceID: workspaceID}, nil
 		},
 	}
 	return h
@@ -705,7 +710,7 @@ func TestForkCLIScriptDial(t *testing.T) {
 
 // TestForkCLIScriptUnbridged runs bash calls on an agent that answers the
 // bridged dial with 404 or 501. A command that names `coder tool` gets a
-// note, an ordinary one does not, and later calls of the turn on the same
+// note, an ordinary one does not, and later calls of the step on the same
 // connection skip the dial. A new connection asks again.
 func TestForkCLIScriptUnbridged(t *testing.T) {
 	t.Parallel()
@@ -751,7 +756,7 @@ func TestForkCLIScriptUnbridged(t *testing.T) {
 			result = run("for f in a b; do coder tool read_file --path $f; done")
 			require.Equal(t, tc.note, result.Note)
 			counts = h.agent.counts()
-			require.Equal(t, 1, counts.dials, "a later call of the turn dialed again")
+			require.Equal(t, 1, counts.dials, "a later call of the step dialed again")
 			require.Equal(t, 3, counts.starts)
 			u, ok := h.prepared.forkCLI.script.unbridgedOn(h.conn)
 			require.True(t, ok)

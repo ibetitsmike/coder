@@ -65,7 +65,7 @@ const (
 // forkCLIStartLevel is a set of features of a process start, newest
 // first. An agent that cannot parse a bridged start closes the stream
 // before it starts anything, so the start steps down one level and is
-// tried again, and the turn remembers the level for the connection.
+// tried again, and the step remembers the level for the connection.
 type forkCLIStartLevel int
 
 const (
@@ -134,7 +134,7 @@ var forkCLIScriptDefaultLimits = forkclitool.Limits{
 
 // forkCLIScriptRuntime runs the bash calls that admitShell admits as a
 // script. Without it such a call is refused. Only tests set it. A runtime
-// belongs to one turn.
+// belongs to one step.
 type forkCLIScriptRuntime struct {
 	// Dispatcher runs the script's tool calls. The step fills in the
 	// scope, hooks and telemetry of each bash call.
@@ -148,13 +148,14 @@ type forkCLIScriptRuntime struct {
 	Journal *forkCLIJournalScope
 
 	mu sync.Mutex
-	// agents holds what the bash calls of the turn found out about each
+	// agents holds what the bash calls of the step found out about each
 	// agent connection, so later calls on the same connection skip the
-	// dial or the levels it refused. A new connection asks again.
+	// dial or the levels it refused. A new connection asks again. What
+	// holds for the agent run beyond the step is in forkCLIAgentMemory.
 	agents map[workspacesdk.AgentConn]forkCLIAgentStart
 }
 
-// forkCLIAgentStart is what a turn knows about the starts of one agent
+// forkCLIAgentStart is what a step knows about the starts of one agent
 // connection.
 type forkCLIAgentStart struct {
 	// unbridged is why the connection runs bash without the bridge, once
@@ -163,11 +164,12 @@ type forkCLIAgentStart struct {
 	probed    bool
 	// level is the newest start level the agent did not refuse.
 	level forkCLIStartLevel
-	// noted holds the job notes a bash call of the turn already showed.
+	// noted holds the job notes a bash call of the step already showed.
 	noted forkCLIJobNote
 }
 
-// forkCLIJobNote is a job note that a turn shows once per connection.
+// forkCLIJobNote is a job note that a chat shows once per agent run, or
+// once per connection in a step when the agent run is not known.
 type forkCLIJobNote uint8
 
 const (
@@ -176,7 +178,7 @@ const (
 	forkCLIJobNoteNoLog
 )
 
-// firstNote reports whether no bash call of the turn showed note n on conn
+// firstNote reports whether no bash call of the step showed note n on conn
 // yet, and records that one did. A connection that cannot be remembered
 // gets every note.
 func (r *forkCLIScriptRuntime) firstNote(conn workspacesdk.AgentConn, n forkCLIJobNote) bool {
@@ -192,7 +194,7 @@ func (r *forkCLIScriptRuntime) firstNote(conn workspacesdk.AgentConn, n forkCLIJ
 }
 
 // unbridgedOn returns why conn runs bash without the bridge, and false
-// when no bash call of the turn found out on conn.
+// when no bash call of the step found out on conn.
 func (r *forkCLIScriptRuntime) unbridgedOn(conn workspacesdk.AgentConn) (forkCLIUnbridged, bool) {
 	if !forkCLIConnKeyable(conn) {
 		return forkCLIBridged, false
@@ -433,7 +435,7 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	defer cancel()
 	starter := &forkCLIScriptStarter{
 		ctx:        ctx,
-		runtime:    st.turn.script,
+		facts:      newForkCLIAgentFacts(st.turn.script, &st.s.server.forkCLIAgents, binding, st.prepared.Chat.ID),
 		dispatcher: st.dispatcher(binding, id, call.ID),
 		ttl:        forkCLIScriptTTL(input),
 		journal:    journal,
@@ -489,8 +491,7 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	if parsed {
 		job := starter.result(ctx, binding.conn)
 		if job != nil {
-			first := func(n forkCLIJobNote) bool { return st.turn.script.firstNote(binding.conn, n) }
-			notes = append(notes, job.notes(result, first, func(name string) string {
+			notes = append(notes, job.notes(result, starter.facts.firstNote, func(name string) string {
 				return forkCLIToolRef(st.prepared, name)
 			})...)
 			if !job.shown(result) {
@@ -681,8 +682,8 @@ func (j *forkCLIBashJob) shown(result chattool.ExecuteResult) bool {
 
 // notes returns the notes of a job that ran with sh or kept less than all
 // of its output, the log of an output the result truncated, and the work
-// the job left running. first reports whether the turn has not shown a
-// note on the connection yet, and the legacy, sh and no log notes show
+// the job left running. first reports whether the chat has not shown a
+// note on the agent yet, and the legacy, sh and no log notes show
 // once, except that the lack of a log is said again for a result that
 // needs it. tool names a tool in a note.
 func (j *forkCLIBashJob) notes(result chattool.ExecuteResult, first func(forkCLIJobNote) bool, tool func(string) string) []string {
@@ -775,12 +776,13 @@ type forkCLIScriptStarter struct {
 	// the foreground threshold does not end tool access before Close. The
 	// start itself is bounded by the context execute starts the process
 	// with.
-	ctx        context.Context
-	runtime    *forkCLIScriptRuntime
+	ctx context.Context
+	// facts is what the step and the server know about the agent.
+	facts      forkCLIAgentFacts
 	dispatcher *forkCLIDispatcher
 	ttl        time.Duration
 	limits     forkclitool.Limits
-	// journal claims the script's calls. It is nil when the turn does not
+	// journal claims the script's calls. It is nil when the step does not
 	// journal them.
 	journal *forkCLIJournalScope
 
@@ -799,7 +801,8 @@ type forkCLIScriptStarter struct {
 
 // start starts the process. An agent that cannot bridge gets the process
 // without tool access, but only when that is the answer to the first
-// start, and the turn remembers it for the connection. After an error that
+// start, and the step remembers it for the connection, and the server for
+// the agent run when the binding names one. After an error that
 // leaves the start unknown it tries again with the same tool call ID, so
 // the agent either starts the process or reports the earlier start, and it
 // never starts the process another way. A refusal is not tried again: the
@@ -815,7 +818,7 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 		return workspacesdk.StartProcessResponse{}, xerrors.New("the bash call already started its process")
 	}
 	r.started = true
-	if u, ok := r.runtime.unbridgedOn(conn); ok {
+	if u, ok := r.facts.unbridged(); ok {
 		r.unbridged = u
 		return r.startPlain(ctx, conn, req)
 	}
@@ -829,7 +832,7 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 		startCtx, cancel = context.WithTimeout(ctx, forkCLIShellAsyncAfterDefault)
 		defer cancel()
 	}
-	level := r.runtime.levelOn(conn)
+	level := r.facts.level()
 	for attempt := 0; ; {
 		bridge, err := startForkCLIBridge(r.ctx, startCtx, forkCLIBridgeRequest{
 			Conn:       bridged,
@@ -849,7 +852,7 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 		var unread *forkCLIBridgeUnreadError
 		if errors.As(err, &unread) && level+1 < forkCLIStartLevels && startCtx.Err() == nil {
 			level++
-			r.runtime.rememberLevel(conn, level)
+			r.facts.rememberLevel(level)
 			r.dispatcher.Logger.Debug(r.ctx, "step down the bridged start of a bash call",
 				slog.F("process_id", r.dispatcher.Scope.ProcessID), slog.F("level", int(level)), slog.Error(err))
 			continue
@@ -858,7 +861,7 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 		switch {
 		case errors.Is(err, errForkCLIBridgeUnsupported) && attempt == 0:
 			r.unbridged = forkCLIUnbridgedOf(err)
-			r.runtime.rememberUnbridged(conn, r.unbridged)
+			r.facts.rememberUnbridged(r.unbridged)
 			return r.startPlain(ctx, conn, req)
 		case errors.Is(err, errForkCLIBridgeUnsupported), errors.Is(err, errForkCLIBridgeJournal), errors.As(err, &refusal),
 			startCtx.Err() != nil, attempt+1 >= forkCLIScriptStartAttempts:
