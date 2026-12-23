@@ -4,9 +4,9 @@ This page documents the bash and `coder tool` turns of this fork's `main`.
 It is for a user who runs Coder Agents chats, or writes skills and agent instructions for them, and wants to know how a model calls tools in such a turn and what it sees when a call fails.
 Like the other pages in `docs/fork`, it isn't in `docs/manifest.json`.
 
-This mode isn't on yet.
-No server turns it on until fork issue #729 adds the switch, so every chat still gets the flat list of tools.
-The code and the prompt that this page describes are on `main` so that they can be tested before then.
+Every chat runs bash turns, except a computer-use chat, which keeps the flat list of tools.
+A step that a server from before this mode wrote with a flat tool call runs that call once with the flat tools, and the next step is a bash turn.
+Provider web search isn't offered in root chats or child chats, and there is no opt-out.
 
 ## What the model sees
 

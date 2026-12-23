@@ -88,6 +88,9 @@ type turnEnvironment struct {
 	forkSchemaNotice string
 	forkCLI          *forkCLITurn
 	forkBinding      func(context.Context) (workspaceBinding, error)
+	// forkMCPSources names the source of the inline and internal MCP
+	// servers of the step, for the CLI catalog.
+	forkMCPSources map[uuid.UUID]forkCLISource
 
 	cleanup func()
 }
@@ -878,7 +881,7 @@ func (p *Server) buildTurnEnvironment(
 	// Append sources in trust order so less trusted tools cannot replace
 	// trusted tools: built-in, internal, admin, workspace, then inline.
 	// Apply the plan-mode filter after all sources join.
-	forkSchemaNotice := p.forkAdaptMCPSchemas(ctx, logger, resolved, &mcpTools, &workspaceMCPTools, &inlineMCPTools)
+	forkSchemaNotice := p.forkAdaptMCPSchemas(ctx, logger, chat, resolved, &mcpTools, &workspaceMCPTools, &inlineMCPTools)
 	tools = mcpclient.AppendTools(ctx, logger, tools, internalMCPTools)
 	// Exclude rejected tools from deferral so a name collision cannot
 	// hide the winning tool through the rejected tool's deferral policy.
@@ -919,7 +922,7 @@ func (p *Server) buildTurnEnvironment(
 			logger.Debug(ctx, "skipping dynamic tools: caller-supplied tools are disabled on this deployment")
 		}
 	} else {
-		tools, dynamicToolNames, err = appendDynamicTools(ctx, logger, tools, chat.DynamicTools, currentPlanMode, chat.Mode, p.reservedDynamicToolNames())
+		tools, dynamicToolNames, err = appendDynamicTools(ctx, logger, tools, chat.DynamicTools, currentPlanMode, chat.Mode, p.forkCLIReserveBash(p.reservedDynamicToolNames()))
 		if err != nil {
 			return turnEnvironment{}, err
 		}
@@ -1145,6 +1148,7 @@ func (p *Server) buildTurnEnvironment(
 		Debug:            debug,
 		forkSchemaNotice: forkSchemaNotice,
 		forkBinding:      workspaceCtx.getWorkspaceBinding,
+		forkMCPSources:   forkCLIMCPSources(inlineMCPServers, internalMCPServers),
 		cleanup:          cleanup,
 	})
 }
