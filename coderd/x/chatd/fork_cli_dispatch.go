@@ -276,6 +276,9 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 		return forkCLIOutcome{Result: result, claimed: out.claimed}
 	}
 	tool := entry.Tool
+	// ctxEnded is set when the call ends because its context ended, before
+	// it started or while it ran.
+	var ctxEnded bool
 	var claimed *forkCLIJournalClaim
 	if journal != nil {
 		claim, final, dispatched := journal.begin(ctx, inv)
@@ -294,8 +297,16 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 		ctx = claim.ctx
 		out.claimed = true
 		claimed = claim
-		// Registered before the slot settles, so it runs after.
-		defer func() { out.Result = claim.finish(out.Result, out.userResult) }()
+		// Registered before the slot settles, so it runs after. A replay
+		// safe call that stopped because its task reruns stays open, so the
+		// rerun runs it again.
+		defer func() {
+			if ctxEnded && claim.releasable() {
+				claim.release()
+				return
+			}
+			out.Result = claim.finish(out.Result, out.userResult)
+		}()
 	}
 	// A call that failed the turn reads the same on every attempt and keeps
 	// none of the raw error, which may hold hook output.
@@ -333,6 +344,7 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 	}
 
 	canceled := func() forkCLIOutcome {
+		ctxEnded = true
 		return fail(forkclitool.CallCanceled, forkclitool.ErrorCanceled, "the call was canceled before it started")
 	}
 	if ctx.Err() != nil {
@@ -366,6 +378,7 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 		status := forkclitool.CallError
 		if refusal.Code == forkclitool.ErrorCanceled {
 			status = forkclitool.CallCanceled
+			ctxEnded = true
 		}
 		refused := fail(status, refusal.Code, refusal.Message)
 		refused.HookResults = out.HookResults
@@ -401,6 +414,7 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 		}
 		if run.err != nil {
 			if run.started {
+				ctxEnded = true
 				out.Result = result
 				out.Result.Status = forkclitool.CallUncertain
 				out.Result.Error = forkclitool.NewError(forkclitool.ErrorUncertain, "the call was canceled after it started")
