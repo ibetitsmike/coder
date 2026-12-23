@@ -143,6 +143,10 @@ On such an agent the server still runs one literal `coder tool` command without 
 That covers a tool call with inline flags or `--json '<object>'`, `coder tool list`, `coder tool whoami` and `--help`.
 Input from `@file` or `--json -` needs a script, so it doesn't work there.
 
+When the workspace agent reports macOS or Windows, the model's guidance and the bash description say so before the first call.
+They ask for one `coder tool` command per bash call and show no `coder tool` inside a script, a pipe or `@file`.
+An agent that reports no platform keeps the usual guidance, and the bash result note still says why a script failed.
+
 ## Failure recovery
 
 `coder tool` sends a call that the bridge didn't run up to 3 times, with a wait that starts at 250&nbsp;ms and doubles.

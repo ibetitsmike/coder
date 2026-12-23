@@ -163,23 +163,33 @@ func TestForkCLIPromptGuidance(t *testing.T) {
 			}).snapshot()
 			require.NoError(t, err)
 			for _, shell := range []forkCLIShellState{forkCLIShellReady, forkCLIShellStopped, forkCLIShellDetached} {
-				guidance, addendum := forkCLIGuidance(snap, shell)
-				require.NotEmpty(t, guidance, "every turn of these chats has bash")
-				requireForkCLIGuidanceRuns(t, env, snap, shell, guidance, addendum)
-				for _, tool := range tc.want {
-					require.Contains(t, guidance+addendum, "coder tool "+tool+" ", "%s, shell %v", tool, shell)
-				}
-				for _, tool := range tc.noShell {
-					if shell != forkCLIShellReady {
-						require.Contains(t, addendum, "coder tool "+tool+" ", "%s, shell %v", tool, shell)
+				bridged, bridgedAddendum := forkCLIGuidance(snap, shell, "")
+				for _, agentOS := range []string{"linux", "darwin", "windows", ""} {
+					guidance, addendum := forkCLIGuidance(snap, shell, agentOS)
+					require.NotEmpty(t, guidance, "every turn of these chats has bash")
+					if agentOS == "linux" || agentOS == "" || shell != forkCLIShellReady || !snap.permitsShell() {
+						require.Equal(t, bridged, guidance, "%s, shell %v", agentOS, shell)
+						require.Equal(t, bridgedAddendum, addendum, "%s, shell %v", agentOS, shell)
 					}
-				}
-				for _, tool := range tc.ready {
-					if shell == forkCLIShellReady {
-						require.Contains(t, guidance, "coder tool "+tool+" ", "%s, shell %v", tool, shell)
+					requireForkCLIGuidanceRuns(t, env, snap, shell, agentOS, guidance, addendum)
+					for _, tool := range tc.want {
+						require.Contains(t, guidance+addendum, "coder tool "+tool+" ", "%s, %s, shell %v", tool, agentOS, shell)
 					}
+					for _, tool := range tc.noShell {
+						if shell != forkCLIShellReady {
+							require.Contains(t, addendum, "coder tool "+tool+" ", "%s, %s, shell %v", tool, agentOS, shell)
+						}
+					}
+					for _, tool := range tc.ready {
+						if shell == forkCLIShellReady && (agentOS == "linux" || agentOS == "") {
+							require.Contains(t, guidance, "coder tool "+tool+" ", "%s, %s, shell %v", tool, agentOS, shell)
+						}
+					}
+					if tc.name == "AttachedRoot" && agentOS == "darwin" && shell == forkCLIShellReady {
+						t.Logf("darwin guidance:\n%s", guidance)
+					}
+					t.Logf("%s, shell %v: %d bytes", agentOS, shell, len(guidance)+len(addendum))
 				}
-				t.Logf("shell %v: %d bytes", shell, len(guidance)+len(addendum))
 			}
 		})
 	}
@@ -187,7 +197,7 @@ func TestForkCLIPromptGuidance(t *testing.T) {
 
 // requireForkCLIGuidanceRuns checks that every coder tool command of the
 // guidance runs in the turn as written, with its placeholders filled.
-func requireForkCLIGuidanceRuns(t *testing.T, env turnEnvironment, snap *forkCLISnapshot, shell forkCLIShellState, guidance, addendum string) {
+func requireForkCLIGuidanceRuns(t *testing.T, env turnEnvironment, snap *forkCLISnapshot, shell forkCLIShellState, agentOS, guidance, addendum string) {
 	t.Helper()
 	listed := make(map[string]bool)
 	var names []string
@@ -197,9 +207,17 @@ func requireForkCLIGuidanceRuns(t *testing.T, env turnEnvironment, snap *forkCLI
 	}
 	sort.Strings(names)
 	hasShell := shell == forkCLIShellReady && snap.permitsShell()
+	noBridge := forkCLINoBridgePlatform(snap, shell, agentOS) != ""
+	scripts := hasShell && !noBridge
 	text := guidance + "\n" + addendum
 	require.Less(t, len(text), forkCLIGuidanceMaxBytes)
-	require.Equal(t, hasShell, strings.Contains(guidance, "does not see a `cd`"))
+	require.Equal(t, scripts, strings.Contains(guidance, "does not see a `cd`"))
+	require.Equal(t, hasShell && !scripts && len(names) > 0, strings.Contains(guidance, "one `coder tool` command per bash call"))
+	if !scripts {
+		for _, script := range []string{"`--json @file`", "reads stdin", "inside scripts and pipes"} {
+			require.NotContains(t, text, script, "%s, shell %v", agentOS, shell)
+		}
+	}
 	require.Equal(t, !hasShell && len(names) > 0, addendum != "")
 
 	matches := forkCLIGuidanceCommand.FindAllStringSubmatch(text, -1)
@@ -226,14 +244,18 @@ func requireForkCLIGuidanceRuns(t *testing.T, env turnEnvironment, snap *forkCLI
 			want = want && hasShell && listed["process_output"]
 		}
 		if tool == attachFileToolName {
-			want = want && hasShell
+			want = want && scripts
 		}
-		require.Equal(t, want, shown, "%s, shell %v", tool, shell)
+		require.Equal(t, want, shown, "%s, %s, shell %v", tool, agentOS, shell)
 	}
 
 	for _, command := range commands {
 		call, err := forkCLICheckCommand(env, snap, shell, command)
 		require.NoError(t, err, "shell %v", shell)
+		if noBridge {
+			decision := snap.admitShell(shell, forkCLIShellInput{Command: command, Description: "test"})
+			require.NotEqual(t, forkCLIForegroundScript, decision.Kind, "%s runs in a script on %s", command, agentOS)
+		}
 		if command == forkCLILongPromptExample {
 			var input spawnAgentArgs
 			require.NoError(t, json.Unmarshal(call.Input, &input))
@@ -403,8 +425,9 @@ func TestForkCLIPromptLongExampleBash(t *testing.T) {
 }
 
 // TestForkCLIPromptWithGuidance checks that the guidance goes into the
-// prompt and into the compaction prompt, and that a turn without a
-// snapshot keeps its prompt.
+// prompt and into the compaction prompt, that a turn without a snapshot
+// keeps its prompt, and that only a ready shell on an agent without the
+// tool bridge changes the bash description.
 func TestForkCLIPromptWithGuidance(t *testing.T) {
 	t.Parallel()
 	f := newAgentDefinitionsFixture(t, codersdk.Experiments{codersdk.ExperimentForkAgentDefinitions},
@@ -428,7 +451,7 @@ func TestForkCLIPromptWithGuidance(t *testing.T) {
 	require.Same(t, compaction, same.Compaction)
 
 	got := forkCLIWithGuidance(env, &forkCLITurn{snap: snap, shell: forkCLIShellStopped})
-	guidance, addendum := forkCLIGuidance(snap, forkCLIShellStopped)
+	guidance, addendum := forkCLIGuidance(snap, forkCLIShellStopped, "")
 	require.NotEmpty(t, addendum)
 	require.Contains(t, forkCLISystemText(prompt), workspaceAttachedAwareness)
 	for _, messages := range [][]fantasy.Message{got.Prompt, got.Compaction.Options.Messages} {
@@ -444,6 +467,25 @@ func TestForkCLIPromptWithGuidance(t *testing.T) {
 	require.NotSame(t, compaction, got.Compaction)
 	require.Equal(t, prompt, compaction.Options.Messages, "the compaction of the source env is not changed")
 	require.Equal(t, len(prompt)+2, len(got.Prompt))
+
+	bash := &forkCLIBashTool{}
+	tooled := env
+	tooled.Tools = []fantasy.AgentTool{bash}
+	mac := forkCLIWithGuidance(tooled, &forkCLITurn{snap: snap, shell: forkCLIShellReady, agentOS: "darwin"})
+	require.Len(t, mac.Tools, 1)
+	require.NotSame(t, bash, mac.Tools[0])
+	require.Contains(t, mac.Tools[0].Info().Description, "on this macOS agent, so run one `coder tool` command per bash call")
+	require.NotContains(t, bash.Info().Description, "macOS", "the source tool is not changed")
+	require.Contains(t, forkCLISystemText(mac.Prompt), "This workspace agent runs on macOS")
+	for _, turn := range []*forkCLITurn{
+		{snap: snap, shell: forkCLIShellReady, agentOS: "linux"},
+		{snap: snap, shell: forkCLIShellReady},
+		{snap: snap, shell: forkCLIShellStopped, agentOS: "darwin"},
+	} {
+		kept := forkCLIWithGuidance(tooled, turn)
+		require.Same(t, bash, kept.Tools[0], "%q, shell %v", turn.agentOS, turn.shell)
+		require.NotContains(t, forkCLISystemText(kept.Prompt), "This workspace agent runs on")
+	}
 }
 
 // TestForkCLIPromptRewriteSources checks that the old text of each rewrite
