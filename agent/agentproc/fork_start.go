@@ -27,6 +27,7 @@ func (f forkLaunch) apply(cmd *exec.Cmd) {
 	}
 	if f.job != nil {
 		f.job.attach(cmd)
+		f.job.attachLog(cmd)
 	}
 }
 
@@ -36,6 +37,9 @@ func (f forkLaunch) start(cmd *exec.Cmd) error {
 	err := cmd.Start()
 	if f.job != nil {
 		f.job.started(err)
+		if err != nil {
+			f.job.log.remove()
+		}
 	}
 	return err
 }

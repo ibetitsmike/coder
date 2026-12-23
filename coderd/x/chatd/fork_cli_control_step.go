@@ -71,7 +71,8 @@ func (s *taskStarter) forkExecuteCLIControl(
 	turn := prepared.forkCLI
 	if turn == nil || turn.control == nil || len(decision.localToolCalls) != 1 ||
 		decision.localToolCalls[0].ToolName != forkCLIBashToolName || !forkCLITurnHasBash(prepared) ||
-		turn.isScriptCall(decision.localToolCalls[0]) || turn.isLiteralCall(decision.localToolCalls[0]) {
+		turn.isScriptCall(decision.localToolCalls[0]) || turn.isLiteralCall(decision.localToolCalls[0]) ||
+		turn.isDiscoveryCall(decision.localToolCalls[0]) {
 		return false, nil
 	}
 	call := decision.localToolCalls[0]
