@@ -163,9 +163,11 @@ func (s *taskStarter) forkAdmitCLIStep(
 			}
 		}
 		// A literal, bootstrap or discovery call runs inside the step beside
-		// its siblings. A control action ends or changes the turn, so it runs
-		// alone.
-		stepped := discovery || server && (decision.Kind == forkCLIForegroundLiteral || decision.Kind == forkCLIForegroundBootstrap)
+		// its siblings, and so does a control action that steppedControl
+		// admits. Any other control action ends or changes the turn, so it
+		// runs alone, and only that call is refused.
+		stepped := discovery || server && (decision.Kind == forkCLIForegroundLiteral ||
+			decision.Kind == forkCLIForegroundBootstrap || turn.snap.steppedControl(decision))
 		if len(pending) > 1 && !script && !stepped {
 			side := "client"
 			if server {
