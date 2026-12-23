@@ -508,7 +508,8 @@ func (p *Server) promptViewTool(chat database.Chat, policy *customAgentToolPolic
 // itself unchanged. pending is the tail the turn appends after messages. Its
 // media counts toward the byte budget, and limitViewedImages does not change it.
 // An attach_file result that forkResultMedia delivered as media counts as a
-// viewed image, with its own notes.
+// viewed image, with its own notes, and so does an image that it delivered
+// in a bash media message.
 func limitViewedImages(messages, pending []fantasy.Message, model *chatprovider.Model) []fantasy.Message {
 	return limitPromptImages(messages, pending, model, viewImageToolName)
 }
@@ -526,9 +527,11 @@ func limitPromptImages(messages, pending []fantasy.Message, model *chatprovider.
 	// Other media, such as computer screenshots and attachments, stays in
 	// the prompt, so it takes its share of the byte budget first, and so does
 	// the media of the pending tail.
+	// A file part of a bash media message counts as an attached image.
 	type position struct {
 		i, j int
 		tool string
+		file bool
 	}
 	var results []position
 	otherBytes, otherImages := 0, 0
@@ -541,6 +544,10 @@ func limitPromptImages(messages, pending []fantasy.Message, model *chatprovider.
 				continue
 			}
 			if file, ok := part.(fantasy.FilePart); ok {
+				if i < n && forkBashMediaMessage(msg) {
+					results = append(results, position{i, j, forkAttachFileToolName, true})
+					continue
+				}
 				otherBytes += len(file.Data)
 				if strings.HasPrefix(file.MediaType, "image/") {
 					otherImages++
@@ -553,7 +560,7 @@ func limitPromptImages(messages, pending []fantasy.Message, model *chatprovider.
 			}
 			media, isMedia := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentMedia](result.Output)
 			if tool := callTools[result.ToolCallID]; i < n && ((viewTool != "" && tool == viewTool) || (tool == forkAttachFileToolName && isMedia)) {
-				results = append(results, position{i, j, tool})
+				results = append(results, position{i, j, tool, false})
 			} else if isMedia {
 				otherBytes += base64DecodedLen(media.Data)
 				if strings.HasPrefix(media.MediaType, "image/") {
@@ -568,12 +575,21 @@ func limitPromptImages(messages, pending []fantasy.Message, model *chatprovider.
 	kept, keptBytes := 0, otherBytes
 	for k := len(results) - 1; k >= 0; k-- {
 		i, j, tool := results[k].i, results[k].j, results[k].tool
-		result, _ := toolResultPartOf(messages[i].Content[j])
-		media, ok := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentMedia](result.Output)
-		if !ok {
-			continue
+		var result fantasy.ToolResultPart
+		var media fantasy.ToolResultOutputContentMedia
+		var size int
+		if results[k].file {
+			file, _ := messages[i].Content[j].(fantasy.FilePart)
+			size = len(file.Data)
+		} else {
+			var ok bool
+			result, _ = toolResultPartOf(messages[i].Content[j])
+			media, ok = fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentMedia](result.Output)
+			if !ok {
+				continue
+			}
+			size = base64DecodedLen(media.Data)
 		}
-		size := base64DecodedLen(media.Data)
 		attached := tool == forkAttachFileToolName
 		var note string
 		switch {
@@ -593,7 +609,6 @@ func limitPromptImages(messages, pending []fantasy.Message, model *chatprovider.
 		if media.Text != "" {
 			note += "\n\n" + media.Text
 		}
-		result.Output = fantasy.ToolResultOutputContentText{Text: note}
 		if out == nil {
 			out = slices.Clone(messages)
 		}
@@ -601,6 +616,11 @@ func limitPromptImages(messages, pending []fantasy.Message, model *chatprovider.
 			out[i].Content = slices.Clone(messages[i].Content)
 			cloned[i] = true
 		}
+		if results[k].file {
+			out[i].Content[j] = fantasy.TextPart{Text: note}
+			continue
+		}
+		result.Output = fantasy.ToolResultOutputContentText{Text: note}
 		out[i].Content[j] = result
 	}
 	if out == nil {

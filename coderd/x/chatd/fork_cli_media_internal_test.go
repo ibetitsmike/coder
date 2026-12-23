@@ -265,6 +265,35 @@ func TestForkCLIMediaAttachFile(t *testing.T) {
 			})
 		}
 	})
+
+	// The calls of one bash call store at most forkCLIBashMaxFiles. A call
+	// over the bound is refused and stores no file.
+	t.Run("FileCap", func(t *testing.T) {
+		t.Parallel()
+		p := newParity(t)
+		var slots forkCLIFileSlots
+		attach := func() forkCLIOutcome {
+			inv := forkCLITestCallID(p.attachID(), `{"path":"`+forkCLIMediaReport+`"}`)
+			inv.Files = &slots
+			return p.dispatch(t, inv)
+		}
+		for range forkCLIBashMaxFiles {
+			out := attach()
+			require.NoError(t, out.Err)
+			require.Equal(t, forkclitool.CallCompleted, out.Result.Status, out.Result.Error)
+			require.Len(t, out.Result.Attachments, 1)
+		}
+		out := attach()
+		require.NoError(t, out.Err)
+		requireForkCLIError(t, out, forkclitool.CallError, forkclitool.ErrorToolFailed)
+		require.Equal(t, errForkCLIFileCap.Error(), out.Result.Error.Message)
+		require.Empty(t, out.Result.Attachments)
+		require.Len(t, p.files(t), forkCLIBashMaxFiles, "a call over the bound stores no file")
+
+		// A call of another bash call has its own bound.
+		other := p.dispatch(t, forkCLITestCallID(p.attachID(), `{"path":"`+forkCLIMediaReport+`"}`))
+		require.Equal(t, forkclitool.CallCompleted, other.Result.Status, other.Result.Error)
+	})
 }
 
 // TestForkCLIMediaSecretWithheld runs attach_file in a chat with a secret

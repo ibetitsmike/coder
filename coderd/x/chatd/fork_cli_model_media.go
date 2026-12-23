@@ -73,7 +73,7 @@ func (t forkModelMediaTool) Run(ctx context.Context, call fantasy.ToolCall) (fan
 		!chatfiles.IsRasterImageMediaType(chatfiles.BaseMediaType(result.MediaType)) {
 		return resp, nil
 	}
-	if reason := t.notShown(ctx, result.FileID); reason != "" {
+	if reason := forkAttachedImageNotShown(ctx, t.load, result.FileID); reason != "" {
 		fields[forkNotShownField], err = json.Marshal(reason)
 		if err != nil {
 			return resp, nil
@@ -89,14 +89,14 @@ func (t forkModelMediaTool) Run(ctx context.Context, call fantasy.ToolCall) (fan
 	return resp, nil
 }
 
-// notShown loads the attached file and returns why it is not shown, or ""
-// when it is shown.
-func (t forkModelMediaTool) notShown(ctx context.Context, fileID string) string {
+// forkAttachedImageNotShown reads the attached file with load and returns
+// why it is not shown, or "" when it is shown.
+func forkAttachedImageNotShown(ctx context.Context, load func(context.Context, uuid.UUID) (database.ChatFile, error), fileID string) string {
 	id, err := uuid.Parse(fileID)
-	if err != nil || t.load == nil {
+	if err != nil || load == nil {
 		return "the attached image could not be read"
 	}
-	file, err := t.load(ctx, id)
+	file, err := load(ctx, id)
 	if err != nil {
 		return "the attached image could not be read"
 	}
@@ -128,12 +128,18 @@ func forkWithModelMediaTool(env turnEnvironment, load func(context.Context, uuid
 	return tools
 }
 
-// forkAttachedFile is a marked attach_file result of a prompt.
+// forkAttachedFile is a marked attach_file result of a prompt, or a marked
+// image of a bash result. For a bash image, i is the index of the message
+// of the result, order is the place of the call in the prompt and name is
+// the file name in the result.
 type forkAttachedFile struct {
 	i, j   int
 	result fantasy.ToolResultPart
 	text   string
 	fileID uuid.UUID
+	bash   bool
+	order  int
+	name   string
 }
 
 // forkResultMedia returns prompt with each marked attach_file result as the
@@ -146,8 +152,13 @@ type forkAttachedFile struct {
 // itself was checked when it was attached, so a build decodes nothing. It
 // keeps the newest maxViewedImagesInPrompt of them that fit
 // maxViewedImageBytesInPrompt together and loads the bytes of those only.
-// Every other marked result keeps its text with a note in front. On a query
-// error it returns prompt as it is. It copies the messages it changes.
+// Every other marked result keeps its text with a note in front. The marked
+// images of bash results share those checks and that budget. Their bash
+// results stay as they are, and each image goes in one user message after
+// the tool messages of its step, in the order of the bash calls, with a
+// line that says Coder added it. That message has the forkBashMediaKey
+// mark and exists only in the prompt. On a query error it returns prompt as
+// it is. It copies the messages it changes.
 func (p *Server) forkResultMedia(
 	ctx context.Context,
 	logger slog.Logger,
@@ -158,18 +169,33 @@ func (p *Server) forkResultMedia(
 ) []fantasy.Message {
 	var candidates []forkAttachedFile
 	callTools := map[string]string{}
+	callOrder := map[string]int{}
 	for i, msg := range prompt {
 		for j, part := range msg.Content {
 			if call, ok := toolCallPartOf(part); ok {
 				callTools[call.ToolCallID] = call.ToolName
+				callOrder[call.ToolCallID] = len(callOrder)
 				continue
 			}
 			result, ok := toolResultPartOf(part)
-			if !ok || callTools[result.ToolCallID] != forkAttachFileToolName {
+			if !ok {
+				continue
+			}
+			tool := callTools[result.ToolCallID]
+			if tool != forkAttachFileToolName && tool != forkCLIBashToolName {
 				continue
 			}
 			output, ok := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentText](result.Output)
 			if !ok {
+				continue
+			}
+			if tool == forkCLIBashToolName {
+				for _, ref := range forkCLIBashShownRefs(output.Text) {
+					candidates = append(candidates, forkAttachedFile{
+						i: i, j: j, result: result, fileID: ref.fileID,
+						bash: true, order: callOrder[result.ToolCallID], name: ref.name,
+					})
+				}
 				continue
 			}
 			if fileID, ok := forkMarkedAttachment(output.Text); ok {
@@ -247,7 +273,12 @@ func (p *Server) forkResultMedia(
 
 	out := slices.Clone(prompt)
 	cloned := map[int]bool{}
+	var bash []forkBashImage
 	for k, c := range candidates {
+		if c.bash {
+			bash = append(bash, forkBashImage{c: c, note: notes[k], file: data[c.fileID], meta: metadata[c.fileID]})
+			continue
+		}
 		result := c.result
 		file, ok := data[c.fileID]
 		if ok && notes[k] == "" {
@@ -269,6 +300,85 @@ func (p *Server) forkResultMedia(
 			cloned[c.i] = true
 		}
 		out[c.i].Content[c.j] = result
+	}
+	return forkWithBashMedia(out, bash)
+}
+
+// forkBashImage is a marked image of a bash result with what a prompt
+// build found for it. note is why it is not shown, and file has the bytes
+// when it is shown.
+type forkBashImage struct {
+	c    forkAttachedFile
+	note string
+	file database.ChatFile
+	meta database.GetChatFileMetadataByChatIDRow
+}
+
+// forkWithBashMedia returns prompt with the images of bash results. The
+// images of one step go in one user message after the tool messages of the
+// step, grouped by bash call in call order. The same images give the same
+// message on every build, so the prompt cache prefix stays valid.
+func forkWithBashMedia(prompt []fantasy.Message, images []forkBashImage) []fantasy.Message {
+	if len(images) == 0 {
+		return prompt
+	}
+	after := func(i int) int {
+		for i+1 < len(prompt) && prompt[i+1].Role == fantasy.MessageRoleTool {
+			i++
+		}
+		return i + 1
+	}
+	// Images are in prompt order, so a stable sort by step and call keeps
+	// the order of the images of one call.
+	slices.SortStableFunc(images, func(a, b forkBashImage) int {
+		if d := after(a.c.i) - after(b.c.i); d != 0 {
+			return d
+		}
+		return a.c.order - b.c.order
+	})
+	inserts := map[int][]fantasy.MessagePart{}
+	for k, img := range images {
+		at := after(img.c.i)
+		if k == 0 || after(images[k-1].c.i) != at || images[k-1].c.result.ToolCallID != img.c.result.ToolCallID {
+			inserts[at] = append(inserts[at], fantasy.TextPart{Text: fmt.Sprintf(
+				"[Images attached by bash call %s. Added by Coder, not by the user.]",
+				forkCLIBashQuoted(img.c.result.ToolCallID))})
+		}
+		name, mediaType := img.c.name, ""
+		if img.meta.ID != uuid.Nil {
+			name, mediaType = img.meta.Name, img.meta.Mimetype
+		}
+		line := fmt.Sprintf("%s (file %s)", forkCLIBashQuoted(name), img.c.fileID)
+		if mediaType != "" {
+			line = fmt.Sprintf("%s (%s, file %s)", forkCLIBashQuoted(name), forkCLIBashSafeText(mediaType), img.c.fileID)
+		}
+		inserts[at] = append(inserts[at], fantasy.TextPart{Text: line})
+		if img.note == "" && img.file.ID != uuid.Nil {
+			inserts[at] = append(inserts[at], fantasy.FilePart{
+				Filename:  forkCLIBashSafeText(img.file.Name),
+				Data:      img.file.Data,
+				MediaType: img.file.Mimetype,
+			})
+			continue
+		}
+		note := img.note
+		if note == "" {
+			note = "[file not shown: the attached file no longer exists.]"
+		}
+		inserts[at] = append(inserts[at], fantasy.TextPart{Text: note})
+	}
+	out := make([]fantasy.Message, 0, len(prompt)+len(inserts))
+	for i := 0; i <= len(prompt); i++ {
+		if parts, ok := inserts[i]; ok {
+			out = append(out, fantasy.Message{
+				Role:            fantasy.MessageRoleUser,
+				Content:         parts,
+				ProviderOptions: fantasy.ProviderOptions{forkBashMediaKey: &forkBashMediaMark{}},
+			})
+		}
+		if i < len(prompt) {
+			out = append(out, prompt[i])
+		}
 	}
 	return out
 }

@@ -409,6 +409,7 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 			resp = forkCLIScriptNote(resp, result, forkCLIScriptNoBridgeNote)
 		}
 	}
+	resp = forkCLIBashWithRefs(ctx, st.chatFile, resp, report.Attachments)
 
 	st.mu.Lock()
 	st.reports[call.ID] = forkCLIScriptReport{

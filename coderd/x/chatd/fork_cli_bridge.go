@@ -102,7 +102,10 @@ type forkCLIBridgeReport struct {
 	HookResults []*chathooks.Result
 	Usage       forkCLIScopeUsage
 	// Err is the first error that failed the turn.
-	Err          error
+	Err error
+	// Attachments are the files that the calls stored, in the order the
+	// calls ended.
+	Attachments  []forkclitool.Attachment
 	touchedPaths []string
 }
 
@@ -147,6 +150,8 @@ type forkCLIBridge struct {
 	tombOrder   []uuid.UUID
 	hookResults []*chathooks.Result
 	touched     []string
+	attachments []forkclitool.Attachment
+	files       forkCLIFileSlots
 }
 
 // startForkCLIBridge starts the bash process on the agent and, when the
@@ -384,6 +389,7 @@ func (b *forkCLIBridge) Close() forkCLIBridgeReport {
 		HookResults:  slices.Clone(b.hookResults),
 		Usage:        usage,
 		Err:          b.coord.Err(),
+		Attachments:  slices.Clone(b.attachments),
 		touchedPaths: slices.Clone(b.touched),
 	}
 }
@@ -545,7 +551,7 @@ func (b *forkCLIBridge) admitCall(req forkclitool.CallRequest) (func() (any, *fo
 		}, nil
 	}
 	b.callCount++
-	inv := forkCLIInvocation{RequestID: req.RequestID, ToolID: req.ToolID, Input: req.Input, NoAttach: req.NoAttach}
+	inv := forkCLIInvocation{RequestID: req.RequestID, ToolID: req.ToolID, Input: req.Input, NoAttach: req.NoAttach, Files: &b.files}
 	if b.tombstones[req.RequestID] {
 		return nil, forkclitool.CallResult{
 			Version:   forkclitool.Version,
@@ -575,6 +581,7 @@ func (b *forkCLIBridge) admitCall(req forkclitool.CallRequest) (func() (any, *fo
 				out.Result.Error = forkclitool.NewError(forkclitool.ErrorTimeout, "the call timed out after it started; its effects may already have happened")
 			}
 		}
+		attachments := out.Result.Attachments
 		if !b.full {
 			out.Result = forkCLISummarizedResult(out.Result)
 		}
@@ -592,6 +599,7 @@ func (b *forkCLIBridge) admitCall(req forkclitool.CallRequest) (func() (any, *fo
 		b.mu.Lock()
 		b.hookResults = append(b.hookResults, out.HookResults...)
 		b.touched = append(b.touched, out.touchedPaths...)
+		b.attachments = append(b.attachments, attachments...)
 		if call != nil {
 			call.status = out.Result.Status
 			close(call.done)

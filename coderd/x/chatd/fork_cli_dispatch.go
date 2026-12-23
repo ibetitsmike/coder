@@ -99,6 +99,9 @@ type forkCLIInvocation struct {
 	// NoAttach is the call's --no-attach: the files the tool stores are
 	// saved to the chat and not shown to the model.
 	NoAttach bool
+	// Files bounds the files that the calls of one bash call store. It is
+	// nil for a call with no bound.
+	Files *forkCLIFileSlots
 }
 
 type forkCLIOutcome struct {
@@ -364,7 +367,7 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 		return refused
 	}
 	var content []fantasy.Content
-	media := &forkCLIMedia{requestID: inv.RequestID, noAttach: inv.NoAttach, keyMissing: d.fileKeyMissing}
+	media := &forkCLIMedia{requestID: inv.RequestID, noAttach: inv.NoAttach, files: inv.Files, keyMissing: d.fileKeyMissing}
 	if admission.halted != nil {
 		content = []fantasy.Content{*admission.halted}
 	} else {
