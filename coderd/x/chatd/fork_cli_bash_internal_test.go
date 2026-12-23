@@ -18,6 +18,7 @@ import (
 
 	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
@@ -246,7 +247,9 @@ func newForkCLIScriptHarness(
 }
 
 func (h *forkCLIScriptHarness) step(ctx context.Context, calls ...fantasy.ToolCallContent) context.Context {
-	return h.s.forkCLIScriptContext(ctx, chatWorkerTaskStartInput{ChatID: h.chat.ID}, h.prepared, generationDecision{localToolCalls: calls})
+	stepCtx, end := h.s.forkCLIScriptContext(ctx, nil, chatWorkerTaskStartInput{ChatID: h.chat.ID}, h.prepared, generationDecision{localToolCalls: calls}, generationAttempt{}, calls)
+	h.t.Cleanup(end)
+	return stepCtx
 }
 
 // run runs a bash call of the step as the tool loop does, with id as the
@@ -689,13 +692,13 @@ func TestForkCLIScriptUnbridged(t *testing.T) {
 			name:      "Outdated",
 			status:    http.StatusNotFound,
 			unbridged: forkCLIUnbridgedOutdated,
-			note:      "`coder tool` does not work inside a script on this workspace agent. A restart of the workspace updates the agent.",
+			note:      "`coder tool` does not work inside a script on this workspace agent. A restart of the workspace updates the agent." + forkCLIScriptLiteralHint,
 		},
 		{
 			name:      "Platform",
 			status:    http.StatusNotImplemented,
 			unbridged: forkCLIUnbridgedPlatform,
-			note:      "`coder tool` does not work inside a script on this workspace agent, because its platform does not support it.",
+			note:      "`coder tool` does not work inside a script on this workspace agent, because its platform does not support it." + forkCLIScriptLiteralHint,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1023,7 +1026,9 @@ func TestForkCLIScriptCancel(t *testing.T) {
 			return workspacesdk.ProcessOutputResponse{Output: "partial", ExitCode: forkCLIScriptExit(137), Canceled: true}, nil
 		}
 
-		resp, err := h.s.forkCLICancelToolCall(ctx, h.agent, h.chat, id, forkCLIBashToolName)
+		h.s.opts.Store, _ = dbtestutil.NewDB(t)
+
+		resp, err := h.s.forkCLICancelToolCall(ctx, h.agent, h.chat, 1, forkCLIScriptCancelCall(t), id)
 
 		require.NoError(t, err)
 		result := forkCLIScriptExecuteResult(t, resp)
@@ -1040,8 +1045,9 @@ func TestForkCLIScriptCancel(t *testing.T) {
 		ctx := testutil.Context(t, testutil.WaitLong)
 		h := newForkCLIScriptHarness(t, nil, nil)
 		h.s.server.forkCLITurnSource = source
+		h.s.opts.Store, _ = dbtestutil.NewDB(t)
 
-		_, err := h.s.forkCLICancelToolCall(ctx, h.agent, h.chat, uuid.New(), forkCLIBashToolName)
+		_, err := h.s.forkCLICancelToolCall(ctx, h.agent, h.chat, 1, forkCLIScriptCancelCall(t), uuid.New())
 
 		require.ErrorContains(t, err, "the agent has no process for the bash call")
 		counts := h.agent.counts()
@@ -1054,11 +1060,17 @@ func TestForkCLIScriptCancel(t *testing.T) {
 		ctx := testutil.Context(t, testutil.WaitLong)
 		h := newForkCLIScriptHarness(t, nil, nil)
 
-		_, err := h.s.forkCLICancelToolCall(ctx, h.agent, h.chat, uuid.New(), forkCLIBashToolName)
+		_, err := h.s.forkCLICancelToolCall(ctx, h.agent, h.chat, 1, forkCLIScriptCancelCall(t), uuid.New())
 
 		require.Error(t, err)
 		require.Zero(t, h.agent.counts().cancels)
 	})
+}
+
+// forkCLIScriptCancelCall is an interrupted bash call that runs a script.
+func forkCLIScriptCancelCall(t *testing.T) fantasy.ToolCallContent {
+	t.Helper()
+	return fantasy.ToolCallContent{ToolCallID: "b1", ToolName: forkCLIBashToolName, Input: forkCLIShellJSON(t, "sleep 60")}
 }
 
 func TestForkCLIScriptCancelName(t *testing.T) {
@@ -1105,11 +1117,14 @@ func TestForkCLIScriptContext(t *testing.T) {
 		{name: "NoBashTool", prepared: noBash, calls: []fantasy.ToolCallContent{a}},
 		{name: "NoBashCall", prepared: h.prepared, calls: []fantasy.ToolCallContent{read}},
 	} {
-		got := h.s.forkCLIScriptContext(ctx, input, tc.prepared, generationDecision{localToolCalls: tc.calls})
+		got, end := h.s.forkCLIScriptContext(ctx, nil, input, tc.prepared, generationDecision{localToolCalls: tc.calls}, generationAttempt{}, tc.calls)
+		end()
 		require.Nil(t, got.Value(forkCLIScriptStepKey{}), tc.name)
 	}
 
-	stepCtx := h.s.forkCLIScriptContext(ctx, input, h.prepared, generationDecision{localToolCalls: []fantasy.ToolCallContent{a, read, b}})
+	calls := []fantasy.ToolCallContent{a, read, b}
+	stepCtx, end := h.s.forkCLIScriptContext(ctx, nil, input, h.prepared, generationDecision{localToolCalls: calls}, generationAttempt{}, calls)
+	defer end()
 	st, ok := stepCtx.Value(forkCLIScriptStepKey{}).(*forkCLIScriptStep)
 	require.True(t, ok)
 	require.Equal(t, []string{a.ToolCallID, b.ToolCallID}, st.order)

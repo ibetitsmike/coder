@@ -32,8 +32,20 @@ RETURNING *;
 -- name: GetChatNestedCall :one
 SELECT * FROM chat_nested_calls WHERE request_id = @request_id::uuid AND chat_id = @chat_id::uuid;
 
+-- GetChatNestedCallForUpdate locks the chat row before the call row. A fenced
+-- claim locks the chat row FOR UPDATE and then its calls, so every writer
+-- takes the locks in the order chat, call, cursor and cannot deadlock. A
+-- missing chat or call returns no row.
 -- name: GetChatNestedCallForUpdate :one
-SELECT * FROM chat_nested_calls WHERE request_id = @request_id::uuid AND chat_id = @chat_id::uuid FOR UPDATE;
+WITH chat AS (
+    SELECT id FROM chats WHERE id = @chat_id::uuid FOR KEY SHARE
+)
+SELECT chat_nested_calls.*
+FROM chat_nested_calls
+JOIN chat ON chat.id = chat_nested_calls.chat_id
+WHERE chat_nested_calls.request_id = @request_id::uuid
+    AND chat_nested_calls.chat_id = @chat_id::uuid
+FOR UPDATE OF chat_nested_calls;
 
 -- UpdateChatNestedCall writes the next state of a call that the caller read
 -- with GetChatNestedCallForUpdate. It changes the row only while fence still
@@ -129,11 +141,16 @@ WHERE request_id = @request_id::uuid AND chat_id = @chat_id::uuid;
 
 -- AppendChatNestedCallEvent adds one event and takes the next chat_seq of
 -- the chat. The cursor row stays locked until the transaction ends, so the
--- events of a chat commit in chat_seq order.
+-- events of a chat commit in chat_seq order. It takes a key share lock on
+-- the chat row before it takes the cursor row. A fenced claim holds the chat
+-- row lock when it appends its event, so both take the two locks in the
+-- same order and cannot deadlock.
 -- name: AppendChatNestedCallEvent :one
-WITH cursor AS (
+WITH chat AS (
+    SELECT id FROM chats WHERE id = @chat_id::uuid FOR KEY SHARE
+), cursor AS (
     INSERT INTO chat_nested_call_cursors (chat_id, last_seq)
-    VALUES (@chat_id::uuid, 1)
+    SELECT chat.id, 1 FROM chat
     ON CONFLICT (chat_id) DO UPDATE SET last_seq = chat_nested_call_cursors.last_seq + 1
     RETURNING last_seq
 )
@@ -151,16 +168,22 @@ RETURNING *;
 -- name: GetChatNestedCallCursor :one
 SELECT COALESCE((SELECT last_seq FROM chat_nested_call_cursors WHERE chat_id = @chat_id::uuid), 0)::bigint;
 
--- ListChatNestedCalls returns the calls of a chat in start order after a
--- page position, without the calls of deleted messages. The first page
--- passes the zero time and the nil UUID.
+-- ListChatNestedCalls returns the calls of a chat after a page position,
+-- without the calls of deleted messages, in the order of their assistant
+-- messages and then in start order. The first page passes the zero time and
+-- the nil UUID, so its after_message_id is the first message it includes.
+-- before_message_id excludes that message and every later one, and 0 leaves
+-- the end open. Both bounds are index conditions. The message is a scalar
+-- subquery, one primary key lookup per call read: as a join, the planner may
+-- merge from the oldest message of every chat.
 -- name: ListChatNestedCalls :many
 SELECT n.*
 FROM chat_nested_calls n
-JOIN chat_messages m ON m.id = n.assistant_message_id AND m.chat_id = n.chat_id
-WHERE n.chat_id = @chat_id::uuid AND NOT m.deleted
-    AND (n.created_at, n.request_id) > (@after_created_at::timestamptz, @after_request_id::uuid)
-ORDER BY n.created_at, n.request_id
+WHERE n.chat_id = @chat_id::uuid
+    AND (n.assistant_message_id, n.created_at, n.request_id) > (@after_message_id::bigint, @after_created_at::timestamptz, @after_request_id::uuid)
+    AND n.assistant_message_id < COALESCE(NULLIF(@before_message_id::bigint, 0), 9223372036854775807)
+    AND (SELECT NOT m.deleted FROM chat_messages m WHERE m.id = n.assistant_message_id AND m.chat_id = n.chat_id)
+ORDER BY n.assistant_message_id, n.created_at, n.request_id
 LIMIT @limit_count::integer;
 
 -- ListChatNestedCallTouchedPaths returns the touched paths of the nested
