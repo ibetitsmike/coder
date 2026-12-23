@@ -1368,7 +1368,11 @@ func TestForkCLIE2EShellExitedDescendants(t *testing.T) {
 	const prompt = "The server stopped."
 	const limit = 20_000
 
-	command := fmt.Sprintf("sleep 300 & echo $! > %s; echo ready", forkCLIE2EQuote(pidFile))
+	// The list call returns only once the agent serves the bridge, so the
+	// shell is still alive when the agent checks it, and the call is
+	// bridged.
+	command := fmt.Sprintf("%s > /dev/null || exit 7; sleep 300 & echo $! > %s; echo ready",
+		forkCLIE2EClient(t, "list"), forkCLIE2EQuote(pidFile))
 	f := newForkCLIE2E(t, forkCLIE2EOptions{
 		steps: [][]chattest.AnthropicChunk{chattest.AnthropicToolCallChunks(forkCLIBashToolName, forkCLIScriptAsyncJSON(t, command, limit))},
 		step: func(i int, req *chattest.AnthropicRequest) []chattest.AnthropicChunk {
