@@ -194,6 +194,7 @@ func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCa
 			Publish:    st.attempt.publish,
 			Schedule:   schedule,
 			StepResult: true,
+			ReplaySafe: st.s.server.forkCLIReplaySafe(st.prepared.Chat),
 		})
 		wall = clock.Since(start)
 		if fenceErr := fence.Err(); fenceErr != nil {
@@ -232,9 +233,10 @@ func (st *forkCLIScriptStep) runLiteral(ctx context.Context, call fantasy.ToolCa
 	} else {
 		chatloop.ForkUnbillCall(ctx)
 	}
-	result := forkCLIReplayedToolResult(content, forkCLILifecycleUncertain(forkCLIControlStatus(out.Result)))
+	hinted := forkCLIUncertainHint(out.Result)
+	result := forkCLIReplayedToolResult(content, forkCLIControlStatus(hinted))
 	if out.literal != nil {
-		result = forkCLILiteralResult(content, *out.literal, out.Result, wall)
+		result = forkCLILiteralResult(content, *out.literal, hinted, wall)
 	}
 	report(forkCLIScriptReport{hookResults: out.HookResults, err: out.Err, skipPost: !out.claimed})
 	switch r := result.Result.(type) {

@@ -2,6 +2,7 @@ package chatd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"sync"
@@ -428,4 +429,175 @@ func TestForkCLIReaddressParts(t *testing.T) {
 		{ToolCallID: "call_bash", ToolName: forkCLIBashToolName},
 		{ToolCallID: "other", ToolName: "other"},
 	}, got)
+}
+
+// setRun gives the test tool name of c the run function run.
+func (c forkCLIControlFixture) setRun(name string, run func(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error)) {
+	for i, tool := range c.d.Env.Tools {
+		if fake, ok := tool.(forkCLIFakeTool); ok && fake.name == name {
+			fake.run = run
+			c.d.Env.Tools[i] = fake
+			return
+		}
+	}
+	panic("no test tool " + name)
+}
+
+// forkCLIRowAssociations decodes what the journal recorded on row.
+func forkCLIRowAssociations(t *testing.T, row forkdb.ChatNestedCall) []forkclitool.Association {
+	t.Helper()
+	var out []forkclitool.Association
+	if len(row.Associations) > 0 {
+		require.NoError(t, json.Unmarshal(row.Associations, &out))
+	}
+	return out
+}
+
+// TestForkCLIControlRerun covers the association a control call records
+// and a call an earlier worker lost. A replay safe call runs again under
+// the same tool call ID, with its hooks, even after the first run recorded
+// what it created. A call that is not replay safe and recorded something
+// ends uncertain and does not run.
+func TestForkCLIControlRerun(t *testing.T) {
+	t.Parallel()
+	command := `coder tool spawn_agent --json '{}'`
+	child := forkclitool.Association{Kind: forkCLIAssociationChat, ID: uuid.NewString()}
+	inv := func(c forkCLIControlFixture) forkCLIInvocation {
+		return forkCLIInvocation{RequestID: c.requestID(), ToolID: "builtin:" + spawnAgentToolName, Input: []byte(`{}`)}
+	}
+	setup := func(t *testing.T) (forkCLIControlFixture, *sync.Mutex, *[]string) {
+		t.Helper()
+		c := newForkCLIControlFixture(t, nil, spawnAgentToolName)
+		var (
+			mu  sync.Mutex
+			ids []string
+		)
+		c.setRun(spawnAgentToolName, func(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			mu.Lock()
+			ids = append(ids, call.ID)
+			mu.Unlock()
+			forkCLIAssociate(ctx, child.Kind, child.ID)
+			return fantasy.NewTextResponse("spawned " + child.ID), nil
+		})
+		return c, &mu, &ids
+	}
+	// lose claims the call as an earlier worker that recorded the child and
+	// then lost the lease would.
+	lose := func(ctx context.Context, t *testing.T, c forkCLIControlFixture, replaySafe bool) {
+		t.Helper()
+		scope := c.f.bound(t)
+		scope.replaySafe = replaySafe
+		start := scope.start(inv(c))
+		claimed, err := scope.journal.Begin(ctx, start)
+		require.NoError(t, err)
+		require.NoError(t, scope.journal.Associate(ctx, start.Key, claimed.Fence, child))
+		c.f.clock.Advance(forkCLIJournalLease + time.Second).MustWait(ctx)
+	}
+	always := func(forkCLICatalogEntry) bool { return true }
+
+	t.Run("FirstRun", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		c, mu, ids := setup(t)
+		call := c.call(t, command)
+		call.ReplaySafe = always
+		out := c.d.control(ctx, call)
+		require.NoError(t, out.Err)
+		require.True(t, out.claimed)
+		require.Equal(t, forkclitool.CallCompleted, out.Result.Status)
+		mu.Lock()
+		require.Equal(t, []string{c.requestID().String()}, *ids)
+		mu.Unlock()
+		row, ok := c.f.row(ctx, t, c.requestID())
+		require.True(t, ok)
+		require.True(t, row.ReplaySafe)
+		require.Equal(t, string(forkclitool.EventCompleted), row.State)
+		require.Equal(t, []forkclitool.Association{child}, forkCLIRowAssociations(t, row))
+	})
+
+	t.Run("ReplaySafe", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		c, mu, ids := setup(t)
+		lose(ctx, t, c, true)
+		call := c.call(t, command)
+		call.ReplaySafe = always
+		out := c.d.control(ctx, call)
+		require.NoError(t, out.Err)
+		require.True(t, out.claimed)
+		require.Equal(t, forkclitool.CallCompleted, out.Result.Status)
+		require.Equal(t, c.requestID(), out.Result.RequestID)
+		mu.Lock()
+		require.Equal(t, []string{c.requestID().String()}, *ids, "the rerun keeps the tool call ID")
+		mu.Unlock()
+		require.Len(t, c.consumer.recorded(), 2, "the rerun runs the hooks again")
+		row, ok := c.f.row(ctx, t, c.requestID())
+		require.True(t, ok)
+		require.Equal(t, string(forkclitool.EventCompleted), row.State)
+		require.Equal(t, []forkclitool.Association{child}, forkCLIRowAssociations(t, row), "the rerun records the child once")
+	})
+
+	t.Run("NotReplaySafe", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		c, mu, ids := setup(t)
+		lose(ctx, t, c, false)
+		out := c.d.control(ctx, c.call(t, command))
+		requireForkCLIError(t, out, forkclitool.CallUncertain, forkclitool.ErrorUncertain)
+		require.False(t, out.claimed)
+		mu.Lock()
+		require.Empty(t, *ids)
+		mu.Unlock()
+		require.Empty(t, c.consumer.recorded())
+		row, ok := c.f.row(ctx, t, c.requestID())
+		require.True(t, ok)
+		require.Equal(t, string(forkclitool.EventUncertain), row.State)
+	})
+}
+
+// TestForkCLIAssociateOutsideCall checks that a tool outside a claimed
+// call, as in a model step, records nothing and does not panic.
+func TestForkCLIAssociateOutsideCall(t *testing.T) {
+	t.Parallel()
+	forkCLIAssociate(context.Background(), forkCLIAssociationChat, uuid.NewString())
+}
+
+// TestForkCLIReplaySafe follows the declaration of each built-in tool, and
+// keeps spawn_agent and message_agent uncertain unless their replay safe
+// wrapper applies.
+func TestForkCLIReplaySafe(t *testing.T) {
+	t.Parallel()
+	off := &Server{}
+	nested := &Server{experiments: codersdk.Experiments{codersdk.ExperimentForkNestedSubagents}}
+	task := &Server{experiments: codersdk.Experiments{codersdk.ExperimentForkTaskTool}}
+	computerUse := database.Chat{Mode: database.NullChatMode{ChatMode: database.ChatModeComputerUse, Valid: true}}
+	builtin := func(name string) forkCLICatalogEntry {
+		return forkCLICatalogEntry{Name: name, Source: forkCLISourceBuiltin}
+	}
+	cases := []struct {
+		name   string
+		server *Server
+		chat   database.Chat
+		entry  forkCLICatalogEntry
+		want   bool
+	}{
+		{name: "ReadOnly", server: off, entry: builtin("read_file"), want: true},
+		{name: "Idempotent", server: off, entry: builtin("create_workspace"), want: true},
+		{name: "CallID", server: off, entry: builtin("write_file"), want: true},
+		{name: "AtLeastOnce", server: off, entry: builtin("process_signal")},
+		{name: "NotDeclared", server: off, entry: builtin("not_declared")},
+		{name: "MCP", server: off, entry: forkCLICatalogEntry{Name: "read_file", Source: forkCLISourceMCP}},
+		{name: "SpawnWithoutWrapper", server: off, entry: builtin(spawnAgentToolName)},
+		{name: "MessageWithoutWrapper", server: off, entry: builtin(messageAgentToolName)},
+		{name: "SpawnNested", server: nested, entry: builtin(spawnAgentToolName), want: true},
+		{name: "MessageNested", server: nested, entry: builtin(messageAgentToolName), want: true},
+		{name: "SpawnTask", server: task, entry: builtin(spawnAgentToolName), want: true},
+		{name: "SpawnTaskCannotSpawn", server: task, chat: computerUse, entry: builtin(spawnAgentToolName)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, tc.server.forkCLIReplaySafe(tc.chat)(tc.entry))
+		})
+	}
 }
