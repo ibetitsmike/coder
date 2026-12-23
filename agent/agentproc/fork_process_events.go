@@ -333,6 +333,7 @@ func (f *forkProcessEvents) chatProcessRunningLocked() bool {
 // forkRoutes adds the fork routes of the process API to r.
 func (api *API) forkRoutes(r chi.Router) {
 	r.Post("/{id}/watch", api.forkHandleWatchProcess)
+	r.Get("/{id}/fork-log", api.forkHandleJobLog)
 	r.Get("/fork-bridged", api.forkHandleBridged)
 }
 
