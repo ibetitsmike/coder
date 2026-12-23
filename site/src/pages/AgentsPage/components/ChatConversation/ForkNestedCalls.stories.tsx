@@ -360,8 +360,10 @@ export const CommandInBackground: Story = {
 		parsedMessages: buildEntries([mockNestedCall(1, { state: "started" })], {
 			result: {
 				success: true,
+				exit_code: 0,
 				backgrounded: true,
 				background_process_id: "process-1",
+				job: { process_id: "process-1", shell: "bash" },
 			},
 		}),
 	},
