@@ -46,7 +46,7 @@ The help lists the required fields, the allowed values of each enum and a sectio
 `--json` sets the whole input, as in `coder tool read_file --json '{"path":"/home/coder/plan.md"}'`.
 `--json @file` reads the input from a file, and `--json -` reads it from stdin.
 A field flag overrides the same field of `--json`.
-`--output json` prints the whole result, as in `coder tool read_file --path <file> --output json`, and `--no-attach` doesn't attach the files a tool returns to the chat.
+`--output json` prints the whole result, as in `coder tool read_file --path <file> --output json`, and `--no-attach` saves the files a tool stores to the chat without showing them to the model.
 
 Results go to stdout. Notices, attachments and errors go to stderr.
 
@@ -75,6 +75,18 @@ To start several children at once, the model sends several bash calls in one ste
 
 A script that runs such a tool fails with `standalone_required`.
 A tool the parser can't see in the script, such as one in a variable, fails when it runs, with a message that it must be called on its own.
+
+## Files and images
+
+`attach_file` stays a tool of its own, and in a script `coder tool attach_file --path <file>` does the same.
+
+- One bash call stores at most 8 files, from all of its `coder tool` calls.
+  A call past that stores no file, and its error says to store the rest from another bash call.
+- The bash result names each file that its calls stored.
+- An attached image is shown to the model.
+  When the image can't be shown, the bash result says why.
+- A whole call of a tool that returns an image shows the image to the model.
+  A script gets only a notice that the tool returned an image, which says to run the tool as a whole bash call to see it.
 
 ## Turns without a shell
 
@@ -173,6 +185,7 @@ A value shorter than 8&nbsp;bytes isn't checked, so it stays in clear text in th
 | Words in a literal command                     |             256 |
 | Size of one tool request or result in a script |      1&nbsp;MiB |
 | Tool calls that one script runs at once        |               4 |
+| Files that one bash call stores                |               8 |
 | Time of one tool call in a script              |  5&nbsp;minutes |
 | Foreground time of a bash call by default      | 60&nbsp;seconds |
 
