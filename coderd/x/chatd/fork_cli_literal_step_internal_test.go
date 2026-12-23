@@ -400,8 +400,12 @@ func TestForkCLILiteralStepUnbridgedHint(t *testing.T) {
 	require.Contains(t, results[2].Output, forkCLIReadFileTool)
 	require.Contains(t, results[3].Output, f.chat.ID.String())
 	require.Contains(t, results[4].Output, "--path")
+	// An agent without the bridged route also reports no shell, so a
+	// script result also says the agent ran it with sh and kept no log.
+	// The fixture's agent row has no started_at, so no step remembers
+	// that the note was shown.
 	for _, got := range results[5:] {
-		require.Equal(t, forkCLIUnbridgedOutdated.note(), got.Note)
+		require.Equal(t, forkCLIUnbridgedOutdated.note()+"\n"+forkCLIScriptLegacyNote, got.Note)
 	}
 	require.Equal(t, []string{
 		"read /tmp/a.txt",
