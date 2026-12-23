@@ -246,19 +246,60 @@ const withFields = (tool: MergedTool, fields: AttachedFields): MergedTool => {
 	return copy;
 };
 
-/** The user has to see these, and only a bash call of their own runs them. */
+/** The result of these holds all that their card shows. */
 const USER_CONTROL_TOOLS: ReadonlySet<string> = new Set([
 	"ask_user_question",
 	"propose_plan",
 ]);
 
 /**
- * The journal drops large and old results. A bash call that ran one control
- * tool has the result of that tool, so a question or a plan never disappears.
+ * Only a bash call of their own runs these, never a script. The names are
+ * those of forkCLIStandaloneCLI in coderd/x/chatd/fork_cli_catalog.go.
+ */
+const WHOLE_CALL_TOOLS: ReadonlySet<string> = new Set([
+	...USER_CONTROL_TOOLS,
+	"Task",
+	"acp_interrupt_agent",
+	"acp_message_agent",
+	"acp_spawn_agent",
+	"acp_wait_agent",
+	"advisor",
+	"archive_agent",
+	"await_workflow",
+	"consolidate_memory",
+	"create_workspace",
+	"delete_memory",
+	"interrupt_agent",
+	"list_agents",
+	"list_family_chats",
+	"list_workflows",
+	"manage_automations",
+	"message_agent",
+	"message_family_chat",
+	"new_context",
+	"notify_user",
+	"read_chat_transcript",
+	"read_memory",
+	"run_workflow",
+	"save_memory",
+	"schedule_wakeup",
+	"search_chats",
+	"spawn_agent",
+	"start_workspace",
+	"stop_workspace",
+	"wait_agent",
+	"wait_for_events",
+	"workflow_report",
+]);
+
+/**
+ * The journal drops large and old results. A bash call that ran one of the
+ * whole-call tools has the result of that tool, so a question, a plan or a
+ * link never disappears.
  */
 const getBashResult = (nested: MergedTool, bash: MergedTool): unknown => {
 	const isDropped =
-		USER_CONTROL_TOOLS.has(nested.name) &&
+		WHOLE_CALL_TOOLS.has(nested.name) &&
 		nested.status === "completed" &&
 		nested.result === undefined;
 	// Without the original input the card would show the questions of the
@@ -346,12 +387,12 @@ const attachToTool = (
 		.get(getBashCallKey(messageId, tool.id))
 		?.map((call) => {
 			const bashResult = getBashResult(call, tool);
+			const isComplete =
+				bashResult !== undefined &&
+				(call.args !== undefined || USER_CONTROL_TOOLS.has(call.name));
 			return withFields(call, {
 				result: bashResult ?? call.result,
-				forkNote:
-					bashResult === undefined || call.hookRewritten
-						? call.forkNote
-						: undefined,
+				forkNote: isComplete && !call.hookRewritten ? undefined : call.forkNote,
 				killedBySignal: getKilledBySignal(call, signals),
 			});
 		});

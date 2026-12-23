@@ -222,13 +222,24 @@ describe("forkAttachNestedTools", () => {
 				"waiting",
 			);
 
-		it.each(["ask_user_question", "propose_plan"])(
-			"is the bash result for %s",
-			(name) => {
-				const bash = attachDropped({ tool_id: `builtin:${name}` });
-				expect(bash.forkNestedCalls?.[0].result).toBe(bash.result);
-			},
-		);
+		it.each([
+			"ask_user_question",
+			"propose_plan",
+			"spawn_agent",
+			"run_workflow",
+			"create_workspace",
+		])("is the bash result for %s", (name) => {
+			const bash = attachDropped({ tool_id: `builtin:${name}` });
+			expect(bash.forkNestedCalls?.[0].result).toBe(bash.result);
+		});
+
+		it("keeps the note when the input is gone too", () => {
+			const getNote = (name: string) =>
+				attachDropped({ tool_id: `builtin:${name}`, input: undefined })
+					.forkNestedCalls?.[0].forkNote;
+			expect(getNote("spawn_agent")).toBe("Details are no longer stored.");
+			expect(getNote("propose_plan")).toBeUndefined();
+		});
 
 		it("stays away for a tool that a script can run", () => {
 			const { forkNestedCalls } = attachDropped({});

@@ -2,10 +2,11 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { QueryClientProvider } from "react-query";
-import { MemoryRouter } from "react-router";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import { defaultUrlTransform } from "streamdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as nestedCallsAPI from "#/api/forkChatNestedCalls";
+import * as workflowsAPI from "#/api/forkWorkflows";
 import { chatEntityKey } from "#/api/queries/chats";
 import { preferenceSettingsKey } from "#/api/queries/users";
 import type {
@@ -27,6 +28,12 @@ import {
 	mockNestedCall,
 } from "#/testHelpers/forkNestedCalls";
 import {
+	MockChatWorkflowRunDetail,
+	MockForkWorkflowRunId,
+	MockForkWorkflowStartedResult,
+	seedChatWriteAccess,
+} from "#/testHelpers/forkWorkflows";
+import {
 	createTestQueryClient,
 	renderComponent,
 } from "#/testHelpers/renderHelpers";
@@ -37,8 +44,13 @@ import { MessageScroller } from "#/vendor/message-scroller";
 import { ChatWorkspaceContext } from "../../context/ChatWorkspaceContext";
 import { toolRenderers } from "../ChatElements/tools/Tool";
 import { ChatPageTimeline } from "../ChatPageContent";
+import {
+	FORK_WORKFLOW_RESUME_EVENT,
+	forkWorkflowResumeEventForChat,
+} from "../ForkWorkflows/forkWorkflowResume";
 import { createChatStore } from "./chatStore";
 import * as nestedCallsModule from "./ForkNestedCalls";
+import * as nestedToolsModule from "./forkNestedTools";
 import {
 	MockAsyncQuestionResult,
 	MockCollapsedStepsPreferences,
@@ -99,20 +111,11 @@ const renderTimeline = (
 		...MockCollapsedStepsPreferences,
 		collapse_assistant_steps: collapsesSteps,
 	});
-	const { unmount } = renderComponent(
-		<QueryClientProvider client={queryClient}>
-			<DashboardContext.Provider
-				value={{
-					entitlements: MockEntitlements,
-					experiments: [],
-					appearance: MockAppearanceConfig,
-					buildInfo: MockBuildInfo,
-					organizations: [MockDefaultOrganization],
-					showOrganizations: false,
-					canViewOrganizationSettings: false,
-				}}
-			>
-				<MemoryRouter>
+	const router = createMemoryRouter(
+		[
+			{
+				path: "/agents/:agentId",
+				element: (
 					<ChatWorkspaceContext
 						value={{
 							workspaceId: MockOpenPreviewResult.workspace_id,
@@ -137,11 +140,29 @@ const renderTimeline = (
 							/>
 						</MessageScroller.Provider>
 					</ChatWorkspaceContext>
-				</MemoryRouter>
+				),
+			},
+		],
+		{ initialEntries: [`/agents/${MockChat.id}`] },
+	);
+	const { unmount } = renderComponent(
+		<QueryClientProvider client={queryClient}>
+			<DashboardContext.Provider
+				value={{
+					entitlements: MockEntitlements,
+					experiments: ["fork-workflows"],
+					appearance: MockAppearanceConfig,
+					buildInfo: MockBuildInfo,
+					organizations: [MockDefaultOrganization],
+					showOrganizations: false,
+					canViewOrganizationSettings: false,
+				}}
+			>
+				<RouterProvider router={router} />
 			</DashboardContext.Provider>
 		</QueryClientProvider>,
 	);
-	return { store, queryClient, unmount };
+	return { store, queryClient, router, unmount };
 };
 
 const nextTurn = MockBashMessages.map((message) => ({
@@ -299,18 +320,17 @@ describe("useForkNestedCalls", () => {
 		expect(second.url.searchParams.get("after")).toBe("8");
 	});
 
-	it("says on an open card that a watch is down until it is back", async () => {
+	it("reports a paused watch after 10 seconds, until it is back", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		const open = mockNestedCall(2, { state: "started" });
 		serveSnapshots({ cursor: 7, calls: [mockNestedCall(1), open] });
 		const socket = mockWebSocketServer(`${nestedCallsPath}/watch`);
+		const attach = vi.spyOn(nestedToolsModule, "forkAttachNestedTools");
+		const isPaused = () => attach.mock.lastCall?.[3];
 		renderTimeline(MockBashMessages, "waiting");
 		const first = await socket.connection();
 		await nestedCount(2);
-		const countNotes = () =>
-			screen.queryAllByText(/^Live updates are paused/).length;
 
-		// A short drop says nothing.
 		const refuse = vi
 			.spyOn(nestedCallsAPI, "watchChatNestedCalls")
 			.mockImplementation(
@@ -326,15 +346,15 @@ describe("useForkNestedCalls", () => {
 			);
 		act(() => first.close());
 		await act(() => vi.advanceTimersByTimeAsync(9_000));
-		expect(countNotes()).toBe(0);
+		expect(isPaused()).toBe(false);
 		await act(() => vi.advanceTimersByTimeAsync(1_500));
-		expect(countNotes()).toBe(1);
+		expect(isPaused()).toBe(true);
 		expect(refuse.mock.calls.length).toBeGreaterThan(1);
 
 		refuse.mockRestore();
 		await act(() => vi.advanceTimersByTimeAsync(15_000));
 		const second = await socket.connection(1);
-		await waitFor(() => expect(countNotes()).toBe(0));
+		await waitFor(() => expect(isPaused()).toBe(false));
 		expect(second.url.searchParams.get("after")).toBe("7");
 	});
 
@@ -660,7 +680,7 @@ describe("controls of nested calls", () => {
 		);
 	});
 
-	it("links to a child agent", async () => {
+	it("opens a child agent", async () => {
 		serveSnapshots({
 			cursor: 7,
 			calls: [
@@ -671,8 +691,70 @@ describe("controls of nested calls", () => {
 				}),
 			],
 		});
-		renderTimeline(MockBashMessages, "waiting");
-		const link = await screen.findByRole("link", { name: "View agent" });
-		expect(link).toHaveAttribute("href", "/agents/child-chat");
+		const { router } = renderTimeline(MockBashMessages, "waiting");
+		await userEvent.click(
+			await screen.findByRole("link", { name: "View agent" }),
+		);
+		expect(router.state.location.pathname).toBe("/agents/child-chat");
+	});
+
+	it("stops and resumes a workflow run", async () => {
+		serveSnapshots({
+			cursor: 7,
+			calls: [
+				mockNestedCall(1, {
+					tool_id: "builtin:run_workflow",
+					input: { script: MockChatWorkflowRunDetail.script },
+					text: JSON.stringify(MockForkWorkflowStartedResult),
+				}),
+			],
+		});
+		const getRun = vi.spyOn(workflowsAPI, "getChatWorkflowRun");
+		const openCard = async (status: "running" | "interrupted") => {
+			const run = {
+				...MockChatWorkflowRunDetail,
+				chat_id: MockChat.id,
+				status,
+				result: undefined,
+				finished_at: undefined,
+			};
+			getRun.mockResolvedValue(run);
+			const { queryClient, unmount } = renderTimeline(
+				MockBashMessages,
+				"waiting",
+			);
+			seedChatWriteAccess(queryClient, MockChat.id, true);
+			await userEvent.click(
+				await screen.findByRole("button", { name: /^Started workflow/ }),
+			);
+			return { run, unmount };
+		};
+
+		const { run, unmount } = await openCard("running");
+		const stopRun = vi
+			.spyOn(workflowsAPI, "stopChatWorkflowRun")
+			.mockResolvedValue({ ...run, status: "stopped" });
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Stop workflow run" }),
+		);
+		await userEvent.click(screen.getByRole("button", { name: "Stop run" }));
+		expect(stopRun).toHaveBeenCalledExactlyOnceWith(
+			MockChat.id,
+			MockForkWorkflowRunId,
+		);
+		unmount();
+
+		await openCard("interrupted");
+		const onResume = vi.fn();
+		const listen = (event: Event) =>
+			onResume(forkWorkflowResumeEventForChat(event, MockChat.id));
+		window.addEventListener(FORK_WORKFLOW_RESUME_EVENT, listen);
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Resume run" }),
+		);
+		window.removeEventListener(FORK_WORKFLOW_RESUME_EVENT, listen);
+		expect(onResume).toHaveBeenCalledExactlyOnceWith(
+			`Resume workflow run ${MockForkWorkflowRunId}`,
+		);
 	});
 });
