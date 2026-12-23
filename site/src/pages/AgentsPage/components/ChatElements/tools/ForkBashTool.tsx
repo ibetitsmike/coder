@@ -1,4 +1,7 @@
-import { ForkNestedCalls } from "../../ChatConversation/ForkNestedCalls";
+import {
+	ForkCallNote,
+	ForkNestedCalls,
+} from "../../ChatConversation/ForkNestedCalls";
 import { ExecuteTool } from "./ExecuteTool";
 import { getForkBashRenderData } from "./forkBashRenderData";
 import type { ForkToolRendererProps } from "./forkToolRenderers";
@@ -50,6 +53,7 @@ export const ForkBashToolRenderer: React.FC<ForkToolRendererProps> = ({
 				}
 			/>
 			{data.media && <ToolResultMedia media={data.media} />}
+			{data.note && <ForkCallNote>{data.note}</ForkCallNote>}
 			<ForkNestedCalls toolCallId={props.toolCallId} />
 		</>
 	);
