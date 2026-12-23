@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
@@ -21,6 +22,7 @@ import (
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
+	"github.com/coder/quartz"
 )
 
 const (
@@ -41,6 +43,23 @@ const (
 type forkManager struct {
 	// lookPath finds bash. Nil means exec.LookPath.
 	lookPath func(file string) (string, error)
+	// logLimits are the caps of job logs. Nil means
+	// forkDefaultJobLogLimits.
+	logLimits *forkJobLogLimits
+	// freeBytes returns the free space of the disk of a path. Nil means
+	// forkFreeBytes.
+	freeBytes func(path string) (uint64, error)
+	// logQuota counts the bytes of the job logs. Its lock comes after the
+	// manager's and a log's, and it never holds a process's.
+	logQuota forkJobLogQuota
+	// sweepOnce makes the first job log of the manager remove old logs.
+	sweepOnce sync.Once
+
+	// reapTimer and reapAt are guarded by the manager's mutex. reapTimer
+	// forgets exited processes with logs at reapAt, so their logs go
+	// without a list.
+	reapTimer *quartz.Timer
+	reapAt    time.Time
 }
 
 // forkJob is the job state of a process whose start named a shell.
@@ -71,6 +90,9 @@ type forkJob struct {
 	poke      chan struct{}
 	closeOnce sync.Once
 
+	// log is the log of a job that a chat started, or nil.
+	log *forkJobLog
+
 	// signal and detached are guarded by the process mutex.
 	signal   string
 	detached bool
@@ -78,8 +100,9 @@ type forkJob struct {
 
 // forkCommand returns the command of req. A start that names no shell runs
 // under sh as upstream runs it. A start that names bash runs under bash, or
-// under sh when the agent finds no bash, and fork then carries its job.
-func (m *manager) forkCommand(ctx context.Context, req workspacesdk.StartProcessRequest, fork *forkLaunch) *exec.Cmd {
+// under sh when the agent finds no bash, and fork then carries its job. A
+// job of chat chatID logs its output in a file named after its ID id.
+func (m *manager) forkCommand(ctx context.Context, req workspacesdk.StartProcessRequest, chatID uuid.UUID, id string, fork *forkLaunch) *exec.Cmd {
 	if req.Shell == "" {
 		return m.execer.CommandContext(ctx, "sh", "-c", req.Command)
 	}
@@ -97,6 +120,7 @@ func (m *manager) forkCommand(ctx context.Context, req workspacesdk.StartProcess
 		eof:     make(chan struct{}),
 		drained: make(chan struct{}, 1),
 		poke:    make(chan struct{}, 1),
+		log:     m.forkNewJobLog(chatID, id),
 	}
 	return m.execer.CommandContext(ctx, path, "-c", req.Command)
 }
@@ -140,6 +164,7 @@ func (p *process) forkStatus() workspacesdk.ForkProcessJob {
 		DescendantsRunning: p.running && p.exitCode != nil,
 		Detached:           j.detached,
 		Tracking:           tracking,
+		Log:                j.log.status(),
 	}
 }
 
@@ -153,10 +178,16 @@ func (m *manager) forkWait(proc *process) error {
 	if j == nil {
 		return err
 	}
+	// The job counts as exited, so its log may be evicted, once its process
+	// group ended, also when a process that left the group with setsid
+	// still writes its output. A job whose group still runs keeps its log,
+	// so a server started with & does not lose it.
+	defer j.log.exited()
 	proc.mu.Lock()
 	j.signal = forkExitSignal(err)
 	proc.mu.Unlock()
 	if !j.tracked {
+		j.log.finish()
 		return err
 	}
 	pgid := proc.cmd.Process.Pid
@@ -231,7 +262,8 @@ func (p *process) forkSignaled() {
 }
 
 // forkForget makes the reader of a job discard what it reads, when the
-// manager forgets the process, so the reader no longer holds its output.
+// manager forgets the process, so the reader no longer holds its output,
+// and removes the job's log.
 func (p *process) forkForget() {
 	if p.fork == nil {
 		return
@@ -239,6 +271,7 @@ func (p *process) forkForget() {
 	p.fork.outMu.Lock()
 	p.fork.out = io.Discard
 	p.fork.outMu.Unlock()
+	p.fork.log.remove()
 }
 
 // forkExitCode returns the exit code the wait goroutine of manager.start
@@ -258,6 +291,7 @@ func forkExitCode(err error) int {
 func (j *forkJob) read() {
 	defer j.closeReader()
 	defer close(j.eof)
+	defer j.log.finish()
 	buf := make([]byte, forkJobReadSize)
 	for {
 		n, err := j.r.Read(buf)
