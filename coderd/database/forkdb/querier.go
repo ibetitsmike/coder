@@ -344,6 +344,9 @@ type Querier interface {
 	// row for a pack that does not exist or is in another organization.
 	InsertChatExcludedPluginPack(ctx context.Context, arg InsertChatExcludedPluginPackParams) (ChatExcludedPluginPack, error)
 	InsertChatFamilyMessage(ctx context.Context, arg InsertChatFamilyMessageParams) error
+	// Inserts a chat file with a caller-chosen ID. A second insert with the same
+	// ID does nothing, so a nested tool call that runs again stores one file.
+	InsertChatFileIfAbsent(ctx context.Context, arg InsertChatFileIfAbsentParams) (int64, error)
 	// InsertChatNestedCall records a nested call before its first dispatch. It
 	// inserts only for an assistant message of the chat that is not deleted, in
 	// a chat of the organization that is not archived. It returns no row when
