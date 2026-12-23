@@ -1,8 +1,9 @@
 import { ForkNestedCalls } from "../../ChatConversation/ForkNestedCalls";
 import { ExecuteTool } from "./ExecuteTool";
+import { getForkBashRenderData } from "./forkBashRenderData";
 import type { ForkToolRendererProps } from "./forkToolRenderers";
-import { getExecuteRenderData } from "./toolVisibility";
-import { asString, formatResultOutput, parseArgs } from "./utils";
+import { ToolResultMedia } from "./ToolResultMedia";
+import { asString, parseArgs } from "./utils";
 
 /**
  * Renders the bash tool of the server as a command that its description
@@ -13,7 +14,7 @@ export const ForkBashToolRenderer: React.FC<ForkToolRendererProps> = ({
 	fallback: Fallback,
 	...props
 }) => {
-	const { args, result, status, isError } = props;
+	const { args, status, isError } = props;
 	const parsedArgs = parseArgs(args);
 	const isCommand =
 		typeof parsedArgs?.command === "string" &&
@@ -23,22 +24,17 @@ export const ForkBashToolRenderer: React.FC<ForkToolRendererProps> = ({
 		return <Fallback {...props} />;
 	}
 
-	const data = getExecuteRenderData(args, result);
+	const data = getForkBashRenderData(
+		args,
+		props.result,
+		props.isMedia === true,
+	);
 	const description = asString(parsedArgs.description).trim();
-	// A command that ran one server tool has the result of that tool.
-	const fallbackOutput =
-		data.transcriptBlocks.length === 0 && data.durationMs === undefined
-			? formatResultOutput(result)
-			: null;
 	return (
 		<>
 			<ExecuteTool
 				command={data.command}
-				transcriptBlocks={
-					fallbackOutput
-						? [{ kind: "output", text: fallbackOutput }]
-						: data.transcriptBlocks
-				}
+				transcriptBlocks={data.transcriptBlocks}
 				status={status}
 				isError={isError}
 				errorText={data.errorText}
@@ -53,6 +49,7 @@ export const ForkBashToolRenderer: React.FC<ForkToolRendererProps> = ({
 						: description
 				}
 			/>
+			{data.media && <ToolResultMedia media={data.media} />}
 			<ForkNestedCalls toolCallId={props.toolCallId} />
 		</>
 	);

@@ -17,6 +17,12 @@ import type {
 	ChatStatus,
 } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
+import {
+	MockACPSessionArgs,
+	MockACPTranscriptDeltas,
+	MockACPWaitingResult,
+	MockACPWaitResult,
+} from "#/testHelpers/acp";
 import { MockChat, MockOpenPreviewResult } from "#/testHelpers/chatEntities";
 import {
 	MockAppearanceConfig,
@@ -634,6 +640,50 @@ describe("controls of nested calls", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Submit" }));
 		expect(onSendAskUserQuestionResponse).toHaveBeenCalledExactlyOnceWith(
 			"Frontend first, then the API.",
+		);
+	});
+
+	it("streams the activity of an ACP agent to its own card", async () => {
+		const wait = (options: Parameters<typeof mockNestedCall>[1]) =>
+			mockNestedCall(1, {
+				tool_id: "builtin:acp_wait_agent",
+				input: MockACPSessionArgs,
+				...options,
+			});
+		const user_result = JSON.parse(JSON.stringify(MockACPWaitResult));
+		serveSnapshots({ cursor: 7, calls: [wait({ state: "started" })] });
+		const socket = mockWebSocketServer(`${nestedCallsPath}/watch`);
+		const card = vi.spyOn(toolRenderers, "acp_wait_agent");
+		const bash = vi.spyOn(toolRenderers, "bash");
+		const { store } = renderTimeline(MockBashMessages.slice(0, 2), "running");
+		const watch = await socket.connection();
+
+		act(() =>
+			store.applyMessagePart({
+				type: "tool-result",
+				tool_call_id: "call-bash",
+				tool_name: "acp_wait_agent",
+				result_delta: MockACPTranscriptDeltas.slice(0, 3).join(""),
+			}),
+		);
+		await waitFor(() =>
+			expect(card.mock.lastCall?.[0]).toMatchObject({
+				status: "running",
+				result: { messages: MockACPWaitingResult.messages },
+			}),
+		);
+		expect(bash.mock.lastCall?.[0].result).toBeUndefined();
+
+		// The command ends, so only the journal still has the activity.
+		act(() => {
+			watch.send(eventOf(8, wait({ user_result })));
+			store.upsertDurableMessages(MockBashMessages.slice(2));
+		});
+		await waitFor(() =>
+			expect(card.mock.lastCall?.[0]).toMatchObject({
+				status: "completed",
+				result: MockACPWaitResult,
+			}),
 		);
 	});
 
