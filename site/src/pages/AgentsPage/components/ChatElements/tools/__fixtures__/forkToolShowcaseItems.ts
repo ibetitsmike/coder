@@ -36,6 +36,15 @@ type ForkToolShowcaseItem = Pick<
 /** Tool.stories.tsx spreads these rows so every fork renderer has a row. */
 export const forkToolShowcaseItems: readonly ForkToolShowcaseItem[] = [
 	{
+		name: "bash",
+		args: { command: "pnpm check", description: "Check the site" },
+		result: {
+			output: "Checked 1799 files.",
+			wall_duration_ms: 2400,
+			exit_code: 0,
+		},
+	},
+	{
 		name: "todo_write",
 		args: { todos: MockChatTodoList.todos },
 		result: MockChatTodoList,

@@ -100,7 +100,11 @@ func (o childSubagentChatOptions) forkCreate(
 	input chatstate.CreateChatInput,
 ) (chatstate.CreateChatResult, error) {
 	if o.fork == nil {
-		return p.createSubagentChatWithID(ctx, publisher, chatID, parent, o.customAgent, input)
+		result, err := p.createSubagentChatWithID(ctx, publisher, chatID, parent, o.customAgent, input)
+		if err == nil {
+			forkCLIAssociate(ctx, forkCLIAssociationChat, result.Chat.ID.String())
+		}
+		return result, err
 	}
 	if o.fork.labels != nil {
 		raw, err := json.Marshal(o.fork.labels)

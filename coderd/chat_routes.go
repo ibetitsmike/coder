@@ -23,6 +23,7 @@ func (api *API) registerChatAPIRoutes(r chi.Router, apiKeyMiddleware func(http.H
 	})
 	r.Route("/chats", func(r chi.Router) {
 		r.Use(apiKeyMiddleware)
+		r.Use(api.forkInlineCommentGate) // Fork: see fork_chat_inline_comments.go.
 		// Reserve unmounted segments so they return 404 instead of
 		// falling into the {chat} wildcard and failing UUID parsing
 		// with a 400.
