@@ -5218,16 +5218,10 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 ### Properties
 
-| Name         | Type                                                                   | Required | Restrictions | Description |
-|--------------|------------------------------------------------------------------------|----------|--------------|-------------|
-| `model_id`   | string                                                                 | false    |              |             |
-| `preference` | [codersdk.ChatModelPreferenceValue](#codersdkchatmodelpreferencevalue) | false    |              |             |
-
-#### Enumerated Values
-
-| Property     | Value(s)             |
-|--------------|----------------------|
-| `preference` | `favorite`, `hidden` |
+| Name         | Type                                                                   | Required | Restrictions | Description                                                                                                         |
+|--------------|------------------------------------------------------------------------|----------|--------------|---------------------------------------------------------------------------------------------------------------------|
+| `model_id`   | string                                                                 | false    |              |                                                                                                                     |
+| `preference` | [codersdk.ChatModelPreferenceValue](#codersdkchatmodelpreferencevalue) | false    |              | Preference is favorite or hidden. The API never returns default, because a model without a preference has no entry. |
 
 ## codersdk.ChatModelPreferenceValue
 
@@ -19769,12 +19763,6 @@ Restarts will only happen on weekdays in this list on weeks which line up with `
 | Name         | Type                                                                   | Required | Restrictions | Description |
 |--------------|------------------------------------------------------------------------|----------|--------------|-------------|
 | `preference` | [codersdk.ChatModelPreferenceValue](#codersdkchatmodelpreferencevalue) | false    |              |             |
-
-#### Enumerated Values
-
-| Property     | Value(s)                        |
-|--------------|---------------------------------|
-| `preference` | `default`, `favorite`, `hidden` |
 
 ## codersdk.UpdateChatModelRequest
 
