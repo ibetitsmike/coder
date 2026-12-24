@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -23,6 +24,7 @@ import (
 
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/agent/agentchat"
+	"github.com/coder/coder/v2/agent/agenttoolcall"
 	"github.com/coder/coder/v2/agent/proto"
 	"github.com/coder/coder/v2/coderd/httpapi"
 	"github.com/coder/coder/v2/codersdk"
@@ -71,6 +73,9 @@ type forkProcessEvents struct {
 	notify  chan struct{}
 	// watches holds the output watches of each process, oldest first.
 	watches map[*process][]*forkOutputWatch
+	// toolCalls and bridgedStreams belong to the bridged route.
+	toolCalls      atomic.Pointer[agenttoolcall.Table]
+	bridgedStreams atomic.Int64
 }
 
 // forkOutputWatch reports the output lines of one process of chat chatID
@@ -328,6 +333,8 @@ func (f *forkProcessEvents) chatProcessRunningLocked() bool {
 // forkRoutes adds the fork routes of the process API to r.
 func (api *API) forkRoutes(r chi.Router) {
 	r.Post("/{id}/watch", api.forkHandleWatchProcess)
+	r.Get("/{id}/fork-log", api.forkHandleJobLog)
+	r.Get("/fork-bridged", api.forkHandleBridged)
 }
 
 // forkHandleWatchProcess registers the output watch of a

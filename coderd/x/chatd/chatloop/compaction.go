@@ -286,7 +286,7 @@ func publishCompactionError(config GenerateCompactionOptions, msg string) {
 // execute before compaction, so their results are input to the summary
 // request but absent from StepUsage.
 func trailingToolResultTokens(messages []fantasy.Message) int64 {
-	totalBytes := 0
+	messages, totalBytes := forkTrailingBashMedia(messages)
 	for i := len(messages) - 1; i >= 0 && messages[i].Role == fantasy.MessageRoleTool; i-- {
 		for _, part := range messages[i].Content {
 			result, ok := part.(fantasy.ToolResultPart)

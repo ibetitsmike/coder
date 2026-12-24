@@ -8,6 +8,13 @@ import {
 } from "../ChatElements/tools/asyncAnswer";
 import { parseFamilyMessage } from "../ChatElements/tools/forkFamilyMessage";
 import {
+	forkLeadingInlineCommentCount,
+	forkWithoutInlineComments,
+	getForkMessageOrigin,
+	isForkUserOrigin,
+	mayBeForkFamilyMessage,
+} from "../ChatElements/tools/forkVersionedParts";
+import {
 	getProvidedSubagentTitle,
 	getSubagentChatId,
 	getSubagentDescriptor,
@@ -16,6 +23,9 @@ import {
 } from "../ChatElements/tools/subagentDescriptor";
 import { serializeMessageDraft } from "../ChatMessageInput/SkillInvocationNode";
 import { appendResponseText, appendTextBlock } from "./blockUtils";
+import { forkTagResponseSources } from "./forkInlineComments";
+import { splitForkInnerResult } from "./forkInnerResult";
+import { withNestedTools } from "./forkNestedTools";
 import type {
 	MergedTool,
 	ParsedMessageContent,
@@ -215,7 +225,7 @@ export const mergeTools = (
 			: options.pendingToolCallIDs?.has(call.id)
 				? "running"
 				: "completed";
-		merged.push({
+		const tool: MergedTool = {
 			id: call.id,
 			name: call.name,
 			args: call.args,
@@ -231,7 +241,8 @@ export const mergeTools = (
 			startedAt: call.startedAt,
 			providerExecuted: call.providerExecuted,
 			foundPages: call.foundPages,
-		});
+		};
+		merged.push(splitForkInnerResult(tool, result?.name));
 	}
 
 	for (const result of results) {
@@ -419,14 +430,19 @@ export const getMessageText = (
 // would add a second one.
 const withoutAsyncAnswerPrefix = (
 	content: readonly TypesGen.ChatMessagePart[],
+	answerIndex = 0,
 ): readonly TypesGen.ChatMessagePart[] => {
-	const firstPart = content.at(0);
+	const firstPart = answerIndex < 0 ? undefined : content.at(answerIndex);
 	if (firstPart?.type !== "text") {
 		return content;
 	}
-	const answer = parseAsyncAnswer(firstPart.text);
+	const answer = isForkUserOrigin(getForkMessageOrigin(content))
+		? parseAsyncAnswer(firstPart.text)
+		: undefined;
 	return answer
-		? [{ ...firstPart, text: answer.body }, ...content.slice(1)]
+		? content.map((part, index) =>
+				index === answerIndex ? { ...firstPart, text: answer.body } : part,
+			)
 		: content;
 };
 
@@ -438,18 +454,24 @@ type AsyncAnswerContent = AsyncAnswer & {
 /**
  * Reads an async answer from its message parts. The joined message text
  * cannot show where the call ID ends when a chip follows the prefix line,
- * so only the first part is parsed.
+ * so only the first part is parsed. afterInlineComments parses the first
+ * part after the inline comments that lead an edited answer.
  */
 export const parseAsyncAnswerContent = (
 	content: readonly TypesGen.ChatMessagePart[] | undefined,
+	{ afterInlineComments = false }: { afterInlineComments?: boolean } = {},
 ): AsyncAnswerContent | undefined => {
-	const firstPart = content?.at(0);
+	const answerIndex = afterInlineComments
+		? forkLeadingInlineCommentCount(content)
+		: 0;
+	const firstPart = content?.at(answerIndex);
 	const answer =
 		firstPart?.type === "text" ? parseAsyncAnswer(firstPart.text) : undefined;
-	if (!answer) {
+	// Text that another chat or an integration sent is never an answer.
+	if (!answer || !isForkUserOrigin(getForkMessageOrigin(content))) {
 		return undefined;
 	}
-	const body = answer.body + getMessageText(content?.slice(1));
+	const body = answer.body + getMessageText(content?.slice(answerIndex + 1));
 	return {
 		toolCallId: answer.toolCallId,
 		body,
@@ -457,19 +479,40 @@ export const parseAsyncAnswerContent = (
 	};
 };
 
-export const getEditableContentPayload = (
+/**
+ * The copy text of an async answer: the text of the inline comments that lead
+ * an edited answer, then the body without its prefix line.
+ */
+export const getAsyncAnswerCopyText = (
 	content: readonly TypesGen.ChatMessagePart[] | undefined,
+): string | undefined => {
+	const answer = parseAsyncAnswerContent(content, {
+		afterInlineComments: true,
+	});
+	return (
+		answer &&
+		getMessageText(content?.slice(0, forkLeadingInlineCommentCount(content))) +
+			answer.body
+	);
+};
+
+export const getEditableContentPayload = (
+	allContent: readonly TypesGen.ChatMessagePart[] | undefined,
+	{ forkInlineComments = false }: { forkInlineComments?: boolean } = {},
 ): {
 	text: string;
 	fileBlocks: readonly TypesGen.ChatMessagePart[] | undefined;
 	/** Restores skill and file-reference chips in place; undefined without chips. */
 	editorState: string | undefined;
 } => {
+	const content = forkInlineComments
+		? forkWithoutInlineComments(allContent)
+		: allContent;
 	// A family envelope is not the user's text: editing or resending the
 	// message works on the body, or it would resend the envelope.
 	const firstPart = content?.at(0);
 	const familyBody =
-		firstPart?.type === "text"
+		firstPart?.type === "text" && mayBeForkFamilyMessage(content)
 			? parseFamilyMessage(firstPart.text)?.body
 			: undefined;
 	const text =
@@ -481,12 +524,20 @@ export const getEditableContentPayload = (
 	return {
 		text,
 		fileBlocks: fileBlocks.length > 0 ? fileBlocks : undefined,
-		editorState: parsed.blocks.some(
-			(block) =>
-				block.type === "skill-invocation" || block.type === "file-reference",
-		)
-			? serializeMessageDraft(withoutAsyncAnswerPrefix(content ?? []))
-			: undefined,
+		editorState:
+			content?.length !== allContent?.length ||
+			parsed.blocks.some(
+				(block) =>
+					block.type === "skill-invocation" || block.type === "file-reference",
+			)
+				? serializeMessageDraft(
+						withoutAsyncAnswerPrefix(
+							allContent ?? [],
+							firstPart ? (allContent?.indexOf(firstPart) ?? -1) : -1,
+						),
+						{ forkInlineComments },
+					)
+				: undefined,
 	};
 };
 
@@ -500,7 +551,10 @@ export const parseMessagesWithMergedTools = (
 ): ParsedMessageEntry[] => {
 	const rawParsed = messages.map((message) => ({
 		message,
-		parsed: parseMessageContent(message.content),
+		parsed: forkTagResponseSources(
+			message,
+			parseMessageContent(message.content),
+		),
 	}));
 
 	// Results not yet claimed by a call, gathered walking backward.
@@ -543,9 +597,10 @@ export const parseMessagesWithMergedTools = (
 	}
 	for (const { parsed } of rawParsed) {
 		for (const tool of parsed.tools) {
-			if (tool.name !== "execute" && tool.name !== "process_output") continue;
+			const isShellCall = tool.name === "execute" || tool.name === "bash";
+			if (!isShellCall && tool.name !== "process_output") continue;
 			const rec = asRecord(tool.result);
-			if (tool.name === "execute" && rec?.canceled === true) {
+			if (isShellCall && rec?.canceled === true) {
 				tool.killedBySignal = "kill";
 				continue;
 			}
@@ -572,7 +627,7 @@ export const buildSubagentMaps = (
 	const variants = new Map<string, SubagentVariant>();
 
 	for (const { parsed } of parsedMessages) {
-		for (const tool of parsed.tools) {
+		for (const tool of withNestedTools(parsed.tools)) {
 			if (!isSubagentToolName(tool.name)) {
 				continue;
 			}

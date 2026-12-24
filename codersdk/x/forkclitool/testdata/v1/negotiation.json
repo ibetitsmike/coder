@@ -1,0 +1,61 @@
+{
+  "server_capabilities": ["stdin", "attach", "cancel", "async"],
+  "limits": {
+    "max_request_bytes": 1048576,
+    "max_result_bytes": 4194304,
+    "max_concurrent_calls": 8,
+    "call_timeout_ms": 600000
+  },
+  "cases": [
+    {
+      "name": "intersect",
+      "hello": {
+        "versions": ["coder-tool/v1"],
+        "capabilities": ["events", "cancel", "stdin"],
+        "client": {"name": "coder", "version": "v2.30.0"}
+      },
+      "result": {
+        "version": "coder-tool/v1",
+        "capabilities": ["stdin", "cancel"],
+        "limits": {
+          "max_request_bytes": 1048576,
+          "max_result_bytes": 4194304,
+          "max_concurrent_calls": 8,
+          "call_timeout_ms": 600000
+        }
+      }
+    },
+    {
+      "name": "newer_client",
+      "hello": {
+        "versions": ["coder-tool/v2", "coder-tool/v1"],
+        "capabilities": [],
+        "client": {"name": "coder", "version": "v2.31.0"}
+      },
+      "result": {
+        "version": "coder-tool/v1",
+        "capabilities": [],
+        "limits": {
+          "max_request_bytes": 1048576,
+          "max_result_bytes": 4194304,
+          "max_concurrent_calls": 8,
+          "call_timeout_ms": 600000
+        }
+      }
+    },
+    {
+      "name": "mismatch",
+      "hello": {
+        "versions": ["coder-tool/v2"],
+        "capabilities": ["stdin"],
+        "client": {"name": "coder", "version": "v3.0.0"}
+      },
+      "error": {
+        "code": "version_mismatch",
+        "message": "the CLI supports coder-tool/v2 but the workspace needs coder-tool/v1",
+        "exit_code": 1,
+        "retryable": false
+      }
+    }
+  ]
+}
