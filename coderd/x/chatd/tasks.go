@@ -264,6 +264,7 @@ func (s *taskStarter) StartInterrupt(ctx context.Context, input chatWorkerTaskSt
 		chat        database.Chat
 		cancelable  []fantasy.ToolCallContent
 		toolCallIDs map[string]uuid.UUID
+		messageID   int64
 	)
 	err := machine.ReadSnapshot(func(store database.Store) error {
 		loadedChat, err := loadChatForTask(ctx, store, input, database.ChatStatusInterrupting, taskFenceOptions{requireHistory: true})
@@ -271,7 +272,7 @@ func (s *taskStarter) StartInterrupt(ctx context.Context, input chatWorkerTaskSt
 			return xerrors.Errorf("load chat for task: %w", err)
 		}
 		chat = loadedChat
-		cancelable, toolCallIDs, err = s.cancelableToolCalls(ctx, store, chat)
+		cancelable, toolCallIDs, messageID, err = s.cancelableToolCalls(ctx, store, chat)
 		return err
 	})
 	if err != nil {
@@ -323,7 +324,7 @@ func (s *taskStarter) StartInterrupt(ctx context.Context, input chatWorkerTaskSt
 		return xerrors.Errorf("convert buffered parts: %w", err)
 	}
 
-	canceled := s.cancelUnresolvedToolCalls(ctx, chat, cancelable, toolCallIDs)
+	canceled := s.cancelUnresolvedToolCalls(ctx, chat, messageID, cancelable, toolCallIDs)
 
 	var promotedQueuedAt time.Time
 	committed, err := machine.Update(ctx, func(tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
@@ -726,26 +727,27 @@ func dynamicToolNamesFromChat(chat database.Chat) map[string]bool {
 }
 
 // cancelableToolCalls returns the chat's unresolved tool calls that can be
-// canceled on its agent, and their tool call IDs. store must be the chat's
-// locked read, so the calls match the interrupted state. A message read
-// error is returned so the interrupt retries; unparsable history yields no
-// calls.
-func (s *taskStarter) cancelableToolCalls(ctx context.Context, store database.Store, chat database.Chat) ([]fantasy.ToolCallContent, map[string]uuid.UUID, error) {
+// canceled on its agent, their tool call IDs and the ID of their assistant
+// message. store must be the chat's locked read, so the calls match the
+// interrupted state. A message read error is returned so the interrupt
+// retries; unparsable history yields no calls.
+func (s *taskStarter) cancelableToolCalls(ctx context.Context, store database.Store, chat database.Chat) ([]fantasy.ToolCallContent, map[string]uuid.UUID, int64, error) {
 	if s.server.agentConnFn == nil || !chat.AgentID.Valid {
-		return nil, nil, nil
+		return nil, nil, 0, nil
 	}
 	messages, err := store.GetChatMessagesByChatID(ctx, database.GetChatMessagesByChatIDParams{ChatID: chat.ID})
 	if err != nil {
-		return nil, nil, xerrors.Errorf("load messages to cancel tool calls on agent: %w", err)
+		return nil, nil, 0, xerrors.Errorf("load messages to cancel tool calls on agent: %w", err)
 	}
-	calls, ids := s.cancelableToolCallsFromHistory(ctx, chat, messages)
-	return calls, ids, nil
+	calls, ids, messageID := s.cancelableToolCallsFromHistory(ctx, chat, messages)
+	return calls, ids, messageID, nil
 }
 
 // cancelableToolCallsFromHistory returns the unresolved tool calls of the
 // last assistant message in messages that can be canceled on the chat's
-// agent, and their tool call IDs. Unparsable history yields no calls.
-func (s *taskStarter) cancelableToolCallsFromHistory(ctx context.Context, chat database.Chat, messages []database.ChatMessage) ([]fantasy.ToolCallContent, map[string]uuid.UUID) {
+// agent, their tool call IDs and the message ID. Unparsable history yields
+// no calls.
+func (s *taskStarter) cancelableToolCallsFromHistory(ctx context.Context, chat database.Chat, messages []database.ChatMessage) ([]fantasy.ToolCallContent, map[string]uuid.UUID, int64) {
 	// Every turn that offers dynamic tools also offers the cancelable
 	// built-ins, and a built-in takes precedence over a dynamic tool with
 	// the same name. So a call to a cancelable tool ran as the built-in even
@@ -753,22 +755,22 @@ func (s *taskStarter) cancelableToolCallsFromHistory(ctx context.Context, chat d
 	calls, _, messageID, err := unresolvedToolCallsFromHistory(messages, nil)
 	if err != nil {
 		s.opts.Logger.Warn(ctx, "find tool calls to cancel on agent", slog.F("chat_id", chat.ID), slog.Error(err))
-		return nil, nil
+		return nil, nil, 0
 	}
 	// Keep only cancelable calls with an ID, so the agent is not dialed
 	// without them.
 	ids := chattool.ToolCallIDs(chat.ID, messageID, calls)
 	calls = slices.DeleteFunc(calls, func(call fantasy.ToolCallContent) bool {
 		_, ok := ids[call.ToolCallID]
-		return !ok || !chattool.CanCancelToolCall(call.ToolName)
+		return !ok || !chattool.CanCancelToolCall(s.forkCLICancelName(chat, call.ToolName))
 	})
-	return calls, ids
+	return calls, ids, messageID
 }
 
 // cancelUnresolvedToolCalls sends the chat's agent a cancel request for each
-// call and returns the calls' results by provider tool call ID. It logs a
-// warning for each call without a result.
-func (s *taskStarter) cancelUnresolvedToolCalls(ctx context.Context, chat database.Chat, calls []fantasy.ToolCallContent, ids map[string]uuid.UUID) map[string]fantasy.ToolResponse {
+// call of assistant message messageID and returns the calls' results by
+// provider tool call ID. It logs a warning for each call without a result.
+func (s *taskStarter) cancelUnresolvedToolCalls(ctx context.Context, chat database.Chat, messageID int64, calls []fantasy.ToolCallContent, ids map[string]uuid.UUID) map[string]fantasy.ToolResponse {
 	if len(calls) == 0 {
 		return nil
 	}
@@ -797,7 +799,7 @@ func (s *taskStarter) cancelUnresolvedToolCalls(ctx context.Context, chat databa
 					errs[i] = xerrors.Errorf("cancel panicked: %v", r)
 				}
 			}()
-			responses[i], errs[i] = chattool.CancelToolCall(ctx, conn, ids[call.ToolCallID], call.ToolName)
+			responses[i], errs[i] = s.forkCLICancelToolCall(ctx, conn, chat, messageID, call, ids[call.ToolCallID])
 		})
 	}
 	wg.Wait()

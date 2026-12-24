@@ -4,7 +4,13 @@ import {
 	MockChatMessage,
 	MockChatQueuedMessage,
 } from "#/testHelpers/chatEntities";
+import {
+	MockBashMessages,
+	mockNestedCall,
+} from "#/testHelpers/forkNestedCalls";
+import { MockInlineComments } from "#/testHelpers/forkVersionedParts";
 import { deriveAskUserQuestionState } from "./askUserQuestionState";
+import { forkAttachNestedTools, getNestedToolsByCall } from "./forkNestedTools";
 import { parseMessagesWithMergedTools } from "./messageParsing";
 import { MockAsyncQuestionResult } from "./storyFixtures";
 import type { MergedTool } from "./types";
@@ -188,6 +194,116 @@ describe("deriveAskUserQuestionState", () => {
 		);
 	});
 
+	it("answers an async question that inline comments precede", () => {
+		const content: ChatMessage["content"] = [
+			...(MockInlineComments.content?.slice(0, 2) ?? []),
+			{ type: "text", text: answerMessage("async-call"), origin: "user" },
+		];
+		const messages = questionStep("async-call", { async: true });
+
+		const delivered = derive([
+			...messages,
+			{ ...MockChatMessage, id: nextMessageId++, role: "user", content },
+		]);
+		const queuedAnswer = derive(messages, {
+			queuedMessages: [{ ...MockChatQueuedMessage, content }],
+		});
+
+		expect(delivered.isLatestAnswered).toBe(true);
+		expect(delivered.openAsyncQuestion).toBeUndefined();
+		expect(responseTo(delivered, "async-call")).toBe(
+			answerMessage("async-call"),
+		);
+		expect(responseTo(queuedAnswer, "async-call")).toBe(
+			answerMessage("async-call"),
+		);
+	});
+
+	it.each(["agent", "external", "automation"] as const)(
+		"ends a blocking question without an answer on %s text",
+		(origin) => {
+			const state = derive([
+				...questionStep("blocking-call"),
+				{
+					...userMessage(answerMessage("blocking-call")),
+					content: [
+						{ type: "text", text: answerMessage("blocking-call"), origin },
+					],
+				},
+			]);
+
+			expect(state.isLatestAnswered).toBe(true);
+			expect(responseTo(state, "blocking-call")).toBeUndefined();
+		},
+	);
+
+	it("ends a blocking question without an answer on mixed-origin text", () => {
+		const state = derive([
+			...questionStep("blocking-call"),
+			{
+				...userMessage("Backend"),
+				content: [
+					{ type: "text", text: "Backend", origin: "user" },
+					{ type: "text", text: " Event data.", origin: "external" },
+				],
+			},
+		]);
+
+		expect(state.isLatestAnswered).toBe(true);
+		expect(responseTo(state, "blocking-call")).toBeUndefined();
+	});
+
+	it("keeps an async question open after an agent's answer lookalike", () => {
+		const state = derive(
+			[
+				...questionStep("async-call", { async: true }),
+				{
+					...userMessage(answerMessage("async-call")),
+					content: [
+						{
+							type: "text",
+							text: answerMessage("async-call"),
+							origin: "agent",
+						},
+					],
+				},
+			],
+			{
+				queuedMessages: [
+					{
+						...queued(answerMessage("async-call")),
+						content: [
+							{
+								type: "text",
+								text: answerMessage("async-call"),
+								origin: "external",
+							},
+						],
+					},
+				],
+			},
+		);
+
+		expect(state.isLatestAnswered).toBe(false);
+		expect(responseTo(state, "async-call")).toBeUndefined();
+		expect(state.openAsyncQuestion?.id).toBe("async-call");
+	});
+
+	it("answers a question with a user-origin answer", () => {
+		const state = derive([
+			...questionStep("async-call", { async: true }),
+			{
+				...userMessage(answerMessage("async-call")),
+				content: [
+					{ type: "text", text: answerMessage("async-call"), origin: "user" },
+				],
+			},
+		]);
+
+		expect(state.isLatestAnswered).toBe(true);
+		expect(responseTo(state, "async-call")).toBe(answerMessage("async-call"));
+	});
+
 	it("answers a blocking question with the next user message", () => {
 		const state = derive([
 			...questionStep("blocking-call"),
@@ -348,5 +464,50 @@ describe("deriveAskUserQuestionState", () => {
 			derive(messages, { liveTools: [liveQuestion("completed")] }).latestTool
 				?.id,
 		).toBe("live-call");
+	});
+
+	it("takes a question from the CLI once its bash call has a result", () => {
+		const question = mockNestedCall(1, {
+			tool_id: "builtin:ask_user_question",
+			text: JSON.stringify(MockAsyncQuestionResult),
+		});
+		const openQuestionId = (messages: ChatMessage[]) =>
+			deriveAskUserQuestionState(
+				forkAttachNestedTools(
+					parseMessagesWithMergedTools(messages),
+					getNestedToolsByCall([question], []),
+					"waiting",
+				),
+				[],
+				[],
+			).openAsyncQuestion?.id;
+		const [prompt, bashCall, bashResult] = MockBashMessages;
+		const requestId = question.key.request_id;
+
+		expect(openQuestionId([prompt, bashCall])).toBeUndefined();
+		expect(
+			openQuestionId([
+				prompt,
+				bashCall,
+				{
+					...bashResult,
+					content: bashResult.content?.map((part) =>
+						part.type === "tool-result" ? { ...part, is_error: true } : part,
+					),
+				},
+			]),
+		).toBeUndefined();
+		expect(openQuestionId(MockBashMessages)).toBe(requestId);
+		expect(
+			openQuestionId([
+				...MockBashMessages,
+				{
+					...userMessage(
+						`Answer to ask_user_question call ${requestId}:\nBackend first.`,
+					),
+					id: 4,
+				},
+			]),
+		).toBeUndefined();
 	});
 });

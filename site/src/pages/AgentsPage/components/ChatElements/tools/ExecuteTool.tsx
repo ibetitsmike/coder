@@ -37,6 +37,8 @@ type ExecuteToolProps = {
 	parsedCommands?: readonly string[][];
 	startedAt?: string;
 	shellToolDisplayMode: TypesGen.AgentDisplayMode;
+	/** Fork: replaces the command in the label. The bash tool describes its command. */
+	forkLabel?: string;
 };
 
 export const ExecuteTool: React.FC<ExecuteToolProps> = ({
@@ -51,6 +53,7 @@ export const ExecuteTool: React.FC<ExecuteToolProps> = ({
 	parsedCommands,
 	startedAt,
 	shellToolDisplayMode,
+	forkLabel,
 }) => {
 	const hasTranscriptBlocks = transcriptBlocks.length > 0;
 	const autoDisplayState: AgentDisplayState =
@@ -92,7 +95,7 @@ export const ExecuteTool: React.FC<ExecuteToolProps> = ({
 				<ToolCall.HeaderButton className="col-start-1 row-start-1 min-w-0 font-normal">
 					<ToolCall.LeadingIcon name="execute" />
 					<span className="flex min-w-0 items-baseline">
-						<ToolCall.Label>{commandLabel}</ToolCall.Label>
+						<ToolCall.Label>{forkLabel || commandLabel}</ToolCall.Label>
 						{durationSuffix && (
 							<span className="ml-1 shrink-0 text-content-secondary">
 								{durationSuffix}

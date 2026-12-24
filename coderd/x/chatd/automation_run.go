@@ -215,6 +215,7 @@ func (p *Server) deliverAutomation(ctx context.Context, automation database.Chat
 	if err != nil {
 		return uuid.NullUUID{}, err
 	}
+	content = forkStampAutomationContent(content)
 	if automation.TargetMode == database.ChatAutomationTargetModeNewChat {
 		return p.deliverToNewChat(ctx, ownerCtx, automation, run.trigger, content)
 	}
