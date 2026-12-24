@@ -19,15 +19,15 @@ import {
 
 const openEvent = "fork-dashboard-guide-open";
 
-/**
- * Opens the guide panel from a navbar menu, so the guide adds no width to
- * the navbar and covers no page content while it is closed.
- */
 type ForkDashboardGuideMenuItemProps = {
 	className?: string;
 	showIcon?: boolean;
 };
 
+/**
+ * Opens the guide panel from a navbar menu, so the guide adds no width to
+ * the navbar and covers no page content while it is closed.
+ */
 export const ForkDashboardGuideMenuItem: React.FC<
 	ForkDashboardGuideMenuItemProps
 > = ({ className, showIcon = true }) => {
