@@ -45,7 +45,6 @@ const meta: Meta<typeof ForkDashboardGuide> = {
 export default meta;
 type Story = StoryObj<typeof ForkDashboardGuide>;
 
-// The menu renders in a portal, so the plays use screen.
 const openGuide = async () => {
 	await userEvent.click(screen.getByRole("button", { name: "User menu" }));
 	await userEvent.click(
