@@ -94,6 +94,9 @@ func (t forkReplaySafeSpawnTool) Run(ctx context.Context, call fantasy.ToolCall)
 		}
 		switch state {
 		case spawnedChildReady:
+			// A rerun of a lost call records the child again, in case the
+			// first run was lost before it recorded it.
+			forkCLIAssociate(ctx, forkCLIAssociationChat, child.ID.String())
 			return toolJSONResponse(subagentChatResult(child)), nil
 		case spawnedChildTaken:
 			return fantasy.NewTextErrorResponse("spawn_agent: the child chat ID of this call is taken by another chat"), nil
@@ -126,6 +129,7 @@ func (t forkReplaySafeSpawnTool) Run(ctx context.Context, call fantasy.ToolCall)
 		// Another run of this call may have created the child meanwhile,
 		// and its insert won.
 		if child, state, err := t.spawnedChild(ctx, childID); err == nil && state == spawnedChildReady {
+			forkCLIAssociate(ctx, forkCLIAssociationChat, child.ID.String())
 			return toolJSONResponse(subagentChatResult(child)), nil
 		}
 		if !*conflict {

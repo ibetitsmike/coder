@@ -40,6 +40,16 @@ export const buildPendingContent = ({
 				skill_name: part.skill_name ?? "",
 			};
 		}
+		// The server writes the fallback text. The payload is what renders.
+		if (part.type === "inline-comment" && part.inline_comment) {
+			return {
+				type: "text",
+				text: part.inline_comment.comment,
+				kind: "inline-comment",
+				kind_version: 1,
+				payload: part.inline_comment,
+			};
+		}
 		if (part.type === "workspace-file-reference") {
 			return {
 				type: "workspace-file-reference",

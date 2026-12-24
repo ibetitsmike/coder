@@ -1211,7 +1211,8 @@ export const Tool = memo(
 		const Renderer = isSubagentToolName(name)
 			? SubagentRenderer
 			: (toolRenderers[name] ?? GenericToolRenderer);
-		const isShellTool = name === "execute" || name === "process_output";
+		const isShellTool =
+			name === "execute" || name === "bash" || name === "process_output";
 		if (!shouldRenderTool({ name, status, args, result })) {
 			return null;
 		}

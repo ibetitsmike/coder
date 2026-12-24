@@ -55,9 +55,16 @@ func (api *API) forkApplyChatScratch(r *http.Request, chatID uuid.UUID, req *wor
 }
 
 // forkEnsureChatScratch creates the scratch directory of chat chatID if it
-// does not exist and returns its path. The chats directory, the chat's
-// directory and the scratch directory are private to the workspace user.
+// does not exist and returns its path.
 func (m *manager) forkEnsureChatScratch(chatID uuid.UUID) (string, error) {
+	return m.forkEnsureChatDir(chatID, ForkChatScratchDir)
+}
+
+// forkEnsureChatDir creates the directory dirOf returns for the home
+// directory and chat chatID, a child of the chat's directory, if it does not
+// exist and returns its path. The chats directory, the chat's directory and
+// the directory are private to the workspace user.
+func (m *manager) forkEnsureChatDir(chatID uuid.UUID, dirOf func(home string, chatID uuid.UUID) string) (string, error) {
 	home, err := m.envInfo.HomeDir()
 	if err != nil {
 		return "", xerrors.Errorf("get home directory: %w", err)
@@ -65,7 +72,7 @@ func (m *manager) forkEnsureChatScratch(chatID uuid.UUID) (string, error) {
 	if home == "" {
 		return "", xerrors.New("home directory is empty")
 	}
-	dir := ForkChatScratchDir(home, chatID)
+	dir := dirOf(home, chatID)
 	if err := m.fs.MkdirAll(dir, 0o700); err != nil {
 		return "", xerrors.Errorf("create %s: %w", dir, err)
 	}
