@@ -4,6 +4,7 @@ package coderd_test
 // the fork-dashboard-guide experiment.
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -247,6 +248,34 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		for _, entry := range entries {
 			require.NotContains(t, string(entry.Log.AdditionalFields), "synthetic", "the audit must keep only the URL origin")
 		}
+	})
+
+	t.Run("AuditsOnlyKnownFields", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, db, auditor, owner := setup(t, codersdk.ExperimentForkDashboardGuide)
+		template := dbgen.Template(t, db, database.Template{OrganizationID: owner.OrganizationID, CreatedBy: owner.UserID})
+
+		// A client can send form values the request type does not have, such
+		// as parameter values or tokens. None of them reaches the audit log.
+		res, err := client.Request(ctx, http.MethodPost, fmt.Sprintf("/api/v2/chats/fork/organizations/%s/dashboard-guide/confirm", owner.OrganizationID), map[string]any{
+			"guide_id":              codersdk.ForkDashboardGuideCreateWorkspace,
+			"template_id":           template.ID,
+			"name":                  "guided-ws",
+			"rich_parameter_values": []map[string]string{{"name": "api_key", "value": "synthetic-parameter-secret"}},
+			"token":                 "synthetic-token",
+			"password":              "synthetic-password",
+			"details":               map[string]string{"injected": "synthetic-detail"},
+		})
+		require.NoError(t, err)
+		defer res.Body.Close()
+		require.Equal(t, http.StatusNoContent, res.StatusCode)
+
+		entries := forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_confirmation")
+		require.Len(t, entries, 1)
+		require.Equal(t, map[string]string{"executed": "false", "template_id": template.ID.String(), "template_name": template.Name}, entries[0].Details)
+		require.NotContains(t, string(entries[0].Log.AdditionalFields), "synthetic")
+		require.NotContains(t, string(entries[0].Log.Diff), "synthetic")
 	})
 
 	t.Run("FlagOff", func(t *testing.T) {

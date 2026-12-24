@@ -16,6 +16,8 @@ import (
 	"github.com/coder/coder/v2/coderd/audit"
 	"github.com/coder/coder/v2/coderd/coderdtest"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -129,4 +131,77 @@ func TestForkDashboardGuideActionAudit(t *testing.T) {
 	require.NoError(t, json.Unmarshal(serverLog.Diff, &serverDiff))
 	require.Equal(t, audit.Map{"url": {New: forkGuideServerURL}}, serverDiff, "the action logs only the confirmed url")
 	require.False(t, confirmations[2].Log.Time.After(serverLog.Time))
+}
+
+// A confirmation grants nothing: the action endpoint checks the roles the
+// user has when the action runs.
+func TestForkDashboardGuideActionRechecksRoles(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	rawDB, ps := dbtestutil.NewDB(t)
+	client, _, _ := newChatClientWithAPIAndDatabase(t, withChatWorkerDisabled, func(o *coderdtest.Options) {
+		o.Database = rawDB
+		o.Pubsub = ps
+		o.DeploymentValues.Experiments = append(o.DeploymentValues.Experiments, string(codersdk.ExperimentForkDashboardGuide))
+	})
+	owner := coderdtest.CreateFirstUser(t, client.Client)
+	createChatModel(t, client)
+	// New members get no agents access, so only the roles set below count.
+	org, err := rawDB.GetOrganizationByID(ctx, owner.OrganizationID)
+	require.NoError(t, err)
+	_, err = rawDB.UpdateOrganization(ctx, database.UpdateOrganizationParams{
+		ID:                    org.ID,
+		UpdatedAt:             dbtime.Now(),
+		Name:                  org.Name,
+		DisplayName:           org.DisplayName,
+		Description:           org.Description,
+		Icon:                  org.Icon,
+		DefaultOrgMemberRoles: []string{},
+	})
+	require.NoError(t, err)
+	memberClientRaw, member := coderdtest.CreateAnotherUser(t, client.Client, owner.OrganizationID)
+	memberClient := codersdk.NewExperimentalClient(memberClientRaw)
+	setRoles := func(roles ...string) {
+		t.Helper()
+		_, err := client.UpdateOrganizationMemberRoles(ctx, owner.OrganizationID, member.ID.String(), codersdk.UpdateRoles{Roles: roles})
+		require.NoError(t, err)
+	}
+
+	setRoles(codersdk.RoleAgentsAccess, codersdk.RoleOrganizationAdmin)
+	require.NoError(t, memberClient.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+		GuideID: codersdk.ForkDashboardGuideStartChat,
+	}))
+	require.NoError(t, memberClient.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+		GuideID: codersdk.ForkDashboardGuideAddMCPServer,
+		Name:    "Docs",
+		URL:     forkGuideServerURL,
+	}))
+
+	// The roles go away between the confirmation and the action.
+	setRoles()
+	_, err = memberClient.CreateChat(ctx, codersdk.CreateChatRequest{
+		OrganizationID: owner.OrganizationID,
+		Content:        []codersdk.ChatInputPart{{Type: codersdk.ChatInputPartTypeText, Text: "hello from the guide"}},
+	})
+	requireSDKError(t, err, http.StatusForbidden)
+	_, err = memberClient.CreateMCPServerConfig(ctx, owner.OrganizationID, codersdk.CreateMCPServerConfigRequest{
+		DisplayName:   "Docs",
+		Slug:          "docs",
+		Transport:     "streamable_http",
+		URL:           forkGuideServerURL,
+		AuthType:      "none",
+		Availability:  "default_off",
+		Enabled:       true,
+		ToolAllowList: []string{},
+		ToolDenyList:  []string{},
+	})
+	requireSDKError(t, err, http.StatusForbidden)
+
+	chats, err := rawDB.GetChats(ctx, database.GetChatsParams{})
+	require.NoError(t, err)
+	require.Empty(t, chats)
+	servers, err := client.MCPServerConfigs(ctx, owner.OrganizationID)
+	require.NoError(t, err)
+	require.Empty(t, servers)
 }
