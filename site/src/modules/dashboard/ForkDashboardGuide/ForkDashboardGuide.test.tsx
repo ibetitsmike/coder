@@ -70,4 +70,37 @@ describe("ForkDashboardGuide", () => {
 
 		expect(trigger).toHaveFocus();
 	});
+
+	it("sends one question while one is pending", async () => {
+		const { requests } = setup();
+		let release: () => void = () => {};
+		const pending = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		server.use(
+			http.post(
+				"/api/v2/chats/fork/organizations/:organizationId/dashboard-guide/ask",
+				async ({ request }) => {
+					requests.push({ organizationId: null, body: await request.json() });
+					await pending;
+					return HttpResponse.json({ answer: "Synthetic answer." });
+				},
+			),
+		);
+		const user = userEvent.setup();
+		await user.click(
+			await screen.findByRole("button", { name: "Dashboard guide" }),
+		);
+		await user.type(screen.getByLabelText("How do I..."), "How do I start?");
+		const ask = screen.getByRole("button", { name: "Ask" });
+		await user.click(ask);
+		await user.click(ask);
+		await user.keyboard("{Enter}");
+		release();
+
+		await screen.findByText("Synthetic answer.");
+		expect(requests).toEqual([
+			{ organizationId: null, body: { question: "How do I start?" } },
+		]);
+	});
 });

@@ -81,7 +81,7 @@ const ForkDashboardGuidePanel: React.FC = () => {
 						className="flex flex-col gap-2"
 						onSubmit={(event) => {
 							event.preventDefault();
-							if (organization) {
+							if (organization && !ask.isPending) {
 								ask.mutate({
 									organizationId: organization.id,
 									question: trimmed,
@@ -101,7 +101,11 @@ const ForkDashboardGuidePanel: React.FC = () => {
 						<Button
 							type="submit"
 							className="self-end"
-							disabled={!organization || trimmed === "" || ask.isPending}
+							disabled={!organization || trimmed === ""}
+							// aria-disabled, not disabled, while a question is pending:
+							// the browser moves focus off a disabled button, and Escape
+							// would no longer reach the panel.
+							aria-disabled={ask.isPending || undefined}
 						>
 							<Spinner loading={ask.isPending} />
 							Ask
