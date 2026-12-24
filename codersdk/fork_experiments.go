@@ -34,6 +34,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkChatScratch,
 	ExperimentForkSecretWarnings,
 	ExperimentForkVersionedParts,
+	ExperimentForkModelPreferences,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -149,6 +150,12 @@ const ExperimentForkSecretWarnings Experiment = "fork-secret-warnings"
 // chat message part it inserts, such as the user, an automation or another
 // chat, so the model prompt marks content that isn't the user's.
 const ExperimentForkVersionedParts Experiment = "fork-versioned-parts"
+
+// ExperimentForkModelPreferences lets a user favorite or hide models in the
+// model picker, stored per user so the choice follows them across devices.
+// It changes only what the picker shows, never which models a user may use
+// or which model a chat runs on.
+const ExperimentForkModelPreferences Experiment = "fork-model-preferences"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".

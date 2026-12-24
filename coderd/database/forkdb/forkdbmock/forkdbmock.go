@@ -468,6 +468,20 @@ func (mr *MockStoreMockRecorder) DeleteChatSubagentMessagesBefore(ctx, arg any) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteChatSubagentMessagesBefore", reflect.TypeOf((*MockStore)(nil).DeleteChatSubagentMessagesBefore), ctx, arg)
 }
 
+// DeleteChatUserModelPreference mocks base method.
+func (m *MockStore) DeleteChatUserModelPreference(ctx context.Context, arg forkdb.DeleteChatUserModelPreferenceParams) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteChatUserModelPreference", ctx, arg)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteChatUserModelPreference indicates an expected call of DeleteChatUserModelPreference.
+func (mr *MockStoreMockRecorder) DeleteChatUserModelPreference(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteChatUserModelPreference", reflect.TypeOf((*MockStore)(nil).DeleteChatUserModelPreference), ctx, arg)
+}
+
 // DeleteExpiredPluginLinkCodes mocks base method.
 func (m *MockStore) DeleteExpiredPluginLinkCodes(ctx context.Context, limitCount int32) (int64, error) {
 	m.ctrl.T.Helper()
@@ -1118,6 +1132,21 @@ func (m *MockStore) GetChatTodosByChatID(ctx context.Context, chatID uuid.UUID) 
 func (mr *MockStoreMockRecorder) GetChatTodosByChatID(ctx, chatID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatTodosByChatID", reflect.TypeOf((*MockStore)(nil).GetChatTodosByChatID), ctx, chatID)
+}
+
+// GetChatUserModelPreferences mocks base method.
+func (m *MockStore) GetChatUserModelPreferences(ctx context.Context, arg forkdb.GetChatUserModelPreferencesParams) ([]forkdb.ChatUserModelPreference, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatUserModelPreferences", ctx, arg)
+	ret0, _ := ret[0].([]forkdb.ChatUserModelPreference)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatUserModelPreferences indicates an expected call of GetChatUserModelPreferences.
+func (mr *MockStoreMockRecorder) GetChatUserModelPreferences(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatUserModelPreferences", reflect.TypeOf((*MockStore)(nil).GetChatUserModelPreferences), ctx, arg)
 }
 
 // GetChatUserNotificationByToolCallID mocks base method.
@@ -3225,6 +3254,21 @@ func (m *MockStore) UpsertChatTodos(ctx context.Context, arg forkdb.UpsertChatTo
 func (mr *MockStoreMockRecorder) UpsertChatTodos(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertChatTodos", reflect.TypeOf((*MockStore)(nil).UpsertChatTodos), ctx, arg)
+}
+
+// UpsertChatUserModelPreference mocks base method.
+func (m *MockStore) UpsertChatUserModelPreference(ctx context.Context, arg forkdb.UpsertChatUserModelPreferenceParams) (forkdb.ChatUserModelPreference, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpsertChatUserModelPreference", ctx, arg)
+	ret0, _ := ret[0].(forkdb.ChatUserModelPreference)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpsertChatUserModelPreference indicates an expected call of UpsertChatUserModelPreference.
+func (mr *MockStoreMockRecorder) UpsertChatUserModelPreference(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertChatUserModelPreference", reflect.TypeOf((*MockStore)(nil).UpsertChatUserModelPreference), ctx, arg)
 }
 
 // UpsertPluginPackSources mocks base method.

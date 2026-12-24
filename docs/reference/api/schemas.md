@@ -5207,6 +5207,36 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 |-------------|-----------------------------------------------------------------------------------|----------|--------------|-------------|
 | `overrides` | array of [codersdk.ChatModelOverrideResponse](#codersdkchatmodeloverrideresponse) | false    |              |             |
 
+## codersdk.ChatModelPreference
+
+```json
+{
+  "model_id": "f8ff2fb8-4acc-4e48-bd83-cbdac23e1224",
+  "preference": "favorite"
+}
+```
+
+### Properties
+
+| Name         | Type                                                                   | Required | Restrictions | Description                                                                                                         |
+|--------------|------------------------------------------------------------------------|----------|--------------|---------------------------------------------------------------------------------------------------------------------|
+| `model_id`   | string                                                                 | false    |              |                                                                                                                     |
+| `preference` | [codersdk.ChatModelPreferenceValue](#codersdkchatmodelpreferencevalue) | false    |              | Preference is favorite or hidden. The API never returns default, because a model without a preference has no entry. |
+
+## codersdk.ChatModelPreferenceValue
+
+```json
+"default"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                        |
+|---------------------------------|
+| `default`, `favorite`, `hidden` |
+
 ## codersdk.ChatModelProviderDescriptor
 
 ```json
@@ -11565,9 +11595,9 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
 
 #### Enumerated Values
 
-| Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `agent-lifecycle-hooks`, `agent-plugins`, `ai-gateway-reverse-proxy`, `ai-gateway-seat-exclusion`, `chat-acp-subagents`, `chat-automations`, `chat-inline-mcp-servers`, `chat-project-sharing`, `chat-stage-metrics`, `chat-virtual-desktop`, `enable-ai-workspace-debug`, `example`, `fork-agent-definitions`, `fork-apns-push`, `fork-chat-scratch`, `fork-chat-todos`, `fork-chat-wakeups`, `fork-compaction-recovery`, `fork-context-cache`, `fork-context-hash-rows`, `fork-cursor-skills`, `fork-family-messages`, `fork-html-attachments`, `fork-mcp-schema-compat`, `fork-nested-subagents`, `fork-pinned-skills`, `fork-plugin-packs`, `fork-sandbox-provisioner`, `fork-secret-warnings`, `fork-subagent-isolation`, `fork-task-tool`, `fork-token-budget`, `fork-tool-ordering`, `fork-versioned-parts`, `fork-view-image`, `fork-workflows`, `mcp-server-http`, `no_nats_pubsub`, `notifications`, `open-preview`, `plugins`, `workspace-build-updates`, `workspace-capable-licensing`, `workspace-usage` |
+| Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `agent-lifecycle-hooks`, `agent-plugins`, `ai-gateway-reverse-proxy`, `ai-gateway-seat-exclusion`, `chat-acp-subagents`, `chat-automations`, `chat-inline-mcp-servers`, `chat-project-sharing`, `chat-stage-metrics`, `chat-virtual-desktop`, `enable-ai-workspace-debug`, `example`, `fork-agent-definitions`, `fork-apns-push`, `fork-chat-scratch`, `fork-chat-todos`, `fork-chat-wakeups`, `fork-compaction-recovery`, `fork-context-cache`, `fork-context-hash-rows`, `fork-cursor-skills`, `fork-family-messages`, `fork-html-attachments`, `fork-mcp-schema-compat`, `fork-model-preferences`, `fork-nested-subagents`, `fork-pinned-skills`, `fork-plugin-packs`, `fork-sandbox-provisioner`, `fork-secret-warnings`, `fork-subagent-isolation`, `fork-task-tool`, `fork-token-budget`, `fork-tool-ordering`, `fork-versioned-parts`, `fork-view-image`, `fork-workflows`, `mcp-server-http`, `no_nats_pubsub`, `notifications`, `open-preview`, `plugins`, `workspace-build-updates`, `workspace-capable-licensing`, `workspace-usage` |
 
 ## codersdk.ExperimentRule
 
@@ -19719,6 +19749,20 @@ Restarts will only happen on weekdays in this list on weeks which line up with `
 |--------------------|--------|----------|--------------|-------------|
 | `model_config_id`  | string | false    |              |             |
 | `reasoning_effort` | string | false    |              |             |
+
+## codersdk.UpdateChatModelPreferenceRequest
+
+```json
+{
+  "preference": "default"
+}
+```
+
+### Properties
+
+| Name         | Type                                                                   | Required | Restrictions | Description |
+|--------------|------------------------------------------------------------------------|----------|--------------|-------------|
+| `preference` | [codersdk.ChatModelPreferenceValue](#codersdkchatmodelpreferencevalue) | false    |              |             |
 
 ## codersdk.UpdateChatModelRequest
 

@@ -110,6 +110,13 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 		orgTokenBudget.Get("/organizations/{organization}/token-budget", api.forkOrganizationTokenBudget)
 		orgTokenBudget.Put("/organizations/{organization}/token-budget", api.updateForkOrganizationTokenBudget)
 
+		orgModelPreferences := r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkModelPreferences),
+			httpmw.ExtractOrganizationParam(api.Database),
+		)
+		orgModelPreferences.Get("/organizations/{organization}/model-preferences", api.forkChatModelPreferences)
+		orgModelPreferences.Put("/organizations/{organization}/model-preferences/{model}", api.putForkChatModelPreference)
+
 		orgAgentDefinitions := r.With(
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkAgentDefinitions),
 			httpmw.ExtractOrganizationParam(api.Database),

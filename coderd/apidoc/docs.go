@@ -6640,6 +6640,108 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v2/chats/fork/organizations/{organization}/model-preferences": {
+            "get": {
+                "description": "Returns the models that the caller marked as favorite or\nhidden in the organization. Models the caller can no longer\nread are left out. Preferences change only what the model\npicker shows. Requires the fork-model-preferences experiment.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Get the caller's model preferences in an organization",
+                "operationId": "get-the-callers-model-preferences-in-an-organization",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization name or ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/codersdk.ChatModelPreference"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/chats/fork/organizations/{organization}/model-preferences/{model}": {
+            "put": {
+                "description": "Marks a model as favorite or hidden for the caller, or clears\nthe mark with default, and returns all of the caller's\npreferences in the organization. A model the caller cannot\nread returns 404. Requires the fork-model-preferences\nexperiment.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Set the caller's preference for a model",
+                "operationId": "set-the-callers-preference-for-a-model",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization name or ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Model ID",
+                        "name": "model",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Request body",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.UpdateChatModelPreferenceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/codersdk.ChatModelPreference"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
         "/api/v2/chats/fork/organizations/{organization}/plugin-pack-sources": {
             "get": {
                 "produces": [
@@ -29357,6 +29459,37 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ChatModelPreference": {
+            "type": "object",
+            "properties": {
+                "model_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "preference": {
+                    "description": "Preference is favorite or hidden. The API never returns default,\nbecause a model without a preference has no entry.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatModelPreferenceValue"
+                        }
+                    ],
+                    "example": "favorite"
+                }
+            }
+        },
+        "codersdk.ChatModelPreferenceValue": {
+            "type": "string",
+            "enum": [
+                "default",
+                "favorite",
+                "hidden"
+            ],
+            "x-enum-varnames": [
+                "ChatModelPreferenceDefault",
+                "ChatModelPreferenceFavorite",
+                "ChatModelPreferenceHidden"
+            ]
+        },
         "codersdk.ChatModelProviderDescriptor": {
             "type": "object",
             "properties": {
@@ -33162,7 +33295,8 @@ const docTemplate = `{
                 "fork-mcp-schema-compat",
                 "fork-chat-scratch",
                 "fork-secret-warnings",
-                "fork-versioned-parts"
+                "fork-versioned-parts",
+                "fork-model-preferences"
             ],
             "x-enum-comments": {
                 "ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
@@ -33207,6 +33341,7 @@ const docTemplate = `{
                 "Enables webhook and scheduled automations that deliver prompts to agent chats.",
                 "Enables skills and MCP servers from Agent Plugins (agent-plugins.org) in workspaces.",
                 "Enables workspace previews in Coder Agents.",
+                "",
                 "",
                 "",
                 "",
@@ -33276,7 +33411,8 @@ const docTemplate = `{
                 "ExperimentForkMCPSchemaCompat",
                 "ExperimentForkChatScratch",
                 "ExperimentForkSecretWarnings",
-                "ExperimentForkVersionedParts"
+                "ExperimentForkVersionedParts",
+                "ExperimentForkModelPreferences"
             ]
         },
         "codersdk.ExperimentRule": {
@@ -40826,6 +40962,14 @@ const docTemplate = `{
                 },
                 "reasoning_effort": {
                     "type": "string"
+                }
+            }
+        },
+        "codersdk.UpdateChatModelPreferenceRequest": {
+            "type": "object",
+            "properties": {
+                "preference": {
+                    "$ref": "#/definitions/codersdk.ChatModelPreferenceValue"
                 }
             }
         },
