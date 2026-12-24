@@ -34,6 +34,9 @@ func (p *Server) storeChatAttachment(
 	detectName string,
 	data []byte,
 ) (chattool.AttachmentMetadata, error) {
+	if m := forkCLIMediaFrom(ctx); m != nil {
+		return p.forkCLIStoreAttachment(ctx, m, chatSnapshot, name, detectName, data)
+	}
 	if !chatSnapshot.WorkspaceID.Valid {
 		return chattool.AttachmentMetadata{}, xerrors.New("this tool requires a workspace and this chat does not have one. Use the create_workspace tool to create one")
 	}

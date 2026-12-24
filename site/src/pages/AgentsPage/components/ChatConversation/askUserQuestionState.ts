@@ -1,7 +1,12 @@
 import type * as TypesGen from "#/api/typesGenerated";
 import { isAfter } from "#/utils/time";
+import {
+	getForkMessageOrigin,
+	isForkUserOrigin,
+} from "../ChatElements/tools/forkVersionedParts";
 import { isAsyncAskUserQuestionResult } from "../ChatElements/tools/utils";
 import { isPendingRowID } from "./chatStore";
+import { withNestedTools } from "./forkNestedTools";
 import { getMessageText, parseAsyncAnswerContent } from "./messageParsing";
 import type { MergedTool, ParsedMessageEntry } from "./types";
 
@@ -28,6 +33,15 @@ const isValidAskUserQuestion = (tool: MergedTool): boolean =>
 	tool.name === "ask_user_question" &&
 	tool.status === "completed" &&
 	tool.result !== undefined;
+
+// Fork: a question from the CLI counts once its bash call has a result too,
+// which is when the server ends the turn for it.
+const getQuestionTools = (tools: readonly MergedTool[]): MergedTool[] =>
+	tools.flatMap((tool) =>
+		tool.status === "completed" && tool.result !== undefined
+			? withNestedTools([tool])
+			: [tool],
+	);
 
 // Providers can reuse a call ID, so an answer queued before the newest call
 // with its ID answers an older call.
@@ -61,7 +75,7 @@ export const deriveAskUserQuestionState = (
 		if (message.role === "tool") {
 			continue;
 		}
-		for (const tool of parsed.tools) {
+		for (const tool of getQuestionTools(parsed.tools)) {
 			if (!isValidAskUserQuestion(tool)) {
 				continue;
 			}
@@ -81,7 +95,9 @@ export const deriveAskUserQuestionState = (
 			continue;
 		}
 
-		const asyncAnswer = parseAsyncAnswerContent(message.content);
+		const asyncAnswer = parseAsyncAnswerContent(message.content, {
+			afterInlineComments: true,
+		});
 		if (asyncAnswer) {
 			const answeredTool = latestToolById.get(asyncAnswer.toolCallId);
 			if (answeredTool) {
@@ -93,7 +109,14 @@ export const deriveAskUserQuestionState = (
 			}
 		} else if (pendingBlockingTool !== undefined) {
 			isLatestAnswered = true;
-			const responseText = getMessageText(message.content);
+			// Any visible message ends a blocking question, but only the user's
+			// own text is its answer, not text another chat or an integration
+			// sent.
+			const responseText = isForkUserOrigin(
+				getForkMessageOrigin(message.content),
+			)
+				? getMessageText(message.content)
+				: "";
 			if (responseText.length > 0) {
 				responseTextByTool.set(pendingBlockingTool, responseText);
 			}
@@ -126,7 +149,9 @@ export const deriveAskUserQuestionState = (
 		if (isPendingRowID(queuedMessage.id)) {
 			continue;
 		}
-		const asyncAnswer = parseAsyncAnswerContent(queuedMessage.content);
+		const asyncAnswer = parseAsyncAnswerContent(queuedMessage.content, {
+			afterInlineComments: true,
+		});
 		const answeredTool =
 			asyncAnswer && latestToolById.get(asyncAnswer.toolCallId);
 		if (

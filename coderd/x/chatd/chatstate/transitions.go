@@ -711,6 +711,9 @@ func (tx *Tx) sendMessageDirect(chat database.Chat, input SendMessageInput) (Sen
 	if err != nil {
 		return SendMessageResult{}, err
 	}
+	if err := tx.forkDropClientPending(chat); err != nil {
+		return SendMessageResult{}, err
+	}
 	inserted, err := tx.insertMessages(append(cancels, input.Message))
 	if err != nil {
 		return SendMessageResult{}, xerrors.Errorf("insert direct user message: %w", err)
@@ -880,6 +883,9 @@ func (tx *Tx) EditMessage(input EditMessageInput) (EditMessageResult, error) {
 	}
 	cancels, err := synthesizePendingToolCancellations(tx.ctx, tx.store, chat, "Tool execution interrupted by message edit", false)
 	if err != nil {
+		return EditMessageResult{}, err
+	}
+	if err := tx.forkDropClientPending(chat); err != nil {
 		return EditMessageResult{}, err
 	}
 	cancellationMessages, err := tx.insertMessages(cancels)
@@ -1293,6 +1299,9 @@ func (tx *Tx) promoteQueuedRows(chat database.Chat, rows []database.ChatQueuedMe
 	if err != nil {
 		return database.Chat{}, queuedDelivery{}, err
 	}
+	if err := tx.forkDropClientPending(chat); err != nil {
+		return database.Chat{}, queuedDelivery{}, err
+	}
 	d, err := tx.deliverQueuedRows(chat, cancels, rows)
 	if err != nil {
 		return database.Chat{}, queuedDelivery{}, err
@@ -1464,7 +1473,7 @@ func (tx *Tx) Interrupt(input InterruptInput) (InterruptResult, error) {
 			FinishedInterruption: true,
 		}, nil
 	case StateA0, StateA1, StateA1P:
-		cancels, err := synthesizePendingToolCancellations(tx.ctx, tx.store, chat, reason, true)
+		cancels, err := tx.forkPendingToolCancellations(chat, from, TransitionInterrupt, reason)
 		if err != nil {
 			return InterruptResult{}, err
 		}
@@ -1506,6 +1515,9 @@ func (tx *Tx) finishUnownedInterruption(chat database.Chat, reason string) (unow
 	if err != nil {
 		return unownedInterruption{}, err
 	}
+	if err := tx.forkDropClientPending(chat); err != nil {
+		return unownedInterruption{}, err
+	}
 	finished, err := tx.FinishInterruption(FinishInterruptionInput{PartialMessages: cancels})
 	if err != nil {
 		return unownedInterruption{}, xerrors.Errorf("finish unowned interruption: %w", err)
@@ -1537,6 +1549,8 @@ type CompleteRequiresActionInput struct {
 	ModelConfigID  uuid.UUID
 	Results        []ToolResultInput
 	SuffixMessages []Message
+	// Fork: see [ForkCheckToolResultsMessage].
+	AssistantMessageID *int64
 }
 
 // CompleteRequiresActionResult is returned by [Tx.CompleteRequiresAction].
@@ -1550,6 +1564,12 @@ type CompleteRequiresActionResult struct {
 func (tx *Tx) CompleteRequiresAction(input CompleteRequiresActionInput) (CompleteRequiresActionResult, error) {
 	chat, from, err := tx.requireFromAllowed(TransitionCompleteRequiresAction, input.Snapshot)
 	if err != nil {
+		return CompleteRequiresActionResult{}, err
+	}
+	if err := tx.forkRefuseClientPendingComplete(chat, from); err != nil {
+		return CompleteRequiresActionResult{}, err
+	}
+	if err := ForkCheckToolResultsMessage(tx.ctx, tx.store, chat.ID, input.AssistantMessageID); err != nil {
 		return CompleteRequiresActionResult{}, err
 	}
 	pending, err := pendingDynamicToolCallIDs(tx.ctx, tx.store, chat)
@@ -2066,7 +2086,7 @@ func (tx *Tx) CancelRequiresAction(input CancelRequiresActionInput) (CancelRequi
 	if reason == "" {
 		reason = "Tool execution timed out"
 	}
-	cancels, err := synthesizePendingToolCancellations(tx.ctx, tx.store, chat, reason, true)
+	cancels, err := tx.forkPendingToolCancellations(chat, from, TransitionCancelRequiresAction, reason)
 	if err != nil {
 		return CancelRequiresActionResult{}, err
 	}
@@ -2128,6 +2148,9 @@ func (tx *Tx) ReconcileInvalidState(input ReconcileInvalidStateInput) (Reconcile
 	}
 	cancels, err := synthesizePendingToolCancellations(tx.ctx, tx.store, chat, reason, true)
 	if err != nil {
+		return ReconcileInvalidStateResult{}, err
+	}
+	if err := tx.forkDropClientPending(chat); err != nil {
 		return ReconcileInvalidStateResult{}, err
 	}
 	var inserted []database.ChatMessage

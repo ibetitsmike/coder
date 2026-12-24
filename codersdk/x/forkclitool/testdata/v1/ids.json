@@ -1,0 +1,23 @@
+{
+  "valid": [
+    {"id": "builtin:read_file", "parsed": {"source": "builtin", "name": "read_file"}},
+    {"id": "mcp:66666666-6666-4666-8666-666666666666/docs__search", "parsed": {"source": "mcp", "scope": "66666666-6666-4666-8666-666666666666", "name": "docs__search"}},
+    {"id": "mcp_inline:99999999-9999-4999-8999-999999999999/inline__echo", "parsed": {"source": "mcp_inline", "scope": "99999999-9999-4999-8999-999999999999", "name": "inline__echo"}},
+    {"id": "mcp_internal:99999999-9999-4999-8999-999999999999/internal__echo", "parsed": {"source": "mcp_internal", "scope": "99999999-9999-4999-8999-999999999999", "name": "internal__echo"}},
+    {"id": "mcp_workspace:workspace/workspace__echo", "parsed": {"source": "mcp_workspace", "scope": "workspace", "name": "workspace__echo"}},
+    {"id": "dynamic:client_tool", "parsed": {"source": "dynamic", "name": "client_tool"}},
+    {"id": "provider:computer", "parsed": {"source": "provider", "name": "computer"}}
+  ],
+  "invalid": [
+    "",
+    "read_file",
+    "builtin:",
+    "plugin:read_file",
+    "builtin:scope/read_file",
+    "mcp:docs__search",
+    "mcp:not-a-uuid/docs__search",
+    "mcp_workspace:/workspace__echo",
+    "mcp_workspace:workspace/"
+  ],
+  "request_id": "77777777-7777-4777-8777-777777777777"
+}
