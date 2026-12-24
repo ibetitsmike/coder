@@ -45,33 +45,25 @@ const meta: Meta<typeof ForkDashboardGuide> = {
 export default meta;
 type Story = StoryObj<typeof ForkDashboardGuide>;
 
-// The menu renders in a portal, so the play searches the whole body.
+// The menu renders in a portal, so the plays search the whole body.
 const openGuide = async (canvasElement: HTMLElement) => {
 	const body = within(canvasElement.ownerDocument.body);
 	await userEvent.click(body.getByRole("button", { name: "User menu" }));
 	await userEvent.click(
 		await body.findByRole("menuitem", { name: "Dashboard guide" }),
 	);
-	return body;
 };
 
 const ask = async (canvasElement: HTMLElement, question: string) => {
-	const canvas = await openGuide(canvasElement);
+	await openGuide(canvasElement);
+	const canvas = within(canvasElement.ownerDocument.body);
 	await userEvent.type(await canvas.findByLabelText("How do I..."), question);
 	await userEvent.click(canvas.getByRole("button", { name: "Ask" }));
 	return canvas;
 };
 
-export const Closed: Story = {};
-
-export const ExperimentOff: Story = {
-	parameters: { experiments: [] },
-};
-
 export const Open: Story = {
-	play: async ({ canvasElement }) => {
-		await openGuide(canvasElement);
-	},
+	play: ({ canvasElement }) => openGuide(canvasElement),
 };
 
 export const Asking: Story = {
@@ -116,7 +108,5 @@ export const AskError: Story = {
 
 export const NoOrganization: Story = {
 	parameters: { organizations: [] },
-	play: async ({ canvasElement }) => {
-		await openGuide(canvasElement);
-	},
+	play: ({ canvasElement }) => openGuide(canvasElement),
 };

@@ -19,8 +19,6 @@ import {
 
 const openEvent = "fork-dashboard-guide-open";
 
-type OpenDetail = { menu: Element | null; trigger: HTMLElement | null };
-
 /**
  * Opens the guide panel from a navbar menu, so the guide adds no width to
  * the navbar and covers no page content while it is closed.
@@ -38,17 +36,8 @@ export const ForkDashboardGuideMenuItem: React.FC<{
 		<DropdownMenuItem
 			className={className}
 			onSelect={(event) => {
-				// The menu is labelled by its trigger, which takes focus back on
-				// Escape.
 				const menu = (event.target as HTMLElement).closest("[role=menu]");
-				const trigger = document.getElementById(
-					menu?.getAttribute("aria-labelledby") ?? "",
-				);
-				window.dispatchEvent(
-					new CustomEvent<OpenDetail>(openEvent, {
-						detail: { menu, trigger },
-					}),
-				);
+				window.dispatchEvent(new CustomEvent(openEvent, { detail: menu }));
 			}}
 		>
 			{showIcon && <CompassIcon />}
@@ -99,8 +88,11 @@ const ForkDashboardGuidePanel: React.FC = () => {
 
 	useEffect(() => {
 		const open = (event: Event) => {
-			const { menu, trigger } = (event as CustomEvent<OpenDetail>).detail;
+			const menu = (event as CustomEvent<Element | null>).detail;
 			menuRef.current = menu;
+			// The menu is labelled by its trigger, which takes focus back on Escape.
+			const label = menu?.getAttribute("aria-labelledby");
+			const trigger = label && document.getElementById(label);
 			if (trigger) {
 				returnFocusRef.current = trigger;
 			}
@@ -137,7 +129,6 @@ const ForkDashboardGuidePanel: React.FC = () => {
 		setOpenCount(0);
 		returnFocusRef.current?.focus();
 	};
-	const trimmed = form.values.question.trim();
 
 	if (!isOpen) {
 		return null;
@@ -179,7 +170,7 @@ const ForkDashboardGuidePanel: React.FC = () => {
 				<Button
 					type="submit"
 					className="self-end"
-					disabled={!organization || trimmed === ""}
+					disabled={!organization || form.values.question.trim() === ""}
 					// aria-disabled, not disabled, while a question is pending:
 					// the browser moves focus off a disabled button, and Escape
 					// would no longer reach the panel.

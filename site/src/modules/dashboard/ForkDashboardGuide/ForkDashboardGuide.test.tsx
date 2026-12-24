@@ -16,7 +16,7 @@ import {
 	ForkDashboardGuideMenuItem,
 } from "./ForkDashboardGuide";
 
-const setup = () => {
+const setup = (pending?: Promise<void>) => {
 	const requests: { organizationId: unknown; body: unknown }[] = [];
 	server.use(
 		http.get("/api/v2/experiments", () =>
@@ -29,6 +29,7 @@ const setup = () => {
 					organizationId: params.organizationId,
 					body: await request.json(),
 				});
+				await pending;
 				return HttpResponse.json({ answer: "Synthetic answer." });
 			},
 		),
@@ -90,20 +91,11 @@ describe("ForkDashboardGuide", () => {
 	});
 
 	it("sends one question while one is pending", async () => {
-		const { requests } = setup();
 		let release: () => void = () => {};
-		const pending = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		server.use(
-			http.post(
-				"/api/v2/chats/fork/organizations/:organizationId/dashboard-guide/ask",
-				async ({ request }) => {
-					requests.push({ organizationId: null, body: await request.json() });
-					await pending;
-					return HttpResponse.json({ answer: "Synthetic answer." });
-				},
-			),
+		const { requests } = setup(
+			new Promise<void>((resolve) => {
+				release = resolve;
+			}),
 		);
 		const user = userEvent.setup();
 		await openGuide(user);
@@ -116,7 +108,10 @@ describe("ForkDashboardGuide", () => {
 
 		await screen.findByText("Synthetic answer.");
 		expect(requests).toEqual([
-			{ organizationId: null, body: { question: "How do I start?" } },
+			{
+				organizationId: MockDefaultOrganization.id,
+				body: { question: "How do I start?" },
+			},
 		]);
 	});
 });
