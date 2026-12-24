@@ -1,4 +1,5 @@
 import { cn } from "cn";
+import { useFormik } from "formik";
 import { CompassIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { useMutation } from "react-query";
@@ -15,7 +16,10 @@ import {
 	useDashboard,
 } from "#/modules/dashboard/useDashboard";
 
-/** The dashboard guide panel, shown only with the fork-dashboard-guide experiment. */
+/**
+ * The guide only answers how-to questions. It creates no chat, binds no
+ * workspace and takes no action.
+ */
 export const ForkDashboardGuide: React.FC = () => {
 	const { experiments } = useDashboard();
 	if (!experiments.includes("fork-dashboard-guide")) {
@@ -32,8 +36,18 @@ const ForkDashboardGuidePanel: React.FC = () => {
 		memberOrganizations.find((org) => org.is_default) ??
 		memberOrganizations.at(0);
 	const [isOpen, setIsOpen] = useState(false);
-	const [question, setQuestion] = useState("");
 	const ask = useMutation(askForkDashboardGuideMutation());
+	const form = useFormik({
+		initialValues: { question: "" },
+		onSubmit: ({ question }) => {
+			if (organization && !ask.isPending) {
+				ask.mutate({
+					organizationId: organization.id,
+					question: question.trim(),
+				});
+			}
+		},
+	});
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const questionId = useId();
 	const titleId = useId();
@@ -42,7 +56,7 @@ const ForkDashboardGuidePanel: React.FC = () => {
 		setIsOpen(false);
 		triggerRef.current?.focus();
 	};
-	const trimmed = question.trim();
+	const trimmed = form.values.question.trim();
 
 	return (
 		// The offset keeps the guide above the deployment banner, as
@@ -77,26 +91,16 @@ const ForkDashboardGuidePanel: React.FC = () => {
 							<XIcon />
 						</Button>
 					</div>
-					<form
-						className="flex flex-col gap-2"
-						onSubmit={(event) => {
-							event.preventDefault();
-							if (organization && !ask.isPending) {
-								ask.mutate({
-									organizationId: organization.id,
-									question: trimmed,
-								});
-							}
-						}}
-					>
+					<form className="flex flex-col gap-2" onSubmit={form.handleSubmit}>
 						<Label htmlFor={questionId}>How do I...</Label>
 						<Textarea
 							id={questionId}
 							// oxlint-disable-next-line jsx-a11y/no-autofocus -- Opening the guide places focus in its question field.
 							autoFocus
-							value={question}
+							name="question"
+							value={form.values.question}
 							maxLength={ForkDashboardGuideMaxQuestionRunes}
-							onChange={(event) => setQuestion(event.target.value)}
+							onChange={form.handleChange}
 						/>
 						<Button
 							type="submit"
