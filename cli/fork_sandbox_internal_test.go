@@ -27,12 +27,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	moby "github.com/moby/moby/client"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/serpent"
-
-	moby "github.com/moby/moby/client"
 
 	"github.com/coder/coder/v2/coderd"
 	"github.com/coder/coder/v2/coderd/coderdtest"
