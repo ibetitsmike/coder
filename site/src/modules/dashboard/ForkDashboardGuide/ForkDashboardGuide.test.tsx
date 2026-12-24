@@ -447,6 +447,23 @@ describe("ForkDashboardGuide", () => {
 		},
 	);
 
+	it.each(actionCases)(
+		"sends nothing for a $guideId answer until the user confirms",
+		async ({ guideId, fill }) => {
+			const { requests, actions } = setup({ guideId });
+			const user = await askQuestion("How do I do this?");
+			await screen.findByRole("button", { name: "Show me" });
+			expect(requests).toHaveLength(1);
+			expect(actions).toEqual([]);
+
+			// Filling the form and opening the review send nothing either.
+			await fill(user);
+			await user.click(screen.getByRole("button", { name: "Review" }));
+			await screen.findByRole("button", { name: "Confirm" });
+			expect(actions).toEqual([]);
+		},
+	);
+
 	it("sends nothing on cancel, and only the target the user confirmed", async () => {
 		const { actions } = setup({ guideId: "start_chat" });
 		const user = await askQuestion("How do I start a chat?");
