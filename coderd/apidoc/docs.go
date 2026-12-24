@@ -6020,6 +6020,57 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v2/chats/fork/organizations/{organization}/dashboard-guide/ask": {
+            "post": {
+                "description": "Answers a how-to question about the dashboard with the organization's chat model. It creates no chat and binds no workspace.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Ask the dashboard guide a how-to question",
+                "operationId": "ask-the-dashboard-guide-a-how-to-question",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Question",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkDashboardGuideAskRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkDashboardGuideAskResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
         "/api/v2/chats/fork/organizations/{organization}/members/{user}/agent-definitions": {
             "get": {
                 "produces": [
@@ -33296,7 +33347,8 @@ const docTemplate = `{
                 "fork-chat-scratch",
                 "fork-secret-warnings",
                 "fork-versioned-parts",
-                "fork-model-preferences"
+                "fork-model-preferences",
+                "fork-dashboard-guide"
             ],
             "x-enum-comments": {
                 "ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
@@ -33341,6 +33393,7 @@ const docTemplate = `{
                 "Enables webhook and scheduled automations that deliver prompts to agent chats.",
                 "Enables skills and MCP servers from Agent Plugins (agent-plugins.org) in workspaces.",
                 "Enables workspace previews in Coder Agents.",
+                "",
                 "",
                 "",
                 "",
@@ -33412,7 +33465,8 @@ const docTemplate = `{
                 "ExperimentForkChatScratch",
                 "ExperimentForkSecretWarnings",
                 "ExperimentForkVersionedParts",
-                "ExperimentForkModelPreferences"
+                "ExperimentForkModelPreferences",
+                "ExperimentForkDashboardGuide"
             ]
         },
         "codersdk.ExperimentRule": {
@@ -33910,6 +33964,43 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "codersdk.ForkDashboardGuideAskRequest": {
+            "type": "object",
+            "properties": {
+                "question": {
+                    "type": "string"
+                }
+            }
+        },
+        "codersdk.ForkDashboardGuideAskResponse": {
+            "type": "object",
+            "properties": {
+                "answer": {
+                    "type": "string"
+                },
+                "guide_id": {
+                    "description": "GuideID is the catalog guide for the answer, or empty when none fits.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkDashboardGuideID"
+                        }
+                    ]
+                }
+            }
+        },
+        "codersdk.ForkDashboardGuideID": {
+            "type": "string",
+            "enum": [
+                "create_workspace",
+                "start_chat",
+                "add_mcp_server"
+            ],
+            "x-enum-varnames": [
+                "ForkDashboardGuideCreateWorkspace",
+                "ForkDashboardGuideStartChat",
+                "ForkDashboardGuideAddMCPServer"
+            ]
         },
         "codersdk.ForkEnabledPluginPack": {
             "type": "object",
