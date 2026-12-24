@@ -30,6 +30,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
+	"github.com/coder/serpent"
+
+	moby "github.com/moby/moby/client"
+
 	"github.com/coder/coder/v2/coderd"
 	"github.com/coder/coder/v2/coderd/coderdtest"
 	"github.com/coder/coder/v2/coderd/coderdtest/promhelp"
@@ -44,7 +48,6 @@ import (
 	"github.com/coder/coder/v2/provisionerd"
 	"github.com/coder/coder/v2/provisionerd/proto"
 	"github.com/coder/coder/v2/testutil"
-	"github.com/coder/serpent"
 )
 
 const sandboxSpec = `version: 1
@@ -383,10 +386,16 @@ func TestSandboxAgentConnects(t *testing.T) {
 	t.Cleanup(func() { _ = rt.Close() })
 
 	const image = "docker.io/library/alpine:3.21"
-	// The build pulls the image inside its wait, so a slow pull can use up
-	// the 15s the build helper waits. Pull it before the workspace exists,
-	// under this test's own context, so a pull failure names the pull.
-	pullImage(ctx, t, rt, image)
+	// The build pulls the image inside its run, so a slow pull can eat the
+	// 15s the build helper waits. Pull it here first, under the test's own
+	// context, so a pull failure names the pull.
+	mobyClient, err := moby.New(moby.FromEnv, moby.WithAPIVersionNegotiation())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = mobyClient.Close() })
+	pull, err := mobyClient.ImagePull(ctx, image, moby.ImagePullOptions{})
+	require.NoError(t, err, "pull image %s", image)
+	require.NoError(t, pull.Wait(ctx), "pull image %s", image)
+	_ = pull.Close()
 
 	agentBin := filepath.Join(t.TempDir(), "coder-linux-"+arch)
 	build := exec.CommandContext(ctx, "go", "build", "-tags", "slim", "-o", agentBin, "../cmd/coder")
@@ -430,27 +439,17 @@ agent:
 		}
 		_ = rt.Remove(context.Background(), name)
 	})
-	// The build can be slow when the image is not cached. It waits under the
-	// test's own context, and a failed build reports its logs before the
+	// The build can be slow when the image is not cached, so it waits under
+	// the test's own context. A failed build reports its logs before the
 	// assertion fails the test.
 	start := awaitSandboxBuild(ctx, t, client, ws.LatestBuild.ID)
 	require.Equal(t, codersdk.ProvisionerJobSucceeded, start.Job.Status, start.Job.Error)
 	coderdtest.NewWorkspaceAgentWaiter(t, client, ws.ID).WithContext(ctx).Wait()
 }
 
-// pullImage pulls image under ctx with the runtime's daemon, so a slow pull
-// does not eat into the build wait, and a pull that fails names the pull.
-func pullImage(ctx context.Context, t *testing.T, rt *dockerruntime.Runtime, image string) {
-	t.Helper()
-
-	t.Logf("pulling image %s", image)
-	err := rt.Pull(ctx, image)
-	require.NoError(t, err, "pull image %s", image)
-}
-
 // awaitSandboxBuild waits for a sandbox build job under ctx, which can be
-// longer than the wait the build helper bounds itself with. When the job
-// fails, it reports the build logs so the failure says what the build did.
+// longer than the wait the build helper bounds itself with, and reports the
+// build logs when the job fails.
 func awaitSandboxBuild(ctx context.Context, t *testing.T, client *codersdk.Client, build uuid.UUID) codersdk.WorkspaceBuild {
 	t.Helper()
 
@@ -473,35 +472,19 @@ func awaitSandboxBuild(ctx context.Context, t *testing.T, client *codersdk.Clien
 		t.FailNow()
 	}
 	if workspaceBuild.Job.Status != codersdk.ProvisionerJobSucceeded {
-		logBuildLogs(ctx, t, client, workspaceBuild.ID)
+		var sb strings.Builder
+		logs, closer, err := client.WorkspaceBuildLogsAfter(ctx, workspaceBuild.ID, 0)
+		if err != nil {
+			t.Logf("workspace build %s logs: %v", workspaceBuild.ID, err)
+		} else {
+			for log := range logs {
+				_, _ = sb.WriteString(log.Text())
+			}
+			_ = closer.Close()
+			t.Logf("workspace build %s logs:\n%s", workspaceBuild.ID, sb.String())
+		}
 	}
 	return workspaceBuild
-}
-
-// logBuildLogs prints the logs of a build job, which the API serves without
-// follow once the job has completed.
-func logBuildLogs(ctx context.Context, t *testing.T, client *codersdk.Client, build uuid.UUID) {
-	t.Helper()
-
-	var sb strings.Builder
-	for range 2 {
-		logs, closer, err := client.WorkspaceBuildLogsAfter(ctx, build, 0)
-		if err != nil {
-			t.Logf("workspace build %s logs: %v", build, err)
-			return
-		}
-		for log := range logs {
-			_, _ = sb.WriteString(log.Text())
-			if sb.Len() > 100_000 {
-				break
-			}
-		}
-		_ = closer.Close()
-		if sb.Len() > 0 {
-			break
-		}
-	}
-	t.Logf("workspace build %s logs:\n%s", build, sb.String())
 }
 
 // newSandboxServer starts coderd with the sandbox experiment and the daemons

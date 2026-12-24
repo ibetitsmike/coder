@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/api/types/volume"
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
@@ -59,8 +58,11 @@ func TestForeignContainer(t *testing.T) {
 	c, err := client.New(client.FromEnv, client.WithAPIVersionNegotiation())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = c.Close() })
-	// Pull covers the image, as a build would have done before the create.
-	require.NoError(t, rt.Pull(ctx, testImage))
+
+	pull, err := c.ImagePull(ctx, testImage, client.ImagePullOptions{})
+	require.NoError(t, err)
+	require.NoError(t, pull.Wait(ctx))
+	_ = pull.Close()
 	id := "sbx-foreign-" + uuid.NewString()
 	_, err = c.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name:   id,
@@ -284,62 +286,5 @@ func TestHostID(t *testing.T) {
 		}
 		require.NoError(t, err)
 		require.Equal(t, id, got)
-	}
-}
-
-// TestPull checks what Pull asks a daemon that lacks the image for, and that
-// it skips the pull when the daemon already holds the image.
-func TestPull(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name       string
-		hasImage   bool
-		pullStatus int
-		wantPull   bool
-	}{
-		{name: "Missing", pullStatus: http.StatusOK, wantPull: true},
-		{name: "Present", hasImage: true, wantPull: false},
-		{name: "PullFails", pullStatus: http.StatusInternalServerError, wantPull: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			var mu sync.Mutex
-			var pulls int
-			docker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				mu.Lock()
-				defer mu.Unlock()
-				switch {
-				case strings.HasSuffix(r.URL.Path, "/_ping"):
-					w.Header().Set("Api-Version", "1.54")
-					_, _ = w.Write([]byte("OK"))
-				case strings.HasSuffix(r.URL.Path, "/json") && tc.hasImage:
-					_ = json.NewEncoder(w).Encode(image.InspectResponse{ID: "sha256:image"})
-				case strings.HasSuffix(r.URL.Path, "/images/create"):
-					pulls++
-					if tc.pullStatus != http.StatusOK {
-						http.Error(w, "pull failed", tc.pullStatus)
-						return
-					}
-					_, _ = w.Write([]byte(`{"status":"Download complete"}`))
-				default:
-					http.NotFound(w, r)
-				}
-			}))
-			t.Cleanup(docker.Close)
-			ctx := testutil.Context(t, testutil.WaitShort)
-			rt, err := dockerruntime.New(ctx, "tcp://"+docker.Listener.Addr().String())
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = rt.Close() })
-
-			err = rt.Pull(ctx, testImage)
-			if tc.wantPull && tc.pullStatus != http.StatusOK {
-				require.ErrorContains(t, err, "pull failed")
-			} else {
-				require.NoError(t, err)
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			require.Equal(t, tc.wantPull, pulls > 0, tc.name)
-		})
 	}
 }

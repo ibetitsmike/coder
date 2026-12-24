@@ -160,7 +160,7 @@ func (r *Runtime) Create(ctx context.Context, req sandbox.CreateRequest) (sandbo
 	_, err = r.client.ContainerCreate(ctx, opts)
 	if cerrdefs.IsNotFound(err) {
 		// The daemon does not have the image.
-		if err := r.pullImage(ctx, req.Image); err != nil {
+		if err := r.pull(ctx, req.Image); err != nil {
 			return sandbox.Container{}, xerrors.Errorf("pull image %q: %w", req.Image, err)
 		}
 		_, err = r.client.ContainerCreate(ctx, opts)
@@ -177,25 +177,13 @@ func (r *Runtime) Create(ctx context.Context, req sandbox.CreateRequest) (sandbo
 	return r.inspect(ctx, req.ID)
 }
 
-// pullImage pulls an image through the daemon and waits for it to finish.
-func (r *Runtime) pullImage(ctx context.Context, image string) error {
+func (r *Runtime) pull(ctx context.Context, image string) error {
 	resp, err := r.client.ImagePull(ctx, image, client.ImagePullOptions{})
 	if err != nil {
 		return err
 	}
 	defer resp.Close()
 	return resp.Wait(ctx)
-}
-
-// Pull makes the daemon hold image, so a build that creates a container of
-// it does not pull inside the caller's wait. It is a no-op when the daemon
-// already has the image.
-func (r *Runtime) Pull(ctx context.Context, image string) error {
-	_, err := r.client.ImageInspect(ctx, image)
-	if cerrdefs.IsNotFound(err) {
-		return r.pullImage(ctx, image)
-	}
-	return err
 }
 
 // Start runs the container. The daemon accepts a start of a running
