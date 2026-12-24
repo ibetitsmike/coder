@@ -22,6 +22,11 @@ type ChatProcessFired struct {
 	Lines   string           `json:"lines,omitempty"`
 }
 
+// ChatProcessOutputWithheld stands in for the output of a process event
+// when the secret answers of its chat could not be read, so no stored row
+// and no wake-up prompt holds a value that the scrub would have replaced.
+const ChatProcessOutputWithheld = "(output withheld: the secret answers of this chat could not be read)"
+
 // ChatProcessExit is how a watched process exited: its exit code, -1 when a
 // signal killed it, the end of its output, and when it exited.
 type ChatProcessExit struct {

@@ -28,10 +28,11 @@ import (
 
 // forkUpstreamTestExperiments returns the experiments a test server runs
 // with. fork-token-budget replaces automatic summary compaction, which the
-// upstream tests check, so a list that holds an upstream experiment, as the
-// upstream tests' ExperimentsKnown does, runs without it. The fork tests of
-// the experiment list fork experiments only and keep it. newChatdServer
-// calls this once.
+// upstream tests check, and fork-versioned-parts records an origin on the
+// parts the upstream tests compare. So a list that holds an upstream
+// experiment, as the upstream tests' ExperimentsKnown does, runs without
+// them. The fork tests of the experiments list fork experiments only and
+// keep them. newChatdServer calls this once.
 func forkUpstreamTestExperiments(experiments codersdk.Experiments) codersdk.Experiments {
 	upstream := slices.ContainsFunc(experiments, func(e codersdk.Experiment) bool {
 		return !slices.Contains(codersdk.ForkExperiments, e)
@@ -40,7 +41,7 @@ func forkUpstreamTestExperiments(experiments codersdk.Experiments) codersdk.Expe
 		return experiments
 	}
 	return slices.DeleteFunc(slices.Clone(experiments), func(e codersdk.Experiment) bool {
-		return e == codersdk.ExperimentForkTokenBudget
+		return e == codersdk.ExperimentForkTokenBudget || e == codersdk.ExperimentForkVersionedParts
 	})
 }
 
