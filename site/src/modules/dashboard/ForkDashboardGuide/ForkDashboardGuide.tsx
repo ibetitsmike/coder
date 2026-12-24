@@ -23,10 +23,14 @@ const openEvent = "fork-dashboard-guide-open";
  * Opens the guide panel from a navbar menu, so the guide adds no width to
  * the navbar and covers no page content while it is closed.
  */
-export const ForkDashboardGuideMenuItem: React.FC<{
+type ForkDashboardGuideMenuItemProps = {
 	className?: string;
 	showIcon?: boolean;
-}> = ({ className, showIcon = true }) => {
+};
+
+export const ForkDashboardGuideMenuItem: React.FC<
+	ForkDashboardGuideMenuItemProps
+> = ({ className, showIcon = true }) => {
 	// The mobile menu also renders outside a DashboardProvider in stories.
 	const dashboard = useContext(DashboardContext);
 	if (!dashboard?.experiments.includes("fork-dashboard-guide")) {
@@ -36,7 +40,10 @@ export const ForkDashboardGuideMenuItem: React.FC<{
 		<DropdownMenuItem
 			className={className}
 			onSelect={(event) => {
-				const menu = (event.target as HTMLElement).closest("[role=menu]");
+				const menu =
+					event.target instanceof Element
+						? event.target.closest("[role=menu]")
+						: null;
 				window.dispatchEvent(new CustomEvent(openEvent, { detail: menu }));
 			}}
 		>
@@ -88,7 +95,10 @@ const ForkDashboardGuidePanel: React.FC = () => {
 
 	useEffect(() => {
 		const open = (event: Event) => {
-			const menu = (event as CustomEvent<Element | null>).detail;
+			const menu =
+				event instanceof CustomEvent && event.detail instanceof Element
+					? event.detail
+					: null;
 			menuRef.current = menu;
 			// The menu is labelled by its trigger, which takes focus back on Escape.
 			const label = menu?.getAttribute("aria-labelledby");

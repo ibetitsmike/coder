@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { spyOn, userEvent, within } from "storybook/test";
+import { screen, spyOn, userEvent } from "storybook/test";
 import { forkDashboardGuideApi } from "#/api/forkDashboardGuide";
 import {
 	DropdownMenu,
@@ -45,40 +45,35 @@ const meta: Meta<typeof ForkDashboardGuide> = {
 export default meta;
 type Story = StoryObj<typeof ForkDashboardGuide>;
 
-// The menu renders in a portal, so the plays search the whole body.
-const openGuide = async (canvasElement: HTMLElement) => {
-	const body = within(canvasElement.ownerDocument.body);
-	await userEvent.click(body.getByRole("button", { name: "User menu" }));
+// The menu renders in a portal, so the plays use screen.
+const openGuide = async () => {
+	await userEvent.click(screen.getByRole("button", { name: "User menu" }));
 	await userEvent.click(
-		await body.findByRole("menuitem", { name: "Dashboard guide" }),
+		await screen.findByRole("menuitem", { name: "Dashboard guide" }),
 	);
 };
 
-const ask = async (canvasElement: HTMLElement, question: string) => {
-	await openGuide(canvasElement);
-	const canvas = within(canvasElement.ownerDocument.body);
-	await userEvent.type(await canvas.findByLabelText("How do I..."), question);
-	await userEvent.click(canvas.getByRole("button", { name: "Ask" }));
-	return canvas;
+const ask = async (question: string) => {
+	await openGuide();
+	await userEvent.type(await screen.findByLabelText("How do I..."), question);
+	await userEvent.click(screen.getByRole("button", { name: "Ask" }));
 };
 
 export const Open: Story = {
-	play: ({ canvasElement }) => openGuide(canvasElement),
+	play: () => openGuide(),
 };
 
 export const Asking: Story = {
 	beforeEach: () => {
 		spyOn(forkDashboardGuideApi, "ask").mockReturnValue(new Promise(() => {}));
 	},
-	play: async ({ canvasElement }) => {
-		await ask(canvasElement, "How do I create a workspace?");
-	},
+	play: () => ask("How do I create a workspace?"),
 };
 
 export const Answered: Story = {
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I create a workspace?");
-		await canvas.findByText(/Open the Workspaces page/);
+	play: async () => {
+		await ask("How do I create a workspace?");
+		await screen.findByText(/Open the Workspaces page/);
 	},
 };
 
@@ -88,9 +83,9 @@ export const LongAnswer: Story = {
 			answer: "Open the Workspaces page and choose New workspace. ".repeat(40),
 		});
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I create a workspace?");
-		await canvas.findAllByText(/Open the Workspaces page/);
+	play: async () => {
+		await ask("How do I create a workspace?");
+		await screen.findAllByText(/Open the Workspaces page/);
 	},
 };
 
@@ -100,13 +95,13 @@ export const AskError: Story = {
 			mockApiError({ message: "The dashboard guide could not answer." }),
 		);
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I create a workspace?");
-		await canvas.findByText("The dashboard guide could not answer.");
+	play: async () => {
+		await ask("How do I create a workspace?");
+		await screen.findByText("The dashboard guide could not answer.");
 	},
 };
 
 export const NoOrganization: Story = {
 	parameters: { organizations: [] },
-	play: ({ canvasElement }) => openGuide(canvasElement),
+	play: () => openGuide(),
 };
