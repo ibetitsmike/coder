@@ -85,6 +85,10 @@ type turnEnvironment struct {
 
 	Debug *generationDebug
 
+	forkSchemaNotice string
+	forkCLI          *forkCLITurn
+	forkBinding      func(context.Context) (workspaceBinding, error)
+
 	cleanup func()
 }
 
@@ -490,7 +494,7 @@ func (p *Server) buildTurnEnvironment(
 
 		agent = p.forkWorktreeAgent(ctx, chat, agent)
 		var resolveErr error
-		instruction, workspaceSkills, resolveErr = p.resolveTurnWorkspaceContext(ctx, chat, agent, touchedFilePaths(promptRows)...)
+		instruction, workspaceSkills, resolveErr = p.forkResolveTurnWorkspaceContext(ctx, chat, agent, promptRows)
 		if resolveErr != nil {
 			return turnEnvironment{}, resolveErr
 		}
@@ -528,6 +532,7 @@ func (p *Server) buildTurnEnvironment(
 		if err != nil {
 			return xerrors.Errorf("build chat prompt: %w", err)
 		}
+		prompt = p.forkResultMedia(ctx, logger, chat, promptRows[:pendingRowsStart], prompt, model)
 		prompt = replaceUnsupportedMedia(ctx, logger, prompt, model)
 		if pendingRowsStart < len(promptRows) {
 			pendingPrompt, err = chatprompt.ConvertMessagesWithFiles(ctx, promptRows[pendingRowsStart:], fileResolver, logger, acceptsFilePart, chat.WorkspaceID)
@@ -873,6 +878,7 @@ func (p *Server) buildTurnEnvironment(
 	// Append sources in trust order so less trusted tools cannot replace
 	// trusted tools: built-in, internal, admin, workspace, then inline.
 	// Apply the plan-mode filter after all sources join.
+	forkSchemaNotice := p.forkAdaptMCPSchemas(ctx, logger, resolved, &mcpTools, &workspaceMCPTools, &inlineMCPTools)
 	tools = mcpclient.AppendTools(ctx, logger, tools, internalMCPTools)
 	// Exclude rejected tools from deferral so a name collision cannot
 	// hide the winning tool through the rejected tool's deferral policy.
@@ -1067,7 +1073,9 @@ func (p *Server) buildTurnEnvironment(
 	}
 	compactionStepUsage := latestPromptUsage(promptRows)
 	compactionNeeded := shouldCompactPromptUsage(compactionStepUsage, binding.contextLimit, binding.thresholdPercent)
-	binding, bindingSource, otherTrigger, compactionNeeded = p.tokenBudgetTriggers(tools, promptRows, chatTrigger, binding, bindingSource, otherTrigger, compactionNeeded)
+	if binding, bindingSource, otherTrigger, compactionNeeded, err = p.tokenBudgetTriggers(ctx, chat.ID, tools, promptRows, chatTrigger, binding, bindingSource, otherTrigger, compactionNeeded); err != nil {
+		return turnEnvironment{}, err
+	}
 	// The options carry the chat model; generateCompaction swaps in the
 	// override client when one is configured.
 	compactionOptions := chatloop.GenerateCompactionOptions{
@@ -1100,7 +1108,7 @@ func (p *Server) buildTurnEnvironment(
 		refreshedChat = chat
 	}
 
-	return turnEnvironment{
+	return p.forkWithCLITurn(ctx, &workspaceCtx, turnEnvironment{
 		Chat:                 refreshedChat,
 		Messages:             input.Messages,
 		PromptRows:           promptRows,
@@ -1134,9 +1142,11 @@ func (p *Server) buildTurnEnvironment(
 			Options:         compactionOptions,
 			PendingUserRows: pendingUserRows,
 		},
-		Debug:   debug,
-		cleanup: cleanup,
-	}, nil
+		Debug:            debug,
+		forkSchemaNotice: forkSchemaNotice,
+		forkBinding:      workspaceCtx.getWorkspaceBinding,
+		cleanup:          cleanup,
+	})
 }
 
 // mcpConnectOutcome returns an error only when no server connected.
@@ -1887,6 +1897,7 @@ func (c *turnWorkspaceContext) getWorkspaceBinding(ctx context.Context) (workspa
 					c.clearCachedWorkspaceState()
 					continue
 				}
+				binding = binding.forkWithFreshAgent(freshAgent, err)
 			}
 			c.trackWorkspaceUsage(ctx, chatSnapshot)
 			return binding, nil

@@ -154,7 +154,7 @@ func (p *Server) memoryIndexMessage(ctx context.Context, chat database.Chat, his
 		}
 		text = chattool.FormatMemoryIndexUpdate(changed, removed)
 	}
-	content, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{codersdk.ChatMessageText(text)})
+	content, err := chatprompt.MarshalParts(p.forkStampContextOrigins([]codersdk.ChatMessagePart{codersdk.ChatMessageText(text)}))
 	if err != nil {
 		return chatstate.Message{}, false, xerrors.Errorf("marshal memory index: %w", err)
 	}

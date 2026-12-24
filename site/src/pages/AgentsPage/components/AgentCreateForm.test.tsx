@@ -38,6 +38,7 @@ import { userSkillsKey } from "#/api/queries/userSkills";
 import { preferenceSettingsKey } from "#/api/queries/users";
 import type * as TypesGen from "#/api/typesGenerated";
 import { toast } from "#/components/Toaster/toast";
+import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import { MockMCPServerConfig } from "#/testHelpers/chatEntities";
 import {
 	MockChatModel,
@@ -47,8 +48,11 @@ import {
 } from "#/testHelpers/chatModels";
 import { createDeferred } from "#/testHelpers/deferred";
 import {
+	MockAppearanceConfig,
+	MockBuildInfo,
 	MockChatProject,
 	MockDefaultOrganization,
+	MockEntitlements,
 	MockOrganization2,
 	MockUserPreferenceSettings,
 	MockWorkspace,
@@ -61,7 +65,9 @@ import {
 	MockSkill,
 } from "#/testHelpers/skills";
 import { persistedAttachmentsStorageKey } from "../hooks/useFileAttachments";
+import { parseStoredDraft } from "../utils/draftStorage";
 import { readAgentAttachmentText } from "../utils/fileAttachmentLimits";
+import forkSecretFixtures from "../utils/forkSecretFixtures.json";
 import { mcpSelectionStorageKey } from "../utils/mcpSelection";
 import {
 	AgentCreateForm,
@@ -193,27 +199,49 @@ type FormProps = React.ComponentProps<typeof AgentCreateForm>;
 
 const renderForm = (
 	props: Partial<FormProps> = {},
-	{ queryClient = createQueryClient() } = {},
+	{
+		queryClient = createQueryClient(),
+		experiments,
+	}: { queryClient?: QueryClient; experiments?: TypesGen.Experiment[] } = {},
 ) => {
 	const onCreateChat = vi
 		.fn<FormProps["onCreateChat"]>()
 		.mockResolvedValue(undefined);
+	const form = (overrides: Partial<FormProps>) => (
+		<AgentCreateForm
+			onCreateChat={onCreateChat}
+			isCreating={false}
+			createError={undefined}
+			canCreateChat
+			canConfigureAgentSetup={false}
+			workspaceCount={1}
+			workspaceOptions={[mockWorkspace]}
+			workspacesError={undefined}
+			isWorkspacesLoading={false}
+			{...props}
+			{...overrides}
+		/>
+	);
 	const renderTree = (overrides: Partial<FormProps>) => (
 		<AppProviders queryClient={queryClient}>
 			<MemoryRouter>
-				<AgentCreateForm
-					onCreateChat={onCreateChat}
-					isCreating={false}
-					createError={undefined}
-					canCreateChat
-					canConfigureAgentSetup={false}
-					workspaceCount={1}
-					workspaceOptions={[mockWorkspace]}
-					workspacesError={undefined}
-					isWorkspacesLoading={false}
-					{...props}
-					{...overrides}
-				/>
+				{experiments ? (
+					<DashboardContext.Provider
+						value={{
+							entitlements: MockEntitlements,
+							experiments,
+							appearance: MockAppearanceConfig,
+							buildInfo: MockBuildInfo,
+							organizations: [MockDefaultOrganization],
+							showOrganizations: false,
+							canViewOrganizationSettings: false,
+						}}
+					>
+						{form(overrides)}
+					</DashboardContext.Provider>
+				) : (
+					form(overrides)
+				)}
 			</MemoryRouter>
 		</AppProviders>
 	);
@@ -1167,5 +1195,69 @@ describe("AgentCreateForm project actions", () => {
 			source: "project",
 			name: "triage",
 		});
+	});
+});
+
+describe("AgentCreateForm with fork-secret-warnings", () => {
+	const on: TypesGen.Experiment[] = ["fork-secret-warnings"];
+	// Synthetic values, joined at run time so the source holds no whole
+	// credential.
+	const oneLineSecret = forkSecretFixtures.secrets
+		.map((secret) => secret.parts.join(""))
+		.find((secret) => !secret.includes("\n"));
+	if (!oneLineSecret) {
+		throw new Error("the fixtures hold no one-line secret");
+	}
+	const storedText = () =>
+		parseStoredDraft(localStorage.getItem(emptyInputStorageKey)).text;
+	const composerText = () =>
+		screen.getByRole("textbox", { name: "Chat message" }).textContent;
+
+	beforeEach(() => {
+		localStorage.clear();
+	});
+
+	it.each(
+		forkSecretFixtures.secrets.map((secret) => [
+			secret.name,
+			secret.parts.join(""),
+		]),
+	)("keeps the last stored draft when %s is typed", async (_name, secret) => {
+		const { unmount } = renderForm({}, { experiments: on });
+		await typeMessage("deploy");
+		expect(storedText()).toBe("deploy");
+
+		await typeMessage(` ${secret}`);
+		expect(storedText()).toBe("deploy");
+		unmount();
+	});
+
+	it("keeps the text in the composer and restores only the stored draft", async () => {
+		const first = renderForm({}, { experiments: on });
+		await typeMessage("deploy");
+		await typeMessage(` ${oneLineSecret}`);
+		// The composer still holds the text, so Edit can change it.
+		expect(composerText()).toBe(`deploy ${oneLineSecret}`);
+		first.unmount();
+
+		renderForm({}, { experiments: on });
+		await waitFor(() => expect(composerText()).toBe("deploy"));
+	});
+
+	it("stores nothing when the first draft looks like a credential", async () => {
+		renderForm({}, { experiments: on });
+		await typeMessage(oneLineSecret);
+		expect(composerText()).toBe(oneLineSecret);
+		expect(localStorage.getItem(emptyInputStorageKey)).toBeNull();
+	});
+
+	it("stores and restores the draft with the experiment off", async () => {
+		const first = renderForm({}, { experiments: [] });
+		await typeMessage(oneLineSecret);
+		expect(storedText()).toBe(oneLineSecret);
+		first.unmount();
+
+		renderForm({}, { experiments: [] });
+		await waitFor(() => expect(composerText()).toBe(oneLineSecret));
 	});
 });

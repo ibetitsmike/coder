@@ -1079,12 +1079,17 @@ type StartProcessRequest struct {
 	// The wait timeout in milliseconds after the process starts. See
 	// ProcessOutputOptions.TimeoutFromStartProcess. Not allowed with `background`.
 	TimeoutMs int64 `json:"timeout_ms,omitempty"`
+	// Shell is a fork field. See ForkProcessJob.
+	Shell string `json:"shell,omitempty"`
 }
 
 // StartProcessResponse is returned when a process is started.
 type StartProcessResponse struct {
 	ID      string `json:"id"`
 	Started bool   `json:"started"`
+	// Shell is a fork field: the shell that runs the command, set only
+	// when the start named a shell.
+	Shell string `json:"shell,omitempty"`
 }
 
 // ListProcessesResponse contains information about tracked
@@ -1103,6 +1108,8 @@ type ProcessInfo struct {
 	ExitCode   *int   `json:"exit_code,omitempty"`
 	StartedAt  int64  `json:"started_at_unix"`
 	ExitedAt   *int64 `json:"exited_at_unix,omitempty"`
+
+	ForkProcessJob
 }
 
 // ProcessOutputResponse contains the output of a process.
@@ -1114,6 +1121,8 @@ type ProcessOutputResponse struct {
 	Command   string             `json:"command,omitempty"`
 	TimedOut  bool               `json:"timed_out,omitempty"` // running past StartProcessRequest.TimeoutMs
 	Canceled  bool               `json:"canceled,omitempty"`  // its tool call was canceled while it ran
+
+	ForkProcessJob
 }
 
 // ProcessOutputOptions configures blocking behavior for

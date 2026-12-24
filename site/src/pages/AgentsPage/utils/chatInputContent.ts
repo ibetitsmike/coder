@@ -20,6 +20,10 @@ export type ChatComposerContentPart =
 			readonly type: "skill-invocation";
 			readonly source: SkillSource;
 			readonly name: string;
+	  }
+	| {
+			readonly type: "inline-comment";
+			readonly comment: TypesGen.ChatInlineCommentPayload;
 	  };
 
 export const buildAttachmentMediaTypes = (
@@ -47,7 +51,9 @@ export const toWorkspaceFileReferencePart = (
 
 /**
  * When `composerParts` is provided, file-reference and skill chips stay in
- * document order. Omit it to send `message` as text only.
+ * document order. Omit it to send `message` as text only. Inline comments
+ * lead the message in their own order, since a reader takes the comments from
+ * its start.
  */
 export const buildChatInputContent = ({
 	message,
@@ -64,6 +70,14 @@ export const buildChatInputContent = ({
 
 	if (composerParts) {
 		for (const part of composerParts) {
+			if (part.type === "inline-comment") {
+				content.push({
+					type: "inline-comment",
+					inline_comment: part.comment,
+				});
+			}
+		}
+		for (const part of composerParts) {
 			if (part.type === "text") {
 				if (part.text.trim()) {
 					content.push({ type: "text", text: part.text });
@@ -74,7 +88,7 @@ export const buildChatInputContent = ({
 					skill_source: part.source,
 					skill_name: part.name,
 				});
-			} else {
+			} else if (part.type === "file-reference") {
 				const reference = part.reference;
 				content.push({
 					type: "file-reference",

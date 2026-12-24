@@ -35,7 +35,9 @@ import (
 // forkEventsClient is a proto.DRPCForkChatProcessEventsClient that hands
 // every report to the test and fails the first fail of them, as a lost ack
 // does. The response to the nth report carries the acked_at forkAckedAt(n).
-// While closeOutput is set, it names every output event as closed.
+// While closeOutput is set, it names every output event as closed. It reads
+// closeOutput before it hands the report to the test, so a change that the
+// test makes after it received a report applies from the next one.
 type forkEventsClient struct {
 	calls       chan *proto.ReportChatProcessEventsRequest
 	fail        int
@@ -54,9 +56,9 @@ func forkAckedAt(n int) *timestamppb.Timestamp {
 // ReportChatProcessEvents runs on the goroutine of the report loop only.
 func (c *forkEventsClient) ReportChatProcessEvents(_ context.Context, req *proto.ReportChatProcessEventsRequest) (*proto.ReportChatProcessEventsResponse, error) {
 	c.n++
-	c.calls <- req
 	if c.fail > 0 {
 		c.fail--
+		c.calls <- req
 		return nil, xerrors.New("connection lost before the ack")
 	}
 	resp := &proto.ReportChatProcessEventsResponse{AckedAt: forkAckedAt(c.n)}
@@ -67,6 +69,7 @@ func (c *forkEventsClient) ReportChatProcessEvents(_ context.Context, req *proto
 			}
 		}
 	}
+	c.calls <- req
 	return resp, nil
 }
 
@@ -75,8 +78,9 @@ func (c *forkEventsClient) ReportChatProcessEvents(_ context.Context, req *proto
 func forkTestAPI(t *testing.T, clock quartz.Clock) (*API, http.Handler) {
 	t.Helper()
 	logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}).Leveled(slog.LevelDebug)
-	api := NewAPI(logger, agentexec.DefaultExecer, nil, nil, nil, nil, nil)
+	api := NewAPI(logger, agentexec.DefaultExecer, nil, nil, forkHomeEnvInfo{home: t.TempDir()}, nil, nil)
 	api.manager.clock = clock
+	api.manager.fork.freeBytes = forkPlentyFree
 	t.Cleanup(func() { _ = api.Close() })
 	return api, agentchat.Middleware(api.Routes())
 }
@@ -287,7 +291,6 @@ func TestForkOutputWatch(t *testing.T) {
 	api, handler := forkTestAPI(t, mClock)
 	client := newForkEventsClient(0)
 	stop := forkReport(ctx, t, api, client)
-	defer stop()
 
 	gate := filepath.Join(t.TempDir(), "gate")
 	chatID, toolCallID, wakeupID := uuid.New(), uuid.New(), uuid.New()
@@ -302,69 +305,75 @@ func TestForkOutputWatch(t *testing.T) {
 	}
 	waitOutput("ready 2\n")
 
+	const cooldown = 10 * time.Second
 	code, resp := forkWatch(t, handler, chatID, proc.id, workspacesdk.ForkWatchProcessRequest{
 		WakeupID:              wakeupID,
 		OutputPattern:         "^ready",
-		OutputCooldownSeconds: 10,
+		OutputCooldownSeconds: int(cooldown.Seconds()),
 	})
 	require.Equal(t, http.StatusOK, code)
 	require.True(t, resp.Known)
 	require.True(t, resp.Running)
 
-	// tick advances the clock to the next read of the watch and returns
-	// the report it led to, if any.
-	tick := func() (*proto.ReportChatProcessEventsRequest, bool) {
+	// From here on only the watch reads the clock: it does so on each
+	// read of the output that holds a matching line, to check the
+	// cool-down.
+	now := mClock.Trap().Now()
+	defer now.Close()
+	// tick advances the clock to the next read of the watch and waits
+	// until the watch checked the cool-down.
+	tick := func() {
+		t.Helper()
 		mClock.Advance(forkOutputWatchInterval).MustWait(ctx)
-		select {
-		case req := <-client.calls:
-			return req, true
-		case <-time.After(testutil.IntervalMedium):
-			return nil, false
-		}
+		call, err := now.Wait(ctx)
+		require.NoError(t, err, "the watch holds no matching line on this tick")
+		call.MustRelease(ctx)
 	}
-	// The first match is reported at once.
-	mClock.Advance(forkOutputWatchInterval).MustWait(ctx)
-	first := testutil.TryReceive(ctx, t, client.calls)
-	require.Len(t, first.GetEvents(), 1)
-	match := first.GetEvents()[0].GetOutputMatch()
-	require.NotNil(t, match)
-	require.Equal(t, []string{"ready 1", "ready 2"}, match.GetLines())
-	require.EqualValues(t, 2, match.GetMatched())
-	require.Equal(t, wakeupID.String(), match.GetWakeupId())
-	firstAt := first.GetEvents()[0].GetAt().AsTime()
+	// receive takes the next report, which must carry one output match
+	// of lines, and returns its time. The clock stays before the first
+	// heartbeat, so no report without events comes.
+	receive := func(lines ...string) time.Time {
+		t.Helper()
+		req := testutil.TryReceive(ctx, t, client.calls)
+		require.Len(t, req.GetEvents(), 1, "want one output match event")
+		event := req.GetEvents()[0]
+		match := event.GetOutputMatch()
+		require.NotNil(t, match, "want an output match event")
+		require.Equal(t, lines, match.GetLines())
+		require.EqualValues(t, len(lines), match.GetMatched())
+		require.Equal(t, wakeupID.String(), match.GetWakeupId())
+		return event.GetAt().AsTime()
+	}
 
-	// next opens gate and returns the report of the line it lets out,
-	// which waits for the cool-down.
-	next := func(gate, line string) *proto.ReportChatProcessEventsRequest {
+	// The first match is reported at once.
+	tick()
+	firstAt := receive("ready 1", "ready 2")
+
+	// next opens gate and returns the time of the report of the line it
+	// lets out, which the watch holds until the cool-down ends.
+	next := func(gate, line string) time.Time {
 		t.Helper()
 		require.NoError(t, os.WriteFile(gate, nil, 0o600))
 		waitOutput(line + "\n")
-		for range 20 {
-			if req, ok := tick(); ok {
-				match := req.GetEvents()[0].GetOutputMatch()
-				require.Equal(t, []string{line}, match.GetLines())
-				require.EqualValues(t, 1, match.GetMatched())
-				return req
-			}
+		for range cooldown / forkOutputWatchInterval {
+			tick()
 		}
-		t.Fatalf("%q is not reported after the cool-down", line)
-		return nil
+		return receive(line)
 	}
 	watchCount := func() int {
 		api.fork.mu.Lock()
 		defer api.fork.mu.Unlock()
 		return len(api.fork.watches[proc])
 	}
-	second := next(gate, "ready 3")
-	secondAt := second.GetEvents()[0].GetAt().AsTime()
-	require.GreaterOrEqual(t, secondAt.Sub(firstAt), 10*time.Second)
+	secondAt := next(gate, "ready 3")
+	require.Equal(t, cooldown, secondAt.Sub(firstAt))
 	// coderd did not close the watch, so it goes on after any number of
 	// reports: coderd counts the messages, not the reports.
 	require.Equal(t, 1, watchCount())
 
 	client.closeOutput.Store(true)
-	third := next(gate+"2", "ready 4")
-	require.True(t, third.GetEvents()[0].GetAt().AsTime().After(secondAt))
+	thirdAt := next(gate+"2", "ready 4")
+	require.Equal(t, cooldown, thirdAt.Sub(secondAt))
 
 	// coderd named the event closed, so the watch ended.
 	require.Eventually(t, func() bool {
@@ -372,6 +381,8 @@ func TestForkOutputWatch(t *testing.T) {
 		defer api.fork.mu.Unlock()
 		return len(api.fork.watches) == 0
 	}, testutil.WaitLong, testutil.IntervalFast)
+	stop()
+	require.Empty(t, client.calls)
 }
 
 // A line that is still open when the output passes the head of the buffer

@@ -78,11 +78,12 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 	// The bound applies with the experiment off too, so a chat that viewed
 	// images before the experiment was turned off stays bounded. A
 	// caller-supplied tool owns the name while the experiment is off, and
-	// its results are not viewed images. The ownership follows the turn's
-	// custom agent tool policy, which the caller resolved before this hook
-	// ran, so a dynamic view_image the policy drops does not own the name.
-	if opt.prompt != nil && !p.dynamicToolOwnsViewImage(chat, opt.customAgentPolicy) {
-		*opt.prompt = limitViewedImages(*opt.prompt, opt.pending, opt.model)
+	// its results are not viewed images, but attached images stay bounded.
+	// The ownership follows the turn's custom agent tool policy, which the
+	// caller resolved before this hook ran, so a dynamic view_image the
+	// policy drops does not own the name.
+	if opt.prompt != nil {
+		*opt.prompt = limitPromptImages(*opt.prompt, opt.pending, opt.model, p.promptViewTool(chat, opt.customAgentPolicy))
 	}
 	// A workflow step child gets workflow_report before the dynamic tools,
 	// so the server tool wins the name (fork-workflows).
