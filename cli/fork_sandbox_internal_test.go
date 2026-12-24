@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	moby "github.com/moby/moby/client"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
@@ -382,6 +383,18 @@ func TestSandboxAgentConnects(t *testing.T) {
 	require.NoError(t, err, "FORK_SANDBOX_DOCKER_TEST=1 needs a Docker daemon")
 	t.Cleanup(func() { _ = rt.Close() })
 
+	const image = "docker.io/library/alpine:3.21"
+	// The build pulls the image inside its run, so a slow pull can eat the
+	// 15s the build helper waits. Pull it here first, under the test's own
+	// context, so a pull failure names the pull.
+	mobyClient, err := moby.New(moby.FromEnv, moby.WithAPIVersionNegotiation())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = mobyClient.Close() })
+	pull, err := mobyClient.ImagePull(ctx, image, moby.ImagePullOptions{})
+	require.NoError(t, err, "pull image %s", image)
+	require.NoError(t, pull.Wait(ctx), "pull image %s", image)
+	_ = pull.Close()
+
 	agentBin := filepath.Join(t.TempDir(), "coder-linux-"+arch)
 	build := exec.CommandContext(ctx, "go", "build", "-tags", "slim", "-o", agentBin, "../cmd/coder")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
@@ -410,11 +423,11 @@ func TestSandboxAgentConnects(t *testing.T) {
 
 	template := createSandboxTemplate(t, client, user.OrganizationID, fmt.Sprintf(`version: 1
 container:
-  image: docker.io/library/alpine:3.21
+  image: %s
 agent:
   name: main
   arch: %s
-`, arch))
+`, image, arch))
 	ws := coderdtest.CreateWorkspace(t, client, template.ID)
 	name := sandbox.ContainerName(ws.ID)
 	t.Cleanup(func() {
@@ -424,9 +437,52 @@ agent:
 		}
 		_ = rt.Remove(context.Background(), name)
 	})
-	start := coderdtest.AwaitWorkspaceBuildJobCompleted(t, client, ws.LatestBuild.ID)
+	// The build can be slow when the image is not cached, so it waits under
+	// the test's own context. A failed build reports its logs before the
+	// assertion fails the test.
+	start := awaitSandboxBuild(ctx, t, client, ws.LatestBuild.ID)
 	require.Equal(t, codersdk.ProvisionerJobSucceeded, start.Job.Status, start.Job.Error)
 	coderdtest.NewWorkspaceAgentWaiter(t, client, ws.ID).WithContext(ctx).Wait()
+}
+
+// awaitSandboxBuild waits for a sandbox build job under ctx, which can be
+// longer than the wait the build helper bounds itself with, and reports the
+// build logs when the job fails.
+func awaitSandboxBuild(ctx context.Context, t *testing.T, client *codersdk.Client, build uuid.UUID) codersdk.WorkspaceBuild {
+	t.Helper()
+
+	t.Logf("waiting for workspace build job %s", build)
+	var workspaceBuild codersdk.WorkspaceBuild
+	completed := testutil.Eventually(ctx, t, func(ctx context.Context) bool {
+		var err error
+		workspaceBuild, err = client.WorkspaceBuild(ctx, build)
+		if err != nil {
+			t.Logf("failed to get workspace build %s: %v", build, err)
+			return false
+		}
+		if workspaceBuild.Job.CompletedAt == nil {
+			t.Logf("workspace build job %s still running (status: %s)", build, workspaceBuild.Job.Status)
+			return false
+		}
+		return true
+	}, testutil.IntervalFast, "workspace build %s did not complete", build)
+	if !completed {
+		t.FailNow()
+	}
+	if workspaceBuild.Job.Status != codersdk.ProvisionerJobSucceeded {
+		var sb strings.Builder
+		logs, closer, err := client.WorkspaceBuildLogsAfter(ctx, workspaceBuild.ID, 0)
+		if err != nil {
+			t.Logf("workspace build %s logs: %v", workspaceBuild.ID, err)
+		} else {
+			for log := range logs {
+				_, _ = sb.WriteString(log.Text())
+			}
+			_ = closer.Close()
+			t.Logf("workspace build %s logs:\n%s", workspaceBuild.ID, sb.String())
+		}
+	}
+	return workspaceBuild
 }
 
 // newSandboxServer starts coderd with the sandbox experiment and the daemons

@@ -1097,7 +1097,7 @@ func processStepStream(
 				Type:             codersdk.ChatMessagePartTypeToolCall,
 				ToolCallID:       part.ID,
 				ToolName:         toolName,
-				ArgsDelta:        part.Delta,
+				ArgsDelta:        forkToolInputDelta(part),
 				ProviderExecuted: providerExecuted,
 			})
 		case fantasy.StreamPartTypeToolInputEnd:
@@ -1312,16 +1312,16 @@ func (b *toolBatch) run(ctx context.Context, localToolCalls []fantasy.ToolCallCo
 			// Record when this tool completed (or panicked).
 			// Captured per call so parallel tools get
 			// accurate individual completion times.
-			completedAt := clockNow(b.opts.Clock)
+			completedAt := forkCompletedAt(executions[i].interval, clockNow(b.opts.Clock))
 			executions[i].interval.End = completedAt
 			if recorder != nil {
 				recorder.RecordComplete(i, completedAt)
 			}
 			toolSpan.End(toolSpanError(execErr, executions[i].content))
 		}()
-		callCtx := ctx
+		callCtx := forkBillingContext(ctx, &executions[i].interval)
 		if b.opts.ToolCallContext != nil {
-			callCtx = b.opts.ToolCallContext(ctx, tc)
+			callCtx = b.opts.ToolCallContext(callCtx, tc)
 		}
 		executions[i].content, execErr = b.runOne(callCtx, tc, startRun)
 	}
