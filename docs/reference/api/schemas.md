@@ -2851,90 +2851,49 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 ### Properties
 
-| Name                      | Type                                                              | Required   | Restrictions   | Description                                                                                                                                                                                                                                                                                                 |
-|---------------------------|-------------------------------------------------------------------|------------|----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `agent_id`                | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `agent_type`              | string                                                            | false      |                | Agent type is the subagent type of a child chat, such as explore or a custom agent definition name, or the type a root chat started as. Only set with the fork-agent-definitions experiment.                                                                                                                |
-| `archived`                | boolean                                                           | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `build_id`                | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `children`                | array of [codersdk.Chat](#codersdkchat)                           | false      |                | Children holds the descendant (subagent) chats of this root chat, flat: each entry's parent_chat_id gives its place in the tree. Without fork-nested-subagents descendants are only direct children. Always initialized to an empty slice so the JSON field is present as []. Always empty for child chats. |
-| `client_type`             | [codersdk.ChatClientType](#codersdkchatclienttype)                | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `context`                 | [codersdk.ChatContext](#codersdkchatcontext)                      | false      |                | Reports the chat's pinned workspace-context state and whether it has drifted from the agent's latest pushed snapshot. Nil when the chat has no pinned context yet.                                                                                                                                          |
-| `created_at`              | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `diff_status`             | [codersdk.ChatDiffStatus](#codersdkchatdiffstatus)                | false      |                | The primary pull request. It is the ref with the most recent git report.                                                                                                                                                                                                                                    |
-| `diff_statuses`           | array of [codersdk.ChatDiffStatus](#codersdkchatdiffstatus)       | false      |                | Lists every ref the chat tracks. The order is stable and follows the first report of each ref. `diff_status` marks the primary.                                                                                                                                                                             |
-| `files`                   | array of [codersdk.ChatFileMetadata](#codersdkchatfilemetadata)   | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `has_unread`              | boolean                                                           | false      |                | True when assistant messages exist beyond the owner's read cursor, which updates on stream connect and disconnect and via UpdateChatRequest.Read.                                                                                                                                                           |
-| `id`                      | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `inline_mcp_servers`      | array of [codersdk.InlineMCPServer](#codersdkinlinemcpserver)     | false      |                | Lists the inline MCP servers declared on the chat, without headers. Only the single-chat GET sets it. Experimental.                                                                                                                                                                                         |
-| `labels`                  | object                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| » `[any property]`        | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `last_error`              | [codersdk.ChatError](#codersdkchaterror)                          | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `last_model_config_id`    | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `last_reasoning_effort`   | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `last_turn_summary`       | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `mcp_server_ids`          | array of string                                                   | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `organization_id`         | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `owner_id`                | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `owner_name`              | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `owner_username`          | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `parent_chat_id`          | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `pin_order`               | integer                                                           | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `plan_mode`               | [codersdk.ChatPlanMode](#codersdkchatplanmode)                    | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `project_id`              | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `queued_for_capacity`     | boolean                                                           | false      |                | Reports that the chat is waiting for a concurrent agent slot. Single-chat reads derive it, and list responses leave it false.                                                                                                                                                                               |
-| `root_chat_id`            | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `shared`                  | boolean                                                           | false      |                | True when this chat's root chat has explicit user or group ACL entries.                                                                                                                                                                                                                                     |
-| `status`                  | [codersdk.ChatStatus](#codersdkchatstatus)                        | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `summary`                 | string                                                            | false      |                | The persisted whole-chat summary, generated in the background. It is nil until the first summary has been produced.                                                                                                                                                                                         |
-| `title`                   | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `title_source`            | [codersdk.ChatTitleSource](#codersdkchattitlesource)              | false      |                | Where `title` came from. A title write applies only when the current source ranks the same as or lower than the incoming one, in the order fallback, generated, user.                                                                                                                                       |
-| `title_updated_at`        | string                                                            | false      |                | Orders title changes. Title writes do not change `updated_at`.                                                                                                                                                                                                                                              |
-| `updated_at`              | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `warnings`                | array of string                                                   | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `workspace_id`            | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| Name                      | Type                                                              | Required   | Restrictions   | Description                                                                                                                                                                                                                                                                                                 |
-| ------------------------- | ----------------------------------------------------------------- | ---------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------                                         |
-| `agent_id`                | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `archived`                | boolean                                                           | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `automation_id`           | string                                                            | false      |                | Automation ID is the chat automation whose run created this chat.                                                                                                                                                                                                                                           |
-| `build_id`                | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `children`                | array of [codersdk.Chat](#codersdkchat)                           | false      |                | Holds child (subagent) chats nested under this root chat. Always initialized to an empty slice so the JSON field is present as []. Child chats cannot create their own subagents, so nesting depth is capped at 1 and this slice is always empty for child chats.                                           |
-| `client_type`             | [codersdk.ChatClientType](#codersdkchatclienttype)                | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `context`                 | [codersdk.ChatContext](#codersdkchatcontext)                      | false      |                | Reports the chat's pinned workspace-context state and whether it has drifted from the agent's latest pushed snapshot. Nil when the chat has no pinned context yet.                                                                                                                                          |
-| `created_at`              | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `diff_status`             | [codersdk.ChatDiffStatus](#codersdkchatdiffstatus)                | false      |                | The primary pull request. It is the ref with the most recent git report.                                                                                                                                                                                                                                    |
-| `diff_statuses`           | array of [codersdk.ChatDiffStatus](#codersdkchatdiffstatus)       | false      |                | Lists every ref the chat tracks. The order is stable and follows the first report of each ref. `diff_status` marks the primary.                                                                                                                                                                             |
-| `files`                   | array of [codersdk.ChatFileMetadata](#codersdkchatfilemetadata)   | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `has_unread`              | boolean                                                           | false      |                | True when assistant messages exist beyond the owner's read cursor, which updates on stream connect and disconnect and via UpdateChatRequest.Read.                                                                                                                                                           |
-| `id`                      | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `inline_mcp_servers`      | array of [codersdk.InlineMCPServer](#codersdkinlinemcpserver)     | false      |                | Lists the inline MCP servers declared on the chat, without headers. Only the single-chat GET sets it. Experimental.                                                                                                                                                                                         |
-| `labels`                  | object                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| » `[any property]`        | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `last_error`              | [codersdk.ChatError](#codersdkchaterror)                          | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `last_model_config_id`    | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `last_reasoning_effort`   | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `last_turn_summary`       | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `mcp_server_ids`          | array of string                                                   | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `organization_id`         | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `owner_id`                | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `owner_name`              | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `owner_username`          | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `parent_chat_id`          | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `pin_order`               | integer                                                           | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `plan_mode`               | [codersdk.ChatPlanMode](#codersdkchatplanmode)                    | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `project_id`              | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `queued_for_capacity`     | boolean                                                           | false      |                | Reports that the chat is waiting for a concurrent agent slot. Single-chat reads derive it, and list responses leave it false.                                                                                                                                                                               |
-| `root_chat_id`            | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `shared`                  | boolean                                                           | false      |                | True when this chat's root chat has explicit user or group ACL entries.                                                                                                                                                                                                                                     |
-| `status`                  | [codersdk.ChatStatus](#codersdkchatstatus)                        | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `summary`                 | string                                                            | false      |                | The persisted whole-chat summary, generated in the background. It is nil until the first summary has been produced.                                                                                                                                                                                         |
-| `title`                   | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `title_source`            | [codersdk.ChatTitleSource](#codersdkchattitlesource)              | false      |                | Where `title` came from. A title write applies only when the current source ranks the same as or lower than the incoming one, in the order fallback, generated, user.                                                                                                                                       |
-| `title_updated_at`        | string                                                            | false      |                | Orders title changes. Title writes do not change `updated_at`.                                                                                                                                                                                                                                              |
-| `updated_at`              | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `warnings`                | array of string                                                   | false      |                |                                                                                                                                                                                                                                                                                                             |
-| `workspace_id`            | string                                                            | false      |                |                                                                                                                                                                                                                                                                                                             |
+| Name                    | Type                                                            | Required | Restrictions | Description                                                                                                                                                                                                                                                                                                 |
+|-------------------------|-----------------------------------------------------------------|----------|--------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `agent_id`              | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `agent_type`            | string                                                          | false    |              | Agent type is the subagent type of a child chat, such as explore or a custom agent definition name, or the type a root chat started as. Only set with the fork-agent-definitions experiment.                                                                                                                |
+| `archived`              | boolean                                                         | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `automation_id`         | string                                                          | false    |              | Automation ID is the chat automation whose run created this chat.                                                                                                                                                                                                                                           |
+| `build_id`              | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `children`              | array of [codersdk.Chat](#codersdkchat)                         | false    |              | Children holds the descendant (subagent) chats of this root chat, flat: each entry's parent_chat_id gives its place in the tree. Without fork-nested-subagents descendants are only direct children. Always initialized to an empty slice so the JSON field is present as []. Always empty for child chats. |
+| `client_type`           | [codersdk.ChatClientType](#codersdkchatclienttype)              | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `context`               | [codersdk.ChatContext](#codersdkchatcontext)                    | false    |              | Reports the chat's pinned workspace-context state and whether it has drifted from the agent's latest pushed snapshot. Nil when the chat has no pinned context yet.                                                                                                                                          |
+| `created_at`            | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `diff_status`           | [codersdk.ChatDiffStatus](#codersdkchatdiffstatus)              | false    |              | The primary pull request. It is the ref with the most recent git report.                                                                                                                                                                                                                                    |
+| `diff_statuses`         | array of [codersdk.ChatDiffStatus](#codersdkchatdiffstatus)     | false    |              | Lists every ref the chat tracks. The order is stable and follows the first report of each ref. `diff_status` marks the primary.                                                                                                                                                                             |
+| `files`                 | array of [codersdk.ChatFileMetadata](#codersdkchatfilemetadata) | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `has_unread`            | boolean                                                         | false    |              | True when assistant messages exist beyond the owner's read cursor, which updates on stream connect and disconnect and via UpdateChatRequest.Read.                                                                                                                                                           |
+| `id`                    | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `inline_mcp_servers`    | array of [codersdk.InlineMCPServer](#codersdkinlinemcpserver)   | false    |              | Lists the inline MCP servers declared on the chat, without headers. Only the single-chat GET sets it. Experimental.                                                                                                                                                                                         |
+| `labels`                | object                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| » `[any property]`      | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `last_error`            | [codersdk.ChatError](#codersdkchaterror)                        | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `last_model_config_id`  | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `last_reasoning_effort` | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `last_turn_summary`     | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `mcp_server_ids`        | array of string                                                 | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `organization_id`       | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `owner_id`              | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `owner_name`            | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `owner_username`        | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `parent_chat_id`        | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `pin_order`             | integer                                                         | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `plan_mode`             | [codersdk.ChatPlanMode](#codersdkchatplanmode)                  | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `project_id`            | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `queued_for_capacity`   | boolean                                                         | false    |              | Reports that the chat is waiting for a concurrent agent slot. Single-chat reads derive it, and list responses leave it false.                                                                                                                                                                               |
+| `root_chat_id`          | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `shared`                | boolean                                                         | false    |              | True when this chat's root chat has explicit user or group ACL entries.                                                                                                                                                                                                                                     |
+| `status`                | [codersdk.ChatStatus](#codersdkchatstatus)                      | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `summary`               | string                                                          | false    |              | The persisted whole-chat summary, generated in the background. It is nil until the first summary has been produced.                                                                                                                                                                                         |
+| `title`                 | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `title_source`          | [codersdk.ChatTitleSource](#codersdkchattitlesource)            | false    |              | Where `title` came from. A title write applies only when the current source ranks the same as or lower than the incoming one, in the order fallback, generated, user.                                                                                                                                       |
+| `title_updated_at`      | string                                                          | false    |              | Orders title changes. Title writes do not change `updated_at`.                                                                                                                                                                                                                                              |
+| `updated_at`            | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `warnings`              | array of string                                                 | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `workspace_id`          | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
 
 ## codersdk.ChatACL
 
@@ -3910,6 +3869,28 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 |----------|----------|
 | `role`   | `read`   |
 
+## codersdk.ChatInlineCommentPayload
+
+```json
+{
+  "comment": "string",
+  "occurrence": 0,
+  "quote": "string",
+  "source_message_id": 0,
+  "source_part_index": 0
+}
+```
+
+### Properties
+
+| Name                | Type    | Required | Restrictions | Description                                                             |
+|---------------------|---------|----------|--------------|-------------------------------------------------------------------------|
+| `comment`           | string  | false    |              | The user's comment on the span.                                         |
+| `occurrence`        | integer | false    |              | Which occurrence of the quote in the source part it is, counted from 1. |
+| `quote`             | string  | false    |              | The span as it was when the comment was written.                        |
+| `source_message_id` | integer | false    |              | The message that holds the quoted span.                                 |
+| `source_part_index` | integer | false    |              | The index of the quoted part in the source message.                     |
+
 ## codersdk.ChatInputPart
 
 ```json
@@ -3918,6 +3899,13 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
   "end_line": 0,
   "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
   "file_name": "string",
+  "inline_comment": {
+    "comment": "string",
+    "occurrence": 0,
+    "quote": "string",
+    "source_message_id": 0,
+    "source_part_index": 0
+  },
   "skill_name": "string",
   "skill_source": "personal",
   "start_line": 0,
@@ -3933,22 +3921,23 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 ### Properties
 
-| Name                          | Type                                                     | Required | Restrictions | Description                                                                                                                                             |
-|-------------------------------|----------------------------------------------------------|----------|--------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `content`                     | string                                                   | false    |              | The code content from the diff that was commented on.                                                                                                   |
-| `end_line`                    | integer                                                  | false    |              |                                                                                                                                                         |
-| `file_id`                     | string                                                   | false    |              |                                                                                                                                                         |
-| `file_name`                   | string                                                   | false    |              | The following fields are only set when Type is ChatInputPartTypeFileReference.                                                                          |
-| `skill_name`                  | string                                                   | false    |              |                                                                                                                                                         |
-| `skill_source`                | [codersdk.ChatSkillSource](#codersdkchatskillsource)     | false    |              | The following fields are only set when Type is ChatInputPartTypeSkillInvocation. The server loads the skill as the chat owner when the message is sent. |
-| `start_line`                  | integer                                                  | false    |              |                                                                                                                                                         |
-| `text`                        | string                                                   | false    |              |                                                                                                                                                         |
-| `type`                        | [codersdk.ChatInputPartType](#codersdkchatinputparttype) | false    |              |                                                                                                                                                         |
-| `workspace_file_media_type`   | string                                                   | false    |              |                                                                                                                                                         |
-| `workspace_file_name`         | string                                                   | false    |              |                                                                                                                                                         |
-| `workspace_file_path`         | string                                                   | false    |              | The following fields are only set when Type is ChatInputPartTypeWorkspaceFileReference.                                                                 |
-| `workspace_file_size`         | integer                                                  | false    |              |                                                                                                                                                         |
-| `workspace_file_workspace_id` | string                                                   | false    |              | The workspace the file was uploaded to, as returned by the upload endpoint. It must match the chat's currently bound workspace.                         |
+| Name                          | Type                                                                   | Required | Restrictions | Description                                                                                                                                             |
+|-------------------------------|------------------------------------------------------------------------|----------|--------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `content`                     | string                                                                 | false    |              | The code content from the diff that was commented on.                                                                                                   |
+| `end_line`                    | integer                                                                | false    |              |                                                                                                                                                         |
+| `file_id`                     | string                                                                 | false    |              |                                                                                                                                                         |
+| `file_name`                   | string                                                                 | false    |              | The following fields are only set when Type is ChatInputPartTypeFileReference.                                                                          |
+| `inline_comment`              | [codersdk.ChatInlineCommentPayload](#codersdkchatinlinecommentpayload) | false    |              | Fork: set only when Type is ChatInputPartTypeInlineComment.                                                                                             |
+| `skill_name`                  | string                                                                 | false    |              |                                                                                                                                                         |
+| `skill_source`                | [codersdk.ChatSkillSource](#codersdkchatskillsource)                   | false    |              | The following fields are only set when Type is ChatInputPartTypeSkillInvocation. The server loads the skill as the chat owner when the message is sent. |
+| `start_line`                  | integer                                                                | false    |              |                                                                                                                                                         |
+| `text`                        | string                                                                 | false    |              |                                                                                                                                                         |
+| `type`                        | [codersdk.ChatInputPartType](#codersdkchatinputparttype)               | false    |              |                                                                                                                                                         |
+| `workspace_file_media_type`   | string                                                                 | false    |              |                                                                                                                                                         |
+| `workspace_file_name`         | string                                                                 | false    |              |                                                                                                                                                         |
+| `workspace_file_path`         | string                                                                 | false    |              | The following fields are only set when Type is ChatInputPartTypeWorkspaceFileReference.                                                                 |
+| `workspace_file_size`         | integer                                                                | false    |              |                                                                                                                                                         |
+| `workspace_file_workspace_id` | string                                                                 | false    |              | The workspace the file was uploaded to, as returned by the upload endpoint. It must match the chat's currently bound workspace.                         |
 
 ## codersdk.ChatInputPartType
 
@@ -3960,9 +3949,9 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 #### Enumerated Values
 
-| Value(s)                                                                         |
-|----------------------------------------------------------------------------------|
-| `file`, `file-reference`, `skill-invocation`, `text`, `workspace-file-reference` |
+| Value(s)                                                                                           |
+|----------------------------------------------------------------------------------------------------|
+| `file`, `file-reference`, `inline-comment`, `skill-invocation`, `text`, `workspace-file-reference` |
 
 ## codersdk.ChatMessage
 
@@ -3974,6 +3963,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     {
       "args": {},
       "args_delta": "string",
+      "audience": "shared",
       "completed_at": "2019-08-24T14:15:22Z",
       "content": "string",
       "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -3991,15 +3981,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "hook_rewritten": true,
       "is_error": true,
       "is_media": true,
+      "kind": "question-answer",
+      "kind_version": 0,
       "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
       "media_type": "string",
       "name": "string",
       "narration": true,
+      "origin": "user",
       "parsed_commands": [
         [
           "string"
         ]
       ],
+      "payload": {},
       "provider_executed": true,
       "reasoning_delta": "string",
       "result": {},
@@ -4063,6 +4057,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 {
   "args": {},
   "args_delta": "string",
+  "audience": "shared",
   "completed_at": "2019-08-24T14:15:22Z",
   "content": "string",
   "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -4080,15 +4075,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
   "hook_rewritten": true,
   "is_error": true,
   "is_media": true,
+  "kind": "question-answer",
+  "kind_version": 0,
   "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
   "media_type": "string",
   "name": "string",
   "narration": true,
+  "origin": "user",
   "parsed_commands": [
     [
       "string"
     ]
   ],
+  "payload": {},
   "provider_executed": true,
   "reasoning_delta": "string",
   "result": {},
@@ -4120,6 +4119,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 |--------------------------------|--------------------------------------------------------------|----------|--------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `args`                         | object                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `args_delta`                   | string                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
+| `audience`                     | [codersdk.ChatPartAudience](#codersdkchatpartaudience)       | false    |              | Who may see the part. Empty means shared.                                                                                                                                                                                                                                                                                                                                                     |
 | `completed_at`                 | string                                                       | false    |              | The time a reasoning part finished streaming, so reasoning duration can be computed as completed_at minus created_at. For interrupted reasoning, this is the interruption time. Absent when reasoning timestamp data was not recorded (e.g. messages persisted before this feature was added).                                                                                                |
 | `content`                      | string                                                       | false    |              | The code content from the diff that was commented on.                                                                                                                                                                                                                                                                                                                                         |
 | `context_file_agent_id`        | string                                                       | false    |              | The workspace agent that provided this context file. Used to detect when the agent changes (e.g. workspace rebuilt) so instruction files can be re-persisted with fresh content.                                                                                                                                                                                                              |
@@ -4137,11 +4137,15 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 | `hook_rewritten`               | boolean                                                      | false    |              | Indicates that a lifecycle hook replaced model-proposed tool input.                                                                                                                                                                                                                                                                                                                           |
 | `is_error`                     | boolean                                                      | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `is_media`                     | boolean                                                      | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
+| `kind`                         | [codersdk.ChatPartKind](#codersdkchatpartkind)               | false    |              | The structured payload kind.                                                                                                                                                                                                                                                                                                                                                                  |
+| `kind_version`                 | integer                                                      | false    |              | The payload version of the kind, starting at 1.                                                                                                                                                                                                                                                                                                                                               |
 | `mcp_server_config_id`         | string                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `media_type`                   | string                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `name`                         | string                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `narration`                    | boolean                                                      | false    |              | Marks assistant text that the model labeled as commentary on its work rather than its answer. Only providers that label their output set it.                                                                                                                                                                                                                                                  |
+| `origin`                       | [codersdk.ChatPartOrigin](#codersdkchatpartorigin)           | false    |              | Who the content came from. Only the server sets it.                                                                                                                                                                                                                                                                                                                                           |
 | `parsed_commands`              | array of array                                               | false    |              | Holds parsed programs from an execute tool call's shell command, one entry per simple command in source order. Each entry is [program] or [program, arg] where arg is the first non-flag positional argument. Program names are normalized to their base name (e.g. /usr/bin/go becomes go). Only populated when `tool_name` is "execute" and the command parses successfully. Nil otherwise. |
+| `payload`                      | object                                                       | false    |              | The payload of the kind at the version, as raw JSON.                                                                                                                                                                                                                                                                                                                                          |
 | `provider_executed`            | boolean                                                      | false    |              | Indicates the tool call was executed by the provider (e.g. Anthropic computer use).                                                                                                                                                                                                                                                                                                           |
 | `reasoning_delta`              | string                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `result`                       | object                                                       | false    |              | The tool output, which can be any JSON value.                                                                                                                                                                                                                                                                                                                                                 |
@@ -4232,6 +4236,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         {
           "args": {},
           "args_delta": "string",
+          "audience": "shared",
           "completed_at": "2019-08-24T14:15:22Z",
           "content": "string",
           "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -4249,15 +4254,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
           "hook_rewritten": true,
           "is_error": true,
           "is_media": true,
+          "kind": "question-answer",
+          "kind_version": 0,
           "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
           "media_type": "string",
           "name": "string",
           "narration": true,
+          "origin": "user",
           "parsed_commands": [
             [
               "string"
             ]
           ],
+          "payload": {},
           "provider_executed": true,
           "reasoning_delta": "string",
           "result": {},
@@ -4307,6 +4316,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         {
           "args": {},
           "args_delta": "string",
+          "audience": "shared",
           "completed_at": "2019-08-24T14:15:22Z",
           "content": "string",
           "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -4324,15 +4334,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
           "hook_rewritten": true,
           "is_error": true,
           "is_media": true,
+          "kind": "question-answer",
+          "kind_version": 0,
           "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
           "media_type": "string",
           "name": "string",
           "narration": true,
+          "origin": "user",
           "parsed_commands": [
             [
               "string"
             ]
           ],
+          "payload": {},
           "provider_executed": true,
           "reasoning_delta": "string",
           "result": {},
@@ -5497,6 +5511,299 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 | `top_logprobs`        | integer                                                                                          | false    |              |             |
 | `user`                | string                                                                                           | false    |              |             |
 
+## codersdk.ChatNestedCall
+
+```json
+{
+  "associations": [
+    {
+      "id": "string",
+      "kind": "string"
+    }
+  ],
+  "created_at": "2019-08-24T14:15:22Z",
+  "deliveries": 0,
+  "finished_at": "2019-08-24T14:15:22Z",
+  "input": {},
+  "key": {
+    "assistant_message_id": 0,
+    "chat_id": "string",
+    "organization_id": "string",
+    "provider_call_id": "string",
+    "request_id": "string"
+  },
+  "result": {
+    "attachments": [
+      {
+        "file_id": "string",
+        "kind": "file",
+        "media_type": "string",
+        "name": "string",
+        "size_bytes": 0,
+        "state": "attached"
+      }
+    ],
+    "content": [
+      {
+        "json": {},
+        "text": "string",
+        "type": "string"
+      }
+    ],
+    "error": {
+      "code": "usage",
+      "exit_code": 0,
+      "message": "string",
+      "retryable": true
+    },
+    "notices": [
+      "string"
+    ],
+    "request_id": "string",
+    "status": "completed",
+    "tool_id": "string",
+    "version": "string"
+  },
+  "rewritten_by": "string",
+  "seq": 0,
+  "state": "started",
+  "tool_id": "string",
+  "user_result": {}
+}
+```
+
+### Properties
+
+| Name           | Type                                                        | Required | Restrictions | Description                                                                                                    |
+|----------------|-------------------------------------------------------------|----------|--------------|----------------------------------------------------------------------------------------------------------------|
+| `associations` | array of [forkclitool.Association](#forkclitoolassociation) | false    |              |                                                                                                                |
+| `created_at`   | string                                                      | false    |              |                                                                                                                |
+| `deliveries`   | integer                                                     | false    |              |                                                                                                                |
+| `finished_at`  | string                                                      | false    |              |                                                                                                                |
+| `input`        | object                                                      | false    |              | Input is empty after the retention purge cleared it.                                                           |
+| `key`          | [forkclitool.JournalKey](#forkclitooljournalkey)            | false    |              |                                                                                                                |
+| `result`       | [forkclitool.CallResult](#forkclitoolcallresult)            | false    |              | Result is empty while the call is open. After the retention purge it keeps only the status and the error code. |
+| `rewritten_by` | string                                                      | false    |              |                                                                                                                |
+| `seq`          | integer                                                     | false    |              |                                                                                                                |
+| `state`        | [forkclitool.EventState](#forkclitooleventstate)            | false    |              |                                                                                                                |
+| `tool_id`      | string                                                      | false    |              |                                                                                                                |
+| `user_result`  | object                                                      | false    |              | User result is the part of the tool's result that only the user sees. The model and the CLI never get it.      |
+
+## codersdk.ChatNestedCallEvent
+
+```json
+{
+  "call": {
+    "associations": [
+      {
+        "id": "string",
+        "kind": "string"
+      }
+    ],
+    "created_at": "2019-08-24T14:15:22Z",
+    "deliveries": 0,
+    "finished_at": "2019-08-24T14:15:22Z",
+    "input": {},
+    "key": {
+      "assistant_message_id": 0,
+      "chat_id": "string",
+      "organization_id": "string",
+      "provider_call_id": "string",
+      "request_id": "string"
+    },
+    "result": {
+      "attachments": [
+        {
+          "file_id": "string",
+          "kind": "file",
+          "media_type": "string",
+          "name": "string",
+          "size_bytes": 0,
+          "state": "attached"
+        }
+      ],
+      "content": [
+        {
+          "json": {},
+          "text": "string",
+          "type": "string"
+        }
+      ],
+      "error": {
+        "code": "usage",
+        "exit_code": 0,
+        "message": "string",
+        "retryable": true
+      },
+      "notices": [
+        "string"
+      ],
+      "request_id": "string",
+      "status": "completed",
+      "tool_id": "string",
+      "version": "string"
+    },
+    "rewritten_by": "string",
+    "seq": 0,
+    "state": "started",
+    "tool_id": "string",
+    "user_result": {}
+  },
+  "cursor": 0,
+  "event": {
+    "association": {
+      "id": "string",
+      "kind": "string"
+    },
+    "at": "string",
+    "attempt": 0,
+    "error": {
+      "code": "usage",
+      "exit_code": 0,
+      "message": "string",
+      "retryable": true
+    },
+    "key": {
+      "assistant_message_id": 0,
+      "chat_id": "string",
+      "organization_id": "string",
+      "provider_call_id": "string",
+      "request_id": "string"
+    },
+    "rewritten_by": "string",
+    "seq": 0,
+    "state": "started",
+    "tool_id": "string",
+    "version": "string"
+  }
+}
+```
+
+### Properties
+
+| Name     | Type                                               | Required | Restrictions | Description                                                                                                                                                                                                      |
+|----------|----------------------------------------------------|----------|--------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `call`   | [codersdk.ChatNestedCall](#codersdkchatnestedcall) | false    |              | Call is the call as it is stored when the event is sent, the same view as in a snapshot. Its Seq is that of the event or later. When several events of one call are sent together, only the last one carries it. |
+| `cursor` | integer                                            | false    |              |                                                                                                                                                                                                                  |
+| `event`  | [forkclitool.Event](#forkclitoolevent)             | false    |              |                                                                                                                                                                                                                  |
+
+## codersdk.ChatNestedCallSnapshot
+
+```json
+{
+  "calls": [
+    {
+      "associations": [
+        {
+          "id": "string",
+          "kind": "string"
+        }
+      ],
+      "created_at": "2019-08-24T14:15:22Z",
+      "deliveries": 0,
+      "finished_at": "2019-08-24T14:15:22Z",
+      "input": {},
+      "key": {
+        "assistant_message_id": 0,
+        "chat_id": "string",
+        "organization_id": "string",
+        "provider_call_id": "string",
+        "request_id": "string"
+      },
+      "result": {
+        "attachments": [
+          {
+            "file_id": "string",
+            "kind": "file",
+            "media_type": "string",
+            "name": "string",
+            "size_bytes": 0,
+            "state": "attached"
+          }
+        ],
+        "content": [
+          {
+            "json": {},
+            "text": "string",
+            "type": "string"
+          }
+        ],
+        "error": {
+          "code": "usage",
+          "exit_code": 0,
+          "message": "string",
+          "retryable": true
+        },
+        "notices": [
+          "string"
+        ],
+        "request_id": "string",
+        "status": "completed",
+        "tool_id": "string",
+        "version": "string"
+      },
+      "rewritten_by": "string",
+      "seq": 0,
+      "state": "started",
+      "tool_id": "string",
+      "user_result": {}
+    }
+  ],
+  "cursor": 0,
+  "next_page": "string"
+}
+```
+
+### Properties
+
+| Name        | Type                                                        | Required | Restrictions | Description                                                                                                                                                                                                               |
+|-------------|-------------------------------------------------------------|----------|--------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `calls`     | array of [codersdk.ChatNestedCall](#codersdkchatnestedcall) | false    |              |                                                                                                                                                                                                                           |
+| `cursor`    | integer                                                     | false    |              | Cursor is the position to watch events after. Every page of one snapshot carries the cursor of its first page, and a page shows each call at that cursor or after it, so a watch after Cursor misses no change of a call. |
+| `next_page` | string                                                      | false    |              | Next page reads the next page. It is empty on the last page.                                                                                                                                                              |
+
+## codersdk.ChatPartAudience
+
+```json
+"shared"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                  |
+|---------------------------|
+| `model`, `shared`, `user` |
+
+## codersdk.ChatPartKind
+
+```json
+"question-answer"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                            |
+|-------------------------------------|
+| `inline-comment`, `question-answer` |
+
+## codersdk.ChatPartOrigin
+
+```json
+"user"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                                                |
+|---------------------------------------------------------|
+| `agent`, `automation`, `delegation`, `external`, `user` |
+
 ## codersdk.ChatPersonalModelOverride
 
 ```json
@@ -6077,6 +6384,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     {
       "args": {},
       "args_delta": "string",
+      "audience": "shared",
       "completed_at": "2019-08-24T14:15:22Z",
       "content": "string",
       "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -6094,15 +6402,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "hook_rewritten": true,
       "is_error": true,
       "is_media": true,
+      "kind": "question-answer",
+      "kind_version": 0,
       "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
       "media_type": "string",
       "name": "string",
       "narration": true,
+      "origin": "user",
       "parsed_commands": [
         [
           "string"
         ]
       ],
+      "payload": {},
       "provider_executed": true,
       "reasoning_delta": "string",
       "result": {},
@@ -6232,6 +6544,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 ```json
 {
+  "assistant_message_id": 0,
   "tool_calls": [
     {
       "args": "string",
@@ -6244,15 +6557,17 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 ### Properties
 
-| Name         | Type                                                                | Required | Restrictions | Description |
-|--------------|---------------------------------------------------------------------|----------|--------------|-------------|
-| `tool_calls` | array of [codersdk.ChatStreamToolCall](#codersdkchatstreamtoolcall) | false    |              |             |
+| Name                   | Type                                                                | Required | Restrictions | Description                                                                                                                                                                                  |
+|------------------------|---------------------------------------------------------------------|----------|--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `assistant_message_id` | integer                                                             | false    |              | Fork: AssistantMessageID is the ID of the assistant message whose calls ToolCalls lists. Send it back as SubmitToolResultsRequest.AssistantMessageID. It is omitted when ToolCalls is empty. |
+| `tool_calls`           | array of [codersdk.ChatStreamToolCall](#codersdkchatstreamtoolcall) | false    |              |                                                                                                                                                                                              |
 
 ## codersdk.ChatStreamEvent
 
 ```json
 {
   "action_required": {
+    "assistant_message_id": 0,
     "tool_calls": [
       {
         "args": "string",
@@ -6280,6 +6595,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       {
         "args": {},
         "args_delta": "string",
+        "audience": "shared",
         "completed_at": "2019-08-24T14:15:22Z",
         "content": "string",
         "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -6297,15 +6613,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         "hook_rewritten": true,
         "is_error": true,
         "is_media": true,
+        "kind": "question-answer",
+        "kind_version": 0,
         "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
         "media_type": "string",
         "name": "string",
         "narration": true,
+        "origin": "user",
         "parsed_commands": [
           [
             "string"
           ]
         ],
+        "payload": {},
         "provider_executed": true,
         "reasoning_delta": "string",
         "result": {},
@@ -6352,6 +6672,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     "part": {
       "args": {},
       "args_delta": "string",
+      "audience": "shared",
       "completed_at": "2019-08-24T14:15:22Z",
       "content": "string",
       "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -6369,15 +6690,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "hook_rewritten": true,
       "is_error": true,
       "is_media": true,
+      "kind": "question-answer",
+      "kind_version": 0,
       "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
       "media_type": "string",
       "name": "string",
       "narration": true,
+      "origin": "user",
       "parsed_commands": [
         [
           "string"
         ]
       ],
+      "payload": {},
       "provider_executed": true,
       "reasoning_delta": "string",
       "result": {},
@@ -6412,6 +6737,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         {
           "args": {},
           "args_delta": "string",
+          "audience": "shared",
           "completed_at": "2019-08-24T14:15:22Z",
           "content": "string",
           "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -6429,15 +6755,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
           "hook_rewritten": true,
           "is_error": true,
           "is_media": true,
+          "kind": "question-answer",
+          "kind_version": 0,
           "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
           "media_type": "string",
           "name": "string",
           "narration": true,
+          "origin": "user",
           "parsed_commands": [
             [
               "string"
             ]
           ],
+          "payload": {},
           "provider_executed": true,
           "reasoning_delta": "string",
           "result": {},
@@ -6539,6 +6869,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
   "part": {
     "args": {},
     "args_delta": "string",
+    "audience": "shared",
     "completed_at": "2019-08-24T14:15:22Z",
     "content": "string",
     "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -6556,15 +6887,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     "hook_rewritten": true,
     "is_error": true,
     "is_media": true,
+    "kind": "question-answer",
+    "kind_version": 0,
     "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
     "media_type": "string",
     "name": "string",
     "narration": true,
+    "origin": "user",
     "parsed_commands": [
       [
         "string"
       ]
     ],
+    "payload": {},
     "provider_executed": true,
     "reasoning_delta": "string",
     "result": {},
@@ -7586,6 +7921,13 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "end_line": 0,
       "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
       "file_name": "string",
+      "inline_comment": {
+        "comment": "string",
+        "occurrence": 0,
+        "quote": "string",
+        "source_message_id": 0,
+        "source_part_index": 0
+      },
       "skill_name": "string",
       "skill_source": "personal",
       "start_line": 0,
@@ -7648,6 +7990,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       {
         "args": {},
         "args_delta": "string",
+        "audience": "shared",
         "completed_at": "2019-08-24T14:15:22Z",
         "content": "string",
         "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -7665,15 +8008,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         "hook_rewritten": true,
         "is_error": true,
         "is_media": true,
+        "kind": "question-answer",
+        "kind_version": 0,
         "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
         "media_type": "string",
         "name": "string",
         "narration": true,
+        "origin": "user",
         "parsed_commands": [
           [
             "string"
           ]
         ],
+        "payload": {},
         "provider_executed": true,
         "reasoning_delta": "string",
         "result": {},
@@ -7722,6 +8069,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         {
           "args": {},
           "args_delta": "string",
+          "audience": "shared",
           "completed_at": "2019-08-24T14:15:22Z",
           "content": "string",
           "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -7739,15 +8087,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
           "hook_rewritten": true,
           "is_error": true,
           "is_media": true,
+          "kind": "question-answer",
+          "kind_version": 0,
           "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
           "media_type": "string",
           "name": "string",
           "narration": true,
+          "origin": "user",
           "parsed_commands": [
             [
               "string"
             ]
           ],
+          "payload": {},
           "provider_executed": true,
           "reasoning_delta": "string",
           "result": {},
@@ -7797,6 +8149,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       {
         "args": {},
         "args_delta": "string",
+        "audience": "shared",
         "completed_at": "2019-08-24T14:15:22Z",
         "content": "string",
         "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -7814,15 +8167,19 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         "hook_rewritten": true,
         "is_error": true,
         "is_media": true,
+        "kind": "question-answer",
+        "kind_version": 0,
         "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
         "media_type": "string",
         "name": "string",
         "narration": true,
+        "origin": "user",
         "parsed_commands": [
           [
             "string"
           ]
         ],
+        "payload": {},
         "provider_executed": true,
         "reasoning_delta": "string",
         "result": {},
@@ -8120,6 +8477,13 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "end_line": 0,
       "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
       "file_name": "string",
+      "inline_comment": {
+        "comment": "string",
+        "occurrence": 0,
+        "quote": "string",
+        "source_message_id": 0,
+        "source_part_index": 0
+      },
       "skill_name": "string",
       "skill_source": "personal",
       "start_line": 0,
@@ -10857,6 +11221,13 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
       "end_line": 0,
       "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
       "file_name": "string",
+      "inline_comment": {
+        "comment": "string",
+        "occurrence": 0,
+        "quote": "string",
+        "source_message_id": 0,
+        "source_part_index": 0
+      },
       "skill_name": "string",
       "skill_source": "personal",
       "start_line": 0,
@@ -10900,6 +11271,7 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
       {
         "args": {},
         "args_delta": "string",
+        "audience": "shared",
         "completed_at": "2019-08-24T14:15:22Z",
         "content": "string",
         "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -10917,15 +11289,19 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
         "hook_rewritten": true,
         "is_error": true,
         "is_media": true,
+        "kind": "question-answer",
+        "kind_version": 0,
         "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
         "media_type": "string",
         "name": "string",
         "narration": true,
+        "origin": "user",
         "parsed_commands": [
           [
             "string"
           ]
         ],
+        "payload": {},
         "provider_executed": true,
         "reasoning_delta": "string",
         "result": {},
@@ -10974,6 +11350,7 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
         {
           "args": {},
           "args_delta": "string",
+          "audience": "shared",
           "completed_at": "2019-08-24T14:15:22Z",
           "content": "string",
           "context_file_agent_id": "2e577c68-2ec9-4c84-a77a-5b3e1d7eae09",
@@ -10991,15 +11368,19 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
           "hook_rewritten": true,
           "is_error": true,
           "is_media": true,
+          "kind": "question-answer",
+          "kind_version": 0,
           "mcp_server_config_id": "a9f436ed-69e7-459c-8308-a67ff5387e3e",
           "media_type": "string",
           "name": "string",
           "narration": true,
+          "origin": "user",
           "parsed_commands": [
             [
               "string"
             ]
           ],
+          "payload": {},
           "provider_executed": true,
           "reasoning_delta": "string",
           "result": {},
@@ -11066,6 +11447,13 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
       "end_line": 0,
       "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
       "file_name": "string",
+      "inline_comment": {
+        "comment": "string",
+        "occurrence": 0,
+        "quote": "string",
+        "source_message_id": 0,
+        "source_part_index": 0
+      },
       "skill_name": "string",
       "skill_source": "personal",
       "start_line": 0,
@@ -11177,9 +11565,9 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
 
 #### Enumerated Values
 
-| Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `agent-lifecycle-hooks`, `agent-plugins`, `ai-gateway-reverse-proxy`, `ai-gateway-seat-exclusion`, `chat-acp-subagents`, `chat-automations`, `chat-inline-mcp-servers`, `chat-project-sharing`, `chat-stage-metrics`, `chat-virtual-desktop`, `enable-ai-workspace-debug`, `example`, `fork-agent-definitions`, `fork-apns-push`, `fork-chat-scratch`, `fork-chat-todos`, `fork-chat-wakeups`, `fork-compaction-recovery`, `fork-context-cache`, `fork-context-hash-rows`, `fork-cursor-skills`, `fork-family-messages`, `fork-html-attachments`, `fork-nested-subagents`, `fork-pinned-skills`, `fork-plugin-packs`, `fork-sandbox-provisioner`, `fork-subagent-isolation`, `fork-task-tool`, `fork-token-budget`, `fork-tool-ordering`, `fork-view-image`, `fork-workflows`, `mcp-server-http`, `no_nats_pubsub`, `notifications`, `open-preview`, `plugins`, `workspace-build-updates`, `workspace-capable-licensing`, `workspace-usage` |
+| Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `agent-lifecycle-hooks`, `agent-plugins`, `ai-gateway-reverse-proxy`, `ai-gateway-seat-exclusion`, `chat-acp-subagents`, `chat-automations`, `chat-inline-mcp-servers`, `chat-project-sharing`, `chat-stage-metrics`, `chat-virtual-desktop`, `enable-ai-workspace-debug`, `example`, `fork-agent-definitions`, `fork-apns-push`, `fork-chat-scratch`, `fork-chat-todos`, `fork-chat-wakeups`, `fork-compaction-recovery`, `fork-context-cache`, `fork-context-hash-rows`, `fork-cursor-skills`, `fork-family-messages`, `fork-html-attachments`, `fork-mcp-schema-compat`, `fork-nested-subagents`, `fork-pinned-skills`, `fork-plugin-packs`, `fork-sandbox-provisioner`, `fork-secret-warnings`, `fork-subagent-isolation`, `fork-task-tool`, `fork-token-budget`, `fork-tool-ordering`, `fork-versioned-parts`, `fork-view-image`, `fork-workflows`, `mcp-server-http`, `no_nats_pubsub`, `notifications`, `open-preview`, `plugins`, `workspace-build-updates`, `workspace-capable-licensing`, `workspace-usage` |
 
 ## codersdk.ExperimentRule
 
@@ -17023,9 +17411,9 @@ Deprecated: Use `mapping` instead.|
 
 #### Enumerated Values
 
-| Value(s)         |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-|------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `ai_gateway_key` | `ai_provider`, `ai_provider_key`, `ai_seat`, `api_key`, `chat`, `chat_automation`, `chat_instruction_settings`, `chat_model_config`, `chat_operational_settings`, `chat_organization_system_prompt`, `chat_project`, `chat_project_instructions`, `chat_project_memory`, `chat_project_skill`, `convert_login`, `custom_role`, `experiment_rule`, `git_ssh_key`, `group`, `group_ai_budget`, `health_settings`, `idp_sync_settings_group`, `idp_sync_settings_organization`, `idp_sync_settings_role`, `license`, `mcp_server_config`, `notification_template`, `notifications_settings`, `oauth2_provider_app`, `oauth2_provider_app_secret`, `oauth2_provider_settings`, `organization`, `organization_member`, `organization_skill`, `prebuilds_settings`, `task`, `template`, `template_version`, `user`, `user_ai_budget_override`, `user_secret`, `user_skill`, `workspace`, `workspace_agent`, `workspace_app`, `workspace_build`, `workspace_proxy` |
+| Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `ai_gateway_key`, `ai_provider`, `ai_provider_key`, `ai_seat`, `api_key`, `chat`, `chat_automation`, `chat_instruction_settings`, `chat_model_config`, `chat_operational_settings`, `chat_organization_system_prompt`, `chat_project`, `chat_project_instructions`, `chat_project_memory`, `chat_project_skill`, `convert_login`, `custom_role`, `experiment_rule`, `git_ssh_key`, `group`, `group_ai_budget`, `health_settings`, `idp_sync_settings_group`, `idp_sync_settings_organization`, `idp_sync_settings_role`, `license`, `mcp_server_config`, `notification_template`, `notifications_settings`, `oauth2_provider_app`, `oauth2_provider_app_secret`, `oauth2_provider_settings`, `organization`, `organization_member`, `organization_skill`, `prebuilds_settings`, `task`, `template`, `template_version`, `user`, `user_ai_budget_override`, `user_secret`, `user_skill`, `workspace`, `workspace_agent`, `workspace_app`, `workspace_build`, `workspace_proxy` |
 
 ## codersdk.Response
 
@@ -17463,6 +17851,7 @@ Deprecated: use `hostname_suffix` instead.|
 
 ```json
 {
+  "assistant_message_id": 0,
   "results": [
     {
       "is_error": true,
@@ -17475,9 +17864,10 @@ Deprecated: use `hostname_suffix` instead.|
 
 ### Properties
 
-| Name      | Type                                                | Required | Restrictions | Description |
-|-----------|-----------------------------------------------------|----------|--------------|-------------|
-| `results` | array of [codersdk.ToolResult](#codersdktoolresult) | false    |              |             |
+| Name                   | Type                                                | Required | Restrictions | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+|------------------------|-----------------------------------------------------|----------|--------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `assistant_message_id` | integer                                             | false    |              | Fork: AssistantMessageID optionally names the assistant message whose tool calls the results answer, as the action_required event sends it. The server refuses the submission with 409 Conflict when that message is not the last assistant message of the chat, so a late submission cannot answer a newer step that reuses a provider tool call ID. It must be positive. When it is absent, the server matches the results by tool_call_id alone against the last assistant message, and a stale submission whose IDs repeat on a newer step is still accepted. |
+| `results`              | array of [codersdk.ToolResult](#codersdktoolresult) | false    |              |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 ## codersdk.SupportConfig
 
@@ -24203,6 +24593,272 @@ Deprecated: use `shareable_workspace_owners` instead|
 Zero means unspecified. There might be a limit, but the client need not try to respect it.|
 |`tokenBucketBytesPerSecond`|integer|false||Tokenbucketbytespersecond is how many bytes per second the server says it will accept, including all framing bytes.
 Zero means unspecified. There might be a limit, but the client need not try to respect it.|
+
+## forkclitool.Association
+
+```json
+{
+  "id": "string",
+  "kind": "string"
+}
+```
+
+### Properties
+
+| Name   | Type   | Required | Restrictions | Description |
+|--------|--------|----------|--------------|-------------|
+| `id`   | string | false    |              |             |
+| `kind` | string | false    |              |             |
+
+## forkclitool.Attachment
+
+```json
+{
+  "file_id": "string",
+  "kind": "file",
+  "media_type": "string",
+  "name": "string",
+  "size_bytes": 0,
+  "state": "attached"
+}
+```
+
+### Properties
+
+| Name         | Type                                                       | Required | Restrictions | Description |
+|--------------|------------------------------------------------------------|----------|--------------|-------------|
+| `file_id`    | string                                                     | false    |              |             |
+| `kind`       | [forkclitool.AttachmentKind](#forkclitoolattachmentkind)   | false    |              |             |
+| `media_type` | string                                                     | false    |              |             |
+| `name`       | string                                                     | false    |              |             |
+| `size_bytes` | integer                                                    | false    |              |             |
+| `state`      | [forkclitool.AttachmentState](#forkclitoolattachmentstate) | false    |              |             |
+
+## forkclitool.AttachmentKind
+
+```json
+"file"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s) |
+|----------|
+| `file`   |
+
+## forkclitool.AttachmentState
+
+```json
+"attached"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                        |
+|---------------------------------|
+| `attached`, `saved`, `withheld` |
+
+## forkclitool.CallResult
+
+```json
+{
+  "attachments": [
+    {
+      "file_id": "string",
+      "kind": "file",
+      "media_type": "string",
+      "name": "string",
+      "size_bytes": 0,
+      "state": "attached"
+    }
+  ],
+  "content": [
+    {
+      "json": {},
+      "text": "string",
+      "type": "string"
+    }
+  ],
+  "error": {
+    "code": "usage",
+    "exit_code": 0,
+    "message": "string",
+    "retryable": true
+  },
+  "notices": [
+    "string"
+  ],
+  "request_id": "string",
+  "status": "completed",
+  "tool_id": "string",
+  "version": "string"
+}
+```
+
+### Properties
+
+| Name          | Type                                                      | Required | Restrictions | Description |
+|---------------|-----------------------------------------------------------|----------|--------------|-------------|
+| `attachments` | array of [forkclitool.Attachment](#forkclitoolattachment) | false    |              |             |
+| `content`     | array of [forkclitool.Content](#forkclitoolcontent)       | false    |              |             |
+| `error`       | [forkclitool.Error](#forkclitoolerror)                    | false    |              |             |
+| `notices`     | array of string                                           | false    |              |             |
+| `request_id`  | string                                                    | false    |              |             |
+| `status`      | [forkclitool.CallStatus](#forkclitoolcallstatus)          | false    |              |             |
+| `tool_id`     | string                                                    | false    |              |             |
+| `version`     | string                                                    | false    |              |             |
+
+## forkclitool.CallStatus
+
+```json
+"completed"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                                                |
+|---------------------------------------------------------|
+| `canceled`, `completed`, `denied`, `error`, `uncertain` |
+
+## forkclitool.Content
+
+```json
+{
+  "json": {},
+  "text": "string",
+  "type": "string"
+}
+```
+
+### Properties
+
+| Name   | Type   | Required | Restrictions | Description |
+|--------|--------|----------|--------------|-------------|
+| `json` | object | false    |              |             |
+| `text` | string | false    |              |             |
+| `type` | string | false    |              |             |
+
+## forkclitool.Error
+
+```json
+{
+  "code": "usage",
+  "exit_code": 0,
+  "message": "string",
+  "retryable": true
+}
+```
+
+### Properties
+
+| Name        | Type                                           | Required | Restrictions | Description |
+|-------------|------------------------------------------------|----------|--------------|-------------|
+| `code`      | [forkclitool.ErrorCode](#forkclitoolerrorcode) | false    |              |             |
+| `exit_code` | integer                                        | false    |              |             |
+| `message`   | string                                         | false    |              |             |
+| `retryable` | boolean                                        | false    |              |             |
+
+## forkclitool.ErrorCode
+
+```json
+"usage"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                                                                                                                                                                                                                         |
+|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `busy`, `canceled`, `denied`, `grant_expired`, `internal`, `invalid_input`, `standalone_required`, `timeout`, `too_large`, `tool_failed`, `turn_failed`, `unavailable`, `uncertain`, `unknown_tool`, `usage`, `version_mismatch` |
+
+## forkclitool.Event
+
+```json
+{
+  "association": {
+    "id": "string",
+    "kind": "string"
+  },
+  "at": "string",
+  "attempt": 0,
+  "error": {
+    "code": "usage",
+    "exit_code": 0,
+    "message": "string",
+    "retryable": true
+  },
+  "key": {
+    "assistant_message_id": 0,
+    "chat_id": "string",
+    "organization_id": "string",
+    "provider_call_id": "string",
+    "request_id": "string"
+  },
+  "rewritten_by": "string",
+  "seq": 0,
+  "state": "started",
+  "tool_id": "string",
+  "version": "string"
+}
+```
+
+### Properties
+
+| Name           | Type                                               | Required | Restrictions | Description                                                 |
+|----------------|----------------------------------------------------|----------|--------------|-------------------------------------------------------------|
+| `association`  | [forkclitool.Association](#forkclitoolassociation) | false    |              |                                                             |
+| `at`           | string                                             | false    |              |                                                             |
+| `attempt`      | integer                                            | false    |              | Attempt counts deliveries of the result to the CLI, from 1. |
+| `error`        | [forkclitool.Error](#forkclitoolerror)             | false    |              |                                                             |
+| `key`          | [forkclitool.JournalKey](#forkclitooljournalkey)   | false    |              |                                                             |
+| `rewritten_by` | string                                             | false    |              | Rewritten by names the hook that rewrote the input, if any. |
+| `seq`          | integer                                            | false    |              |                                                             |
+| `state`        | [forkclitool.EventState](#forkclitooleventstate)   | false    |              |                                                             |
+| `tool_id`      | string                                             | false    |              |                                                             |
+| `version`      | string                                             | false    |              |                                                             |
+
+## forkclitool.EventState
+
+```json
+"started"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                                                                            |
+|-------------------------------------------------------------------------------------|
+| `associated`, `canceled`, `completed`, `delivery`, `denied`, `started`, `uncertain` |
+
+## forkclitool.JournalKey
+
+```json
+{
+  "assistant_message_id": 0,
+  "chat_id": "string",
+  "organization_id": "string",
+  "provider_call_id": "string",
+  "request_id": "string"
+}
+```
+
+### Properties
+
+| Name                   | Type    | Required | Restrictions | Description |
+|------------------------|---------|----------|--------------|-------------|
+| `assistant_message_id` | integer | false    |              |             |
+| `chat_id`              | string  | false    |              |             |
+| `organization_id`      | string  | false    |              |             |
+| `provider_call_id`     | string  | false    |              |             |
+| `request_id`           | string  | false    |              |             |
 
 ## health.Code
 
