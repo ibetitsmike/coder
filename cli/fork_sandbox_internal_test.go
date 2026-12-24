@@ -382,6 +382,12 @@ func TestSandboxAgentConnects(t *testing.T) {
 	require.NoError(t, err, "FORK_SANDBOX_DOCKER_TEST=1 needs a Docker daemon")
 	t.Cleanup(func() { _ = rt.Close() })
 
+	const image = "docker.io/library/alpine:3.21"
+	// The build pulls the image inside its wait, so a slow pull can use up
+	// the 15s the build helper waits. Pull it before the workspace exists,
+	// under this test's own context, so a pull failure names the pull.
+	pullImage(ctx, t, rt, image)
+
 	agentBin := filepath.Join(t.TempDir(), "coder-linux-"+arch)
 	build := exec.CommandContext(ctx, "go", "build", "-tags", "slim", "-o", agentBin, "../cmd/coder")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
@@ -410,11 +416,11 @@ func TestSandboxAgentConnects(t *testing.T) {
 
 	template := createSandboxTemplate(t, client, user.OrganizationID, fmt.Sprintf(`version: 1
 container:
-  image: docker.io/library/alpine:3.21
+  image: %s
 agent:
   name: main
   arch: %s
-`, arch))
+`, image, arch))
 	ws := coderdtest.CreateWorkspace(t, client, template.ID)
 	name := sandbox.ContainerName(ws.ID)
 	t.Cleanup(func() {
@@ -424,9 +430,78 @@ agent:
 		}
 		_ = rt.Remove(context.Background(), name)
 	})
-	start := coderdtest.AwaitWorkspaceBuildJobCompleted(t, client, ws.LatestBuild.ID)
+	// The build can be slow when the image is not cached. It waits under the
+	// test's own context, and a failed build reports its logs before the
+	// assertion fails the test.
+	start := awaitSandboxBuild(ctx, t, client, ws.LatestBuild.ID)
 	require.Equal(t, codersdk.ProvisionerJobSucceeded, start.Job.Status, start.Job.Error)
 	coderdtest.NewWorkspaceAgentWaiter(t, client, ws.ID).WithContext(ctx).Wait()
+}
+
+// pullImage pulls image under ctx with the runtime's daemon, so a slow pull
+// does not eat into the build wait, and a pull that fails names the pull.
+func pullImage(ctx context.Context, t *testing.T, rt *dockerruntime.Runtime, image string) {
+	t.Helper()
+
+	t.Logf("pulling image %s", image)
+	err := rt.Pull(ctx, image)
+	require.NoError(t, err, "pull image %s", image)
+}
+
+// awaitSandboxBuild waits for a sandbox build job under ctx, which can be
+// longer than the wait the build helper bounds itself with. When the job
+// fails, it reports the build logs so the failure says what the build did.
+func awaitSandboxBuild(ctx context.Context, t *testing.T, client *codersdk.Client, build uuid.UUID) codersdk.WorkspaceBuild {
+	t.Helper()
+
+	t.Logf("waiting for workspace build job %s", build)
+	var workspaceBuild codersdk.WorkspaceBuild
+	completed := testutil.Eventually(ctx, t, func(ctx context.Context) bool {
+		var err error
+		workspaceBuild, err = client.WorkspaceBuild(ctx, build)
+		if err != nil {
+			t.Logf("failed to get workspace build %s: %v", build, err)
+			return false
+		}
+		if workspaceBuild.Job.CompletedAt == nil {
+			t.Logf("workspace build job %s still running (status: %s)", build, workspaceBuild.Job.Status)
+			return false
+		}
+		return true
+	}, testutil.IntervalFast, "workspace build %s did not complete", build)
+	if !completed {
+		t.FailNow()
+	}
+	if workspaceBuild.Job.Status != codersdk.ProvisionerJobSucceeded {
+		logBuildLogs(ctx, t, client, workspaceBuild.ID)
+	}
+	return workspaceBuild
+}
+
+// logBuildLogs prints the logs of a build job, which the API serves without
+// follow once the job has completed.
+func logBuildLogs(ctx context.Context, t *testing.T, client *codersdk.Client, build uuid.UUID) {
+	t.Helper()
+
+	var sb strings.Builder
+	for range 2 {
+		logs, closer, err := client.WorkspaceBuildLogsAfter(ctx, build, 0)
+		if err != nil {
+			t.Logf("workspace build %s logs: %v", build, err)
+			return
+		}
+		for log := range logs {
+			_, _ = sb.WriteString(log.Text())
+			if sb.Len() > 100_000 {
+				break
+			}
+		}
+		_ = closer.Close()
+		if sb.Len() > 0 {
+			break
+		}
+	}
+	t.Logf("workspace build %s logs:\n%s", build, sb.String())
 }
 
 // newSandboxServer starts coderd with the sandbox experiment and the daemons
