@@ -30,7 +30,12 @@ var ForkExperiments = Experiments{
 	ExperimentForkCompactionRecovery,
 	ExperimentForkTaskTool,
 	ExperimentForkToolOrdering,
+	ExperimentForkMCPSchemaCompat,
 	ExperimentForkChatScratch,
+	ExperimentForkSecretWarnings,
+	ExperimentForkVersionedParts,
+	ExperimentForkModelPreferences,
+	ExperimentForkDashboardGuide,
 	ExperimentForkCompute,
 }
 
@@ -129,16 +134,45 @@ const ExperimentForkTaskTool Experiment = "fork-task-tool"
 // failure.
 const ExperimentForkToolOrdering Experiment = "fork-tool-ordering"
 
+// ExperimentForkMCPSchemaCompat sends each MCP tool to the model with an
+// input schema the provider accepts, with local $ref pointers inlined. A tool
+// whose schema cannot be converted is left out of the step, and the user sees
+// a notice that names it.
+const ExperimentForkMCPSchemaCompat Experiment = "fork-mcp-schema-compat"
+
 // ExperimentForkChatScratch gives each chat its own scratch directory in the
 // workspace and points TMPDIR of the commands that the chat runs at it, so
 // chats that share a workspace do not overwrite each other's temporary files.
 const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
+
+// ExperimentForkSecretWarnings scans chat text in the browser for values that
+// look like credentials, such as cloud keys, tokens and private keys. A match
+// is highlighted, the draft is not saved, a large paste stays inline instead
+// of becoming an attachment, and sending asks for Edit or Send anyway.
+const ExperimentForkSecretWarnings Experiment = "fork-secret-warnings"
+
+// ExperimentForkVersionedParts makes the server record the origin of every
+// chat message part it inserts, such as the user, an automation or another
+// chat, so the model prompt marks content that isn't the user's.
+const ExperimentForkVersionedParts Experiment = "fork-versioned-parts"
+
+// ExperimentForkModelPreferences lets a user favorite or hide models in the
+// model picker, stored per user so the choice follows them across devices.
+// It changes only what the picker shows, never which models a user may use
+// or which model a chat runs on.
+const ExperimentForkModelPreferences Experiment = "fork-model-preferences"
+
+// ExperimentForkDashboardGuide adds the dashboard guide: a panel that answers
+// how-to questions about the dashboard with a configured chat model, points
+// at the real controls, and runs a flow only after the user confirms it.
+const ExperimentForkDashboardGuide Experiment = "fork-dashboard-guide"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".
 var forkExperimentDisplayNames = map[Experiment]string{
 	ExperimentForkHTMLAttachments: "Fork HTML Attachments",
 	ExperimentForkAPNsPush:        "Fork APNs Push",
+	ExperimentForkMCPSchemaCompat: "Fork MCP Schema Compat",
 }
 
 // forkExperimentDisplayName returns the display name of a fork experiment

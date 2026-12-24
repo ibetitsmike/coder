@@ -95,6 +95,7 @@ import { type AttachedWorkspaceInfo, ChatToolBadges } from "./ChatToolBadges";
 import type { AgentContextUsage } from "./ContextUsageIndicator";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ForkComposerSlot } from "./ForkComposerSlot";
+import { ForkSecretWarning, useForkSecretWarning } from "./ForkSecretWarning";
 import { ForkSharedWorkspaceWarning } from "./ForkSharedWorkspaceWarning";
 import { ImageLightbox } from "./ImageLightbox";
 import { MCPServersMenuContent } from "./MCPServersMenuContent";
@@ -105,6 +106,7 @@ import {
 	QueuedMessagesList,
 } from "./QueuedMessagesList";
 import { TextPreviewDialog } from "./TextPreviewDialog";
+import { useForkModelPreferences } from "./useForkModelPreferences";
 import { WorkspaceUploadPreview } from "./WorkspaceUploadPreview";
 
 export {
@@ -404,6 +406,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		preferencesQuery.isLoading,
 	);
 	const [chatFullWidth] = useChatFullWidth();
+	const forkModelPreferences = useForkModelPreferences(chatOrganizationId);
 	const { organizations } = useDashboard();
 	const chatOrganization = organizations.find(
 		(organization) => organization.id === chatOrganizationId,
@@ -520,6 +523,8 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 			focus: () => internalRef.current?.focus(),
 			getValue: () => internalRef.current?.getValue() ?? "",
 			addFileReference: (ref) => internalRef.current?.addFileReference(ref),
+			addInlineComment: (comment) =>
+				internalRef.current?.addInlineComment(comment),
 			insertSkill: (source, name) =>
 				internalRef.current?.insertSkill(source, name),
 			removeSkills: (sources) => internalRef.current?.removeSkills(sources),
@@ -756,6 +761,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 	const [invisibleCharCount, setInvisibleCharCount] = useState(() =>
 		countInvisibleCharacters(initialValue),
 	);
+	const forkSecretWarning = useForkSecretWarning();
 
 	const handleContentChange = (
 		content: string,
@@ -775,6 +781,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		setHasContent(Boolean(content.trim()));
 		setHasChips(hasChipsInEditor);
 		setInvisibleCharCount(countInvisibleCharacters(content));
+		forkSecretWarning.onContentChange(content, serializedEditorState);
 		onContentChange(content, serializedEditorState, hasChipsInEditor);
 	};
 
@@ -845,6 +852,9 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 			hasActiveUploads ||
 			!hasModelOptions
 		) {
+			return;
+		}
+		if (forkSecretWarning.holdsSend(internalRef.current, busyBehavior)) {
 			return;
 		}
 
@@ -1110,6 +1120,11 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 				<ForkSharedWorkspaceWarning
 					chatId={chatId}
 					workspaceId={selectedWorkspaceId}
+				/>
+				<ForkSecretWarning
+					warning={forkSecretWarning}
+					onSend={submit}
+					onEdit={() => internalRef.current?.focus()}
 				/>
 				{isEditingMessage && (
 					<div className="flex items-center justify-between border-b border-border/70 px-3 py-1.5">
@@ -1409,6 +1424,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 								enableMobileFullWidthDropdown
 								reasoningEffort={reasoningEffort}
 								onReasoningEffortChange={onReasoningEffortChange}
+								preferences={forkModelPreferences}
 							/>
 						)}
 						<ChatToolBadges

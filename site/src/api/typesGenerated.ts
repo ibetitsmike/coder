@@ -3343,6 +3343,34 @@ export interface ChatHookNoticePart {
 	readonly text: string;
 }
 
+// From codersdk/fork_chat_message_parts.go
+/**
+ * ChatInlineCommentPayload is the version 1 payload of an inline-comment
+ * part.
+ */
+export interface ChatInlineCommentPayload {
+	/**
+	 * The message that holds the quoted span.
+	 */
+	readonly source_message_id: number;
+	/**
+	 * The index of the quoted part in the source message.
+	 */
+	readonly source_part_index: number;
+	/**
+	 * Which occurrence of the quote in the source part it is, counted from 1.
+	 */
+	readonly occurrence: number;
+	/**
+	 * The span as it was when the comment was written.
+	 */
+	readonly quote: string;
+	/**
+	 * The user's comment on the span.
+	 */
+	readonly comment: string;
+}
+
 // From codersdk/chats.go
 /**
  * ChatInputPart is a single user input part for creating a chat.
@@ -3382,12 +3410,17 @@ export interface ChatInputPart {
 	 */
 	readonly skill_source?: ChatSkillSource;
 	readonly skill_name?: string;
+	/**
+	 * Fork: set only when Type is ChatInputPartTypeInlineComment.
+	 */
+	readonly inline_comment?: ChatInlineCommentPayload;
 }
 
 // From codersdk/chats.go
 export type ChatInputPartType =
 	| "file"
 	| "file-reference"
+	| "inline-comment"
 	| "skill-invocation"
 	| "text"
 	| "workspace-file-reference";
@@ -3395,6 +3428,7 @@ export type ChatInputPartType =
 export const ChatInputPartTypes: ChatInputPartType[] = [
 	"file",
 	"file-reference",
+	"inline-comment",
 	"skill-invocation",
 	"text",
 	"workspace-file-reference",
@@ -3826,6 +3860,28 @@ export interface ChatModelOverridesResponse {
 	readonly overrides: readonly ChatModelOverrideResponse[];
 }
 
+// From codersdk/fork_model_preferences.go
+/**
+ * ChatModelPreference is the stored preference of the caller for one model.
+ */
+export interface ChatModelPreference {
+	readonly model_id: string;
+	/**
+	 * Preference is favorite or hidden. The API never returns default,
+	 * because a model without a preference has no entry.
+	 */
+	readonly preference: ChatModelPreferenceValue;
+}
+
+// From codersdk/fork_model_preferences.go
+export type ChatModelPreferenceValue = "default" | "favorite" | "hidden";
+
+export const ChatModelPreferenceValues: ChatModelPreferenceValue[] = [
+	"default",
+	"favorite",
+	"hidden",
+];
+
 // From codersdk/chats.go
 /**
  * ChatModelProviderDescriptor is the redacted view of an AI provider carried
@@ -3962,6 +4018,101 @@ export interface ChatModelVercelProviderOptions {
 	readonly extra_body?: Record<string, unknown>;
 }
 
+// From codersdk/fork_chat_nested_calls.go
+/**
+ * ChatNestedCall is one call that a command of the chat made through the
+ * coder tool CLI, with its stored payloads. The payloads are bounded and
+ * redacted before storage.
+ */
+export interface ChatNestedCall {
+	readonly key: ForkCLIJournalKey;
+	readonly tool_id: string;
+	readonly rewritten_by?: string;
+	readonly state: ForkCLIEventState;
+	readonly seq: number;
+	readonly associations: readonly ForkCLIAssociation[];
+	/**
+	 * Input is empty after the retention purge cleared it.
+	 */
+	readonly input?: unknown;
+	/**
+	 * Result is empty while the call is open. After the retention purge it
+	 * keeps only the status and the error code.
+	 */
+	readonly result?: ForkCLICallResult;
+	/**
+	 * UserResult is the part of the tool's result that only the user sees.
+	 * The model and the CLI never get it.
+	 */
+	readonly user_result?: Record<string, string>;
+	readonly deliveries: number;
+	readonly created_at: string;
+	readonly finished_at?: string;
+}
+
+// From codersdk/fork_chat_nested_calls.go
+/**
+ * ChatNestedCallEvent is one event of the nested call stream. Cursor is its
+ * position among the events of the chat.
+ */
+export interface ChatNestedCallEvent {
+	readonly cursor: number;
+	readonly event: ForkCLIEvent;
+	/**
+	 * Call is the call as it is stored when the event is sent, the same view
+	 * as in a snapshot. Its Seq is that of the event or later. When several
+	 * events of one call are sent together, only the last one carries it.
+	 */
+	readonly call?: ChatNestedCall;
+}
+
+// From codersdk/fork_chat_nested_calls.go
+/**
+ * ChatNestedCallSnapshot is one page of the nested calls of a chat, in the
+ * order of their assistant messages and then in start order.
+ */
+export interface ChatNestedCallSnapshot {
+	/**
+	 * Cursor is the position to watch events after. Every page of one
+	 * snapshot carries the cursor of its first page, and a page shows each
+	 * call at that cursor or after it, so a watch after Cursor misses no
+	 * change of a call.
+	 */
+	readonly cursor: number;
+	readonly calls: readonly ChatNestedCall[];
+	/**
+	 * NextPage reads the next page. It is empty on the last page.
+	 */
+	readonly next_page?: string;
+}
+
+// From codersdk/fork_chat_nested_calls.go
+/**
+ * ChatNestedCallsRequest selects a page of nested calls. The zero value
+ * reads the first page of the whole chat at the default size.
+ */
+export interface ChatNestedCallsRequest {
+	/**
+	 * Page is the NextPage of the page before. It keeps the message bounds
+	 * of the first page, so a request with Page sets neither of them.
+	 */
+	readonly Page: string;
+	/**
+	 * MinMessageID starts at the calls of that assistant message. Zero
+	 * starts at the oldest call.
+	 */
+	readonly MinMessageID: number;
+	/**
+	 * BeforeMessageID ends before the calls of that assistant message. Zero
+	 * reads to the newest call.
+	 */
+	readonly BeforeMessageID: number;
+	/**
+	 * Limit is the page size, from 1 to 200. Zero uses the default of 50.
+	 */
+	readonly Limit: number;
+}
+
 // From codersdk/users.go
 /**
  * ChatOverviewSectionIDMaxLength is the longest allowed section ID in a
@@ -3975,6 +4126,39 @@ export const ChatOverviewSectionIDMaxLength = 32;
  * ChatOverviewSectionOrder can hold.
  */
 export const ChatOverviewSectionOrderMaxEntries = 16;
+
+// From codersdk/fork_chat_message_parts.go
+export type ChatPartAudience = "model" | "shared" | "user";
+
+export const ChatPartAudiences: ChatPartAudience[] = [
+	"model",
+	"shared",
+	"user",
+];
+
+// From codersdk/fork_chat_message_parts.go
+export type ChatPartKind = "inline-comment" | "question-answer";
+
+export const ChatPartKinds: ChatPartKind[] = [
+	"inline-comment",
+	"question-answer",
+];
+
+// From codersdk/fork_chat_message_parts.go
+export type ChatPartOrigin =
+	| "agent"
+	| "automation"
+	| "delegation"
+	| "external"
+	| "user";
+
+export const ChatPartOrigins: ChatPartOrigin[] = [
+	"agent",
+	"automation",
+	"delegation",
+	"external",
+	"user",
+];
 
 // From codersdk/chats.go
 /**
@@ -4280,6 +4464,14 @@ export interface ChatPromptsResponse {
 	readonly prompts: readonly ChatPrompt[];
 }
 
+// From codersdk/fork_chat_part_readers.go
+/**
+ * ChatProtectedAnswerWithheld replaces the text of a question-answer part
+ * that indicates a secret answer but does not decode as a valid one.
+ */
+export const ChatProtectedAnswerWithheld =
+	"A protected answer to an ask_user_question call was withheld.";
+
 // From codersdk/chats.go
 /**
  * ChatProviderConfig is an admin-managed provider configuration.
@@ -4323,6 +4515,40 @@ export interface ChatQuestion {
 	 */
 	readonly secret?: boolean;
 }
+
+// From codersdk/fork_chat_message_parts.go
+/**
+ * ChatQuestionAnswerPayload is the version 1 payload of a question-answer
+ * part. It never holds the value of a secret answer.
+ */
+export interface ChatQuestionAnswerPayload {
+	/**
+	 * The ask_user_question call that the part answers.
+	 */
+	readonly tool_call_id: string;
+	/**
+	 * The answer as the user wrote it, or the server's report of a decline.
+	 * On a secret answer it is always ChatSecretAnswerReport.
+	 */
+	readonly body?: string;
+	/**
+	 * Set when the user answered with a secret value, which is stored
+	 * outside chat messages.
+	 */
+	readonly secret?: boolean;
+	/**
+	 * Set when the user declined to answer.
+	 */
+	readonly declined?: boolean;
+}
+
+// From codersdk/fork_chat_message_parts.go
+/**
+ * ChatQuestionAnswerPrefix starts the fallback of every question-answer
+ * part and every legacy answer. ask_user_question tells the model to expect
+ * it.
+ */
+export const ChatQuestionAnswerPrefix = "Answer to ask_user_question call ";
 
 // From codersdk/fork_chat_questions.go
 /**
@@ -4478,6 +4704,13 @@ export const ChatStatuses: ChatStatus[] = [
  */
 export interface ChatStreamActionRequired {
 	readonly tool_calls: readonly ChatStreamToolCall[];
+	/**
+	 * Fork: AssistantMessageID is the ID of the assistant message whose
+	 * calls ToolCalls lists. Send it back as
+	 * SubmitToolResultsRequest.AssistantMessageID. It is omitted when
+	 * ToolCalls is empty.
+	 */
+	readonly assistant_message_id?: number;
 }
 
 // From codersdk/chats.go
@@ -4638,6 +4871,26 @@ export interface ChatTextPart {
 	 * than its answer. Only providers that label their output set it.
 	 */
 	readonly narration?: boolean;
+	/**
+	 * The structured payload kind.
+	 */
+	readonly kind?: ChatPartKind;
+	/**
+	 * The payload version of the kind, starting at 1.
+	 */
+	readonly kind_version?: number;
+	/**
+	 * The payload of the kind at the version, as raw JSON.
+	 */
+	readonly payload?: unknown;
+	/**
+	 * Who the content came from. Only the server sets it.
+	 */
+	readonly origin?: ChatPartOrigin;
+	/**
+	 * Who may see the part. Empty means shared.
+	 */
+	readonly audience?: ChatPartAudience;
 }
 
 // From codersdk/chats.go
@@ -6749,16 +7002,21 @@ export type Experiment =
 	| "fork-context-cache"
 	| "fork-context-hash-rows"
 	| "fork-cursor-skills"
+	| "fork-dashboard-guide"
 	| "fork-family-messages"
 	| "fork-html-attachments"
+	| "fork-mcp-schema-compat"
+	| "fork-model-preferences"
 	| "fork-nested-subagents"
 	| "fork-pinned-skills"
 	| "fork-plugin-packs"
 	| "fork-sandbox-provisioner"
+	| "fork-secret-warnings"
 	| "fork-subagent-isolation"
 	| "fork-task-tool"
 	| "fork-token-budget"
 	| "fork-tool-ordering"
+	| "fork-versioned-parts"
 	| "fork-view-image"
 	| "fork-workflows"
 	| "mcp-server-http"
@@ -6853,16 +7111,21 @@ export const Experiments: Experiment[] = [
 	"fork-context-cache",
 	"fork-context-hash-rows",
 	"fork-cursor-skills",
+	"fork-dashboard-guide",
 	"fork-family-messages",
 	"fork-html-attachments",
+	"fork-mcp-schema-compat",
+	"fork-model-preferences",
 	"fork-nested-subagents",
 	"fork-pinned-skills",
 	"fork-plugin-packs",
 	"fork-sandbox-provisioner",
+	"fork-secret-warnings",
 	"fork-subagent-isolation",
 	"fork-task-tool",
 	"fork-token-budget",
 	"fork-tool-ordering",
+	"fork-versioned-parts",
 	"fork-view-image",
 	"fork-workflows",
 	"mcp-server-http",
@@ -7254,6 +7517,673 @@ export interface ForkAgentTypesRequest {
 	readonly ModelConfigID: string;
 }
 
+// From forkclitool/forkclitool.go
+/**
+ * Association links a call to what it created: a child chat, a run or a
+ * process.
+ */
+export interface ForkCLIAssociation {
+	readonly kind: string;
+	readonly id: string;
+}
+
+// From forkclitool/forkclitool.go
+/**
+ * Attachment is a file the call stored in the chat. FileID is empty
+ * when the state is withheld.
+ */
+export interface ForkCLIAttachment {
+	readonly file_id?: string;
+	readonly name: string;
+	readonly media_type: string;
+	readonly size_bytes: number;
+	readonly kind: ForkCLIAttachmentKind;
+	readonly state: ForkCLIAttachmentState;
+}
+
+// From forkclitool/forkclitool.go
+export type ForkCLIAttachmentKind = "file";
+
+export const ForkCLIAttachmentKinds: ForkCLIAttachmentKind[] = ["file"];
+
+// From forkclitool/forkclitool.go
+export type ForkCLIAttachmentState = "attached" | "saved" | "withheld";
+
+export const ForkCLIAttachmentStates: ForkCLIAttachmentState[] = [
+	"attached",
+	"saved",
+	"withheld",
+];
+
+// From forkclitool/bridged.go
+/**
+ * BridgeEnv is the variable that locates the local channel of a bridged
+ * process, as "unix:" and a socket path. It only locates the channel: the
+ * agent admits a peer by its process session, not by the variable.
+ */
+export const ForkCLIBridgeEnv = "CODER_TOOL_BRIDGE";
+
+// From forkclitool/bridged.go
+/**
+ * BridgedStart starts a bridged process. ToolCallID names the bash call: it
+ * is the agent process ID, and a second start with the same chat and
+ * ToolCallID returns the process the first one started, without a bridge.
+ * The chat comes from the chat header of the request. TTLMS is how long the
+ * bridge may serve from when the agent received the start. A duration, not a
+ * deadline, keeps the clocks of coderd and the agent apart.
+ */
+export interface ForkCLIBridgedStart {
+	readonly version: string;
+	readonly tool_call_id: string;
+	readonly binding_id: string;
+	readonly process: ForkCLIProcessRequest;
+	readonly ttl_ms: number;
+	readonly limits: ForkCLILimits;
+	readonly capabilities: readonly ForkCLICapability[];
+}
+
+// From forkclitool/bridged.go
+/**
+ * BridgedStarted is the agent's answer to BridgedStart. Error is set when
+ * no process runs for the start, and the other fields are then zero. Bridged
+ * tells whether the process got CODER_TOOL_BRIDGE and frames may follow.
+ * Replayed tells that the process came from an earlier start of the same
+ * tool call: it is never bridged and has no LaunchDigest.
+ */
+export interface ForkCLIBridgedStarted {
+	readonly version: string;
+	readonly process_id?: string;
+	readonly bridged: boolean;
+	readonly replayed: boolean;
+	/**
+	 * LaunchDigest is the hex LaunchDigest of the start as the agent
+	 * received it, before the agent added its own environment, with the
+	 * chat of the request and ToolCallID as the process ID.
+	 */
+	readonly launch_digest?: string;
+	readonly error?: ForkCLIError;
+	/**
+	 * Shell is the shell that runs the process, set only when the start
+	 * set ProcessRequest.Shell, because a server from before #723 refuses
+	 * an answer with a field it does not know.
+	 */
+	readonly shell?: string;
+}
+
+// From forkclitool/bridged.go
+/**
+ * BridgedVersion is the version of the bridged process stream: the
+ * websocket that the owning coderd replica opens to the agent with
+ * workspacesdk.ForkBridgedConn to start one bash process with a tool bridge.
+ *
+ * coderd sends one BridgedStart. The agent answers with one BridgedStarted.
+ * When BridgedStarted.Bridged is true, each later message is one Frame: the
+ * agent sends the requests of the process's `coder tool` connections, minus
+ * hello, with IDs it picks from 1, and coderd answers each with a response
+ * of the same ID. The stream carries no secret and grants nothing by
+ * itself. The agent ends tool access when the stream closes, and the
+ * process keeps running.
+ */
+export const ForkCLIBridgedVersion = "coder-tool-bridge/v1";
+
+// From forkclitool/forkclitool.go
+/**
+ * CallRequest runs one tool. RequestID is assigned before the first
+ * dispatch and stays the same on retries, so a retry cannot change Input.
+ */
+export interface ForkCLICallRequest {
+	readonly version: string;
+	readonly request_id: string;
+	/**
+	 * ToolID must name the tool the CLI resolved, so a catalog change
+	 * between list and call fails instead of reaching another tool.
+	 */
+	readonly tool_id: string;
+	readonly input: Record<string, string>;
+	readonly no_attach?: boolean;
+}
+
+// From forkclitool/forkclitool.go
+export interface ForkCLICallResult {
+	readonly version: string;
+	readonly request_id: string;
+	readonly tool_id: string;
+	readonly status: ForkCLICallStatus;
+	readonly content?: readonly ForkCLIContent[];
+	readonly attachments?: readonly ForkCLIAttachment[];
+	readonly notices?: readonly string[];
+	readonly error?: ForkCLIError;
+}
+
+// From forkclitool/forkclitool.go
+export type ForkCLICallStatus =
+	| "canceled"
+	| "completed"
+	| "denied"
+	| "error"
+	| "uncertain";
+
+export const ForkCLICallStatuses: ForkCLICallStatus[] = [
+	"canceled",
+	"completed",
+	"denied",
+	"error",
+	"uncertain",
+];
+
+// From forkclitool/forkclitool.go
+export type ForkCLICancelReason =
+	| "grant_revoked"
+	| "signal"
+	| "timeout"
+	| "turn_interrupted";
+
+export const ForkCLICancelReasons: ForkCLICancelReason[] = [
+	"grant_revoked",
+	"signal",
+	"timeout",
+	"turn_interrupted",
+];
+
+// From forkclitool/forkclitool.go
+/**
+ * CancelRequest asks the relay to cancel a running call.
+ */
+export interface ForkCLICancelRequest {
+	readonly version: string;
+	readonly request_id: string;
+	readonly reason: ForkCLICancelReason;
+}
+
+// From forkclitool/forkclitool.go
+/**
+ * CancelResult reports the call's state after the cancel. A call that
+ * already finished keeps its status, and a call whose effect may have
+ * started becomes uncertain.
+ */
+export interface ForkCLICancelResult {
+	readonly version: string;
+	readonly request_id: string;
+	readonly status: ForkCLICallStatus;
+}
+
+export const ForkCLICapabilities: ForkCLICapability[] = [
+	"async",
+	"attach",
+	"cancel",
+	"events",
+	"stdin",
+];
+
+// From forkclitool/forkclitool.go
+export type ForkCLICapability =
+	| "async"
+	| "attach"
+	| "cancel"
+	| "events"
+	| "stdin";
+
+// From forkclitool/forkclitool.go
+export interface ForkCLIClientInfo {
+	readonly name: string;
+	readonly version: string;
+}
+
+// From forkclitool/forkclitool.go
+/**
+ * Content is one part of a tool result. Type is "text" or "json".
+ */
+export interface ForkCLIContent {
+	readonly type: string;
+	readonly text?: string;
+	readonly json?: unknown;
+}
+
+// From forkclitool/forkclitool.go
+/**
+ * DescribeRequest asks for one tool by its model-facing name. Call then uses
+ * the tool ID that List or Describe returned.
+ */
+export interface ForkCLIDescribeRequest {
+	readonly version: string;
+	readonly name: string;
+}
+
+// From forkclitool/forkclitool.go
+/**
+ * DescribeResult is the output of `coder tool <name> --help --output json`.
+ * InputSchema is the executable schema that dispatch validates the input
+ * against, before any provider-family adaptation. For MCP tools it is the
+ * server's full schema (#617), not the schema adapted for a model provider
+ * (#623), so the CLI can build flags for every field the tool accepts.
+ */
+export interface ForkCLIDescribeResult {
+	readonly version: string;
+	readonly tool: ForkCLIToolSummary;
+	readonly description: string;
+	readonly input_schema: Record<string, string>;
+}
+
+// From forkclitool/forkclitool.go
+export type ForkCLIDisposition =
+	| "computer_action"
+	| "native"
+	| "shell"
+	| "standalone_cli"
+	| "unavailable"
+	| "workspace_cli";
+
+export const ForkCLIDispositions: ForkCLIDisposition[] = [
+	"computer_action",
+	"native",
+	"shell",
+	"standalone_cli",
+	"unavailable",
+	"workspace_cli",
+];
+
+// From forkclitool/forkclitool.go
+export interface ForkCLIError {
+	readonly code: ForkCLIErrorCode;
+	readonly message: string;
+	readonly exit_code: number;
+	readonly retryable: boolean;
+}
+
+// From forkclitool/forkclitool.go
+export type ForkCLIErrorCode =
+	| "busy"
+	| "canceled"
+	| "denied"
+	| "grant_expired"
+	| "internal"
+	| "invalid_input"
+	| "standalone_required"
+	| "timeout"
+	| "too_large"
+	| "tool_failed"
+	| "turn_failed"
+	| "unavailable"
+	| "uncertain"
+	| "unknown_tool"
+	| "usage"
+	| "version_mismatch";
+
+export const ForkCLIErrorCodes: ForkCLIErrorCode[] = [
+	"busy",
+	"canceled",
+	"denied",
+	"grant_expired",
+	"internal",
+	"invalid_input",
+	"standalone_required",
+	"timeout",
+	"too_large",
+	"tool_failed",
+	"turn_failed",
+	"unavailable",
+	"uncertain",
+	"unknown_tool",
+	"usage",
+	"version_mismatch",
+];
+
+// From forkclitool/forkclitool.go
+/**
+ * Event is one ordered journal record. Seq increases by one per key.
+ */
+export interface ForkCLIEvent {
+	readonly version: string;
+	readonly key: ForkCLIJournalKey;
+	readonly seq: number;
+	readonly state: ForkCLIEventState;
+	readonly at: string;
+	readonly tool_id: string;
+	readonly association?: ForkCLIAssociation;
+	/**
+	 * Attempt counts deliveries of the result to the CLI, from 1.
+	 */
+	readonly attempt?: number;
+	/**
+	 * RewrittenBy names the hook that rewrote the input, if any.
+	 */
+	readonly rewritten_by?: string;
+	readonly error?: ForkCLIError;
+}
+
+// From forkclitool/forkclitool.go
+export type ForkCLIEventState =
+	| "associated"
+	| "canceled"
+	| "completed"
+	| "delivery"
+	| "denied"
+	| "started"
+	| "uncertain";
+
+export const ForkCLIEventStates: ForkCLIEventState[] = [
+	"associated",
+	"canceled",
+	"completed",
+	"delivery",
+	"denied",
+	"started",
+	"uncertain",
+];
+
+// From forkclitool/forkclitool.go
+/**
+ * Exit codes of the CLI process.
+ */
+export const ForkCLIExitOK = 0;
+
+// From forkclitool/forkclitool.go
+/**
+ * Exit codes of the CLI process.
+ */
+export const ForkCLIExitToolError = 1;
+
+// From forkclitool/forkclitool.go
+/**
+ * Exit codes of the CLI process.
+ */
+export const ForkCLIExitUsage = 2;
+
+// From forkclitool/forkclitool.go
+/**
+ * Frame is one message on a CLI connection. The connection is a
+ * bidirectional byte stream on the process-bound local channel (#722). Each
+ * frame is one line of compact JSON that ends in a newline.
+ *
+ * The CLI's first frame must be hello, and it sends no other frame until
+ * the hello result arrives. The hello exchange always uses the v1 envelope
+ * so that any CLI can learn the relay's version. The relay answers any other
+ * frame before hello with a usage error. A frame before hello may not exceed
+ * MaxHelloBytes. After hello, a request frame larger than
+ * Limits.MaxRequestBytes gets too_large, and a result never exceeds
+ * Limits.MaxResultBytes. At most Limits.MaxConcurrentCalls call requests may
+ * be in flight, and one more gets busy. Other requests do not count, so a
+ * cancel always gets through. Responses may arrive out of order and match
+ * their request by ID. A frame the relay cannot decode, or one over the
+ * limit, gets an error response with ID 0, and the relay then closes the
+ * connection.
+ */
+export interface ForkCLIFrame {
+	readonly version: string;
+	/**
+	 * ID correlates a response with its request on one connection. The
+	 * CLI picks it, from 1. It is not CallRequest.RequestID, which names
+	 * the call across connections and retries. ID 0 is only valid on an
+	 * error response to a frame whose ID the relay could not read.
+	 */
+	readonly id: number;
+	/**
+	 * Method and Params are set on requests only.
+	 */
+	readonly method?: ForkCLIMethod;
+	readonly params?: Record<string, string>;
+	/**
+	 * A response sets exactly one of Result and Error.
+	 */
+	readonly result?: Record<string, string>;
+	readonly error?: ForkCLIError;
+}
+
+// From forkclitool/forkclitool.go
+/**
+ * Grant binds a CLI channel to one bash process of one call. Each field
+ * must match on every request. The grant carries no secret.
+ */
+export interface ForkCLIGrant {
+	readonly actor_id: string;
+	readonly organization_id: string;
+	readonly chat_id: string;
+	readonly agent_id: string;
+	readonly workspace_id: string;
+	/**
+	 * ProcessID is the agent process ID of the bash command.
+	 */
+	readonly process_id: string;
+	/**
+	 * PolicyDigest is the digest of the catalog the grant may reach, so a
+	 * later mode or policy change cannot widen it.
+	 */
+	readonly policy_digest: string;
+	/**
+	 * ParentCallID is the provider call ID of the outer bash call.
+	 */
+	readonly parent_call_id: string;
+	readonly expires_at: string;
+}
+
+// From forkclitool/forkclitool.go
+/**
+ * Hello is the first message of a CLI connection.
+ */
+export interface ForkCLIHello {
+	/**
+	 * Versions lists the versions the CLI supports, preferred first.
+	 */
+	readonly versions: readonly string[];
+	readonly capabilities: readonly ForkCLICapability[];
+	readonly client: ForkCLIClientInfo;
+}
+
+// From forkclitool/forkclitool.go
+/**
+ * HelloResult is the relay's answer to Hello.
+ */
+export interface ForkCLIHelloResult {
+	readonly version: string;
+	readonly capabilities: readonly ForkCLICapability[];
+	readonly limits: ForkCLILimits;
+}
+
+// From forkclitool/forkclitool.go
+/**
+ * JournalKey identifies one nested call. Two identical calls get distinct
+ * RequestIDs.
+ */
+export interface ForkCLIJournalKey {
+	readonly organization_id: string;
+	readonly chat_id: string;
+	readonly assistant_message_id: number;
+	readonly provider_call_id: string;
+	readonly request_id: string;
+}
+
+// From forkclitool/launch.go
+/**
+ * Launch is everything that decides what a bridged process runs, as the
+ * broker asked for it.
+ */
+export interface ForkCLILaunch {
+	readonly BindingID: string;
+	readonly ChatID: string;
+	/**
+	 * ProcessID is the agent process ID, the provider call ID of the bash
+	 * call.
+	 */
+	readonly ProcessID: string;
+	readonly Request: ForkCLIProcessRequest;
+}
+
+// From forkclitool/forkclitool.go
+/**
+ * Limits bound what a CLI may send and how long a call may run.
+ */
+export interface ForkCLILimits {
+	readonly max_request_bytes: number;
+	readonly max_result_bytes: number;
+	readonly max_concurrent_calls: number;
+	readonly call_timeout_ms: number;
+}
+
+// From forkclitool/forkclitool.go
+/**
+ * ListRequest asks for the tools the grant may reach.
+ */
+export interface ForkCLIListRequest {
+	readonly version: string;
+}
+
+// From forkclitool/forkclitool.go
+export interface ForkCLIListResult {
+	readonly version: string;
+	readonly tools: readonly ForkCLIToolSummary[];
+}
+
+// From forkclitool/bridged.go
+/**
+ * MaxBridgedConcurrentCalls bounds Limits.MaxConcurrentCalls.
+ */
+export const ForkCLIMaxBridgedConcurrentCalls = 64;
+
+// From forkclitool/bridged.go
+/**
+ * MaxBridgedFrameBytes bounds Limits.MaxRequestBytes and
+ * Limits.MaxResultBytes of a bridged process.
+ */
+export const ForkCLIMaxBridgedFrameBytes = 16777216;
+
+// From forkclitool/bridged.go
+/**
+ * MaxBridgedStartBytes bounds the BridgedStart message.
+ */
+export const ForkCLIMaxBridgedStartBytes = 1048576;
+
+// From forkclitool/forkclitool.go
+/**
+ * MaxHelloBytes bounds a frame sent before the hello exchange ends, when no
+ * negotiated limit applies yet.
+ */
+export const ForkCLIMaxHelloBytes = 65536;
+
+// From forkclitool/forkclitool.go
+export type ForkCLIMethod =
+	| "call"
+	| "cancel"
+	| "describe"
+	| "hello"
+	| "list"
+	| "whoami";
+
+export const ForkCLIMethods: ForkCLIMethod[] = [
+	"call",
+	"cancel",
+	"describe",
+	"hello",
+	"list",
+	"whoami",
+];
+
+// From forkclitool/launch.go
+/**
+ * ProcessRequest is the process a bridged start runs. It has the fields and
+ * JSON of workspacesdk.StartProcessRequest and converts to it. It is its own
+ * type because workspacesdk imports codersdk, which imports this package.
+ */
+export interface ForkCLIProcessRequest {
+	readonly command: string;
+	readonly workdir?: string;
+	readonly env?: Record<string, string>;
+	readonly background?: boolean;
+	readonly timeout_ms?: number;
+	/**
+	 * Shell is empty or ShellBash. An agent from before #723 refuses a
+	 * bridged start that sets it, so a start without it must keep the JSON
+	 * it had before.
+	 */
+	readonly shell?: string;
+}
+
+// From forkclitool/launch.go
+/**
+ * Shells of ProcessRequest.Shell and of the answers that report the shell.
+ */
+export const ForkCLIShellBash = "bash";
+
+// From forkclitool/launch.go
+/**
+ * Shells of ProcessRequest.Shell and of the answers that report the shell.
+ * ShellSh is the shell of a start that named no shell, and the one an
+ * agent without bash runs a ShellBash start under.
+ */
+export const ForkCLIShellSh = "sh";
+
+// From forkclitool/forkclitool.go
+export type ForkCLISource =
+	| "builtin"
+	| "dynamic"
+	| "mcp"
+	| "mcp_inline"
+	| "mcp_internal"
+	| "mcp_workspace"
+	| "provider";
+
+export const ForkCLISources: ForkCLISource[] = [
+	"builtin",
+	"dynamic",
+	"mcp",
+	"mcp_inline",
+	"mcp_internal",
+	"mcp_workspace",
+	"provider",
+];
+
+// From forkclitool/forkclitool.go
+/**
+ * ToolID is the stable identity of a catalog tool. Its string form is
+ * `<source>:<name>` for builtin, dynamic and provider tools, and
+ * `<source>:<scope>/<name>` for MCP tools, where scope is the server config
+ * ID, or the server name for workspace MCP.
+ */
+export interface ForkCLIToolID {
+	readonly source: ForkCLISource;
+	readonly scope?: string;
+	readonly name: string;
+}
+
+// From forkclitool/forkclitool.go
+/**
+ * ToolSummary is one line of `coder tool list`, sorted by name.
+ */
+export interface ForkCLIToolSummary {
+	readonly id: string;
+	readonly name: string;
+	readonly source: ForkCLISource;
+	readonly disposition: ForkCLIDisposition;
+	readonly summary: string;
+	/**
+	 * Deferred tools are listed and callable without find_tools.
+	 */
+	readonly deferred?: boolean;
+}
+
+// From forkclitool/forkclitool.go
+/**
+ * Version is the only contract version. Every message carries it.
+ */
+export const ForkCLIVersion = "coder-tool/v1";
+
+// From forkclitool/forkclitool.go
+/**
+ * Whoami is the output of `coder tool whoami`.
+ */
+export interface ForkCLIWhoami {
+	readonly version: string;
+	readonly grant: ForkCLIGrant;
+	readonly capabilities: readonly ForkCLICapability[];
+}
+
+// From forkclitool/forkclitool.go
+/**
+ * WhoamiRequest asks for the grant of the connection.
+ */
+export interface ForkCLIWhoamiRequest {
+	readonly version: string;
+}
+
 // From codersdk/fork_chat_config.go
 /**
  * ForkChatConfig is the fork-only chat deployment configuration.
@@ -7392,6 +8322,44 @@ export interface ForkComputeObservation {
 	 */
 	readonly cost?: number;
 }
+
+// From codersdk/fork_dashboard_guide.go
+/**
+ * ForkDashboardGuideAskRequest is a how-to question about the dashboard.
+ */
+export interface ForkDashboardGuideAskRequest {
+	readonly question: string;
+}
+
+// From codersdk/fork_dashboard_guide.go
+/**
+ * ForkDashboardGuideAskResponse answers a dashboard guide question.
+ */
+export interface ForkDashboardGuideAskResponse {
+	readonly answer: string;
+	/**
+	 * GuideID is the catalog guide for the answer, or empty when none fits.
+	 */
+	readonly guide_id?: ForkDashboardGuideID;
+}
+
+// From codersdk/fork_dashboard_guide.go
+export type ForkDashboardGuideID =
+	| "add_mcp_server"
+	| "create_workspace"
+	| "start_chat";
+
+export const ForkDashboardGuideIDs: ForkDashboardGuideID[] = [
+	"add_mcp_server",
+	"create_workspace",
+	"start_chat",
+];
+
+// From codersdk/fork_dashboard_guide.go
+/**
+ * ForkDashboardGuideMaxQuestionRunes is the longest question the guide takes.
+ */
+export const ForkDashboardGuideMaxQuestionRunes = 2000;
 
 // From codersdk/fork_plugin_pack_enablement.go
 /**
@@ -12075,6 +13043,17 @@ export const SubdomainAppSessionTokenCookie =
  */
 export interface SubmitToolResultsRequest {
 	readonly results: readonly ToolResult[];
+	/**
+	 * Fork: AssistantMessageID optionally names the assistant message whose
+	 * tool calls the results answer, as the action_required event sends it.
+	 * The server refuses the submission with 409 Conflict when that message
+	 * is not the last assistant message of the chat, so a late submission
+	 * cannot answer a newer step that reuses a provider tool call ID. It must
+	 * be positive. When it is absent, the server matches the results by
+	 * tool_call_id alone against the last assistant message, and a stale
+	 * submission whose IDs repeat on a newer step is still accepted.
+	 */
+	readonly assistant_message_id?: number;
 }
 
 // From codersdk/deployment.go
@@ -13066,6 +14045,15 @@ export interface UpdateChatModelACLRequest {
 export interface UpdateChatModelOverrideRequest {
 	readonly model_config_id: string;
 	readonly reasoning_effort?: string;
+}
+
+// From codersdk/fork_model_preferences.go
+/**
+ * UpdateChatModelPreferenceRequest sets the caller's preference for one
+ * model.
+ */
+export interface UpdateChatModelPreferenceRequest {
+	readonly preference: ChatModelPreferenceValue;
 }
 
 // From codersdk/chats.go
