@@ -54,6 +54,12 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 		)
 		chatTodos.Get("/{chat}/todos", api.getChatTodos)
 		chatTodos.Get("/{chat}/todos/watch", api.watchChatTodos)
+		// The nested call journal has no experiment: its routes are
+		// permanent, and they read nothing until the coder tool CLI
+		// records calls.
+		chatNestedCalls := r.With(httpmw.ExtractChatParam(api.Database))
+		chatNestedCalls.Get("/{chat}/nested-calls", api.listChatNestedCalls)
+		chatNestedCalls.Get("/{chat}/nested-calls/watch", api.watchChatNestedCalls)
 		r.With(
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkNestedSubagents),
 			httpmw.ExtractChatParam(api.Database),

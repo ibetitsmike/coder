@@ -50,6 +50,7 @@ type process struct {
 	startedAt  int64
 	exitedAt   *int64
 	done       chan struct{} // closed when process exits
+	fork       *forkJob      // nil unless the start asked for a shell
 }
 
 // info returns a snapshot of the process state.
@@ -66,6 +67,8 @@ func (p *process) info() workspacesdk.ProcessInfo {
 		ExitCode:   p.exitCode,
 		StartedAt:  p.startedAt,
 		ExitedAt:   p.exitedAt,
+
+		ForkProcessJob: p.forkStatus(),
 	}
 }
 
@@ -94,6 +97,7 @@ type manager struct {
 	updateEnv  func(current []string) (updated []string, err error)
 	workingDir func() string
 	envInfo    usershell.EnvInfoer
+	fork       forkManager
 }
 
 // newManager creates a new process manager.
@@ -125,7 +129,7 @@ func newManager(logger slog.Logger, execer agentexec.Execer, fs afero.Fs, envInf
 // process. The lookup and insert are not atomic; the tool call
 // middleware serializes requests per tool call, and other starts get
 // random IDs.
-func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, id string) (*process, error) {
+func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, id string, fork forkLaunch) (*process, error) {
 	k := procKey{chatID: chatID, id: id}
 	m.mu.Lock()
 	if m.closed {
@@ -147,7 +151,7 @@ func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, 
 	// all processes. context.Background() is the parent so
 	// the process is not tied to any HTTP request.
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := m.execer.CommandContext(ctx, "sh", "-c", req.Command)
+	cmd := m.forkCommand(ctx, req, chatID, id, &fork)
 	cmd.Dir = m.resolveWorkingDirectory(req.WorkDir)
 	cmd.Stdin = nil
 	cmd.SysProcAttr = procSysProcAttr()
@@ -190,8 +194,9 @@ func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, 
 	if chatID != uuid.Nil {
 		cmd.Env = append(cmd.Env, fmt.Sprintf("CODER_CHAT_ID=%s", chatID))
 	}
+	fork.apply(cmd)
 
-	if err := cmd.Start(); err != nil {
+	if err := fork.start(cmd); err != nil {
 		cancel()
 		return nil, xerrors.Errorf("start process: %w", err)
 	}
@@ -209,6 +214,7 @@ func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, 
 		running:    true,
 		startedAt:  now.Unix(),
 		done:       make(chan struct{}),
+		fork:       fork.job,
 	}
 	if req.TimeoutMs > 0 {
 		proc.waitUntil = now.Add(time.Duration(req.TimeoutMs) * time.Millisecond)
@@ -221,13 +227,14 @@ func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, 
 		// process we just started.
 		cancel()
 		_ = cmd.Wait()
+		proc.forkForget()
 		return nil, xerrors.New("manager is closed")
 	}
 	m.procs[k] = proc
 	m.mu.Unlock()
 
 	go func() {
-		err := cmd.Wait()
+		err := m.forkWait(proc)
 		exitedAt := m.clock.Now().Unix()
 
 		proc.mu.Lock()
@@ -252,6 +259,7 @@ func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, 
 		}
 		proc.exitCode = &code
 		proc.mu.Unlock()
+		m.forkExited(proc)
 
 		// Wake any waiters blocked on new output or
 		// process exit before closing the done channel.
@@ -285,6 +293,7 @@ func (m *manager) list(chatID uuid.UUID) []workspacesdk.ProcessInfo {
 		if !info.Running && info.ExitedAt != nil {
 			exitedAt := time.Unix(*info.ExitedAt, 0)
 			if now.Sub(exitedAt) > exitedProcessReapAge {
+				proc.forkForget()
 				delete(m.procs, k)
 				continue
 			}
@@ -330,6 +339,7 @@ func (m *manager) signal(chatID uuid.UUID, id string, sig string) error {
 	default:
 		return xerrors.Errorf("unsupported signal %q", sig)
 	}
+	proc.forkSignaled()
 
 	return nil
 }
@@ -359,6 +369,7 @@ func (m *manager) Close() error {
 	for _, p := range procs {
 		<-p.done
 	}
+	m.forkClose(procs)
 
 	return nil
 }

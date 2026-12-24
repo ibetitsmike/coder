@@ -24,6 +24,7 @@ import {
 	persistedAttachmentsStorageKey,
 	useFileAttachments,
 } from "../hooks/useFileAttachments";
+import { useForkSecretDraftGuard } from "../hooks/useForkSecretGuards";
 import {
 	useWorkspaceFileUploads,
 	type WorkspaceFileUpload,
@@ -173,6 +174,7 @@ export function useEmptyStateDraft(
 	const inputValueRef = useRef(initialInputValue);
 	const sentRef = useRef(false);
 	const persists = prefilledText === undefined;
+	const blocksForkSecretDraft = useForkSecretDraftGuard();
 
 	const handleContentChange = (
 		content: string,
@@ -180,7 +182,11 @@ export function useEmptyStateDraft(
 		hasFileReferences: boolean,
 	) => {
 		inputValueRef.current = content;
-		if (persists && !sentRef.current) {
+		if (
+			persists &&
+			!sentRef.current &&
+			!blocksForkSecretDraft(serializedEditorState)
+		) {
 			const shouldPersist = content.trim() || hasFileReferences;
 			if (shouldPersist) {
 				try {
