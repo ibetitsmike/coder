@@ -2,24 +2,38 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { spyOn, userEvent, within } from "storybook/test";
 import { forkDashboardGuideApi } from "#/api/forkDashboardGuide";
 import {
-	MockPermissions,
-	MockUserOwner,
-	mockApiError,
-} from "#/testHelpers/entities";
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuTrigger,
+} from "#/components/DropdownMenu/DropdownMenu";
+import { MockUserOwner, mockApiError } from "#/testHelpers/entities";
 import {
 	withAuthProvider,
 	withDashboardProvider,
 } from "#/testHelpers/storybook";
-import { ForkDashboardGuide } from "./ForkDashboardGuide";
+import {
+	ForkDashboardGuide,
+	ForkDashboardGuideMenuItem,
+} from "./ForkDashboardGuide";
 
 const meta: Meta<typeof ForkDashboardGuide> = {
 	title: "modules/dashboard/ForkDashboardGuide",
 	component: ForkDashboardGuide,
 	decorators: [withDashboardProvider, withAuthProvider],
+	render: () => (
+		<>
+			<DropdownMenu>
+				<DropdownMenuTrigger>User menu</DropdownMenuTrigger>
+				<DropdownMenuContent>
+					<ForkDashboardGuideMenuItem />
+				</DropdownMenuContent>
+			</DropdownMenu>
+			<ForkDashboardGuide />
+		</>
+	),
 	parameters: {
 		experiments: ["fork-dashboard-guide"],
 		user: MockUserOwner,
-		permissions: { ...MockPermissions, viewDeploymentStats: false },
 	},
 	beforeEach: () => {
 		spyOn(forkDashboardGuideApi, "ask").mockResolvedValue({
@@ -31,12 +45,19 @@ const meta: Meta<typeof ForkDashboardGuide> = {
 export default meta;
 type Story = StoryObj<typeof ForkDashboardGuide>;
 
-const ask = async (canvasElement: HTMLElement, question: string) => {
-	const canvas = within(canvasElement);
+// The menu renders in a portal, so the play searches the whole body.
+const openGuide = async (canvasElement: HTMLElement) => {
+	const body = within(canvasElement.ownerDocument.body);
+	await userEvent.click(body.getByRole("button", { name: "User menu" }));
 	await userEvent.click(
-		canvas.getByRole("button", { name: "Dashboard guide" }),
+		await body.findByRole("menuitem", { name: "Dashboard guide" }),
 	);
-	await userEvent.type(canvas.getByLabelText("How do I..."), question);
+	return body;
+};
+
+const ask = async (canvasElement: HTMLElement, question: string) => {
+	const canvas = await openGuide(canvasElement);
+	await userEvent.type(await canvas.findByLabelText("How do I..."), question);
 	await userEvent.click(canvas.getByRole("button", { name: "Ask" }));
 	return canvas;
 };
@@ -49,10 +70,7 @@ export const ExperimentOff: Story = {
 
 export const Open: Story = {
 	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await userEvent.click(
-			canvas.getByRole("button", { name: "Dashboard guide" }),
-		);
+		await openGuide(canvasElement);
 	},
 };
 
@@ -99,9 +117,6 @@ export const AskError: Story = {
 export const NoOrganization: Story = {
 	parameters: { organizations: [] },
 	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await userEvent.click(
-			canvas.getByRole("button", { name: "Dashboard guide" }),
-		);
+		await openGuide(canvasElement);
 	},
 };

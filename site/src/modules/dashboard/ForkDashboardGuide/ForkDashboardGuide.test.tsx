@@ -1,12 +1,20 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { Outlet } from "react-router";
 import { describe, expect, it } from "vitest";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuTrigger,
+} from "#/components/DropdownMenu/DropdownMenu";
 import { MockDefaultOrganization } from "#/testHelpers/entities";
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
-import { ForkDashboardGuide } from "./ForkDashboardGuide";
+import {
+	ForkDashboardGuide,
+	ForkDashboardGuideMenuItem,
+} from "./ForkDashboardGuide";
 
 const setup = () => {
 	const requests: { organizationId: unknown; body: unknown }[] = [];
@@ -27,6 +35,12 @@ const setup = () => {
 	);
 	renderWithAuth(
 		<>
+			<DropdownMenu>
+				<DropdownMenuTrigger>User menu</DropdownMenuTrigger>
+				<DropdownMenuContent>
+					<ForkDashboardGuideMenuItem />
+				</DropdownMenuContent>
+			</DropdownMenu>
 			<ForkDashboardGuide />
 			<Outlet />
 		</>,
@@ -35,13 +49,21 @@ const setup = () => {
 	return { requests };
 };
 
+const openGuide = async (user: ReturnType<typeof userEvent.setup>) => {
+	await user.click(await screen.findByRole("button", { name: "User menu" }));
+	await user.click(
+		await screen.findByRole("menuitem", { name: "Dashboard guide" }),
+	);
+	await waitFor(() =>
+		expect(screen.getByLabelText("How do I...")).toHaveFocus(),
+	);
+};
+
 describe("ForkDashboardGuide", () => {
 	it("asks the default organization with the trimmed question", async () => {
 		const { requests } = setup();
 		const user = userEvent.setup();
-		await user.click(
-			await screen.findByRole("button", { name: "Dashboard guide" }),
-		);
+		await openGuide(user);
 		await user.type(
 			screen.getByLabelText("How do I..."),
 			"  How do I create a workspace?  ",
@@ -57,18 +79,14 @@ describe("ForkDashboardGuide", () => {
 		]);
 	});
 
-	it("closes on Escape and returns focus to the trigger", async () => {
+	it("takes focus from the menu and returns it on Escape", async () => {
 		setup();
 		const user = userEvent.setup();
-		const trigger = await screen.findByRole("button", {
-			name: "Dashboard guide",
-		});
-		await user.click(trigger);
-		expect(screen.getByLabelText("How do I...")).toHaveFocus();
+		await openGuide(user);
 
 		await user.keyboard("{Escape}");
 
-		expect(trigger).toHaveFocus();
+		expect(screen.getByRole("button", { name: "User menu" })).toHaveFocus();
 	});
 
 	it("sends one question while one is pending", async () => {
@@ -88,9 +106,7 @@ describe("ForkDashboardGuide", () => {
 			),
 		);
 		const user = userEvent.setup();
-		await user.click(
-			await screen.findByRole("button", { name: "Dashboard guide" }),
-		);
+		await openGuide(user);
 		await user.type(screen.getByLabelText("How do I..."), "How do I start?");
 		const ask = screen.getByRole("button", { name: "Ask" });
 		await user.click(ask);

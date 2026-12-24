@@ -8,6 +8,7 @@ import { ProductLogo } from "#/components/Icons/ProductLogo";
 import type { ProxyContextValue } from "#/contexts/ProxyContext";
 import { NotificationsInbox } from "#/modules/notifications/NotificationsInbox/NotificationsInbox";
 import { getPrereleaseFlag } from "#/utils/buildInfo";
+import { ForkDashboardGuide } from "../ForkDashboardGuide/ForkDashboardGuide";
 import {
 	type AdminSettingsPermissions,
 	canViewAdminSettings,
@@ -114,6 +115,8 @@ export const NavbarView: React.FC<NavbarViewProps> = ({
 						<AdminSettingsDropdown permissions={adminPermissions} />
 					</div>
 				)}
+
+				<ForkDashboardGuide />
 
 				<NotificationsInbox
 					fetchNotifications={API.getInboxNotifications}

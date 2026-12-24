@@ -25,7 +25,10 @@ The model reads the question as data, and it can't click, create or change anyth
 
 ## Use the panel
 
-With the experiment on, every dashboard page has a "Dashboard guide" button in the lower left corner.
-Open it, type a question and select "Ask".
+With the experiment on, the user menu in the navbar has a "Dashboard guide" item.
+On a narrow window the item is in the navbar menu instead.
+The panel opens below the navbar, on the right, and covers nothing while it is closed.
+The Agents pages use their own layout without this navbar, so they have no guide.
+Type a question and select "Ask".
 The panel asks your default organization, or your first organization when none is the default.
-Press Escape to close the panel, and focus returns to the "Dashboard guide" button.
+Press Escape to close the panel, and focus returns to the menu button you opened it from.
