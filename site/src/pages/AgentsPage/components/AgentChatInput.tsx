@@ -106,6 +106,7 @@ import {
 	QueuedMessagesList,
 } from "./QueuedMessagesList";
 import { TextPreviewDialog } from "./TextPreviewDialog";
+import { useForkModelPreferences } from "./useForkModelPreferences";
 import { WorkspaceUploadPreview } from "./WorkspaceUploadPreview";
 
 export {
@@ -405,6 +406,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		preferencesQuery.isLoading,
 	);
 	const [chatFullWidth] = useChatFullWidth();
+	const forkModelPreferences = useForkModelPreferences(chatOrganizationId);
 	const { organizations } = useDashboard();
 	const chatOrganization = organizations.find(
 		(organization) => organization.id === chatOrganizationId,
@@ -1422,6 +1424,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 								enableMobileFullWidthDropdown
 								reasoningEffort={reasoningEffort}
 								onReasoningEffortChange={onReasoningEffortChange}
+								preferences={forkModelPreferences}
 							/>
 						)}
 						<ChatToolBadges
