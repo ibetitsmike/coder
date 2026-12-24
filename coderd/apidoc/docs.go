@@ -25638,13 +25638,16 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "expires_at": {
-                    "type": "string"
+                    "type": "string",
+                    "format": "date-time"
                 },
                 "id": {
-                    "type": "string"
+                    "type": "string",
+                    "format": "uuid"
                 },
                 "instance_id": {
-                    "type": "string"
+                    "type": "string",
+                    "format": "uuid"
                 },
                 "operation": {
                     "type": "string"
@@ -34498,13 +34501,16 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "expires_at": {
-                    "type": "string"
+                    "type": "string",
+                    "format": "date-time"
                 },
                 "id": {
-                    "type": "string"
+                    "type": "string",
+                    "format": "uuid"
                 },
                 "instance_id": {
-                    "type": "string"
+                    "type": "string",
+                    "format": "uuid"
                 },
                 "operation": {
                     "type": "string"
@@ -34531,7 +34537,8 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "id": {
-                    "type": "string"
+                    "type": "string",
+                    "format": "uuid"
                 },
                 "lifetime": {
                     "type": "string"
@@ -34546,7 +34553,8 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "observed_at": {
-                    "type": "string"
+                    "type": "string",
+                    "format": "date-time"
                 },
                 "operations": {
                     "type": "array",

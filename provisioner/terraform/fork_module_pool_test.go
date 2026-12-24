@@ -3,6 +3,7 @@
 package terraform_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -13,10 +14,41 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/coder/coder/v2/codersdk/drpcsdk"
 	"github.com/coder/coder/v2/provisioner/terraform"
+	"github.com/coder/coder/v2/provisionersdk"
 	"github.com/coder/coder/v2/provisionersdk/proto"
 	"github.com/coder/coder/v2/testutil"
 )
+
+// setupModulePool serves a pool without changing the upstream setupProvisioner,
+// which fork CI would otherwise treat as a fork test that needs Terraform.
+func setupModulePool(t *testing.T, binary string, pool *terraform.ModulePool) (context.Context, proto.DRPCProvisionerClient) {
+	t.Helper()
+	client, server := drpcsdk.MemTransportPipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	options := &terraform.ServeOptions{
+		ServeOptions: &provisionersdk.ServeOptions{
+			Listener:      server,
+			Logger:        testutil.Logger(t),
+			WorkDirectory: t.TempDir(),
+		},
+		ModulePool: pool,
+		BinaryPath: binary,
+		CachePath:  t.TempDir(),
+	}
+	t.Cleanup(func() {
+		_ = client.Close()
+		_ = server.Close()
+		cancel()
+		if err := <-served; err != nil {
+			require.ErrorIs(t, err, context.Canceled)
+		}
+	})
+	go func() { served <- terraform.Serve(ctx, options) }()
+	return ctx, proto.NewDRPCProvisionerClient(client)
+}
 
 func TestModulePool(t *testing.T) {
 	t.Parallel()
@@ -66,7 +98,7 @@ esac
 `, org, binding)
 	//nolint:gosec // The isolated Terraform stub must be executable.
 	require.NoError(t, os.WriteFile(binary, []byte(script), 0o700))
-	ctx, api := setupProvisioner(t, &provisionerServeOptions{binaryPath: binary, modulePool: pool})
+	ctx, api := setupModulePool(t, binary, pool)
 	version := uuid.NewString()
 	first := &proto.Config{TemplateVersionId: &version}
 	approved := sendInitAndGetResp(t, configure(ctx, t, api, first), archive)

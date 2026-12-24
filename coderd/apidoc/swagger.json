@@ -23015,13 +23015,16 @@
 					"type": "string"
 				},
 				"expires_at": {
-					"type": "string"
+					"type": "string",
+					"format": "date-time"
 				},
 				"id": {
-					"type": "string"
+					"type": "string",
+					"format": "uuid"
 				},
 				"instance_id": {
-					"type": "string"
+					"type": "string",
+					"format": "uuid"
 				},
 				"operation": {
 					"type": "string"
@@ -31589,13 +31592,16 @@
 					"type": "string"
 				},
 				"expires_at": {
-					"type": "string"
+					"type": "string",
+					"format": "date-time"
 				},
 				"id": {
-					"type": "string"
+					"type": "string",
+					"format": "uuid"
 				},
 				"instance_id": {
-					"type": "string"
+					"type": "string",
+					"format": "uuid"
 				},
 				"operation": {
 					"type": "string"
@@ -31622,7 +31628,8 @@
 					"type": "string"
 				},
 				"id": {
-					"type": "string"
+					"type": "string",
+					"format": "uuid"
 				},
 				"lifetime": {
 					"type": "string"
@@ -31637,7 +31644,8 @@
 					"type": "string"
 				},
 				"observed_at": {
-					"type": "string"
+					"type": "string",
+					"format": "date-time"
 				},
 				"operations": {
 					"type": "array",

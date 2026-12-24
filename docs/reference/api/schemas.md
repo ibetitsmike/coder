@@ -247,9 +247,9 @@ title: Schemas
 ```json
 {
   "consumer": "string",
-  "expires_at": "string",
-  "id": "string",
-  "instance_id": "string",
+  "expires_at": "2019-08-24T14:15:22Z",
+  "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+  "instance_id": "06587974-2dbe-4e10-8bf9-38cce0f5a366",
   "operation": "string",
   "runner_key_id": "string",
   "scope": "string",
@@ -12087,9 +12087,9 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 ```json
 {
   "consumer": "string",
-  "expires_at": "string",
-  "id": "string",
-  "instance_id": "string",
+  "expires_at": "2019-08-24T14:15:22Z",
+  "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+  "instance_id": "06587974-2dbe-4e10-8bf9-38cce0f5a366",
   "operation": "string",
   "scope": "string"
 }
@@ -12113,21 +12113,21 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
   "bindings": [
     {
       "consumer": "string",
-      "expires_at": "string",
-      "id": "string",
-      "instance_id": "string",
+      "expires_at": "2019-08-24T14:15:22Z",
+      "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+      "instance_id": "06587974-2dbe-4e10-8bf9-38cce0f5a366",
       "operation": "string",
       "scope": "string"
     }
   ],
   "cost": 0,
   "health": "string",
-  "id": "string",
+  "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
   "lifetime": "string",
   "limits": "string",
   "management": "string",
   "name": "string",
-  "observed_at": "string",
+  "observed_at": "2019-08-24T14:15:22Z",
   "operations": [
     "string"
   ],
@@ -12171,21 +12171,21 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
       "bindings": [
         {
           "consumer": "string",
-          "expires_at": "string",
-          "id": "string",
-          "instance_id": "string",
+          "expires_at": "2019-08-24T14:15:22Z",
+          "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+          "instance_id": "06587974-2dbe-4e10-8bf9-38cce0f5a366",
           "operation": "string",
           "scope": "string"
         }
       ],
       "cost": 0,
       "health": "string",
-      "id": "string",
+      "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
       "lifetime": "string",
       "limits": "string",
       "management": "string",
       "name": "string",
-      "observed_at": "string",
+      "observed_at": "2019-08-24T14:15:22Z",
       "operations": [
         "string"
       ],

@@ -34,7 +34,6 @@ import (
 )
 
 type provisionerServeOptions struct {
-	modulePool    *terraform.ModulePool
 	binaryPath    string
 	cliConfigPath string
 	exitTimeout   time.Duration
@@ -73,7 +72,6 @@ func setupProvisioner(t *testing.T, opts *provisionerServeOptions) (context.Cont
 				Logger:        *opts.logger,
 				WorkDirectory: opts.workDir,
 			},
-			ModulePool:    opts.modulePool,
 			BinaryPath:    opts.binaryPath,
 			CachePath:     cachePath,
 			ExitTimeout:   opts.exitTimeout,
