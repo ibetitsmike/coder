@@ -5,7 +5,8 @@ Like the other pages in `docs/fork`, it isn't in `docs/manifest.json`.
 
 The guide exists only with the `fork-dashboard-guide` experiment: start the server with `--experiments=fork-dashboard-guide` or add it to `CODER_EXPERIMENTS`.
 A fork experiment is not safe for production use and can change or be removed at any time.
-The guide is a prototype. It has an API and a dashboard panel, and it doesn't take actions yet.
+The guide is a prototype.
+It has an API and a dashboard panel, and it doesn't take actions yet.
 
 ## Ask a question
 

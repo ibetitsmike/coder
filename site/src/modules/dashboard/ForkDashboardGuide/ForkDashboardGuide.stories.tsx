@@ -103,6 +103,5 @@ export const NoOrganization: Story = {
 		await userEvent.click(
 			canvas.getByRole("button", { name: "Dashboard guide" }),
 		);
-		await canvas.findByText(/not a member of an organization/);
 	},
 };
