@@ -29467,15 +29467,13 @@ const docTemplate = `{
                     "format": "uuid"
                 },
                 "preference": {
-                    "enum": [
-                        "favorite",
-                        "hidden"
-                    ],
+                    "description": "Preference is favorite or hidden. The API never returns default,\nbecause a model without a preference has no entry.",
                     "allOf": [
                         {
                             "$ref": "#/definitions/codersdk.ChatModelPreferenceValue"
                         }
-                    ]
+                    ],
+                    "example": "favorite"
                 }
             }
         },
@@ -40971,16 +40969,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "preference": {
-                    "enum": [
-                        "default",
-                        "favorite",
-                        "hidden"
-                    ],
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/codersdk.ChatModelPreferenceValue"
-                        }
-                    ]
+                    "$ref": "#/definitions/codersdk.ChatModelPreferenceValue"
                 }
             }
         },

@@ -29,14 +29,16 @@ const (
 
 // ChatModelPreference is the stored preference of the caller for one model.
 type ChatModelPreference struct {
-	ModelID    uuid.UUID                `json:"model_id" format:"uuid"`
-	Preference ChatModelPreferenceValue `json:"preference" enums:"favorite,hidden"`
+	ModelID uuid.UUID `json:"model_id" format:"uuid"`
+	// Preference is favorite or hidden. The API never returns default,
+	// because a model without a preference has no entry.
+	Preference ChatModelPreferenceValue `json:"preference" example:"favorite"`
 }
 
 // UpdateChatModelPreferenceRequest sets the caller's preference for one
 // model.
 type UpdateChatModelPreferenceRequest struct {
-	Preference ChatModelPreferenceValue `json:"preference" enums:"default,favorite,hidden"`
+	Preference ChatModelPreferenceValue `json:"preference"`
 }
 
 func forkChatModelPreferencesPath(organizationID uuid.UUID) string {

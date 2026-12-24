@@ -3866,6 +3866,10 @@ export interface ChatModelOverridesResponse {
  */
 export interface ChatModelPreference {
 	readonly model_id: string;
+	/**
+	 * Preference is favorite or hidden. The API never returns default,
+	 * because a model without a preference has no entry.
+	 */
 	readonly preference: ChatModelPreferenceValue;
 }
 
