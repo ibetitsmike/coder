@@ -28,6 +28,8 @@ func main() {
 		"github.com/coder/coder/v2/coderd/healthcheck/health": "Health",
 		"github.com/coder/coder/v2/codersdk/x/agenthooks":     "AgentHook",
 		"github.com/coder/coder/v2/codersdk/healthsdk":        "",
+		// The nested call journal types hold types of the coder tool CLI.
+		"github.com/coder/coder/v2/codersdk/x/forkclitool": "ForkCLI",
 	}
 	for dir, prefix := range generateDirectories {
 		err = gen.IncludeGenerateWithPrefix(dir, prefix)
@@ -81,6 +83,7 @@ func TSMutations(ts *guts.Typescript) {
 		DiscriminatedChatMessagePart,
 		AgentHookRawMessages,
 		WorkflowRunRawJSON,
+		NestedCallRawJSON,
 		// Prefer enums as types
 		config.EnumAsTypes,
 		// Enum list generator
@@ -212,7 +215,7 @@ func DiscriminatedChatMessagePart(ts *guts.Typescript) {
 	// we can copy type information from the original interface.
 	fieldMap := make(map[string]*bindings.PropertySignature, len(iface.Fields))
 	for _, f := range iface.Fields {
-		if f.Name == "result" {
+		if f.Name == "result" || f.Name == "payload" {
 			unknown := bindings.KeywordUnknown
 			f.Type = &unknown
 		}

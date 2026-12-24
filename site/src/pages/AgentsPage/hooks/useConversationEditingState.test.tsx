@@ -14,13 +14,24 @@ import {
 } from "react";
 import { QueryClientProvider } from "react-query";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatMessagePart } from "#/api/typesGenerated";
+import type { ChatMessagePart, Experiment } from "#/api/typesGenerated";
+import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import { createDeferred } from "#/testHelpers/deferred";
+import {
+	MockAppearanceConfig,
+	MockBuildInfo,
+	MockEntitlements,
+} from "#/testHelpers/entities";
+import {
+	MockInlineCommentPayload,
+	MockInlineCommentWithNote,
+} from "#/testHelpers/forkVersionedParts";
 import { createTestQueryClient } from "#/testHelpers/renderHelpers";
 import type { ChatMessageInputRef } from "../components/AgentChatInput";
 import type { EditingTarget } from "../components/ChatConversation/types";
 import { ChatMessageInput } from "../components/ChatMessageInput/ChatMessageInput";
 import { FileReferenceNode } from "../components/ChatMessageInput/FileReferenceNode";
+import { ForkInlineCommentNode } from "../components/ChatMessageInput/ForkInlineCommentNode";
 import { SkillInvocationNode } from "../components/ChatMessageInput/SkillInvocationNode";
 import type { PendingAttachment } from "../components/ChatPageContent";
 import { DEFAULT_AGENT_CHAT_SEND_SHORTCUT } from "../utils/agentChatSendShortcut";
@@ -30,6 +41,7 @@ import {
 	getChipNodes,
 	parseStoredDraft,
 } from "../utils/draftStorage";
+import forkSecretFixtures from "../utils/forkSecretFixtures.json";
 import {
 	BuiltInCommandPendingError,
 	type SendChatTurnOptions,
@@ -91,6 +103,7 @@ const createMockChatInputHandle = (initialValue = ""): MockChatInputHandle => {
 			focus: vi.fn(),
 			getValue,
 			addFileReference: vi.fn(),
+			addInlineComment: vi.fn(),
 			insertSkill: vi.fn(),
 			removeSkills: vi.fn(),
 			getEditorState: vi.fn(() => ""),
@@ -231,10 +244,13 @@ describe("useConversationEditingState", () => {
 		// store's pending begin does at the click on the page.
 		const beginEdit = (
 			target: EditingTarget,
-			text: string,
+			text: string | readonly ChatMessagePart[],
 			fileBlocks?: readonly ChatMessagePart[],
 		) => {
-			contents.set(contentKey(target), textContent(text, fileBlocks));
+			contents.set(
+				contentKey(target),
+				typeof text === "string" ? textContent(text, fileBlocks) : text,
+			);
 			if (target.kind === "queued") {
 				hook.rerender({ markedID: target.id });
 			}
@@ -260,7 +276,11 @@ describe("useConversationEditingState", () => {
 
 	// Renders the hook with the real editor. Rows are queued rows keyed by
 	// id; the user types through the editor rather than handleContentChange.
-	const renderEditingWithEditor = () => {
+	const renderEditingWithEditor = ({
+		experiments = [],
+	}: {
+		experiments?: Experiment[];
+	} = {}) => {
 		const user = userEvent.setup();
 		const handle = createRef<EditingHarnessHandle>();
 		const contents = new Map<number, readonly ChatMessagePart[]>();
@@ -271,18 +291,30 @@ describe("useConversationEditingState", () => {
 			composerParts: readonly ChatComposerContentPart[];
 		}[] = [];
 		const ui = (props: MarkedRowProps) => (
-			<QueryClientProvider client={queryClient}>
-				<EditingWithEditor
-					ref={handle}
-					chatID={chatID}
-					contents={contents}
-					onCommit={(editingTarget) => committedTargets.push(editingTarget)}
-					onSend={({ editingTarget }, composerParts) =>
-						sends.push({ editingTarget, composerParts })
-					}
-					{...props}
-				/>
-			</QueryClientProvider>
+			<DashboardContext.Provider
+				value={{
+					entitlements: MockEntitlements,
+					experiments,
+					appearance: MockAppearanceConfig,
+					buildInfo: MockBuildInfo,
+					organizations: [],
+					showOrganizations: false,
+					canViewOrganizationSettings: false,
+				}}
+			>
+				<QueryClientProvider client={queryClient}>
+					<EditingWithEditor
+						ref={handle}
+						chatID={chatID}
+						contents={contents}
+						onCommit={(editingTarget) => committedTargets.push(editingTarget)}
+						onSend={({ editingTarget }, composerParts) =>
+							sends.push({ editingTarget, composerParts })
+						}
+						{...props}
+					/>
+				</QueryClientProvider>
+			</DashboardContext.Provider>
 		);
 		const view = render(ui({ markedID: null }));
 		const current = () => {
@@ -633,6 +665,34 @@ describe("useConversationEditingState", () => {
 					workspaceUploads: undefined,
 					editingTarget: target,
 					composerParts: [{ type: "text", text: `${answerPrefix}Frontend` }],
+				});
+				unmount();
+			},
+		);
+
+		it.each(targets)(
+			"edits a $kind answer lookalike from an agent as plain text",
+			async (target) => {
+				const { result, onSend, unmount, beginEdit } = renderEditing();
+
+				act(() => {
+					beginEdit(target, [
+						{ type: "text", text: `${answerPrefix}Backend`, origin: "agent" },
+					]);
+				});
+				expect(result.current.editorInitialValue).toBe(
+					`${answerPrefix}Backend`,
+				);
+
+				await act(async () => {
+					await result.current.handleSendFromInput({ message: "Frontend" });
+				});
+
+				expect(onSend).toHaveBeenCalledWith({
+					message: "Frontend",
+					attachments: undefined,
+					workspaceUploads: undefined,
+					editingTarget: target,
 				});
 				unmount();
 			},
@@ -2084,6 +2144,213 @@ describe("useConversationEditingState", () => {
 			expect(result.current.editorInitialValue).toBe("draft");
 			expect(result.current.inputValueRef.current).toBe("draft");
 			unmount();
+		});
+	});
+
+	describe("with fork-secret-warnings", () => {
+		const on: Experiment[] = ["fork-secret-warnings"];
+		// Synthetic values, joined at run time so the source holds no whole
+		// credential.
+		const oneLineSecret = forkSecretFixtures.secrets
+			.map((secret) => secret.parts.join(""))
+			.find((secret) => !secret.includes("\n"));
+		if (!oneLineSecret) {
+			throw new Error("the fixtures hold no one-line secret");
+		}
+		const storedText = (key = expectedKey) =>
+			parseStoredDraft(localStorage.getItem(key)).text;
+
+		it.each(
+			forkSecretFixtures.secrets.map((secret) => [
+				secret.name,
+				secret.parts.join(""),
+			]),
+		)("keeps the last stored draft when %s is typed", async (_name, secret) => {
+			const { unmount, type } = renderEditingWithEditor({ experiments: on });
+			await type("deploy");
+			expect(storedText()).toBe("deploy");
+
+			await type(` ${secret}`);
+			expect(storedText()).toBe("deploy");
+			unmount();
+		});
+
+		it("stores the draft again once the value is edited out", async () => {
+			const { unmount, editorText, type, deleteBack } = renderEditingWithEditor(
+				{ experiments: on },
+			);
+			await type("deploy");
+			await type(` ${oneLineSecret}`);
+			expect(storedText()).toBe("deploy");
+
+			await deleteBack(oneLineSecret.length + 1);
+			await type(" with the token");
+			expect(editorText()).toBe("deploy with the token");
+			expect(storedText()).toBe("deploy with the token");
+			unmount();
+		});
+
+		it("keeps the last saved queued edit when the text looks like a credential", async () => {
+			const queuedKey = `${expectedKey}.queued.7`;
+			const { unmount, editorText, beginEdit, type } = renderEditingWithEditor({
+				experiments: on,
+			});
+			await beginEdit(7, "queued text");
+			await type(" edit");
+			const saved = localStorage.getItem(queuedKey);
+			expect(saved).toContain("queued text edit");
+
+			await type(` ${oneLineSecret}`);
+			expect(editorText()).toBe(`queued text edit ${oneLineSecret}`);
+			expect(localStorage.getItem(queuedKey)).toBe(saved);
+			unmount();
+		});
+
+		it("Cancel restores the unstored draft to the editor without storing it", async () => {
+			const { unmount, current, editorText, beginEdit, type } =
+				renderEditingWithEditor({ experiments: on });
+			await type("deploy");
+			await type(` ${oneLineSecret}`);
+			await beginEdit(7, "queued text");
+			expect(editorText()).toBe("queued text");
+
+			await act(async () => current().handleCancelEdit());
+			expect(current().editingTarget).toBeNull();
+			expect(editorText()).toBe(`deploy ${oneLineSecret}`);
+			expect(current().chatInputRef.current?.getValue()).toBe(
+				`deploy ${oneLineSecret}`,
+			);
+			expect(storedText()).toBe("deploy");
+			unmount();
+		});
+
+		it("stores the draft with the experiment off", async () => {
+			const { unmount, type } = renderEditingWithEditor();
+			await type(oneLineSecret);
+			expect(storedText()).toBe(oneLineSecret);
+			unmount();
+		});
+
+		describe("with inline comments", () => {
+			const withComments: Experiment[] = [
+				"fork-secret-warnings",
+				"fork-versioned-parts",
+			];
+			const secretComment = {
+				...MockInlineCommentPayload,
+				comment: `Use ${oneLineSecret} here.`,
+			};
+			const secretQuote = {
+				...MockInlineCommentPayload,
+				quote: oneLineSecret,
+			};
+			const commentPart = (
+				payload: typeof MockInlineCommentPayload,
+			): ChatMessagePart => {
+				const part = MockInlineCommentWithNote.content?.[0];
+				if (!part || part.type !== "text") {
+					throw new Error("the mock holds no inline comment part");
+				}
+				return { ...part, payload };
+			};
+			const storedComments = () =>
+				getChipNodes(
+					parseStoredDraft(localStorage.getItem(expectedKey)).editorState,
+				).length;
+
+			it.each([
+				["note", secretComment],
+				["quote", secretQuote],
+			])(
+				"keeps the last stored draft when the comment %s looks like a credential",
+				async (_where, payload) => {
+					const { unmount, current, type } = renderEditingWithEditor({
+						experiments: withComments,
+					});
+					await type("deploy");
+					const saved = localStorage.getItem(expectedKey);
+					expect(storedText()).toBe("deploy");
+
+					await act(async () =>
+						current().chatInputRef.current?.addInlineComment(payload),
+					);
+					await type(" now");
+					expect(localStorage.getItem(expectedKey)).toBe(saved);
+					expect(localStorage.getItem(expectedKey)).not.toContain(
+						oneLineSecret,
+					);
+					unmount();
+				},
+			);
+
+			it("stores a draft whose comment is benign with its comment", async () => {
+				const { unmount, current, type } = renderEditingWithEditor({
+					experiments: withComments,
+				});
+				await type("deploy");
+				await act(async () =>
+					current().chatInputRef.current?.addInlineComment(
+						MockInlineCommentPayload,
+					),
+				);
+				await type(" now");
+				expect(storedComments()).toBe(1);
+				expect(localStorage.getItem(expectedKey)).toContain(
+					MockInlineCommentPayload.comment,
+				);
+				unmount();
+			});
+
+			it("keeps no queued edit restored with a credential in its comment", async () => {
+				const queuedKey = `${expectedKey}.queued.7`;
+				const { unmount, editorText, beginEdit, type } =
+					renderEditingWithEditor({ experiments: withComments });
+				await beginEdit(7, [
+					commentPart(secretComment),
+					{ type: "text", text: "queued text" },
+				]);
+				expect(editorText()).toContain("queued text");
+				await type(" edit");
+				expect(editorText()).toContain("queued text edit");
+				expect(localStorage.getItem(queuedKey)).toBeNull();
+				unmount();
+			});
+
+			it("saves a queued edit restored with a benign comment", async () => {
+				const queuedKey = `${expectedKey}.queued.7`;
+				const { unmount, beginEdit, type } = renderEditingWithEditor({
+					experiments: withComments,
+				});
+				await beginEdit(7, [
+					commentPart(MockInlineCommentPayload),
+					{ type: "text", text: "queued text" },
+				]);
+				await type(" edit");
+				const saved = localStorage.getItem(queuedKey);
+				expect(saved).toContain("queued text edit");
+				// The editor state, not the base parts, holds the chip node.
+				expect(saved).toContain(ForkInlineCommentNode.getType());
+				unmount();
+			});
+
+			it("Cancel gives the unstored comment back to the editor without storing it", async () => {
+				const { unmount, current, contentParts, beginEdit, type } =
+					renderEditingWithEditor({ experiments: withComments });
+				await type("deploy");
+				const saved = localStorage.getItem(expectedKey);
+				await act(async () =>
+					current().chatInputRef.current?.addInlineComment(secretComment),
+				);
+				await beginEdit(7, "queued text");
+
+				await act(async () => current().handleCancelEdit());
+				expect(current().editingTarget).toBeNull();
+				expect(
+					contentParts().filter((part) => part.type === "inline-comment"),
+				).toHaveLength(1);
+				expect(localStorage.getItem(expectedKey)).toBe(saved);
+				unmount();
+			});
 		});
 	});
 });

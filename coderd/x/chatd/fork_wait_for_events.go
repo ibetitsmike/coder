@@ -41,7 +41,7 @@ type waitForEventsArgs struct {
 	ExpiresInSeconds  *int     `json:"expires_in_seconds,omitempty" description:"Stop waiting this many seconds from now, at least 60. Defaults to 86400 (24 hours)."`
 	PullRequestURL    string   `json:"pull_request_url,omitempty" description:"A GitHub pull request URL, e.g. https://github.com/org/repo/pull/7, to watch. The chat gets one message when it has new activity by someone other than the chat owner. Without child_chat_ids, only the pull request is watched."`
 	PullRequestEvents []string `json:"pull_request_events,omitempty" description:"Which pull request activity wakes the chat: any of review, comment, checks (CI settled on a new result) and closed (closed or merged). Defaults to all four. Requires pull_request_url."`
-	ProcessIDs        []string `json:"process_ids,omitempty" description:"IDs of background processes of this chat to watch, the background_process_id that execute returns. The chat gets one message when each one exits, with its exit code and the end of its output. At most 10. Without child_chat_ids, only the processes (and the pull request) are watched."`
+	ProcessIDs        []string `json:"process_ids,omitempty" description:"IDs of background processes of this chat to watch, the background_process_id that execute or bash returns. The chat gets one message when each one exits, with its exit code and the end of its output. At most 10. Without child_chat_ids, only the processes (and the pull request) are watched."`
 	// The output pattern fields apply to every process of the call.
 	ProcessOutputPattern         string `json:"process_output_pattern,omitempty" description:"A regular expression (RE2 syntax) for output lines of the processes. While a process runs, the chat also gets a message when it printed new lines that match, with those lines. Requires process_ids."`
 	ProcessOutputCooldownSeconds *int   `json:"process_output_cooldown_seconds,omitempty" description:"Wait at least this many seconds after the last message of this wake-up before a message for matching lines, which collects the lines printed meanwhile. 0 to 86400. Defaults to 60. Requires process_output_pattern."`
@@ -188,8 +188,8 @@ func (p *Server) waitForEventsTool(chat database.Chat) fantasy.AgentTool {
 			"With pull_request_url, it also watches that GitHub pull request "+
 			"and sends one message when someone else reviews or comments, CI "+
 			"settles, or it closes. With process_ids, it watches background "+
-			"processes from execute and sends one message per process when it "+
-			"exits, with its exit code and the end of its output; a process "+
+			"processes from execute or bash and sends one message per process "+
+			"when it exits, with its exit code and the end of its output; a process "+
 			"that already exited wakes the chat right after this turn. The "+
 			"workspace agent reports the processes, so an agent too old for "+
 			"that fails the call. With "+
@@ -504,6 +504,11 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 	// lines. A fired watch in its cool-down is not due, so a run at its end
 	// delivers it.
 	var lineCooldowns []time.Duration
+	// The scrub of the secret answers of the chat for the output and the
+	// commands of its processes, read once per pass, and whether it read
+	// them.
+	var scrubProcess func(string) string
+	processScrubbed := false
 	// Whether the run time has come. Before it, a watch whose send failed
 	// waits for it.
 	polled := !now.Before(wakeup.NextRunAt.Time)
@@ -545,7 +550,8 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 				cutOff := lateFinalPoll && child.UpdatedAt.After(wakeup.ExpiresAt.Time) && !watch.FailedAt.Valid
 				if !cutOff {
 					next = &wakeupDelivery{
-						text:  fmt.Sprintf("%s\n\nChild agent %q (%s) is done with status %s.", wakeup.Prompt, child.Title, child.ID, child.Status),
+						text:  wakeup.Prompt,
+						event: fmt.Sprintf("Child agent %q (%s) is done with status %s.", child.Title, child.ID, child.Status),
 						watch: &watch,
 						done:  true,
 					}
@@ -565,7 +571,8 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 				var fired pullRequestFired
 				if err := json.Unmarshal(watch.FiredPayload.RawMessage, &fired); err == nil && fired.Text != "" {
 					next = &wakeupDelivery{
-						text:  wakeup.Prompt + "\n\n" + fired.Text,
+						text:  wakeup.Prompt,
+						event: fired.Text,
 						watch: &watch,
 						done:  true,
 					}
@@ -577,6 +584,14 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 				pullRequestUnpolled = true
 			}
 		case forkdb.ChatWakeupWatchKindProcess:
+			if scrubProcess == nil {
+				scrubProcess, processScrubbed = p.processOutputScrub(ctx, chat.ID)
+			}
+			if processScrubbed {
+				event.Command = scrubProcess(event.Command)
+			} else {
+				event.Command = processCommandWithheld
+			}
 			if seconds, ok := processLinesCooldown(watch, event); ok {
 				lineCooldowns = append(lineCooldowns, seconds)
 			}
@@ -585,9 +600,10 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 			// after the last message of the wake-up.
 			cooling := processLinesCooling(wakeup, watch, event, now)
 			if next == nil && watch.FiredAt.Valid && !cooling && (polled || !watch.FailedAt.Valid) {
-				if text, done := processFiredText(wakeup, watch, event, now, lateFinalPoll); text != "" {
+				if text, done := processFiredText(wakeup, watch, event, now, lateFinalPoll, scrubProcess); text != "" {
 					next = &wakeupDelivery{
-						text:         wakeup.Prompt + "\n\n" + text,
+						text:         wakeup.Prompt,
+						event:        text,
 						watch:        &watch,
 						done:         done,
 						firedPayload: watch.FiredPayload.RawMessage,
@@ -658,7 +674,8 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 		}
 		// A wake-up never ends in silence on a process it watches.
 		next = &wakeupDelivery{
-			text:   wakeup.Prompt + "\n\n" + notice,
+			text:   wakeup.Prompt,
+			event:  notice,
 			runKey: "ended:" + wakeupRunKey(wakeup),
 			finish: func(admittedAt time.Time) wakeupFinish {
 				finish := eventsWakeupFinish(wakeup, admittedAt, 0, pending, nextPoll(admittedAt, lastRun))
@@ -678,7 +695,7 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 		}
 		// A message that ends the wake-up names the processes it leaves.
 		if notice := processEndedNotice(delivery.finish(now), unended); notice != "" {
-			delivery.text += "\n\n" + notice
+			delivery.event += "\n\n" + notice
 		}
 	}
 	err = p.sendWakeupPrompt(ctx, chat, wakeup, now, delivery)
