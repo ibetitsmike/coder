@@ -335,7 +335,7 @@ func TestForkCLICatalog(t *testing.T) {
 			spawnAgentToolName, taskToolName, messageAgentToolName, "interrupt_agent", "archive_agent",
 			"list_agents", "acp_spawn_agent", "acp_message_agent", "acp_interrupt_agent",
 			"manage_automations", "schedule_wakeup", "notify_user", "message_family_chat",
-			"list_family_chats", "search_chats", "read_chat_transcript", "run_workflow", "list_workflows",
+			"list_family_chats", "search_chats", "read_chat_transcript", recallToolName, "run_workflow", "list_workflows",
 			chattool.ReadMemoryToolName, chattool.SaveMemoryToolName, chattool.DeleteMemoryToolName,
 			chattool.ConsolidateMemoryToolName, "create_workspace", "start_workspace", "stop_workspace",
 			"new_context", "wait_agent", "wait_for_events", "await_workflow", workflowReportToolName,
