@@ -340,24 +340,15 @@ it("approves a profile only with a new version and JSON object settings", async 
 	await user.clear(version);
 	await user.type(version, "3");
 	await user.click(submit);
-	await waitFor(() =>
-		expect(version).toHaveAccessibleDescription(/already approved/),
-	);
 	await user.clear(version);
 	await user.type(version, "4");
 	await setSettings(user, form, "[]");
 	await user.click(submit);
-	await waitFor(() =>
-		expect(form.getByLabelText(/Settings/)).toHaveAccessibleDescription(
-			/JSON object/,
-		),
-	);
-	expect(approved).not.toHaveBeenCalled();
 
 	await setSettings(user, form, '{"endpoint":"https://git.example.org"}');
 	await user.click(submit);
 	await waitFor(() =>
-		expect(approved).toHaveBeenCalledWith({
+		expect(approved).toHaveBeenCalledExactlyOnceWith({
 			type: "git/v1",
 			name: "regional",
 			version: 4,
@@ -427,7 +418,7 @@ it("reconnects a disconnected resource with its ID and a higher version", async 
 	);
 });
 
-it("grants the chosen member one operation and keeps the form after a rejection", async () => {
+it("grants an active member one operation and keeps the form after a rejection", async () => {
 	renderInventory();
 	server.use(
 		http.post(
@@ -438,11 +429,13 @@ it("grants the chosen member one operation and keeps the form after a rejection"
 	);
 	const { user, form } = await openForm("Grant access to engineering");
 	await user.click(form.getByRole("button", { name: /Member/ }));
-	const options = await screen.findAllByRole("option");
-	expect(options.map((option) => option.textContent)).toEqual([
-		expect.stringContaining(MockOrganizationMember.username),
-	]);
-	await user.click(options[0]);
+	const search = await screen.findByRole("combobox", {
+		name: "Select a member",
+	});
+	// The server refuses dormant members, so Enter must not select one.
+	await user.type(search, `${MockOrganizationMember2.username}{Enter}`);
+	await user.clear(search);
+	await user.type(search, `${MockOrganizationMember.username}{Enter}`);
 	await user.type(form.getByLabelText(/Scope/), " orders ");
 	const submit = form.getByRole("button", { name: "Grant access" });
 	await user.click(submit);

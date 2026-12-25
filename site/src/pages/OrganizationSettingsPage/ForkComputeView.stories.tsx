@@ -221,14 +221,21 @@ export const ReconnectWithoutHigherVersion: Story = {
 	play: openDialog("Reconnect engineering"),
 };
 
+const openMemberPicker: Story["play"] = async (context) => {
+	await openDialog("Grant access to engineering")?.(context);
+	await userEvent.click(await screen.findByRole("button", { name: /^Member/ }));
+};
+
+export const ActiveMembers: Story = {
+	args: {
+		members: [mockConsumer, { ...MockOrganizationMember2, status: "dormant" }],
+	},
+	play: openMemberPicker,
+};
+
 export const LoadingMembers: Story = {
 	args: { members: undefined },
-	play: async (context) => {
-		await openDialog("Grant access to engineering")?.(context);
-		await userEvent.click(
-			await screen.findByRole("button", { name: /^Member/ }),
-		);
-	},
+	play: openMemberPicker,
 };
 
 export const MembersFailed: Story = {
