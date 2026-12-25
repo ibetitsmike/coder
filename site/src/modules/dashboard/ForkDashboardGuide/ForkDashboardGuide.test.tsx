@@ -446,10 +446,16 @@ describe("ForkDashboardGuide start chat action", () => {
 		const message = `Line one\n  indented line ${"x".repeat(2000)}`;
 		const { user, button, dialog, confirm } = await review(`  ${message}\n`);
 
-		const rows = (tag: string) =>
-			[...dialog.querySelectorAll(tag)].map((el) => el.textContent);
-		expect(rows("dt")).toEqual(["Organization", "Message"]);
-		expect(rows("dd")).toEqual(["My Organization (my-organization)", message]);
+		// The review must show the exact target the user confirms.
+		const texts = (role: "term" | "definition") =>
+			within(dialog)
+				.getAllByRole(role)
+				.map((el) => el.textContent);
+		expect(texts("term")).toEqual(["Organization", "Message"]);
+		expect(texts("definition")).toEqual([
+			"My Organization (my-organization)",
+			message,
+		]);
 		expect(actions).toEqual([]);
 
 		await user.click(confirm);
