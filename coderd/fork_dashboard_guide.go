@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -149,12 +150,14 @@ func (api *API) postForkDashboardGuideConfirm(rw http.ResponseWriter, r *http.Re
 	// The entry records a check, never the action. The action's own
 	// endpoint audits the action when the dashboard takes it.
 	fa.detail("executed", "false")
+	// A name enters the entry only after it passed validation, so a refused
+	// name, or a secret pasted as one, stays out of the audit log.
+	fa.target(org, uuid.Nil, "")
 
 	// Every check runs on this request, so a permission revoked since the
 	// dashboard loaded denies the action.
 	switch req.GuideID {
 	case codersdk.ForkDashboardGuideCreateWorkspace:
-		fa.target(org, uuid.Nil, req.Name)
 		if req.TemplateID == uuid.Nil {
 			writeForkDashboardGuideInvalid(ctx, rw, "template_id", "Name the template of the workspace.")
 			return
@@ -164,6 +167,7 @@ func (api *API) postForkDashboardGuideConfirm(rw http.ResponseWriter, r *http.Re
 			writeForkDashboardGuideInvalid(ctx, rw, "name", err.Error())
 			return
 		}
+		fa.target(org, uuid.Nil, req.Name)
 		template, err := api.preflightWorkspaceCreate(ctx, apiKey.UserID, workspaceOwner{ID: apiKey.UserID}, codersdk.CreateWorkspaceRequest{
 			TemplateID: req.TemplateID,
 			Name:       req.Name,
@@ -172,13 +176,12 @@ func (api *API) postForkDashboardGuideConfirm(rw http.ResponseWriter, r *http.Re
 			httperror.WriteResponseError(ctx, rw, err)
 			return
 		}
-		fa.detail("template_name", template.Name)
 		if template.OrganizationID != org.ID {
 			writeForkDashboardGuideInvalid(ctx, rw, "template_id", "The template belongs to another organization.")
 			return
 		}
+		fa.detail("template_name", template.Name)
 	case codersdk.ForkDashboardGuideStartChat:
-		fa.target(org, uuid.Nil, "")
 		if !forkDashboardGuideRequireMember(ctx, rw, org.ID) {
 			return
 		}
@@ -188,11 +191,17 @@ func (api *API) postForkDashboardGuideConfirm(rw http.ResponseWriter, r *http.Re
 		}
 	case codersdk.ForkDashboardGuideAddMCPServer:
 		name := strings.TrimSpace(req.Name)
-		fa.target(org, uuid.Nil, name)
 		if name == "" || utf8.RuneCountInString(name) > forkDashboardGuideMaxServerNameRunes {
 			writeForkDashboardGuideInvalid(ctx, rw, "name", "Name the server in at most 256 characters.")
 			return
 		}
+		// Postgres refuses a NUL in the jsonb of the audit row, which would
+		// leave an approved confirmation without its entry.
+		if strings.ContainsFunc(name, unicode.IsControl) {
+			writeForkDashboardGuideInvalid(ctx, rw, "name", "Use no control characters in the server name.")
+			return
+		}
+		fa.target(org, uuid.Nil, name)
 		serverURL, err := url.Parse(req.URL)
 		if err != nil || (serverURL.Scheme != "http" && serverURL.Scheme != "https") || serverURL.Host == "" {
 			writeForkDashboardGuideInvalid(ctx, rw, "url", "Use an http or https URL.")
