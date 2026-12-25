@@ -806,6 +806,9 @@ func (s *taskStarter) cancelUnresolvedToolCalls(ctx context.Context, chat databa
 	results := make(map[string]fantasy.ToolResponse, len(calls))
 	for i, call := range calls {
 		if errs[i] != nil {
+			if forkCLIQuietCancelError(ctx, logger, call, errs[i]) {
+				continue
+			}
 			logger.Warn(ctx, "cancel tool call on agent",
 				slog.F("tool_call_id", call.ToolCallID),
 				slog.F("tool_name", call.ToolName),

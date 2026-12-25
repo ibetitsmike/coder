@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
 
+	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/agent/agentproc"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
@@ -62,6 +63,23 @@ func forkCLIExitedResult(call fantasy.ToolCallContent, buf *agentproc.HeadTailBu
 	return settled
 }
 
+// errForkCLILiteralNoCancel is the error of the cancel of a literal call
+// whose tool cannot be canceled on the agent. Such a call gets the default
+// interrupt result, as designed.
+var errForkCLILiteralNoCancel = xerrors.New("the literal call cannot be canceled on the agent")
+
+// forkCLIQuietCancelError logs err of the cancel of call at debug level
+// and reports true when err is errForkCLILiteralNoCancel, which is not a
+// failure. The caller logs any other error as a warning.
+func forkCLIQuietCancelError(ctx context.Context, logger slog.Logger, call fantasy.ToolCallContent, err error) bool {
+	if !errors.Is(err, errForkCLILiteralNoCancel) {
+		return false
+	}
+	logger.Debug(ctx, "literal call gets the default interrupt result",
+		slog.F("tool_call_id", call.ToolCallID), slog.F("reason", err.Error()))
+	return true
+}
+
 // forkCLICancelLiteral cancels an interrupted bash call that ran as a
 // literal server call. ok is false when the call has no journal row, so it
 // is not one. A literal write_file or edit_files call is canceled on the
@@ -99,7 +117,7 @@ func (s *taskStarter) forkCLICancelLiteral(
 	case string(forkCLISourceBuiltin) + ":" + chattool.EditFilesToolName:
 		tool = chattool.EditFiles(chattool.EditFilesOptions{})
 	default:
-		return fantasy.ToolResponse{}, true, xerrors.Errorf("the literal call of %q cannot be canceled on the agent", row.ToolID)
+		return fantasy.ToolResponse{}, true, xerrors.Errorf("%q: %w", row.ToolID, errForkCLILiteralNoCancel)
 	}
 	name := tool.Info().Name
 	canceled, err := conn.CancelToolCall(ctx, id)

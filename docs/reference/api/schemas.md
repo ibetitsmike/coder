@@ -11595,9 +11595,9 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
 
 #### Enumerated Values
 
-| Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `agent-lifecycle-hooks`, `agent-plugins`, `ai-gateway-reverse-proxy`, `ai-gateway-seat-exclusion`, `chat-acp-subagents`, `chat-automations`, `chat-inline-mcp-servers`, `chat-project-sharing`, `chat-stage-metrics`, `chat-virtual-desktop`, `enable-ai-workspace-debug`, `example`, `fork-agent-definitions`, `fork-apns-push`, `fork-chat-scratch`, `fork-chat-todos`, `fork-chat-wakeups`, `fork-compaction-recovery`, `fork-context-cache`, `fork-context-hash-rows`, `fork-cursor-skills`, `fork-dashboard-guide`, `fork-family-messages`, `fork-html-attachments`, `fork-mcp-schema-compat`, `fork-model-preferences`, `fork-nested-subagents`, `fork-pinned-skills`, `fork-plugin-packs`, `fork-sandbox-provisioner`, `fork-secret-warnings`, `fork-subagent-isolation`, `fork-task-tool`, `fork-token-budget`, `fork-tool-ordering`, `fork-versioned-parts`, `fork-view-image`, `fork-workflows`, `mcp-server-http`, `no_nats_pubsub`, `notifications`, `open-preview`, `plugins`, `workspace-build-updates`, `workspace-capable-licensing`, `workspace-usage` |
+| Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `agent-lifecycle-hooks`, `agent-plugins`, `ai-gateway-reverse-proxy`, `ai-gateway-seat-exclusion`, `chat-acp-subagents`, `chat-automations`, `chat-inline-mcp-servers`, `chat-project-sharing`, `chat-stage-metrics`, `chat-virtual-desktop`, `enable-ai-workspace-debug`, `example`, `fork-agent-definitions`, `fork-apns-push`, `fork-chat-recall`, `fork-chat-scratch`, `fork-chat-todos`, `fork-chat-wakeups`, `fork-compaction-recovery`, `fork-context-cache`, `fork-context-hash-rows`, `fork-cursor-skills`, `fork-dashboard-guide`, `fork-family-messages`, `fork-html-attachments`, `fork-mcp-schema-compat`, `fork-model-preferences`, `fork-nested-subagents`, `fork-pinned-skills`, `fork-plugin-packs`, `fork-sandbox-provisioner`, `fork-secret-warnings`, `fork-subagent-isolation`, `fork-task-tool`, `fork-token-budget`, `fork-tool-ordering`, `fork-versioned-parts`, `fork-view-image`, `fork-workflows`, `mcp-server-http`, `no_nats_pubsub`, `notifications`, `open-preview`, `plugins`, `workspace-build-updates`, `workspace-capable-licensing`, `workspace-usage` |
 
 ## codersdk.ExperimentRule
 
@@ -12053,6 +12053,107 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `live_subagents`       | integer         | false    |              | Live subagents counts the unarchived subagent chats in the family of a root chat that have not finished: status running, interrupting, requires_action or paused. A workflow step child whose step is reported counts as finished until a user message, such as a message_agent resume, arrives after the report. |
 | `max_live_subagents`   | integer         | false    |              | Max live subagents is the family's live subagent limit in force. 0 means no limit. A spawn, or a message_agent that resumes a finished subagent, fails while LiveSubagents is at the limit.                                                                                                                       |
 | `waiting_for_capacity` | array of string | false    |              | Waiting for capacity lists the running subagents that no worker owns because a deployment, organization or family concurrency limit is full.                                                                                                                                                                      |
+
+## codersdk.ForkChatRecall
+
+```json
+{
+  "settings": {
+    "ai_provider_id": "5a3b8ff9-20e7-4c37-ba1a-5b433e355819",
+    "embedding_model": "string"
+  }
+}
+```
+
+### Properties
+
+| Name       | Type                                                               | Required | Restrictions | Description                                                 |
+|------------|--------------------------------------------------------------------|----------|--------------|-------------------------------------------------------------|
+| `settings` | [codersdk.ForkChatRecallSettings](#codersdkforkchatrecallsettings) | false    |              | Settings is null while recall is off, which is the default. |
+
+## codersdk.ForkChatRecallChat
+
+```json
+{
+  "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86",
+  "excerpt_count": 0,
+  "removed": true,
+  "title": "string",
+  "updated_at": "2019-08-24T14:15:22Z"
+}
+```
+
+### Properties
+
+| Name            | Type    | Required | Restrictions | Description                                                                                                       |
+|-----------------|---------|----------|--------------|-------------------------------------------------------------------------------------------------------------------|
+| `chat_id`       | string  | false    |              |                                                                                                                   |
+| `excerpt_count` | integer | false    |              |                                                                                                                   |
+| `removed`       | boolean | false    |              | Removed is true when the user took the chat out of the index. The chat then has no excerpts and gets no new ones. |
+| `title`         | string  | false    |              |                                                                                                                   |
+| `updated_at`    | string  | false    |              |                                                                                                                   |
+
+## codersdk.ForkChatRecallChats
+
+```json
+{
+  "chats": [
+    {
+      "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86",
+      "excerpt_count": 0,
+      "removed": true,
+      "title": "string",
+      "updated_at": "2019-08-24T14:15:22Z"
+    }
+  ],
+  "count": 0,
+  "enabled": true
+}
+```
+
+### Properties
+
+| Name      | Type                                                                | Required | Restrictions | Description                                                                      |
+|-----------|---------------------------------------------------------------------|----------|--------------|----------------------------------------------------------------------------------|
+| `chats`   | array of [codersdk.ForkChatRecallChat](#codersdkforkchatrecallchat) | false    |              |                                                                                  |
+| `count`   | integer                                                             | false    |              | Count is the number of chats on all pages. It is 0 for a page past the last one. |
+| `enabled` | boolean                                                             | false    |              | Enabled is false while recall is off for the organization.                       |
+
+## codersdk.ForkChatRecallExcerpt
+
+```json
+{
+  "content": "string",
+  "ended_at": "2019-08-24T14:15:22Z",
+  "id": 0,
+  "started_at": "2019-08-24T14:15:22Z"
+}
+```
+
+### Properties
+
+| Name         | Type    | Required | Restrictions | Description |
+|--------------|---------|----------|--------------|-------------|
+| `content`    | string  | false    |              |             |
+| `ended_at`   | string  | false    |              |             |
+| `id`         | integer | false    |              |             |
+| `started_at` | string  | false    |              |             |
+
+## codersdk.ForkChatRecallSettings
+
+```json
+{
+  "ai_provider_id": "5a3b8ff9-20e7-4c37-ba1a-5b433e355819",
+  "embedding_model": "string"
+}
+```
+
+### Properties
+
+| Name              | Type   | Required | Restrictions | Description                                                                                                                 |
+|-------------------|--------|----------|--------------|-----------------------------------------------------------------------------------------------------------------------------|
+| `ai_provider_id`  | string | false    |              | Ai provider ID is the AI provider that serves the model. It must have the OpenAI API. Changing it indexes every chat again. |
+| `embedding_model` | string | false    |              | Embedding model is the name of the model at the provider. Changing it indexes every chat again.                             |
 
 ## codersdk.ForkDashboardGuideAskRequest
 
@@ -20260,6 +20361,20 @@ The cursor is owner-scoped, so only the chat owner may set this. Opening a chat'
 |-----------|---------|----------|--------------|-------------|
 | `content` | string  | false    |              |             |
 | `enabled` | boolean | false    |              |             |
+
+## codersdk.UpdateForkChatRecallChatRequest
+
+```json
+{
+  "removed": true
+}
+```
+
+### Properties
+
+| Name      | Type    | Required | Restrictions | Description |
+|-----------|---------|----------|--------------|-------------|
+| `removed` | boolean | false    |              |             |
 
 ## codersdk.UpdateForkPluginPackRequest
 

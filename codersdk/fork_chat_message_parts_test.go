@@ -140,6 +140,7 @@ func TestChatQuestionAnswerPart(t *testing.T) {
 		})
 		require.NoError(t, err)
 		report := codersdk.ChatSecretAnswerReport("call_3")
+		require.Contains(t, report, "{{secret:call_3}} where the value belongs in bash or execute, write_file or edit_files input.")
 		require.Equal(t, "Answer to ask_user_question call call_3:\n"+report, part.Text)
 		payload, ok := codersdk.DecodeChatQuestionAnswer(part)
 		require.True(t, ok)
