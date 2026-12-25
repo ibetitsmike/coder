@@ -33,16 +33,6 @@ func forkAttachmentFileID(ctx context.Context, chatID uuid.UUID, source string) 
 	return uuid.NewSHA1(forkCLIFileNamespace, fmt.Appendf(nil, "native:%s/%s/%s", chatID, toolCallID, source)), true
 }
 
-// forkStoreAttachmentOnce stores a file of a native tool call under id, and
-// returns the stored file, which a previous run of the call may have stored.
-func (p *Server) forkStoreAttachmentOnce(ctx context.Context, id uuid.UUID, chat database.Chat, name, mediaType string, data []byte) (chattool.AttachmentMetadata, error) {
-	file, err := p.forkStoreFileOnce(ctx, id, chat, name, mediaType, data)
-	if err != nil {
-		return chattool.AttachmentMetadata{}, err
-	}
-	return forkAttachmentMetadata(file), nil
-}
-
 func forkAttachmentMetadata(file database.ChatFile) chattool.AttachmentMetadata {
 	return chattool.AttachmentMetadata{FileID: file.ID, MediaType: file.Mimetype, Name: file.Name, Size: len(file.Data)}
 }

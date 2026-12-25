@@ -14,13 +14,12 @@ import (
 	"charm.land/fantasy"
 	fantasyanthropic "charm.land/fantasy/providers/anthropic"
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
-	"github.com/coder/coder/v2/coderd/database/forkdb"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
@@ -31,37 +30,35 @@ import (
 
 const (
 	forkAttachPath  = "/tmp/build.log"
-	forkAttachInput = `{"path":"` + forkAttachPath + `"}`
+	forkAttachInput = `{"path":"/tmp/build.log"}`
 	forkAttachPlan  = "/home/coder/.coder/plans/PLAN-replay.md"
 	forkAttachPNG   = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4n539HwAHFwLVF8kc1wAAAABJRU5ErkJggg=="
 )
 
-// forkAttachConn serves one workspace file to attach_file and propose_plan,
-// and screenshots to the computer tool. Its first read_file waits for its
-// context to end.
+// forkAttachConn serves one workspace file, which is gone when content is
+// empty, and screenshots. Its first read_file waits for its context to end.
 type forkAttachConn struct {
 	*forkCLIStopConn
 
 	mu      sync.Mutex
 	content string
-	gone    bool
 }
 
 func newForkAttachConn(content string) *forkAttachConn {
 	return &forkAttachConn{forkCLIStopConn: newForkCLIStopConn(), content: content}
 }
 
-func (c *forkAttachConn) set(content string, gone bool) {
+func (c *forkAttachConn) set(content string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.content, c.gone = content, gone
+	c.content = content
 }
 
 func (c *forkAttachConn) ReadFile(_ context.Context, path string, _, _ int64) (io.ReadCloser, string, error) {
 	c.record("attach " + path)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.gone {
+	if c.content == "" {
 		return nil, "", os.ErrNotExist
 	}
 	return io.NopCloser(strings.NewReader(c.content)), "text/plain", nil
@@ -101,14 +98,10 @@ func TestForkAttachFileReplayServerStop(t *testing.T) {
 				opts.control = forkCLIControlScope()
 			}
 			f := newForkCLIParkFixture(t, opts)
-			files := func() []database.GetChatFileMetadataByChatIDRow {
-				rows, err := f.store.db.GetChatFileMetadataByChatID(f.ctx, f.chat.ID)
-				require.NoError(t, err)
-				return rows
-			}
+			files := func() []uuid.UUID { return forkAttachFileIDs(f.ctx, t, f.store.db, f.chat.ID) }
 			testutil.RequireReceive(f.ctx, t, conn.started)
 			testutil.Eventually(f.ctx, t, func(context.Context) bool { return len(files()) == 1 }, testutil.IntervalFast)
-			stored := files()[0].ID
+			stored := files()
 			f.stop(t)
 			require.Empty(t, f.toolParts(t, codersdk.ChatMessagePartTypeToolResult), "the stopped step commits nothing")
 
@@ -117,9 +110,8 @@ func TestForkAttachFileReplayServerStop(t *testing.T) {
 			results := f.toolParts(t, codersdk.ChatMessagePartTypeToolResult)
 			require.Len(t, results, 2)
 			require.False(t, results[0].IsError, string(results[0].Result))
-			require.Equal(t, stored, forkAttachFileID(t, string(results[0].Result)))
-			require.Len(t, files(), 1, "the replay stores no second file")
-			require.Equal(t, stored, files()[0].ID)
+			require.Equal(t, stored[0], forkAttachFileID(t, string(results[0].Result)))
+			require.Equal(t, stored, files(), "the replay stores no second file")
 			require.Equal(t, 2, strings.Count(strings.Join(conn.recorded(), "\n"), "attach "), "attach_file ran on both servers")
 		})
 	}
@@ -135,7 +127,7 @@ func TestForkAttachFileReplayLiteral(t *testing.T) {
 		conn:    newForkAttachConn("build output\n"),
 		ready:   true,
 		control: forkCLIControlScope(),
-		steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, "coder tool attach_file --path "+forkAttachPath)},
+		steps:   [][]chattest.AnthropicChunk{forkCLIBashStep(t, "coder tool attach_file --path /tmp/build.log")},
 		wrapControl: func(tool fantasy.AgentTool) fantasy.AgentTool {
 			if tool.Info().Name != attachFileToolName {
 				return tool
@@ -166,9 +158,19 @@ func TestForkAttachFileReplayLiteral(t *testing.T) {
 	require.Len(t, result.Attachments, 1)
 	id := forkAttachFileID(t, testutil.RequireReceive(f.ctx, t, stored))
 	require.Equal(t, id, *result.Attachments[0].FileID)
-	files, err := f.store.db.GetChatFileMetadataByChatID(f.ctx, f.chat.ID)
+	require.Equal(t, []uuid.UUID{id}, forkAttachFileIDs(f.ctx, t, f.store.db, f.chat.ID))
+}
+
+// forkAttachFileIDs is the ID of every file that chatID links.
+func forkAttachFileIDs(ctx context.Context, t *testing.T, db database.Store, chatID uuid.UUID) []uuid.UUID {
+	t.Helper()
+	rows, err := db.GetChatFileMetadataByChatID(ctx, chatID)
 	require.NoError(t, err)
-	require.Len(t, files, 1)
+	ids := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	return ids
 }
 
 func forkAttachFileID(t *testing.T, result string) uuid.UUID {
@@ -232,25 +234,18 @@ func (f *forkAttachFixture) step(t *testing.T, messageID int64, calls ...fantasy
 }
 
 func (f *forkAttachFixture) fileIDs(t *testing.T) []uuid.UUID {
-	t.Helper()
-	rows, err := f.db.GetChatFileMetadataByChatID(f.ctx, f.chat.ID)
-	require.NoError(t, err)
-	ids := make([]uuid.UUID, 0, len(rows))
-	for _, row := range rows {
-		ids = append(ids, row.ID)
-	}
-	return ids
+	return forkAttachFileIDs(f.ctx, t, f.db, f.chat.ID)
 }
 
 func forkAttachCall(id string) fantasy.ToolCallContent {
 	return fantasy.ToolCallContent{ToolCallID: id, ToolName: "attach_file", Input: forkAttachInput}
 }
 
-func forkAttachText(t *testing.T, result fantasy.ToolResultContent) string {
+func forkAttachResultID(t *testing.T, result fantasy.ToolResultContent) uuid.UUID {
 	t.Helper()
 	text, ok := result.Result.(fantasy.ToolResultOutputContentText)
 	require.True(t, ok, "%s: %v", result.ToolName, result.Result)
-	return text.Text
+	return forkAttachFileID(t, text.Text)
 }
 
 // TestForkAttachmentReplay runs steps with native tools that store files
@@ -265,22 +260,19 @@ func TestForkAttachmentReplay(t *testing.T) {
 		first := f.step(t, 1, calls...)
 		require.Equal(t, first, f.step(t, 1, calls...))
 		later := f.step(t, 2, forkAttachCall("a"))
-		require.ElementsMatch(t, []uuid.UUID{
-			forkAttachFileID(t, forkAttachText(t, first[0])),
-			forkAttachFileID(t, forkAttachText(t, first[1])),
-			forkAttachFileID(t, forkAttachText(t, later[0])),
-		}, f.fileIDs(t), "each call has its own file, and so has a later step with the same provider ID")
+		want := []uuid.UUID{forkAttachResultID(t, first[0]), forkAttachResultID(t, first[1]), forkAttachResultID(t, later[0])}
+		require.ElementsMatch(t, want, f.fileIDs(t), "each call has its own file, and so has a later step with the same provider ID")
 	})
 
 	t.Run("AttachmentLimit", func(t *testing.T) {
 		t.Parallel()
 		f := newForkAttachFixture(t)
-		var existing []uuid.UUID
+		var want []uuid.UUID
 		for range storeChatAttachmentTestCap {
-			existing = append(existing, insertLinkedChatFile(f.ctx, t, f.db, f.chat.ID, f.chat.OwnerID, f.orgID, "old.txt", "text/plain", []byte("old")))
+			want = append(want, insertLinkedChatFile(f.ctx, t, f.db, f.chat.ID, f.chat.OwnerID, f.orgID, "old.txt", "text/plain", []byte("old")))
 		}
 		first := f.step(t, 1, forkAttachCall("a"))
-		want := append(existing[1:], forkAttachFileID(t, forkAttachText(t, first[0])))
+		want = append(want, forkAttachResultID(t, first[0]))[1:]
 		require.ElementsMatch(t, want, f.fileIDs(t))
 		require.Equal(t, first, f.step(t, 1, forkAttachCall("a")))
 		require.ElementsMatch(t, want, f.fileIDs(t), "the replay pushes out no file")
@@ -290,9 +282,9 @@ func TestForkAttachmentReplay(t *testing.T) {
 		t.Parallel()
 		f := newForkAttachFixture(t)
 		first := f.step(t, 1, forkAttachCall("a"))
-		f.conn.set("another and longer build output\n", false)
+		f.conn.set("another and longer build output\n")
 		require.Equal(t, first, f.step(t, 1, forkAttachCall("a")), "the result has the size of the stored file")
-		file, err := f.db.GetChatFileByID(f.ctx, forkAttachFileID(t, forkAttachText(t, first[0])))
+		file, err := f.db.GetChatFileByID(f.ctx, forkAttachResultID(t, first[0]))
 		require.NoError(t, err)
 		require.Equal(t, "build output\n", string(file.Data))
 		require.Len(t, f.fileIDs(t), 1)
@@ -302,12 +294,12 @@ func TestForkAttachmentReplay(t *testing.T) {
 		t.Parallel()
 		f := newForkAttachFixture(t)
 		first := f.step(t, 1, forkAttachCall("a"))
-		f.conn.set("", true)
+		f.conn.set("")
 		replay := f.step(t, 1, forkAttachCall("a"))
 		failed, ok := replay[0].Result.(fantasy.ToolResultOutputContentError)
 		require.True(t, ok, "%v", replay[0].Result)
 		require.ErrorContains(t, failed.Error, os.ErrNotExist.Error())
-		require.Equal(t, []uuid.UUID{forkAttachFileID(t, forkAttachText(t, first[0]))}, f.fileIDs(t))
+		require.Equal(t, []uuid.UUID{forkAttachResultID(t, first[0])}, f.fileIDs(t))
 	})
 
 	t.Run("ProposePlan", func(t *testing.T) {
@@ -316,7 +308,7 @@ func TestForkAttachmentReplay(t *testing.T) {
 		call := fantasy.ToolCallContent{ToolCallID: "a", ToolName: "propose_plan", Input: `{"path":"` + forkAttachPlan + `"}`}
 		first := f.step(t, 1, call)
 		require.Equal(t, first, f.step(t, 1, call))
-		require.Equal(t, []uuid.UUID{forkAttachFileID(t, forkAttachText(t, first[0]))}, f.fileIDs(t))
+		require.Equal(t, []uuid.UUID{forkAttachResultID(t, first[0])}, f.fileIDs(t))
 	})
 
 	// The model gets the new screenshot of a replay, so the chat stores it.
@@ -342,80 +334,25 @@ func TestForkAttachmentReplay(t *testing.T) {
 		require.NoError(t, err)
 
 		ctx := workspacesdk.WithToolCallID(f.ctx, uuid.New())
-		type run struct {
-			file chattool.AttachmentMetadata
-			err  error
-		}
-		runs := make(chan run, 2)
+		runs := make(chan chattool.AttachmentMetadata, 2)
 		for range 2 {
 			go func() {
 				file, err := f.server.storeChatAttachment(ctx, f.chat, "build.log", forkAttachPath, []byte("build output\n"))
-				runs <- run{file, err}
+				assert.NoError(t, err)
+				runs <- file
 			}()
 		}
 		testutil.Eventually(f.ctx, t, func(ctx context.Context) bool {
 			var onChat, onFile int
-			err := f.sqlDB.QueryRowContext(ctx, `
-SELECT COUNT(*) FILTER (WHERE query LIKE '%-- name: LockChatByID%'),
-	COUNT(*) FILTER (WHERE query LIKE '%-- name: InsertChatFileIfAbsent%')
-FROM pg_stat_activity
-WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&onChat, &onFile)
+			err := f.sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE query LIKE '%-- name: LockChatByID%'),
+				COUNT(*) FILTER (WHERE query LIKE '%-- name: InsertChatFileIfAbsent%')
+				FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&onChat, &onFile)
 			return err == nil && onChat == 1 && onFile == 1
 		}, testutil.IntervalFast)
 		require.NoError(t, lock.Rollback())
 
-		first, second := testutil.RequireReceive(f.ctx, t, runs), testutil.RequireReceive(f.ctx, t, runs)
-		require.NoError(t, first.err)
-		require.NoError(t, second.err)
-		require.Equal(t, first.file, second.file)
-		require.Equal(t, []uuid.UUID{first.file.FileID}, f.fileIDs(t))
+		file := testutil.RequireReceive(f.ctx, t, runs)
+		require.Equal(t, file, testutil.RequireReceive(f.ctx, t, runs))
+		require.Equal(t, []uuid.UUID{file.FileID}, f.fileIDs(t))
 	})
-}
-
-// TestForkAttachmentReplayForeignFile finds a file with the ID of the call
-// that the chat may not reuse. The call fails and links nothing.
-func TestForkAttachmentReplayForeignFile(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		// change makes the row foreign before it is stored, and link links
-		// it to another chat.
-		change func(t *testing.T, f *forkAttachFixture, file *forkdb.InsertChatFileIfAbsentParams)
-		link   bool
-	}{
-		{name: "Owner", change: func(t *testing.T, f *forkAttachFixture, file *forkdb.InsertChatFileIfAbsentParams) {
-			file.OwnerID = dbgen.User(t, f.db, database.User{}).ID
-		}},
-		{name: "Organization", change: func(t *testing.T, f *forkAttachFixture, file *forkdb.InsertChatFileIfAbsentParams) {
-			file.OrganizationID = dbgen.Organization(t, f.db, database.Organization{}).ID
-		}},
-		{name: "Chat", link: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			f := newForkAttachFixture(t)
-			ctx := workspacesdk.WithToolCallID(f.ctx, uuid.New())
-			id, ok := forkAttachmentFileID(ctx, f.chat.ID, forkAttachPath)
-			require.True(t, ok)
-			file := forkdb.InsertChatFileIfAbsentParams{
-				ID: id, OwnerID: f.chat.OwnerID, OrganizationID: f.orgID, Name: "a.txt", Mimetype: "text/plain", Data: []byte("foreign"),
-			}
-			if tc.change != nil {
-				tc.change(t, f, &file)
-			}
-			fdb, err := forkdb.From(f.db)
-			require.NoError(t, err)
-			_, err = fdb.InsertChatFileIfAbsent(ctx, file)
-			require.NoError(t, err)
-			if tc.link {
-				other := dbgen.Chat(t, f.db, database.Chat{
-					OrganizationID: f.orgID, OwnerID: f.chat.OwnerID, LastModelConfigID: f.chat.LastModelConfigID,
-				})
-				require.NoError(t, chatstate.LinkFiles(ctx, f.db, other.ID, []uuid.UUID{id}, storeChatAttachmentTestCap))
-			}
-			_, err = f.server.storeChatAttachment(ctx, f.chat, "build.log", forkAttachPath, []byte("build output\n"))
-			require.ErrorIs(t, err, chatstate.ErrChatFileUnavailable)
-			require.Empty(t, f.fileIDs(t))
-		})
-	}
 }

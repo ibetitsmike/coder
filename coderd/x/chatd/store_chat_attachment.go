@@ -47,7 +47,8 @@ func (p *Server) storeChatAttachment(
 	}
 
 	if id, ok := forkAttachmentFileID(ctx, chatSnapshot.ID, detectName); ok {
-		return p.forkStoreAttachmentOnce(ctx, id, chatSnapshot, storedName, mediaType, data)
+		file, err := p.forkStoreFileOnce(ctx, id, chatSnapshot, storedName, mediaType, data)
+		return forkAttachmentMetadata(file), err
 	}
 
 	// Insert and link in one transaction so a cap rejection or linking
