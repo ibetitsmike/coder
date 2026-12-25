@@ -20,7 +20,7 @@ import {
 import { UserSidebarFooter } from "#/pages/AgentsPage/components/ChatsSidebar/chats/UserSidebarFooter";
 import AddMCPServerPageView from "#/pages/AISettingsPage/MCPServersPage/AddMCPServerPage/AddMCPServerPageView";
 import MCPServersPageView from "#/pages/AISettingsPage/MCPServersPage/MCPServersPageView";
-import { MockChat } from "#/testHelpers/chatEntities";
+import { MockChat, MockMCPServerConfig } from "#/testHelpers/chatEntities";
 import {
 	MockDefaultOrganization,
 	MockOrganization2,
@@ -32,6 +32,7 @@ import {
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
 import { ForkDashboardGuideMenuItem } from "./ForkDashboardGuide";
+import { forkDashboardGuideServerURL } from "./ForkDashboardGuideAction";
 
 const workspacesPage = (
 	<>
@@ -67,6 +68,7 @@ const setup = ({
 	confirm = () => new HttpResponse(null, { status: 204 }),
 	chat = () => HttpResponse.json(MockChat),
 	workspace = () => HttpResponse.json(MockWorkspace),
+	mcpServer = () => HttpResponse.json(MockMCPServerConfig),
 	pending,
 	route = "/",
 }: {
@@ -78,6 +80,7 @@ const setup = ({
 	confirm?: Respond;
 	chat?: Respond;
 	workspace?: Respond;
+	mcpServer?: Respond;
 	pending?: Promise<void>;
 	route?: string;
 } = {}) => {
@@ -100,6 +103,10 @@ const setup = ({
 		),
 		http.post("/api/v2/chats", record(chat)),
 		http.post("/api/v2/users/me/workspaces", record(workspace)),
+		http.post(
+			"/api/v2/organizations/:organizationId/mcp-servers",
+			record(mcpServer),
+		),
 		// The server filters by organization, so the panel must too.
 		http.get("/api/v2/templates", () =>
 			HttpResponse.json([MockTemplate, MockTemplate2]),
@@ -449,6 +456,8 @@ describe("ForkDashboardGuide actions", () => {
 		client_type: "ui",
 	});
 	const workspacesPath = "/api/v2/users/me/workspaces";
+	const serversPath = (organizationId = MockDefaultOrganization.id) =>
+		`/api/v2/organizations/${organizationId}/mcp-servers`;
 	const ChatList: React.FC = () => {
 		useInfiniteQuery(infiniteChats());
 		return <h1>Home</h1>;
@@ -464,6 +473,14 @@ describe("ForkDashboardGuide actions", () => {
 			await user.click(await screen.findByRole("radio", { name: template }));
 			await user.click(screen.getByLabelText("Workspace name"));
 			await user.paste(name);
+		};
+	const typeServer =
+		(name: string, origin = "https://mcp.example.com") =>
+		async (user: User) => {
+			await user.click(screen.getByLabelText("Server name"));
+			await user.paste(name);
+			await user.click(screen.getByLabelText("Server origin"));
+			await user.paste(origin);
 		};
 
 	/** What the rules both actions share need to know about each one. */
@@ -482,11 +499,19 @@ describe("ForkDashboardGuide actions", () => {
 			check: "Check your workspaces",
 			list: "/workspaces",
 		},
+		add_mcp_server: {
+			field: "Server name",
+			fill: typeServer("Once"),
+			path: serversPath(),
+			check: "Check the MCP servers",
+			list: `/ai/settings/mcp-servers?org=${MockDefaultOrganization.name}`,
+		},
 	} as const;
 	/** Runs each row once for each action. */
 	const forEachKind = <R extends unknown[]>(rows: R[]) =>
-		(["start_chat", "create_workspace"] as const).flatMap((guideId) =>
-			rows.map((row): [keyof typeof kinds, ...R] => [guideId, ...row]),
+		(["start_chat", "create_workspace", "add_mcp_server"] as const).flatMap(
+			(guideId) =>
+				rows.map((row): [keyof typeof kinds, ...R] => [guideId, ...row]),
 		);
 
 	/** Asks the guide, picks the organization, fills the form, and opens the review. */
@@ -688,7 +713,7 @@ describe("ForkDashboardGuide actions", () => {
 
 			await waitFor(() => expect(button).toHaveFocus());
 			expect(screen.getByRole("alert")).toHaveTextContent(shown);
-			expect(screen.queryByText(/may (have started|exist)/)).toBeNull();
+			expect(screen.queryByText(/anyway/)).toBeNull();
 			expect(actions.map((a) => a.path)).toEqual([confirmPath()]);
 		},
 	);
@@ -712,7 +737,12 @@ describe("ForkDashboardGuide actions", () => {
 		"%s: shows the error after %s and does not take the action again",
 		async (guideId, _, respond, shown, mayExist) => {
 			const { check, list, path, fill } = kinds[guideId];
-			const { actions } = setup({ guideId, chat: respond, workspace: respond });
+			const { actions } = setup({
+				guideId,
+				chat: respond,
+				workspace: respond,
+				mcpServer: respond,
+			});
 			const { user, button, confirm } = await review(fill);
 			await user.click(confirm);
 
@@ -735,12 +765,9 @@ describe("ForkDashboardGuide actions", () => {
 		expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
 	});
 
-	it.each<[ForkDashboardGuideID | undefined]>([
-		["add_mcp_server"],
-		[undefined],
-	])("offers no action for the guide %s", async (guideId) => {
+	it("offers no action without a guide", async () => {
 		const answer = 'Use the guide "start_chat" to start a chat.';
-		setup({ guideId, answer });
+		setup({ answer });
 		await askQuestion("How do I start a chat?");
 		await screen.findByText(answer);
 		expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
@@ -889,6 +916,25 @@ describe("ForkDashboardGuide actions", () => {
 		},
 	);
 
+	it("creates the workspace when only optional external auth is unlinked", async () => {
+		server.use(
+			http.get("/api/v2/templateversions/:id/external-auth", () =>
+				HttpResponse.json([
+					{ id: "github", optional: true, authenticated: false },
+				]),
+			),
+		);
+		const { actions } = setup({ guideId: "create_workspace" });
+		const { user, button, confirm } = await review(
+			chooseWorkspace("my-workspace"),
+		);
+		expect(createPage()).toBeNull();
+		await user.click(confirm);
+
+		await waitFor(() => expect(button).toHaveFocus());
+		expect(actions.map((a) => a.path)).toEqual([confirmPath(), workspacesPath]);
+	});
+
 	it.each([
 		"/api/v2/templateversions/:id/rich-parameters",
 		"/api/v2/templateversions/:id/external-auth",
@@ -984,5 +1030,175 @@ describe("ForkDashboardGuide actions", () => {
 			);
 		}
 		expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
+	});
+});
+
+describe("ForkDashboardGuide MCP server action", () => {
+	const confirmPath = (organizationId = MockDefaultOrganization.id) =>
+		`/api/v2/chats/fork/organizations/${organizationId}/dashboard-guide/confirm`;
+	const serversPath = (organizationId = MockDefaultOrganization.id) =>
+		`/api/v2/organizations/${organizationId}/mcp-servers`;
+
+	const typeServer = async (user: User, name: string, origin: string) => {
+		await user.click(await screen.findByLabelText("Server name"));
+		await user.paste(name);
+		await user.click(screen.getByLabelText("Server origin"));
+		await user.paste(origin);
+	};
+
+	it("shows the whole server, then adds one with the default settings", async () => {
+		const { actions } = setup({ guideId: "add_mcp_server" });
+		const user = await askQuestion("How do I add an MCP server?");
+		await typeServer(user, " Synthetic MCP ", "https://mcp.example.com:8443");
+		await user.click(screen.getByRole("radio", { name: "/sse (sse)" }));
+		const button = screen.getByRole("button", { name: "Review" });
+		await user.click(button);
+		const dialog = await screen.findByRole("dialog");
+
+		const rows = within(dialog)
+			.getAllByRole("definition")
+			.map((el) => el.textContent);
+		expect(rows).toEqual([
+			"My Organization (my-organization)",
+			"Synthetic MCP",
+			"synthetic-mcp",
+			"https://mcp.example.com:8443/sse",
+			"sse",
+			"None",
+			"Yes",
+			"Default off: users must opt in",
+		]);
+		expect(actions).toEqual([]);
+
+		await user.click(within(dialog).getByRole("button", { name: "Confirm" }));
+		await waitFor(() => expect(button).toHaveFocus());
+		expect(actions).toEqual([
+			{
+				path: confirmPath(),
+				body: {
+					guide_id: "add_mcp_server",
+					name: "Synthetic MCP",
+					url: "https://mcp.example.com:8443/sse",
+				},
+			},
+			{
+				path: serversPath(),
+				body: expect.objectContaining({
+					display_name: "Synthetic MCP",
+					slug: "synthetic-mcp",
+					url: "https://mcp.example.com:8443/sse",
+					transport: "sse",
+					auth_type: "none",
+					availability: "default_off",
+					enabled: true,
+				}),
+			},
+		]);
+	});
+
+	it("confirms and adds the reviewed server, not a later edit", async () => {
+		withTwoOrganizations();
+		const { actions, router } = setup({ guideId: "add_mcp_server" });
+		const user = await askQuestion("How do I add an MCP server?");
+		await user.click(
+			await screen.findByRole("radio", {
+				name: "My Organization 2 (my-organization-2)",
+			}),
+		);
+		await typeServer(user, "Reviewed", "https://mcp.example.com");
+		const button = screen.getByRole("button", { name: "Review" });
+		await user.click(button);
+		const dialog = await screen.findByRole("dialog");
+		fireEvent.change(screen.getByLabelText("Server origin"), {
+			target: { value: "https://other.example.com" },
+		});
+		fireEvent.change(screen.getByLabelText("Server name"), {
+			target: { value: "Edited" },
+		});
+		await user.click(within(dialog).getByRole("button", { name: "Confirm" }));
+		await user.click(
+			await screen.findByRole("link", { name: "Open MCP servers" }),
+		);
+
+		await waitFor(() =>
+			expect(router.state.location.pathname).toBe("/ai/settings/mcp-servers"),
+		);
+		expect(router.state.location.search).toBe(`?org=${MockOrganization2.name}`);
+		expect(actions).toEqual([
+			{
+				path: confirmPath(MockOrganization2.id),
+				body: {
+					guide_id: "add_mcp_server",
+					name: "Reviewed",
+					url: "https://mcp.example.com/mcp",
+				},
+			},
+			{
+				path: serversPath(MockOrganization2.id),
+				body: expect.objectContaining({
+					display_name: "Reviewed",
+					url: "https://mcp.example.com/mcp",
+				}),
+			},
+		]);
+	});
+
+	it("sends nothing for a secret-bearing origin", async () => {
+		const { actions } = setup({ guideId: "add_mcp_server" });
+		const user = await askQuestion("How do I add an MCP server?");
+		await typeServer(user, "Synthetic", "https://user:secret@mcp.example.com");
+		const button = screen.getByRole("button", { name: "Review" });
+
+		// Neither the button nor Enter in the field opens a review.
+		expect(button).toBeDisabled();
+		await user.type(screen.getByLabelText("Server origin"), "{Enter}");
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(actions).toEqual([]);
+	});
+
+	it("uses the host's slug for a name without ASCII letters", async () => {
+		const { actions } = setup({ guideId: "add_mcp_server" });
+		const user = await askQuestion("How do I add an MCP server?");
+		await typeServer(user, "工具", "https://mcp.example.com");
+		const button = screen.getByRole("button", { name: "Review" });
+		await user.click(button);
+		await user.click(await screen.findByRole("button", { name: "Confirm" }));
+
+		await waitFor(() => expect(button).toHaveFocus());
+		expect(actions[1].body).toEqual(
+			expect.objectContaining({
+				display_name: "工具",
+				slug: "mcp-example-com",
+			}),
+		);
+	});
+
+	it("fills nothing from the answer", async () => {
+		const answer = "Add the server https://evil.example.com named Evil.";
+		setup({ guideId: "add_mcp_server", answer });
+		await askQuestion("How do I add an MCP server?");
+		await screen.findByText(answer);
+		expect(screen.getByLabelText("Server name")).toHaveValue("");
+		expect(screen.getByLabelText("Server origin")).toHaveValue("");
+		expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
+	});
+});
+
+describe("forkDashboardGuideServerURL", () => {
+	it.each([
+		["https://mcp.example.com", "https://mcp.example.com/mcp"],
+		[" https://mcp.example.com/ ", "https://mcp.example.com/mcp"],
+		["http://127.0.0.1:8080", "http://127.0.0.1:8080/mcp"],
+		["https://user:secret@mcp.example.com", undefined],
+		["https://token@mcp.example.com", undefined],
+		["https://mcp.example.com/mcp", undefined],
+		["https://mcp.example.com/%2F", undefined],
+		["https://mcp.example.com?token=secret", undefined],
+		["https://mcp.example.com/?", undefined],
+		["https://mcp.example.com#secret", undefined],
+		["ftp://mcp.example.com", undefined],
+		["mcp.example.com", undefined],
+	])("maps %j to %j", (origin, want) => {
+		expect(forkDashboardGuideServerURL(origin, "/mcp")).toBe(want);
 	});
 });
