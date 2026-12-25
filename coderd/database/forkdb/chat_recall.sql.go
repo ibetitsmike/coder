@@ -21,7 +21,11 @@ WITH due AS (
     JOIN chat_recall_settings s ON s.organization_id = c.organization_id
     WHERE r.next_run_at <= $2::timestamptz
         AND NOT r.removed
-        AND (r.history_version <> c.history_version OR r.embedding_model <> s.embedding_model)
+        AND (
+            r.history_version <> c.history_version
+            OR r.ai_provider_id IS DISTINCT FROM s.ai_provider_id
+            OR r.embedding_model <> s.embedding_model
+        )
     ORDER BY c.updated_at DESC, c.id
     LIMIT 1
     FOR UPDATE OF r SKIP LOCKED
@@ -48,8 +52,8 @@ type ClaimDueChatRecallCursorRow struct {
 	EmbeddingModel string    `db:"embedding_model" json:"embedding_model"`
 }
 
-// Claims the most recently used chat whose history or embedding model changed
-// since its last full pass. The claim moves next_run_at to @lease_until, so
+// Claims the most recently used chat whose history, provider or embedding model
+// changed since its last full pass. The claim moves next_run_at to @lease_until, so
 // other replicas skip the chat until the pass ends or its lease runs out.
 func (q *Queries) ClaimDueChatRecallCursor(ctx context.Context, arg ClaimDueChatRecallCursorParams) (ClaimDueChatRecallCursorRow, error) {
 	row := q.db.QueryRowContext(ctx, claimDueChatRecallCursor, arg.LeaseUntil, arg.Now)
@@ -124,7 +128,8 @@ const deleteStaleChatRecallChunks = `-- name: DeleteStaleChatRecallChunks :execr
 DELETE FROM chat_recall_chunks k
 WHERE k.chat_id = $1::uuid
     AND (
-        k.embedding_model <> $2::text
+        k.ai_provider_id <> $2::uuid
+        OR k.embedding_model <> $3::text
         OR EXISTS (
             SELECT 1
             FROM chat_messages m
@@ -135,13 +140,15 @@ WHERE k.chat_id = $1::uuid
 
 type DeleteStaleChatRecallChunksParams struct {
 	ChatID         uuid.UUID `db:"chat_id" json:"chat_id"`
+	AIProviderID   uuid.UUID `db:"ai_provider_id" json:"ai_provider_id"`
 	EmbeddingModel string    `db:"embedding_model" json:"embedding_model"`
 }
 
-// Deletes the excerpts of a chat that another model embedded or that hold
-// text of a deleted message.
+// Deletes the excerpts of a chat that another provider or model embedded or
+// that hold text of a deleted message. Renew the lease of the pass in the same
+// transaction, so a pass that lost its chat deletes nothing.
 func (q *Queries) DeleteStaleChatRecallChunks(ctx context.Context, arg DeleteStaleChatRecallChunksParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteStaleChatRecallChunks, arg.ChatID, arg.EmbeddingModel)
+	result, err := q.db.ExecContext(ctx, deleteStaleChatRecallChunks, arg.ChatID, arg.AIProviderID, arg.EmbeddingModel)
 	if err != nil {
 		return 0, err
 	}
@@ -196,14 +203,16 @@ const finishChatRecallPass = `-- name: FinishChatRecallPass :execrows
 UPDATE chat_recall_cursors
 SET
     history_version = $1::bigint,
-    embedding_model = $2::text,
-    next_run_at = $3::timestamptz,
+    ai_provider_id = $2::uuid,
+    embedding_model = $3::text,
+    next_run_at = $4::timestamptz,
     attempts = 0
-WHERE chat_id = $4::uuid AND next_run_at = $5::timestamptz
+WHERE chat_id = $5::uuid AND next_run_at = $6::timestamptz
 `
 
 type FinishChatRecallPassParams struct {
 	HistoryVersion int64     `db:"history_version" json:"history_version"`
+	AIProviderID   uuid.UUID `db:"ai_provider_id" json:"ai_provider_id"`
 	EmbeddingModel string    `db:"embedding_model" json:"embedding_model"`
 	NextRunAt      time.Time `db:"next_run_at" json:"next_run_at"`
 	ChatID         uuid.UUID `db:"chat_id" json:"chat_id"`
@@ -214,6 +223,7 @@ type FinishChatRecallPassParams struct {
 func (q *Queries) FinishChatRecallPass(ctx context.Context, arg FinishChatRecallPassParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, finishChatRecallPass,
 		arg.HistoryVersion,
+		arg.AIProviderID,
 		arg.EmbeddingModel,
 		arg.NextRunAt,
 		arg.ChatID,
@@ -226,7 +236,7 @@ func (q *Queries) FinishChatRecallPass(ctx context.Context, arg FinishChatRecall
 }
 
 const getChatRecallChunksByChatID = `-- name: GetChatRecallChunksByChatID :many
-SELECT id, chat_id, message_ids, first_piece, session_started_at, started_at, ended_at, content, embedding, embedding_model FROM chat_recall_chunks WHERE chat_id = $1::uuid ORDER BY id
+SELECT id, chat_id, message_ids, first_piece, session_started_at, started_at, ended_at, content, embedding, ai_provider_id, embedding_model FROM chat_recall_chunks WHERE chat_id = $1::uuid ORDER BY id
 `
 
 func (q *Queries) GetChatRecallChunksByChatID(ctx context.Context, chatID uuid.UUID) ([]ChatRecallChunk, error) {
@@ -248,6 +258,7 @@ func (q *Queries) GetChatRecallChunksByChatID(ctx context.Context, chatID uuid.U
 			&i.EndedAt,
 			&i.Content,
 			&i.Embedding,
+			&i.AIProviderID,
 			&i.EmbeddingModel,
 		); err != nil {
 			return nil, err
@@ -264,7 +275,7 @@ func (q *Queries) GetChatRecallChunksByChatID(ctx context.Context, chatID uuid.U
 }
 
 const getChatRecallChunksByIDs = `-- name: GetChatRecallChunksByIDs :many
-SELECT k.id, k.chat_id, k.message_ids, k.first_piece, k.session_started_at, k.started_at, k.ended_at, k.content, k.embedding, k.embedding_model
+SELECT k.id, k.chat_id, k.message_ids, k.first_piece, k.session_started_at, k.started_at, k.ended_at, k.content, k.embedding, k.ai_provider_id, k.embedding_model
 FROM chat_recall_chunks k
 JOIN chats c ON c.id = k.chat_id
 WHERE k.id = ANY ($1::bigint[])
@@ -304,6 +315,7 @@ func (q *Queries) GetChatRecallChunksByIDs(ctx context.Context, arg GetChatRecal
 			&i.EndedAt,
 			&i.Content,
 			&i.Embedding,
+			&i.AIProviderID,
 			&i.EmbeddingModel,
 		); err != nil {
 			return nil, err
@@ -365,7 +377,7 @@ func (q *Queries) GetChatWakeupPromptsByChatID(ctx context.Context, chatID uuid.
 }
 
 const getLastChatRecallChunk = `-- name: GetLastChatRecallChunk :one
-SELECT id, chat_id, message_ids, first_piece, session_started_at, started_at, ended_at, content, embedding, embedding_model FROM chat_recall_chunks WHERE chat_id = $1::uuid ORDER BY id DESC LIMIT 1
+SELECT id, chat_id, message_ids, first_piece, session_started_at, started_at, ended_at, content, embedding, ai_provider_id, embedding_model FROM chat_recall_chunks WHERE chat_id = $1::uuid ORDER BY id DESC LIMIT 1
 `
 
 func (q *Queries) GetLastChatRecallChunk(ctx context.Context, chatID uuid.UUID) (ChatRecallChunk, error) {
@@ -381,6 +393,7 @@ func (q *Queries) GetLastChatRecallChunk(ctx context.Context, chatID uuid.UUID) 
 		&i.EndedAt,
 		&i.Content,
 		&i.Embedding,
+		&i.AIProviderID,
 		&i.EmbeddingModel,
 	)
 	return i, err
@@ -396,6 +409,7 @@ INSERT INTO chat_recall_chunks (
     ended_at,
     content,
     embedding,
+    ai_provider_id,
     embedding_model
 ) VALUES (
     $1,
@@ -406,7 +420,8 @@ INSERT INTO chat_recall_chunks (
     $6,
     $7,
     $8,
-    $9
+    $9,
+    $10
 )
 `
 
@@ -419,6 +434,7 @@ type InsertChatRecallChunkParams struct {
 	EndedAt          time.Time `db:"ended_at" json:"ended_at"`
 	Content          string    `db:"content" json:"content"`
 	Embedding        []byte    `db:"embedding" json:"embedding"`
+	AIProviderID     uuid.UUID `db:"ai_provider_id" json:"ai_provider_id"`
 	EmbeddingModel   string    `db:"embedding_model" json:"embedding_model"`
 }
 
@@ -432,6 +448,7 @@ func (q *Queries) InsertChatRecallChunk(ctx context.Context, arg InsertChatRecal
 		arg.EndedAt,
 		arg.Content,
 		arg.Embedding,
+		arg.AIProviderID,
 		arg.EmbeddingModel,
 	)
 	return err
@@ -513,7 +530,7 @@ func (q *Queries) ListChatRecallChats(ctx context.Context, arg ListChatRecallCha
 }
 
 const listChatRecallChunks = `-- name: ListChatRecallChunks :many
-SELECT k.id, k.chat_id, k.message_ids, k.first_piece, k.session_started_at, k.started_at, k.ended_at, k.content, k.embedding, k.embedding_model
+SELECT k.id, k.chat_id, k.message_ids, k.first_piece, k.session_started_at, k.started_at, k.ended_at, k.content, k.embedding, k.ai_provider_id, k.embedding_model
 FROM chat_recall_chunks k
 JOIN chats c ON c.id = k.chat_id
 WHERE c.owner_id = $1::uuid
@@ -558,6 +575,7 @@ func (q *Queries) ListChatRecallChunks(ctx context.Context, arg ListChatRecallCh
 			&i.EndedAt,
 			&i.Content,
 			&i.Embedding,
+			&i.AIProviderID,
 			&i.EmbeddingModel,
 		); err != nil {
 			return nil, err
@@ -632,7 +650,9 @@ WHERE r.chat_id = $2::uuid
         SELECT 1
         FROM chats c
         JOIN chat_recall_settings s ON s.organization_id = c.organization_id
-        WHERE c.id = r.chat_id AND s.embedding_model = $4::text
+        WHERE c.id = r.chat_id
+            AND s.ai_provider_id = $4::uuid
+            AND s.embedding_model = $5::text
     )
 `
 
@@ -640,6 +660,7 @@ type RenewChatRecallLeaseParams struct {
 	LeaseUntil     time.Time `db:"lease_until" json:"lease_until"`
 	ChatID         uuid.UUID `db:"chat_id" json:"chat_id"`
 	Lease          time.Time `db:"lease" json:"lease"`
+	AIProviderID   uuid.UUID `db:"ai_provider_id" json:"ai_provider_id"`
 	EmbeddingModel string    `db:"embedding_model" json:"embedding_model"`
 }
 
@@ -650,6 +671,7 @@ func (q *Queries) RenewChatRecallLease(ctx context.Context, arg RenewChatRecallL
 		arg.LeaseUntil,
 		arg.ChatID,
 		arg.Lease,
+		arg.AIProviderID,
 		arg.EmbeddingModel,
 	)
 	if err != nil {

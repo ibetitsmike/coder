@@ -260,6 +260,16 @@ func TestRecallIndexer(t *testing.T) {
 		}
 		require.Equal(t, first.ID, f.chunks(ctx, t, chat.ID)[0].MessageIds[0])
 
+		// So does another provider, which can serve another model under the
+		// same name.
+		f.provider = dbgen.AIProvider(t, f.db, database.AIProvider{Type: database.AIProviderTypeOpenaiCompat})
+		f.enable(ctx, t, "embed-2")
+		f.index(ctx, t, recallPassInterval)
+		require.Equal(t, []string{want[0], line(user, "No boats after all.")}, f.contents(ctx, t, chat.ID))
+		for _, chunk := range f.chunks(ctx, t, chat.ID) {
+			require.Equal(t, f.provider.ID, chunk.AIProviderID)
+		}
+
 		// Deleting the chat deletes its excerpts.
 		_, err := f.sqlDB.ExecContext(ctx, "DELETE FROM chats WHERE id IN ($1, $2)", child.ID, chat.ID)
 		require.NoError(t, err)
@@ -336,6 +346,33 @@ func TestRecallIndexer(t *testing.T) {
 		require.Equal(t, want, f.contents(ctx, t, chat.ID), "nothing is lost or stored twice")
 	})
 
+	t.Run("ALatePassDeletesNothing", func(t *testing.T) {
+		t.Parallel()
+		ctx := chatdTestContext(t)
+		f := newRecallFixture(t)
+		f.enable(ctx, t, recallTestModel)
+		chat := f.chat(t, database.Chat{})
+		f.say(t, chat.ID, user, cats)
+		fdb, err := forkdb.From(f.store)
+		require.NoError(t, err)
+		now := func() time.Time { return f.clock.Now().UTC() }
+		chatdCtx := dbauthz.AsChatd(ctx)
+		_, err = fdb.EnsureChatRecallCursors(chatdCtx, now())
+		require.NoError(t, err)
+		lease := now().Add(recallLease)
+		claim, err := fdb.ClaimDueChatRecallCursor(chatdCtx, forkdb.ClaimDueChatRecallCursorParams{Now: now(), LeaseUntil: lease})
+		require.NoError(t, err)
+
+		// Its lease runs out, and another replica indexes the chat with a new
+		// model before it starts.
+		f.enable(ctx, t, "embed-2")
+		f.index(ctx, t, recallLease)
+		require.Len(t, f.chunks(ctx, t, chat.ID), 1)
+		late := &recallPass{store: f.store, fdb: fdb, now: now, claim: claim, lease: lease}
+		require.ErrorIs(t, late.run(chatdCtx), errRecallLeaseLost)
+		require.Len(t, f.chunks(ctx, t, chat.ID), 1)
+	})
+
 	t.Run("StopsWithoutItsLease", func(t *testing.T) {
 		t.Parallel()
 		for name, take := range map[string]func(ctx context.Context, t *testing.T, f *recallFixture, chatID uuid.UUID){
@@ -349,6 +386,12 @@ func TestRecallIndexer(t *testing.T) {
 			},
 			"Removed": func(ctx context.Context, t *testing.T, f *recallFixture, chatID uuid.UUID) {
 				f.remove(ctx, t, chatID)
+			},
+			"ProviderChanged": func(ctx context.Context, t *testing.T, f *recallFixture, _ uuid.UUID) {
+				f.provider = dbgen.AIProvider(t, f.db, database.AIProvider{Type: database.AIProviderTypeOpenaiCompat})
+				f.enable(ctx, t, recallTestModel)
+				// Keep the chat from being claimed again within the test.
+				f.embeddings.onRequest = func(int) int { return http.StatusServiceUnavailable }
 			},
 			"ModelChanged": func(ctx context.Context, t *testing.T, f *recallFixture, _ uuid.UUID) {
 				f.enable(ctx, t, "embed-2")

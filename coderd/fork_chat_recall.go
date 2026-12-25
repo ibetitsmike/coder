@@ -35,6 +35,7 @@ const (
 
 // @Summary Get organization chat recall setting
 // @ID get-organization-chat-recall-setting
+// @Description Returns the AI provider and the embedding model that index the chats of the organization for recall, or null settings while recall is off. Use it to check whether recall is on.
 // @Security CoderSessionToken
 // @Tags Chats
 // @Produce json
@@ -70,6 +71,7 @@ func (api *API) forkChatRecall(rw http.ResponseWriter, r *http.Request) {
 
 // @Summary Update organization chat recall setting
 // @ID update-organization-chat-recall-setting
+// @Description Turns recall on for the organization, or changes its provider and embedding model, which indexes its chats again.
 // @Security CoderSessionToken
 // @Tags Chats
 // @Accept json
@@ -237,6 +239,7 @@ func (api *API) forkChatRecallChats(rw http.ResponseWriter, r *http.Request) {
 
 // @Summary List the recall excerpts of a chat
 // @ID list-the-recall-excerpts-of-a-chat
+// @Description Returns the text that the recall index holds of the chat, in the order of the conversation. Use it to see what later chats can find.
 // @Security CoderSessionToken
 // @Tags Chats
 // @Produce json

@@ -8329,7 +8329,7 @@ export interface ForkChatRecallExcerpt {
 export interface ForkChatRecallSettings {
 	/**
 	 * AIProviderID is the AI provider that serves the model. It must have the
-	 * OpenAI API.
+	 * OpenAI API. Changing it indexes every chat again.
 	 */
 	readonly ai_provider_id: string;
 	/**

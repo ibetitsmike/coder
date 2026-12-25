@@ -139,11 +139,17 @@ type recallPass struct {
 
 func (r *recallPass) run(ctx context.Context) error {
 	chatID := r.claim.ChatID
-	if _, err := r.fdb.DeleteStaleChatRecallChunks(ctx, forkdb.DeleteStaleChatRecallChunksParams{
-		ChatID:         chatID,
-		EmbeddingModel: r.claim.EmbeddingModel,
+	if err := r.underLease(ctx, func(ftx forkdb.Store) error {
+		if _, err := ftx.DeleteStaleChatRecallChunks(ctx, forkdb.DeleteStaleChatRecallChunksParams{
+			ChatID:         chatID,
+			AIProviderID:   r.claim.AIProviderID,
+			EmbeddingModel: r.claim.EmbeddingModel,
+		}); err != nil {
+			return xerrors.Errorf("delete stale excerpts: %w", err)
+		}
+		return nil
 	}); err != nil {
-		return xerrors.Errorf("delete stale excerpts: %w", err)
+		return err
 	}
 	prompts, err := r.fdb.GetChatWakeupPromptsByChatID(ctx, chatID)
 	if err != nil {
@@ -218,6 +224,7 @@ func (r *recallPass) run(ctx context.Context) error {
 		ChatID:         chatID,
 		Lease:          r.lease,
 		HistoryVersion: r.claim.HistoryVersion,
+		AIProviderID:   r.claim.AIProviderID,
 		EmbeddingModel: r.claim.EmbeddingModel,
 		NextRunAt:      r.now().Add(recallPassInterval),
 	})
@@ -227,6 +234,32 @@ func (r *recallPass) run(ctx context.Context) error {
 	if finished == 0 {
 		return errRecallLeaseLost
 	}
+	return nil
+}
+
+// underLease moves the lease and runs change in one transaction. When the pass
+// no longer has its lease, it returns errRecallLeaseLost and changes nothing.
+func (r *recallPass) underLease(ctx context.Context, change func(ftx forkdb.Store) error) error {
+	lease := r.now().Add(recallLease)
+	if err := forkdb.InTx(r.store, func(_ database.Store, ftx forkdb.Store) error {
+		renewed, err := ftx.RenewChatRecallLease(ctx, forkdb.RenewChatRecallLeaseParams{
+			ChatID:         r.claim.ChatID,
+			Lease:          r.lease,
+			LeaseUntil:     lease,
+			AIProviderID:   r.claim.AIProviderID,
+			EmbeddingModel: r.claim.EmbeddingModel,
+		})
+		if err != nil {
+			return xerrors.Errorf("renew lease: %w", err)
+		}
+		if renewed == 0 {
+			return errRecallLeaseLost
+		}
+		return change(ftx)
+	}, nil); err != nil {
+		return err
+	}
+	r.lease = lease
 	return nil
 }
 
@@ -244,20 +277,7 @@ func (r *recallPass) storePending(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	lease := r.now().Add(recallLease)
-	err = forkdb.InTx(r.store, func(_ database.Store, ftx forkdb.Store) error {
-		renewed, err := ftx.RenewChatRecallLease(ctx, forkdb.RenewChatRecallLeaseParams{
-			ChatID:         r.claim.ChatID,
-			Lease:          r.lease,
-			LeaseUntil:     lease,
-			EmbeddingModel: r.claim.EmbeddingModel,
-		})
-		if err != nil {
-			return xerrors.Errorf("renew lease: %w", err)
-		}
-		if renewed == 0 {
-			return errRecallLeaseLost
-		}
+	err = r.underLease(ctx, func(ftx forkdb.Store) error {
 		if r.tail != nil {
 			if err := ftx.DeleteChatRecallChunk(ctx, forkdb.DeleteChatRecallChunkParams{ChatID: r.claim.ChatID, ID: r.tail.ID}); err != nil {
 				return xerrors.Errorf("delete last excerpt: %w", err)
@@ -273,16 +293,17 @@ func (r *recallPass) storePending(ctx context.Context) error {
 				EndedAt:          chunk.endedAt,
 				Content:          chunk.content,
 				Embedding:        encodeRecallVector(vectors[i]),
+				AIProviderID:     r.claim.AIProviderID,
 				EmbeddingModel:   r.claim.EmbeddingModel,
 			}); err != nil {
 				return xerrors.Errorf("insert excerpt: %w", err)
 			}
 		}
 		return nil
-	}, nil)
+	})
 	if err != nil {
 		return err
 	}
-	r.lease, r.tail, r.pending = lease, nil, nil
+	r.tail, r.pending = nil, nil
 	return nil
 }

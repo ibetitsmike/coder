@@ -59,8 +59,8 @@ type Querier interface {
 	// their process from the agent again, which fires the watch of an exit that
 	// no report brought.
 	ClaimChatProcessWatchRechecks(ctx context.Context, arg ClaimChatProcessWatchRechecksParams) ([]ChatWakeupWatch, error)
-	// Claims the most recently used chat whose history or embedding model changed
-	// since its last full pass. The claim moves next_run_at to @lease_until, so
+	// Claims the most recently used chat whose history, provider or embedding model
+	// changed since its last full pass. The claim moves next_run_at to @lease_until, so
 	// other replicas skip the chat until the pass ends or its lease runs out.
 	ClaimDueChatRecallCursor(ctx context.Context, arg ClaimDueChatRecallCursorParams) (ClaimDueChatRecallCursorRow, error)
 	// Claims the open pull_request watches that the pull request poller of a
@@ -175,8 +175,9 @@ type Querier interface {
 	DeletePluginPackResources(ctx context.Context, packID uuid.UUID) error
 	DeletePluginUserLink(ctx context.Context, arg DeletePluginUserLinkParams) error
 	DeleteProjectAgentDefinitionByName(ctx context.Context, arg DeleteProjectAgentDefinitionByNameParams) (AgentDefinition, error)
-	// Deletes the excerpts of a chat that another model embedded or that hold
-	// text of a deleted message.
+	// Deletes the excerpts of a chat that another provider or model embedded or
+	// that hold text of a deleted message. Renew the lease of the pass in the same
+	// transaction, so a pass that lost its chat deletes nothing.
 	DeleteStaleChatRecallChunks(ctx context.Context, arg DeleteStaleChatRecallChunksParams) (int64, error)
 	DeleteUserAgentDefinitionByName(ctx context.Context, arg DeleteUserAgentDefinitionByNameParams) (AgentDefinition, error)
 	DeleteUserSavedWorkflowByName(ctx context.Context, arg DeleteUserSavedWorkflowByNameParams) (SavedWorkflow, error)

@@ -482,6 +482,7 @@ type ChatRecallChunk struct {
 	EndedAt          time.Time `db:"ended_at" json:"ended_at"`
 	Content          string    `db:"content" json:"content"`
 	Embedding        []byte    `db:"embedding" json:"embedding"`
+	AIProviderID     uuid.UUID `db:"ai_provider_id" json:"ai_provider_id"`
 	EmbeddingModel   string    `db:"embedding_model" json:"embedding_model"`
 }
 

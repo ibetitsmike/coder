@@ -35,6 +35,7 @@ func TestForkChatRecallChats(t *testing.T) {
 	orgID := owner.OrganizationID
 	member, memberUser := coderdtest.CreateAnotherUser(t, client, orgID)
 	model := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{OrganizationID: orgID})
+	provider := dbgen.AIProvider(t, db, database.AIProvider{Type: database.AIProviderTypeOpenaiCompat})
 	fdb, err := forkdb.From(db)
 	require.NoError(t, err)
 	// The organization setting stays off until the end, so the indexer of the
@@ -50,6 +51,7 @@ func TestForkChatRecallChats(t *testing.T) {
 				MessageIds:     []int64{int64(i + 1)},
 				Content:        excerpt,
 				Embedding:      []byte{0},
+				AIProviderID:   provider.ID,
 				EmbeddingModel: "embed-1",
 			}))
 		}
@@ -117,7 +119,6 @@ func TestForkChatRecallChats(t *testing.T) {
 	_, rows = list(codersdk.Pagination{})
 	require.Equal(t, []row{{id: newer.ID, excerpts: 1}}, rows, "waits for the indexer")
 
-	provider := dbgen.AIProvider(t, db, database.AIProvider{Type: database.AIProviderTypeOpenaiCompat})
 	_, err = client.UpdateForkChatRecall(ctx, orgID, codersdk.ForkChatRecallSettings{AIProviderID: provider.ID, EmbeddingModel: "embed-1"})
 	require.NoError(t, err)
 	got, _ = list(codersdk.Pagination{})

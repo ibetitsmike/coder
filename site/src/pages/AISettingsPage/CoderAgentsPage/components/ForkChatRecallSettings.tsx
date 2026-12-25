@@ -142,7 +142,7 @@ const ChatRecallForm: React.FC<ChatRecallFormProps> = ({
 						stores them in an index, and new chats get excerpts of the same
 						user's earlier chats.{" "}
 						{canEdit
-							? "Changing the model indexes every chat again."
+							? "Changing the provider or the model indexes every chat again."
 							: "You can view this setting but not change it."}
 					</>
 				}

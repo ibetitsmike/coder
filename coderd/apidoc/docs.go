@@ -7506,6 +7506,7 @@ const docTemplate = `{
         },
         "/api/v2/chats/fork/organizations/{organization}/recall": {
             "get": {
+                "description": "Returns the AI provider and the embedding model that index the chats of the organization for recall, or null settings while recall is off. Use it to check whether recall is on.",
                 "produces": [
                     "application/json"
                 ],
@@ -7539,6 +7540,7 @@ const docTemplate = `{
                 ]
             },
             "put": {
+                "description": "Turns recall on for the organization, or changes its provider and embedding model, which indexes its chats again.",
                 "consumes": [
                     "application/json"
                 ],
@@ -9040,6 +9042,7 @@ const docTemplate = `{
         },
         "/api/v2/chats/fork/{chat}/recall": {
             "get": {
+                "description": "Returns the text that the recall index holds of the chat, in the order of the conversation. Use it to see what later chats can find.",
                 "produces": [
                     "application/json"
                 ],
@@ -34292,7 +34295,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "ai_provider_id": {
-                    "description": "AIProviderID is the AI provider that serves the model. It must have the\nOpenAI API.",
+                    "description": "AIProviderID is the AI provider that serves the model. It must have the\nOpenAI API. Changing it indexes every chat again.",
                     "type": "string",
                     "format": "uuid"
                 },

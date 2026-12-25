@@ -12150,10 +12150,10 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 
 ### Properties
 
-| Name              | Type   | Required | Restrictions | Description                                                                                     |
-|-------------------|--------|----------|--------------|-------------------------------------------------------------------------------------------------|
-| `ai_provider_id`  | string | false    |              | Ai provider ID is the AI provider that serves the model. It must have the OpenAI API.           |
-| `embedding_model` | string | false    |              | Embedding model is the name of the model at the provider. Changing it indexes every chat again. |
+| Name              | Type   | Required | Restrictions | Description                                                                                                                 |
+|-------------------|--------|----------|--------------|-----------------------------------------------------------------------------------------------------------------------------|
+| `ai_provider_id`  | string | false    |              | Ai provider ID is the AI provider that serves the model. It must have the OpenAI API. Changing it indexes every chat again. |
+| `embedding_model` | string | false    |              | Embedding model is the name of the model at the provider. Changing it indexes every chat again.                             |
 
 ## codersdk.ForkDashboardGuideAskRequest
 

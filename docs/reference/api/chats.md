@@ -1683,6 +1683,8 @@ curl -X GET http://coder-server:8080/api/v2/chats/fork/organizations/{organizati
 
 `GET /api/v2/chats/fork/organizations/{organization}/recall`
 
+Returns the AI provider and the embedding model that index the chats of the organization for recall, or null settings while recall is off. Use it to check whether recall is on.
+
 ### Parameters
 
 | Name           | In   | Type         | Required | Description     |
@@ -1723,6 +1725,8 @@ curl -X PUT http://coder-server:8080/api/v2/chats/fork/organizations/{organizati
 ```
 
 `PUT /api/v2/chats/fork/organizations/{organization}/recall`
+
+Turns recall on for the organization, or changes its provider and embedding model, which indexes its chats again.
 
 > Body parameter
 
@@ -2181,6 +2185,8 @@ curl -X GET http://coder-server:8080/api/v2/chats/fork/{chat}/recall \
 ```
 
 `GET /api/v2/chats/fork/{chat}/recall`
+
+Returns the text that the recall index holds of the chat, in the order of the conversation. Use it to see what later chats can find.
 
 ### Parameters
 

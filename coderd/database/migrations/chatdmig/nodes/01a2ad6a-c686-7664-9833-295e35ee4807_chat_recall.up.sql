@@ -18,7 +18,9 @@ CREATE TABLE chat_recall_cursors (
     chat_id uuid PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
     -- chats.history_version at the start of the last full pass, or -1.
     history_version bigint NOT NULL DEFAULT -1,
-    -- The model of the last full pass.
+    -- The provider and the model of the last full pass. Two providers can serve
+    -- different models under one name.
+    ai_provider_id uuid,
     embedding_model text NOT NULL DEFAULT '',
     -- The earliest time of the next pass. While a pass runs, the end of its
     -- lease, which also identifies the pass.
@@ -49,6 +51,7 @@ CREATE TABLE chat_recall_chunks (
     content text NOT NULL,
     -- A unit vector of little-endian float32 values.
     embedding bytea NOT NULL,
+    ai_provider_id uuid NOT NULL,
     embedding_model text NOT NULL
 );
 CREATE INDEX chat_recall_chunks_chat_idx ON chat_recall_chunks (chat_id, id);

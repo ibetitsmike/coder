@@ -87,8 +87,8 @@ WHERE c.parent_chat_id IS NULL
     AND NOT EXISTS (SELECT 1 FROM chat_recall_cursors r WHERE r.chat_id = c.id)
 ON CONFLICT (chat_id) DO NOTHING;
 
--- Claims the most recently used chat whose history or embedding model changed
--- since its last full pass. The claim moves next_run_at to @lease_until, so
+-- Claims the most recently used chat whose history, provider or embedding model
+-- changed since its last full pass. The claim moves next_run_at to @lease_until, so
 -- other replicas skip the chat until the pass ends or its lease runs out.
 -- name: ClaimDueChatRecallCursor :one
 WITH due AS (
@@ -98,7 +98,11 @@ WITH due AS (
     JOIN chat_recall_settings s ON s.organization_id = c.organization_id
     WHERE r.next_run_at <= @now::timestamptz
         AND NOT r.removed
-        AND (r.history_version <> c.history_version OR r.embedding_model <> s.embedding_model)
+        AND (
+            r.history_version <> c.history_version
+            OR r.ai_provider_id IS DISTINCT FROM s.ai_provider_id
+            OR r.embedding_model <> s.embedding_model
+        )
     ORDER BY c.updated_at DESC, c.id
     LIMIT 1
     FOR UPDATE OF r SKIP LOCKED
@@ -120,7 +124,9 @@ WHERE r.chat_id = @chat_id::uuid
         SELECT 1
         FROM chats c
         JOIN chat_recall_settings s ON s.organization_id = c.organization_id
-        WHERE c.id = r.chat_id AND s.embedding_model = @embedding_model::text
+        WHERE c.id = r.chat_id
+            AND s.ai_provider_id = @ai_provider_id::uuid
+            AND s.embedding_model = @embedding_model::text
     );
 
 -- Ends a full pass.
@@ -128,6 +134,7 @@ WHERE r.chat_id = @chat_id::uuid
 UPDATE chat_recall_cursors
 SET
     history_version = @history_version::bigint,
+    ai_provider_id = @ai_provider_id::uuid,
     embedding_model = @embedding_model::text,
     next_run_at = @next_run_at::timestamptz,
     attempts = 0
@@ -142,13 +149,15 @@ SET
     attempts = attempts + 1
 WHERE chat_id = @chat_id::uuid AND next_run_at = @lease::timestamptz;
 
--- Deletes the excerpts of a chat that another model embedded or that hold
--- text of a deleted message.
+-- Deletes the excerpts of a chat that another provider or model embedded or
+-- that hold text of a deleted message. Renew the lease of the pass in the same
+-- transaction, so a pass that lost its chat deletes nothing.
 -- name: DeleteStaleChatRecallChunks :execrows
 DELETE FROM chat_recall_chunks k
 WHERE k.chat_id = @chat_id::uuid
     AND (
-        k.embedding_model <> @embedding_model::text
+        k.ai_provider_id <> @ai_provider_id::uuid
+        OR k.embedding_model <> @embedding_model::text
         OR EXISTS (
             SELECT 1
             FROM chat_messages m
@@ -172,6 +181,7 @@ INSERT INTO chat_recall_chunks (
     ended_at,
     content,
     embedding,
+    ai_provider_id,
     embedding_model
 ) VALUES (
     @chat_id,
@@ -182,6 +192,7 @@ INSERT INTO chat_recall_chunks (
     @ended_at,
     @content,
     @embedding,
+    @ai_provider_id,
     @embedding_model
 );
 

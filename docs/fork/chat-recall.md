@@ -27,7 +27,7 @@ curl -X PUT "$CODER_URL/api/v2/chats/fork/organizations/$ORGANIZATION_ID/recall"
 ```
 
 The server then indexes the existing chats of the organization, the most recently used first, and follows new messages within about five minutes.
-Changing the model indexes the chats again.
+Changing the provider or the model indexes the chats again.
 
 **Turn off** deletes the index of the organization.
 The chats themselves stay.
@@ -39,7 +39,7 @@ Each user can see what the index holds of their own chats.
 In the settings of Coder Agents, select **Chat recall**.
 The page lists the indexed chats of one organization, and **excerpts** shows the stored text of a chat.
 
-**Remove** deletes the excerpts of a chat and keeps the chat out of the index, also when an administrator changes the model or turns recall off and on again.
+**Remove** deletes the excerpts of a chat and keeps the chat out of the index, also when an administrator changes the provider or the model, or turns recall off and on again.
 The chat itself stays.
 **Add back** indexes the chat again, and the page lists it once that is done.
 

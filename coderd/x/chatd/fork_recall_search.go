@@ -119,7 +119,7 @@ func (p *Server) searchRecall(ctx context.Context, chat database.Chat, query str
 			}
 			candidate := recallCandidate{id: chunk.ID, chatID: chunk.ChatID, session: chunk.SessionStartedAt, startedAt: chunk.StartedAt}
 			candidate.termCount, candidate.words = countRecallTerms(chunk.Content, terms)
-			if chunk.EmbeddingModel == settings.EmbeddingModel {
+			if chunk.AIProviderID == settings.AIProviderID && chunk.EmbeddingModel == settings.EmbeddingModel {
 				candidate.cosine = recallCosine(vector, decodeRecallVector(chunk.Embedding))
 			}
 			candidates = append(candidates, candidate)

@@ -39,6 +39,7 @@ func (f *recallFixture) excerpt(ctx context.Context, t *testing.T, chatID uuid.U
 		EndedAt:          at,
 		Content:          text,
 		Embedding:        encodeRecallVector(vector),
+		AIProviderID:     f.provider.ID,
 		EmbeddingModel:   recallTestModel,
 	}))
 }

@@ -16,7 +16,7 @@ import (
 // organization for recall.
 type ForkChatRecallSettings struct {
 	// AIProviderID is the AI provider that serves the model. It must have the
-	// OpenAI API.
+	// OpenAI API. Changing it indexes every chat again.
 	AIProviderID uuid.UUID `json:"ai_provider_id" format:"uuid"`
 	// EmbeddingModel is the name of the model at the provider. Changing it
 	// indexes every chat again.
