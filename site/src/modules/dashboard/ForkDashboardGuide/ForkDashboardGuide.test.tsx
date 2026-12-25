@@ -780,7 +780,7 @@ describe("ForkDashboardGuide actions", () => {
 	])("shows only the form of the guide %s", async (guideId, shown, hidden) => {
 		setup({ guideId });
 		await askQuestion("How do I do it?");
-		expect(await screen.findByLabelText(shown)).toBeInTheDocument();
+		await screen.findByLabelText(shown);
 		for (const label of hidden) {
 			expect(screen.queryByLabelText(label)).toBeNull();
 		}
