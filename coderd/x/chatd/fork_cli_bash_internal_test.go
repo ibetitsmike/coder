@@ -512,7 +512,8 @@ func TestForkCLIScriptBackground(t *testing.T) {
 
 // TestForkCLIScriptTurnFailure checks that a script call that fails the
 // turn kills the process the bash call started when it still runs, and
-// fails the turn either way.
+// fails the turn either way. A killed process is not handed off: the
+// result says the server killed it. A kill that failed keeps the handoff.
 func TestForkCLIScriptTurnFailure(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -523,11 +524,12 @@ func TestForkCLIScriptTurnFailure(t *testing.T) {
 		descendants bool
 		killErr     error
 		killed      bool
+		note        string
 	}{
-		{name: "Running", killed: true},
-		{name: "KillFails", killErr: xerrors.New("agent gone"), killed: true},
+		{name: "Running", killed: true, note: forkCLIScriptKilledNote},
+		{name: "KillFails", killErr: xerrors.New("agent gone"), killed: true, note: forkCLIScriptHandoffNote},
 		{name: "Exited", exits: true},
-		{name: "DescendantsRunning", descendants: true, killed: true},
+		{name: "DescendantsRunning", descendants: true, killed: true, note: forkCLIScriptKilledNote},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -557,7 +559,7 @@ func TestForkCLIScriptTurnFailure(t *testing.T) {
 			id := uuid.New()
 			stepCtx := h.step(ctx, call)
 
-			h.run(stepCtx, id, call)
+			result := forkCLIScriptExecuteResult(t, h.run(stepCtx, id, call))
 
 			require.Error(t, forkCLIScriptReportOf(stepCtx, t, call.ToolCallID).err)
 			require.Empty(t, h.read.calls())
@@ -566,6 +568,66 @@ func TestForkCLIScriptTurnFailure(t *testing.T) {
 				want = []string{id.String() + ":kill"}
 			}
 			require.Equal(t, want, h.agent.counts().signals)
+			if tc.note == "" {
+				require.Empty(t, result.Note)
+				return
+			}
+			require.Contains(t, result.Note, tc.note)
+			if tc.note == forkCLIScriptKilledNote {
+				require.NotContains(t, result.Note, forkCLIScriptHandoffNote)
+				require.NotContains(t, result.Note, "still run")
+			} else if tc.descendants {
+				require.Contains(t, result.Note, "still run")
+			}
+		})
+	}
+}
+
+// TestForkCLIScriptAgentRestart runs a command whose agent restarts while
+// it runs: the new agent answers its output reads with 404. The server no
+// longer knows the process, so the result says so, hands nothing off, and
+// does not kill a process the agent cannot find.
+func TestForkCLIScriptAgentRestart(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// turnFails makes the script's call fail the turn.
+		turnFails bool
+	}{
+		{name: "Handoff"},
+		{name: "TurnFailure", turnFails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			h := newForkCLIScriptHarness(t, func(event forkCLIHookEvent) (int, string) {
+				if tc.turnFails && event.ToolName == "read_file" {
+					return http.StatusInternalServerError, ""
+				}
+				return http.StatusOK, "{}"
+			}, nil)
+			h.agent.output = func(_ context.Context, _ string, opts *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+				if opts != nil {
+					peer := h.peer(ctx)
+					peer.do(ctx, 1, forkclitool.MethodCall, forkCLIBridgeCallRequest(uuid.New(), "read_file", `{}`))
+				}
+				return workspacesdk.ProcessOutputResponse{}, codersdk.NewError(http.StatusNotFound, codersdk.Response{Message: "Process not found"})
+			}
+			call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+			id := uuid.New()
+			stepCtx := h.step(ctx, call)
+
+			result := forkCLIScriptExecuteResult(t, h.run(stepCtx, id, call))
+
+			require.Equal(t, -1, result.ExitCode)
+			require.Equal(t, id.String(), result.BackgroundProcessID)
+			require.Equal(t, forkCLIScriptLostNote, result.Note)
+			require.Empty(t, h.agent.counts().signals)
+			if tc.turnFails {
+				require.Error(t, forkCLIScriptReportOf(stepCtx, t, call.ToolCallID).err)
+			} else {
+				require.NoError(t, forkCLIScriptReportOf(stepCtx, t, call.ToolCallID).err)
+			}
 		})
 	}
 }

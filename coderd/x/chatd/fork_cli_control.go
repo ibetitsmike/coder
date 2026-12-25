@@ -117,6 +117,7 @@ func (d *forkCLIDispatcher) control(ctx context.Context, c forkCLIControlCall) f
 	if literal || c.StepResult {
 		publish = forkCLIDropToolResult(c.Publish, inv.RequestID.String(), c.Call)
 	}
+	ctx = withForkCLIControlBash(ctx, inv.RequestID.String(), c.Call.ToolCallID)
 	out := d.run(ctx, snap, decision.Entry, inv, c.Schedule, journal, forkCLIRunOptions{
 		Publish:      publish,
 		Billing:      c.Billing,
