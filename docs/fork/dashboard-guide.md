@@ -34,11 +34,22 @@ The panel asks your default organization, or your first organization when none i
 Press Escape to close the panel, and focus returns to the menu button you opened it from.
 
 When the answer names a guide, the panel shows its steps and a "Show me" button.
-"Show me" opens the page that holds the control, then outlines and focuses that control.
-The guide can reach only the three controls in its catalog, and it never presses one for you.
+"Show me" opens the page of the guide's first step, then outlines and focuses its control.
+The workspace guide has two steps: "New workspace" on Workspaces, then the "Workspace name" field of the template you pick.
+The MCP server guide has two steps: "Add server" on MCP servers, then the "Display name" field of the add form.
+The chat guide has one step: the chat box on Agents.
+
+You move between steps yourself, and the panel follows you to the next step's page and outlines its control.
+On a step's page, "Show me" outlines the control again and doesn't move you back.
+On a page outside the guide, "Show me" returns you to the furthest step that has its own page.
+
+Each step finds its control by a `data-fork-dashboard-guide` attribute, not by its text, so a control with the same name elsewhere is never chosen.
+The guide can reach only the controls in its catalog, and it never presses one for you.
+It doesn't focus a control that is disabled, read-only or hidden, and the panel says so.
+The panel says a control is focused only when it has focus.
 When you can't create workspaces, the workspace guide explains that and stays on the current page.
 When the control doesn't appear within 3 seconds, the panel says why it may be missing.
-Leaving that page or closing the panel removes the outline.
+Leaving the guide's pages or closing the panel removes the outline.
 
 ## Confirm an action
 

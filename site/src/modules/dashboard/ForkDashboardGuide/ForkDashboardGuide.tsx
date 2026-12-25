@@ -27,7 +27,11 @@ import {
 	getMemberOrganizations,
 	useDashboard,
 } from "#/modules/dashboard/useDashboard";
-import { forkDashboardGuides } from "./forkDashboardGuideCatalog";
+import {
+	findForkDashboardGuideControl,
+	forkDashboardGuideStepAt,
+	forkDashboardGuides,
+} from "./forkDashboardGuideCatalog";
 
 /** How long "Show me" waits for the control to render on its page. */
 const forkDashboardGuideControlTimeoutMs = 3000;
@@ -36,13 +40,20 @@ type ShowMeRequest = {
 	guideId: ForkDashboardGuideID;
 	attempt: number;
 	denied: boolean;
+	/** The furthest step the user reached, so "Show me" never moves back. */
+	furthestStep: number;
 };
 
 // The control lives in another page's DOM, so the panel watches the
-// document while a request is active.
+// document while a request is active. Attribute changes can disable or
+// hide the control.
 const subscribeToDocument = (onChange: () => void) => {
 	const observer = new MutationObserver(onChange);
-	observer.observe(document.body, { childList: true, subtree: true });
+	observer.observe(document.body, {
+		childList: true,
+		subtree: true,
+		attributes: true,
+	});
 	return () => observer.disconnect();
 };
 const subscribeToNothing = () => () => {};
@@ -117,8 +128,8 @@ const ForkDashboardGuidePanel: React.FC = () => {
 	const isOpen = openCount > 0;
 	const [showMe, setShowMe] = useState<ShowMeRequest>();
 	const [attempts, setAttempts] = useState(0);
-	const [timedOutAttempt, setTimedOutAttempt] = useState(0);
-	const [previousPathname, setPreviousPathname] = useState(pathname);
+	const [timedOutKey, setTimedOutKey] = useState("");
+	const [focusedKey, setFocusedKey] = useState("");
 	const ask = useMutation(askForkDashboardGuideMutation());
 	const form = useFormik({
 		initialValues: { question: "" },
@@ -138,53 +149,54 @@ const ForkDashboardGuidePanel: React.FC = () => {
 	const questionId = useId();
 	const titleId = useId();
 
-	// A request ends when the user leaves the page it pointed to.
-	if (pathname !== previousPathname) {
-		setPreviousPathname(pathname);
-		if (showMe && pathname !== forkDashboardGuides[showMe.guideId].route) {
-			setShowMe(undefined);
-		}
+	// The request follows the user through the guide's pages.
+	const stepIndex = showMe
+		? forkDashboardGuideStepAt(showMe.guideId, pathname)
+		: -1;
+	if (showMe && stepIndex > showMe.furthestStep) {
+		setShowMe({ ...showMe, furthestStep: stepIndex });
 	}
 
 	const guideId = ask.data?.guide_id;
-	const activeShowMe =
-		showMe &&
-		!showMe.denied &&
-		pathname === forkDashboardGuides[showMe.guideId].route
-			? showMe
+	const step =
+		showMe && !showMe.denied && stepIndex >= 0
+			? forkDashboardGuides[showMe.guideId].steps[stepIndex]
 			: undefined;
-	const activeAttempt = activeShowMe?.attempt ?? 0;
-	const control = useSyncExternalStore(
-		activeShowMe ? subscribeToDocument : subscribeToNothing,
-		() =>
-			activeShowMe
-				? forkDashboardGuides[activeShowMe.guideId].findControl()
-				: null,
+	// Each attempt on each step gets its own highlight and timeout.
+	const stepKey = showMe && step ? `${showMe.attempt}:${stepIndex}` : "";
+	const subscribe = step ? subscribeToDocument : subscribeToNothing;
+	const control = useSyncExternalStore(subscribe, () =>
+		step ? findForkDashboardGuideControl(step.target).control : null,
+	);
+	const problem = useSyncExternalStore(subscribe, () =>
+		step ? findForkDashboardGuideControl(step.target).problem : undefined,
 	);
 
 	useEffect(() => {
-		if (!control || !activeAttempt) {
+		if (!control || !stepKey) {
 			return;
 		}
 		const previousOutline = control.style.outline;
 		control.style.outline = "2px solid var(--color-content-link)";
 		control.scrollIntoView({ block: "center" });
 		control.focus();
+		// The status claims focus only when the control has it.
+		setFocusedKey(document.activeElement === control ? stepKey : "");
 		return () => {
 			control.style.outline = previousOutline;
 		};
-	}, [control, activeAttempt]);
+	}, [control, stepKey]);
 
 	useEffect(() => {
-		if (!activeAttempt) {
+		if (!stepKey) {
 			return;
 		}
 		const timeout = setTimeout(
-			() => setTimedOutAttempt(activeAttempt),
+			() => setTimedOutKey(stepKey),
 			forkDashboardGuideControlTimeoutMs,
 		);
 		return () => clearTimeout(timeout);
-	}, [activeAttempt]);
+	}, [stepKey]);
 
 	const showGuide = (id: ForkDashboardGuideID) => {
 		const guide = forkDashboardGuides[id];
@@ -192,10 +204,22 @@ const ForkDashboardGuidePanel: React.FC = () => {
 		const denied = Boolean(
 			guide.denial && !guide.denial.isAllowed(permissions),
 		);
+		const currentStep = forkDashboardGuideStepAt(id, pathname);
+		const furthestStep = Math.max(
+			currentStep,
+			showMe?.guideId === id ? showMe.furthestStep : 0,
+		);
 		setAttempts(attempt);
-		setShowMe({ guideId: id, attempt, denied });
-		if (!denied) {
-			void navigate(guide.route);
+		setShowMe({ guideId: id, attempt, denied, furthestStep });
+		// On a step's page, "Show me" highlights again without moving.
+		if (denied || currentStep >= 0) {
+			return;
+		}
+		const href = guide.steps
+			.slice(0, furthestStep + 1)
+			.findLast((reachable) => reachable.href)?.href;
+		if (href) {
+			void navigate(href);
 		}
 	};
 
@@ -207,16 +231,25 @@ const ForkDashboardGuidePanel: React.FC = () => {
 		if (showMe.denied) {
 			return guide.denial?.reason;
 		}
-		if (!activeShowMe) {
-			return undefined;
+		if (!step) {
+			return 'This page is not part of the guide. Select "Show me" to continue.';
 		}
+		const prefix =
+			guide.steps.length > 1
+				? `Step ${stepIndex + 1} of ${guide.steps.length}: `
+				: "";
 		if (control) {
-			return "The control is highlighted and focused.";
+			const state =
+				focusedKey === stepKey ? "highlighted and focused" : "highlighted";
+			return `${prefix}${step.instruction} ${step.label} is ${state}.`;
 		}
-		if (timedOutAttempt === activeShowMe.attempt) {
-			return guide.missingReason;
+		if (problem) {
+			return `${prefix}${step.label} is ${problem}, so the guide did not focus it.`;
 		}
-		return "Looking for the control on this page.";
+		if (timedOutKey === stepKey) {
+			return `${prefix}${step.label} is not on this page. ${step.missingReason}`;
+		}
+		return `${prefix}Looking for the control on this page.`;
 	};
 
 	useEffect(() => {
