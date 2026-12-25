@@ -4,6 +4,7 @@ package coderd_test
 // the fork-dashboard-guide experiment.
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -47,6 +48,25 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		})
 		owner := coderdtest.CreateFirstUser(t, client)
 		return client, db, auditor, owner
+	}
+
+	// newRolelessMember adds a member that has only the roles the test
+	// gives it, with no default workspace or agents access.
+	newRolelessMember := func(ctx context.Context, t *testing.T, client *codersdk.Client, db database.Store, orgID uuid.UUID) (*codersdk.Client, codersdk.User) {
+		t.Helper()
+		org, err := db.GetOrganizationByID(ctx, orgID)
+		require.NoError(t, err)
+		_, err = db.UpdateOrganization(ctx, database.UpdateOrganizationParams{
+			ID:                    org.ID,
+			UpdatedAt:             dbtime.Now(),
+			Name:                  org.Name,
+			DisplayName:           org.DisplayName,
+			Description:           org.Description,
+			Icon:                  org.Icon,
+			DefaultOrgMemberRoles: []string{},
+		})
+		require.NoError(t, err)
+		return coderdtest.CreateAnotherUser(t, client, orgID)
 	}
 
 	t.Run("Approves", func(t *testing.T) {
@@ -101,22 +121,9 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		ctx := testutil.Context(t, testutil.WaitLong)
 		client, db, auditor, owner := setup(t, codersdk.ExperimentForkDashboardGuide)
 		template := dbgen.Template(t, db, database.Template{OrganizationID: owner.OrganizationID, CreatedBy: owner.UserID})
-		// New members get no workspace or agents access.
-		org, err := db.GetOrganizationByID(ctx, owner.OrganizationID)
-		require.NoError(t, err)
-		_, err = db.UpdateOrganization(ctx, database.UpdateOrganizationParams{
-			ID:                    org.ID,
-			UpdatedAt:             dbtime.Now(),
-			Name:                  org.Name,
-			DisplayName:           org.DisplayName,
-			Description:           org.Description,
-			Icon:                  org.Icon,
-			DefaultOrgMemberRoles: []string{},
-		})
-		require.NoError(t, err)
-		memberClient, member := coderdtest.CreateAnotherUser(t, client, owner.OrganizationID)
+		memberClient, member := newRolelessMember(ctx, t, client, db, owner.OrganizationID)
 
-		err = memberClient.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+		err := memberClient.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
 			GuideID:    codersdk.ForkDashboardGuideCreateWorkspace,
 			TemplateID: template.ID,
 			Name:       "guided-ws",
@@ -284,20 +291,7 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		ctx := testutil.Context(t, testutil.WaitLong)
 		client, db, _, owner := setup(t, codersdk.ExperimentForkDashboardGuide)
 		template := dbgen.Template(t, db, database.Template{OrganizationID: owner.OrganizationID, CreatedBy: owner.UserID})
-		// Members get only the roles the test gives them.
-		org, err := db.GetOrganizationByID(ctx, owner.OrganizationID)
-		require.NoError(t, err)
-		_, err = db.UpdateOrganization(ctx, database.UpdateOrganizationParams{
-			ID:                    org.ID,
-			UpdatedAt:             dbtime.Now(),
-			Name:                  org.Name,
-			DisplayName:           org.DisplayName,
-			Description:           org.Description,
-			Icon:                  org.Icon,
-			DefaultOrgMemberRoles: []string{},
-		})
-		require.NoError(t, err)
-		memberClient, member := coderdtest.CreateAnotherUser(t, client, owner.OrganizationID)
+		memberClient, member := newRolelessMember(ctx, t, client, db, owner.OrganizationID)
 		setRoles := func(roles ...string) {
 			t.Helper()
 			_, err := client.UpdateOrganizationMemberRoles(ctx, owner.OrganizationID, member.ID.String(), codersdk.UpdateRoles{Roles: roles})
@@ -313,7 +307,7 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 			Name:       "guided-ws",
 		}))
 		setRoles()
-		_, err = memberClient.CreateUserWorkspace(ctx, codersdk.Me, codersdk.CreateWorkspaceRequest{
+		_, err := memberClient.CreateUserWorkspace(ctx, codersdk.Me, codersdk.CreateWorkspaceRequest{
 			TemplateID: template.ID,
 			Name:       "guided-ws",
 		})
