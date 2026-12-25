@@ -5,7 +5,8 @@ Like the other pages in `docs/fork`, it isn't in `docs/manifest.json`.
 
 The guide exists only with the `fork-dashboard-guide` experiment: start the server with `--experiments=fork-dashboard-guide` or add it to `CODER_EXPERIMENTS`.
 A fork experiment is not safe for production use and can change or be removed at any time.
-The guide is a prototype, and this version adds its API only.
+The guide is a prototype.
+It has an API and a dashboard panel, and it doesn't take actions yet.
 
 ## Ask a question
 
@@ -21,3 +22,13 @@ Only a member of the organization who may create a chat in it may ask, and the s
 As in chat creation, a site owner who is not a member gets 403, and the question never reaches the model.
 The guide creates no chat, binds no workspace, runs no tool and changes nothing, so a question isn't audited.
 The model reads the question as data, and it can't click, create or change anything.
+
+## Use the panel
+
+With the experiment on, the user menu in the navbar has a "Dashboard guide" item, or the navbar menu on a narrow window.
+The Agents pages have their own layout, so there the item is in the account menu at the bottom of the sidebar.
+A narrow window hides that menu, so open the guide from another page and it stays open on Agents.
+The panel opens at the top right and covers nothing while it is closed.
+Type a question and select "Ask".
+The panel asks your default organization, or your first organization when none is the default.
+Press Escape to close the panel, and focus returns to the menu button you opened it from.
