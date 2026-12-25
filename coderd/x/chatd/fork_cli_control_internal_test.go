@@ -710,6 +710,7 @@ func TestForkCLIReplaySafe(t *testing.T) {
 		{name: "ReadOnly", server: off, entry: builtin("read_file"), want: true},
 		{name: "Idempotent", server: off, entry: builtin("create_workspace"), want: true},
 		{name: "CallID", server: off, entry: builtin("write_file"), want: true},
+		{name: "AttachFile", server: off, entry: builtin("attach_file"), want: true},
 		{name: "AtLeastOnce", server: off, entry: builtin("process_signal")},
 		{name: "NotDeclared", server: off, entry: builtin("not_declared")},
 		{name: "MCP", server: off, entry: forkCLICatalogEntry{Name: "read_file", Source: forkCLISourceMCP}},

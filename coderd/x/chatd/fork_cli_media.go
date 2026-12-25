@@ -12,8 +12,6 @@ import (
 
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database"
-	"github.com/coder/coder/v2/coderd/database/forkdb"
-	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/coderd/x/chatfiles"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
@@ -21,8 +19,8 @@ import (
 )
 
 // forkCLIFileNamespace is the UUIDv5 namespace of the files that nested
-// calls store. Every ID is derived from the call, so a call that runs
-// again stores no second file.
+// and native tool calls store. Every ID is derived from the call, so a call
+// that runs again stores no second file.
 var forkCLIFileNamespace = uuid.MustParse("249205a1-6d56-41e1-82fc-f3f73660f6e7")
 
 // errForkCLIFileKeyMissing refuses a file of a call that has no stable
@@ -203,32 +201,7 @@ func (p *Server) forkCLIStoreAttachment(
 	}
 	id := forkCLIFileID(chatSnapshot.ID, toolCallID, m.requestID, m.take())
 
-	var file database.ChatFile
-	err = forkdb.InTx(p.db, func(tx database.Store, ftx forkdb.Store) error {
-		ws, err := tx.GetWorkspaceByID(ctx, chatSnapshot.WorkspaceID.UUID)
-		if err != nil {
-			return xerrors.Errorf("resolve workspace: %w", err)
-		}
-		if _, err := ftx.InsertChatFileIfAbsent(ctx, forkdb.InsertChatFileIfAbsentParams{
-			ID:             id,
-			OwnerID:        chatSnapshot.OwnerID,
-			OrganizationID: ws.OrganizationID,
-			Name:           storedName,
-			Mimetype:       mediaType,
-			Data:           data,
-		}); err != nil {
-			return xerrors.Errorf("insert chat file: %w", err)
-		}
-		file, err = tx.GetChatFileByID(ctx, id)
-		if err != nil {
-			return xerrors.Errorf("read chat file: %w", err)
-		}
-		if file.OwnerID != chatSnapshot.OwnerID || file.OrganizationID != ws.OrganizationID {
-			return chatstate.ErrChatFileUnavailable
-		}
-		// A file linked to another chat fails here, so it is never reused.
-		return chatstate.LinkFiles(ctx, tx, chatSnapshot.ID, []uuid.UUID{id}, p.chatLimits.MaxAttachmentsPerChat)
-	}, database.DefaultTXOptions().WithID("fork_cli_store_attachment"))
+	file, err := p.forkStoreFileOnce(ctx, id, chatSnapshot, storedName, mediaType, data)
 	if err != nil {
 		if m.files != nil {
 			m.files.give()
@@ -248,5 +221,5 @@ func (p *Server) forkCLIStoreAttachment(
 		Kind:      forkclitool.AttachmentKindFile,
 		State:     state,
 	})
-	return chattool.AttachmentMetadata{FileID: id, MediaType: file.Mimetype, Name: file.Name}, nil
+	return forkAttachmentMetadata(file), nil
 }
