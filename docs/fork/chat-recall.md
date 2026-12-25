@@ -26,12 +26,12 @@ curl -X PUT "$CODER_URL/api/v2/chats/fork/organizations/$ORGANIZATION_ID/recall"
   -d '{"ai_provider_id": "<provider ID>", "embedding_model": "<model name>"}'
 ```
 
-The server then indexes every existing chat of the organization, the most recently used first, and follows new messages within about five minutes.
-Changing the model indexes every chat again.
+The server then indexes the existing chats of the organization, the most recently used first, and follows new messages within about five minutes.
+Changing the model indexes the chats again.
 
 **Turn off** deletes the index of the organization.
 The chats themselves stay.
-With the API, a `GET` of the same URL returns the setting, or `null` while recall is off, and a `DELETE` turns recall off.
+With the API, a `GET` of the same URL returns the setting, or `{"settings": null}` while recall is off, and a `DELETE` turns recall off.
 
 ## See and remove what is stored
 
