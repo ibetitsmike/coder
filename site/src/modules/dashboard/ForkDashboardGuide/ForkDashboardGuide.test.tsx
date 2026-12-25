@@ -25,7 +25,9 @@ import {
 	MockDefaultOrganization,
 	MockOrganization2,
 	MockPermissions,
+	MockTemplate,
 	MockUserOwner,
+	MockWorkspace,
 } from "#/testHelpers/entities";
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
@@ -46,6 +48,16 @@ const workspacesPage = (
 
 type Respond = () => Response | Promise<Response>;
 
+/** A template of the second organization. */
+const MockTemplate2 = {
+	...MockTemplate,
+	id: "test-template-2",
+	name: "test-template-2",
+	display_name: "",
+	organization_id: MockOrganization2.id,
+	organization_name: MockOrganization2.name,
+};
+
 const setup = ({
 	guideId,
 	answer = "Synthetic answer.",
@@ -54,6 +66,7 @@ const setup = ({
 	workspaces = workspacesPage,
 	confirm = () => new HttpResponse(null, { status: 204 }),
 	chat = () => HttpResponse.json(MockChat),
+	workspace = () => HttpResponse.json(MockWorkspace),
 	pending,
 	route = "/",
 }: {
@@ -64,11 +77,12 @@ const setup = ({
 	workspaces?: React.ReactNode;
 	confirm?: Respond;
 	chat?: Respond;
+	workspace?: Respond;
 	pending?: Promise<void>;
 	route?: string;
 } = {}) => {
 	const requests: { organizationId: unknown; body: unknown }[] = [];
-	// The confirmations and chat requests the guide sent, in order.
+	// The confirmations and actions the guide sent, in order.
 	const actions: { path: string; body: unknown }[] = [];
 	const record =
 		(respond: Respond) =>
@@ -85,6 +99,11 @@ const setup = ({
 			record(confirm),
 		),
 		http.post("/api/v2/chats", record(chat)),
+		http.post("/api/v2/users/me/workspaces", record(workspace)),
+		// The server filters by organization, so the panel must too.
+		http.get("/api/v2/templates", () =>
+			HttpResponse.json([MockTemplate, MockTemplate2]),
+		),
 		http.get("/api/v2/experiments", () => HttpResponse.json(experiments)),
 		http.post(
 			"/api/v2/chats/fork/organizations/:organizationId/dashboard-guide/ask",
@@ -124,10 +143,12 @@ const setup = ({
 				{
 					path: "templates/:organization/:template/workspace",
 					element: (
-						<input
-							aria-label="Workspace name"
-							data-fork-dashboard-guide="workspace-name"
-						/>
+						<main>
+							<input
+								aria-label="Workspace name"
+								data-fork-dashboard-guide="workspace-name"
+							/>
+						</main>
 					),
 				},
 				{
@@ -244,8 +265,13 @@ describe("ForkDashboardGuide", () => {
 		await waitFor(() => expect(target).toHaveFocus());
 
 		await user.click(target);
+		// The panel has its own Workspace name field, so look in the page.
 		await waitFor(() =>
-			expect(screen.getByLabelText("Workspace name")).toHaveFocus(),
+			expect(
+				within(screen.getByRole("main")).getByRole("textbox", {
+					name: "Workspace name",
+				}),
+			).toHaveFocus(),
 		);
 	});
 
@@ -409,7 +435,9 @@ describe("ForkDashboardGuide", () => {
 	});
 });
 
-describe("ForkDashboardGuide start chat action", () => {
+type User = ReturnType<typeof userEvent.setup>;
+
+describe("ForkDashboardGuide actions", () => {
 	const confirmPath = (organizationId = MockDefaultOrganization.id) =>
 		`/api/v2/chats/fork/organizations/${organizationId}/dashboard-guide/confirm`;
 	const chatBody = (
@@ -420,39 +448,79 @@ describe("ForkDashboardGuide start chat action", () => {
 		content: [{ type: "text", text }],
 		client_type: "ui",
 	});
+	const workspacesPath = "/api/v2/users/me/workspaces";
 	const ChatList: React.FC = () => {
 		useInfiniteQuery(infiniteChats());
 		return <h1>Home</h1>;
 	};
 
-	/** Asks for start_chat, writes the message, and opens the review. */
-	const review = async (message: string, organization?: string) => {
-		const user = await askQuestion("How do I start a chat?");
-		const field = await screen.findByLabelText("Message");
+	const writeMessage = (message: string) => async (user: User) => {
+		await user.click(screen.getByLabelText("Message"));
+		await user.paste(message);
+	};
+	const chooseWorkspace =
+		(name: string, template = "Test Template (test-template)") =>
+		async (user: User) => {
+			await user.click(await screen.findByRole("radio", { name: template }));
+			await user.click(screen.getByLabelText("Workspace name"));
+			await user.paste(name);
+		};
+
+	/** What the rules both actions share need to know about each one. */
+	const kinds = {
+		start_chat: {
+			field: "Message",
+			fill: writeMessage("Once"),
+			path: "/api/v2/chats",
+			check: "Check your chats",
+			list: "/agents",
+		},
+		create_workspace: {
+			field: "Workspace name",
+			fill: chooseWorkspace("once"),
+			path: workspacesPath,
+			check: "Check your workspaces",
+			list: "/workspaces",
+		},
+	} as const;
+	/** Runs each row once for each action. */
+	const forEachKind = <R extends unknown[]>(rows: R[]) =>
+		(["start_chat", "create_workspace"] as const).flatMap((guideId) =>
+			rows.map((row): [keyof typeof kinds, ...R] => [guideId, ...row]),
+		);
+
+	/** Asks the guide, picks the organization, fills the form, and opens the review. */
+	const review = async (
+		fill: (user: User) => Promise<void>,
+		organization?: string,
+	) => {
+		const user = await askQuestion("How do I do it?");
+		const button = await screen.findByRole("button", { name: "Review" });
 		if (organization) {
 			await user.click(screen.getByRole("radio", { name: organization }));
 		}
-		await user.click(field);
-		await user.paste(message);
-		const button = screen.getByRole("button", { name: "Review" });
+		await fill(user);
 		await user.click(button);
 		const dialog = await screen.findByRole("dialog");
 		const confirm = within(dialog).getByRole("button", { name: "Confirm" });
 		return { user, button, dialog, confirm };
 	};
 
+	// The review must show the exact target the user confirms.
+	const texts = (dialog: HTMLElement, role: "term" | "definition") =>
+		within(dialog)
+			.getAllByRole(role)
+			.map((el) => el.textContent);
+
 	it("shows the organization and the whole message, then starts one chat", async () => {
 		const { actions } = setup({ guideId: "start_chat" });
 		const message = `Line one\n  indented line ${"x".repeat(2000)}`;
-		const { user, button, dialog, confirm } = await review(`  ${message}\n`);
+		const { user, button, dialog, confirm } = await review(
+			writeMessage(`  ${message}\n`),
+		);
 
-		// The review must show the exact target the user confirms.
-		const texts = (role: "term" | "definition") =>
-			within(dialog)
-				.getAllByRole(role)
-				.map((el) => el.textContent);
-		expect(texts("term")).toEqual(["Organization", "Message"]);
-		expect(texts("definition")).toEqual([
+		expect(texts(dialog, "term")).toEqual(["Organization", "Message"]);
+		expect(texts(dialog, "definition")).toEqual([
 			"My Organization (my-organization)",
 			message,
 		]);
@@ -474,7 +542,7 @@ describe("ForkDashboardGuide start chat action", () => {
 		withTwoOrganizations();
 		const { actions } = setup({ guideId: "start_chat" });
 		const { user, button, dialog, confirm } = await review(
-			"Reviewed",
+			writeMessage("Reviewed"),
 			"My Organization 2 (my-organization-2)",
 		);
 		fireEvent.change(screen.getByLabelText("Message"), {
@@ -505,21 +573,16 @@ describe("ForkDashboardGuide start chat action", () => {
 			}),
 		);
 		setup({ guideId: "start_chat", home: <ChatList /> });
-		const { user, confirm } = await review("Synthetic");
+		const { user, confirm } = await review(writeMessage("Synthetic"));
 		expect(listed).toBe(1);
 		await user.click(confirm);
 		await waitFor(() => expect(listed).toBe(2));
 	});
 
-	it.each<
-		[
-			string,
-			(
-				user: ReturnType<typeof userEvent.setup>,
-				confirm: HTMLElement,
-			) => Promise<void>,
-		]
-	>([
+	const presses: [
+		string,
+		(user: User, confirm: HTMLElement) => Promise<void>,
+	][] = [
 		["a double click", (user, confirm) => user.dblClick(confirm)],
 		[
 			"Enter and a click",
@@ -529,36 +592,34 @@ describe("ForkDashboardGuide start chat action", () => {
 				await user.click(confirm);
 			},
 		],
-	])("sends one confirmation and one chat on %s", async (_, press) => {
-		let release = () => {};
-		const held = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		const { actions } = setup({
-			guideId: "start_chat",
-			confirm: async () => {
-				await held;
-				return new HttpResponse(null, { status: 204 });
-			},
-		});
-		const { user, button, confirm } = await review("Once");
-		await press(user, confirm);
-		release();
+	];
+	it.each(forEachKind(presses))(
+		"%s: sends one confirmation and one action on %s",
+		async (guideId, _, press) => {
+			let release = () => {};
+			const held = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			const { actions } = setup({
+				guideId,
+				confirm: async () => {
+					await held;
+					return new HttpResponse(null, { status: 204 });
+				},
+			});
+			const { user, button, confirm } = await review(kinds[guideId].fill);
+			await press(user, confirm);
+			release();
 
-		await waitFor(() => expect(button).toHaveFocus());
-		expect(actions.map((a) => a.path)).toEqual([
-			confirmPath(),
-			"/api/v2/chats",
-		]);
-	});
+			await waitFor(() => expect(button).toHaveFocus());
+			expect(actions.map((a) => a.path)).toEqual([
+				confirmPath(),
+				kinds[guideId].path,
+			]);
+		},
+	);
 
-	it.each<
-		[
-			string,
-			(user: ReturnType<typeof userEvent.setup>) => Promise<void>,
-			boolean,
-		]
-	>([
+	const leaves: [string, (user: User) => Promise<void>, boolean][] = [
 		[
 			"Cancel",
 			(user) => user.click(screen.getByRole("button", { name: "Cancel" })),
@@ -581,21 +642,27 @@ describe("ForkDashboardGuide start chat action", () => {
 			},
 			true,
 		],
-	])("sends nothing after %s", async (_, leave, panelStays) => {
-		withTwoOrganizations();
-		const { actions } = setup({ guideId: "start_chat" });
-		const { user } = await review("Never sent");
-		await leave(user);
+	];
+	it.each(forEachKind(leaves))(
+		"%s: sends nothing after %s",
+		async (guideId, _, leave, panelStays) => {
+			withTwoOrganizations();
+			const { actions } = setup({ guideId });
+			const { user } = await review(kinds[guideId].fill);
+			await leave(user);
 
-		await waitFor(() =>
-			expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-		);
-		expect(actions).toEqual([]);
-		// Only the panel's own close button closes the panel.
-		expect(Boolean(screen.queryByLabelText("Message"))).toBe(panelStays);
-	});
+			await waitFor(() =>
+				expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+			);
+			expect(actions).toEqual([]);
+			// Only the panel's own close button closes the panel.
+			expect(Boolean(screen.queryByLabelText(kinds[guideId].field))).toBe(
+				panelStays,
+			);
+		},
+	);
 
-	it.each<[string, Respond, string]>([
+	const refusals: [string, Respond, string][] = [
 		[
 			"403",
 			() => HttpResponse.json({ message: "Forbidden." }, { status: 403 }),
@@ -607,51 +674,55 @@ describe("ForkDashboardGuide start chat action", () => {
 			"Unknown guide.",
 		],
 		["a network error", () => HttpResponse.error(), "Network Error"],
-	])(
-		"starts no chat when the confirmation fails with %s",
-		async (_, confirm, shown) => {
-			const { actions } = setup({ guideId: "start_chat", confirm });
-			const { user, button, confirm: press } = await review("Refused");
+	];
+	it.each(forEachKind(refusals))(
+		"%s: takes no action when the confirmation fails with %s",
+		async (guideId, _, confirm, shown) => {
+			const { actions } = setup({ guideId, confirm });
+			const {
+				user,
+				button,
+				confirm: press,
+			} = await review(kinds[guideId].fill);
 			await user.click(press);
 
 			await waitFor(() => expect(button).toHaveFocus());
 			expect(screen.getByRole("alert")).toHaveTextContent(shown);
-			expect(screen.queryByText(/may have started/)).not.toBeInTheDocument();
+			expect(screen.queryByText(/may (have started|exist)/)).toBeNull();
 			expect(actions.map((a) => a.path)).toEqual([confirmPath()]);
 		},
 	);
 
-	it.each<[string, Respond, boolean]>([
-		["a lost response", () => HttpResponse.error(), true],
+	const failures: [string, Respond, string, boolean][] = [
+		["a lost response", () => HttpResponse.error(), "Network Error", true],
 		[
 			"a server error",
 			() => HttpResponse.json({ message: "Internal error." }, { status: 500 }),
+			"Internal error.",
 			true,
 		],
 		[
 			"a refusal",
 			() => HttpResponse.json({ message: "No model." }, { status: 400 }),
+			"No model.",
 			false,
 		],
-	])(
-		"shows the error after %s and does not start the chat again",
-		async (_, chat, mayExist) => {
-			const { actions } = setup({ guideId: "start_chat", chat });
-			const { user, button, confirm } = await review("Failed");
+	];
+	it.each(forEachKind(failures))(
+		"%s: shows the error after %s and does not take the action again",
+		async (guideId, _, respond, shown, mayExist) => {
+			const { check, list, path, fill } = kinds[guideId];
+			const { actions } = setup({ guideId, chat: respond, workspace: respond });
+			const { user, button, confirm } = await review(fill);
 			await user.click(confirm);
 
 			await waitFor(() => expect(button).toHaveFocus());
-			expect(screen.getByRole("alert")).toBeInTheDocument();
-			const check = screen.queryByRole("link", { name: "Check your chats" });
-			expect(check?.getAttribute("href")).toBe(
-				mayExist ? "/agents" : undefined,
-			);
+			expect(screen.getByRole("alert")).toHaveTextContent(shown);
+			const link = screen.queryByRole("link", { name: check });
+			expect(link?.getAttribute("href")).toBe(mayExist ? list : undefined);
 			// A mutation retry would come after one second.
 			await new Promise((resolve) => setTimeout(resolve, 1100));
-			expect(actions.map((a) => a.path)).toEqual([
-				confirmPath(),
-				"/api/v2/chats",
-			]);
+			expect(actions.map((a) => a.path)).toEqual([confirmPath(), path]);
 		},
 	);
 
@@ -665,7 +736,6 @@ describe("ForkDashboardGuide start chat action", () => {
 	});
 
 	it.each<[ForkDashboardGuideID | undefined]>([
-		["create_workspace"],
 		["add_mcp_server"],
 		[undefined],
 	])("offers no action for the guide %s", async (guideId) => {
@@ -673,6 +743,246 @@ describe("ForkDashboardGuide start chat action", () => {
 		setup({ guideId, answer });
 		await askQuestion("How do I start a chat?");
 		await screen.findByText(answer);
-		expect(screen.queryByLabelText("Message")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
+	});
+
+	const workspaceLink = `/@${MockWorkspace.owner_name}/${MockWorkspace.name}`;
+	const createPage = () =>
+		screen.queryByRole("link", { name: "Use the template's create page" });
+
+	it("shows the organization, template and name, then creates one workspace", async () => {
+		const { actions } = setup({ guideId: "create_workspace" });
+		const { user, button, dialog, confirm } = await review(
+			chooseWorkspace("  my-workspace "),
+		);
+
+		expect(texts(dialog, "term")).toEqual([
+			"Organization",
+			"Template",
+			"Workspace name",
+		]);
+		expect(texts(dialog, "definition")).toEqual([
+			"My Organization (my-organization)",
+			"Test Template (test-template)",
+			"my-workspace",
+		]);
+		expect(actions).toEqual([]);
+
+		await user.click(confirm);
+		await waitFor(() => expect(button).toHaveFocus());
+		expect(actions).toEqual([
+			{
+				path: confirmPath(),
+				body: {
+					guide_id: "create_workspace",
+					template_id: MockTemplate.id,
+					name: "my-workspace",
+				},
+			},
+			{
+				path: workspacesPath,
+				body: { template_id: MockTemplate.id, name: "my-workspace" },
+			},
+		]);
+		expect(
+			screen.getByRole("link", { name: "Open the workspace" }),
+		).toHaveAttribute("href", workspaceLink);
+	});
+
+	it("confirms and sends the reviewed target, not a later edit", async () => {
+		withTwoOrganizations();
+		const { actions } = setup({ guideId: "create_workspace" });
+		const { user, button, dialog, confirm } = await review(
+			chooseWorkspace("reviewed", "test-template-2"),
+			"My Organization 2 (my-organization-2)",
+		);
+		fireEvent.change(screen.getByLabelText("Workspace name"), {
+			target: { value: "edited" },
+		});
+		expect(texts(dialog, "definition")).toEqual([
+			"My Organization 2 (my-organization-2)",
+			"test-template-2",
+			"reviewed",
+		]);
+
+		await user.click(confirm);
+		await waitFor(() => expect(button).toHaveFocus());
+		expect(actions).toEqual([
+			{
+				path: confirmPath(MockOrganization2.id),
+				body: {
+					guide_id: "create_workspace",
+					template_id: MockTemplate2.id,
+					name: "reviewed",
+				},
+			},
+			{
+				path: workspacesPath,
+				body: { template_id: MockTemplate2.id, name: "reviewed" },
+			},
+		]);
+	});
+
+	it("lists only the organization's templates and clears the choice on a switch", async () => {
+		withTwoOrganizations();
+		const { actions } = setup({ guideId: "create_workspace" });
+		const user = await askQuestion("How do I create a workspace?");
+		await chooseWorkspace("my-workspace")(user);
+		const button = screen.getByRole("button", { name: "Review" });
+		const choices = () =>
+			within(screen.getByRole("radiogroup", { name: "Template" }))
+				.getAllByRole("radio")
+				.map((radio) => [
+					radio.getAttribute("value"),
+					radio.getAttribute("aria-checked"),
+				]);
+		expect(choices()).toEqual([[MockTemplate.id, "true"]]);
+		expect(button).toBeEnabled();
+
+		await user.click(
+			screen.getByRole("radio", {
+				name: "My Organization 2 (my-organization-2)",
+			}),
+		);
+		await screen.findByRole("radio", { name: "test-template-2" });
+		expect(choices()).toEqual([[MockTemplate2.id, "false"]]);
+		expect(button).toBeDisabled();
+
+		await user.click(
+			screen.getByRole("radio", { name: "My Organization (my-organization)" }),
+		);
+		await screen.findByRole("radio", { name: "Test Template (test-template)" });
+		expect(choices()).toEqual([[MockTemplate.id, "false"]]);
+		expect(button).toBeDisabled();
+		expect(actions).toEqual([]);
+	});
+
+	it.each<[string, string, Respond]>([
+		[
+			"a required parameter",
+			"/api/v2/templateversions/:id/rich-parameters",
+			() => HttpResponse.json([{ name: "region", required: true }]),
+		],
+		[
+			"external auth it lacks",
+			"/api/v2/templateversions/:id/external-auth",
+			() =>
+				HttpResponse.json([
+					{ id: "github", optional: false, authenticated: false },
+				]),
+		],
+	])(
+		"links to the create page for a template with %s",
+		async (_, path, respond) => {
+			server.use(http.get(path, respond));
+			const { actions } = setup({ guideId: "create_workspace" });
+			const user = await askQuestion("How do I create a workspace?");
+			await chooseWorkspace("my-workspace")(user);
+
+			await waitFor(() =>
+				expect(createPage()?.getAttribute("href")).toMatch(
+					/\/test-template\/workspace$/,
+				),
+			);
+			expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
+			expect(actions).toEqual([]);
+		},
+	);
+
+	it.each([
+		"/api/v2/templateversions/:id/rich-parameters",
+		"/api/v2/templateversions/:id/external-auth",
+	])(
+		"shows the error and links to the create page when %s fails",
+		async (path) => {
+			server.use(
+				http.get(path, () =>
+					HttpResponse.json({ message: "Boom." }, { status: 500 }),
+				),
+			);
+			const { actions } = setup({ guideId: "create_workspace" });
+			const user = await askQuestion("How do I create a workspace?");
+			await chooseWorkspace("my-workspace")(user);
+
+			expect(await screen.findByRole("alert")).toHaveTextContent("Boom.");
+			expect(createPage()?.getAttribute("href")).toMatch(
+				/\/test-template\/workspace$/,
+			);
+			expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
+			expect(actions).toEqual([]);
+		},
+	);
+
+	it.each([
+		"/api/v2/templateversions/:id/rich-parameters",
+		"/api/v2/templateversions/:id/external-auth",
+	])("shows that it checks the template while %s loads", async (path) => {
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		server.use(
+			http.get(path, async () => {
+				await held;
+				return HttpResponse.json([]);
+			}),
+		);
+		setup({ guideId: "create_workspace" });
+		const user = await askQuestion("How do I create a workspace?");
+		await chooseWorkspace("my-workspace")(user);
+
+		await screen.findByText("Checking the template...");
+		const button = screen.getByRole("button", { name: "Review" });
+		expect(button).toBeDisabled();
+		release();
+		await waitFor(() => expect(button).toBeEnabled());
+		expect(screen.queryByText("Checking the template...")).toBeNull();
+	});
+
+	it.each<[string, number, string]>([
+		["a duplicate name", 409, "Workspace name already exists."],
+		["missing external auth", 403, "External authentication is required."],
+		["a missing parameter", 400, "Parameter region is required."],
+	])(
+		"shows the server message after the refusal of %s",
+		async (_, status, message) => {
+			const { actions } = setup({
+				guideId: "create_workspace",
+				workspace: () => HttpResponse.json({ message }, { status }),
+			});
+			const { user, button, confirm } = await review(
+				chooseWorkspace("my-workspace"),
+			);
+			await user.click(confirm);
+
+			await waitFor(() => expect(button).toHaveFocus());
+			expect(screen.getByRole("alert")).toHaveTextContent(message);
+			// The panel offers the create page, not a check for a lost one.
+			const links = within(screen.getByRole("complementary"))
+				.getAllByRole("link")
+				.map((link) => link.textContent);
+			expect(links).toContain("Use the template's create page");
+			expect(links).not.toContain("Check your workspaces");
+			expect(actions.map((a) => a.path)).toEqual([
+				confirmPath(),
+				workspacesPath,
+			]);
+		},
+	);
+
+	it("fills nothing from the answer", async () => {
+		const answer = 'Name it "prod" and use the template test-template.';
+		setup({ guideId: "create_workspace", answer });
+		await askQuestion("How do I create a workspace?");
+		await screen.findByText(answer);
+		await screen.findByRole("radio", { name: "Test Template (test-template)" });
+		expect(screen.getByLabelText("Workspace name")).toHaveValue("");
+		for (const radio of screen.getAllByRole("radio")) {
+			expect(radio).toHaveAttribute(
+				"aria-checked",
+				String(radio.getAttribute("value") === MockDefaultOrganization.id),
+			);
+		}
+		expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
 	});
 });

@@ -12,6 +12,8 @@ import {
 import { MockChat } from "#/testHelpers/chatEntities";
 import {
 	MockPermissions,
+	MockTemplate,
+	MockTemplateVersionParameter1,
 	MockUserOwner,
 	mockApiError,
 } from "#/testHelpers/entities";
@@ -352,5 +354,88 @@ export const ActionDone: Story = {
 	play: async () => {
 		await userEvent.click(await reviewChat());
 		await screen.findByRole("link", { name: "Open the chat" });
+	},
+};
+
+const answerWithWorkspace = () => {
+	answerWithGuide("create_workspace")();
+	spyOn(API, "getTemplates").mockResolvedValue([MockTemplate]);
+	spyOn(API, "getTemplateVersionRichParameters").mockResolvedValue([]);
+	spyOn(API, "getTemplateVersionExternalAuth").mockResolvedValue([]);
+};
+
+const fillWorkspace = async () => {
+	await ask("How do I create a workspace?");
+	await userEvent.click(
+		await screen.findByRole("radio", { name: "Test Template (test-template)" }),
+	);
+	await userEvent.type(
+		screen.getByLabelText("Workspace name"),
+		"synthetic-workspace",
+	);
+};
+
+const reviewWorkspace = async () => {
+	await fillWorkspace();
+	await userEvent.click(screen.getByRole("button", { name: "Review" }));
+	return screen.findByRole("button", { name: "Confirm" });
+};
+
+export const WorkspaceReview: Story = {
+	beforeEach: answerWithWorkspace,
+	play: async () => {
+		await reviewWorkspace();
+	},
+};
+
+export const WorkspaceNoTemplates: Story = {
+	beforeEach: () => {
+		answerWithWorkspace();
+		spyOn(API, "getTemplates").mockResolvedValue([]);
+	},
+	play: async () => {
+		await ask("How do I create a workspace?");
+		await screen.findByText("No templates you can use in this organization.");
+	},
+};
+
+/** The panel sends no parameter values, so it links to the create page. */
+export const WorkspaceNeedsCreatePage: Story = {
+	beforeEach: () => {
+		answerWithWorkspace();
+		spyOn(API, "getTemplateVersionRichParameters").mockResolvedValue([
+			{ ...MockTemplateVersionParameter1, required: true },
+		]);
+	},
+	play: async () => {
+		await fillWorkspace();
+		await screen.findByRole("link", { name: "Use the template's create page" });
+	},
+};
+
+export const WorkspaceRefused: Story = {
+	beforeEach: () => {
+		answerWithWorkspace();
+		spyOn(forkDashboardGuideApi, "confirm").mockResolvedValue();
+		spyOn(API, "createWorkspace").mockRejectedValue(
+			mockApiError({ message: "Workspace name already exists." }),
+		);
+	},
+	play: async () => {
+		await userEvent.click(await reviewWorkspace());
+		await screen.findByText("Workspace name already exists.");
+	},
+};
+
+/** The workspace request went out but its response was lost. */
+export const WorkspaceMayExist: Story = {
+	beforeEach: () => {
+		answerWithWorkspace();
+		spyOn(forkDashboardGuideApi, "confirm").mockResolvedValue();
+		spyOn(API, "createWorkspace").mockRejectedValue(new Error("Network Error"));
+	},
+	play: async () => {
+		await userEvent.click(await reviewWorkspace());
+		await screen.findByRole("link", { name: "Check your workspaces" });
 	},
 };

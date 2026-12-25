@@ -6,7 +6,7 @@ Like the other pages in `docs/fork`, it isn't in `docs/manifest.json`.
 The guide exists only with the `fork-dashboard-guide` experiment: start the server with `--experiments=fork-dashboard-guide` or add it to `CODER_EXPERIMENTS`.
 A fork experiment is not safe for production use and can change or be removed at any time.
 The guide is a prototype.
-It has an API and a dashboard panel, and the panel starts a chat only after you confirm its exact target.
+It has an API and a dashboard panel, and the panel starts a chat or creates a workspace only after you confirm its exact target.
 
 ## Ask a question
 
@@ -54,7 +54,7 @@ Leaving the guide's pages or closing the panel removes the outline.
 ## Start a chat from the panel
 
 When the answer names the chat guide, the panel also offers to start the chat for you.
-The other guides take no action from the panel yet.
+The MCP server guide takes no action from the panel yet.
 Pick the organization and type the first message.
 The organization starts on the one the panel asks, and the panel lists each organization by its unique name.
 The panel never fills the message from the answer.
@@ -77,6 +77,33 @@ When the chat request got no answer or a server error, the chat may exist anyway
 The dialog stays open while the request runs.
 The panel stays open when you move to another page, so the request finishes.
 Reloading or closing the tab can cut the request, and then the chat may or may not exist, so check Agents.
+
+## Create a workspace from the panel
+
+When the answer names the workspace guide, the panel also offers to create the workspace for you.
+Pick the organization, then a template of that organization, and type the workspace name.
+The panel lists only the current templates of the organization, each by its unique name.
+Switching the organization clears the template and closes the review.
+The panel never fills the name from the answer, and only the guide ID chooses the form.
+
+The panel creates a workspace only from a template that needs nothing more.
+When the template has a required parameter or external authentication you haven't linked, or the panel can't load them, "Review" stays disabled.
+The panel then links to the template's create page, where you fill those in.
+When the panel can't load them, it also shows the server's error.
+While the panel checks the template, it says so and "Review" stays disabled.
+
+"Review" opens a dialog that shows the organization, the template and the workspace name.
+As for a chat, the panel freezes that target, and "Cancel" or Escape sends nothing.
+"Confirm" sends `create_workspace` with `template_id` and `name` to the confirm endpoint below.
+Only when that answers 204 does the panel call `POST /api/v2/users/me/workspaces` with the same template and name.
+A second click or Enter while the request runs sends nothing more.
+After the workspace is created, the panel links to it.
+
+When the confirmation fails, the panel shows the error and creates nothing.
+When workspace creation refuses the workspace, for example for a duplicate name, missing external authentication or a missing parameter, the panel shows the server's message and links to the template's create page.
+It doesn't try again.
+When the request got no answer or a server error, the workspace may exist anyway, so the panel links to your workspaces.
+A workspace name is unique for its owner, so trying again with the same name can't create a second workspace.
 
 ## Confirm an action
 

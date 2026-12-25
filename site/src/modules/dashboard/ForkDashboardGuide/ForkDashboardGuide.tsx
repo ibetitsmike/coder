@@ -383,12 +383,16 @@ const ForkDashboardGuidePanel: React.FC = () => {
 							>
 								Show me
 							</Button>
-							{organization && guideId === "start_chat" && (
-								<ForkDashboardGuideAction
-									organizations={memberOrganizations}
-									defaultOrganizationId={organization.id}
-								/>
-							)}
+							{organization &&
+								(guideId === "start_chat" ||
+									guideId === "create_workspace") && (
+									<ForkDashboardGuideAction
+										key={guideId}
+										guideId={guideId}
+										organizations={memberOrganizations}
+										defaultOrganizationId={organization.id}
+									/>
+								)}
 						</div>
 					)}
 					<p role="status" className="m-0 text-content-secondary">
