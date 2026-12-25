@@ -302,6 +302,19 @@ export const ActionReview: Story = {
 	},
 };
 
+/** The dialog stays open with its buttons disabled while the request runs. */
+export const ActionPending: Story = {
+	beforeEach: () => {
+		answerWithGuide("start_chat")();
+		spyOn(forkDashboardGuideApi, "confirm").mockReturnValue(
+			new Promise(() => {}),
+		);
+	},
+	play: async () => {
+		await userEvent.click(await reviewChat());
+	},
+};
+
 export const ActionDenied: Story = {
 	beforeEach: () => {
 		answerWithGuide("start_chat")();
