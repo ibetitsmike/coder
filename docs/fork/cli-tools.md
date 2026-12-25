@@ -18,6 +18,10 @@ In a bash turn, the model gets at most these tools:
 | `attach_file`                | Sends a workspace file to the user, or shows the model an image a command rendered.    |
 | The provider's computer tool | Stays a tool of its own when the provider runs one for the chat.                       |
 
+The `description` is the label of the call in the chat.
+For clients that don't know `bash`, such as an older mobile app, the server also sends it as `model_intent` in the call's `args`.
+The stored message and the model's view don't have that field.
+
 Every other tool the chat can use is a `coder tool` command that the model runs inside `bash`.
 The chat keeps the same tools as before: agent rules, plan mode, read-only agents and denied tools decide what `coder tool list` lists.
 The `execute` tool becomes `bash`, and its `run_in_background` becomes `async_after_ms` 0.

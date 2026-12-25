@@ -305,3 +305,25 @@ func TestTranscriptMessageVersionedParts(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(data), sentinel)
 }
+
+// The label that clients get for a bash call repeats its description, so a
+// transcript leaves it out.
+func TestTranscriptMessageBashArgs(t *testing.T) {
+	t.Parallel()
+
+	const args = `{"command":"ls","description":"List the files"}`
+	content, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{
+		codersdk.ChatMessageToolCall("call", "bash", json.RawMessage(args)),
+	})
+	require.NoError(t, err)
+	message, ok := transcriptMessage(database.ChatMessage{
+		ID:             1,
+		Role:           database.ChatMessageRoleAssistant,
+		Visibility:     database.ChatMessageVisibilityBoth,
+		Content:        content,
+		ContentVersion: chatprompt.CurrentContentVersion,
+	}, nil, nil, maxTranscriptPartBytes, false)
+	require.True(t, ok)
+	require.Len(t, message.Parts, 1)
+	require.JSONEq(t, args, string(message.Parts[0].Args))
+}
