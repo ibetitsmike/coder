@@ -165,8 +165,8 @@ func TestForkCLIScriptSecretAnswers(t *testing.T) {
 
 // TestForkCLIScriptSecretAnswersStoreNoFile runs a bash turn whose chat
 // holds a secret answer. It stores no chat file: the attach_file of a
-// script and the attach_file the model sees do not run and return the
-// same note, and the calls of a script run with the file guard on their
+// script fails with the withheld note, the attach_file the model sees does
+// not run, and the calls of a script run with the file guard on their
 // context.
 func TestForkCLIScriptSecretAnswersStoreNoFile(t *testing.T) {
 	t.Parallel()
