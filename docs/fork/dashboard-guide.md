@@ -54,7 +54,8 @@ Leaving the guide's pages or closing the panel removes the outline.
 ## Confirm an action
 
 `POST /api/v2/chats/fork/organizations/{organization}/dashboard-guide/confirm` checks and records that the user confirmed one guide action and its exact target.
-It takes no action. The dashboard then takes the action through its usual endpoint, which checks permissions again and writes its own audit entry for the action.
+It takes no action.
+The dashboard then takes the action through its usual endpoint, which checks permissions again and writes its own audit entry for the action.
 It answers 204 when the user may take the action now, and 403 when the user may not.
 
 | `guide_id`         | Target                                          | What the server checks                                                                     |
@@ -63,16 +64,25 @@ It answers 204 when the user may take the action now, and 403 when the user may 
 | `start_chat`       | The organization                                | Membership of the organization and create a chat in it                                     |
 | `add_mcp_server`   | The server display `name` and its http(s) `url` | Create an MCP server configuration in the organization                                     |
 
+The guide adds only an MCP server whose `url` is an http(s) origin followed by `/mcp` or `/sse`.
+A `url` with credentials, a query, a fragment, an encoded path or another path gives 400.
+The dashboard adds such a server with no authentication.
+Add other servers, and servers that need authentication, on the MCP servers page.
+
 The server checks the permission on every request, so a role removed after the page loaded denies the action.
 A template of another organization or a deprecated template gives 400.
 A server name of more than 256 characters or with a control character gives 400.
+A server `url` of more than 2048 bytes gives 400, so a very long host stays out of the audit log.
 As in chat creation, a site owner who is not a member of the organization gets 403 for `start_chat`.
 Each confirmation of a catalog guide, allowed, denied or invalid, writes an audit entry for the organization.
 Its additional fields hold `fork_resource` `dashboard_guide_confirmation`, the guide ID as `operation`, the target name as `resource_name` and, in `details`, `executed` `false` and the template or the server URL origin.
 A name enters the entry only after it passed validation, so a refused name stays out of the audit log.
-The entry never means the action ran. Look for the action's own audit entry, such as the workspace build or the MCP server configuration, to see whether it ran.
+The entry never means the action ran.
+Look for the action's own audit entry, such as the workspace build or the MCP server configuration, to see whether it ran.
 The request takes no form values such as parameters, headers or tokens.
 The path, query and fragment of a server URL can carry a secret, so the audit keeps only its scheme, host and port.
+The MCP server endpoint audits the whole URL it adds.
+The URL rule above keeps secrets out of that entry.
 
 ### Limits
 
@@ -83,3 +93,5 @@ A client can send the same confirmation again, or call the action's endpoint wit
 Each start of a chat creates a new chat, so a repeated start gives a second chat.
 The confirmation is a contract of the dashboard: the user sees and accepts the exact target before the dashboard takes the action.
 It adds no permission, because the action's endpoint checks the user's roles again when it runs.
+The host of a server URL is still logged, in both entries.
+The guide does not block private or local hosts.

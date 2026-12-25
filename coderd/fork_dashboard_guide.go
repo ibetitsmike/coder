@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -120,6 +121,14 @@ func forkDashboardGuideRequireMember(ctx context.Context, rw http.ResponseWriter
 // confirmation records.
 const forkDashboardGuideMaxServerNameRunes = 256
 
+// forkDashboardGuideMaxServerURLBytes keeps a very long host out of the
+// audit entry. The MCP server endpoint has no limit of its own.
+const forkDashboardGuideMaxServerURLBytes = 2048
+
+// forkDashboardGuideMCPPaths are the only URL paths of a server that the
+// guide adds: the usual Streamable HTTP and SSE endpoints.
+var forkDashboardGuideMCPPaths = []string{"/mcp", "/sse"}
+
 // @Summary Confirm a dashboard guide action
 // @ID confirm-a-dashboard-guide-action
 // @Description Checks the user's current permissions for a guide action the user confirmed, and audits the confirmation. It takes no action: the dashboard then takes it through the action's own endpoint.
@@ -202,6 +211,10 @@ func (api *API) postForkDashboardGuideConfirm(rw http.ResponseWriter, r *http.Re
 			return
 		}
 		fa.target(org, uuid.Nil, name)
+		if len(req.URL) > forkDashboardGuideMaxServerURLBytes {
+			writeForkDashboardGuideInvalid(ctx, rw, "url", "Use a URL of at most 2048 bytes.")
+			return
+		}
 		serverURL, err := url.Parse(req.URL)
 		if err != nil || (serverURL.Scheme != "http" && serverURL.Scheme != "https") || serverURL.Host == "" {
 			writeForkDashboardGuideInvalid(ctx, rw, "url", "Use an http or https URL.")
@@ -210,6 +223,13 @@ func (api *API) postForkDashboardGuideConfirm(rw http.ResponseWriter, r *http.Re
 		// Any part of the URL after the host may carry a secret, so the audit
 		// keeps only the origin.
 		fa.detail("url_origin", (&url.URL{Scheme: serverURL.Scheme, Host: serverURL.Host}).String())
+		// The MCP server endpoint audits the whole URL, so the guide takes
+		// only an origin and a fixed path, which carry no secret.
+		if serverURL.User != nil || serverURL.Opaque != "" || strings.ContainsAny(req.URL, "?#") ||
+			serverURL.RawPath != "" || !slices.Contains(forkDashboardGuideMCPPaths, serverURL.Path) {
+			writeForkDashboardGuideInvalid(ctx, rw, "url", "The guide adds only an origin followed by /mcp or /sse, without credentials, query or fragment. Add other servers on the MCP servers page.")
+			return
+		}
 		if !api.Authorize(r, policy.ActionCreate, rbac.ResourceMCPServerConfig.InOrg(org.ID)) {
 			httpapi.Forbidden(rw)
 			return
