@@ -38,6 +38,10 @@ const (
 	// recallVectorWeight is the share of the meaning in the score of an
 	// excerpt. Keywords have the rest, and all of it without a vector.
 	recallVectorWeight = 0.7
+	// recallRecencyBonus is about what the newest excerpt gets on top of its
+	// score. Older ones get less, by rank. Of two similar excerpts the newer
+	// one comes first, because it may correct the other.
+	recallRecencyBonus = 0.1
 	// The usual BM25 parameters.
 	recallBM25K1 = 1.2
 	recallBM25B  = 0.75
@@ -52,6 +56,7 @@ type recallCandidate struct {
 	id        int64
 	chatID    uuid.UUID
 	session   time.Time
+	startedAt time.Time
 	cosine    float64
 	termCount []int
 	words     int
@@ -112,7 +117,7 @@ func (p *Server) searchRecall(ctx context.Context, chat database.Chat, query str
 				(chunk.MessageIds[0] <= afterMessage || chunk.MessageIds[len(chunk.MessageIds)-1] >= beforeMessage) {
 				continue
 			}
-			candidate := recallCandidate{id: chunk.ID, chatID: chunk.ChatID, session: chunk.SessionStartedAt}
+			candidate := recallCandidate{id: chunk.ID, chatID: chunk.ChatID, session: chunk.SessionStartedAt, startedAt: chunk.StartedAt}
 			candidate.termCount, candidate.words = countRecallTerms(chunk.Content, terms)
 			if chunk.EmbeddingModel == settings.EmbeddingModel {
 				candidate.cosine = recallCosine(vector, decodeRecallVector(chunk.Embedding))
@@ -151,7 +156,7 @@ func (p *Server) embedRecallQuery(ctx context.Context, chat database.Chat, setti
 
 // scoreRecallCandidates scores every candidate by meaning and by keyword. The
 // keyword score is BM25, divided by the best one so that both have the same
-// range.
+// range. Candidates that match get a bonus for being recent.
 func scoreRecallCandidates(candidates []recallCandidate, terms int, vectorWeight float64) {
 	if len(candidates) == 0 {
 		return
@@ -187,6 +192,16 @@ func scoreRecallCandidates(candidates []recallCandidate, terms int, vectorWeight
 			c.score /= best
 		}
 		c.score = vectorWeight*c.cosine + (1-vectorWeight)*c.score
+	}
+	byAge := make([]int, len(candidates))
+	for i := range byAge {
+		byAge[i] = i
+	}
+	slices.SortStableFunc(byAge, func(a, b int) int { return candidates[a].startedAt.Compare(candidates[b].startedAt) })
+	for rank, i := range byAge {
+		if candidates[i].score > 0 {
+			candidates[i].score += recallRecencyBonus * float64(rank) / total
+		}
 	}
 }
 
@@ -237,24 +252,13 @@ func loadRecallHits(ctx context.Context, fdb forkdb.Store, chat database.Chat, c
 	return hits, nil
 }
 
-// selectRecallHits takes the excerpts in order, each with a later one on the
-// same subject and those around it, until the next one does not fit. The later
-// one may correct the hit, although it fits the query less.
+// selectRecallHits takes the excerpts in order, each with those around it,
+// until the next one does not fit.
 func selectRecallHits(order []int, around func(int) []int64, byID map[int64]forkdb.ChatRecallChunk, maxBytes int) []forkdb.ChatRecallChunk {
-	pool := make([]forkdb.ChatRecallChunk, 0, len(order))
-	for _, i := range order {
-		if chunk, ok := byID[around(i)[0]]; ok {
-			pool = append(pool, chunk)
-		}
-	}
 	var hits []forkdb.ChatRecallChunk
 	taken := map[int64]bool{}
 	for _, i := range order {
-		ids := around(i)
-		if later, ok := laterOnSubject(byID[ids[0]], pool); ok {
-			ids = slices.Insert(ids, 1, later)
-		}
-		for _, id := range ids {
+		for _, id := range around(i) {
 			chunk, ok := byID[id]
 			if !ok || taken[id] {
 				continue
@@ -269,23 +273,6 @@ func selectRecallHits(order []int, around func(int) []int64, byID map[int64]fork
 		}
 	}
 	return hits
-}
-
-// laterOnSubject returns the excerpt of pool that is closest to hit in
-// meaning among those that came after it.
-func laterOnSubject(hit forkdb.ChatRecallChunk, pool []forkdb.ChatRecallChunk) (int64, bool) {
-	var id int64
-	closest := 1 - recallTopicDistance
-	vector := decodeRecallVector(hit.Embedding)
-	for _, chunk := range pool {
-		if chunk.EmbeddingModel != hit.EmbeddingModel || !chunk.StartedAt.After(hit.EndedAt) {
-			continue
-		}
-		if cosine := recallCosine(vector, decodeRecallVector(chunk.Embedding)); cosine >= closest {
-			id, closest = chunk.ID, cosine
-		}
-	}
-	return id, id != 0
 }
 
 // recallStopWords are frequent English words that say nothing about a

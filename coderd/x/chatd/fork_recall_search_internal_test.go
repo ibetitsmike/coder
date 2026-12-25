@@ -143,17 +143,17 @@ func TestSearchRecall(t *testing.T) {
 		require.Equal(t, []string{"boat with an anchor"}, f.search(ctx, t, current, "anchor", 1<<20))
 	})
 
-	t.Run("WithALaterOneOnTheSameSubject", func(t *testing.T) {
+	t.Run("TheNewerOfTwoAlikeFirst", func(t *testing.T) {
 		t.Parallel()
 		ctx := chatdTestContext(t)
 		f := newRecallFixture(t)
 		f.enable(ctx, t, recallTestModel)
 		current, chat := f.chat(t, database.Chat{}), f.chat(t, database.Chat{})
 		f.excerpt(ctx, t, chat.ID, 1, "boat with an anchor of steel")
-		f.excerpt(ctx, t, chat.ID, 0, "boat with an anchor and a very long mast")
-		f.excerpt(ctx, t, chat.ID, 2, "boat now has none")
-		f.excerpt(ctx, t, chat.ID, 3, "cat and anchor")
-		require.Equal(t, []string{"boat with an anchor of steel", "boat now has none"}, f.search(ctx, t, current, "boat anchor steel", 300))
+		f.excerpt(ctx, t, chat.ID, 2, "boat with a mast of pine")
+		f.excerpt(ctx, t, chat.ID, 3, "boat with a mast of iron")
+		require.Equal(t, []string{"boat with a mast of iron"}, f.search(ctx, t, current, "boat mast", 200))
+		require.Equal(t, []string{"boat with an anchor of steel"}, f.search(ctx, t, current, "boat anchor steel", 200), "a better match comes before a newer one")
 	})
 
 	t.Run("WithTheTextAroundAHit", func(t *testing.T) {

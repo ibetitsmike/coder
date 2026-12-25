@@ -55,7 +55,7 @@ A top-level chat gets excerpts of the same user's earlier chats in the same orga
 - With the `recall_memory` tool, the agent can search for something else at any time.
 
 The search combines meaning and keywords.
-It adds a later excerpt on the same subject to each match, because the later one can correct it, and it tells the agent that the newer one counts.
+Of two similar excerpts it prefers the newer one, because it can correct the older one, and it tells the agent that the newer one counts.
 An agent can still take an outdated excerpt for the current state.
 
 The excerpts add to the cost of a chat, and their text goes to the provider of the chat's model.
