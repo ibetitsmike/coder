@@ -121,6 +121,10 @@ func forkDashboardGuideRequireMember(ctx context.Context, rw http.ResponseWriter
 // confirmation records.
 const forkDashboardGuideMaxServerNameRunes = 256
 
+// forkDashboardGuideMaxServerURLBytes keeps a very long host out of the
+// audit entry. The MCP server endpoint has no limit of its own.
+const forkDashboardGuideMaxServerURLBytes = 2048
+
 // forkDashboardGuideMCPPaths are the only URL paths of a server that the
 // guide adds: the usual Streamable HTTP and SSE endpoints.
 var forkDashboardGuideMCPPaths = []string{"/mcp", "/sse"}
@@ -207,6 +211,10 @@ func (api *API) postForkDashboardGuideConfirm(rw http.ResponseWriter, r *http.Re
 			return
 		}
 		fa.target(org, uuid.Nil, name)
+		if len(req.URL) > forkDashboardGuideMaxServerURLBytes {
+			writeForkDashboardGuideInvalid(ctx, rw, "url", "Use a URL of at most 2048 bytes.")
+			return
+		}
 		serverURL, err := url.Parse(req.URL)
 		if err != nil || (serverURL.Scheme != "http" && serverURL.Scheme != "https") || serverURL.Host == "" {
 			writeForkDashboardGuideInvalid(ctx, rw, "url", "Use an http or https URL.")

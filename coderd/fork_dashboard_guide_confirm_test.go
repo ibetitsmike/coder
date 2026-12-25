@@ -258,6 +258,27 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		}
 	})
 
+	t.Run("RefusesLongServerURL", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, _, auditor, owner := setup(t, codersdk.ExperimentForkDashboardGuide)
+
+		// A host of many kilobytes must not enter the audit as the origin.
+		longURL := "https://" + strings.Repeat("synthetic-host.", 200) + "example.com/mcp"
+		sdkErr := requireSDKError(t, client.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+			GuideID: codersdk.ForkDashboardGuideAddMCPServer,
+			Name:    "Docs",
+			URL:     longURL,
+		}), http.StatusBadRequest)
+		require.Len(t, sdkErr.Validations, 1)
+		require.Equal(t, "url", sdkErr.Validations[0].Field)
+
+		entries := forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_confirmation")
+		require.Len(t, entries, 1)
+		require.NotContains(t, entries[0].Details, "url_origin")
+		require.NotContains(t, string(entries[0].Log.AdditionalFields), "synthetic")
+	})
+
 	t.Run("AuditsOnlyKnownFields", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)

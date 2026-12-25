@@ -71,6 +71,7 @@ Add other servers, and servers that need authentication, on the MCP servers page
 The server checks the permission on every request, so a role removed after the page loaded denies the action.
 A template of another organization or a deprecated template gives 400.
 A server name of more than 256 characters or with a control character gives 400.
+A server `url` of more than 2048 bytes gives 400, so a very long host stays out of the audit log.
 As in chat creation, a site owner who is not a member of the organization gets 403 for `start_chat`.
 Each confirmation of a catalog guide, allowed, denied or invalid, writes an audit entry for the organization.
 Its additional fields hold `fork_resource` `dashboard_guide_confirmation`, the guide ID as `operation`, the target name as `resource_name` and, in `details`, `executed` `false` and the template or the server URL origin.
