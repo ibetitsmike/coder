@@ -472,6 +472,26 @@ type ChatPluginPack struct {
 	CreatedAt      time.Time `db:"created_at" json:"created_at"`
 }
 
+type ChatRecallChunk struct {
+	ID               int64     `db:"id" json:"id"`
+	ChatID           uuid.UUID `db:"chat_id" json:"chat_id"`
+	MessageIds       []int64   `db:"message_ids" json:"message_ids"`
+	FirstPiece       int32     `db:"first_piece" json:"first_piece"`
+	SessionStartedAt time.Time `db:"session_started_at" json:"session_started_at"`
+	StartedAt        time.Time `db:"started_at" json:"started_at"`
+	EndedAt          time.Time `db:"ended_at" json:"ended_at"`
+	Content          string    `db:"content" json:"content"`
+	Embedding        []byte    `db:"embedding" json:"embedding"`
+	EmbeddingModel   string    `db:"embedding_model" json:"embedding_model"`
+}
+
+type ChatRecallSetting struct {
+	OrganizationID uuid.UUID `db:"organization_id" json:"organization_id"`
+	AIProviderID   uuid.UUID `db:"ai_provider_id" json:"ai_provider_id"`
+	EmbeddingModel string    `db:"embedding_model" json:"embedding_model"`
+	UpdatedAt      time.Time `db:"updated_at" json:"updated_at"`
+}
+
 // Answers the user gave to secret ask_user_question calls of descendant chats. Tools of the asking chat read them; they are never written to chat messages.
 type ChatSecretAnswer struct {
 	ChatID     uuid.UUID `db:"chat_id" json:"chat_id"`

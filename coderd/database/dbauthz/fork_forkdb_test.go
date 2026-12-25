@@ -370,6 +370,103 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().SearchChatHistory(gomock.Any(), arg).Return(rows, nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(rows)
 		},
+		"ClaimDueChatRecallCursor": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			arg := testutil.Fake(t, faker, forkdb.ClaimDueChatRecallCursorParams{})
+			row := testutil.Fake(t, faker, forkdb.ClaimDueChatRecallCursorRow{})
+			fdb.EXPECT().ClaimDueChatRecallCursor(gomock.Any(), arg).Return(row, nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceChat, policy.ActionUpdate).Returns(row)
+		},
+		"DeleteChatRecallChunk": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := testutil.Fake(t, faker, forkdb.DeleteChatRecallChunkParams{ChatID: chat.ID})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().DeleteChatRecallChunk(gomock.Any(), arg).Return(nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns()
+		},
+		"DeleteChatRecallChunksByOrganizationID": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			organizationID := uuid.New()
+			fdb.EXPECT().DeleteChatRecallChunksByOrganizationID(gomock.Any(), organizationID).Return(nil).AnyTimes()
+			check.Args(organizationID).Asserts(rbac.ResourceChatModelConfig.InOrg(organizationID), policy.ActionUpdate).Returns()
+		},
+		"DeleteChatRecallSettings": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			organizationID := uuid.New()
+			fdb.EXPECT().DeleteChatRecallSettings(gomock.Any(), organizationID).Return(nil).AnyTimes()
+			check.Args(organizationID).Asserts(rbac.ResourceChatModelConfig.InOrg(organizationID), policy.ActionUpdate).Returns()
+		},
+		"DeleteStaleChatRecallChunks": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := testutil.Fake(t, faker, forkdb.DeleteStaleChatRecallChunksParams{ChatID: chat.ID})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().DeleteStaleChatRecallChunks(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
+		},
+		"EnsureChatRecallCursors": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			arg := dbtime.Now()
+			fdb.EXPECT().EnsureChatRecallCursors(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceChat, policy.ActionUpdate).Returns(int64(1))
+		},
+		"FailChatRecallPass": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := testutil.Fake(t, faker, forkdb.FailChatRecallPassParams{ChatID: chat.ID})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().FailChatRecallPass(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
+		},
+		"FinishChatRecallPass": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := testutil.Fake(t, faker, forkdb.FinishChatRecallPassParams{ChatID: chat.ID})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().FinishChatRecallPass(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
+		},
+		"GetChatRecallChunksByChatID": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			rows := []forkdb.ChatRecallChunk{testutil.Fake(t, faker, forkdb.ChatRecallChunk{})}
+			fdb.EXPECT().GetChatRecallChunksByChatID(gomock.Any(), chat.ID).Return(rows, nil).AnyTimes()
+			check.Args(chat.ID).Asserts(chat, policy.ActionRead).Returns(rows)
+		},
+		"GetChatRecallSettings": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			organizationID := uuid.New()
+			row := testutil.Fake(t, faker, forkdb.ChatRecallSetting{})
+			fdb.EXPECT().GetChatRecallSettings(gomock.Any(), organizationID).Return(row, nil).AnyTimes()
+			check.Args(organizationID).Asserts(rbac.ResourceChatModelConfig.InOrg(organizationID), policy.ActionRead).Returns(row)
+		},
+		"GetChatWakeupPromptsByChatID": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			rows := []string{"check the deploy"}
+			fdb.EXPECT().GetChatWakeupPromptsByChatID(gomock.Any(), chat.ID).Return(rows, nil).AnyTimes()
+			check.Args(chat.ID).Asserts(chat, policy.ActionRead).Returns(rows)
+		},
+		"GetLastChatRecallChunk": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			row := testutil.Fake(t, faker, forkdb.ChatRecallChunk{})
+			fdb.EXPECT().GetLastChatRecallChunk(gomock.Any(), chat.ID).Return(row, nil).AnyTimes()
+			check.Args(chat.ID).Asserts(chat, policy.ActionRead).Returns(row)
+		},
+		"InsertChatRecallChunk": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := testutil.Fake(t, faker, forkdb.InsertChatRecallChunkParams{ChatID: chat.ID})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().InsertChatRecallChunk(gomock.Any(), arg).Return(nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns()
+		},
+		"RenewChatRecallLease": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := testutil.Fake(t, faker, forkdb.RenewChatRecallLeaseParams{ChatID: chat.ID})
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().RenewChatRecallLease(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns(int64(1))
+		},
+		"UpsertChatRecallSettings": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			organizationID := uuid.New()
+			arg := testutil.Fake(t, faker, forkdb.UpsertChatRecallSettingsParams{OrganizationID: organizationID})
+			row := testutil.Fake(t, faker, forkdb.ChatRecallSetting{})
+			fdb.EXPECT().UpsertChatRecallSettings(gomock.Any(), arg).Return(row, nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceChatModelConfig.InOrg(organizationID), policy.ActionUpdate).Returns(row)
+		},
 		"ListChatNotes": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			rows := []forkdb.ListChatNotesRow{{Path: "checkpoint.md", Bytes: 4, UpdatedAt: dbtime.Now()}}
