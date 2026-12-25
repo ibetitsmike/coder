@@ -1670,6 +1670,125 @@ You can read a file you uploaded, or a file attached to a chat you can read.
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 
+## Get organization chat recall setting
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/recall \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/organizations/{organization}/recall`
+
+### Parameters
+
+| Name           | In   | Type         | Required | Description     |
+|----------------|------|--------------|----------|-----------------|
+| `organization` | path | string(uuid) | true     | Organization ID |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "settings": {
+    "ai_provider_id": "5a3b8ff9-20e7-4c37-ba1a-5b433e355819",
+    "embedding_model": "string"
+  }
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                       |
+|--------|---------------------------------------------------------|-------------|--------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkChatRecall](schemas.md#codersdkforkchatrecall) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Update organization chat recall setting
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X PUT http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/recall \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`PUT /api/v2/chats/fork/organizations/{organization}/recall`
+
+> Body parameter
+
+```json
+{
+  "ai_provider_id": "5a3b8ff9-20e7-4c37-ba1a-5b433e355819",
+  "embedding_model": "string"
+}
+```
+
+### Parameters
+
+| Name           | In   | Type                                                                         | Required | Description     |
+|----------------|------|------------------------------------------------------------------------------|----------|-----------------|
+| `organization` | path | string(uuid)                                                                 | true     | Organization ID |
+| `body`         | body | [codersdk.ForkChatRecallSettings](schemas.md#codersdkforkchatrecallsettings) | true     | Request body    |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "settings": {
+    "ai_provider_id": "5a3b8ff9-20e7-4c37-ba1a-5b433e355819",
+    "embedding_model": "string"
+  }
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                       |
+|--------|---------------------------------------------------------|-------------|--------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkChatRecall](schemas.md#codersdkforkchatrecall) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Turn off organization chat recall
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X DELETE http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/recall \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`DELETE /api/v2/chats/fork/organizations/{organization}/recall`
+
+Deletes the recall index of the organization. The chats stay.
+
+### Parameters
+
+| Name           | In   | Type         | Required | Description     |
+|----------------|------|--------------|----------|-----------------|
+| `organization` | path | string(uuid) | true     | Organization ID |
+
+### Responses
+
+| Status | Meaning                                                         | Description | Schema |
+|--------|-----------------------------------------------------------------|-------------|--------|
+| 204    | [No Content](https://tools.ietf.org/html/rfc7231#section-6.3.5) | No Content  |        |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
 ## Get organization subagent limits
 
 ### Code samples

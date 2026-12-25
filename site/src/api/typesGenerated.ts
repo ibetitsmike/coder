@@ -6994,6 +6994,7 @@ export type Experiment =
 	| "example"
 	| "fork-apns-push"
 	| "fork-agent-definitions"
+	| "fork-chat-recall"
 	| "fork-chat-scratch"
 	| "fork-chat-todos"
 	| "fork-chat-wakeups"
@@ -7102,6 +7103,7 @@ export const Experiments: Experiment[] = [
 	"example",
 	"fork-apns-push",
 	"fork-agent-definitions",
+	"fork-chat-recall",
 	"fork-chat-scratch",
 	"fork-chat-todos",
 	"fork-chat-wakeups",
@@ -8259,6 +8261,35 @@ export interface ForkChatFamilyCapacity {
 	 * full.
 	 */
 	readonly waiting_for_capacity: readonly string[];
+}
+
+// From codersdk/fork_chat_recall.go
+/**
+ * ForkChatRecall is whether and how an organization indexes its chats.
+ */
+export interface ForkChatRecall {
+	/**
+	 * Settings is null while recall is off, which is the default.
+	 */
+	readonly settings: ForkChatRecallSettings | null;
+}
+
+// From codersdk/fork_chat_recall.go
+/**
+ * ForkChatRecallSettings is the embedding model that indexes the chats of an
+ * organization for recall.
+ */
+export interface ForkChatRecallSettings {
+	/**
+	 * AIProviderID is the AI provider that serves the model. It must have the
+	 * OpenAI API.
+	 */
+	readonly ai_provider_id: string;
+	/**
+	 * EmbeddingModel is the name of the model at the provider. Changing it
+	 * indexes every chat again.
+	 */
+	readonly embedding_model: string;
 }
 
 // From codersdk/fork_dashboard_guide.go

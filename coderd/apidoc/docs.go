@@ -7504,6 +7504,114 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v2/chats/fork/organizations/{organization}/recall": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Get organization chat recall setting",
+                "operationId": "get-organization-chat-recall-setting",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkChatRecall"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            },
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Update organization chat recall setting",
+                "operationId": "update-organization-chat-recall-setting",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Request body",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkChatRecallSettings"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkChatRecall"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            },
+            "delete": {
+                "description": "Deletes the recall index of the organization. The chats stay.",
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Turn off organization chat recall",
+                "operationId": "turn-off-organization-chat-recall",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            }
+        },
         "/api/v2/chats/fork/organizations/{organization}/subagent-limits": {
             "get": {
                 "produces": [
@@ -33348,7 +33456,8 @@ const docTemplate = `{
                 "fork-secret-warnings",
                 "fork-versioned-parts",
                 "fork-model-preferences",
-                "fork-dashboard-guide"
+                "fork-dashboard-guide",
+                "fork-chat-recall"
             ],
             "x-enum-comments": {
                 "ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
@@ -33393,6 +33502,7 @@ const docTemplate = `{
                 "Enables webhook and scheduled automations that deliver prompts to agent chats.",
                 "Enables skills and MCP servers from Agent Plugins (agent-plugins.org) in workspaces.",
                 "Enables workspace previews in Coder Agents.",
+                "",
                 "",
                 "",
                 "",
@@ -33466,7 +33576,8 @@ const docTemplate = `{
                 "ExperimentForkSecretWarnings",
                 "ExperimentForkVersionedParts",
                 "ExperimentForkModelPreferences",
-                "ExperimentForkDashboardGuide"
+                "ExperimentForkDashboardGuide",
+                "ExperimentForkChatRecall"
             ]
         },
         "codersdk.ExperimentRule": {
@@ -33962,6 +34073,33 @@ const docTemplate = `{
                         "type": "string",
                         "format": "uuid"
                     }
+                }
+            }
+        },
+        "codersdk.ForkChatRecall": {
+            "type": "object",
+            "properties": {
+                "settings": {
+                    "description": "Settings is null while recall is off, which is the default.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkChatRecallSettings"
+                        }
+                    ]
+                }
+            }
+        },
+        "codersdk.ForkChatRecallSettings": {
+            "type": "object",
+            "properties": {
+                "ai_provider_id": {
+                    "description": "AIProviderID is the AI provider that serves the model. It must have the\nOpenAI API.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "embedding_model": {
+                    "description": "EmbeddingModel is the name of the model at the provider. Changing it\nindexes every chat again.",
+                    "type": "string"
                 }
             }
         },
