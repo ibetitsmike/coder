@@ -77,8 +77,9 @@ export const RequireAuth: React.FC<RequireAuthProps> = ({
 	return (
 		<DashboardProvider>
 			<ProxyProvider>
-				<Outlet />
-				<ForkDashboardGuide />
+				<ForkDashboardGuide>
+					<Outlet />
+				</ForkDashboardGuide>
 			</ProxyProvider>
 		</DashboardProvider>
 	);
