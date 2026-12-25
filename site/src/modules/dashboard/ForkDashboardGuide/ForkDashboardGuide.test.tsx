@@ -126,7 +126,20 @@ const setup = ({
 					),
 				},
 			],
-			extraRoutes: [{ path: "/agents", element: <UserSidebarFooter /> }],
+			extraRoutes: [
+				{
+					path: "/agents",
+					element: (
+						<>
+							<UserSidebarFooter />
+							<textarea
+								aria-label="Chat message"
+								data-fork-dashboard-guide="chat-message"
+							/>
+						</>
+					),
+				},
+			],
 		},
 	);
 	return { requests, router };
@@ -145,9 +158,12 @@ const openGuide = async (
 	);
 };
 
-const askQuestion = async (question: string) => {
+const askQuestion = async (
+	question: string,
+	menu: string | RegExp = "User menu",
+) => {
 	const user = userEvent.setup();
-	await openGuide(user);
+	await openGuide(user, menu);
 	await user.type(screen.getByLabelText("How do I..."), question);
 	await user.click(screen.getByRole("button", { name: "Ask" }));
 	return user;
@@ -246,13 +262,31 @@ describe("ForkDashboardGuide", () => {
 		expect(showMe).toHaveFocus();
 	});
 
-	it("keeps the panel on a page outside the dashboard layout", async () => {
-		const { router } = setup({ guideId: "start_chat" });
-		const user = await askQuestion("How do I start a chat?");
+	it.each([
+		["/", "User menu"],
+		["/agents", /Account menu/],
+	])("from %s, shows the chat box on Agents", async (route, menu) => {
+		const { router } = setup({ guideId: "start_chat", route });
+		const user = await askQuestion("How do I start a chat?", menu);
 		await user.click(await screen.findByRole("button", { name: "Show me" }));
 
 		expect(router.state.location.pathname).toBe("/agents");
-		expect(screen.getByRole("button", { name: "Show me" })).toHaveFocus();
+		await waitFor(() =>
+			expect(screen.getByLabelText("Chat message")).toHaveFocus(),
+		);
+	});
+
+	it("keeps the panel when it leaves Agents", async () => {
+		const { router } = setup({ guideId: "create_workspace", route: "/agents" });
+		const user = await askQuestion(
+			"How do I create a workspace?",
+			/Account menu/,
+		);
+		await user.click(await screen.findByRole("button", { name: "Show me" }));
+
+		expect(router.state.location.pathname).toBe("/workspaces");
+		const target = await screen.findByRole("link", { name: "New workspace" });
+		await waitFor(() => expect(target).toHaveFocus());
 	});
 
 	it("stays on the page when the control is denied", async () => {

@@ -150,7 +150,7 @@ func (p *Server) lastToolCalls(ctx context.Context, chat database.Chat, childID 
 				case codersdk.ChatMessagePartTypeToolCall:
 					entry := waitAgentToolCall{
 						ToolName:  part.ToolName,
-						Args:      truncateTranscriptJSON(part.Args, maxWaitAgentToolCallBytes),
+						Args:      truncateTranscriptJSON(db2sdk.ForkBashStoredArgs(part), maxWaitAgentToolCallBytes),
 						CreatedAt: message.CreatedAt,
 					}
 					if part.CreatedAt != nil {

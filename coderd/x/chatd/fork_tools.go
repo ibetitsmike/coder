@@ -149,6 +149,11 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 		}
 		tools = append(tools, tokenBudgetTools...)
 	}
+	recallTools, err := p.recallTools(ctx, chat)
+	if err != nil {
+		return nil, err
+	}
+	tools = append(tools, recallTools...)
 	if p.experiments.Enabled(codersdk.ExperimentForkViewImage) && opt.model != nil {
 		tools = append(tools, viewImageTool(*opt.model, opt.getWorkspaceConn))
 	}
