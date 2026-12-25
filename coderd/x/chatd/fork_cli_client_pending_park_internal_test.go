@@ -479,13 +479,22 @@ func TestForkCLIClientPendingParkRewriteArgs(t *testing.T) {
 			msgs, err := f.store.db.GetChatMessagesForPromptByChatID(f.ctx, f.chat.ID)
 			require.NoError(t, err)
 			kept := false
+			marked := false
 			for _, msg := range msgs {
 				require.NotContains(t, string(msg.Content.RawMessage), rewritten)
 				if msg.ID == event.AssistantMessageID {
 					kept = strings.Contains(string(msg.Content.RawMessage), forkCLIPrivateArg)
+					var parts []codersdk.ChatMessagePart
+					require.NoError(t, json.Unmarshal(msg.Content.RawMessage, &parts))
+					for _, part := range parts {
+						if part.Type == codersdk.ChatMessagePartTypeToolCall && part.ToolName == forkCLIBashToolName {
+							marked = part.HookRewritten
+						}
+					}
 				}
 			}
 			require.True(t, kept, "the assistant message keeps the model's args")
+			require.True(t, marked, "the bash call is marked hook rewritten")
 		})
 	}
 }

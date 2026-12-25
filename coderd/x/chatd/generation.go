@@ -1062,6 +1062,7 @@ func (s *taskStarter) admitStepToolCalls(
 		return chathooks.PreToolUseExecutionResult{}, chathooks.GenerationDispatchError(agenthooks.EventPreToolUse, err)
 	}
 	valid, _, invalid := partitionInvalidToolCalls(prepared, toolCalls)
+	valid, invalid = forkCLIRedirectNative(prepared, valid, invalid)
 	preflight, err := s.server.hooks.PreflightPendingToolCalls(ctx, chathooks.ChatFor(prepared.Chat, input.hookTurnID()), valid)
 	if err != nil {
 		countBatch()

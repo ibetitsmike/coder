@@ -226,8 +226,8 @@ type Server struct {
 	forkPacks               forkPackState
 	forkWakeupSpend         wakeupSpendCache
 	forkCLIAgents           forkCLIAgentMemory
-	// forkCLITurnSource sets the CLI runtime of a step. Production leaves
-	// it nil; only tests set it.
+	// forkCLITurnSource sets the CLI runtime of a step. A nil source runs
+	// every step flat.
 	forkCLITurnSource func(context.Context, *turnEnvironment) (*forkCLITurn, error)
 
 	// workflows holds the workflow runs that this replica runs (fork-workflows).
@@ -1369,6 +1369,9 @@ type Config struct {
 	Limits Limits
 	// ForkPullRequestActivity reads pull request activity as a chat owner for wait_for_events.
 	ForkPullRequestActivity ForkPullRequestActivityFunc
+	// ForkCLITools gives ordinary chats bash and attach_file and runs other tools as coder tool commands (fork #729).
+	// Production always sets it. The chatd unit tests of the flat handlers leave it off. The removal PR of #729 deletes it.
+	ForkCLITools bool
 }
 
 // New creates a new chat processor with the required pubsub dependency.
@@ -1567,6 +1570,7 @@ func New(ps pubsub.Pubsub, cfg Config) (*Server, error) {
 
 	// The workflow journal owns its runs as workerID and interrupts the runs of dead processes (fork-workflows).
 	p.forkInitWorkflowJournal(workerID)
+	p.forkInitCLITools(cfg.ForkCLITools) // fork #729: bash and attach_file on ordinary chats
 
 	// Spawn background goroutines that all servers need.
 
