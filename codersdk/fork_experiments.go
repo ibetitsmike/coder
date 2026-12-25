@@ -36,6 +36,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkVersionedParts,
 	ExperimentForkModelPreferences,
 	ExperimentForkDashboardGuide,
+	ExperimentForkChatRecall,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -162,6 +163,11 @@ const ExperimentForkModelPreferences Experiment = "fork-model-preferences"
 // how-to questions about the dashboard with a configured chat model, points
 // at the real controls, and runs a flow only after the user confirms it.
 const ExperimentForkDashboardGuide Experiment = "fork-dashboard-guide"
+
+// ExperimentForkChatRecall indexes excerpts of each user's own chats with an
+// embedding model, in the organizations that chose one, so that later chats
+// can find them.
+const ExperimentForkChatRecall Experiment = "fork-chat-recall"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".

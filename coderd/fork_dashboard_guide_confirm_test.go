@@ -4,8 +4,10 @@ package coderd_test
 // the fork-dashboard-guide experiment.
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -51,6 +53,25 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		})
 		owner := coderdtest.CreateFirstUser(t, client)
 		return client, db, auditor, owner
+	}
+
+	// newRolelessMember adds a member that has only the roles the test
+	// gives it, with no default workspace or agents access.
+	newRolelessMember := func(ctx context.Context, t *testing.T, client *codersdk.Client, db database.Store, orgID uuid.UUID) (*codersdk.Client, codersdk.User) {
+		t.Helper()
+		org, err := db.GetOrganizationByID(ctx, orgID)
+		require.NoError(t, err)
+		_, err = db.UpdateOrganization(ctx, database.UpdateOrganizationParams{
+			ID:                    org.ID,
+			UpdatedAt:             dbtime.Now(),
+			Name:                  org.Name,
+			DisplayName:           org.DisplayName,
+			Description:           org.Description,
+			Icon:                  org.Icon,
+			DefaultOrgMemberRoles: []string{},
+		})
+		require.NoError(t, err)
+		return coderdtest.CreateAnotherUser(t, client, orgID)
 	}
 
 	t.Run("Approves", func(t *testing.T) {
@@ -104,22 +125,9 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		ctx := testutil.Context(t, testutil.WaitLong)
 		client, db, auditor, owner := setup(t, codersdk.ExperimentForkDashboardGuide)
 		template := dbgen.Template(t, db, database.Template{OrganizationID: owner.OrganizationID, CreatedBy: owner.UserID})
-		// New members get no workspace or agents access.
-		org, err := db.GetOrganizationByID(ctx, owner.OrganizationID)
-		require.NoError(t, err)
-		_, err = db.UpdateOrganization(ctx, database.UpdateOrganizationParams{
-			ID:                    org.ID,
-			UpdatedAt:             dbtime.Now(),
-			Name:                  org.Name,
-			DisplayName:           org.DisplayName,
-			Description:           org.Description,
-			Icon:                  org.Icon,
-			DefaultOrgMemberRoles: []string{},
-		})
-		require.NoError(t, err)
-		memberClient, member := coderdtest.CreateAnotherUser(t, client, owner.OrganizationID)
+		memberClient, member := newRolelessMember(ctx, t, client, db, owner.OrganizationID)
 
-		err = memberClient.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+		err := memberClient.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
 			GuideID:    codersdk.ForkDashboardGuideCreateWorkspace,
 			TemplateID: template.ID,
 			Name:       "guided-ws",
@@ -250,6 +258,27 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		}
 	})
 
+	t.Run("RefusesLongServerURL", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, _, auditor, owner := setup(t, codersdk.ExperimentForkDashboardGuide)
+
+		// A host of many kilobytes must not enter the audit as the origin.
+		longURL := "https://" + strings.Repeat("synthetic-host.", 200) + "example.com/mcp"
+		sdkErr := requireSDKError(t, client.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+			GuideID: codersdk.ForkDashboardGuideAddMCPServer,
+			Name:    "Docs",
+			URL:     longURL,
+		}), http.StatusBadRequest)
+		require.Len(t, sdkErr.Validations, 1)
+		require.Equal(t, "url", sdkErr.Validations[0].Field)
+
+		entries := forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_confirmation")
+		require.Len(t, entries, 1)
+		require.NotContains(t, entries[0].Details, "url_origin")
+		require.NotContains(t, string(entries[0].Log.AdditionalFields), "synthetic")
+	})
+
 	t.Run("AuditsOnlyKnownFields", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
@@ -276,6 +305,132 @@ func TestForkDashboardGuideConfirm(t *testing.T) {
 		require.Equal(t, map[string]string{"executed": "false", "template_id": template.ID.String(), "template_name": template.Name}, entries[0].Details)
 		require.NotContains(t, string(entries[0].Log.AdditionalFields), "synthetic")
 		require.NotContains(t, string(entries[0].Log.Diff), "synthetic")
+	})
+
+	t.Run("RefusesTemplateOfOtherOrganization", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, db, auditor, owner := setup(t, codersdk.ExperimentForkDashboardGuide)
+		// The site owner may use the template, but it belongs to another
+		// organization, so its name must not enter this organization's log.
+		other := dbgen.Organization(t, db, database.Organization{})
+		template := dbgen.Template(t, db, database.Template{OrganizationID: other.ID, CreatedBy: owner.UserID, Name: "synthetic-other-org-template"})
+
+		err := client.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+			GuideID:    codersdk.ForkDashboardGuideCreateWorkspace,
+			TemplateID: template.ID,
+			Name:       "guided-ws",
+		})
+		sdkErr := requireSDKError(t, err, http.StatusBadRequest)
+		require.Len(t, sdkErr.Validations, 1)
+		require.Equal(t, "template_id", sdkErr.Validations[0].Field)
+
+		entries := forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_confirmation")
+		require.Len(t, entries, 1)
+		require.Equal(t, map[string]string{"executed": "false", "template_id": template.ID.String()}, entries[0].Details)
+		require.NotContains(t, string(entries[0].Log.AdditionalFields), "synthetic")
+	})
+
+	t.Run("KeepsRefusedNamesOutOfAudit", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, db, auditor, owner := setup(t, codersdk.ExperimentForkDashboardGuide)
+		template := dbgen.Template(t, db, database.Template{OrganizationID: owner.OrganizationID, CreatedBy: owner.UserID})
+
+		for _, req := range []codersdk.ForkDashboardGuideConfirmRequest{
+			{GuideID: codersdk.ForkDashboardGuideCreateWorkspace, TemplateID: template.ID, Name: "synthetic refused name"},
+			{GuideID: codersdk.ForkDashboardGuideAddMCPServer, Name: strings.Repeat("synthetic-refused-name ", 12), URL: "https://mcp.example.com/mcp"},
+		} {
+			sdkErr := requireSDKError(t, client.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, req), http.StatusBadRequest)
+			require.Len(t, sdkErr.Validations, 1)
+			require.Equal(t, "name", sdkErr.Validations[0].Field)
+		}
+
+		entries := forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_confirmation")
+		require.Len(t, entries, 2)
+		for _, entry := range entries {
+			require.Equal(t, int32(http.StatusBadRequest), entry.Log.StatusCode)
+			require.Empty(t, entry.ResourceName)
+			require.NotContains(t, string(entry.Log.AdditionalFields), "synthetic", "a refused name must not reach the audit log")
+		}
+	})
+
+	t.Run("RefusesControlCharactersInServerName", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, _, auditor, owner := setup(t, codersdk.ExperimentForkDashboardGuide)
+
+		// Postgres refuses a NUL in the jsonb of an audit row, so such a
+		// name would leave an approved confirmation without an audit entry.
+		for _, name := range []string{"synthetic\x00name", "synthetic\x1bname"} {
+			sdkErr := requireSDKError(t, client.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+				GuideID: codersdk.ForkDashboardGuideAddMCPServer,
+				Name:    name,
+				URL:     "https://mcp.example.com/mcp",
+			}), http.StatusBadRequest)
+			require.Len(t, sdkErr.Validations, 1)
+			require.Equal(t, "name", sdkErr.Validations[0].Field)
+		}
+
+		entries := forkAuditEntries(t, auditor, owner.OrganizationID, "dashboard_guide_confirmation")
+		require.Len(t, entries, 2)
+		for _, entry := range entries {
+			require.Equal(t, int32(http.StatusBadRequest), entry.Log.StatusCode)
+			require.Empty(t, entry.ResourceName)
+			require.NotContains(t, string(entry.Log.AdditionalFields), "synthetic")
+		}
+	})
+
+	t.Run("ActionEndpointsRecheckRoles", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, db, _, owner := setup(t, codersdk.ExperimentForkDashboardGuide)
+		template := dbgen.Template(t, db, database.Template{OrganizationID: owner.OrganizationID, CreatedBy: owner.UserID})
+		memberClient, member := newRolelessMember(ctx, t, client, db, owner.OrganizationID)
+		setRoles := func(roles ...string) {
+			t.Helper()
+			_, err := client.UpdateOrganizationMemberRoles(ctx, owner.OrganizationID, member.ID.String(), codersdk.UpdateRoles{Roles: roles})
+			require.NoError(t, err)
+		}
+
+		// A confirmation does not carry a role to the action: the action's
+		// own endpoint checks the roles the user has when it runs.
+		setRoles(codersdk.RoleOrganizationWorkspaceAccess)
+		require.NoError(t, memberClient.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+			GuideID:    codersdk.ForkDashboardGuideCreateWorkspace,
+			TemplateID: template.ID,
+			Name:       "guided-ws",
+		}))
+		setRoles()
+		_, err := memberClient.CreateUserWorkspace(ctx, codersdk.Me, codersdk.CreateWorkspaceRequest{
+			TemplateID: template.ID,
+			Name:       "guided-ws",
+		})
+		sdkErr := requireSDKError(t, err, http.StatusForbidden)
+		require.Equal(t, "Unauthorized to create workspace.", sdkErr.Message)
+
+		setRoles(codersdk.RoleOrganizationAdmin)
+		require.NoError(t, memberClient.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
+			GuideID: codersdk.ForkDashboardGuideAddMCPServer,
+			Name:    "Docs",
+			URL:     "https://mcp.example.com/mcp",
+		}))
+		setRoles()
+		_, err = memberClient.CreateMCPServerConfig(ctx, owner.OrganizationID, codersdk.CreateMCPServerConfigRequest{
+			DisplayName:   "Docs",
+			Slug:          "docs",
+			Transport:     "streamable_http",
+			URL:           "https://mcp.example.com/mcp",
+			AuthType:      "none",
+			Availability:  "default_on",
+			Enabled:       true,
+			ToolAllowList: []string{},
+			ToolDenyList:  []string{},
+		})
+		requireSDKError(t, err, http.StatusForbidden)
+		servers, err := client.MCPServerConfigs(ctx, owner.OrganizationID)
+		require.NoError(t, err)
+		require.Empty(t, servers)
 	})
 
 	t.Run("FlagOff", func(t *testing.T) {

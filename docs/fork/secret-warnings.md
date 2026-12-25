@@ -65,8 +65,9 @@ With the experiment off, the composer behaves like upstream Coder.
 
 The rules live in `site/src/pages/AgentsPage/utils/forkSecretRules.json`.
 Each rule has an ID, a label, a pattern and optional limits for entropy and character classes.
-The patterns use only syntax that JavaScript and the Go RE2 engine read the same way, so the server can load the same file later.
-`scripts/forksecretrules` is a Go test that compiles every pattern with RE2 and checks that Go finds the same values as the browser in the fixtures.
+The patterns use only syntax that JavaScript and the Go RE2 engine read the same way, so the server uses the same rules.
+The server has its own scanner in `coderd/x/forksecrets`, with a copy of the ruleset.
+Its test checks that the copy is current and that Go finds the same values as the browser in the fixtures.
 
 The fixtures in `site/src/pages/AgentsPage/utils/forkSecretFixtures.json` are synthetic.
 Their secret values are split into parts that the tests join, so no complete credential-shaped value is in the repository.

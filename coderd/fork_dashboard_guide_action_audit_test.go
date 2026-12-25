@@ -8,6 +8,7 @@ package coderd_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"testing"
 
 	"github.com/google/uuid"
@@ -130,11 +131,22 @@ func TestForkDashboardGuideActionAudit(t *testing.T) {
 	var serverDiff audit.Map
 	require.NoError(t, json.Unmarshal(serverLog.Diff, &serverDiff))
 	require.Equal(t, audit.Map{"url": {New: forkGuideServerURL}}, serverDiff, "the action logs only the confirmed url")
+	// The url in the action's entry holds no secret: no credentials, no
+	// query and no path beyond the MCP endpoint.
+	loggedURL, ok := serverDiff["url"].New.(string)
+	require.True(t, ok)
+	parsed, err := url.Parse(loggedURL)
+	require.NoError(t, err)
+	require.Nil(t, parsed.User)
+	require.Empty(t, parsed.RawQuery)
+	require.Empty(t, parsed.Fragment)
+	require.Contains(t, []string{"/mcp", "/sse"}, parsed.Path)
 	require.False(t, confirmations[2].Log.Time.After(serverLog.Time))
 }
 
-// A confirmation grants nothing: the action endpoint checks the roles the
-// user has when the action runs.
+// A confirmation grants nothing: the chat endpoint checks the roles the
+// user has when the chat starts. TestForkDashboardGuideConfirm covers the
+// workspace and MCP server actions.
 func TestForkDashboardGuideActionRechecksRoles(t *testing.T) {
 	t.Parallel()
 
@@ -168,14 +180,9 @@ func TestForkDashboardGuideActionRechecksRoles(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	setRoles(codersdk.RoleAgentsAccess, codersdk.RoleOrganizationAdmin)
+	setRoles(codersdk.RoleAgentsAccess)
 	require.NoError(t, memberClient.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
 		GuideID: codersdk.ForkDashboardGuideStartChat,
-	}))
-	require.NoError(t, memberClient.ForkDashboardGuideConfirm(ctx, owner.OrganizationID, codersdk.ForkDashboardGuideConfirmRequest{
-		GuideID: codersdk.ForkDashboardGuideAddMCPServer,
-		Name:    "Docs",
-		URL:     forkGuideServerURL,
 	}))
 
 	// The roles go away between the confirmation and the action.
@@ -185,23 +192,8 @@ func TestForkDashboardGuideActionRechecksRoles(t *testing.T) {
 		Content:        []codersdk.ChatInputPart{{Type: codersdk.ChatInputPartTypeText, Text: "hello from the guide"}},
 	})
 	requireSDKError(t, err, http.StatusForbidden)
-	_, err = memberClient.CreateMCPServerConfig(ctx, owner.OrganizationID, codersdk.CreateMCPServerConfigRequest{
-		DisplayName:   "Docs",
-		Slug:          "docs",
-		Transport:     "streamable_http",
-		URL:           forkGuideServerURL,
-		AuthType:      "none",
-		Availability:  "default_off",
-		Enabled:       true,
-		ToolAllowList: []string{},
-		ToolDenyList:  []string{},
-	})
-	requireSDKError(t, err, http.StatusForbidden)
 
 	chats, err := rawDB.GetChats(ctx, database.GetChatsParams{})
 	require.NoError(t, err)
 	require.Empty(t, chats)
-	servers, err := client.MCPServerConfigs(ctx, owner.OrganizationID)
-	require.NoError(t, err)
-	require.Empty(t, servers)
 }

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -120,6 +121,10 @@ func forkDashboardGuideRequireMember(ctx context.Context, rw http.ResponseWriter
 // confirmation records.
 const forkDashboardGuideMaxServerNameRunes = 256
 
+// forkDashboardGuideMaxServerURLBytes keeps a very long host out of the
+// audit entry. The MCP server endpoint has no limit of its own.
+const forkDashboardGuideMaxServerURLBytes = 2048
+
 // forkDashboardGuideMCPPaths are the only URL paths of a server that the
 // guide adds: the usual Streamable HTTP and SSE endpoints.
 var forkDashboardGuideMCPPaths = []string{"/mcp", "/sse"}
@@ -154,12 +159,14 @@ func (api *API) postForkDashboardGuideConfirm(rw http.ResponseWriter, r *http.Re
 	// The entry records a check, never the action. The action's own
 	// endpoint audits the action when the dashboard takes it.
 	fa.detail("executed", "false")
+	// A name enters the entry only after it passed validation, so a refused
+	// name, or a secret pasted as one, stays out of the audit log.
+	fa.target(org, uuid.Nil, "")
 
 	// Every check runs on this request, so a permission revoked since the
 	// dashboard loaded denies the action.
 	switch req.GuideID {
 	case codersdk.ForkDashboardGuideCreateWorkspace:
-		fa.target(org, uuid.Nil, req.Name)
 		if req.TemplateID == uuid.Nil {
 			writeForkDashboardGuideInvalid(ctx, rw, "template_id", "Name the template of the workspace.")
 			return
@@ -169,6 +176,7 @@ func (api *API) postForkDashboardGuideConfirm(rw http.ResponseWriter, r *http.Re
 			writeForkDashboardGuideInvalid(ctx, rw, "name", err.Error())
 			return
 		}
+		fa.target(org, uuid.Nil, req.Name)
 		template, err := api.preflightWorkspaceCreate(ctx, apiKey.UserID, workspaceOwner{ID: apiKey.UserID}, codersdk.CreateWorkspaceRequest{
 			TemplateID: req.TemplateID,
 			Name:       req.Name,
@@ -177,13 +185,12 @@ func (api *API) postForkDashboardGuideConfirm(rw http.ResponseWriter, r *http.Re
 			httperror.WriteResponseError(ctx, rw, err)
 			return
 		}
-		fa.detail("template_name", template.Name)
 		if template.OrganizationID != org.ID {
 			writeForkDashboardGuideInvalid(ctx, rw, "template_id", "The template belongs to another organization.")
 			return
 		}
+		fa.detail("template_name", template.Name)
 	case codersdk.ForkDashboardGuideStartChat:
-		fa.target(org, uuid.Nil, "")
 		if !forkDashboardGuideRequireMember(ctx, rw, org.ID) {
 			return
 		}
@@ -193,9 +200,19 @@ func (api *API) postForkDashboardGuideConfirm(rw http.ResponseWriter, r *http.Re
 		}
 	case codersdk.ForkDashboardGuideAddMCPServer:
 		name := strings.TrimSpace(req.Name)
-		fa.target(org, uuid.Nil, name)
 		if name == "" || utf8.RuneCountInString(name) > forkDashboardGuideMaxServerNameRunes {
 			writeForkDashboardGuideInvalid(ctx, rw, "name", "Name the server in at most 256 characters.")
+			return
+		}
+		// Postgres refuses a NUL in the jsonb of the audit row, which would
+		// leave an approved confirmation without its entry.
+		if strings.ContainsFunc(name, unicode.IsControl) {
+			writeForkDashboardGuideInvalid(ctx, rw, "name", "Use no control characters in the server name.")
+			return
+		}
+		fa.target(org, uuid.Nil, name)
+		if len(req.URL) > forkDashboardGuideMaxServerURLBytes {
+			writeForkDashboardGuideInvalid(ctx, rw, "url", "Use a URL of at most 2048 bytes.")
 			return
 		}
 		serverURL, err := url.Parse(req.URL)

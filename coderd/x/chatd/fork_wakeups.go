@@ -44,6 +44,11 @@ func (w *chatWorker) startForkLoops(ctx context.Context) {
 	w.wg.Go(func() {
 		runForkCLIJournalSweep(ctx, w.opts.Store, w.opts.Clock, w.opts.Logger, sweepInterval)
 	})
+	if w.server.experiments.Enabled(codersdk.ExperimentForkChatRecall) {
+		w.wg.Go(func() {
+			w.server.runRecallIndexer(ctx, w.opts.Store, w.opts.Clock)
+		})
+	}
 	if !w.server.experiments.Enabled(codersdk.ExperimentForkChatWakeups) {
 		return
 	}

@@ -60,6 +60,7 @@ sql:
       - "../migrations/chatdmig/nodes/01a29ab8-ca1c-70a7-a652-50309185ff8b_chat_client_pending_marker_post_claim.up.sql"
       - "../migrations/chatdmig/nodes/01a29d4b-0bfa-74d9-bce1-6aa97caffb65_chat_nested_call_effective_inputs.up.sql"
       - "../migrations/chatdmig/nodes/01a29ee0-b00a-7606-ba25-470e14f68d16_chat_nested_call_message_idx.up.sql"
+      - "../migrations/chatdmig/nodes/01a2ad6a-c686-7664-9833-295e35ee4807_chat_recall.up.sql"
     queries: "./queries"
     engine: "postgresql"
     gen:

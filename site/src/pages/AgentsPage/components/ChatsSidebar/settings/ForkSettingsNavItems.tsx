@@ -1,7 +1,13 @@
 // This file is fork code: settings nav items for fork experiments, so
 // SettingsPanel.tsx, an upstream file, needs one line.
 
-import { BotIcon, ScrollTextIcon, StarIcon, WorkflowIcon } from "lucide-react";
+import {
+	BotIcon,
+	HistoryIcon,
+	ScrollTextIcon,
+	StarIcon,
+	WorkflowIcon,
+} from "lucide-react";
 import { useDashboard } from "#/modules/dashboard/useDashboard";
 import { SettingsNavItem } from "./SettingsNavItem";
 
@@ -50,6 +56,15 @@ export const ForkSettingsNavItems: React.FC<ForkSettingsNavItemsProps> = ({
 					label="Model preferences"
 					active={settingsSection === "model-preferences"}
 					to="/agents/settings/model-preferences"
+					state={state}
+				/>
+			)}
+			{experiments.includes("fork-chat-recall") && (
+				<SettingsNavItem
+					icon={HistoryIcon}
+					label="Chat recall"
+					active={settingsSection === "recall"}
+					to="/agents/settings/recall"
 					state={state}
 				/>
 			)}
