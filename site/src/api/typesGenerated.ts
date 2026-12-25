@@ -8276,6 +8276,53 @@ export interface ForkChatRecall {
 
 // From codersdk/fork_chat_recall.go
 /**
+ * ForkChatRecallChat is a chat of the current user in the recall index, or one
+ * that the user took out of it.
+ */
+export interface ForkChatRecallChat {
+	readonly chat_id: string;
+	readonly title: string;
+	readonly updated_at: string;
+	/**
+	 * Removed is true when the user took the chat out of the index. The chat
+	 * then has no excerpts and gets no new ones.
+	 */
+	readonly removed: boolean;
+	readonly excerpt_count: number;
+}
+
+// From codersdk/fork_chat_recall.go
+/**
+ * ForkChatRecallChats is a page of the chats of the current user in the recall
+ * index of an organization and of those the user took out of it, the most
+ * recently used first.
+ */
+export interface ForkChatRecallChats {
+	/**
+	 * Enabled is false while recall is off for the organization.
+	 */
+	readonly enabled: boolean;
+	/**
+	 * Count is the number of chats on all pages. It is 0 for a page past the
+	 * last one.
+	 */
+	readonly count: number;
+	readonly chats: readonly ForkChatRecallChat[];
+}
+
+// From codersdk/fork_chat_recall.go
+/**
+ * ForkChatRecallExcerpt is one stored excerpt of a chat.
+ */
+export interface ForkChatRecallExcerpt {
+	readonly id: number;
+	readonly started_at: string;
+	readonly ended_at: string;
+	readonly content: string;
+}
+
+// From codersdk/fork_chat_recall.go
+/**
  * ForkChatRecallSettings is the embedding model that indexes the chats of an
  * organization for recall.
  */
@@ -14230,6 +14277,15 @@ export interface UpdateCheckResponse {
 export interface UpdateForkAgentDefinitionRequest {
 	readonly content?: string;
 	readonly enabled?: boolean;
+}
+
+// From codersdk/fork_chat_recall.go
+/**
+ * UpdateForkChatRecallChatRequest takes a chat out of the recall index or puts
+ * it back.
+ */
+export interface UpdateForkChatRecallChatRequest {
+	readonly removed: boolean;
 }
 
 // From codersdk/fork_plugin_packs.go

@@ -12071,6 +12071,74 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 |------------|--------------------------------------------------------------------|----------|--------------|-------------------------------------------------------------|
 | `settings` | [codersdk.ForkChatRecallSettings](#codersdkforkchatrecallsettings) | false    |              | Settings is null while recall is off, which is the default. |
 
+## codersdk.ForkChatRecallChat
+
+```json
+{
+  "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86",
+  "excerpt_count": 0,
+  "removed": true,
+  "title": "string",
+  "updated_at": "2019-08-24T14:15:22Z"
+}
+```
+
+### Properties
+
+| Name            | Type    | Required | Restrictions | Description                                                                                                       |
+|-----------------|---------|----------|--------------|-------------------------------------------------------------------------------------------------------------------|
+| `chat_id`       | string  | false    |              |                                                                                                                   |
+| `excerpt_count` | integer | false    |              |                                                                                                                   |
+| `removed`       | boolean | false    |              | Removed is true when the user took the chat out of the index. The chat then has no excerpts and gets no new ones. |
+| `title`         | string  | false    |              |                                                                                                                   |
+| `updated_at`    | string  | false    |              |                                                                                                                   |
+
+## codersdk.ForkChatRecallChats
+
+```json
+{
+  "chats": [
+    {
+      "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86",
+      "excerpt_count": 0,
+      "removed": true,
+      "title": "string",
+      "updated_at": "2019-08-24T14:15:22Z"
+    }
+  ],
+  "count": 0,
+  "enabled": true
+}
+```
+
+### Properties
+
+| Name      | Type                                                                | Required | Restrictions | Description                                                                      |
+|-----------|---------------------------------------------------------------------|----------|--------------|----------------------------------------------------------------------------------|
+| `chats`   | array of [codersdk.ForkChatRecallChat](#codersdkforkchatrecallchat) | false    |              |                                                                                  |
+| `count`   | integer                                                             | false    |              | Count is the number of chats on all pages. It is 0 for a page past the last one. |
+| `enabled` | boolean                                                             | false    |              | Enabled is false while recall is off for the organization.                       |
+
+## codersdk.ForkChatRecallExcerpt
+
+```json
+{
+  "content": "string",
+  "ended_at": "2019-08-24T14:15:22Z",
+  "id": 0,
+  "started_at": "2019-08-24T14:15:22Z"
+}
+```
+
+### Properties
+
+| Name         | Type    | Required | Restrictions | Description |
+|--------------|---------|----------|--------------|-------------|
+| `content`    | string  | false    |              |             |
+| `ended_at`   | string  | false    |              |             |
+| `id`         | integer | false    |              |             |
+| `started_at` | string  | false    |              |             |
+
 ## codersdk.ForkChatRecallSettings
 
 ```json
@@ -20273,6 +20341,20 @@ The cursor is owner-scoped, so only the chat owner may set this. Opening a chat'
 |-----------|---------|----------|--------------|-------------|
 | `content` | string  | false    |              |             |
 | `enabled` | boolean | false    |              |             |
+
+## codersdk.UpdateForkChatRecallChatRequest
+
+```json
+{
+  "removed": true
+}
+```
+
+### Properties
+
+| Name      | Type    | Required | Restrictions | Description |
+|-----------|---------|----------|--------------|-------------|
+| `removed` | boolean | false    |              |             |
 
 ## codersdk.UpdateForkPluginPackRequest
 

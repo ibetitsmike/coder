@@ -162,6 +162,18 @@ func (f *recallFixture) index(ctx context.Context, t *testing.T, after time.Dura
 	f.server.indexDueRecallChats(dbauthz.AsChatd(ctx), f.store, fdb, f.clock)
 }
 
+// remove takes a chat out of the index, like the API.
+func (f *recallFixture) remove(ctx context.Context, t *testing.T, chatID uuid.UUID) {
+	t.Helper()
+	require.NoError(t, f.fdb.SetChatRecallRemoved(ctx, forkdb.SetChatRecallRemovedParams{ChatID: chatID, Removed: true, Now: f.clock.Now()}))
+	require.NoError(t, f.fdb.DeleteChatRecallChunksByChatID(ctx, chatID))
+}
+
+func (f *recallFixture) putBack(ctx context.Context, t *testing.T, chatID uuid.UUID) {
+	t.Helper()
+	require.NoError(t, f.fdb.SetChatRecallRemoved(ctx, forkdb.SetChatRecallRemovedParams{ChatID: chatID, Now: f.clock.Now()}))
+}
+
 func (f *recallFixture) chunks(ctx context.Context, t *testing.T, chatID uuid.UUID) []forkdb.ChatRecallChunk {
 	t.Helper()
 	chunks, err := f.fdb.GetChatRecallChunksByChatID(ctx, chatID)
@@ -254,6 +266,40 @@ func TestRecallIndexer(t *testing.T) {
 		require.Empty(t, f.chunks(ctx, t, chat.ID))
 	})
 
+	t.Run("LeavesOutRemovedChats", func(t *testing.T) {
+		t.Parallel()
+		ctx := chatdTestContext(t)
+		f := newRecallFixture(t)
+		f.enable(ctx, t, recallTestModel)
+		chat, other := f.chat(t, database.Chat{}), f.chat(t, database.Chat{})
+		f.say(t, chat.ID, user, cats)
+		f.say(t, other.ID, user, cats)
+		f.index(ctx, t, 0)
+		require.Len(t, f.chunks(ctx, t, chat.ID), 1)
+
+		f.remove(ctx, t, chat.ID)
+		f.say(t, chat.ID, user, boats)
+		f.index(ctx, t, recallPassInterval)
+		require.Empty(t, f.chunks(ctx, t, chat.ID), "a new message does not bring the chat back")
+
+		require.NoError(t, f.fdb.DeleteChatRecallSettings(ctx, f.org.ID))
+		require.NoError(t, f.fdb.DeleteChatRecallChunksByOrganizationID(ctx, f.org.ID))
+		f.enable(ctx, t, "embed-2")
+		f.index(ctx, t, recallPassInterval)
+		require.Len(t, f.chunks(ctx, t, other.ID), 1)
+		require.Empty(t, f.chunks(ctx, t, chat.ID), "turning recall off and on does not bring the chat back")
+
+		want := []string{line(user, cats), line(user, boats)}
+		f.putBack(ctx, t, chat.ID)
+		f.index(ctx, t, 0)
+		require.Equal(t, want, f.contents(ctx, t, chat.ID))
+
+		f.remove(ctx, t, chat.ID)
+		f.putBack(ctx, t, chat.ID)
+		f.index(ctx, t, 0)
+		require.Equal(t, want, f.contents(ctx, t, chat.ID), "a chat without changes is indexed again too")
+	})
+
 	t.Run("ResumesAfterAFailure", func(t *testing.T) {
 		t.Parallel()
 		ctx := chatdTestContext(t)
@@ -300,6 +346,9 @@ func TestRecallIndexer(t *testing.T) {
 			"TurnedOff": func(ctx context.Context, t *testing.T, f *recallFixture, _ uuid.UUID) {
 				require.NoError(t, f.fdb.DeleteChatRecallSettings(ctx, f.org.ID))
 				require.NoError(t, f.fdb.DeleteChatRecallChunksByOrganizationID(ctx, f.org.ID))
+			},
+			"Removed": func(ctx context.Context, t *testing.T, f *recallFixture, chatID uuid.UUID) {
+				f.remove(ctx, t, chatID)
 			},
 			"ModelChanged": func(ctx context.Context, t *testing.T, f *recallFixture, _ uuid.UUID) {
 				f.enable(ctx, t, "embed-2")

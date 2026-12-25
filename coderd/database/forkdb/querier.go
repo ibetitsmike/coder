@@ -130,6 +130,7 @@ type Querier interface {
 	DeleteChatPinnedSkills(ctx context.Context, chatID uuid.UUID) error
 	DeleteChatPluginPack(ctx context.Context, arg DeleteChatPluginPackParams) error
 	DeleteChatRecallChunk(ctx context.Context, arg DeleteChatRecallChunkParams) error
+	DeleteChatRecallChunksByChatID(ctx context.Context, chatID uuid.UUID) error
 	DeleteChatRecallChunksByOrganizationID(ctx context.Context, organizationID uuid.UUID) error
 	// Turns recall off for an organization. A pass that is running loses its
 	// cursor and stores nothing more. Delete the excerpts in a later statement of
@@ -477,9 +478,14 @@ type Querier interface {
 	// rerun_before, which is the earlier cutoff.
 	ListChatNestedCallsLeaseExpired(ctx context.Context, arg ListChatNestedCallsLeaseExpiredParams) ([]ChatNestedCall, error)
 	ListChatNotes(ctx context.Context, chatID uuid.UUID) ([]ListChatNotesRow, error)
+	// Lists the chats of a user in an organization that have excerpts or that the
+	// user took out of the index, the most recently used first. total_count counts
+	// every such chat.
+	ListChatRecallChats(ctx context.Context, arg ListChatRecallChatsParams) ([]ListChatRecallChatsRow, error)
 	// Lists the excerpts of a user's chats in an organization, chat by chat, a
 	// page at a time.
 	ListChatRecallChunks(ctx context.Context, arg ListChatRecallChunksParams) ([]ChatRecallChunk, error)
+	ListChatRecallExcerpts(ctx context.Context, arg ListChatRecallExcerptsParams) ([]ListChatRecallExcerptsRow, error)
 	// Lists the watches of the wake-ups of the chat whose ID is in @wakeup_ids.
 	// The caller passes the wake-ups it listed, so a wake-up that changes status
 	// between the two reads keeps its watches.
@@ -631,6 +637,11 @@ type Querier interface {
 	// needle. The caller lowercases needle and escapes it as JSON string text,
 	// since the match runs on the stored JSON.
 	SearchChatHistory(ctx context.Context, arg SearchChatHistoryParams) ([]SearchChatHistoryRow, error)
+	// Takes a chat out of the index or puts it back. A pass that is running loses
+	// its lease and stores nothing more. To take a chat out, delete its excerpts in
+	// a later statement of the same transaction, so it sees what the pass stored
+	// before that.
+	SetChatRecallRemoved(ctx context.Context, arg SetChatRecallRemovedParams) error
 	SetPluginUserLinkActiveChat(ctx context.Context, arg SetPluginUserLinkActiveChatParams) error
 	// The engine writes the log lines of a live run through to the journal, capped
 	// to the last maxWorkflowLogs lines. lines replaces the retained lines when

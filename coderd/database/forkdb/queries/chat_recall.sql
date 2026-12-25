@@ -20,13 +20,61 @@ WITH settings AS (
 DELETE FROM chat_recall_cursors
 USING chats
 WHERE chats.id = chat_recall_cursors.chat_id
-    AND chats.organization_id = @organization_id::uuid;
+    AND chats.organization_id = @organization_id::uuid
+    AND NOT chat_recall_cursors.removed;
 
 -- name: DeleteChatRecallChunksByOrganizationID :exec
 DELETE FROM chat_recall_chunks
 USING chats
 WHERE chats.id = chat_recall_chunks.chat_id
     AND chats.organization_id = @organization_id::uuid;
+
+-- Takes a chat out of the index or puts it back. A pass that is running loses
+-- its lease and stores nothing more. To take a chat out, delete its excerpts in
+-- a later statement of the same transaction, so it sees what the pass stored
+-- before that.
+-- name: SetChatRecallRemoved :exec
+INSERT INTO chat_recall_cursors AS r (chat_id, removed, next_run_at)
+VALUES (@chat_id, @removed, @now::timestamptz)
+ON CONFLICT (chat_id) DO UPDATE SET
+    removed = EXCLUDED.removed,
+    history_version = -1,
+    next_run_at = EXCLUDED.next_run_at
+WHERE r.removed <> EXCLUDED.removed;
+
+-- name: DeleteChatRecallChunksByChatID :exec
+DELETE FROM chat_recall_chunks WHERE chat_id = @chat_id::uuid;
+
+-- Lists the chats of a user in an organization that have excerpts or that the
+-- user took out of the index, the most recently used first. total_count counts
+-- every such chat.
+-- name: ListChatRecallChats :many
+SELECT
+    c.id AS chat_id,
+    c.title,
+    c.updated_at,
+    r.removed,
+    k.excerpt_count,
+    count(*) OVER () AS total_count
+FROM chats c
+JOIN chat_recall_cursors r ON r.chat_id = c.id
+CROSS JOIN LATERAL (
+    SELECT count(*) AS excerpt_count FROM chat_recall_chunks WHERE chat_id = c.id
+) k
+WHERE c.owner_id = @owner_id::uuid
+    AND c.organization_id = @organization_id::uuid
+    AND (r.removed OR k.excerpt_count > 0)
+ORDER BY c.updated_at DESC, c.id
+OFFSET @offset_val::int
+LIMIT @limit_val::int;
+
+-- name: ListChatRecallExcerpts :many
+SELECT id, started_at, ended_at, content
+FROM chat_recall_chunks
+WHERE chat_id = @chat_id::uuid
+ORDER BY id
+OFFSET @offset_val::int
+LIMIT @limit_val::int;
 
 -- Adds a cursor for each top-level chat that lacks one in the organizations
 -- with a recall setting. Subagent chats are not indexed.
@@ -49,6 +97,7 @@ WITH due AS (
     JOIN chats c ON c.id = r.chat_id
     JOIN chat_recall_settings s ON s.organization_id = c.organization_id
     WHERE r.next_run_at <= @now::timestamptz
+        AND NOT r.removed
         AND (r.history_version <> c.history_version OR r.embedding_model <> s.embedding_model)
     ORDER BY c.updated_at DESC, c.id
     LIMIT 1

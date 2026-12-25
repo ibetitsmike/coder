@@ -2011,6 +2011,13 @@ func (f *forkQuerier) DeleteChatRecallChunk(ctx context.Context, arg forkdb.Dele
 	return f.db.DeleteChatRecallChunk(ctx, arg)
 }
 
+func (f *forkQuerier) DeleteChatRecallChunksByChatID(ctx context.Context, chatID uuid.UUID) error {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, chatID); err != nil {
+		return err
+	}
+	return f.db.DeleteChatRecallChunksByChatID(ctx, chatID)
+}
+
 func (f *forkQuerier) DeleteChatRecallChunksByOrganizationID(ctx context.Context, organizationID uuid.UUID) error {
 	if err := f.q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceChatModelConfig.InOrg(organizationID)); err != nil {
 		return err
@@ -2095,6 +2102,13 @@ func (f *forkQuerier) InsertChatRecallChunk(ctx context.Context, arg forkdb.Inse
 	return f.db.InsertChatRecallChunk(ctx, arg)
 }
 
+func (f *forkQuerier) ListChatRecallChats(ctx context.Context, arg forkdb.ListChatRecallChatsParams) ([]forkdb.ListChatRecallChatsRow, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID)); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatRecallChats(ctx, arg)
+}
+
 func (f *forkQuerier) ListChatRecallChunks(ctx context.Context, arg forkdb.ListChatRecallChunksParams) ([]forkdb.ChatRecallChunk, error) {
 	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID)); err != nil {
 		return nil, err
@@ -2102,11 +2116,25 @@ func (f *forkQuerier) ListChatRecallChunks(ctx context.Context, arg forkdb.ListC
 	return f.db.ListChatRecallChunks(ctx, arg)
 }
 
+func (f *forkQuerier) ListChatRecallExcerpts(ctx context.Context, arg forkdb.ListChatRecallExcerptsParams) ([]forkdb.ListChatRecallExcerptsRow, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatRecallExcerpts(ctx, arg)
+}
+
 func (f *forkQuerier) RenewChatRecallLease(ctx context.Context, arg forkdb.RenewChatRecallLeaseParams) (int64, error) {
 	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
 		return 0, err
 	}
 	return f.db.RenewChatRecallLease(ctx, arg)
+}
+
+func (f *forkQuerier) SetChatRecallRemoved(ctx context.Context, arg forkdb.SetChatRecallRemovedParams) error {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return err
+	}
+	return f.db.SetChatRecallRemoved(ctx, arg)
 }
 
 func (f *forkQuerier) UpsertChatRecallSettings(ctx context.Context, arg forkdb.UpsertChatRecallSettingsParams) (forkdb.ChatRecallSetting, error) {

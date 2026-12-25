@@ -470,6 +470,20 @@ func (mr *MockStoreMockRecorder) DeleteChatRecallChunk(ctx, arg any) *gomock.Cal
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteChatRecallChunk", reflect.TypeOf((*MockStore)(nil).DeleteChatRecallChunk), ctx, arg)
 }
 
+// DeleteChatRecallChunksByChatID mocks base method.
+func (m *MockStore) DeleteChatRecallChunksByChatID(ctx context.Context, chatID uuid.UUID) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteChatRecallChunksByChatID", ctx, chatID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteChatRecallChunksByChatID indicates an expected call of DeleteChatRecallChunksByChatID.
+func (mr *MockStoreMockRecorder) DeleteChatRecallChunksByChatID(ctx, chatID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteChatRecallChunksByChatID", reflect.TypeOf((*MockStore)(nil).DeleteChatRecallChunksByChatID), ctx, chatID)
+}
+
 // DeleteChatRecallChunksByOrganizationID mocks base method.
 func (m *MockStore) DeleteChatRecallChunksByOrganizationID(ctx context.Context, organizationID uuid.UUID) error {
 	m.ctrl.T.Helper()
@@ -2458,6 +2472,21 @@ func (mr *MockStoreMockRecorder) ListChatNotes(ctx, chatID any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListChatNotes", reflect.TypeOf((*MockStore)(nil).ListChatNotes), ctx, chatID)
 }
 
+// ListChatRecallChats mocks base method.
+func (m *MockStore) ListChatRecallChats(ctx context.Context, arg forkdb.ListChatRecallChatsParams) ([]forkdb.ListChatRecallChatsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListChatRecallChats", ctx, arg)
+	ret0, _ := ret[0].([]forkdb.ListChatRecallChatsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListChatRecallChats indicates an expected call of ListChatRecallChats.
+func (mr *MockStoreMockRecorder) ListChatRecallChats(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListChatRecallChats", reflect.TypeOf((*MockStore)(nil).ListChatRecallChats), ctx, arg)
+}
+
 // ListChatRecallChunks mocks base method.
 func (m *MockStore) ListChatRecallChunks(ctx context.Context, arg forkdb.ListChatRecallChunksParams) ([]forkdb.ChatRecallChunk, error) {
 	m.ctrl.T.Helper()
@@ -2471,6 +2500,21 @@ func (m *MockStore) ListChatRecallChunks(ctx context.Context, arg forkdb.ListCha
 func (mr *MockStoreMockRecorder) ListChatRecallChunks(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListChatRecallChunks", reflect.TypeOf((*MockStore)(nil).ListChatRecallChunks), ctx, arg)
+}
+
+// ListChatRecallExcerpts mocks base method.
+func (m *MockStore) ListChatRecallExcerpts(ctx context.Context, arg forkdb.ListChatRecallExcerptsParams) ([]forkdb.ListChatRecallExcerptsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListChatRecallExcerpts", ctx, arg)
+	ret0, _ := ret[0].([]forkdb.ListChatRecallExcerptsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListChatRecallExcerpts indicates an expected call of ListChatRecallExcerpts.
+func (mr *MockStoreMockRecorder) ListChatRecallExcerpts(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListChatRecallExcerpts", reflect.TypeOf((*MockStore)(nil).ListChatRecallExcerpts), ctx, arg)
 }
 
 // ListChatWakeupWatchesByChatID mocks base method.
@@ -2990,6 +3034,20 @@ func (m *MockStore) SearchChatHistory(ctx context.Context, arg forkdb.SearchChat
 func (mr *MockStoreMockRecorder) SearchChatHistory(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SearchChatHistory", reflect.TypeOf((*MockStore)(nil).SearchChatHistory), ctx, arg)
+}
+
+// SetChatRecallRemoved mocks base method.
+func (m *MockStore) SetChatRecallRemoved(ctx context.Context, arg forkdb.SetChatRecallRemovedParams) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetChatRecallRemoved", ctx, arg)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetChatRecallRemoved indicates an expected call of SetChatRecallRemoved.
+func (mr *MockStoreMockRecorder) SetChatRecallRemoved(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetChatRecallRemoved", reflect.TypeOf((*MockStore)(nil).SetChatRecallRemoved), ctx, arg)
 }
 
 // SetPluginUserLinkActiveChat mocks base method.

@@ -6859,6 +6859,50 @@
 				]
 			}
 		},
+		"/api/v2/chats/fork/organizations/{organization}/recall/chats": {
+			"get": {
+				"description": "Includes the chats that the user took out of the index.",
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "List my chats in the recall index",
+				"operationId": "list-my-chats-in-the-recall-index",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Organization ID",
+						"name": "organization",
+						"in": "path",
+						"required": true
+					},
+					{
+						"type": "integer",
+						"description": "Page limit, at most 100",
+						"name": "limit",
+						"in": "query"
+					},
+					{
+						"type": "integer",
+						"description": "Page offset",
+						"name": "offset",
+						"in": "query"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"$ref": "#/definitions/codersdk.ForkChatRecallChats"
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
+			}
+		},
 		"/api/v2/chats/fork/organizations/{organization}/subagent-limits": {
 			"get": {
 				"produces": ["application/json"],
@@ -8109,6 +8153,88 @@
 				"x-apidocgen": {
 					"skip": true
 				}
+			}
+		},
+		"/api/v2/chats/fork/{chat}/recall": {
+			"get": {
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "List the recall excerpts of a chat",
+				"operationId": "list-the-recall-excerpts-of-a-chat",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Chat ID",
+						"name": "chat",
+						"in": "path",
+						"required": true
+					},
+					{
+						"type": "integer",
+						"description": "Page limit, at most 100",
+						"name": "limit",
+						"in": "query"
+					},
+					{
+						"type": "integer",
+						"description": "Page offset",
+						"name": "offset",
+						"in": "query"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"type": "array",
+							"items": {
+								"$ref": "#/definitions/codersdk.ForkChatRecallExcerpt"
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
+			},
+			"put": {
+				"description": "Taking a chat out deletes its excerpts. The chat stays.",
+				"consumes": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Take a chat out of the recall index or put it back",
+				"operationId": "take-a-chat-out-of-the-recall-index-or-put-it-back",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Chat ID",
+						"name": "chat",
+						"in": "path",
+						"required": true
+					},
+					{
+						"description": "Request body",
+						"name": "request",
+						"in": "body",
+						"required": true,
+						"schema": {
+							"$ref": "#/definitions/codersdk.UpdateForkChatRecallChatRequest"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "No Content"
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
 			}
 		},
 		"/api/v2/chats/fork/{chat}/todos": {
@@ -31210,6 +31336,67 @@
 				}
 			}
 		},
+		"codersdk.ForkChatRecallChat": {
+			"type": "object",
+			"properties": {
+				"chat_id": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"excerpt_count": {
+					"type": "integer"
+				},
+				"removed": {
+					"description": "Removed is true when the user took the chat out of the index. The chat\nthen has no excerpts and gets no new ones.",
+					"type": "boolean"
+				},
+				"title": {
+					"type": "string"
+				},
+				"updated_at": {
+					"type": "string",
+					"format": "date-time"
+				}
+			}
+		},
+		"codersdk.ForkChatRecallChats": {
+			"type": "object",
+			"properties": {
+				"chats": {
+					"type": "array",
+					"items": {
+						"$ref": "#/definitions/codersdk.ForkChatRecallChat"
+					}
+				},
+				"count": {
+					"description": "Count is the number of chats on all pages. It is 0 for a page past the\nlast one.",
+					"type": "integer"
+				},
+				"enabled": {
+					"description": "Enabled is false while recall is off for the organization.",
+					"type": "boolean"
+				}
+			}
+		},
+		"codersdk.ForkChatRecallExcerpt": {
+			"type": "object",
+			"properties": {
+				"content": {
+					"type": "string"
+				},
+				"ended_at": {
+					"type": "string",
+					"format": "date-time"
+				},
+				"id": {
+					"type": "integer"
+				},
+				"started_at": {
+					"type": "string",
+					"format": "date-time"
+				}
+			}
+		},
 		"codersdk.ForkChatRecallSettings": {
 			"type": "object",
 			"properties": {
@@ -38305,6 +38492,14 @@
 					"type": "string"
 				},
 				"enabled": {
+					"type": "boolean"
+				}
+			}
+		},
+		"codersdk.UpdateForkChatRecallChatRequest": {
+			"type": "object",
+			"properties": {
+				"removed": {
 					"type": "boolean"
 				}
 			}

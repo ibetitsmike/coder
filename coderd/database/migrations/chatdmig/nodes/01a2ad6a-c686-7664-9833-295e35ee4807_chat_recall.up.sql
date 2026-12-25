@@ -24,7 +24,10 @@ CREATE TABLE chat_recall_cursors (
     -- lease, which also identifies the pass.
     next_run_at timestamptz NOT NULL DEFAULT now(),
     -- Failed passes since the last full one.
-    attempts integer NOT NULL DEFAULT 0
+    attempts integer NOT NULL DEFAULT 0,
+    -- The user took the chat out of the index. The row stays when the
+    -- organization turns recall off, so turning it on again keeps the chat out.
+    removed boolean NOT NULL DEFAULT false
 );
 CREATE INDEX chat_recall_cursors_next_run_idx ON chat_recall_cursors (next_run_at);
 

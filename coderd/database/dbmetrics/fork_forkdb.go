@@ -1167,6 +1167,11 @@ func (f forkQueryMetricsStore) DeleteChatRecallChunk(ctx context.Context, arg fo
 	return f.s.DeleteChatRecallChunk(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) DeleteChatRecallChunksByChatID(ctx context.Context, chatID uuid.UUID) error {
+	defer f.observe(ctx, "DeleteChatRecallChunksByChatID", time.Now())
+	return f.s.DeleteChatRecallChunksByChatID(ctx, chatID)
+}
+
 func (f forkQueryMetricsStore) DeleteChatRecallChunksByOrganizationID(ctx context.Context, organizationID uuid.UUID) error {
 	defer f.observe(ctx, "DeleteChatRecallChunksByOrganizationID", time.Now())
 	return f.s.DeleteChatRecallChunksByOrganizationID(ctx, organizationID)
@@ -1227,14 +1232,29 @@ func (f forkQueryMetricsStore) InsertChatRecallChunk(ctx context.Context, arg fo
 	return f.s.InsertChatRecallChunk(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) ListChatRecallChats(ctx context.Context, arg forkdb.ListChatRecallChatsParams) ([]forkdb.ListChatRecallChatsRow, error) {
+	defer f.observe(ctx, "ListChatRecallChats", time.Now())
+	return f.s.ListChatRecallChats(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) ListChatRecallChunks(ctx context.Context, arg forkdb.ListChatRecallChunksParams) ([]forkdb.ChatRecallChunk, error) {
 	defer f.observe(ctx, "ListChatRecallChunks", time.Now())
 	return f.s.ListChatRecallChunks(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) ListChatRecallExcerpts(ctx context.Context, arg forkdb.ListChatRecallExcerptsParams) ([]forkdb.ListChatRecallExcerptsRow, error) {
+	defer f.observe(ctx, "ListChatRecallExcerpts", time.Now())
+	return f.s.ListChatRecallExcerpts(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) RenewChatRecallLease(ctx context.Context, arg forkdb.RenewChatRecallLeaseParams) (int64, error) {
 	defer f.observe(ctx, "RenewChatRecallLease", time.Now())
 	return f.s.RenewChatRecallLease(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) SetChatRecallRemoved(ctx context.Context, arg forkdb.SetChatRecallRemovedParams) error {
+	defer f.observe(ctx, "SetChatRecallRemoved", time.Now())
+	return f.s.SetChatRecallRemoved(ctx, arg)
 }
 
 func (f forkQueryMetricsStore) UpsertChatRecallSettings(ctx context.Context, arg forkdb.UpsertChatRecallSettingsParams) (forkdb.ChatRecallSetting, error) {

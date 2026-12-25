@@ -20,6 +20,7 @@ WITH due AS (
     JOIN chats c ON c.id = r.chat_id
     JOIN chat_recall_settings s ON s.organization_id = c.organization_id
     WHERE r.next_run_at <= $2::timestamptz
+        AND NOT r.removed
         AND (r.history_version <> c.history_version OR r.embedding_model <> s.embedding_model)
     ORDER BY c.updated_at DESC, c.id
     LIMIT 1
@@ -79,6 +80,15 @@ func (q *Queries) DeleteChatRecallChunk(ctx context.Context, arg DeleteChatRecal
 	return err
 }
 
+const deleteChatRecallChunksByChatID = `-- name: DeleteChatRecallChunksByChatID :exec
+DELETE FROM chat_recall_chunks WHERE chat_id = $1::uuid
+`
+
+func (q *Queries) DeleteChatRecallChunksByChatID(ctx context.Context, chatID uuid.UUID) error {
+	_, err := q.db.ExecContext(ctx, deleteChatRecallChunksByChatID, chatID)
+	return err
+}
+
 const deleteChatRecallChunksByOrganizationID = `-- name: DeleteChatRecallChunksByOrganizationID :exec
 DELETE FROM chat_recall_chunks
 USING chats
@@ -99,6 +109,7 @@ DELETE FROM chat_recall_cursors
 USING chats
 WHERE chats.id = chat_recall_cursors.chat_id
     AND chats.organization_id = $1::uuid
+    AND NOT chat_recall_cursors.removed
 `
 
 // Turns recall off for an organization. A pass that is running loses its
@@ -426,6 +437,81 @@ func (q *Queries) InsertChatRecallChunk(ctx context.Context, arg InsertChatRecal
 	return err
 }
 
+const listChatRecallChats = `-- name: ListChatRecallChats :many
+SELECT
+    c.id AS chat_id,
+    c.title,
+    c.updated_at,
+    r.removed,
+    k.excerpt_count,
+    count(*) OVER () AS total_count
+FROM chats c
+JOIN chat_recall_cursors r ON r.chat_id = c.id
+CROSS JOIN LATERAL (
+    SELECT count(*) AS excerpt_count FROM chat_recall_chunks WHERE chat_id = c.id
+) k
+WHERE c.owner_id = $1::uuid
+    AND c.organization_id = $2::uuid
+    AND (r.removed OR k.excerpt_count > 0)
+ORDER BY c.updated_at DESC, c.id
+OFFSET $3::int
+LIMIT $4::int
+`
+
+type ListChatRecallChatsParams struct {
+	OwnerID        uuid.UUID `db:"owner_id" json:"owner_id"`
+	OrganizationID uuid.UUID `db:"organization_id" json:"organization_id"`
+	OffsetVal      int32     `db:"offset_val" json:"offset_val"`
+	LimitVal       int32     `db:"limit_val" json:"limit_val"`
+}
+
+type ListChatRecallChatsRow struct {
+	ChatID       uuid.UUID `db:"chat_id" json:"chat_id"`
+	Title        string    `db:"title" json:"title"`
+	UpdatedAt    time.Time `db:"updated_at" json:"updated_at"`
+	Removed      bool      `db:"removed" json:"removed"`
+	ExcerptCount int64     `db:"excerpt_count" json:"excerpt_count"`
+	TotalCount   int64     `db:"total_count" json:"total_count"`
+}
+
+// Lists the chats of a user in an organization that have excerpts or that the
+// user took out of the index, the most recently used first. total_count counts
+// every such chat.
+func (q *Queries) ListChatRecallChats(ctx context.Context, arg ListChatRecallChatsParams) ([]ListChatRecallChatsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatRecallChats,
+		arg.OwnerID,
+		arg.OrganizationID,
+		arg.OffsetVal,
+		arg.LimitVal,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChatRecallChatsRow
+	for rows.Next() {
+		var i ListChatRecallChatsRow
+		if err := rows.Scan(
+			&i.ChatID,
+			&i.Title,
+			&i.UpdatedAt,
+			&i.Removed,
+			&i.ExcerptCount,
+			&i.TotalCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChatRecallChunks = `-- name: ListChatRecallChunks :many
 SELECT k.id, k.chat_id, k.message_ids, k.first_piece, k.session_started_at, k.started_at, k.ended_at, k.content, k.embedding, k.embedding_model
 FROM chat_recall_chunks k
@@ -487,6 +573,56 @@ func (q *Queries) ListChatRecallChunks(ctx context.Context, arg ListChatRecallCh
 	return items, nil
 }
 
+const listChatRecallExcerpts = `-- name: ListChatRecallExcerpts :many
+SELECT id, started_at, ended_at, content
+FROM chat_recall_chunks
+WHERE chat_id = $1::uuid
+ORDER BY id
+OFFSET $2::int
+LIMIT $3::int
+`
+
+type ListChatRecallExcerptsParams struct {
+	ChatID    uuid.UUID `db:"chat_id" json:"chat_id"`
+	OffsetVal int32     `db:"offset_val" json:"offset_val"`
+	LimitVal  int32     `db:"limit_val" json:"limit_val"`
+}
+
+type ListChatRecallExcerptsRow struct {
+	ID        int64     `db:"id" json:"id"`
+	StartedAt time.Time `db:"started_at" json:"started_at"`
+	EndedAt   time.Time `db:"ended_at" json:"ended_at"`
+	Content   string    `db:"content" json:"content"`
+}
+
+func (q *Queries) ListChatRecallExcerpts(ctx context.Context, arg ListChatRecallExcerptsParams) ([]ListChatRecallExcerptsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatRecallExcerpts, arg.ChatID, arg.OffsetVal, arg.LimitVal)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChatRecallExcerptsRow
+	for rows.Next() {
+		var i ListChatRecallExcerptsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.Content,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const renewChatRecallLease = `-- name: RenewChatRecallLease :execrows
 UPDATE chat_recall_cursors r
 SET next_run_at = $1::timestamptz
@@ -520,6 +656,31 @@ func (q *Queries) RenewChatRecallLease(ctx context.Context, arg RenewChatRecallL
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const setChatRecallRemoved = `-- name: SetChatRecallRemoved :exec
+INSERT INTO chat_recall_cursors AS r (chat_id, removed, next_run_at)
+VALUES ($1, $2, $3::timestamptz)
+ON CONFLICT (chat_id) DO UPDATE SET
+    removed = EXCLUDED.removed,
+    history_version = -1,
+    next_run_at = EXCLUDED.next_run_at
+WHERE r.removed <> EXCLUDED.removed
+`
+
+type SetChatRecallRemovedParams struct {
+	ChatID  uuid.UUID `db:"chat_id" json:"chat_id"`
+	Removed bool      `db:"removed" json:"removed"`
+	Now     time.Time `db:"now" json:"now"`
+}
+
+// Takes a chat out of the index or puts it back. A pass that is running loses
+// its lease and stores nothing more. To take a chat out, delete its excerpts in
+// a later statement of the same transaction, so it sees what the pass stored
+// before that.
+func (q *Queries) SetChatRecallRemoved(ctx context.Context, arg SetChatRecallRemovedParams) error {
+	_, err := q.db.ExecContext(ctx, setChatRecallRemoved, arg.ChatID, arg.Removed, arg.Now)
+	return err
 }
 
 const upsertChatRecallSettings = `-- name: UpsertChatRecallSettings :one

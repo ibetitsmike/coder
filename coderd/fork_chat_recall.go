@@ -1,7 +1,7 @@
 package coderd
 
-// This file is fork code: it serves the organization setting of the
-// fork-chat-recall experiment.
+// This file is fork code: it serves the fork-chat-recall experiment's
+// organization setting and what the index holds of a user's chats.
 
 import (
 	"database/sql"
@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
+	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/httpapi"
 	"github.com/coder/coder/v2/coderd/httpmw"
@@ -26,6 +27,11 @@ import (
 // maxForkRecallModelRunes matches the check on
 // chat_recall_settings.embedding_model.
 const maxForkRecallModelRunes = 200
+
+const (
+	defaultForkRecallPageSize = 25
+	maxForkRecallPageSize     = 100
+)
 
 // @Summary Get organization chat recall setting
 // @ID get-organization-chat-recall-setting
@@ -162,6 +168,181 @@ func (api *API) deleteForkChatRecall(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rw.WriteHeader(http.StatusNoContent)
+}
+
+// @Summary List my chats in the recall index
+// @ID list-my-chats-in-the-recall-index
+// @Description Includes the chats that the user took out of the index.
+// @Security CoderSessionToken
+// @Tags Chats
+// @Produce json
+// @Param organization path string true "Organization ID" format(uuid)
+// @Param limit query int false "Page limit, at most 100"
+// @Param offset query int false "Page offset"
+// @Success 200 {object} codersdk.ForkChatRecallChats
+// @Router /api/v2/chats/fork/organizations/{organization}/recall/chats [get]
+func (api *API) forkChatRecallChats(rw http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	organization := httpmw.OrganizationParam(r)
+	limit, offset, ok := parseForkRecallPage(rw, r)
+	if !ok {
+		return
+	}
+	fdb, err := forkdb.From(api.Database)
+	if err != nil {
+		httpapi.InternalServerError(rw, err)
+		return
+	}
+	//nolint:gocritic // Members can't read the setting, but may know whether
+	// their chats are indexed.
+	_, err = fdb.GetChatRecallSettings(dbauthz.AsChatd(ctx), organization.ID)
+	enabled := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
+			Message: "Internal error fetching organization chat recall setting.",
+			Detail:  err.Error(),
+		})
+		return
+	}
+	rows, err := fdb.ListChatRecallChats(ctx, forkdb.ListChatRecallChatsParams{
+		OwnerID:        httpmw.APIKey(r).UserID,
+		OrganizationID: organization.ID,
+		OffsetVal:      offset,
+		LimitVal:       limit,
+	})
+	if httpapi.Is404Error(err) {
+		httpapi.ResourceNotFound(rw)
+		return
+	}
+	if err != nil {
+		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
+			Message: "Internal error listing the chats in the recall index.",
+			Detail:  err.Error(),
+		})
+		return
+	}
+	resp := codersdk.ForkChatRecallChats{Enabled: enabled, Chats: make([]codersdk.ForkChatRecallChat, len(rows))}
+	for i, row := range rows {
+		resp.Count = row.TotalCount
+		resp.Chats[i] = codersdk.ForkChatRecallChat{
+			ChatID:       row.ChatID,
+			Title:        row.Title,
+			UpdatedAt:    row.UpdatedAt,
+			Removed:      row.Removed,
+			ExcerptCount: row.ExcerptCount,
+		}
+	}
+	httpapi.Write(ctx, rw, http.StatusOK, resp)
+}
+
+// @Summary List the recall excerpts of a chat
+// @ID list-the-recall-excerpts-of-a-chat
+// @Security CoderSessionToken
+// @Tags Chats
+// @Produce json
+// @Param chat path string true "Chat ID" format(uuid)
+// @Param limit query int false "Page limit, at most 100"
+// @Param offset query int false "Page offset"
+// @Success 200 {array} codersdk.ForkChatRecallExcerpt
+// @Router /api/v2/chats/fork/{chat}/recall [get]
+func (api *API) forkChatRecallExcerpts(rw http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	limit, offset, ok := parseForkRecallPage(rw, r)
+	if !ok {
+		return
+	}
+	fdb, err := forkdb.From(api.Database)
+	if err != nil {
+		httpapi.InternalServerError(rw, err)
+		return
+	}
+	rows, err := fdb.ListChatRecallExcerpts(ctx, forkdb.ListChatRecallExcerptsParams{
+		ChatID:    httpmw.ChatParam(r).ID,
+		OffsetVal: offset,
+		LimitVal:  limit,
+	})
+	if err != nil {
+		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
+			Message: "Internal error listing the recall excerpts of the chat.",
+			Detail:  err.Error(),
+		})
+		return
+	}
+	excerpts := make([]codersdk.ForkChatRecallExcerpt, len(rows))
+	for i, row := range rows {
+		excerpts[i] = codersdk.ForkChatRecallExcerpt{
+			ID:        row.ID,
+			StartedAt: row.StartedAt,
+			EndedAt:   row.EndedAt,
+			Content:   row.Content,
+		}
+	}
+	httpapi.Write(ctx, rw, http.StatusOK, excerpts)
+}
+
+// @Summary Take a chat out of the recall index or put it back
+// @ID take-a-chat-out-of-the-recall-index-or-put-it-back
+// @Description Taking a chat out deletes its excerpts. The chat stays.
+// @Security CoderSessionToken
+// @Tags Chats
+// @Accept json
+// @Param chat path string true "Chat ID" format(uuid)
+// @Param request body codersdk.UpdateForkChatRecallChatRequest true "Request body"
+// @Success 204
+// @Router /api/v2/chats/fork/{chat}/recall [put]
+func (api *API) putForkChatRecallChat(rw http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	chat := httpmw.ChatParam(r)
+	if !api.Authorize(r, policy.ActionUpdate, chat) {
+		httpapi.ResourceNotFound(rw)
+		return
+	}
+	var req codersdk.UpdateForkChatRecallChatRequest
+	if !httpapi.Read(ctx, rw, r, &req) {
+		return
+	}
+	if chat.ParentChatID.Valid {
+		httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
+			Message: "Subagent chats are never in the recall index.",
+		})
+		return
+	}
+	err := forkdb.InTx(api.Database, func(_ database.Store, ftx forkdb.Store) error {
+		if err := ftx.SetChatRecallRemoved(ctx, forkdb.SetChatRecallRemovedParams{
+			ChatID:  chat.ID,
+			Removed: req.Removed,
+			Now:     dbtime.Now(),
+		}); err != nil {
+			return xerrors.Errorf("update index entry: %w", err)
+		}
+		if !req.Removed {
+			return nil
+		}
+		if err := ftx.DeleteChatRecallChunksByChatID(ctx, chat.ID); err != nil {
+			return xerrors.Errorf("delete excerpts: %w", err)
+		}
+		return nil
+	}, nil)
+	if err != nil {
+		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
+			Message: "Internal error updating the chat in the recall index.",
+			Detail:  err.Error(),
+		})
+		return
+	}
+	rw.WriteHeader(http.StatusNoContent)
+}
+
+func parseForkRecallPage(rw http.ResponseWriter, r *http.Request) (limit, offset int32, ok bool) {
+	page, ok := ParsePagination(rw, r)
+	if !ok {
+		return 0, 0, false
+	}
+	if page.Limit == 0 {
+		page.Limit = defaultForkRecallPageSize
+	}
+	//nolint:gosec // ParsePagination accepts only values that fit an int32.
+	return int32(min(page.Limit, maxForkRecallPageSize)), int32(page.Offset), true
 }
 
 func (api *API) authorizeForkChatRecallUpdate(rw http.ResponseWriter, r *http.Request, organization database.Organization) bool {

@@ -13,6 +13,12 @@ A fork experiment is not safe for production use and can change or be removed at
 You need an enabled AI provider of type OpenAI or OpenAI-compatible that serves an embedding model.
 Any administrator who can change the chat models of the organization can turn recall on:
 
+1. Open the AI settings and select **Coder Agents**.
+2. Under **Chat recall**, choose the provider and enter the name of the embedding model.
+3. Select **Save**.
+
+You can do the same with the API:
+
 ```sh
 curl -X PUT "$CODER_URL/api/v2/chats/fork/organizations/$ORGANIZATION_ID/recall" \
   -H "Coder-Session-Token: $CODER_SESSION_TOKEN" \
@@ -23,9 +29,21 @@ curl -X PUT "$CODER_URL/api/v2/chats/fork/organizations/$ORGANIZATION_ID/recall"
 The server then indexes every existing chat of the organization, the most recently used first, and follows new messages within about five minutes.
 Changing the model indexes every chat again.
 
-A `GET` of the same URL returns the setting, or `null` while recall is off.
-A `DELETE` turns recall off and deletes the index of the organization.
+**Turn off** deletes the index of the organization.
 The chats themselves stay.
+With the API, a `GET` of the same URL returns the setting, or `null` while recall is off, and a `DELETE` turns recall off.
+
+## See and remove what is stored
+
+Each user can see what the index holds of their own chats.
+In the settings of Coder Agents, select **Chat recall**.
+The page lists the indexed chats of one organization, and **excerpts** shows the stored text of a chat.
+
+**Remove** deletes the excerpts of a chat and keeps the chat out of the index, also when an administrator changes the model or turns recall off and on again.
+The chat itself stays.
+**Add back** indexes the chat again, and the page lists it once that is done.
+
+Removing a chat doesn't change chats that already got excerpts of it.
 
 ## What an agent gets
 
