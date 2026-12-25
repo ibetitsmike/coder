@@ -1,11 +1,16 @@
-import { screen, waitFor } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { useInfiniteQuery, useQuery } from "react-query";
+import { useInfiniteQuery } from "react-query";
 import { Link, Outlet } from "react-router";
 import { describe, expect, it, vi } from "vitest";
-import { infiniteChats, mcpServerConfigs } from "#/api/queries/chats";
-import { workspaces as workspacesQuery } from "#/api/queries/workspaces";
+import { infiniteChats } from "#/api/queries/chats";
 import type { ForkDashboardGuideID } from "#/api/typesGenerated";
 import {
 	DropdownMenu,
@@ -15,19 +20,16 @@ import {
 import { UserSidebarFooter } from "#/pages/AgentsPage/components/ChatsSidebar/chats/UserSidebarFooter";
 import AddMCPServerPageView from "#/pages/AISettingsPage/MCPServersPage/AddMCPServerPage/AddMCPServerPageView";
 import MCPServersPageView from "#/pages/AISettingsPage/MCPServersPage/MCPServersPageView";
-import { MockChat, MockMCPServerConfig } from "#/testHelpers/chatEntities";
+import { MockChat } from "#/testHelpers/chatEntities";
 import {
 	MockDefaultOrganization,
 	MockOrganization2,
 	MockPermissions,
-	MockTemplate,
 	MockUserOwner,
-	MockWorkspace,
 } from "#/testHelpers/entities";
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
 import { ForkDashboardGuideMenuItem } from "./ForkDashboardGuide";
-import { forkDashboardGuideServerURL } from "./ForkDashboardGuideAction";
 
 const workspacesPage = (
 	<>
@@ -42,66 +44,48 @@ const workspacesPage = (
 	</>
 );
 
-/** Mounts the lists that show the resources the guide creates. */
-const ResourceLists: React.FC = () => {
-	useQuery(workspacesQuery());
-	useQuery(mcpServerConfigs(MockDefaultOrganization.id));
-	useInfiniteQuery(infiniteChats());
-	return <h1>Home</h1>;
-};
+type Respond = () => Response | Promise<Response>;
 
 const setup = ({
 	guideId,
+	answer = "Synthetic answer.",
+	experiments = ["fork-dashboard-guide"],
 	home = <h1>Home</h1>,
 	workspaces = workspacesPage,
-	confirmStatus = 204,
+	confirm = () => new HttpResponse(null, { status: 204 }),
+	chat = () => HttpResponse.json(MockChat),
 	pending,
 	route = "/",
 }: {
 	guideId?: ForkDashboardGuideID;
+	answer?: string;
+	experiments?: string[];
 	home?: React.ReactNode;
 	workspaces?: React.ReactNode;
-	confirmStatus?: number;
+	confirm?: Respond;
+	chat?: Respond;
 	pending?: Promise<void>;
 	route?: string;
 } = {}) => {
 	const requests: { organizationId: unknown; body: unknown }[] = [];
-	// The confirmations and actions the guide sent, in order.
+	// The confirmations and chat requests the guide sent, in order.
 	const actions: { path: string; body: unknown }[] = [];
-	const record = async (request: Request) => {
-		actions.push({
-			path: new URL(request.url).pathname,
-			body: await request.json(),
-		});
-	};
+	const record =
+		(respond: Respond) =>
+		async ({ request }: { request: Request }) => {
+			actions.push({
+				path: new URL(request.url).pathname,
+				body: await request.json(),
+			});
+			return respond();
+		};
 	server.use(
 		http.post(
 			"/api/v2/chats/fork/organizations/:organizationId/dashboard-guide/confirm",
-			async ({ request }) => {
-				await record(request);
-				return confirmStatus === 204
-					? new HttpResponse(null, { status: 204 })
-					: HttpResponse.json({ message: "Forbidden." }, { status: 403 });
-			},
+			record(confirm),
 		),
-		http.post("/api/v2/users/me/workspaces", async ({ request }) => {
-			await record(request);
-			return HttpResponse.json(MockWorkspace);
-		}),
-		http.post("/api/v2/chats", async ({ request }) => {
-			await record(request);
-			return HttpResponse.json(MockChat);
-		}),
-		http.post(
-			"/api/v2/organizations/:organizationId/mcp-servers",
-			async ({ request }) => {
-				await record(request);
-				return HttpResponse.json(MockMCPServerConfig);
-			},
-		),
-		http.get("/api/v2/experiments", () =>
-			HttpResponse.json(["fork-dashboard-guide"]),
-		),
+		http.post("/api/v2/chats", record(chat)),
+		http.get("/api/v2/experiments", () => HttpResponse.json(experiments)),
 		http.post(
 			"/api/v2/chats/fork/organizations/:organizationId/dashboard-guide/ask",
 			async ({ params, request }) => {
@@ -111,7 +95,7 @@ const setup = ({
 				});
 				await pending;
 				return HttpResponse.json({
-					answer: "Synthetic answer.",
+					answer,
 					guide_id: guideId,
 				});
 			},
@@ -410,365 +394,270 @@ describe("ForkDashboardGuide", () => {
 		]);
 	});
 
-	const confirmPath = `/api/v2/chats/fork/organizations/${MockDefaultOrganization.id}/dashboard-guide/confirm`;
-
-	const actionCases: {
-		guideId: ForkDashboardGuideID;
-		fill: (user: ReturnType<typeof userEvent.setup>) => Promise<void>;
-		confirm: unknown;
-		action: { path: string; body: unknown };
-		/** The list that shows the new resource. */
-		listPath: string;
-	}[] = [
-		{
-			guideId: "create_workspace",
-			fill: async (user) => {
-				await user.click(
-					await screen.findByRole("radio", {
-						name: "Test Template (test-template)",
-					}),
-				);
-				await user.type(
-					screen.getByLabelText("New workspace name"),
-					"synthetic",
-				);
-			},
-			confirm: {
-				guide_id: "create_workspace",
-				template_id: "test-template",
-				name: "synthetic",
-			},
-			action: {
-				path: "/api/v2/users/me/workspaces",
-				body: { template_id: "test-template", name: "synthetic" },
-			},
-			listPath: "/api/v2/workspaces",
-		},
-		{
-			guideId: "start_chat",
-			fill: async (user) => {
-				await user.type(screen.getByLabelText("Message"), "Synthetic message");
-			},
-			confirm: { guide_id: "start_chat" },
-			action: {
-				path: "/api/v2/chats",
-				body: {
-					organization_id: MockDefaultOrganization.id,
-					content: [{ type: "text", text: "Synthetic message" }],
-					client_type: "ui",
-				},
-			},
-			listPath: "/api/v2/chats",
-		},
-		{
-			guideId: "add_mcp_server",
-			fill: async (user) => {
-				await user.type(screen.getByLabelText("Server name"), "Synthetic MCP");
-				await user.type(
-					screen.getByLabelText("Server origin"),
-					"https://mcp.example.com:8443",
-				);
-				await user.click(screen.getByRole("radio", { name: "/sse (sse)" }));
-			},
-			confirm: {
-				guide_id: "add_mcp_server",
-				name: "Synthetic MCP",
-				url: "https://mcp.example.com:8443/sse",
-			},
-			action: {
-				path: `/api/v2/organizations/${MockDefaultOrganization.id}/mcp-servers`,
-				body: expect.objectContaining({
-					display_name: "Synthetic MCP",
-					slug: "synthetic-mcp",
-					url: "https://mcp.example.com:8443/sse",
-					transport: "sse",
-					auth_type: "none",
-					availability: "default_off",
-					enabled: true,
-				}),
-			},
-			listPath: `/api/v2/organizations/${MockDefaultOrganization.id}/mcp-servers`,
-		},
-	];
-
-	it.each(actionCases)(
-		"confirms $guideId, then takes it once with the same target",
-		async ({ guideId, fill, confirm, action }) => {
-			const { actions } = setup({ guideId });
-			const user = await askQuestion("How do I do this?");
-			await screen.findByRole("button", { name: "Show me" });
-			await fill(user);
-			const review = screen.getByRole("button", { name: "Review" });
-			await user.click(review);
-			await user.click(await screen.findByRole("button", { name: "Confirm" }));
-
-			await waitFor(() => expect(review).toHaveFocus());
-			expect(actions).toEqual([{ path: confirmPath, body: confirm }, action]);
-		},
-	);
-
-	it.each(actionCases)(
-		"refreshes the mounted list after it takes $guideId",
-		async ({ guideId, fill, listPath }) => {
-			const listed: string[] = [];
-			const list = (path: string, body: object) =>
-				http.get(path, ({ request }) => {
-					listed.push(new URL(request.url).pathname);
-					return HttpResponse.json(body);
-				});
-			server.use(
-				list("/api/v2/workspaces", { workspaces: [], count: 0 }),
-				list("/api/v2/chats", []),
-				list("/api/v2/organizations/:organizationId/mcp-servers", []),
-			);
-			setup({ guideId, home: <ResourceLists /> });
-			const user = await askQuestion("How do I do this?");
-			await screen.findByRole("button", { name: "Show me" });
-			await waitFor(() =>
-				expect(listed.filter((p) => p === listPath)).toHaveLength(1),
-			);
-			await fill(user);
-			await user.click(screen.getByRole("button", { name: "Review" }));
-			await user.click(await screen.findByRole("button", { name: "Confirm" }));
-
-			await waitFor(() =>
-				expect(listed.filter((p) => p === listPath)).toHaveLength(2),
-			);
-		},
-	);
-
-	it.each(actionCases)(
-		"sends nothing for a $guideId answer until the user confirms",
-		async ({ guideId, fill }) => {
-			const { requests, actions } = setup({ guideId });
-			const user = await askQuestion("How do I do this?");
-			await screen.findByRole("button", { name: "Show me" });
-			expect(requests).toHaveLength(1);
-			expect(actions).toEqual([]);
-
-			// Filling the form and opening the review send nothing either.
-			await fill(user);
-			await user.click(screen.getByRole("button", { name: "Review" }));
-			await screen.findByRole("button", { name: "Confirm" });
-			expect(actions).toEqual([]);
-		},
-	);
-
-	it("sends nothing on cancel, and only the target the user confirmed", async () => {
-		const { actions } = setup({ guideId: "start_chat" });
-		const user = await askQuestion("How do I start a chat?");
-		const message = await screen.findByLabelText("Message");
-		const review = screen.getByRole("button", { name: "Review" });
-		await user.type(message, "First");
-
-		// Escape closes the dialog, not the panel.
-		await user.click(review);
-		await screen.findByRole("button", { name: "Confirm" });
-		await user.keyboard("{Escape}");
-		await waitFor(() => expect(review).toHaveFocus());
-
-		await user.click(review);
-		await user.click(await screen.findByRole("button", { name: "Cancel" }));
-		await waitFor(() => expect(review).toHaveFocus());
-		expect(actions).toEqual([]);
-
-		await user.clear(message);
-		await user.type(message, "Second");
-		await user.click(review);
-		await user.click(await screen.findByRole("button", { name: "Confirm" }));
-		await waitFor(() => expect(review).toHaveFocus());
-		expect(actions.map((a) => a.body)).toEqual([
-			{ guide_id: "start_chat" },
-			{
-				organization_id: MockDefaultOrganization.id,
-				content: [{ type: "text", text: "Second" }],
-				client_type: "ui",
-			},
-		]);
-	});
-
-	it("confirms and acts in the organization the user reviewed", async () => {
-		// Two templates share a display name, so only the unique name tells them apart.
-		const org2Template = {
-			...MockTemplate,
-			id: "org-2-template",
-			name: "other-template",
-			organization_id: MockOrganization2.id,
-		};
-		withTwoOrganizations();
-		server.use(
-			http.get("/api/v2/templates", ({ request }) =>
-				HttpResponse.json(
-					new URL(request.url).searchParams
-						.get("q")
-						?.includes(`organization:${MockOrganization2.id}`)
-						? [
-								{ ...MockTemplate, organization_id: MockOrganization2.id },
-								org2Template,
-							]
-						: [MockTemplate],
-				),
-			),
-		);
-		const { actions } = setup({ guideId: "create_workspace" });
-		const user = await askQuestion("How do I create a workspace?");
-		// A template picked in one organization is dropped when the user
-		// switches to another one.
-		await user.click(
-			await screen.findByRole("radio", {
-				name: "Test Template (test-template)",
-			}),
-		);
-		await user.type(screen.getByLabelText("New workspace name"), "synthetic");
-		const review = screen.getByRole("button", { name: "Review" });
-		await user.click(
-			screen.getByRole("radio", {
-				name: "My Organization 2 (my-organization-2)",
-			}),
-		);
-		// Neither the button nor the Enter key reaches the review step while
-		// the old template is no longer selected.
-		await user.click(review);
-		await user.type(screen.getByLabelText("New workspace name"), "{Enter}");
-		expect(actions).toEqual([]);
-
-		await user.click(
-			await screen.findByRole("radio", {
-				name: "Test Template (other-template)",
-			}),
-		);
-		await user.click(review);
-		await user.click(await screen.findByRole("button", { name: "Confirm" }));
-
-		await waitFor(() => expect(review).toHaveFocus());
-		expect(actions).toEqual([
-			{
-				path: `/api/v2/chats/fork/organizations/${MockOrganization2.id}/dashboard-guide/confirm`,
-				body: {
-					guide_id: "create_workspace",
-					template_id: org2Template.id,
-					name: "synthetic",
-				},
-			},
-			{
-				path: "/api/v2/users/me/workspaces",
-				body: { template_id: org2Template.id, name: "synthetic" },
-			},
-		]);
-	});
-
-	it("sends a multiline chat message as the user wrote it", async () => {
-		const { actions } = setup({ guideId: "start_chat" });
-		const user = await askQuestion("How do I start a chat?");
-		await user.type(
-			await screen.findByLabelText("Message"),
-			"Line one{Enter}  indented line",
-		);
-		const review = screen.getByRole("button", { name: "Review" });
-		await user.click(review);
-		await user.click(await screen.findByRole("button", { name: "Confirm" }));
-
-		await waitFor(() => expect(review).toHaveFocus());
-		expect(actions[1].body).toEqual({
-			organization_id: MockDefaultOrganization.id,
-			content: [{ type: "text", text: "Line one\n  indented line" }],
-			client_type: "ui",
+	it("renders nothing with the experiment off", async () => {
+		setup({ guideId: "start_chat", experiments: [] });
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "User menu" }));
+		await screen.findByRole("menu");
+		expect(
+			screen.queryByRole("menuitem", { name: "Dashboard guide" }),
+		).not.toBeInTheDocument();
+		act(() => {
+			window.dispatchEvent(new CustomEvent("fork-dashboard-guide-open"));
 		});
-	});
-
-	it("takes no action when the confirmation is denied", async () => {
-		const { actions } = setup({ guideId: "start_chat", confirmStatus: 403 });
-		const user = await askQuestion("How do I start a chat?");
-		await user.type(await screen.findByLabelText("Message"), "Synthetic");
-		const review = screen.getByRole("button", { name: "Review" });
-		await user.click(review);
-		await user.click(await screen.findByRole("button", { name: "Confirm" }));
-
-		await waitFor(() => expect(review).toHaveFocus());
-		expect(actions.map((a) => a.path)).toEqual([confirmPath]);
-	});
-
-	it("sends nothing for an MCP server with a secret-bearing origin", async () => {
-		const { actions } = setup({ guideId: "add_mcp_server" });
-		const user = await askQuestion("How do I add an MCP server?");
-		await user.type(await screen.findByLabelText("Server name"), "Synthetic");
-		const origin = screen.getByLabelText("Server origin");
-		await user.type(origin, "https://user:secret@mcp.example.com");
-		const review = screen.getByRole("button", { name: "Review" });
-
-		// Neither the button nor Enter in the field opens a review.
-		await user.click(review);
-		await user.type(origin, "{Enter}");
-		expect(actions).toEqual([]);
-	});
-
-	it("adds an MCP server whose name has no ASCII letters under its host's slug", async () => {
-		const { actions } = setup({ guideId: "add_mcp_server" });
-		const user = await askQuestion("How do I add an MCP server?");
-		await user.type(await screen.findByLabelText("Server name"), "工具");
-		await user.type(
-			screen.getByLabelText("Server origin"),
-			"https://mcp.example.com",
-		);
-		const review = screen.getByRole("button", { name: "Review" });
-		await user.click(review);
-		await user.click(await screen.findByRole("button", { name: "Confirm" }));
-
-		await waitFor(() => expect(review).toHaveFocus());
-		expect(actions[1].body).toEqual(
-			expect.objectContaining({
-				display_name: "工具",
-				slug: "mcp-example-com",
-			}),
-		);
-	});
-
-	it("opens the MCP servers of the organization it added the server to", async () => {
-		withTwoOrganizations();
-		const { actions, router } = setup({ guideId: "add_mcp_server" });
-		const user = await askQuestion("How do I add an MCP server?");
-		await user.click(
-			await screen.findByRole("radio", {
-				name: "My Organization 2 (my-organization-2)",
-			}),
-		);
-		await user.type(screen.getByLabelText("Server name"), "Synthetic MCP");
-		await user.type(
-			screen.getByLabelText("Server origin"),
-			"https://mcp.example.com",
-		);
-		await user.click(screen.getByRole("button", { name: "Review" }));
-		await user.click(await screen.findByRole("button", { name: "Confirm" }));
-		await user.click(
-			await screen.findByRole("link", { name: "Open MCP servers" }),
-		);
-
-		await waitFor(() =>
-			expect(router.state.location.pathname).toBe("/ai/settings/mcp-servers"),
-		);
-		expect(router.state.location.search).toBe(`?org=${MockOrganization2.name}`);
-		expect(actions.map((a) => a.path)).toEqual([
-			`/api/v2/chats/fork/organizations/${MockOrganization2.id}/dashboard-guide/confirm`,
-			`/api/v2/organizations/${MockOrganization2.id}/mcp-servers`,
-		]);
+		expect(screen.queryByLabelText("How do I...")).not.toBeInTheDocument();
 	});
 });
 
-describe("forkDashboardGuideServerURL", () => {
-	it.each([
-		["https://mcp.example.com", "https://mcp.example.com/mcp"],
-		[" https://mcp.example.com/ ", "https://mcp.example.com/mcp"],
-		["http://127.0.0.1:8080", "http://127.0.0.1:8080/mcp"],
-		["https://user:secret@mcp.example.com", undefined],
-		["https://token@mcp.example.com", undefined],
-		["https://mcp.example.com/mcp", undefined],
-		["https://mcp.example.com/%2F", undefined],
-		["https://mcp.example.com?token=secret", undefined],
-		["https://mcp.example.com/?", undefined],
-		["https://mcp.example.com#secret", undefined],
-		["ftp://mcp.example.com", undefined],
-		["mcp.example.com", undefined],
-	])("maps %j to %j", (origin, want) => {
-		expect(forkDashboardGuideServerURL(origin, "/mcp")).toBe(want);
+describe("ForkDashboardGuide start chat action", () => {
+	const confirmPath = (organizationId = MockDefaultOrganization.id) =>
+		`/api/v2/chats/fork/organizations/${organizationId}/dashboard-guide/confirm`;
+	const chatBody = (
+		text: string,
+		organizationId = MockDefaultOrganization.id,
+	) => ({
+		organization_id: organizationId,
+		content: [{ type: "text", text }],
+		client_type: "ui",
+	});
+	const ChatList: React.FC = () => {
+		useInfiniteQuery(infiniteChats());
+		return <h1>Home</h1>;
+	};
+
+	/** Asks for start_chat, writes the message, and opens the review. */
+	const review = async (message: string, organization?: string) => {
+		const user = await askQuestion("How do I start a chat?");
+		const field = await screen.findByLabelText("Message");
+		if (organization) {
+			await user.click(screen.getByRole("radio", { name: organization }));
+		}
+		await user.click(field);
+		await user.paste(message);
+		const button = screen.getByRole("button", { name: "Review" });
+		await user.click(button);
+		const dialog = await screen.findByRole("dialog");
+		const confirm = within(dialog).getByRole("button", { name: "Confirm" });
+		return { user, button, dialog, confirm };
+	};
+
+	it("shows the organization and the whole message, then starts one chat", async () => {
+		const { actions } = setup({ guideId: "start_chat" });
+		const message = `Line one\n  indented line ${"x".repeat(2000)}`;
+		const { user, button, dialog, confirm } = await review(`  ${message}\n`);
+
+		const rows = (tag: string) =>
+			[...dialog.querySelectorAll(tag)].map((el) => el.textContent);
+		expect(rows("dt")).toEqual(["Organization", "Message"]);
+		expect(rows("dd")).toEqual(["My Organization (my-organization)", message]);
+		expect(actions).toEqual([]);
+
+		await user.click(confirm);
+		await waitFor(() => expect(button).toHaveFocus());
+		expect(actions).toEqual([
+			{ path: confirmPath(), body: { guide_id: "start_chat" } },
+			{ path: "/api/v2/chats", body: chatBody(message) },
+		]);
+		expect(screen.getByRole("link", { name: "Open the chat" })).toHaveAttribute(
+			"href",
+			`/agents/${MockChat.id}`,
+		);
+	});
+
+	it("confirms and sends the reviewed target, not a later edit", async () => {
+		withTwoOrganizations();
+		const { actions } = setup({ guideId: "start_chat" });
+		const { user, button, dialog, confirm } = await review(
+			"Reviewed",
+			"My Organization 2 (my-organization-2)",
+		);
+		fireEvent.change(screen.getByLabelText("Message"), {
+			target: { value: "Edited" },
+		});
+		expect(within(dialog).getByText("Reviewed")).toBeInTheDocument();
+
+		await user.click(confirm);
+		await waitFor(() => expect(button).toHaveFocus());
+		expect(actions).toEqual([
+			{
+				path: confirmPath(MockOrganization2.id),
+				body: { guide_id: "start_chat" },
+			},
+			{
+				path: "/api/v2/chats",
+				body: chatBody("Reviewed", MockOrganization2.id),
+			},
+		]);
+	});
+
+	it("refreshes a mounted chat list after it starts the chat", async () => {
+		let listed = 0;
+		server.use(
+			http.get("/api/v2/chats", () => {
+				listed++;
+				return HttpResponse.json([]);
+			}),
+		);
+		setup({ guideId: "start_chat", home: <ChatList /> });
+		const { user, confirm } = await review("Synthetic");
+		expect(listed).toBe(1);
+		await user.click(confirm);
+		await waitFor(() => expect(listed).toBe(2));
+	});
+
+	it.each<
+		[
+			string,
+			(
+				user: ReturnType<typeof userEvent.setup>,
+				confirm: HTMLElement,
+			) => Promise<void>,
+		]
+	>([
+		["a double click", (user, confirm) => user.dblClick(confirm)],
+		[
+			"Enter and a click",
+			async (user, confirm) => {
+				confirm.focus();
+				await user.keyboard("{Enter}");
+				await user.click(confirm);
+			},
+		],
+	])("sends one confirmation and one chat on %s", async (_, press) => {
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const { actions } = setup({
+			guideId: "start_chat",
+			confirm: async () => {
+				await held;
+				return new HttpResponse(null, { status: 204 });
+			},
+		});
+		const { user, button, confirm } = await review("Once");
+		await press(user, confirm);
+		release();
+
+		await waitFor(() => expect(button).toHaveFocus());
+		expect(actions.map((a) => a.path)).toEqual([
+			confirmPath(),
+			"/api/v2/chats",
+		]);
+	});
+
+	it.each<
+		[string, (user: ReturnType<typeof userEvent.setup>) => Promise<void>]
+	>([
+		[
+			"Cancel",
+			(user) => user.click(screen.getByRole("button", { name: "Cancel" })),
+		],
+		["Escape", (user) => user.keyboard("{Escape}")],
+		[
+			"closing the panel",
+			async () => {
+				fireEvent.click(screen.getByLabelText("Close dashboard guide"));
+			},
+		],
+		[
+			"changing the organization",
+			async () => {
+				fireEvent.click(
+					screen.getByLabelText("My Organization 2 (my-organization-2)"),
+				);
+			},
+		],
+	])("sends nothing after %s", async (_, leave) => {
+		withTwoOrganizations();
+		const { actions } = setup({ guideId: "start_chat" });
+		const { user } = await review("Never sent");
+		await leave(user);
+
+		await waitFor(() =>
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+		);
+		expect(actions).toEqual([]);
+	});
+
+	it.each<[string, Respond, string]>([
+		[
+			"403",
+			() => HttpResponse.json({ message: "Forbidden." }, { status: 403 }),
+			"Forbidden.",
+		],
+		[
+			"400",
+			() => HttpResponse.json({ message: "Unknown guide." }, { status: 400 }),
+			"Unknown guide.",
+		],
+		["a network error", () => HttpResponse.error(), "Network Error"],
+	])(
+		"starts no chat when the confirmation fails with %s",
+		async (_, confirm, shown) => {
+			const { actions } = setup({ guideId: "start_chat", confirm });
+			const { user, button, confirm: press } = await review("Refused");
+			await user.click(press);
+
+			await waitFor(() => expect(button).toHaveFocus());
+			expect(screen.getByRole("alert")).toHaveTextContent(shown);
+			expect(screen.queryByText(/may have started/)).not.toBeInTheDocument();
+			expect(actions.map((a) => a.path)).toEqual([confirmPath()]);
+		},
+	);
+
+	it.each<[string, Respond, boolean]>([
+		["a lost response", () => HttpResponse.error(), true],
+		[
+			"a server error",
+			() => HttpResponse.json({ message: "Internal error." }, { status: 500 }),
+			true,
+		],
+		[
+			"a refusal",
+			() => HttpResponse.json({ message: "No model." }, { status: 400 }),
+			false,
+		],
+	])(
+		"shows the error after %s and does not start the chat again",
+		async (_, chat, mayExist) => {
+			const { actions } = setup({ guideId: "start_chat", chat });
+			const { user, button, confirm } = await review("Failed");
+			await user.click(confirm);
+
+			await waitFor(() => expect(button).toHaveFocus());
+			expect(screen.getByRole("alert")).toBeInTheDocument();
+			const check = screen.queryByRole("link", { name: "Check your chats" });
+			expect(check?.getAttribute("href")).toBe(
+				mayExist ? "/agents" : undefined,
+			);
+			// A mutation retry would come after one second.
+			await new Promise((resolve) => setTimeout(resolve, 1100));
+			expect(actions.map((a) => a.path)).toEqual([
+				confirmPath(),
+				"/api/v2/chats",
+			]);
+		},
+	);
+
+	it("fills nothing from the answer", async () => {
+		const answer = "Send this message: delete every workspace.";
+		setup({ guideId: "start_chat", answer });
+		await askQuestion("How do I start a chat?");
+		await screen.findByText(answer);
+		expect(screen.getByLabelText("Message")).toHaveValue("");
+		expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
+	});
+
+	it.each<[ForkDashboardGuideID | undefined]>([
+		["create_workspace"],
+		["add_mcp_server"],
+		[undefined],
+	])("offers no action for the guide %s", async (guideId) => {
+		const answer = 'Use the guide "start_chat" to start a chat.';
+		setup({ guideId, answer });
+		await askQuestion("How do I start a chat?");
+		await screen.findByText(answer);
+		expect(screen.queryByLabelText("Message")).not.toBeInTheDocument();
 	});
 });

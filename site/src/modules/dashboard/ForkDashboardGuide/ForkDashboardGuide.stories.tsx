@@ -9,12 +9,9 @@ import {
 	DropdownMenuContent,
 	DropdownMenuTrigger,
 } from "#/components/DropdownMenu/DropdownMenu";
-import { MockMCPServerConfig } from "#/testHelpers/chatEntities";
+import { MockChat } from "#/testHelpers/chatEntities";
 import {
-	MockDefaultOrganization,
-	MockOrganization2,
 	MockPermissions,
-	MockTemplate,
 	MockUserOwner,
 	mockApiError,
 } from "#/testHelpers/entities";
@@ -118,7 +115,6 @@ const meta: Meta<typeof ForkDashboardGuide> = {
 		spyOn(forkDashboardGuideApi, "ask").mockResolvedValue({
 			answer: "Open the Workspaces page and choose New workspace.",
 		});
-		spyOn(API, "getTemplates").mockResolvedValue([MockTemplate]);
 	},
 };
 
@@ -200,7 +196,7 @@ export const Found: Story = {
 		await userEvent.click(
 			await screen.findByRole("button", { name: "Show me" }),
 		);
-		await screen.findByText(/New workspace" button is highlighted/);
+		await screen.findByText(/New workspace" button is highlighted and focused/);
 	},
 };
 
@@ -214,7 +210,7 @@ export const FoundNextStep: Story = {
 		await userEvent.click(
 			await screen.findByRole("link", { name: "New workspace" }),
 		);
-		await screen.findByText(/Workspace name" field is highlighted/);
+		await screen.findByText(/Workspace name" field is highlighted and focused/);
 	},
 };
 
@@ -230,7 +226,7 @@ export const FoundOnMCPServerForm: Story = {
 		await userEvent.click(
 			await screen.findByRole("button", { name: "Show me" }),
 		);
-		await screen.findByText(/Display name" field is highlighted/);
+		await screen.findByText(/Display name" field is highlighted and focused/);
 	},
 };
 
@@ -306,118 +302,6 @@ export const ActionReview: Story = {
 	},
 };
 
-export const ActionOrganizationSwitched: Story = {
-	parameters: {
-		organizations: [MockDefaultOrganization, MockOrganization2],
-		user: {
-			...MockUserOwner,
-			organization_ids: [MockDefaultOrganization.id, MockOrganization2.id],
-		},
-	},
-	beforeEach: () => {
-		answerWithGuide("create_workspace")();
-		spyOn(API, "getTemplates").mockImplementation(async (options) =>
-			JSON.stringify(options).includes(MockOrganization2.id)
-				? [
-						{
-							...MockTemplate,
-							id: "org-2-template",
-							name: "other-template",
-							organization_id: MockOrganization2.id,
-						},
-					]
-				: [MockTemplate],
-		);
-	},
-	play: async () => {
-		await ask("How do I create a workspace?");
-		await userEvent.click(
-			await screen.findByRole("radio", {
-				name: "Test Template (test-template)",
-			}),
-		);
-		await userEvent.type(
-			screen.getByLabelText("New workspace name"),
-			"synthetic",
-		);
-		await userEvent.click(
-			screen.getByRole("radio", {
-				name: "My Organization 2 (my-organization-2)",
-			}),
-		);
-		await screen.findByRole("radio", {
-			name: "Test Template (other-template)",
-		});
-	},
-};
-
-export const ActionTemplatesLoading: Story = {
-	beforeEach: () => {
-		answerWithGuide("create_workspace")();
-		spyOn(API, "getTemplates").mockReturnValue(new Promise(() => {}));
-	},
-	play: async () => {
-		await ask("How do I create a workspace?");
-		await screen.findByText("Loading templates...");
-	},
-};
-
-export const ActionTemplatesError: Story = {
-	beforeEach: () => {
-		answerWithGuide("create_workspace")();
-		spyOn(API, "getTemplates").mockRejectedValue(
-			mockApiError({ message: "Templates could not be loaded." }),
-		);
-	},
-	play: async () => {
-		await ask("How do I create a workspace?");
-		await screen.findByText("Templates could not be loaded.");
-	},
-};
-
-export const ActionNoTemplates: Story = {
-	beforeEach: () => {
-		answerWithGuide("create_workspace")();
-		spyOn(API, "getTemplates").mockResolvedValue([]);
-	},
-	play: async () => {
-		await ask("How do I create a workspace?");
-		await screen.findByText(/No templates you can use/);
-	},
-};
-
-const fillServer = async (origin: string, name = "Synthetic MCP") => {
-	await ask("How do I add an MCP server?");
-	await userEvent.type(await screen.findByLabelText("Server name"), name);
-	await userEvent.type(screen.getByLabelText("Server origin"), origin);
-};
-
-export const ActionInvalidOrigin: Story = {
-	beforeEach: answerWithGuide("add_mcp_server"),
-	play: async () => {
-		await fillServer("https://user:secret@mcp.example.com");
-	},
-};
-
-export const ActionServerReview: Story = {
-	beforeEach: answerWithGuide("add_mcp_server"),
-	play: async () => {
-		await fillServer("https://mcp.example.com");
-		await userEvent.click(screen.getByRole("button", { name: "Review" }));
-		await screen.findByRole("button", { name: "Confirm" });
-	},
-};
-
-/** A name with no ASCII letters or digits takes its slug from the host. */
-export const ActionServerReviewHostSlug: Story = {
-	beforeEach: answerWithGuide("add_mcp_server"),
-	play: async () => {
-		await fillServer("https://mcp.example.com", "工具");
-		await userEvent.click(screen.getByRole("button", { name: "Review" }));
-		await screen.findByRole("button", { name: "Confirm" });
-	},
-};
-
 export const ActionDenied: Story = {
 	beforeEach: () => {
 		answerWithGuide("start_chat")();
@@ -431,20 +315,29 @@ export const ActionDenied: Story = {
 	},
 };
 
-export const ActionDone: Story = {
+/** The chat request went out but its response was lost. */
+export const ActionChatMayExist: Story = {
 	beforeEach: () => {
-		answerWithGuide("add_mcp_server")();
+		answerWithGuide("start_chat")();
 		spyOn(forkDashboardGuideApi, "confirm").mockResolvedValue();
-		spyOn(API.experimental, "createMCPServerConfig").mockResolvedValue(
-			MockMCPServerConfig,
+		spyOn(API.experimental, "createChat").mockRejectedValue(
+			new Error("Network Error"),
 		);
 	},
 	play: async () => {
-		await fillServer("https://mcp.example.com");
-		await userEvent.click(screen.getByRole("button", { name: "Review" }));
-		await userEvent.click(
-			await screen.findByRole("button", { name: "Confirm" }),
-		);
-		await screen.findByRole("link", { name: "Open MCP servers" });
+		await userEvent.click(await reviewChat());
+		await screen.findByRole("link", { name: "Check your chats" });
+	},
+};
+
+export const ActionDone: Story = {
+	beforeEach: () => {
+		answerWithGuide("start_chat")();
+		spyOn(forkDashboardGuideApi, "confirm").mockResolvedValue();
+		spyOn(API.experimental, "createChat").mockResolvedValue(MockChat);
+	},
+	play: async () => {
+		await userEvent.click(await reviewChat());
+		await screen.findByRole("link", { name: "Open the chat" });
 	},
 };

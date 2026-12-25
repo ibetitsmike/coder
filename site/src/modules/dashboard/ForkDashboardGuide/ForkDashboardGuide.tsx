@@ -99,7 +99,8 @@ export const ForkDashboardGuideMenuItem: React.FC<
  * Wraps the authenticated pages with the guide panel, so an open panel and
  * its "Show me" request survive a move to a page outside the dashboard
  * layout, such as Agents. The guide answers how-to questions and points at
- * controls. It creates no chat, binds no workspace and presses nothing.
+ * controls. It starts a chat only after the user confirms its exact target,
+ * binds no workspace and presses nothing.
  */
 export const ForkDashboardGuide: React.FC<React.PropsWithChildren> = ({
 	children,
@@ -130,6 +131,7 @@ const ForkDashboardGuidePanel: React.FC = () => {
 	const [showMe, setShowMe] = useState<ShowMeRequest>();
 	const [attempts, setAttempts] = useState(0);
 	const [timedOutKey, setTimedOutKey] = useState("");
+	const [focusedKey, setFocusedKey] = useState("");
 	const ask = useMutation(askForkDashboardGuideMutation());
 	const form = useFormik({
 		initialValues: { question: "" },
@@ -180,6 +182,8 @@ const ForkDashboardGuidePanel: React.FC = () => {
 		control.style.outline = "2px solid var(--color-content-link)";
 		control.scrollIntoView({ block: "center" });
 		control.focus();
+		// The status claims focus only when the control has it.
+		setFocusedKey(document.activeElement === control ? stepKey : "");
 		return () => {
 			control.style.outline = previousOutline;
 		};
@@ -237,7 +241,9 @@ const ForkDashboardGuidePanel: React.FC = () => {
 				? `Step ${stepIndex + 1} of ${guide.steps.length}: `
 				: "";
 		if (control) {
-			return `${prefix}${step.instruction} ${step.label} is highlighted.`;
+			const state =
+				focusedKey === stepKey ? "highlighted and focused" : "highlighted";
+			return `${prefix}${step.instruction} ${step.label} is ${state}.`;
 		}
 		if (problem) {
 			return `${prefix}${step.label} is ${problem}, so the guide did not focus it.`;
@@ -377,10 +383,8 @@ const ForkDashboardGuidePanel: React.FC = () => {
 							>
 								Show me
 							</Button>
-							{organization && (
+							{organization && guideId === "start_chat" && (
 								<ForkDashboardGuideAction
-									key={guideId}
-									guideId={guideId}
 									organizations={memberOrganizations}
 									defaultOrganizationId={organization.id}
 								/>

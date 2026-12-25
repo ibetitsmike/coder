@@ -6,7 +6,7 @@ Like the other pages in `docs/fork`, it isn't in `docs/manifest.json`.
 The guide exists only with the `fork-dashboard-guide` experiment: start the server with `--experiments=fork-dashboard-guide` or add it to `CODER_EXPERIMENTS`.
 A fork experiment is not safe for production use and can change or be removed at any time.
 The guide is a prototype.
-It has an API and a dashboard panel, and the panel takes an action only after you confirm its exact target.
+It has an API and a dashboard panel, and the panel starts a chat only after you confirm its exact target.
 
 ## Ask a question
 
@@ -51,32 +51,32 @@ When you can't create workspaces, the workspace guide explains that and stays on
 When the control doesn't appear within 3 seconds, the panel says why it may be missing.
 Leaving the guide's pages or closing the panel removes the outline.
 
-## Take an action from the panel
+## Start a chat from the panel
 
-Under "Show me", the panel offers to take the guide's action for you.
-First pick the organization. It starts on the one the panel asks, and it lists each organization by its unique name.
+When the answer names the chat guide, the panel also offers to start the chat for you.
+The other guides take no action from the panel yet.
+Pick the organization and type the first message.
+The organization starts on the one the panel asks, and the panel lists each organization by its unique name.
+The panel never fills the message from the answer.
 
-- Create a workspace: pick a template of that organization and type the new workspace name. The panel names each template by its unique name, so two templates with the same display name stay apart. When the organization has no template you can use, the panel says so.
-- Start a chat: type the first message.
-- Add an MCP server: type the server name and its origin, such as `https://mcp.example.com`, and pick the path `/mcp` or `/sse`.
-
-"Review" opens a dialog that lists the exact target, starting with the organization.
+"Review" opens a dialog that shows the organization and the whole message.
 The panel freezes that target when you select "Review", so the dialog shows what it sends.
-A chat message keeps its line breaks and indentation in the dialog.
-Switching the organization drops the template you picked and closes the review, so a confirmation never goes to an organization you did not review.
-"Cancel" or Escape closes the dialog and sends nothing. Escape in the dialog doesn't close the panel.
-"Confirm" sends the target to the confirm endpoint below.
-Only when that answers 204 does the panel take the action, with the same target, through the endpoint the dashboard uses for it:
-`POST /api/v2/users/me/workspaces`, `POST /api/v2/chats` or `POST /api/v2/organizations/{organization}/mcp-servers`.
+The message keeps its line breaks and indentation in the dialog.
+Switching the organization closes the review, so a confirmation never goes to an organization you did not review.
+"Cancel" or Escape closes the dialog and sends nothing.
+Escape in the dialog doesn't close the panel.
+"Confirm" sends `start_chat` to the confirm endpoint below.
+Only when that answers 204 does the panel call `POST /api/v2/chats` with the same organization and message.
 A chat is created with `client_type: "ui"`, as on Agents, so it keeps the tools that need a browser.
-When the confirmation or the action fails, the panel shows the error, and a failed confirmation sends no action.
-After the action, the panel refreshes the workspace, chat or MCP server lists, as the dashboard's own forms do, and links to the new workspace, the new chat or the MCP servers page of the organization the server went to.
+A second click or Enter while the request runs sends nothing more.
+After the chat starts, the panel refreshes the chat lists and links to the new chat.
 
-The panel adds an MCP server as the add form does by default: enabled, with no authentication, and "Default off", so each user turns it on.
-The dialog shows the server's slug, URL, transport, authentication, enabled state and availability.
-The slug comes from the server name, or from the origin's host when the name has no ASCII letters or digits.
-
-The panel checks the server origin as the confirm endpoint does, and "Review" stays disabled for an origin with credentials, a path, a query or a fragment.
+When the confirmation fails, the panel shows the error and starts no chat.
+When the chat request fails, the panel shows the error and doesn't try again.
+When the chat request got no answer or a server error, the chat may exist anyway, so the panel links to your chats to check before you try again.
+The dialog stays open while the request runs.
+The panel stays open when you move to another page, so the request finishes.
+Reloading or closing the tab can cut the request, and then the chat may or may not exist, so check Agents.
 
 ## Confirm an action
 
@@ -122,6 +122,3 @@ The confirmation is a contract of the dashboard: the user sees and accepts the e
 It adds no permission, because the action's endpoint checks the user's roles again when it runs.
 The host of a server URL is still logged, in both entries.
 The guide does not block private or local hosts.
-The panel creates a workspace with the template's defaults. A template with a required parameter fails, so use the template's page for it.
-The panel adds an MCP server with no authentication and the default settings of the add form.
-The panel shows the template list without a search, so a long list is hard to scan.
