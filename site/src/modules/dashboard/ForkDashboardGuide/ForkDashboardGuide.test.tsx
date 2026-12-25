@@ -4,6 +4,11 @@ import { HttpResponse, http } from "msw";
 import { Link, Outlet } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import type { ForkDashboardGuideID } from "#/api/typesGenerated";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuTrigger,
+} from "#/components/DropdownMenu/DropdownMenu";
 import AddMCPServerPageView from "#/pages/AISettingsPage/MCPServersPage/AddMCPServerPage/AddMCPServerPageView";
 import MCPServersPageView from "#/pages/AISettingsPage/MCPServersPage/MCPServersPageView";
 import {
@@ -12,7 +17,7 @@ import {
 } from "#/testHelpers/entities";
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
-import { ForkDashboardGuideTriggerSlot } from "./ForkDashboardGuide";
+import { ForkDashboardGuideMenuItem } from "./ForkDashboardGuide";
 
 const workspacesPage = (
 	<>
@@ -30,9 +35,11 @@ const workspacesPage = (
 const setup = ({
 	guideId,
 	workspaces = workspacesPage,
+	pending,
 }: {
 	guideId?: ForkDashboardGuideID;
 	workspaces?: React.ReactNode;
+	pending?: Promise<void>;
 } = {}) => {
 	const requests: { organizationId: unknown; body: unknown }[] = [];
 	server.use(
@@ -46,6 +53,7 @@ const setup = ({
 					organizationId: params.organizationId,
 					body: await request.json(),
 				});
+				await pending;
 				return HttpResponse.json({
 					answer: "Synthetic answer.",
 					guide_id: guideId,
@@ -57,7 +65,12 @@ const setup = ({
 	// dashboard layout, and Agents sits outside it, as in router.tsx.
 	const { router } = renderWithAuth(
 		<>
-			<ForkDashboardGuideTriggerSlot />
+			<DropdownMenu>
+				<DropdownMenuTrigger>User menu</DropdownMenuTrigger>
+				<DropdownMenuContent>
+					<ForkDashboardGuideMenuItem />
+				</DropdownMenuContent>
+			</DropdownMenu>
 			<Outlet />
 		</>,
 		{
@@ -115,10 +128,19 @@ const setup = ({
 	return { requests, router };
 };
 
-const askQuestion = async (question: string, user = userEvent.setup()) => {
+const openGuide = async (user: ReturnType<typeof userEvent.setup>) => {
+	await user.click(await screen.findByRole("button", { name: "User menu" }));
 	await user.click(
-		await screen.findByRole("button", { name: "Dashboard guide" }),
+		await screen.findByRole("menuitem", { name: "Dashboard guide" }),
 	);
+	await waitFor(() =>
+		expect(screen.getByLabelText("How do I...")).toHaveFocus(),
+	);
+};
+
+const askQuestion = async (question: string) => {
+	const user = userEvent.setup();
+	await openGuide(user);
 	await user.type(screen.getByLabelText("How do I..."), question);
 	await user.click(screen.getByRole("button", { name: "Ask" }));
 	return user;
@@ -239,17 +261,38 @@ describe("ForkDashboardGuide", () => {
 		expect(router.state.location.pathname).toBe("/");
 	});
 
-	it("closes on Escape and returns focus to the trigger", async () => {
+	it("takes focus from the menu and returns it on Escape", async () => {
 		setup();
 		const user = userEvent.setup();
-		const trigger = await screen.findByRole("button", {
-			name: "Dashboard guide",
-		});
-		await user.click(trigger);
-		expect(screen.getByLabelText("How do I...")).toHaveFocus();
+		await openGuide(user);
 
 		await user.keyboard("{Escape}");
 
-		expect(trigger).toHaveFocus();
+		expect(screen.getByRole("button", { name: "User menu" })).toHaveFocus();
+	});
+
+	it("sends one question while one is pending", async () => {
+		let release: () => void = () => {};
+		const { requests } = setup({
+			pending: new Promise<void>((resolve) => {
+				release = resolve;
+			}),
+		});
+		const user = userEvent.setup();
+		await openGuide(user);
+		await user.type(screen.getByLabelText("How do I..."), "How do I start?");
+		const ask = screen.getByRole("button", { name: "Ask" });
+		await user.click(ask);
+		await user.click(ask);
+		await user.keyboard("{Enter}");
+		release();
+
+		await screen.findByText("Synthetic answer.");
+		expect(requests).toEqual([
+			{
+				organizationId: MockDefaultOrganization.id,
+				body: { question: "How do I start?" },
+			},
+		]);
 	});
 });

@@ -1,7 +1,10 @@
 import { mutationOptions } from "react-query";
 import { forkDashboardGuideApi } from "#/api/forkDashboardGuide";
 
-/** Asks the dashboard guide of an organization one how-to question. */
+/**
+ * The question is read-only on the server, so the mutation invalidates no
+ * query cache.
+ */
 export const askForkDashboardGuideMutation = () =>
 	mutationOptions({
 		mutationFn: ({

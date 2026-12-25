@@ -5,7 +5,8 @@ Like the other pages in `docs/fork`, it isn't in `docs/manifest.json`.
 
 The guide exists only with the `fork-dashboard-guide` experiment: start the server with `--experiments=fork-dashboard-guide` or add it to `CODER_EXPERIMENTS`.
 A fork experiment is not safe for production use and can change or be removed at any time.
-The guide is a prototype. It has an API and a dashboard panel, and it doesn't take actions yet.
+The guide is a prototype.
+It has an API and a dashboard panel, and it doesn't take actions yet.
 
 ## Ask a question
 
@@ -24,10 +25,12 @@ The model reads the question as data, and it can't click, create or change anyth
 
 ## Use the panel
 
-With the experiment on, every dashboard page has a "Dashboard guide" button in the lower left corner.
-Open it, type a question and select "Ask".
+With the experiment on, the user menu in the navbar has a "Dashboard guide" item, or the navbar menu on a narrow window.
+The panel opens below the navbar, on the right, and covers nothing while it is closed.
+The Agents pages use their own layout without this navbar, so you can't open the guide there, but an open panel stays open when you move to them.
+Type a question and select "Ask".
 The panel asks your default organization, or your first organization when none is the default.
-Press Escape to close the panel, and focus returns to the "Dashboard guide" button.
+Press Escape to close the panel, and focus returns to the menu button you opened it from.
 
 When the answer names a guide, the panel shows its steps and a "Show me" button.
 "Show me" opens the page of the guide's first step, then outlines and focuses its control.
@@ -38,7 +41,6 @@ The chat guide has one step: the chat box on Agents.
 You move between steps yourself, and the panel follows you to the next step's page and outlines its control.
 On a step's page, "Show me" outlines the control again and doesn't move you back.
 On a page outside the guide, "Show me" returns you to the furthest step that has its own page.
-The open panel stays with you on Agents, which has no "Dashboard guide" button of its own.
 
 Each step finds its control by a `data-fork-dashboard-guide` attribute, not by its text, so a control with the same name elsewhere is never chosen.
 The guide can reach only the controls in its catalog, and it never presses one for you.
