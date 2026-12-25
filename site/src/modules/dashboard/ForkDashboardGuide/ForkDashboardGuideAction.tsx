@@ -308,6 +308,8 @@ export const ForkDashboardGuideAction: React.FC<
 						</p>
 					)}
 					{templates.isError && <ErrorAlert error={templates.error} />}
+					{parameters.isError && <ErrorAlert error={parameters.error} />}
+					{externalAuth.isError && <ErrorAlert error={externalAuth.error} />}
 					<Label htmlFor={`${id}-name`}>Workspace name</Label>
 					<Input
 						id={`${id}-name`}

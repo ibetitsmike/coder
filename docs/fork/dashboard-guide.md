@@ -89,6 +89,7 @@ The panel never fills the name from the answer, and only the guide ID chooses th
 The panel creates a workspace only from a template that needs nothing more.
 When the template has a required parameter or external authentication you haven't linked, or the panel can't load them, "Review" stays disabled.
 The panel then links to the template's create page, where you fill those in.
+When the panel can't load them, it also shows the server's error.
 
 "Review" opens a dialog that shows the organization, the template and the workspace name.
 As for a chat, the panel freezes that target, and "Cancel" or Escape sends nothing.
