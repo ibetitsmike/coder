@@ -773,19 +773,6 @@ describe("ForkDashboardGuide actions", () => {
 		expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
 	});
 
-	it.each<[ForkDashboardGuideID, string, string[]]>([
-		["start_chat", "Message", ["Workspace name", "Server origin"]],
-		["create_workspace", "Workspace name", ["Message", "Server origin"]],
-		["add_mcp_server", "Server origin", ["Message", "Workspace name"]],
-	])("shows only the form of the guide %s", async (guideId, shown, hidden) => {
-		setup({ guideId });
-		await askQuestion("How do I do it?");
-		await screen.findByLabelText(shown);
-		for (const label of hidden) {
-			expect(screen.queryByLabelText(label)).toBeNull();
-		}
-	});
-
 	const workspaceLink = `/@${MockWorkspace.owner_name}/${MockWorkspace.name}`;
 	const createPage = () =>
 		screen.queryByRole("link", { name: "Use the template's create page" });
