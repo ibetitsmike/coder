@@ -28,7 +28,9 @@ const (
 	// forkReplayCallID calls record their effect under the tool-call ID,
 	// so a replay of the same call returns the first effect. A replay of a
 	// notify_user call whose first run stopped before it recorded the send
-	// returns an unknown outcome and sends nothing. The ID is
+	// returns an unknown outcome and sends nothing. A replay of attach_file
+	// reads the workspace file first, so it fails when that file is gone,
+	// and the chat keeps the stored one. The ID is
 	// deterministic only when the provider gave the call an ID that is
 	// unique in its step. Without one, schedule_wakeup, wait_for_events,
 	// message_family_chat and notify_user refuse the call, and the other
@@ -70,7 +72,7 @@ var forkToolDeclarations = map[string]forkToolDeclaration{
 	"process_output":       {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"process_list":         {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"process_signal":       {replay: forkReplayAtLeastOnce, ordering: forkOrderConcurrent},
-	"attach_file":          {replay: forkReplayAtLeastOnce, ordering: forkOrderConcurrent},
+	"attach_file":          {replay: forkReplayCallID, ordering: forkOrderConcurrent},
 	"ask_user_question":    {replay: forkReplayIdempotent, ordering: forkOrderConcurrent},
 	"list_templates":       {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"read_template":        {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
