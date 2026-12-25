@@ -12185,6 +12185,26 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `answer`   | string                                                         | false    |              |                                                                        |
 | `guide_id` | [codersdk.ForkDashboardGuideID](#codersdkforkdashboardguideid) | false    |              | Guide ID is the catalog guide for the answer, or empty when none fits. |
 
+## codersdk.ForkDashboardGuideConfirmRequest
+
+```json
+{
+  "guide_id": "create_workspace",
+  "name": "string",
+  "template_id": "c6d67e98-83ea-49f0-8812-e4abae2b68bc",
+  "url": "string"
+}
+```
+
+### Properties
+
+| Name          | Type                                                           | Required | Restrictions | Description                                                                                          |
+|---------------|----------------------------------------------------------------|----------|--------------|------------------------------------------------------------------------------------------------------|
+| `guide_id`    | [codersdk.ForkDashboardGuideID](#codersdkforkdashboardguideid) | false    |              |                                                                                                      |
+| `name`        | string                                                         | false    |              | Name is the workspace name of create_workspace, or the display name of the server of add_mcp_server. |
+| `template_id` | string                                                         | false    |              | Template ID is the template of a create_workspace action.                                            |
+| `url`         | string                                                         | false    |              | URL is the server URL of add_mcp_server.                                                             |
+
 ## codersdk.ForkDashboardGuideID
 
 ```json

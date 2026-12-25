@@ -48,6 +48,27 @@ type ForkDashboardGuideAskResponse struct {
 	GuideID ForkDashboardGuideID `json:"guide_id,omitempty"`
 }
 
+// ForkDashboardGuideConfirmRequest names a guide action the user confirmed and
+// its exact target. It holds no secret form values.
+type ForkDashboardGuideConfirmRequest struct {
+	GuideID ForkDashboardGuideID `json:"guide_id"`
+	// TemplateID is the template of a create_workspace action.
+	TemplateID uuid.UUID `json:"template_id,omitempty" format:"uuid"`
+	// Name is the workspace name of create_workspace, or the display name of
+	// the server of add_mcp_server.
+	Name string `json:"name,omitempty"`
+	// URL is the server URL of add_mcp_server.
+	URL string `json:"url,omitempty"`
+}
+
+// ForkDashboardGuideConfirm checks the user's current permissions for a
+// confirmed guide action and audits the confirmation. It takes no action: the
+// caller then takes it through the action's own endpoint.
+func (c *Client) ForkDashboardGuideConfirm(ctx context.Context, organizationID uuid.UUID, req ForkDashboardGuideConfirmRequest) error {
+	path := fmt.Sprintf("/api/v2/chats/fork/organizations/%s/dashboard-guide/confirm", organizationID)
+	return requestNoContent(ctx, c, http.MethodPost, path, req)
+}
+
 // ForkDashboardGuideAsk answers a how-to question with a chat model of the
 // organization. It creates no chat and binds no workspace.
 func (c *Client) ForkDashboardGuideAsk(ctx context.Context, organizationID uuid.UUID, req ForkDashboardGuideAskRequest) (ForkDashboardGuideAskResponse, error) {

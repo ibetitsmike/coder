@@ -90,10 +90,12 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 			httpmw.ExtractWorkspaceParam(api.Database),
 		).Get("/workspaces/{workspace}/active-chats", api.forkWorkspaceActiveChats)
 
-		r.With(
+		dashboardGuide := r.With(
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkDashboardGuide),
 			httpmw.ExtractOrganizationParam(api.Database),
-		).Post("/organizations/{organization}/dashboard-guide/ask", api.postForkDashboardGuideAsk)
+		)
+		dashboardGuide.Post("/organizations/{organization}/dashboard-guide/ask", api.postForkDashboardGuideAsk)
+		dashboardGuide.Post("/organizations/{organization}/dashboard-guide/confirm", api.postForkDashboardGuideConfirm)
 
 		r.NotFound(func(rw http.ResponseWriter, _ *http.Request) {
 			httpapi.RouteNotFound(rw)

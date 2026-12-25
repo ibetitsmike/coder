@@ -50,3 +50,36 @@ The panel says a control is focused only when it has focus.
 When you can't create workspaces, the workspace guide explains that and stays on the current page.
 When the control doesn't appear within 3 seconds, the panel says why it may be missing.
 Leaving the guide's pages or closing the panel removes the outline.
+
+## Confirm an action
+
+`POST /api/v2/chats/fork/organizations/{organization}/dashboard-guide/confirm` checks and records that the user confirmed one guide action and its exact target.
+It takes no action. The dashboard then takes the action through its usual endpoint, which checks permissions again and writes its own audit entry for the action.
+It answers 204 when the user may take the action now, and 403 when the user may not.
+
+| `guide_id`         | Target                                          | What the server checks                                                                     |
+|--------------------|-------------------------------------------------|--------------------------------------------------------------------------------------------|
+| `create_workspace` | `template_id` and the workspace `name`          | The name format, use of the template, create a workspace, and that the template is current |
+| `start_chat`       | The organization                                | Membership of the organization and create a chat in it                                     |
+| `add_mcp_server`   | The server display `name` and its http(s) `url` | Create an MCP server configuration in the organization                                     |
+
+The server checks the permission on every request, so a role removed after the page loaded denies the action.
+A template of another organization or a deprecated template gives 400.
+A server name of more than 256 characters or with a control character gives 400.
+As in chat creation, a site owner who is not a member of the organization gets 403 for `start_chat`.
+Each confirmation of a catalog guide, allowed, denied or invalid, writes an audit entry for the organization.
+Its additional fields hold `fork_resource` `dashboard_guide_confirmation`, the guide ID as `operation`, the target name as `resource_name` and, in `details`, `executed` `false` and the template or the server URL origin.
+A name enters the entry only after it passed validation, so a refused name stays out of the audit log.
+The entry never means the action ran. Look for the action's own audit entry, such as the workspace build or the MCP server configuration, to see whether it ran.
+The request takes no form values such as parameters, headers or tokens.
+The path, query and fragment of a server URL can carry a secret, so the audit keeps only its scheme, host and port.
+
+### Limits
+
+A 204 doesn't mean the action will succeed.
+Workspace creation can still refuse the workspace, for example for a duplicate name, missing external authentication or invalid parameters.
+The server doesn't link a confirmation to the action that follows, for any of the three actions.
+A client can send the same confirmation again, or call the action's endpoint without one.
+Each start of a chat creates a new chat, so a repeated start gives a second chat.
+The confirmation is a contract of the dashboard: the user sees and accepts the exact target before the dashboard takes the action.
+It adds no permission, because the action's endpoint checks the user's roles again when it runs.

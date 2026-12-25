@@ -23,6 +23,7 @@ type forkAuditEntry struct {
 		New    json.RawMessage `json:"new"`
 		Secret bool            `json:"secret"`
 	} `json:"changes"`
+	Details map[string]string `json:"details"`
 }
 
 // forkAuditEntries returns the audit entries of one fork resource type. Each
