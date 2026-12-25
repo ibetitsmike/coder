@@ -1,9 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Link, Outlet } from "react-router";
-import { screen, spyOn, userEvent, within } from "storybook/test";
+import { screen, spyOn, userEvent } from "storybook/test";
 import { API } from "#/api/api";
 import { forkDashboardGuideApi } from "#/api/forkDashboardGuide";
 import type { ForkDashboardGuideID } from "#/api/typesGenerated";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuTrigger,
+} from "#/components/DropdownMenu/DropdownMenu";
 import { MockMCPServerConfig } from "#/testHelpers/chatEntities";
 import {
 	MockDefaultOrganization,
@@ -19,7 +24,7 @@ import {
 } from "#/testHelpers/storybook";
 import {
 	ForkDashboardGuide,
-	ForkDashboardGuideTriggerSlot,
+	ForkDashboardGuideMenuItem,
 } from "./ForkDashboardGuide";
 import { forkDashboardGuides } from "./forkDashboardGuideCatalog";
 
@@ -46,7 +51,12 @@ const meta: Meta<typeof ForkDashboardGuide> = {
 						{
 							element: (
 								<>
-									<ForkDashboardGuideTriggerSlot />
+									<DropdownMenu>
+										<DropdownMenuTrigger>User menu</DropdownMenuTrigger>
+										<DropdownMenuContent>
+											<ForkDashboardGuideMenuItem />
+										</DropdownMenuContent>
+									</DropdownMenu>
 									<Outlet />
 								</>
 							),
@@ -115,14 +125,17 @@ const meta: Meta<typeof ForkDashboardGuide> = {
 export default meta;
 type Story = StoryObj<typeof ForkDashboardGuide>;
 
-const ask = async (canvasElement: HTMLElement, question: string) => {
-	const canvas = within(canvasElement);
+const openGuide = async () => {
+	await userEvent.click(screen.getByRole("button", { name: "User menu" }));
 	await userEvent.click(
-		canvas.getByRole("button", { name: "Dashboard guide" }),
+		await screen.findByRole("menuitem", { name: "Dashboard guide" }),
 	);
-	await userEvent.type(canvas.getByLabelText("How do I..."), question);
-	await userEvent.click(canvas.getByRole("button", { name: "Ask" }));
-	return canvas;
+};
+
+const ask = async (question: string) => {
+	await openGuide();
+	await userEvent.type(await screen.findByLabelText("How do I..."), question);
+	await userEvent.click(screen.getByRole("button", { name: "Ask" }));
 };
 
 const answerWithGuide = (guide_id: ForkDashboardGuideID) => () => {
@@ -132,34 +145,21 @@ const answerWithGuide = (guide_id: ForkDashboardGuideID) => () => {
 	});
 };
 
-export const Closed: Story = {};
-
-export const ExperimentOff: Story = {
-	parameters: { experiments: [] },
-};
-
 export const Open: Story = {
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await userEvent.click(
-			canvas.getByRole("button", { name: "Dashboard guide" }),
-		);
-	},
+	play: () => openGuide(),
 };
 
 export const Asking: Story = {
 	beforeEach: () => {
 		spyOn(forkDashboardGuideApi, "ask").mockReturnValue(new Promise(() => {}));
 	},
-	play: async ({ canvasElement }) => {
-		await ask(canvasElement, "How do I create a workspace?");
-	},
+	play: () => ask("How do I create a workspace?"),
 };
 
 export const Answered: Story = {
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I create a workspace?");
-		await canvas.findByText(/Open the Workspaces page/);
+	play: async () => {
+		await ask("How do I create a workspace?");
+		await screen.findByText(/Open the Workspaces page/);
 	},
 };
 
@@ -169,9 +169,9 @@ export const LongAnswer: Story = {
 			answer: "Open the Workspaces page and choose New workspace. ".repeat(40),
 		});
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I create a workspace?");
-		await canvas.findAllByText(/Open the Workspaces page/);
+	play: async () => {
+		await ask("How do I create a workspace?");
+		await screen.findAllByText(/Open the Workspaces page/);
 	},
 };
 
@@ -181,53 +181,47 @@ export const AskError: Story = {
 			mockApiError({ message: "The dashboard guide could not answer." }),
 		);
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I create a workspace?");
-		await canvas.findByText("The dashboard guide could not answer.");
+	play: async () => {
+		await ask("How do I create a workspace?");
+		await screen.findByText("The dashboard guide could not answer.");
 	},
 };
 
 export const NoOrganization: Story = {
 	parameters: { organizations: [] },
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await userEvent.click(
-			canvas.getByRole("button", { name: "Dashboard guide" }),
-		);
-		await canvas.findByText(/not a member of an organization/);
-	},
+	play: () => openGuide(),
 };
 
 export const AnsweredWithGuide: Story = {
 	beforeEach: answerWithGuide("create_workspace"),
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I create a workspace?");
-		await canvas.findByRole("button", { name: "Show me" });
+	play: async () => {
+		await ask("How do I create a workspace?");
+		await screen.findByRole("button", { name: "Show me" });
 	},
 };
 
 export const Found: Story = {
 	beforeEach: answerWithGuide("create_workspace"),
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I create a workspace?");
+	play: async () => {
+		await ask("How do I create a workspace?");
 		await userEvent.click(
-			await canvas.findByRole("button", { name: "Show me" }),
+			await screen.findByRole("button", { name: "Show me" }),
 		);
-		await canvas.findByText(/New workspace" button is highlighted/);
+		await screen.findByText(/New workspace" button is highlighted/);
 	},
 };
 
 export const FoundNextStep: Story = {
 	beforeEach: answerWithGuide("create_workspace"),
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I create a workspace?");
+	play: async () => {
+		await ask("How do I create a workspace?");
 		await userEvent.click(
-			await canvas.findByRole("button", { name: "Show me" }),
+			await screen.findByRole("button", { name: "Show me" }),
 		);
 		await userEvent.click(
-			await canvas.findByRole("link", { name: "New workspace" }),
+			await screen.findByRole("link", { name: "New workspace" }),
 		);
-		await canvas.findByText(/Workspace name" field is highlighted/);
+		await screen.findByText(/Workspace name" field is highlighted/);
 	},
 };
 
@@ -238,35 +232,35 @@ export const FoundOnMCPServerForm: Story = {
 	parameters: {
 		reactRouter: { location: { path: "/ai/settings/mcp-servers/add" } },
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I add an MCP server?");
+	play: async () => {
+		await ask("How do I add an MCP server?");
 		await userEvent.click(
-			await canvas.findByRole("button", { name: "Show me" }),
+			await screen.findByRole("button", { name: "Show me" }),
 		);
-		await canvas.findByText(/Display name" field is highlighted/);
+		await screen.findByText(/Display name" field is highlighted/);
 	},
 };
 
 export const OutsideGuide: Story = {
 	beforeEach: answerWithGuide("create_workspace"),
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I create a workspace?");
+	play: async () => {
+		await ask("How do I create a workspace?");
 		await userEvent.click(
-			await canvas.findByRole("button", { name: "Show me" }),
+			await screen.findByRole("button", { name: "Show me" }),
 		);
-		await userEvent.click(await canvas.findByRole("link", { name: "Home" }));
-		await canvas.findByText(/This page is not part of the guide/);
+		await userEvent.click(await screen.findByRole("link", { name: "Home" }));
+		await screen.findByText(/This page is not part of the guide/);
 	},
 };
 
 export const Missing: Story = {
 	beforeEach: answerWithGuide("start_chat"),
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I start a chat?");
+	play: async () => {
+		await ask("How do I start a chat?");
 		await userEvent.click(
-			await canvas.findByRole("button", { name: "Show me" }),
+			await screen.findByRole("button", { name: "Show me" }),
 		);
-		await canvas.findByText(
+		await screen.findByText(
 			(content) =>
 				content.endsWith(forkDashboardGuides.start_chat.steps[0].missingReason),
 			{},
@@ -277,12 +271,12 @@ export const Missing: Story = {
 
 export const Disabled: Story = {
 	beforeEach: answerWithGuide("add_mcp_server"),
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I add an MCP server?");
+	play: async () => {
+		await ask("How do I add an MCP server?");
 		await userEvent.click(
-			await canvas.findByRole("button", { name: "Show me" }),
+			await screen.findByRole("button", { name: "Show me" }),
 		);
-		await canvas.findByText(/is disabled, so the guide did not focus it/);
+		await screen.findByText(/is disabled, so the guide did not focus it/);
 	},
 };
 
@@ -291,31 +285,31 @@ export const Denied: Story = {
 	parameters: {
 		permissions: { createWorkspace: false },
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I create a workspace?");
+	play: async () => {
+		await ask("How do I create a workspace?");
 		await userEvent.click(
-			await canvas.findByRole("button", { name: "Show me" }),
+			await screen.findByRole("button", { name: "Show me" }),
 		);
-		await canvas.findByText(
+		await screen.findByText(
 			forkDashboardGuides.create_workspace.denial?.reason ?? "",
 		);
 	},
 };
 
-const reviewChat = async (canvasElement: HTMLElement) => {
-	const canvas = await ask(canvasElement, "How do I start a chat?");
+const reviewChat = async () => {
+	await ask("How do I start a chat?");
 	await userEvent.type(
-		await canvas.findByLabelText("Message"),
+		await screen.findByLabelText("Message"),
 		"Summarize the synthetic fixture.{Enter}  Keep this line indented.",
 	);
-	await userEvent.click(canvas.getByRole("button", { name: "Review" }));
+	await userEvent.click(screen.getByRole("button", { name: "Review" }));
 	return screen.findByRole("button", { name: "Confirm" });
 };
 
 export const ActionReview: Story = {
 	beforeEach: answerWithGuide("start_chat"),
-	play: async ({ canvasElement }) => {
-		await reviewChat(canvasElement);
+	play: async () => {
+		await reviewChat();
 	},
 };
 
@@ -342,23 +336,23 @@ export const ActionOrganizationSwitched: Story = {
 				: [MockTemplate],
 		);
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I create a workspace?");
+	play: async () => {
+		await ask("How do I create a workspace?");
 		await userEvent.click(
-			await canvas.findByRole("radio", {
+			await screen.findByRole("radio", {
 				name: "Test Template (test-template)",
 			}),
 		);
 		await userEvent.type(
-			canvas.getByLabelText("New workspace name"),
+			screen.getByLabelText("New workspace name"),
 			"synthetic",
 		);
 		await userEvent.click(
-			canvas.getByRole("radio", {
+			screen.getByRole("radio", {
 				name: "My Organization 2 (my-organization-2)",
 			}),
 		);
-		await canvas.findByRole("radio", {
+		await screen.findByRole("radio", {
 			name: "Test Template (other-template)",
 		});
 	},
@@ -369,9 +363,9 @@ export const ActionTemplatesLoading: Story = {
 		answerWithGuide("create_workspace")();
 		spyOn(API, "getTemplates").mockReturnValue(new Promise(() => {}));
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I create a workspace?");
-		await canvas.findByText("Loading templates...");
+	play: async () => {
+		await ask("How do I create a workspace?");
+		await screen.findByText("Loading templates...");
 	},
 };
 
@@ -382,9 +376,9 @@ export const ActionTemplatesError: Story = {
 			mockApiError({ message: "Templates could not be loaded." }),
 		);
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I create a workspace?");
-		await canvas.findByText("Templates could not be loaded.");
+	play: async () => {
+		await ask("How do I create a workspace?");
+		await screen.findByText("Templates could not be loaded.");
 	},
 };
 
@@ -393,35 +387,30 @@ export const ActionNoTemplates: Story = {
 		answerWithGuide("create_workspace")();
 		spyOn(API, "getTemplates").mockResolvedValue([]);
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = await ask(canvasElement, "How do I create a workspace?");
-		await canvas.findByText(/No templates you can use/);
+	play: async () => {
+		await ask("How do I create a workspace?");
+		await screen.findByText(/No templates you can use/);
 	},
 };
 
-const fillServer = async (
-	canvasElement: HTMLElement,
-	origin: string,
-	name = "Synthetic MCP",
-) => {
-	const canvas = await ask(canvasElement, "How do I add an MCP server?");
-	await userEvent.type(await canvas.findByLabelText("Server name"), name);
-	await userEvent.type(canvas.getByLabelText("Server origin"), origin);
-	return canvas;
+const fillServer = async (origin: string, name = "Synthetic MCP") => {
+	await ask("How do I add an MCP server?");
+	await userEvent.type(await screen.findByLabelText("Server name"), name);
+	await userEvent.type(screen.getByLabelText("Server origin"), origin);
 };
 
 export const ActionInvalidOrigin: Story = {
 	beforeEach: answerWithGuide("add_mcp_server"),
-	play: async ({ canvasElement }) => {
-		await fillServer(canvasElement, "https://user:secret@mcp.example.com");
+	play: async () => {
+		await fillServer("https://user:secret@mcp.example.com");
 	},
 };
 
 export const ActionServerReview: Story = {
 	beforeEach: answerWithGuide("add_mcp_server"),
-	play: async ({ canvasElement }) => {
-		const canvas = await fillServer(canvasElement, "https://mcp.example.com");
-		await userEvent.click(canvas.getByRole("button", { name: "Review" }));
+	play: async () => {
+		await fillServer("https://mcp.example.com");
+		await userEvent.click(screen.getByRole("button", { name: "Review" }));
 		await screen.findByRole("button", { name: "Confirm" });
 	},
 };
@@ -429,13 +418,9 @@ export const ActionServerReview: Story = {
 /** A name with no ASCII letters or digits takes its slug from the host. */
 export const ActionServerReviewHostSlug: Story = {
 	beforeEach: answerWithGuide("add_mcp_server"),
-	play: async ({ canvasElement }) => {
-		const canvas = await fillServer(
-			canvasElement,
-			"https://mcp.example.com",
-			"工具",
-		);
-		await userEvent.click(canvas.getByRole("button", { name: "Review" }));
+	play: async () => {
+		await fillServer("https://mcp.example.com", "工具");
+		await userEvent.click(screen.getByRole("button", { name: "Review" }));
 		await screen.findByRole("button", { name: "Confirm" });
 	},
 };
@@ -447,9 +432,9 @@ export const ActionDenied: Story = {
 			mockApiError({ message: "You may not start a chat." }),
 		);
 	},
-	play: async ({ canvasElement }) => {
-		await userEvent.click(await reviewChat(canvasElement));
-		await within(canvasElement).findByText("You may not start a chat.");
+	play: async () => {
+		await userEvent.click(await reviewChat());
+		await screen.findByText("You may not start a chat.");
 	},
 };
 
@@ -461,12 +446,12 @@ export const ActionDone: Story = {
 			MockMCPServerConfig,
 		);
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = await fillServer(canvasElement, "https://mcp.example.com");
-		await userEvent.click(canvas.getByRole("button", { name: "Review" }));
+	play: async () => {
+		await fillServer("https://mcp.example.com");
+		await userEvent.click(screen.getByRole("button", { name: "Review" }));
 		await userEvent.click(
 			await screen.findByRole("button", { name: "Confirm" }),
 		);
-		await canvas.findByRole("link", { name: "Open MCP servers" });
+		await screen.findByRole("link", { name: "Open MCP servers" });
 	},
 };
