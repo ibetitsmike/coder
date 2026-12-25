@@ -421,6 +421,11 @@ export const ForkDashboardGuideAction: React.FC<
 					{templates.isLoading && (
 						<p className="m-0 text-content-secondary">Loading templates...</p>
 					)}
+					{(parameters.isLoading || externalAuth.isLoading) && (
+						<p className="m-0 text-content-secondary">
+							Checking the template...
+						</p>
+					)}
 					{usable?.length === 0 && (
 						<p className="m-0 text-content-secondary">
 							No templates you can use in this organization.

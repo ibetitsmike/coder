@@ -953,6 +953,32 @@ describe("ForkDashboardGuide actions", () => {
 		},
 	);
 
+	it.each([
+		"/api/v2/templateversions/:id/rich-parameters",
+		"/api/v2/templateversions/:id/external-auth",
+	])("shows that it checks the template while %s loads", async (path) => {
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		server.use(
+			http.get(path, async () => {
+				await held;
+				return HttpResponse.json([]);
+			}),
+		);
+		setup({ guideId: "create_workspace" });
+		const user = await askQuestion("How do I create a workspace?");
+		await chooseWorkspace("my-workspace")(user);
+
+		await screen.findByText("Checking the template...");
+		const button = screen.getByRole("button", { name: "Review" });
+		expect(button).toBeDisabled();
+		release();
+		await waitFor(() => expect(button).toBeEnabled());
+		expect(screen.queryByText("Checking the template...")).toBeNull();
+	});
+
 	it.each<[string, number, string]>([
 		["a duplicate name", 409, "Workspace name already exists."],
 		["missing external auth", 403, "External authentication is required."],
