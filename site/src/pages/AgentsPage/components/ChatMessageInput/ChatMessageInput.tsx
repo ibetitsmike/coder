@@ -1400,6 +1400,7 @@ const ChatMessageInput = ({
 						<ContentEditable
 							className="outline-hidden w-full whitespace-pre-wrap overflow-y-auto max-h-[50vh] scrollbar-thin [&_p]:leading-normal [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 p-px"
 							data-testid="chat-message-input"
+							data-fork-dashboard-guide="chat-message"
 							style={{ minHeight: "inherit" }}
 							aria-label={ariaLabel}
 							aria-describedby={ariaDescribedBy}

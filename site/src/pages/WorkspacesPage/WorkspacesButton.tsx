@@ -58,7 +58,7 @@ export const WorkspacesButton: React.FC<WorkspacesButtonProps> = ({
 			}}
 		>
 			<ComboboxTrigger asChild>
-				<Button size="lg">
+				<Button size="lg" data-fork-dashboard-guide="new-workspace">
 					{children}
 					<ChevronDownIcon />
 				</Button>
