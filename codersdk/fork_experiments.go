@@ -36,7 +36,11 @@ var ForkExperiments = Experiments{
 	ExperimentForkVersionedParts,
 	ExperimentForkModelPreferences,
 	ExperimentForkDashboardGuide,
+	ExperimentForkCompute,
 }
+
+// ExperimentForkCompute enables organization compute inventory and grants.
+const ExperimentForkCompute Experiment = "fork-compute"
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
 // the chat todo list.

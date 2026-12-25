@@ -206,6 +206,21 @@ func (mr *MockStoreMockRecorder) ClearChatNestedCallRewrite(ctx, arg any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearChatNestedCallRewrite", reflect.TypeOf((*MockStore)(nil).ClearChatNestedCallRewrite), ctx, arg)
 }
 
+// CompareAndSwapComputeCatalog mocks base method.
+func (m *MockStore) CompareAndSwapComputeCatalog(ctx context.Context, arg forkdb.CompareAndSwapComputeCatalogParams) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CompareAndSwapComputeCatalog", ctx, arg)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CompareAndSwapComputeCatalog indicates an expected call of CompareAndSwapComputeCatalog.
+func (mr *MockStoreMockRecorder) CompareAndSwapComputeCatalog(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CompareAndSwapComputeCatalog", reflect.TypeOf((*MockStore)(nil).CompareAndSwapComputeCatalog), ctx, arg)
+}
+
 // CompleteSandboxOperation mocks base method.
 func (m *MockStore) CompleteSandboxOperation(ctx context.Context, arg forkdb.CompleteSandboxOperationParams) (forkdb.SandboxOperation, error) {
 	m.ctrl.T.Helper()
@@ -1192,6 +1207,36 @@ func (m *MockStore) GetChatWakeupByIDForUpdate(ctx context.Context, id uuid.UUID
 func (mr *MockStoreMockRecorder) GetChatWakeupByIDForUpdate(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatWakeupByIDForUpdate", reflect.TypeOf((*MockStore)(nil).GetChatWakeupByIDForUpdate), ctx, id)
+}
+
+// GetComputeCatalog mocks base method.
+func (m *MockStore) GetComputeCatalog(ctx context.Context, organizationID uuid.UUID) (forkdb.ComputeCatalog, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetComputeCatalog", ctx, organizationID)
+	ret0, _ := ret[0].(forkdb.ComputeCatalog)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetComputeCatalog indicates an expected call of GetComputeCatalog.
+func (mr *MockStoreMockRecorder) GetComputeCatalog(ctx, organizationID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetComputeCatalog", reflect.TypeOf((*MockStore)(nil).GetComputeCatalog), ctx, organizationID)
+}
+
+// GetComputeCatalogRevision mocks base method.
+func (m *MockStore) GetComputeCatalogRevision(ctx context.Context, organizationID uuid.UUID) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetComputeCatalogRevision", ctx, organizationID)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetComputeCatalogRevision indicates an expected call of GetComputeCatalogRevision.
+func (mr *MockStoreMockRecorder) GetComputeCatalogRevision(ctx, organizationID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetComputeCatalogRevision", reflect.TypeOf((*MockStore)(nil).GetComputeCatalogRevision), ctx, organizationID)
 }
 
 // GetDescendantChatsByRootIDs mocks base method.

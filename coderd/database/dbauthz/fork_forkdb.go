@@ -294,6 +294,27 @@ func (f *forkQuerier) EnsurePluginChatBindings(ctx context.Context, pluginID uui
 	return f.db.EnsurePluginChatBindings(ctx, pluginID)
 }
 
+func (f *forkQuerier) GetComputeCatalog(ctx context.Context, organizationID uuid.UUID) (forkdb.ComputeCatalog, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceOrganization.WithID(organizationID).InOrg(organizationID)); err != nil {
+		return forkdb.ComputeCatalog{}, err
+	}
+	return f.db.GetComputeCatalog(ctx, organizationID)
+}
+
+func (f *forkQuerier) GetComputeCatalogRevision(ctx context.Context, organizationID uuid.UUID) (int64, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceOrganization.WithID(organizationID).InOrg(organizationID)); err != nil {
+		return 0, err
+	}
+	return f.db.GetComputeCatalogRevision(ctx, organizationID)
+}
+
+func (f *forkQuerier) CompareAndSwapComputeCatalog(ctx context.Context, arg forkdb.CompareAndSwapComputeCatalogParams) (int64, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceOrganization.WithID(arg.OrganizationID).InOrg(arg.OrganizationID)); err != nil {
+		return 0, err
+	}
+	return f.db.CompareAndSwapComputeCatalog(ctx, arg)
+}
+
 func (f *forkQuerier) GetChatOrganizationSubagentLimits(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatOrganizationSubagentLimit, error) {
 	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChatModelConfig.InOrg(organizationID)); err != nil {
 		return forkdb.ChatOrganizationSubagentLimit{}, err

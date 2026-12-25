@@ -12,7 +12,11 @@ import { encodePathSegment } from "./api/api";
 import { GlobalErrorBoundary } from "./components/ErrorBoundary/GlobalErrorBoundary";
 import { Loader } from "./components/Loader/Loader";
 import { RequireAuth } from "./contexts/auth/RequireAuth";
-import { forkAgentSettingsRoutes, forkAISettingsRoutes } from "./forkRoutes";
+import {
+	forkAgentSettingsRoutes,
+	forkAISettingsRoutes,
+	forkOrganizationSettingsRoutes,
+} from "./forkRoutes";
 import { DashboardLayout } from "./modules/dashboard/DashboardLayout";
 import { openChatListFirst } from "./pages/AgentsPage/utils/notificationWindow";
 import { AISettingsIndexRedirect } from "./pages/AISettingsPage/AISettingsIndexRedirect";
@@ -664,6 +668,7 @@ export const router = createBrowserRouter(
 								path="provisioner-keys"
 								element={<ProvisionerKeysPage />}
 							/>
+							{forkOrganizationSettingsRoutes}
 							<Route path="idp-sync" element={<OrganizationIdPSyncPage />} />
 							<Route path="settings" element={<OrganizationSettingsPage />} />
 						</Route>

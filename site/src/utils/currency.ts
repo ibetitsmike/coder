@@ -46,10 +46,24 @@ export function isPositiveFiniteDollarAmount(dollars: string): boolean {
 	return dollars.trim() !== "" && dollarsToMicros(dollars) > 0;
 }
 
-export function formatCostMicros(micros: number | string): string {
+const usdExactCurrencyFormatter = new Intl.NumberFormat("en-US", {
+	style: "currency",
+	currency: "USD",
+	maximumFractionDigits: 6,
+});
+
+/** Exact precision keeps even a single microdollar distinct from zero. */
+export function formatCostMicros(
+	micros: number | string,
+	precision: "display" | "exact" = "display",
+): string {
 	const microsValue = Number(micros);
 	if (!Number.isFinite(microsValue)) {
 		return "$0.00";
+	}
+
+	if (precision === "exact") {
+		return usdExactCurrencyFormatter.format(microsToDollars(microsValue));
 	}
 
 	const dollars = Math.abs(microsValue) / MICROS_PER_DOLLAR;

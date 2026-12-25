@@ -81,6 +81,7 @@ type Querier interface {
 	// fence, when a takeover runs the call again from its original input. It
 	// returns 0 when the fence moved or the call finished.
 	ClearChatNestedCallRewrite(ctx context.Context, arg ClearChatNestedCallRewriteParams) (int64, error)
+	CompareAndSwapComputeCatalog(ctx context.Context, arg CompareAndSwapComputeCatalogParams) (int64, error)
 	// Finishes a claimed operation of the newest build as done or failed, else
 	// returns no row. Done marks older superseded operations reconciled.
 	CompleteSandboxOperation(ctx context.Context, arg CompleteSandboxOperationParams) (SandboxOperation, error)
@@ -248,6 +249,8 @@ type Querier interface {
 	// Locks the wake-up until the transaction ends, so a delivery that starts in
 	// between skips it.
 	GetChatWakeupByIDForUpdate(ctx context.Context, id uuid.UUID) (ChatWakeup, error)
+	GetComputeCatalog(ctx context.Context, organizationID uuid.UUID) (ComputeCatalog, error)
+	GetComputeCatalogRevision(ctx context.Context, organizationID uuid.UUID) (int64, error)
 	// Returns the descendants of the given chats up to max_depth levels below
 	// them (at most 64) in one statement, with the row
 	// shape of upstream's GetChildChatsByParentIDs, optionally filtered by

@@ -13921,6 +13921,500 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v2/organizations/{organization}/compute": {
+            "get": {
+                "description": "List authorized external instances and native workspaces in this organization.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Organizations"
+                ],
+                "summary": "List compute instances",
+                "operationId": "list-compute-instances",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID or name",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Workspace page size, default and maximum 50",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Workspace offset. External instances appear at offset zero only.",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkComputeInventory"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/organizations/{organization}/compute/bindings": {
+            "post": {
+                "description": "Delegate one operation to a current member or an isolated task runner.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Organizations"
+                ],
+                "summary": "Create compute binding",
+                "operationId": "create-compute-binding",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID or name",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Grant",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkComputeBindingRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkComputeBinding"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/organizations/{organization}/compute/bindings/{binding}": {
+            "delete": {
+                "description": "Prevent renewal of one compute permission.",
+                "tags": [
+                    "Organizations"
+                ],
+                "summary": "Revoke compute binding",
+                "operationId": "revoke-compute-binding",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID or name",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Binding ID",
+                        "name": "binding",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/organizations/{organization}/compute/execute/{binding}": {
+            "post": {
+                "description": "Deliver only the operation and scope authorized by the current binding.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Organizations"
+                ],
+                "summary": "Execute compute operation",
+                "operationId": "execute-compute-operation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID or name",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Binding ID",
+                        "name": "binding",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Adapter request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/organizations/{organization}/compute/instances": {
+            "post": {
+                "description": "Connect an external instance or reattach a disconnected ID to a newer approved profile.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Organizations"
+                ],
+                "summary": "Connect compute instance",
+                "operationId": "connect-compute-instance",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID or name",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Instance",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkComputeInstanceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/organizations/{organization}/compute/instances/{instance}": {
+            "delete": {
+                "description": "Freeze access and revoke every binding without uninstalling or purging data.",
+                "tags": [
+                    "Organizations"
+                ],
+                "summary": "Disconnect compute instance",
+                "operationId": "disconnect-compute-instance",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID or name",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Instance ID",
+                        "name": "instance",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/organizations/{organization}/compute/manage/{instance}": {
+            "post": {
+                "description": "Invoke an administrator operation on the approved implementation.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Organizations"
+                ],
+                "summary": "Manage compute instance",
+                "operationId": "manage-compute-instance",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID or name",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Instance ID",
+                        "name": "instance",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Adapter request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/organizations/{organization}/compute/probes/{instance}": {
+            "post": {
+                "description": "Refresh the observation without deleting an unreachable instance.",
+                "tags": [
+                    "Organizations"
+                ],
+                "summary": "Probe compute instance",
+                "operationId": "probe-compute-instance",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID or name",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Instance ID",
+                        "name": "instance",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/organizations/{organization}/compute/profiles": {
+            "post": {
+                "description": "Add an immutable adapter profile version without changing existing instances.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Organizations"
+                ],
+                "summary": "Approve compute profile",
+                "operationId": "approve-compute-profile",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID or name",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Profile",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkComputeProfileRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/organizations/{organization}/compute/templates/{version}/modules": {
+            "get": {
+                "description": "Suggest source changes for the next template import without granting publication or changing the current version.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Organizations"
+                ],
+                "summary": "Preview compute module sources",
+                "operationId": "preview-compute-module-sources",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID or name",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Template version ID",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Registry hostname",
+                        "name": "host",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
         "/api/v2/organizations/{organization}/groups": {
             "get": {
                 "description": "Returns the groups in an organization that you can read, each with the members you can read.\nTo page through groups and search them by name, use ` + "`" + `GET /api/v2/organizations/{organization}/paginated-groups` + "`" + `, which returns each group's member count instead of its members and requires permission to read every group in the organization.\nRequires a Premium license.",
@@ -33323,6 +33817,7 @@ const docTemplate = `{
                 "chat-automations",
                 "agent-plugins",
                 "open-preview",
+                "fork-compute",
                 "fork-chat-todos",
                 "fork-nested-subagents",
                 "fork-agent-definitions",
@@ -33418,6 +33913,7 @@ const docTemplate = `{
                 "",
                 "",
                 "",
+                "",
                 ""
             ],
             "x-enum-varnames": [
@@ -33441,6 +33937,7 @@ const docTemplate = `{
                 "ExperimentChatAutomations",
                 "ExperimentAgentPlugins",
                 "ExperimentOpenPreview",
+                "ExperimentForkCompute",
                 "ExperimentForkChatTodos",
                 "ExperimentForkNestedSubagents",
                 "ExperimentForkAgentDefinitions",
@@ -33962,6 +34459,241 @@ const docTemplate = `{
                         "type": "string",
                         "format": "uuid"
                     }
+                }
+            }
+        },
+        "codersdk.ForkComputeBinding": {
+            "type": "object",
+            "properties": {
+                "consumer": {
+                    "type": "string"
+                },
+                "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "instance_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "operation": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is set only in an administrator's inventory.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkComputeBindingStatus"
+                        }
+                    ]
+                }
+            }
+        },
+        "codersdk.ForkComputeBindingRequest": {
+            "type": "object",
+            "properties": {
+                "consumer": {
+                    "type": "string"
+                },
+                "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "instance_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "operation": {
+                    "type": "string"
+                },
+                "runner_key_id": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "task_id": {
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "codersdk.ForkComputeBindingStatus": {
+            "type": "string",
+            "enum": [
+                "active",
+                "expired",
+                "membership_changed",
+                "turn_ended"
+            ],
+            "x-enum-varnames": [
+                "ForkComputeBindingActive",
+                "ForkComputeBindingExpired",
+                "ForkComputeBindingMembershipChanged",
+                "ForkComputeBindingTurnEnded"
+            ]
+        },
+        "codersdk.ForkComputeInstance": {
+            "type": "object",
+            "properties": {
+                "bindings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/codersdk.ForkComputeBinding"
+                    }
+                },
+                "cost": {
+                    "description": "Cost is measured in millionths of a US dollar. Omitted cost is unknown.",
+                    "type": "integer"
+                },
+                "health": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "lifetime": {
+                    "type": "string"
+                },
+                "limits": {
+                    "type": "string"
+                },
+                "management": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "observed_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "operations": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "operator": {
+                    "type": "string"
+                },
+                "owner": {
+                    "type": "string"
+                },
+                "profile": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                },
+                "usage": {
+                    "description": "Usage is measured in bytes. An omitted value means unreported usage.",
+                    "type": "integer"
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "codersdk.ForkComputeInstanceRequest": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "profile": {
+                    "type": "string"
+                },
+                "settings": {
+                    "type": "object"
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "codersdk.ForkComputeInventory": {
+            "type": "object",
+            "properties": {
+                "can_manage": {
+                    "type": "boolean"
+                },
+                "instances": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/codersdk.ForkComputeInstance"
+                    }
+                },
+                "profiles": {
+                    "description": "Profiles and Types are empty unless the caller can manage compute.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/codersdk.ForkComputeProfile"
+                    }
+                },
+                "types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "workspace_count": {
+                    "type": "integer"
+                }
+            }
+        },
+        "codersdk.ForkComputeProfile": {
+            "type": "object",
+            "properties": {
+                "limits": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "operator": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "codersdk.ForkComputeProfileRequest": {
+            "type": "object",
+            "properties": {
+                "limits": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "operator": {
+                    "type": "string"
+                },
+                "settings": {
+                    "type": "object"
+                },
+                "type": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "integer"
                 }
             }
         },

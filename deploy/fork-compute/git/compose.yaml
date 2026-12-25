@@ -1,0 +1,27 @@
+# Single-node trial behind an operator-managed HTTPS reverse proxy. Use one
+# Compose project, data directory, port and signing key per organization.
+services:
+  openstorage:
+    image: ghcr.io/coder/openstorage:0.20.0@sha256:f3f2699d785b8ed2d16e82d1ee1f55ac15a0f4536544011293208de4ddfa989f
+    stop_grace_period: 30s
+    environment:
+      OPENSTORAGE_DATA_DIR: /data
+      OPENSTORAGE_SYNC_ALLOW_PRIVATE: "false"
+      OPENSTORAGE_LISTEN: 0.0.0.0:8080
+      OPENSTORAGE_ORG: ${OPENSTORAGE_ORG:?Set the JWT issuer}
+      OPENSTORAGE_BASE_URL: ${OPENSTORAGE_BASE_URL:?Set the external HTTPS origin}
+      OPENSTORAGE_ORG_PUBKEYS: /org.pub.pem
+    ports:
+      - "127.0.0.1:${OPENSTORAGE_PORT:?Set an unused port}:8080"
+    volumes:
+      - type: bind
+        source: ${OPENSTORAGE_PUBLIC_KEY:?Set the public PEM path}
+        target: /org.pub.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OPENSTORAGE_DATA:?Set a persistent directory writable by the openstorage user}
+        target: /data
+        bind:
+          create_host_path: false

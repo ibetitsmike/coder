@@ -52,6 +52,7 @@ sql:
       - "../migrations/chatdmig/nodes/01a21f02-d10d-7c98-bf8c-572131bcb2eb_sandbox_provisioner.up.sql"
       - "../migrations/chatdmig/nodes/01a21f0f-c938-7cef-8dc8-cf9802b5fa40_sandbox_operations.up.sql"
       - "../migrations/chatdmig/nodes/01a22408-73c8-7464-87aa-d220bcbd50cf_sandbox_operation_leases.up.sql"
+      - "../migrations/chatdmig/nodes/01a2714c-a1b1-7df2-88bd-657b58a4b844_compute_catalogs.up.sql"
       - "../migrations/chatdmig/nodes/01a27e6f-89a0-7091-803e-d393fa5f8bfd_chat_user_notification_tool_calls.up.sql"
       - "../migrations/chatdmig/nodes/01a28353-a633-7504-8aa5-17489d46b7dd_chat_user_model_preferences.up.sql"
       - "../migrations/chatdmig/nodes/01a28fa0-8f0e-73b7-80a3-69cbaaa0c422_chat_nested_calls.up.sql"

@@ -103,6 +103,7 @@ func (r *RootCmd) provisionerDaemonStart() *serpent.Command {
 				return err
 			}
 
+			var keyOrganization uuid.UUID
 			displayedTags := make(map[string]string, len(tags))
 			if provisionerKey != "" {
 				pkDetails, err := client.GetProvisionerKey(ctx, provisionerKey)
@@ -110,6 +111,7 @@ func (r *RootCmd) provisionerDaemonStart() *serpent.Command {
 					return xerrors.Errorf("unable to get provisioner key details: %w", err)
 				}
 
+				keyOrganization = pkDetails.OrganizationID
 				for k, v := range pkDetails.Tags {
 					displayedTags[k] = v
 				}
@@ -117,6 +119,11 @@ func (r *RootCmd) provisionerDaemonStart() *serpent.Command {
 				for key, val := range tags {
 					displayedTags[key] = val
 				}
+			}
+
+			modulePool, err := terraform.ModulePoolFromEnv(keyOrganization, os.Environ())
+			if err != nil {
+				return err
 			}
 
 			if name == "" {
@@ -190,7 +197,8 @@ func (r *RootCmd) provisionerDaemonStart() *serpent.Command {
 						WorkDirectory: tempDir,
 						Experiments:   coderd.ReadExperiments(logger, experiments),
 					},
-					CachePath: cacheDir,
+					ModulePool: modulePool,
+					CachePath:  cacheDir,
 				})
 				if err != nil && !xerrors.Is(err, context.Canceled) {
 					select {
