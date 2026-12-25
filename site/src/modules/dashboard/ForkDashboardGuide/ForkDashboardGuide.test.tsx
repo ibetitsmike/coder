@@ -547,18 +547,24 @@ describe("ForkDashboardGuide start chat action", () => {
 	});
 
 	it.each<
-		[string, (user: ReturnType<typeof userEvent.setup>) => Promise<void>]
+		[
+			string,
+			(user: ReturnType<typeof userEvent.setup>) => Promise<void>,
+			boolean,
+		]
 	>([
 		[
 			"Cancel",
 			(user) => user.click(screen.getByRole("button", { name: "Cancel" })),
+			true,
 		],
-		["Escape", (user) => user.keyboard("{Escape}")],
+		["Escape", (user) => user.keyboard("{Escape}"), true],
 		[
 			"closing the panel",
 			async () => {
 				fireEvent.click(screen.getByLabelText("Close dashboard guide"));
 			},
+			false,
 		],
 		[
 			"changing the organization",
@@ -567,8 +573,9 @@ describe("ForkDashboardGuide start chat action", () => {
 					screen.getByLabelText("My Organization 2 (my-organization-2)"),
 				);
 			},
+			true,
 		],
-	])("sends nothing after %s", async (_, leave) => {
+	])("sends nothing after %s", async (_, leave, panelStays) => {
 		withTwoOrganizations();
 		const { actions } = setup({ guideId: "start_chat" });
 		const { user } = await review("Never sent");
@@ -578,6 +585,8 @@ describe("ForkDashboardGuide start chat action", () => {
 			expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
 		);
 		expect(actions).toEqual([]);
+		// Only the panel's own close button closes the panel.
+		expect(Boolean(screen.queryByLabelText("Message"))).toBe(panelStays);
 	});
 
 	it.each<[string, Respond, string]>([
