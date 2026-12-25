@@ -6,6 +6,7 @@ package dbauthz
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -1988,4 +1989,157 @@ func (f *forkQuerier) ReleaseSandboxOperationLease(ctx context.Context, arg fork
 		return err
 	}
 	return f.db.ReleaseSandboxOperationLease(ctx, arg)
+}
+
+// The recall index queries. A setting belongs to the chat model settings of
+// its organization. Excerpts are text of their chat, so whoever may read or
+// update the chat may read or update them, and searching the excerpts of a user
+// needs read access to the chats of that user. Queries that span users need
+// site-wide chat access, like chatd's.
+
+func (f *forkQuerier) ClaimDueChatRecallCursor(ctx context.Context, arg forkdb.ClaimDueChatRecallCursorParams) (forkdb.ClaimDueChatRecallCursorRow, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceChat); err != nil {
+		return forkdb.ClaimDueChatRecallCursorRow{}, err
+	}
+	return f.db.ClaimDueChatRecallCursor(ctx, arg)
+}
+
+func (f *forkQuerier) DeleteChatRecallChunk(ctx context.Context, arg forkdb.DeleteChatRecallChunkParams) error {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return err
+	}
+	return f.db.DeleteChatRecallChunk(ctx, arg)
+}
+
+func (f *forkQuerier) DeleteChatRecallChunksByChatID(ctx context.Context, chatID uuid.UUID) error {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, chatID); err != nil {
+		return err
+	}
+	return f.db.DeleteChatRecallChunksByChatID(ctx, chatID)
+}
+
+func (f *forkQuerier) DeleteChatRecallChunksByOrganizationID(ctx context.Context, organizationID uuid.UUID) error {
+	if err := f.q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceChatModelConfig.InOrg(organizationID)); err != nil {
+		return err
+	}
+	return f.db.DeleteChatRecallChunksByOrganizationID(ctx, organizationID)
+}
+
+func (f *forkQuerier) DeleteChatRecallSettings(ctx context.Context, organizationID uuid.UUID) error {
+	if err := f.q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceChatModelConfig.InOrg(organizationID)); err != nil {
+		return err
+	}
+	return f.db.DeleteChatRecallSettings(ctx, organizationID)
+}
+
+func (f *forkQuerier) DeleteStaleChatRecallChunks(ctx context.Context, arg forkdb.DeleteStaleChatRecallChunksParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.DeleteStaleChatRecallChunks(ctx, arg)
+}
+
+func (f *forkQuerier) EnsureChatRecallCursors(ctx context.Context, now time.Time) (int64, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceChat); err != nil {
+		return 0, err
+	}
+	return f.db.EnsureChatRecallCursors(ctx, now)
+}
+
+func (f *forkQuerier) FailChatRecallPass(ctx context.Context, arg forkdb.FailChatRecallPassParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.FailChatRecallPass(ctx, arg)
+}
+
+func (f *forkQuerier) FinishChatRecallPass(ctx context.Context, arg forkdb.FinishChatRecallPassParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.FinishChatRecallPass(ctx, arg)
+}
+
+func (f *forkQuerier) GetChatRecallChunksByChatID(ctx context.Context, chatID uuid.UUID) ([]forkdb.ChatRecallChunk, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {
+		return nil, err
+	}
+	return f.db.GetChatRecallChunksByChatID(ctx, chatID)
+}
+
+func (f *forkQuerier) GetChatRecallChunksByIDs(ctx context.Context, arg forkdb.GetChatRecallChunksByIDsParams) ([]forkdb.ChatRecallChunk, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID)); err != nil {
+		return nil, err
+	}
+	return f.db.GetChatRecallChunksByIDs(ctx, arg)
+}
+
+func (f *forkQuerier) GetChatRecallSettings(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatRecallSetting, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChatModelConfig.InOrg(organizationID)); err != nil {
+		return forkdb.ChatRecallSetting{}, err
+	}
+	return f.db.GetChatRecallSettings(ctx, organizationID)
+}
+
+func (f *forkQuerier) GetChatWakeupPromptsByChatID(ctx context.Context, chatID uuid.UUID) ([]string, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {
+		return nil, err
+	}
+	return f.db.GetChatWakeupPromptsByChatID(ctx, chatID)
+}
+
+func (f *forkQuerier) GetLastChatRecallChunk(ctx context.Context, chatID uuid.UUID) (forkdb.ChatRecallChunk, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, chatID); err != nil {
+		return forkdb.ChatRecallChunk{}, err
+	}
+	return f.db.GetLastChatRecallChunk(ctx, chatID)
+}
+
+func (f *forkQuerier) InsertChatRecallChunk(ctx context.Context, arg forkdb.InsertChatRecallChunkParams) error {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return err
+	}
+	return f.db.InsertChatRecallChunk(ctx, arg)
+}
+
+func (f *forkQuerier) ListChatRecallChats(ctx context.Context, arg forkdb.ListChatRecallChatsParams) ([]forkdb.ListChatRecallChatsRow, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID)); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatRecallChats(ctx, arg)
+}
+
+func (f *forkQuerier) ListChatRecallChunks(ctx context.Context, arg forkdb.ListChatRecallChunksParams) ([]forkdb.ChatRecallChunk, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID)); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatRecallChunks(ctx, arg)
+}
+
+func (f *forkQuerier) ListChatRecallExcerpts(ctx context.Context, arg forkdb.ListChatRecallExcerptsParams) ([]forkdb.ListChatRecallExcerptsRow, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatRecallExcerpts(ctx, arg)
+}
+
+func (f *forkQuerier) RenewChatRecallLease(ctx context.Context, arg forkdb.RenewChatRecallLeaseParams) (int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return 0, err
+	}
+	return f.db.RenewChatRecallLease(ctx, arg)
+}
+
+func (f *forkQuerier) SetChatRecallRemoved(ctx context.Context, arg forkdb.SetChatRecallRemovedParams) error {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return err
+	}
+	return f.db.SetChatRecallRemoved(ctx, arg)
+}
+
+func (f *forkQuerier) UpsertChatRecallSettings(ctx context.Context, arg forkdb.UpsertChatRecallSettingsParams) (forkdb.ChatRecallSetting, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceChatModelConfig.InOrg(arg.OrganizationID)); err != nil {
+		return forkdb.ChatRecallSetting{}, err
+	}
+	return f.db.UpsertChatRecallSettings(ctx, arg)
 }

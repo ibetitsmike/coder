@@ -18,6 +18,13 @@ const ForkAvailableAgentsPage = lazy(
 		),
 );
 
+const ForkChatRecallPage = lazy(
+	() =>
+		import(
+			"./pages/AgentsPage/AgentSettingsPage/ForkChatRecallPage/ForkChatRecallPage"
+		),
+);
+
 const ForkModelPreferencesPage = lazy(
 	() =>
 		import(
@@ -55,6 +62,7 @@ export const forkAgentSettingsRoutes = (
 		<Route path="available-agents" element={<ForkAvailableAgentsPage />} />
 		<Route path="workflows" element={<ForkSavedWorkflowsPage />} />
 		<Route path="model-preferences" element={<ForkModelPreferencesPage />} />
+		<Route path="recall" element={<ForkChatRecallPage />} />
 	</>
 );
 
