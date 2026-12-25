@@ -5,6 +5,7 @@ import { API } from "./api";
 import type {
 	ForkDashboardGuideAskRequest,
 	ForkDashboardGuideAskResponse,
+	ForkDashboardGuideConfirmRequest,
 } from "./typesGenerated";
 
 /**
@@ -26,5 +27,18 @@ export const forkDashboardGuideApi = {
 				request,
 			);
 		return response.data;
+	},
+	/**
+	 * Checks the user's current permission for one confirmed guide action and
+	 * audits the confirmation. It takes no action.
+	 */
+	confirm: async (
+		organizationId: string,
+		request: ForkDashboardGuideConfirmRequest,
+	): Promise<void> => {
+		await API.getAxiosInstance().post(
+			`/api/v2/chats/fork/organizations/${organizationId}/dashboard-guide/confirm`,
+			request,
+		);
 	},
 };

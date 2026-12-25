@@ -6,7 +6,7 @@ Like the other pages in `docs/fork`, it isn't in `docs/manifest.json`.
 The guide exists only with the `fork-dashboard-guide` experiment: start the server with `--experiments=fork-dashboard-guide` or add it to `CODER_EXPERIMENTS`.
 A fork experiment is not safe for production use and can change or be removed at any time.
 The guide is a prototype.
-It has an API and a dashboard panel, and it doesn't take actions yet.
+It has an API and a dashboard panel, and the panel starts a chat only after you confirm its exact target.
 
 ## Ask a question
 
@@ -50,6 +50,33 @@ The panel says a control is focused only when it has focus.
 When you can't create workspaces, the workspace guide explains that and stays on the current page.
 When the control doesn't appear within 3 seconds, the panel says why it may be missing.
 Leaving the guide's pages or closing the panel removes the outline.
+
+## Start a chat from the panel
+
+When the answer names the chat guide, the panel also offers to start the chat for you.
+The other guides take no action from the panel yet.
+Pick the organization and type the first message.
+The organization starts on the one the panel asks, and the panel lists each organization by its unique name.
+The panel never fills the message from the answer.
+
+"Review" opens a dialog that shows the organization and the whole message.
+The panel freezes that target when you select "Review", so the dialog shows what it sends.
+The message keeps its line breaks and indentation in the dialog.
+Switching the organization closes the review, so a confirmation never goes to an organization you did not review.
+"Cancel" or Escape closes the dialog and sends nothing.
+Escape in the dialog doesn't close the panel.
+"Confirm" sends `start_chat` to the confirm endpoint below.
+Only when that answers 204 does the panel call `POST /api/v2/chats` with the same organization and message.
+A chat is created with `client_type: "ui"`, as on Agents, so it keeps the tools that need a browser.
+A second click or Enter while the request runs sends nothing more.
+After the chat starts, the panel refreshes the chat lists and links to the new chat.
+
+When the confirmation fails, the panel shows the error and starts no chat.
+When the chat request fails, the panel shows the error and doesn't try again.
+When the chat request got no answer or a server error, the chat may exist anyway, so the panel links to your chats to check before you try again.
+The dialog stays open while the request runs.
+The panel stays open when you move to another page, so the request finishes.
+Reloading or closing the tab can cut the request, and then the chat may or may not exist, so check Agents.
 
 ## Confirm an action
 

@@ -27,6 +27,7 @@ import {
 	getMemberOrganizations,
 	useDashboard,
 } from "#/modules/dashboard/useDashboard";
+import { ForkDashboardGuideAction } from "./ForkDashboardGuideAction";
 import {
 	findForkDashboardGuideControl,
 	forkDashboardGuideStepAt,
@@ -98,7 +99,8 @@ export const ForkDashboardGuideMenuItem: React.FC<
  * Wraps the authenticated pages with the guide panel, so an open panel and
  * its "Show me" request survive a move to a page outside the dashboard
  * layout, such as Agents. The guide answers how-to questions and points at
- * controls. It creates no chat, binds no workspace and presses nothing.
+ * controls. It starts a chat only after the user confirms its exact target,
+ * binds no workspace and presses nothing.
  */
 export const ForkDashboardGuide: React.FC<React.PropsWithChildren> = ({
 	children,
@@ -311,7 +313,13 @@ const ForkDashboardGuidePanel: React.FC = () => {
 			aria-labelledby={titleId}
 			className="fixed top-20 right-6 z-40 flex max-h-[calc(100dvh-9rem)] w-96 max-w-[calc(100vw-3rem)] flex-col overflow-y-auto gap-3 rounded-md border border-border bg-surface-primary p-4 shadow-lg"
 			onKeyDown={(event) => {
-				if (event.key === "Escape") {
+				// The confirm dialog is portaled out of the panel, but its
+				// events still bubble here. Its Escape closes only the dialog.
+				if (
+					event.key === "Escape" &&
+					event.target instanceof Node &&
+					event.currentTarget.contains(event.target)
+				) {
 					close();
 				}
 			}}
@@ -375,6 +383,12 @@ const ForkDashboardGuidePanel: React.FC = () => {
 							>
 								Show me
 							</Button>
+							{organization && guideId === "start_chat" && (
+								<ForkDashboardGuideAction
+									organizations={memberOrganizations}
+									defaultOrganizationId={organization.id}
+								/>
+							)}
 						</div>
 					)}
 					<p role="status" className="m-0 text-content-secondary">

@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Link, Outlet } from "react-router";
 import { screen, spyOn, userEvent } from "storybook/test";
+import { API } from "#/api/api";
 import { forkDashboardGuideApi } from "#/api/forkDashboardGuide";
 import type { ForkDashboardGuideID } from "#/api/typesGenerated";
 import {
@@ -8,6 +9,7 @@ import {
 	DropdownMenuContent,
 	DropdownMenuTrigger,
 } from "#/components/DropdownMenu/DropdownMenu";
+import { MockChat } from "#/testHelpers/chatEntities";
 import {
 	MockPermissions,
 	MockUserOwner,
@@ -280,5 +282,75 @@ export const Denied: Story = {
 		await screen.findByText(
 			forkDashboardGuides.create_workspace.denial?.reason ?? "",
 		);
+	},
+};
+
+const reviewChat = async () => {
+	await ask("How do I start a chat?");
+	await userEvent.type(
+		await screen.findByLabelText("Message"),
+		"Summarize the synthetic fixture.{Enter}  Keep this line indented.",
+	);
+	await userEvent.click(screen.getByRole("button", { name: "Review" }));
+	return screen.findByRole("button", { name: "Confirm" });
+};
+
+export const ActionReview: Story = {
+	beforeEach: answerWithGuide("start_chat"),
+	play: async () => {
+		await reviewChat();
+	},
+};
+
+/** The dialog stays open with its buttons disabled while the request runs. */
+export const ActionPending: Story = {
+	beforeEach: () => {
+		answerWithGuide("start_chat")();
+		spyOn(forkDashboardGuideApi, "confirm").mockReturnValue(
+			new Promise(() => {}),
+		);
+	},
+	play: async () => {
+		await userEvent.click(await reviewChat());
+	},
+};
+
+export const ActionDenied: Story = {
+	beforeEach: () => {
+		answerWithGuide("start_chat")();
+		spyOn(forkDashboardGuideApi, "confirm").mockRejectedValue(
+			mockApiError({ message: "You may not start a chat." }),
+		);
+	},
+	play: async () => {
+		await userEvent.click(await reviewChat());
+		await screen.findByText("You may not start a chat.");
+	},
+};
+
+/** The chat request went out but its response was lost. */
+export const ActionChatMayExist: Story = {
+	beforeEach: () => {
+		answerWithGuide("start_chat")();
+		spyOn(forkDashboardGuideApi, "confirm").mockResolvedValue();
+		spyOn(API.experimental, "createChat").mockRejectedValue(
+			new Error("Network Error"),
+		);
+	},
+	play: async () => {
+		await userEvent.click(await reviewChat());
+		await screen.findByRole("link", { name: "Check your chats" });
+	},
+};
+
+export const ActionDone: Story = {
+	beforeEach: () => {
+		answerWithGuide("start_chat")();
+		spyOn(forkDashboardGuideApi, "confirm").mockResolvedValue();
+		spyOn(API.experimental, "createChat").mockResolvedValue(MockChat);
+	},
+	play: async () => {
+		await userEvent.click(await reviewChat());
+		await screen.findByRole("link", { name: "Open the chat" });
 	},
 };
