@@ -929,6 +929,25 @@ describe("ForkDashboardGuide actions", () => {
 		},
 	);
 
+	it("creates the workspace when only optional external auth is unlinked", async () => {
+		server.use(
+			http.get("/api/v2/templateversions/:id/external-auth", () =>
+				HttpResponse.json([
+					{ id: "github", optional: true, authenticated: false },
+				]),
+			),
+		);
+		const { actions } = setup({ guideId: "create_workspace" });
+		const { user, button, confirm } = await review(
+			chooseWorkspace("my-workspace"),
+		);
+		expect(createPage()).toBeNull();
+		await user.click(confirm);
+
+		await waitFor(() => expect(button).toHaveFocus());
+		expect(actions.map((a) => a.path)).toEqual([confirmPath(), workspacesPath]);
+	});
+
 	it.each([
 		"/api/v2/templateversions/:id/rich-parameters",
 		"/api/v2/templateversions/:id/external-auth",
