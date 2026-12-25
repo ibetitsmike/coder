@@ -2,11 +2,61 @@ package chatd
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 
 	"charm.land/fantasy"
+	"github.com/google/uuid"
 
+	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatadvisor"
+	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 )
+
+// forkAdvisorUses counts the advisor uses of the current turn as
+// currentTurnAdvisorUses does, and adds the advisor calls that bash ran as
+// control actions, whose results in the history carry the bash name.
+func (p *Server) forkAdvisorUses(ctx context.Context, logger slog.Logger, chatID uuid.UUID, messages []database.ChatMessage) (int, error) {
+	uses, err := currentTurnAdvisorUses(ctx, logger, messages)
+	if err != nil {
+		return 0, err
+	}
+	turn := forkCLIControlVisibleRows(messages[currentTurnStartIndex(messages):])
+	calls := forkCLIControlPauses(turn, map[string]struct{}{chatadvisor.ToolName: {}})
+	// The callback takes no call, so every completed one is visited.
+	_, _, err = forkCLIControlPaused(ctx, p.db, chatID, calls, func(_ forkCLIControlPause, call forkdb.ChatNestedCall) bool {
+		if forkCLIAdvisorUsed(call.Result.RawMessage) {
+			uses++
+		}
+		return false
+	})
+	if err != nil {
+		return 0, err
+	}
+	return uses, nil
+}
+
+// forkCLIAdvisorUsed reports whether the completed journal result of an
+// advisor call used up a call of the turn. A failed run and a call over the
+// limit did not. A result that does not say so counts, as in
+// currentTurnAdvisorUses, and that includes one whose content was purged.
+func forkCLIAdvisorUsed(result json.RawMessage) bool {
+	var call forkclitool.CallResult
+	if err := json.Unmarshal(result, &call); err != nil {
+		return true
+	}
+	var text strings.Builder
+	for _, content := range call.Content {
+		_, _ = text.WriteString(content.Text)
+	}
+	var answer chatadvisor.AdvisorResult
+	if err := json.Unmarshal([]byte(text.String()), &answer); err != nil {
+		return true
+	}
+	return answer.Type != chatadvisor.ResultTypeError && answer.Type != chatadvisor.ResultTypeLimitReached
+}
 
 // forkCLIControlBashKey holds the bash call of a control action, so a tool
 // that looks for its own call in the conversation can find the bash call

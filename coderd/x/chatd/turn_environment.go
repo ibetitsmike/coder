@@ -320,7 +320,7 @@ func (p *Server) buildTurnEnvironment(
 		if cfgErr != nil {
 			return turnEnvironment{}, xerrors.Errorf("load advisor config: %w", cfgErr)
 		}
-		advisorUses, advisorErr := currentTurnAdvisorUses(ctx, logger, input.Messages)
+		advisorUses, advisorErr := p.forkAdvisorUses(ctx, logger, chat.ID, input.Messages)
 		if advisorErr != nil {
 			return turnEnvironment{}, xerrors.Errorf("count advisor uses: %w", advisorErr)
 		}

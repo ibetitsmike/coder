@@ -1042,3 +1042,65 @@ func TestForkCLITwinAdvisor(t *testing.T) {
 		require.NotContains(t, string(msg.Content.RawMessage), "result_delta", "advisor deltas are stream only")
 	}
 }
+
+// TestForkCLIAdvisorLimitAcrossSteps asks the advisor through bash in two
+// steps of one turn that allows one use. The advisor runtime is built anew
+// for each step, so the second call only meets the limit when the count
+// includes the advisor calls that bash ran in the earlier steps.
+func TestForkCLIAdvisorLimitAcrossSteps(t *testing.T) {
+	t.Parallel()
+
+	db, ps := dbtestutil.NewDB(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	const advisorReply = "break the problem into smaller pieces first"
+	var parents, nested atomic.Int32
+	openAIURL := chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
+		if !req.Stream {
+			return chattest.OpenAINonStreamingResponse("title")
+		}
+		if len(req.Tools) == 0 {
+			nested.Add(1)
+			return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks(advisorReply)...)
+		}
+		if n := parents.Add(1); n <= 2 {
+			return chattest.OpenAIStreamingResponse(chattest.OpenAIToolCallChunk("bash",
+				forkCLIToolBash(t, chatadvisor.ToolName, fmt.Sprintf(`{"question":"question %d"}`, n), 0)))
+		}
+		return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks("done")...)
+	})
+
+	user, org, model := seedChatDependenciesWithProvider(t, db, "openai-compat", openAIURL)
+	seedAdvisorConfig(ctx, t, db, codersdk.AdvisorConfig{
+		Enabled:         true,
+		MaxUsesPerRun:   1,
+		MaxOutputTokens: 16384,
+	})
+	server := newTestServer(t, db, ps, uuid.New(), func(cfg *chatd.Config) {
+		cfg.ForkCLITools = true
+		cfg.AIBridgeTransportFactory = chatAIGatewayTransportFactoryPointer(chattest.NewMockAIBridgeTransport(t, openAIURL))
+	})
+	chat, err := server.CreateChat(ctx, chatd.CreateOptions{
+		OrganizationID:     org.ID,
+		OwnerID:            user.ID,
+		Title:              "advisor-cli-limit",
+		ModelConfigID:      model.ID,
+		InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("help me refactor this module")},
+	})
+	require.NoError(t, err)
+	server.Start()
+	got := waitForChatStatus(ctx, t, db, chat.ID, database.ChatStatusWaiting)
+	require.False(t, got.LastError.Valid, "last_error=%q", chatLastErrorMessage(got.LastError))
+
+	var results []string
+	for _, part := range chatToolParts(ctx, t, db, chat.ID) {
+		if part.Type == codersdk.ChatMessagePartTypeToolResult {
+			require.Equal(t, "bash", part.ToolName)
+			results = append(results, string(part.Result))
+		}
+	}
+	require.Len(t, results, 2)
+	require.Contains(t, results[0], advisorReply)
+	require.Contains(t, results[1], string(chatadvisor.ResultTypeLimitReached))
+	require.EqualValues(t, 1, nested.Load(), "the second question must not reach the advisor model")
+}
