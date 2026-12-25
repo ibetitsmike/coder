@@ -1,6 +1,7 @@
 package chattool
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -26,6 +27,9 @@ type AttachmentMetadata struct {
 	FileID    uuid.UUID `json:"file_id"`
 	MediaType string    `json:"media_type"`
 	Name      string    `json:"name,omitempty"`
+	// Size is the stored size in bytes, or 0 when the store does not report
+	// it. A replayed call can get a file with other content than it read.
+	Size int `json:"-"`
 }
 
 type attachmentResponseMetadata struct {
@@ -108,7 +112,7 @@ func storeWorkspaceAttachment(
 	if err != nil {
 		return AttachmentMetadata{}, 0, err
 	}
-	return attachment, len(data), nil
+	return attachment, cmp.Or(attachment.Size, len(data)), nil
 }
 
 func storeScreenshotAttachment(

@@ -46,6 +46,11 @@ func (p *Server) storeChatAttachment(
 		return chattool.AttachmentMetadata{}, err
 	}
 
+	if id, ok := forkAttachmentFileID(ctx, chatSnapshot.ID, detectName); ok {
+		file, err := p.forkStoreFileOnce(ctx, id, chatSnapshot, storedName, mediaType, data)
+		return forkAttachmentMetadata(file), err
+	}
+
 	// Insert and link in one transaction so a cap rejection or linking
 	// failure does not leave behind an unlinked chat file row.
 	var attachment chattool.AttachmentMetadata

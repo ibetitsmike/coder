@@ -431,14 +431,14 @@ func TestForkCLIUncertainHint(t *testing.T) {
 		require.Contains(t, out.Error.Message, message+". The workspace may have changed.")
 		require.Contains(t, out.Error.Message, "It is safe to run the same command again")
 	}
-	for _, tool := range []string{"process_signal", "attach_file", "manage_automations", "not_declared"} {
+	for _, tool := range []string{"process_signal", "manage_automations", "not_declared"} {
 		in := uncertain(tool)
 		out := forkCLIUncertainHint(in)
 		require.Equal(t, message, in.Error.Message)
 		require.Equal(t, message+". The command may have taken effect. Running it again repeats its effect, so check whether it took effect before you run it again", out.Error.Message, tool)
 	}
 
-	for _, tool := range []string{forkCLIListTemplates, "write_file", spawnAgentToolName} {
+	for _, tool := range []string{forkCLIListTemplates, "write_file", "attach_file", spawnAgentToolName} {
 		other := uncertain(tool)
 		require.Equal(t, other, forkCLIUncertainHint(other), tool)
 	}
@@ -448,7 +448,7 @@ func TestForkCLIUncertainHint(t *testing.T) {
 	failed := uncertain("create_workspace")
 	failed.Status = forkclitool.CallError
 	require.Equal(t, failed, forkCLIUncertainHint(failed))
-	empty := uncertain("attach_file")
+	empty := uncertain("process_signal")
 	empty.Error = nil
 	require.Equal(t, empty, forkCLIUncertainHint(empty))
 }

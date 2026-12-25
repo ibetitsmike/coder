@@ -150,10 +150,12 @@ const setup = ({
 				{
 					path: "templates/:organization/:template/workspace",
 					element: (
-						<input
-							aria-label="Workspace name"
-							data-fork-dashboard-guide="workspace-name"
-						/>
+						<main>
+							<input
+								aria-label="Workspace name"
+								data-fork-dashboard-guide="workspace-name"
+							/>
+						</main>
 					),
 				},
 				{
@@ -270,9 +272,12 @@ describe("ForkDashboardGuide", () => {
 		await waitFor(() => expect(target).toHaveFocus());
 
 		await user.click(target);
+		// The panel has its own Workspace name field, so look in the page.
 		await waitFor(() =>
 			expect(
-				document.querySelector('[data-fork-dashboard-guide="workspace-name"]'),
+				within(screen.getByRole("main")).getByRole("textbox", {
+					name: "Workspace name",
+				}),
 			).toHaveFocus(),
 		);
 	});
@@ -834,7 +839,11 @@ describe("ForkDashboardGuide actions", () => {
 		fireEvent.change(screen.getByLabelText("Workspace name"), {
 			target: { value: "edited" },
 		});
-		expect(within(dialog).getByText("reviewed")).toBeInTheDocument();
+		expect(texts(dialog, "definition")).toEqual([
+			"My Organization 2 (my-organization-2)",
+			"test-template-2",
+			"reviewed",
+		]);
 
 		await user.click(confirm);
 		await waitFor(() => expect(button).toHaveFocus());
@@ -856,36 +865,36 @@ describe("ForkDashboardGuide actions", () => {
 
 	it("lists only the organization's templates and clears the choice on a switch", async () => {
 		withTwoOrganizations();
-		setup({ guideId: "create_workspace" });
+		const { actions } = setup({ guideId: "create_workspace" });
 		const user = await askQuestion("How do I create a workspace?");
 		await chooseWorkspace("my-workspace")(user);
 		const button = screen.getByRole("button", { name: "Review" });
+		const choices = () =>
+			within(screen.getByRole("radiogroup", { name: "Template" }))
+				.getAllByRole("radio")
+				.map((radio) => [
+					radio.getAttribute("value"),
+					radio.getAttribute("aria-checked"),
+				]);
+		expect(choices()).toEqual([[MockTemplate.id, "true"]]);
 		expect(button).toBeEnabled();
-		expect(
-			screen.queryByRole("radio", { name: "test-template-2" }),
-		).not.toBeInTheDocument();
 
 		await user.click(
 			screen.getByRole("radio", {
 				name: "My Organization 2 (my-organization-2)",
 			}),
 		);
-		const other = await screen.findByRole("radio", { name: "test-template-2" });
-		expect(other).not.toBeChecked();
-		expect(
-			screen.queryByRole("radio", { name: "Test Template (test-template)" }),
-		).not.toBeInTheDocument();
+		await screen.findByRole("radio", { name: "test-template-2" });
+		expect(choices()).toEqual([[MockTemplate2.id, "false"]]);
 		expect(button).toBeDisabled();
 
 		await user.click(
 			screen.getByRole("radio", { name: "My Organization (my-organization)" }),
 		);
-		expect(
-			await screen.findByRole("radio", {
-				name: "Test Template (test-template)",
-			}),
-		).not.toBeChecked();
+		await screen.findByRole("radio", { name: "Test Template (test-template)" });
+		expect(choices()).toEqual([[MockTemplate.id, "false"]]);
 		expect(button).toBeDisabled();
+		expect(actions).toEqual([]);
 	});
 
 	it.each<[string, string, Respond]>([
@@ -902,11 +911,6 @@ describe("ForkDashboardGuide actions", () => {
 					{ id: "github", optional: false, authenticated: false },
 				]),
 		],
-		[
-			"a parameter list it can't load",
-			"/api/v2/templateversions/:id/rich-parameters",
-			() => HttpResponse.json({ message: "Boom." }, { status: 500 }),
-		],
 	])(
 		"links to the create page for a template with %s",
 		async (_, path, respond) => {
@@ -919,6 +923,30 @@ describe("ForkDashboardGuide actions", () => {
 				expect(createPage()?.getAttribute("href")).toMatch(
 					/\/test-template\/workspace$/,
 				),
+			);
+			expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
+			expect(actions).toEqual([]);
+		},
+	);
+
+	it.each([
+		"/api/v2/templateversions/:id/rich-parameters",
+		"/api/v2/templateversions/:id/external-auth",
+	])(
+		"shows the error and links to the create page when %s fails",
+		async (path) => {
+			server.use(
+				http.get(path, () =>
+					HttpResponse.json({ message: "Boom." }, { status: 500 }),
+				),
+			);
+			const { actions } = setup({ guideId: "create_workspace" });
+			const user = await askQuestion("How do I create a workspace?");
+			await chooseWorkspace("my-workspace")(user);
+
+			expect(await screen.findByRole("alert")).toHaveTextContent("Boom.");
+			expect(createPage()?.getAttribute("href")).toMatch(
+				/\/test-template\/workspace$/,
 			);
 			expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
 			expect(actions).toEqual([]);
@@ -943,8 +971,12 @@ describe("ForkDashboardGuide actions", () => {
 
 			await waitFor(() => expect(button).toHaveFocus());
 			expect(screen.getByRole("alert")).toHaveTextContent(message);
-			expect(createPage()).toBeInTheDocument();
-			expect(screen.queryByText(/may exist/)).not.toBeInTheDocument();
+			// The panel offers the create page, not a check for a lost one.
+			const links = within(screen.getByRole("complementary"))
+				.getAllByRole("link")
+				.map((link) => link.textContent);
+			expect(links).toContain("Use the template's create page");
+			expect(links).not.toContain("Check your workspaces");
 			expect(actions.map((a) => a.path)).toEqual([
 				confirmPath(),
 				workspacesPath,
