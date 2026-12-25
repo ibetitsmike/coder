@@ -11,7 +11,6 @@ import {
 	DropdownMenuTrigger,
 } from "#/components/DropdownMenu/DropdownMenu";
 import { useFeatureVisibility } from "#/modules/dashboard/useFeatureVisibility";
-import { ForkDashboardGuideMenuItem } from "../../ForkDashboardGuide/ForkDashboardGuide";
 import { SeverityBadge, severityIndicators } from "./severityIndicators";
 import { UserDropdownAISpend } from "./UserDropdownAISpend";
 import { UserDropdownContent } from "./UserDropdownContent";
@@ -123,10 +122,7 @@ export const UserDropdown: React.FC<UserDropdownProps> = ({
 					codernautsEnabled={codernautsEnabled}
 					onSignOut={onSignOut}
 					trialCta={
-						<>
-							<ForkDashboardGuideMenuItem />
-							<UserDropdownPremiumTrialCTA canViewLicenses={canViewLicenses} />
-						</>
+						<UserDropdownPremiumTrialCTA canViewLicenses={canViewLicenses} />
 					}
 				/>
 			</DropdownMenuContent>

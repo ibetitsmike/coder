@@ -8,15 +8,13 @@ import {
 	DropdownMenuContent,
 	DropdownMenuTrigger,
 } from "#/components/DropdownMenu/DropdownMenu";
+import { UserSidebarFooter } from "#/pages/AgentsPage/components/ChatsSidebar/chats/UserSidebarFooter";
 import { MockDefaultOrganization } from "#/testHelpers/entities";
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
-import {
-	ForkDashboardGuide,
-	ForkDashboardGuideMenuItem,
-} from "./ForkDashboardGuide";
+import { ForkDashboardGuideMenuItem } from "./ForkDashboardGuide";
 
-const setup = (pending?: Promise<void>) => {
+const setup = (pending?: Promise<void>, route = "/") => {
 	const requests: { organizationId: unknown; body: unknown }[] = [];
 	server.use(
 		http.get("/api/v2/experiments", () =>
@@ -42,16 +40,23 @@ const setup = (pending?: Promise<void>) => {
 					<ForkDashboardGuideMenuItem />
 				</DropdownMenuContent>
 			</DropdownMenu>
-			<ForkDashboardGuide />
 			<Outlet />
 		</>,
-		{ children: [{ index: true, element: <h1>Home</h1> }] },
+		{
+			route,
+			children: [{ index: true, element: <h1>Home</h1> }],
+			// Agents has its own layout with an account menu, as in router.tsx.
+			extraRoutes: [{ path: "/agents", element: <UserSidebarFooter /> }],
+		},
 	);
 	return { requests };
 };
 
-const openGuide = async (user: ReturnType<typeof userEvent.setup>) => {
-	await user.click(await screen.findByRole("button", { name: "User menu" }));
+const openGuide = async (
+	user: ReturnType<typeof userEvent.setup>,
+	menu: string | RegExp = "User menu",
+) => {
+	await user.click(await screen.findByRole("button", { name: menu }));
 	await user.click(
 		await screen.findByRole("menuitem", { name: "Dashboard guide" }),
 	);
@@ -80,15 +85,21 @@ describe("ForkDashboardGuide", () => {
 		]);
 	});
 
-	it("takes focus from the menu and returns it on Escape", async () => {
-		setup();
-		const user = userEvent.setup();
-		await openGuide(user);
+	it.each([
+		["/", "User menu"],
+		["/agents", /Account menu/],
+	])(
+		"on %s, takes focus from the menu and returns it on Escape",
+		async (route, menu) => {
+			setup(undefined, route);
+			const user = userEvent.setup();
+			await openGuide(user, menu);
 
-		await user.keyboard("{Escape}");
+			await user.keyboard("{Escape}");
 
-		expect(screen.getByRole("button", { name: "User menu" })).toHaveFocus();
-	});
+			expect(screen.getByRole("button", { name: menu })).toHaveFocus();
+		},
+	);
 
 	it("sends one question while one is pending", async () => {
 		let release: () => void = () => {};
