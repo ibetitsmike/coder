@@ -336,7 +336,8 @@ func TestChatLifecycleHooksWorkedExample(t *testing.T) {
 	require.Equal(t, "search_docs", action.ToolCalls[0].ToolName)
 	require.JSONEq(t, `{"query":"public documentation"}`, action.ToolCalls[0].Args)
 	require.NotNil(t, allowedCall)
-	require.JSONEq(t, allowedBashInput, string(allowedCall.Args))
+	// fork #836: a client also gets the description as model_intent.
+	require.JSONEq(t, strings.TrimSuffix(allowedBashInput, "}")+`,"model_intent":"search"}`, string(allowedCall.Args))
 	require.True(t, allowedCall.HookRewritten)
 	require.NotNil(t, deniedCall)
 	require.False(t, deniedCall.HookRewritten)
