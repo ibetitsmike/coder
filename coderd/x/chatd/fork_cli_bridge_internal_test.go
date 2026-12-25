@@ -300,7 +300,7 @@ func TestForkCLIBridgeStart(t *testing.T) {
 	require.Equal(t, forkclitool.ProcessRequest(h.req.Process), start.Process)
 	require.Equal(t, h.req.TTL.Milliseconds(), start.TTLMS)
 	require.Equal(t, h.req.Limits, start.Limits)
-	require.Equal(t, []forkclitool.Capability{forkclitool.CapabilityCancel}, start.Capabilities)
+	require.Equal(t, []forkclitool.Capability{forkclitool.CapabilityCancel, forkclitool.CapabilityStdin}, start.Capabilities)
 	require.Equal(t, h.d.Scope.ProcessID, b.ProcessID())
 	require.False(t, b.Replayed())
 
@@ -309,7 +309,7 @@ func TestForkCLIBridgeStart(t *testing.T) {
 	require.True(t, startedAt.Add(h.req.TTL).Equal(whoami.Grant.ExpiresAt))
 	require.Equal(t, h.d.Scope.ProcessID, whoami.Grant.ProcessID)
 	require.Equal(t, h.d.Scope.ChatID, whoami.Grant.ChatID)
-	require.Equal(t, []forkclitool.Capability{forkclitool.CapabilityCancel}, whoami.Capabilities)
+	require.Equal(t, []forkclitool.Capability{forkclitool.CapabilityCancel, forkclitool.CapabilityStdin}, whoami.Capabilities)
 }
 
 // TestForkCLIBridgeStartContext checks that the context of the start bounds
