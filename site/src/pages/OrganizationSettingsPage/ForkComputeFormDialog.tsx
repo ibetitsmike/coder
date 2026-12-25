@@ -79,6 +79,10 @@ type FormDialogProps = React.PropsWithChildren<
 	}
 >;
 
+// A long form scrolls, which would hide a new error below the fold.
+const revealError = (element: HTMLDivElement | null) =>
+	element?.scrollIntoView({ block: "nearest" });
+
 /** Keeps the dialog open while a request is pending. */
 export const FormDialog: React.FC<FormDialogProps> = ({
 	title,
@@ -112,11 +116,13 @@ export const FormDialog: React.FC<FormDialogProps> = ({
 			<form className="flex flex-col gap-4" onSubmit={onSubmit} noValidate>
 				{children}
 				{Boolean(error) && (
-					<Alert severity="error">
-						<AlertDescription>
-							{computeErrorMessage(error, rejectedMessage)}
-						</AlertDescription>
-					</Alert>
+					<div ref={revealError}>
+						<Alert severity="error">
+							<AlertDescription>
+								{computeErrorMessage(error, rejectedMessage)}
+							</AlertDescription>
+						</Alert>
+					</div>
 				)}
 				<DialogFooter>
 					<Button

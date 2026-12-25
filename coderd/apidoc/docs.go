@@ -34485,6 +34485,14 @@ const docTemplate = `{
                 },
                 "scope": {
                     "type": "string"
+                },
+                "status": {
+                    "description": "Status is set only in an administrator's inventory.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkComputeBindingStatus"
+                        }
+                    ]
                 }
             }
         },
@@ -34516,6 +34524,21 @@ const docTemplate = `{
                     "format": "uuid"
                 }
             }
+        },
+        "codersdk.ForkComputeBindingStatus": {
+            "type": "string",
+            "enum": [
+                "active",
+                "expired",
+                "membership_changed",
+                "turn_ended"
+            ],
+            "x-enum-varnames": [
+                "ForkComputeBindingActive",
+                "ForkComputeBindingExpired",
+                "ForkComputeBindingMembershipChanged",
+                "ForkComputeBindingTurnEnded"
+            ]
         },
         "codersdk.ForkComputeInstance": {
             "type": "object",

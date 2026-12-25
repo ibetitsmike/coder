@@ -8274,6 +8274,10 @@ export interface ForkComputeBinding {
 	readonly operation: string;
 	readonly scope: string;
 	readonly expires_at: string;
+	/**
+	 * Status is set only in an administrator's inventory.
+	 */
+	readonly status?: ForkComputeBindingStatus;
 }
 
 // From codersdk/fork_compute.go
@@ -8290,6 +8294,20 @@ export interface ForkComputeBindingRequest {
 	readonly task_id?: string;
 	readonly runner_key_id?: string;
 }
+
+// From codersdk/fork_compute.go
+export type ForkComputeBindingStatus =
+	| "active"
+	| "expired"
+	| "membership_changed"
+	| "turn_ended";
+
+export const ForkComputeBindingStatuses: ForkComputeBindingStatus[] = [
+	"active",
+	"expired",
+	"membership_changed",
+	"turn_ended",
+];
 
 // From codersdk/fork_compute.go
 /**

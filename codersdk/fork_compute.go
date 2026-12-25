@@ -7,6 +7,19 @@ import (
 	"github.com/google/uuid"
 )
 
+// ForkComputeBindingStatus says whether a binding can be used now.
+type ForkComputeBindingStatus string
+
+const (
+	ForkComputeBindingActive  ForkComputeBindingStatus = "active"
+	ForkComputeBindingExpired ForkComputeBindingStatus = "expired"
+	// ForkComputeBindingMembershipChanged means that the consumer is no longer an
+	// active member with the roles held when the binding was created.
+	ForkComputeBindingMembershipChanged ForkComputeBindingStatus = "membership_changed"
+	// ForkComputeBindingTurnEnded means that the chat turn of a task grant is over.
+	ForkComputeBindingTurnEnded ForkComputeBindingStatus = "turn_ended"
+)
+
 // ForkComputeBinding delegates one operation to a specific identity.
 type ForkComputeBinding struct {
 	ID         uuid.UUID `json:"id" format:"uuid"`
@@ -15,6 +28,8 @@ type ForkComputeBinding struct {
 	Operation  string    `json:"operation"`
 	Scope      string    `json:"scope"`
 	ExpiresAt  time.Time `json:"expires_at" format:"date-time"`
+	// Status is set only in an administrator's inventory.
+	Status ForkComputeBindingStatus `json:"status,omitempty"`
 }
 
 // ForkComputeObservation reflects the latest build for a workspace or the

@@ -53,12 +53,14 @@ A concurrent catalog edit returns `409`. Reload inventory before retrying.
    Use a dedicated organization service account for a workload. For a task, use a new isolated runner and a dedicated service-account API token for that execution only.
    Service accounts require a Premium license. Task grants accept only a service account.
    Include `task_id` (active chat UUID) and `runner_key_id` (public token ID) in the administrator's binding request.
-   Coder resolves the task owner, its current runner and the user message that started the turn. A different token, a completed or restarted turn, or a changed membership cannot renew access.
+   Coder resolves the task owner, its current runner and the user message that started the turn. A different token or a completed or restarted turn cannot renew access.
    A user message delivered while the turn runs also ends the grant. Create a new one for the rest of the turn.
    Keep the token in the runner, never in a shared workspace. Destroy it after the turn. A binding without these fields is an identity grant, not proof of task isolation.
 4. `GET` the base path to list authorized instances and operations. Workspace entries come from the existing workspace query.
    `limit` controls workspace page size (default and maximum 50). Advance `offset` by the page size until you reach `workspace_count`. Only the first page includes external instances.
    `POST /probes/{id}` refreshes health. Observations older than five minutes are unknown. Missing usage or cost is unreported, not zero.
+   Administrators also see whether each binding is `active`, `expired`, `membership_changed` or `turn_ended`.
+   A binding works only while its consumer has the roles held when it was created. A role change pauses it, and restoring the same roles resumes it. A consumer who was removed and added again needs a new binding. Delete a binding to end it for good.
    `DELETE /bindings/{id}` stops renewal. Short-lived credentials already issued may remain valid until expiry.
 
 ## Terraform registry

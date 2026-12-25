@@ -3,6 +3,7 @@ import prettyBytes from "pretty-bytes";
 import { useRef, useState } from "react";
 import type {
 	ForkComputeBinding,
+	ForkComputeBindingStatus,
 	ForkComputeInstance,
 	OrganizationMemberWithUserData,
 } from "#/api/typesGenerated";
@@ -149,9 +150,11 @@ export const ForkComputeCard: React.FC<ForkComputeCardProps> = ({
 				)}
 			</div>
 			{instance.bindings.map((binding) => {
-				const consumer =
-					members?.find((member) => member.user_id === binding.consumer)
-						?.username ?? binding.consumer;
+				// Members see only their own access.
+				const consumer = canManage
+					? (members?.find((member) => member.user_id === binding.consumer)
+							?.username ?? binding.consumer)
+					: "You";
 				return (
 					<BindingRow key={binding.id} binding={binding} consumer={consumer}>
 						{canManage && (
@@ -203,7 +206,11 @@ const InstanceMetadata: React.FC<InstanceMetadataProps> = ({ instance }) => {
 			</div>
 			<div>
 				<dt>Owner</dt>
-				<dd>{instance.owner || "Unknown"}</dd>
+				<dd>
+					{instance.management === "external"
+						? "This organization"
+						: instance.owner || "Unknown"}
+				</dd>
 			</div>
 			<div>
 				<dt>Operator</dt>
@@ -249,6 +256,20 @@ const InstanceMetadata: React.FC<InstanceMetadataProps> = ({ instance }) => {
 	);
 };
 
+const bindingStatusLabels: Partial<
+	Record<ForkComputeBindingStatus, { label: string; help: string }>
+> = {
+	expired: { label: "Expired", help: "This access has expired." },
+	membership_changed: {
+		label: "Paused",
+		help: "The member's roles or membership changed. Restoring the same roles resumes this access.",
+	},
+	turn_ended: {
+		label: "Turn ended",
+		help: "The chat turn that this access was for is over.",
+	},
+};
+
 type BindingRowProps = React.PropsWithChildren<{
 	binding: ForkComputeBinding;
 	consumer: string;
@@ -258,18 +279,27 @@ const BindingRow: React.FC<BindingRowProps> = ({
 	binding,
 	consumer,
 	children,
-}) => (
-	<div className="mt-2 flex flex-wrap items-center gap-2 border-t pt-2">
-		<div className="grow">
-			<strong>{consumer}</strong> · {binding.operation} ·{" "}
-			{binding.scope || "Unspecified scope"}
-			<div className="text-xs text-content-secondary">
-				Expires: {timestamp(binding.expires_at)}
+}) => {
+	const status = binding.status && bindingStatusLabels[binding.status];
+	return (
+		<div className="mt-2 flex flex-wrap items-center gap-2 border-t pt-2">
+			<div className="grow">
+				<strong>{consumer}</strong> · {binding.operation} ·{" "}
+				{binding.scope || "Unspecified scope"}
+				<div className="text-xs text-content-secondary">
+					Expires: {timestamp(binding.expires_at)}
+				</div>
+				{status && (
+					<div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-content-secondary">
+						<Badge size="sm">{status.label}</Badge>
+						{status.help}
+					</div>
+				)}
 			</div>
+			{children}
 		</div>
-		{children}
-	</div>
-);
+	);
+};
 
 type ConfirmedActionProps = Pick<
 	ForkComputeCardProps,

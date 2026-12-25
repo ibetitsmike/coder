@@ -12063,20 +12063,22 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
   "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
   "instance_id": "06587974-2dbe-4e10-8bf9-38cce0f5a366",
   "operation": "string",
-  "scope": "string"
+  "scope": "string",
+  "status": "active"
 }
 ```
 
 ### Properties
 
-| Name          | Type   | Required | Restrictions | Description |
-|---------------|--------|----------|--------------|-------------|
-| `consumer`    | string | false    |              |             |
-| `expires_at`  | string | false    |              |             |
-| `id`          | string | false    |              |             |
-| `instance_id` | string | false    |              |             |
-| `operation`   | string | false    |              |             |
-| `scope`       | string | false    |              |             |
+| Name          | Type                                                                   | Required | Restrictions | Description                                         |
+|---------------|------------------------------------------------------------------------|----------|--------------|-----------------------------------------------------|
+| `consumer`    | string                                                                 | false    |              |                                                     |
+| `expires_at`  | string                                                                 | false    |              |                                                     |
+| `id`          | string                                                                 | false    |              |                                                     |
+| `instance_id` | string                                                                 | false    |              |                                                     |
+| `operation`   | string                                                                 | false    |              |                                                     |
+| `scope`       | string                                                                 | false    |              |                                                     |
+| `status`      | [codersdk.ForkComputeBindingStatus](#codersdkforkcomputebindingstatus) | false    |              | Status is set only in an administrator's inventory. |
 
 ## codersdk.ForkComputeBindingRequest
 
@@ -12104,6 +12106,20 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `scope`         | string | false    |              |             |
 | `task_id`       | string | false    |              |             |
 
+## codersdk.ForkComputeBindingStatus
+
+```json
+"active"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)                                                |
+|---------------------------------------------------------|
+| `active`, `expired`, `membership_changed`, `turn_ended` |
+
 ## codersdk.ForkComputeInstance
 
 ```json
@@ -12115,7 +12131,8 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
       "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
       "instance_id": "06587974-2dbe-4e10-8bf9-38cce0f5a366",
       "operation": "string",
-      "scope": "string"
+      "scope": "string",
+      "status": "active"
     }
   ],
   "cost": 0,
@@ -12195,7 +12212,8 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
           "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
           "instance_id": "06587974-2dbe-4e10-8bf9-38cce0f5a366",
           "operation": "string",
-          "scope": "string"
+          "scope": "string",
+          "status": "active"
         }
       ],
       "cost": 0,

@@ -72,6 +72,26 @@ const mockEmptyInventory = {
 	profiles: [],
 };
 export const Empty: Story = { args: { inventory: mockEmptyInventory } };
+export const InactiveAccess: Story = {
+	args: {
+		inventory: {
+			...MockComputeInventory,
+			workspace_count: 0,
+			instances: [
+				{
+					...MockComputeGit,
+					bindings: (
+						["active", "expired", "membership_changed", "turn_ended"] as const
+					).map((status) => ({
+						...MockComputeGit.bindings[0],
+						id: status,
+						status,
+					})),
+				},
+			],
+		},
+	},
+};
 export const Loading: Story = { args: { inventory: undefined } };
 export const ErrorState: Story = {
 	args: {

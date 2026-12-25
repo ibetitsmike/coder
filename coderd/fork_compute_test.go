@@ -16,6 +16,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/forkcompute"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
@@ -152,6 +153,32 @@ func TestForkComputeAuthorization(t *testing.T) {
 	_, err := db.UpdateMemberRoles(ctx, database.UpdateMemberRolesParams{UserID: user.ID, OrgID: org, GrantedRoles: []string{"organization-template-admin"}})
 	require.NoError(t, err)
 	require.Empty(t, inventory(member))
+	status := func(expected codersdk.ForkComputeBindingStatus) {
+		t.Helper()
+		var page codersdk.ForkComputeInventory
+		call(admin, http.MethodGet, "", nil, 200, &page)
+		bindings := page.Instances[0].Bindings
+		require.NotEmpty(t, bindings)
+		require.Equal(t, expected, bindings[len(bindings)-1].Status)
+	}
+	status(codersdk.ForkComputeBindingMembershipChanged)
+	_, err = db.UpdateMemberRoles(ctx, database.UpdateMemberRolesParams{UserID: user.ID, OrgID: org, GrantedRoles: []string{}})
+	require.NoError(t, err)
+	require.Len(t, inventory(member), 1, "restoring the roles resumes the binding")
+	status(codersdk.ForkComputeBindingActive)
+	store, err := forkdb.From(db)
+	require.NoError(t, err)
+	row, err := store.GetComputeCatalog(ctx, org)
+	require.NoError(t, err)
+	var saved forkcompute.Catalog
+	require.NoError(t, forkcompute.Decode(row.Catalog, &saved))
+	saved.Bindings[0].ExpiresAt = time.Now().Add(-time.Minute)
+	expired, err := json.Marshal(saved)
+	require.NoError(t, err)
+	_, err = store.CompareAndSwapComputeCatalog(ctx, forkdb.CompareAndSwapComputeCatalogParams{OrganizationID: org, Revision: row.Revision, Catalog: expired})
+	require.NoError(t, err)
+	require.Empty(t, inventory(member))
+	status(codersdk.ForkComputeBindingExpired)
 	call(admin, http.MethodDelete, "/bindings/"+access.ID.String(), nil, 204, nil)
 
 	config := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{OrganizationID: org})
@@ -210,8 +237,10 @@ func TestForkComputeAuthorization(t *testing.T) {
 	requestVersions(t, forged, chat.ID, http.StatusForbidden)
 	transition(send)
 	require.Len(t, inventory(isolated), 1, "a queued message belongs to the next turn")
+	status(codersdk.ForkComputeBindingActive)
 	transition(finish)
 	require.Empty(t, inventory(isolated), "the same runner started the next turn")
+	status(codersdk.ForkComputeBindingTurnEnded)
 	call(admin, http.MethodPost, "/bindings", bind, 201, &access)
 	require.Len(t, inventory(isolated), 1)
 	transition(acquire)

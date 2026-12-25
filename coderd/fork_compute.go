@@ -208,6 +208,12 @@ func (c computeAPI) inventory(w http.ResponseWriter, r *http.Request, s *compute
 	items := []codersdk.ForkComputeInstance{}
 	if page.Offset == 0 {
 		items = s.catalog.Inventory(c.adapters, s.org, s.user, s.admin, c.check(r.Context(), s))
+		if s.admin {
+			if err := c.setBindingStatus(r.Context(), s, items); err != nil {
+				httpapi.InternalServerError(w, errors.New("cannot list members"))
+				return
+			}
+		}
 	}
 	rows, err := c.Database.GetWorkspaces(r.Context(), database.GetWorkspacesParams{
 		OrganizationID: s.org, RequesterID: s.user,
@@ -387,7 +393,60 @@ func (c computeAPI) membership(ctx context.Context, org, user uuid.UUID) (string
 	if m.OrganizationID != org || m.UserID != user {
 		return "", false
 	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprint(m.CreatedAt.UnixMicro(), m.UpdatedAt.UnixMicro(), m.Roles, rows[0].GlobalRoles)))), rows[0].IsServiceAccount
+	return membershipStamp(rows[0]), rows[0].IsServiceAccount
+}
+
+// Restoring the same roles restores the stamp. Removing and adding the member
+// again does not.
+func membershipStamp(row database.OrganizationMembersRow) string {
+	m := row.OrganizationMember
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprint(m.CreatedAt.UnixMicro(), m.UpdatedAt.UnixMicro(), m.Roles, row.GlobalRoles))))
+}
+
+// setBindingStatus tells administrators which of the listed bindings still work.
+func (c computeAPI) setBindingStatus(ctx context.Context, s *computeSession, items []codersdk.ForkComputeInstance) error {
+	if len(s.catalog.Bindings) == 0 {
+		return nil
+	}
+	rows, err := c.Database.OrganizationMembers(ctx, database.OrganizationMembersParams{OrganizationID: s.org})
+	if err != nil {
+		return err
+	}
+	stamps := make(map[string]string, len(rows))
+	for _, row := range rows {
+		if row.Status == database.UserStatusActive {
+			stamps[row.OrganizationMember.UserID.String()] = membershipStamp(row)
+		}
+	}
+	turns := make(map[uuid.UUID]string)
+	statuses := make(map[uuid.UUID]codersdk.ForkComputeBindingStatus, len(s.catalog.Bindings))
+	for _, d := range s.catalog.Bindings {
+		switch {
+		case !d.ExpiresAt.After(time.Now()):
+			statuses[d.ID] = codersdk.ForkComputeBindingExpired
+			continue
+		case stamps[d.Consumer] != d.Membership:
+			statuses[d.ID] = codersdk.ForkComputeBindingMembershipChanged
+			continue
+		case d.TaskID != uuid.Nil:
+			turn, ok := turns[d.TaskID]
+			if !ok {
+				turn = c.turn(ctx, s.org, d.TaskID)
+				turns[d.TaskID] = turn
+			}
+			if turn != d.Turn {
+				statuses[d.ID] = codersdk.ForkComputeBindingTurnEnded
+				continue
+			}
+		}
+		statuses[d.ID] = codersdk.ForkComputeBindingActive
+	}
+	for _, item := range items {
+		for n := range item.Bindings {
+			item.Bindings[n].Status = statuses[item.Bindings[n].ID]
+		}
+	}
+	return nil
 }
 
 // A task grant is valid only for the chat turn pinned at delegation. One runner
