@@ -1,11 +1,8 @@
 # Chat recall
 
-This page documents the chat recall index of this fork's `main`.
-It is for an administrator who wants the chats of an organization indexed, so that agents can later find what was said in earlier chats.
+This page documents chat recall of this fork's `main`.
+It is for an administrator who wants agents to know what a user and their agents said in earlier chats.
 Like the other pages in `docs/fork`, it isn't in `docs/manifest.json`.
-
-Status: the server builds and updates the index.
-No chat reads it yet, so turning it on doesn't change what an agent knows.
 
 Chat recall exists only with the `fork-chat-recall` experiment.
 Start the server with `--experiments=fork-chat-recall` or set `CODER_EXPERIMENTS` to include `fork-chat-recall`.
@@ -30,6 +27,28 @@ A `GET` of the same URL returns the setting, or `null` while recall is off.
 A `DELETE` turns recall off and deletes the index of the organization.
 The chats themselves stay.
 
+## What an agent gets
+
+A top-level chat gets excerpts of the same user's earlier chats in the same organization, never of another user's.
+
+- With the first message of a chat, the server searches for the text of that message and adds up to about 8,000 tokens of dated excerpts to the prompt.
+  It does so again after the context was compacted.
+  The user doesn't see these excerpts in the chat.
+- With the `recall_memory` tool, the agent can search for something else at any time.
+
+The search combines meaning and keywords.
+It adds a later excerpt on the same subject to each match, because the later one can correct it, and it tells the agent that the newer one counts.
+An agent can still take an outdated excerpt for the current state.
+
+The excerpts add to the cost of a chat, and their text goes to the provider of the chat's model.
+If you share a chat, its answers can contain what the agent found in your other chats.
+
+If the embedding model doesn't answer within ten seconds, the search uses keywords only.
+If the search fails, the chat goes on without excerpts.
+
+Subagent chats, and turns that an automation, a wake-up or another chat started, get no excerpts.
+Subagent chats don't have the tool either.
+
 ## What is stored
 
 The index holds excerpts of what users wrote and what agents answered, with the time and the messages they came from.
@@ -48,7 +67,7 @@ Deleting a chat deletes its excerpts, and editing a message replaces the excerpt
 Before the server embeds or stores an excerpt, it replaces values that look like credentials with `[redacted]`.
 It uses the same rules as the [secret warnings](./secret-warnings.md) in the composer, and like them it can miss a value.
 
-The text of the excerpts is sent to the AI provider you choose.
-With a provider on your own machine, it stays there.
+To embed them, the server sends the excerpts and the text it searches for to the AI provider you choose.
+With a provider on your own machine, they stay there.
 
 Embedding requests go through AI Gateway under the chat owner's account, but the gateway records no usage or cost for them.

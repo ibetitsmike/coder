@@ -143,3 +143,30 @@ SELECT * FROM chat_recall_chunks WHERE chat_id = @chat_id::uuid ORDER BY id;
 -- was sent by the server, not typed by the user.
 -- name: GetChatWakeupPromptsByChatID :many
 SELECT DISTINCT prompt FROM chat_wakeups WHERE chat_id = @chat_id::uuid AND prompt <> '';
+
+-- Lists the excerpts of a user's chats in an organization, chat by chat, a
+-- page at a time.
+-- name: ListChatRecallChunks :many
+SELECT k.*
+FROM chat_recall_chunks k
+JOIN chats c ON c.id = k.chat_id
+WHERE c.owner_id = @owner_id::uuid
+    AND c.organization_id = @organization_id::uuid
+    AND (k.chat_id, k.id) > (@after_chat_id::uuid, @after_id::bigint)
+ORDER BY k.chat_id, k.id
+LIMIT @limit_val::int;
+
+-- Leaves out excerpts with text of a deleted message, which the indexer has
+-- not replaced yet.
+-- name: GetChatRecallChunksByIDs :many
+SELECT k.*
+FROM chat_recall_chunks k
+JOIN chats c ON c.id = k.chat_id
+WHERE k.id = ANY (@ids::bigint[])
+    AND c.owner_id = @owner_id::uuid
+    AND c.organization_id = @organization_id::uuid
+    AND NOT EXISTS (
+        SELECT 1
+        FROM chat_messages m
+        WHERE m.id = ANY (k.message_ids) AND m.deleted
+    );

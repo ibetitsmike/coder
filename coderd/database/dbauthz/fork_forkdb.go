@@ -1993,7 +1993,8 @@ func (f *forkQuerier) ReleaseSandboxOperationLease(ctx context.Context, arg fork
 
 // The recall index queries. A setting belongs to the chat model settings of
 // its organization. Excerpts are text of their chat, so whoever may read or
-// update the chat may read or update them. Queries that span chats need
+// update the chat may read or update them, and searching the excerpts of a user
+// needs read access to the chats of that user. Queries that span users need
 // site-wide chat access, like chatd's.
 
 func (f *forkQuerier) ClaimDueChatRecallCursor(ctx context.Context, arg forkdb.ClaimDueChatRecallCursorParams) (forkdb.ClaimDueChatRecallCursorRow, error) {
@@ -2059,6 +2060,13 @@ func (f *forkQuerier) GetChatRecallChunksByChatID(ctx context.Context, chatID uu
 	return f.db.GetChatRecallChunksByChatID(ctx, chatID)
 }
 
+func (f *forkQuerier) GetChatRecallChunksByIDs(ctx context.Context, arg forkdb.GetChatRecallChunksByIDsParams) ([]forkdb.ChatRecallChunk, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID)); err != nil {
+		return nil, err
+	}
+	return f.db.GetChatRecallChunksByIDs(ctx, arg)
+}
+
 func (f *forkQuerier) GetChatRecallSettings(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatRecallSetting, error) {
 	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChatModelConfig.InOrg(organizationID)); err != nil {
 		return forkdb.ChatRecallSetting{}, err
@@ -2085,6 +2093,13 @@ func (f *forkQuerier) InsertChatRecallChunk(ctx context.Context, arg forkdb.Inse
 		return err
 	}
 	return f.db.InsertChatRecallChunk(ctx, arg)
+}
+
+func (f *forkQuerier) ListChatRecallChunks(ctx context.Context, arg forkdb.ListChatRecallChunksParams) ([]forkdb.ChatRecallChunk, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID)); err != nil {
+		return nil, err
+	}
+	return f.db.ListChatRecallChunks(ctx, arg)
 }
 
 func (f *forkQuerier) RenewChatRecallLease(ctx context.Context, arg forkdb.RenewChatRecallLeaseParams) (int64, error) {

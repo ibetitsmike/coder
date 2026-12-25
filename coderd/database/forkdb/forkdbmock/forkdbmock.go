@@ -1147,6 +1147,21 @@ func (mr *MockStoreMockRecorder) GetChatRecallChunksByChatID(ctx, chatID any) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatRecallChunksByChatID", reflect.TypeOf((*MockStore)(nil).GetChatRecallChunksByChatID), ctx, chatID)
 }
 
+// GetChatRecallChunksByIDs mocks base method.
+func (m *MockStore) GetChatRecallChunksByIDs(ctx context.Context, arg forkdb.GetChatRecallChunksByIDsParams) ([]forkdb.ChatRecallChunk, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatRecallChunksByIDs", ctx, arg)
+	ret0, _ := ret[0].([]forkdb.ChatRecallChunk)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatRecallChunksByIDs indicates an expected call of GetChatRecallChunksByIDs.
+func (mr *MockStoreMockRecorder) GetChatRecallChunksByIDs(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatRecallChunksByIDs", reflect.TypeOf((*MockStore)(nil).GetChatRecallChunksByIDs), ctx, arg)
+}
+
 // GetChatRecallSettings mocks base method.
 func (m *MockStore) GetChatRecallSettings(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatRecallSetting, error) {
 	m.ctrl.T.Helper()
@@ -2441,6 +2456,21 @@ func (m *MockStore) ListChatNotes(ctx context.Context, chatID uuid.UUID) ([]fork
 func (mr *MockStoreMockRecorder) ListChatNotes(ctx, chatID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListChatNotes", reflect.TypeOf((*MockStore)(nil).ListChatNotes), ctx, chatID)
+}
+
+// ListChatRecallChunks mocks base method.
+func (m *MockStore) ListChatRecallChunks(ctx context.Context, arg forkdb.ListChatRecallChunksParams) ([]forkdb.ChatRecallChunk, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListChatRecallChunks", ctx, arg)
+	ret0, _ := ret[0].([]forkdb.ChatRecallChunk)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListChatRecallChunks indicates an expected call of ListChatRecallChunks.
+func (mr *MockStoreMockRecorder) ListChatRecallChunks(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListChatRecallChunks", reflect.TypeOf((*MockStore)(nil).ListChatRecallChunks), ctx, arg)
 }
 
 // ListChatWakeupWatchesByChatID mocks base method.

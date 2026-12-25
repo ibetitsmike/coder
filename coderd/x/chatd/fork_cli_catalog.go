@@ -116,6 +116,7 @@ var forkCLIBuiltinDispositions = map[string]forkCLIDisposition{
 	"list_family_chats":                forkCLIStandaloneCLI,
 	"search_chats":                     forkCLIStandaloneCLI,
 	"read_chat_transcript":             forkCLIStandaloneCLI,
+	recallToolName:                     forkCLIStandaloneCLI,
 	"run_workflow":                     forkCLIStandaloneCLI,
 	"list_workflows":                   forkCLIStandaloneCLI,
 	chattool.ReadMemoryToolName:        forkCLIStandaloneCLI,

@@ -74,6 +74,7 @@ var forkCLIWantBuiltinAuthority = map[string]forkCLIAuthority{
 	"list_family_chats":                forkCLIAuthorityStandalone,
 	"search_chats":                     forkCLIAuthorityStandalone,
 	"read_chat_transcript":             forkCLIAuthorityStandalone,
+	recallToolName:                     forkCLIAuthorityStandalone,
 	"run_workflow":                     forkCLIAuthorityStandalone,
 	"list_workflows":                   forkCLIAuthorityStandalone,
 	chattool.ReadMemoryToolName:        forkCLIAuthorityStandalone,

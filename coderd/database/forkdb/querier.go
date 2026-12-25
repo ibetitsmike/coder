@@ -240,6 +240,9 @@ type Querier interface {
 	GetChatOrganizationWakeupCaps(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationWakeupCap, error)
 	GetChatPinnedSkillsByChatID(ctx context.Context, chatID uuid.UUID) ([]ChatPinnedSkill, error)
 	GetChatRecallChunksByChatID(ctx context.Context, chatID uuid.UUID) ([]ChatRecallChunk, error)
+	// Leaves out excerpts with text of a deleted message, which the indexer has
+	// not replaced yet.
+	GetChatRecallChunksByIDs(ctx context.Context, arg GetChatRecallChunksByIDsParams) ([]ChatRecallChunk, error)
 	GetChatRecallSettings(ctx context.Context, organizationID uuid.UUID) (ChatRecallSetting, error)
 	// Returns the newest assistant messages of a chat that the user sees, below
 	// @before_id (0 for no bound), newest first. These are the rows upstream's
@@ -474,6 +477,9 @@ type Querier interface {
 	// rerun_before, which is the earlier cutoff.
 	ListChatNestedCallsLeaseExpired(ctx context.Context, arg ListChatNestedCallsLeaseExpiredParams) ([]ChatNestedCall, error)
 	ListChatNotes(ctx context.Context, chatID uuid.UUID) ([]ListChatNotesRow, error)
+	// Lists the excerpts of a user's chats in an organization, chat by chat, a
+	// page at a time.
+	ListChatRecallChunks(ctx context.Context, arg ListChatRecallChunksParams) ([]ChatRecallChunk, error)
 	// Lists the watches of the wake-ups of the chat whose ID is in @wakeup_ids.
 	// The caller passes the wake-ups it listed, so a wake-up that changes status
 	// between the two reads keeps its watches.

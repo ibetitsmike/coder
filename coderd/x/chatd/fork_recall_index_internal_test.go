@@ -112,6 +112,7 @@ func newRecallFixture(t *testing.T) *recallFixture {
 	f.store = dbauthz.New(f.db, rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry()), slogtest.Make(t, nil), nil)
 	f.server = newInternalTestServer(t, f.store, f.pubsub,
 		withInternalTestServerTransportFactory(&aibridgeTestFactory{rt: f.embeddings}),
+		withInternalTestServerExperiments(codersdk.Experiments{codersdk.ExperimentForkChatRecall}),
 	)
 	var err error
 	f.fdb, err = forkdb.From(f.db)

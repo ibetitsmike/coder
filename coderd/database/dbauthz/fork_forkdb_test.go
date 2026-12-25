@@ -426,6 +426,12 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().GetChatRecallChunksByChatID(gomock.Any(), chat.ID).Return(rows, nil).AnyTimes()
 			check.Args(chat.ID).Asserts(chat, policy.ActionRead).Returns(rows)
 		},
+		"GetChatRecallChunksByIDs": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			arg := testutil.Fake(t, faker, forkdb.GetChatRecallChunksByIDsParams{})
+			rows := []forkdb.ChatRecallChunk{testutil.Fake(t, faker, forkdb.ChatRecallChunk{})}
+			fdb.EXPECT().GetChatRecallChunksByIDs(gomock.Any(), arg).Return(rows, nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID), policy.ActionRead).Returns(rows)
+		},
 		"GetChatRecallSettings": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			organizationID := uuid.New()
 			row := testutil.Fake(t, faker, forkdb.ChatRecallSetting{})
@@ -452,6 +458,12 @@ func TestForkQuerier(t *testing.T) {
 			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
 			fdb.EXPECT().InsertChatRecallChunk(gomock.Any(), arg).Return(nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns()
+		},
+		"ListChatRecallChunks": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			arg := testutil.Fake(t, faker, forkdb.ListChatRecallChunksParams{})
+			rows := []forkdb.ChatRecallChunk{testutil.Fake(t, faker, forkdb.ChatRecallChunk{})}
+			fdb.EXPECT().ListChatRecallChunks(gomock.Any(), arg).Return(rows, nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID), policy.ActionRead).Returns(rows)
 		},
 		"RenewChatRecallLease": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})

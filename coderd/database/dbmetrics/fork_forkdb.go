@@ -1202,6 +1202,11 @@ func (f forkQueryMetricsStore) GetChatRecallChunksByChatID(ctx context.Context, 
 	return f.s.GetChatRecallChunksByChatID(ctx, chatID)
 }
 
+func (f forkQueryMetricsStore) GetChatRecallChunksByIDs(ctx context.Context, arg forkdb.GetChatRecallChunksByIDsParams) ([]forkdb.ChatRecallChunk, error) {
+	defer f.observe(ctx, "GetChatRecallChunksByIDs", time.Now())
+	return f.s.GetChatRecallChunksByIDs(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) GetChatRecallSettings(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatRecallSetting, error) {
 	defer f.observe(ctx, "GetChatRecallSettings", time.Now())
 	return f.s.GetChatRecallSettings(ctx, organizationID)
@@ -1220,6 +1225,11 @@ func (f forkQueryMetricsStore) GetLastChatRecallChunk(ctx context.Context, chatI
 func (f forkQueryMetricsStore) InsertChatRecallChunk(ctx context.Context, arg forkdb.InsertChatRecallChunkParams) error {
 	defer f.observe(ctx, "InsertChatRecallChunk", time.Now())
 	return f.s.InsertChatRecallChunk(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ListChatRecallChunks(ctx context.Context, arg forkdb.ListChatRecallChunksParams) ([]forkdb.ChatRecallChunk, error) {
+	defer f.observe(ctx, "ListChatRecallChunks", time.Now())
+	return f.s.ListChatRecallChunks(ctx, arg)
 }
 
 func (f forkQueryMetricsStore) RenewChatRecallLease(ctx context.Context, arg forkdb.RenewChatRecallLeaseParams) (int64, error) {

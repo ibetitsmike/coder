@@ -252,6 +252,62 @@ func (q *Queries) GetChatRecallChunksByChatID(ctx context.Context, chatID uuid.U
 	return items, nil
 }
 
+const getChatRecallChunksByIDs = `-- name: GetChatRecallChunksByIDs :many
+SELECT k.id, k.chat_id, k.message_ids, k.first_piece, k.session_started_at, k.started_at, k.ended_at, k.content, k.embedding, k.embedding_model
+FROM chat_recall_chunks k
+JOIN chats c ON c.id = k.chat_id
+WHERE k.id = ANY ($1::bigint[])
+    AND c.owner_id = $2::uuid
+    AND c.organization_id = $3::uuid
+    AND NOT EXISTS (
+        SELECT 1
+        FROM chat_messages m
+        WHERE m.id = ANY (k.message_ids) AND m.deleted
+    )
+`
+
+type GetChatRecallChunksByIDsParams struct {
+	Ids            []int64   `db:"ids" json:"ids"`
+	OwnerID        uuid.UUID `db:"owner_id" json:"owner_id"`
+	OrganizationID uuid.UUID `db:"organization_id" json:"organization_id"`
+}
+
+// Leaves out excerpts with text of a deleted message, which the indexer has
+// not replaced yet.
+func (q *Queries) GetChatRecallChunksByIDs(ctx context.Context, arg GetChatRecallChunksByIDsParams) ([]ChatRecallChunk, error) {
+	rows, err := q.db.QueryContext(ctx, getChatRecallChunksByIDs, pq.Array(arg.Ids), arg.OwnerID, arg.OrganizationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChatRecallChunk
+	for rows.Next() {
+		var i ChatRecallChunk
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChatID,
+			pq.Array(&i.MessageIds),
+			&i.FirstPiece,
+			&i.SessionStartedAt,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.Content,
+			&i.Embedding,
+			&i.EmbeddingModel,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getChatRecallSettings = `-- name: GetChatRecallSettings :one
 SELECT organization_id, ai_provider_id, embedding_model, updated_at FROM chat_recall_settings WHERE organization_id = $1::uuid
 `
@@ -368,6 +424,67 @@ func (q *Queries) InsertChatRecallChunk(ctx context.Context, arg InsertChatRecal
 		arg.EmbeddingModel,
 	)
 	return err
+}
+
+const listChatRecallChunks = `-- name: ListChatRecallChunks :many
+SELECT k.id, k.chat_id, k.message_ids, k.first_piece, k.session_started_at, k.started_at, k.ended_at, k.content, k.embedding, k.embedding_model
+FROM chat_recall_chunks k
+JOIN chats c ON c.id = k.chat_id
+WHERE c.owner_id = $1::uuid
+    AND c.organization_id = $2::uuid
+    AND (k.chat_id, k.id) > ($3::uuid, $4::bigint)
+ORDER BY k.chat_id, k.id
+LIMIT $5::int
+`
+
+type ListChatRecallChunksParams struct {
+	OwnerID        uuid.UUID `db:"owner_id" json:"owner_id"`
+	OrganizationID uuid.UUID `db:"organization_id" json:"organization_id"`
+	AfterChatID    uuid.UUID `db:"after_chat_id" json:"after_chat_id"`
+	AfterID        int64     `db:"after_id" json:"after_id"`
+	LimitVal       int32     `db:"limit_val" json:"limit_val"`
+}
+
+// Lists the excerpts of a user's chats in an organization, chat by chat, a
+// page at a time.
+func (q *Queries) ListChatRecallChunks(ctx context.Context, arg ListChatRecallChunksParams) ([]ChatRecallChunk, error) {
+	rows, err := q.db.QueryContext(ctx, listChatRecallChunks,
+		arg.OwnerID,
+		arg.OrganizationID,
+		arg.AfterChatID,
+		arg.AfterID,
+		arg.LimitVal,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChatRecallChunk
+	for rows.Next() {
+		var i ChatRecallChunk
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChatID,
+			pq.Array(&i.MessageIds),
+			&i.FirstPiece,
+			&i.SessionStartedAt,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.Content,
+			&i.Embedding,
+			&i.EmbeddingModel,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const renewChatRecallLease = `-- name: RenewChatRecallLease :execrows
