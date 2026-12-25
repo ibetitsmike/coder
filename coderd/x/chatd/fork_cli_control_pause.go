@@ -40,7 +40,7 @@ func forkCLIControlPauseToolID(name string) string {
 }
 
 // forkCLIControlPause is a bash call whose persisted command is one literal
-// coder tool call of a pause name and whose result is not an error. Only
+// coder tool call of a wanted name and whose result is not an error. Only
 // the journal tells whether the server ran it as a control action.
 type forkCLIControlPause struct {
 	// row and part place the bash result among the rows scanned.

@@ -28,6 +28,9 @@ type forkCLIShellPlan struct {
 	// for another call or snapshot.
 	origin   *forkCLISnapshot
 	original fantasy.ToolCallContent
+	// rewritten is true when a pre hook of the bash call rewrote its input
+	// or a pre hook of the client tool rewrote Decision.Input.
+	rewritten bool
 }
 
 // preflightShell runs the pre tool use hooks of one bash call under the
@@ -85,6 +88,7 @@ func (s *forkCLISnapshot) preflightShell(ctx context.Context, hooks forkCLIShell
 		return plan
 	}
 	plan.Decision = decision
+	plan.rewritten = plan.Preflight.Call.Input != call.Input
 	return plan
 }
 

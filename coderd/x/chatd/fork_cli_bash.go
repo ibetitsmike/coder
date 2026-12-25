@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
+	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 )
@@ -61,6 +63,21 @@ const (
 	// names `coder tool` and whose agent started it without the bridge.
 	forkCLIScriptNoBridgeNote = "The workspace agent could not open the tool bridge for this command, " +
 		"so its `coder tool` calls fail. Try the call again."
+	// forkCLIScriptKilledNote is the note of a bash result whose process
+	// the server killed because its script failed the turn.
+	forkCLIScriptKilledNote = "The server killed the command and the processes it started, " +
+		"because a `coder tool` call of the command failed the turn."
+	// forkCLIScriptLostNote is the note of a bash result whose process the
+	// workspace agent no longer knows, as after a restart of the agent. The
+	// process can outlive the agent, so the note says only what the server
+	// knows.
+	forkCLIScriptLostNote = "The workspace agent restarted and no longer knows this process, " +
+		"so its output is lost and its `coder tool` calls fail. It has most likely ended. " +
+		"Check what the command already did before you run it again."
+	// forkCLIExecuteFileDumpNote is the note execute gives a command that
+	// dumps a file. It names read_file, a command and not a tool on a CLI
+	// turn, so a bash result drops it.
+	forkCLIExecuteFileDumpNote = "Consider using read_file instead of dumping file contents with shell commands."
 	// forkCLIScriptJobReadTimeout bounds the read of the job of a bash call
 	// whose execute result read none, such as a background call.
 	forkCLIScriptJobReadTimeout = 5 * time.Second
@@ -145,8 +162,8 @@ var forkCLIScriptDefaultLimits = forkclitool.Limits{
 }
 
 // forkCLIScriptRuntime runs the bash calls that admitShell admits as a
-// script. Without it such a call is refused. Only tests set it. A runtime
-// belongs to one step.
+// script. Without it such a call is refused. The turn source sets it on
+// every CLI turn. A runtime belongs to one step.
 type forkCLIScriptRuntime struct {
 	// Dispatcher runs the script's tool calls. The step fills in the
 	// scope, hooks and telemetry of each bash call.
@@ -478,7 +495,8 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	}
 	if secrets {
 		// The command gets the values as an execute call does, bridged or
-		// not, and its output comes back scrubbed.
+		// not, and its output comes back scrubbed. The wrapper sits outside
+		// the worktree binding, as on the registered execute.
 		execute = secretAnswerTool{
 			AgentTool:  execute,
 			server:     st.s.server,
@@ -509,14 +527,26 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	result, parsed := forkCLIScriptResult(resp)
 	descendants := starter.descendantsRunning()
 	running := !parsed || result.BackgroundProcessID != "" || descendants
+	// The server cannot read or kill a process the agent no longer knows,
+	// and one the server killed ended with the kill, so neither is handed
+	// off.
+	lost := starter.lost()
+	var killed bool
 	var notes []string
 	if bridge != nil && bridge.Bridged() {
-		if report.Err != nil && running {
-			st.kill(ctx, binding.conn, bridge.ProcessID())
+		if report.Err != nil && running && !lost {
+			killed = st.kill(ctx, binding.conn, bridge.ProcessID())
 		}
-		if parsed && (result.BackgroundProcessID != "" || descendants) {
+		if parsed && !killed && !lost && (result.BackgroundProcessID != "" || descendants) {
 			notes = append(notes, forkCLIScriptHandoffNote)
 		}
+	}
+	switch {
+	case !parsed:
+	case killed:
+		notes = append(notes, forkCLIScriptKilledNote)
+	case lost:
+		notes = append(notes, forkCLIScriptLostNote)
 	}
 	if parsed && strings.Contains(input.Command, "coder tool") {
 		switch {
@@ -530,6 +560,9 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	}
 	if parsed {
 		job := starter.result(ctx, binding.conn)
+		if job != nil && (killed || lost) {
+			job.DescendantsRunning = false
+		}
 		if job != nil {
 			notes = append(notes, job.notes(result, starter.facts.firstNote, func(name string) string {
 				return forkCLIToolRef(st.prepared, name)
@@ -635,16 +668,19 @@ func (st *forkCLIScriptStep) journal(ctx context.Context, binding workspaceBindi
 	return &scope, ctx, cancel
 }
 
-// kill kills the process group of a bridged process. It runs after the
-// bash call's context may have ended, so it has its own bound. A failed
-// kill is logged and the turn still fails.
-func (st *forkCLIScriptStep) kill(ctx context.Context, conn workspacesdk.AgentConn, processID string) {
+// kill kills the process group of a bridged process and reports whether
+// the agent took the signal. It runs after the bash call's context may
+// have ended, so it has its own bound. A failed kill is logged and the
+// turn still fails.
+func (st *forkCLIScriptStep) kill(ctx context.Context, conn workspacesdk.AgentConn, processID string) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forkCLIScriptKillTimeout)
 	defer cancel()
 	if err := conn.SignalProcess(ctx, processID, "kill"); err != nil {
 		st.s.opts.Logger.Warn(ctx, "kill the bash process whose script failed the turn",
 			slog.F("chat_id", st.prepared.Chat.ID), slog.F("process_id", processID), slog.Error(err))
+		return false
 	}
+	return true
 }
 
 // forkCLIScriptResult decodes the execute result of a text response. An
@@ -684,10 +720,14 @@ type forkCLIBashResult struct {
 }
 
 // forkCLIScriptRespond returns result with job and with notes added to its
-// notes, resp when there is nothing to add, or resp when the result does
-// not encode.
+// notes, without the file dump note of execute, resp when there is nothing
+// to change, or resp when the result does not encode.
 func forkCLIScriptRespond(resp fantasy.ToolResponse, result chattool.ExecuteResult, job *forkCLIBashJob, notes []string) fantasy.ToolResponse {
-	if job == nil && len(notes) == 0 {
+	dump := result.Note == forkCLIExecuteFileDumpNote
+	if dump {
+		result.Note = ""
+	}
+	if job == nil && len(notes) == 0 && !dump {
 		return resp
 	}
 	if result.Note != "" {
@@ -859,6 +899,9 @@ type forkCLIScriptStarter struct {
 	shell     string
 	// job is what the last output read of the process reported.
 	job *workspacesdk.ForkProcessJob
+	// gone is set when the last output read of the process found that the
+	// agent does not know it.
+	gone bool
 }
 
 // start starts the process. An agent that cannot bridge gets the process
@@ -952,8 +995,30 @@ func (r *forkCLIScriptStarter) observe(id string, job workspacesdk.ForkProcessJo
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if id == r.processID {
-		r.job = &job
+		r.job, r.gone = &job, false
 	}
+}
+
+// observeErr records an output read of process id that failed. A 404
+// means the agent does not know the process: a restarted agent lost it.
+func (r *forkCLIScriptStarter) observeErr(id string, err error) {
+	var sdkErr *codersdk.Error
+	if !errors.As(err, &sdkErr) || sdkErr.StatusCode() != http.StatusNotFound {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if id == r.processID {
+		r.gone = true
+	}
+}
+
+// lost reports whether the last output read of the started process found
+// that the agent does not know it.
+func (r *forkCLIScriptStarter) lost() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.gone
 }
 
 // descendantsRunning reports whether the last output read of the started
@@ -1013,17 +1078,19 @@ func (c forkCLIScriptConn) StartProcess(ctx context.Context, req workspacesdk.St
 
 func (c forkCLIScriptConn) ProcessOutput(ctx context.Context, id string, opts *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
 	resp, err := c.AgentConn.ProcessOutput(ctx, id, opts)
-	if err == nil {
-		c.starter.observe(id, resp.ForkProcessJob)
-		if resp.Running && resp.DescendantsRunning && resp.ExitCode != nil {
-			// The shell exited and processes it started still run. The
-			// job stays running, but execute waits for the shell, so it
-			// returns the exit code and the output now, and the result
-			// shows the job.
-			resp.Running = false
-		}
+	if err != nil {
+		c.starter.observeErr(id, err)
+		return resp, err
 	}
-	return resp, err
+	c.starter.observe(id, resp.ForkProcessJob)
+	if resp.Running && resp.DescendantsRunning && resp.ExitCode != nil {
+		// The shell exited and processes it started still run. The
+		// job stays running, but execute waits for the shell, so it
+		// returns the exit code and the output now, and the result
+		// shows the job.
+		resp.Running = false
+	}
+	return resp, nil
 }
 
 // forkPostToolUseResults runs the post tool use hooks of a step's results

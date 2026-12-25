@@ -34,9 +34,12 @@ const forkSchemaNoticeHeader = "These MCP tools were left out of this step becau
 
 // forkAdaptMCPSchemas replaces each tool in lists with a copy whose schema
 // the provider of resolved accepts, and removes the tools that have no such
-// copy. It returns the notice that names the removed tools, or "".
-func (p *Server) forkAdaptMCPSchemas(ctx context.Context, logger slog.Logger, resolved resolvedModelCall, lists ...*[]fantasy.AgentTool) string {
-	if !p.experiments.Enabled(codersdk.ExperimentForkMCPSchemaCompat) {
+// copy. It returns the notice that names the removed tools, or "". A chat
+// with the CLI runtime keeps every tool as it is, because its MCP tools are
+// `coder tool` commands and their schemas never reach the provider.
+func (p *Server) forkAdaptMCPSchemas(ctx context.Context, logger slog.Logger, chat database.Chat, resolved resolvedModelCall, lists ...*[]fantasy.AgentTool) string {
+	if !p.experiments.Enabled(codersdk.ExperimentForkMCPSchemaCompat) ||
+		p.forkCLITurnSource != nil && !forkCLIComputerUse(chat) {
 		return ""
 	}
 	providers := []string{resolved.resolvedProvider, string(resolved.route.Provider.Type)}
