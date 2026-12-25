@@ -26,8 +26,9 @@ The model reads the question as data, and it can't click, create or change anyth
 ## Use the panel
 
 With the experiment on, the user menu in the navbar has a "Dashboard guide" item, or the navbar menu on a narrow window.
-The panel opens below the navbar, on the right, and covers nothing while it is closed.
-The Agents pages use their own layout without this navbar, so you can't open the guide there, but an open panel stays open when you move to them.
+The Agents pages have their own layout, so there the item is in the account menu at the bottom of the sidebar.
+A narrow window hides that menu, so open the guide from another page and it stays open on Agents.
+The panel opens at the top right and covers nothing while it is closed.
 Type a question and select "Ask".
 The panel asks your default organization, or your first organization when none is the default.
 Press Escape to close the panel, and focus returns to the menu button you opened it from.

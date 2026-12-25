@@ -12,6 +12,7 @@ import {
 	DropdownMenuContent,
 	DropdownMenuTrigger,
 } from "#/components/DropdownMenu/DropdownMenu";
+import { UserSidebarFooter } from "#/pages/AgentsPage/components/ChatsSidebar/chats/UserSidebarFooter";
 import AddMCPServerPageView from "#/pages/AISettingsPage/MCPServersPage/AddMCPServerPage/AddMCPServerPageView";
 import MCPServersPageView from "#/pages/AISettingsPage/MCPServersPage/MCPServersPageView";
 import { MockChat, MockMCPServerConfig } from "#/testHelpers/chatEntities";
@@ -55,12 +56,14 @@ const setup = ({
 	workspaces = workspacesPage,
 	confirmStatus = 204,
 	pending,
+	route = "/",
 }: {
 	guideId?: ForkDashboardGuideID;
 	home?: React.ReactNode;
 	workspaces?: React.ReactNode;
 	confirmStatus?: number;
 	pending?: Promise<void>;
+	route?: string;
 } = {}) => {
 	const requests: { organizationId: unknown; body: unknown }[] = [];
 	// The confirmations and actions the guide sent, in order.
@@ -127,6 +130,7 @@ const setup = ({
 			<Outlet />
 		</>,
 		{
+			route,
 			children: [
 				{ index: true, element: home },
 				{
@@ -175,7 +179,7 @@ const setup = ({
 					),
 				},
 			],
-			extraRoutes: [{ path: "/agents", element: <h1>Agents</h1> }],
+			extraRoutes: [{ path: "/agents", element: <UserSidebarFooter /> }],
 		},
 	);
 	return { requests, actions, router };
@@ -195,8 +199,11 @@ const withTwoOrganizations = () =>
 		),
 	);
 
-const openGuide = async (user: ReturnType<typeof userEvent.setup>) => {
-	await user.click(await screen.findByRole("button", { name: "User menu" }));
+const openGuide = async (
+	user: ReturnType<typeof userEvent.setup>,
+	menu: string | RegExp = "User menu",
+) => {
+	await user.click(await screen.findByRole("button", { name: menu }));
 	await user.click(
 		await screen.findByRole("menuitem", { name: "Dashboard guide" }),
 	);
@@ -328,15 +335,21 @@ describe("ForkDashboardGuide", () => {
 		expect(router.state.location.pathname).toBe("/");
 	});
 
-	it("takes focus from the menu and returns it on Escape", async () => {
-		setup();
-		const user = userEvent.setup();
-		await openGuide(user);
+	it.each([
+		["/", "User menu"],
+		["/agents", /Account menu/],
+	])(
+		"on %s, takes focus from the menu and returns it on Escape",
+		async (route, menu) => {
+			setup({ route });
+			const user = userEvent.setup();
+			await openGuide(user, menu);
 
-		await user.keyboard("{Escape}");
+			await user.keyboard("{Escape}");
 
-		expect(screen.getByRole("button", { name: "User menu" })).toHaveFocus();
-	});
+			expect(screen.getByRole("button", { name: menu })).toHaveFocus();
+		},
+	);
 
 	it("sends one question while one is pending", async () => {
 		let release: () => void = () => {};
