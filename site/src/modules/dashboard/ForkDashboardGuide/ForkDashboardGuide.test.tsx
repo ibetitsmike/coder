@@ -45,7 +45,6 @@ const setup = (pending?: Promise<void>, route = "/") => {
 		{
 			route,
 			children: [{ index: true, element: <h1>Home</h1> }],
-			// Agents has its own layout with an account menu, as in router.tsx.
 			extraRoutes: [{ path: "/agents", element: <UserSidebarFooter /> }],
 		},
 	);

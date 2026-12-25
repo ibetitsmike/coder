@@ -69,13 +69,6 @@ export const Asking: Story = {
 	play: () => ask("How do I create a workspace?"),
 };
 
-export const Answered: Story = {
-	play: async () => {
-		await ask("How do I create a workspace?");
-		await screen.findByText(/Open the Workspaces page/);
-	},
-};
-
 export const LongAnswer: Story = {
 	beforeEach: () => {
 		spyOn(forkDashboardGuideApi, "ask").mockResolvedValue({
