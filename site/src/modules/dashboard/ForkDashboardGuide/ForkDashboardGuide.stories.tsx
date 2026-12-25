@@ -9,7 +9,7 @@ import {
 	DropdownMenuContent,
 	DropdownMenuTrigger,
 } from "#/components/DropdownMenu/DropdownMenu";
-import { MockChat } from "#/testHelpers/chatEntities";
+import { MockChat, MockMCPServerConfig } from "#/testHelpers/chatEntities";
 import {
 	MockPermissions,
 	MockTemplate,
@@ -437,5 +437,54 @@ export const WorkspaceMayExist: Story = {
 	play: async () => {
 		await userEvent.click(await reviewWorkspace());
 		await screen.findByRole("link", { name: "Check your workspaces" });
+	},
+};
+
+const fillServer = async (origin: string, name = "Synthetic MCP") => {
+	await ask("How do I add an MCP server?");
+	await userEvent.type(await screen.findByLabelText("Server name"), name);
+	await userEvent.type(screen.getByLabelText("Server origin"), origin);
+};
+
+const reviewServer = async (name?: string) => {
+	await fillServer("https://mcp.example.com", name);
+	await userEvent.click(screen.getByRole("button", { name: "Review" }));
+	return screen.findByRole("button", { name: "Confirm" });
+};
+
+/** An origin with credentials keeps Review disabled. */
+export const ServerInvalidOrigin: Story = {
+	beforeEach: answerWithGuide("add_mcp_server"),
+	play: async () => {
+		await fillServer("https://user:secret@mcp.example.com");
+	},
+};
+
+export const ServerReview: Story = {
+	beforeEach: answerWithGuide("add_mcp_server"),
+	play: async () => {
+		await reviewServer();
+	},
+};
+
+/** A name with no ASCII letters or digits takes its slug from the host. */
+export const ServerReviewHostSlug: Story = {
+	beforeEach: answerWithGuide("add_mcp_server"),
+	play: async () => {
+		await reviewServer("工具");
+	},
+};
+
+export const ServerDone: Story = {
+	beforeEach: () => {
+		answerWithGuide("add_mcp_server")();
+		spyOn(forkDashboardGuideApi, "confirm").mockResolvedValue();
+		spyOn(API.experimental, "createMCPServerConfig").mockResolvedValue(
+			MockMCPServerConfig,
+		);
+	},
+	play: async () => {
+		await userEvent.click(await reviewServer());
+		await screen.findByRole("link", { name: "Open MCP servers" });
 	},
 };

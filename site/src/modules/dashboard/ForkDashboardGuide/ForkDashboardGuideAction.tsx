@@ -7,7 +7,7 @@ import {
 	useQueryClient,
 } from "react-query";
 import { Link } from "react-router";
-import { createChat } from "#/api/queries/chats";
+import { createChat, createMCPServerConfig } from "#/api/queries/chats";
 import { confirmForkDashboardGuideMutation } from "#/api/queries/forkDashboardGuide";
 import {
 	richParameters,
@@ -17,6 +17,7 @@ import {
 import { createWorkspace } from "#/api/queries/workspaces";
 import type {
 	ForkDashboardGuideConfirmRequest,
+	ForkDashboardGuideID,
 	Organization,
 	Template,
 } from "#/api/typesGenerated";
@@ -28,6 +29,54 @@ import { Label } from "#/components/Label/Label";
 import { RadioGroup, RadioGroupItem } from "#/components/RadioGroup/RadioGroup";
 import { Textarea } from "#/components/Textarea/Textarea";
 import { linkToTemplate, useLinks } from "#/modules/navigation";
+import {
+	AVAILABILITY_LABELS,
+	buildCreateMCPServerConfigRequest,
+	buildInitialMCPServerFormValues,
+	slugify,
+} from "#/pages/AISettingsPage/MCPServersPage/components/mcpServerFormLogic";
+import { mcpServersPath } from "#/pages/AISettingsPage/MCPServersPage/organizationParam";
+
+/** The server paths the guide adds, with their transport. The server accepts only these. */
+const serverPaths = { "/mcp": "streamable_http", "/sse": "sse" } as const;
+type ServerPath = keyof typeof serverPaths;
+const isServerPath = (value: string): value is ServerPath =>
+	Object.hasOwn(serverPaths, value);
+/** The guide adds servers as the MCP form does by default: enabled, and off until a user opts in. */
+const serverAvailability = "default_off";
+
+/**
+ * Returns the server URL of an origin and a fixed path, or undefined when the
+ * origin holds anything but a scheme, host and port, which could be a secret.
+ */
+export const forkDashboardGuideServerURL = (
+	origin: string,
+	path: ServerPath,
+): string | undefined => {
+	const trimmed = origin.trim();
+	if (/[?#]/.test(trimmed)) {
+		return undefined;
+	}
+	let url: URL;
+	try {
+		url = new URL(trimmed);
+	} catch {
+		return undefined;
+	}
+	if (
+		(url.protocol !== "http:" && url.protocol !== "https:") ||
+		url.username ||
+		url.password ||
+		url.pathname !== "/"
+	) {
+		return undefined;
+	}
+	return `${url.origin}${path}`;
+};
+
+/** The slug of a server name, or of its host when the name has no ASCII letters or digits. */
+const serverSlug = (name: string, url: string): string =>
+	slugify(name) || slugify(new URL(url).hostname);
 
 /** Names an organization or template by its unique name, with its display name when it has another one. */
 const uniqueLabel = ({
@@ -36,25 +85,35 @@ const uniqueLabel = ({
 }: Pick<Organization | Template, "name" | "display_name">): string =>
 	display_name && display_name !== name ? `${display_name} (${name})` : name;
 
-/** The guides whose action the panel can take. */
-type ForkDashboardGuideActionID = "start_chat" | "create_workspace";
-
 /** The exact target the user reviewed. The organization is part of it, so a confirmation never goes to an organization the user did not review. */
 type Target = Readonly<
 	{ organization: Organization } & (
 		| { guideId: "start_chat"; message: string }
 		| { guideId: "create_workspace"; template: Template; name: string }
+		| {
+				guideId: "add_mcp_server";
+				name: string;
+				slug: string;
+				url: string;
+				path: ServerPath;
+		  }
 	)
 >;
 
-const confirmRequest = (target: Target): ForkDashboardGuideConfirmRequest =>
-	target.guideId === "start_chat"
-		? { guide_id: target.guideId }
-		: {
+const confirmRequest = (target: Target): ForkDashboardGuideConfirmRequest => {
+	switch (target.guideId) {
+		case "start_chat":
+			return { guide_id: target.guideId };
+		case "create_workspace":
+			return {
 				guide_id: target.guideId,
 				template_id: target.template.id,
 				name: target.name,
 			};
+		case "add_mcp_server":
+			return { guide_id: target.guideId, name: target.name, url: target.url };
+	}
+};
 
 /** Takes the action through the mutation the dashboard uses for it, and returns the link to its result. */
 const takeAction = async (
@@ -72,6 +131,22 @@ const takeAction = async (
 		mutation.onSuccess();
 		return `/agents/${chat.id}`;
 	}
+	if (target.guideId === "add_mcp_server") {
+		const mutation = createMCPServerConfig(queryClient, target.organization.id);
+		await mutation.mutationFn(
+			buildCreateMCPServerConfigRequest({
+				...buildInitialMCPServerFormValues(),
+				displayName: target.name,
+				slug: target.slug,
+				url: target.url,
+				transport: serverPaths[target.path],
+				availability: serverAvailability,
+				enabled: true,
+			}),
+		);
+		await mutation.onSuccess();
+		return mcpServersPath(target.organization);
+	}
 	const mutation = createWorkspace(queryClient);
 	const workspace = await mutation.mutationFn({
 		userId: "me",
@@ -87,9 +162,11 @@ const describeTarget = (target: Target): [string, [string, string][]] => {
 		"Organization",
 		uniqueLabel(target.organization),
 	];
-	return target.guideId === "start_chat"
-		? ["Start this chat?", [organization, ["Message", target.message]]]
-		: [
+	switch (target.guideId) {
+		case "start_chat":
+			return ["Start this chat?", [organization, ["Message", target.message]]];
+		case "create_workspace":
+			return [
 				"Create this workspace?",
 				[
 					organization,
@@ -97,6 +174,24 @@ const describeTarget = (target: Target): [string, [string, string][]] => {
 					["Workspace name", target.name],
 				],
 			];
+		case "add_mcp_server":
+			return [
+				"Add this MCP server?",
+				[
+					organization,
+					["Server name", target.name],
+					["Slug", target.slug],
+					["URL", target.url],
+					["Transport", serverPaths[target.path]],
+					["Authentication", "None"],
+					["Enabled", "Yes"],
+					[
+						"Availability",
+						`${AVAILABILITY_LABELS[serverAvailability]}: users must opt in`,
+					],
+				],
+			];
+	}
 };
 
 /** What the panel says after the action, and where it checks a lost one. */
@@ -104,22 +199,30 @@ const results = {
 	start_chat: {
 		done: "Open the chat",
 		lost: "The chat may have started anyway.",
-		list: "/agents",
+		list: () => "/agents",
 		check: "Check your chats",
 		after: " before you try again.",
 	},
 	create_workspace: {
 		done: "Open the workspace",
 		lost: "The workspace may exist anyway.",
-		list: "/workspaces",
+		list: () => "/workspaces",
 		check: "Check your workspaces",
 		// Workspace names are unique per owner, so a repeat can't make a second one.
 		after: ". Trying again with the same name can't create a second one.",
 	},
+	add_mcp_server: {
+		done: "Open MCP servers",
+		lost: "The MCP server may have been added anyway.",
+		list: mcpServersPath,
+		check: "Check the MCP servers",
+		// The slug comes from the name and is unique per organization.
+		after: ". Trying again with the same name can't add a second one.",
+	},
 } as const;
 
 type ForkDashboardGuideActionProps = {
-	guideId: ForkDashboardGuideActionID;
+	guideId: ForkDashboardGuideID;
 	/** The organizations the user is a member of. */
 	organizations: readonly Organization[];
 	defaultOrganizationId: string;
@@ -137,6 +240,8 @@ export const ForkDashboardGuideAction: React.FC<
 	const [message, setMessage] = useState("");
 	const [templateId, setTemplateId] = useState("");
 	const [name, setName] = useState("");
+	const [origin, setOrigin] = useState("");
+	const [path, setPath] = useState<ServerPath>("/mcp");
 	// The dialog keeps the last target while it closes, so it never shows empty.
 	const [pending, setPending] = useState<Target>();
 	const [isReviewing, setIsReviewing] = useState(false);
@@ -200,6 +305,19 @@ export const ForkDashboardGuideAction: React.FC<
 		}
 		if (guideId === "start_chat") {
 			return { organization, guideId, message: trimmed };
+		}
+		if (guideId === "add_mcp_server") {
+			const url = forkDashboardGuideServerURL(origin, path);
+			return url
+				? {
+						organization,
+						guideId,
+						name: trimmed,
+						slug: serverSlug(trimmed, url),
+						url,
+						path,
+					}
+				: undefined;
 		}
 		if (
 			!template ||
@@ -273,7 +391,7 @@ export const ForkDashboardGuideAction: React.FC<
 					</div>
 				))}
 			</RadioGroup>
-			{guideId === "start_chat" ? (
+			{guideId === "start_chat" && (
 				<>
 					<Label htmlFor={`${id}-message`}>Message</Label>
 					<Textarea
@@ -282,7 +400,8 @@ export const ForkDashboardGuideAction: React.FC<
 						onChange={(event) => setMessage(event.target.value)}
 					/>
 				</>
-			) : (
+			)}
+			{guideId === "create_workspace" && (
 				<>
 					<Label id={`${id}-template`}>Template</Label>
 					<RadioGroup
@@ -316,6 +435,48 @@ export const ForkDashboardGuideAction: React.FC<
 					/>
 				</>
 			)}
+			{guideId === "add_mcp_server" && (
+				<>
+					<Label htmlFor={`${id}-name`}>Server name</Label>
+					<Input
+						id={`${id}-name`}
+						value={name}
+						onChange={(event) => setName(event.target.value)}
+					/>
+					<Label htmlFor={`${id}-origin`}>Server origin</Label>
+					<Input
+						id={`${id}-origin`}
+						placeholder="https://mcp.example.com"
+						aria-describedby={`${id}-origin-help`}
+						value={origin}
+						onChange={(event) => setOrigin(event.target.value)}
+					/>
+					<p id={`${id}-origin-help`} className="m-0 text-content-secondary">
+						Only a scheme, host and port, without credentials, path, query or
+						fragment. The guide adds the server without authentication. Add
+						other servers on the MCP servers page.
+					</p>
+					<Label id={`${id}-path`}>Path</Label>
+					<RadioGroup
+						aria-labelledby={`${id}-path`}
+						value={path}
+						onValueChange={(value) => {
+							if (isServerPath(value)) {
+								setPath(value);
+							}
+						}}
+					>
+						{Object.entries(serverPaths).map(([value, transport]) => (
+							<div key={value} className="flex items-center gap-2">
+								<RadioGroupItem id={`${id}-path-${value}`} value={value} />
+								<Label htmlFor={`${id}-path-${value}`} className="font-normal">
+									{value} ({transport})
+								</Label>
+							</div>
+						))}
+					</RadioGroup>
+				</>
+			)}
 			<Button
 				ref={reviewRef}
 				type="submit"
@@ -341,7 +502,10 @@ export const ForkDashboardGuideAction: React.FC<
 			{mayExist && (
 				<p className="m-0 text-content-secondary">
 					{result.lost}{" "}
-					<Link to={result.list} className="text-content-link">
+					<Link
+						to={pending ? result.list(pending.organization) : "/"}
+						className="text-content-link"
+					>
 						{result.check}
 					</Link>
 					{result.after}
