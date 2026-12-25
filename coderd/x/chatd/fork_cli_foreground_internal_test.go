@@ -89,6 +89,40 @@ func requireForkCLIRejected(t *testing.T, decision forkCLIForegroundDecision, co
 	require.Equal(t, code, decision.Refusal.Code, decision.Refusal.Message)
 }
 
+// TestForkCLIListsClientTool lists a dynamic tool as a standalone call, so
+// list and describe show it, while a script still may not call it.
+// Provider and shell tools stay unlisted.
+func TestForkCLIListsClientTool(t *testing.T) {
+	t.Parallel()
+	d, _ := newForkCLIForegroundDispatcher(t, chattool.ExecuteToolName)
+	snap, err := d.snapshot()
+	require.NoError(t, err)
+
+	listed := make(map[string]forkclitool.ToolSummary)
+	for _, tool := range forkCLIListResult(snap).Tools {
+		listed[tool.Name] = tool
+	}
+	require.Contains(t, listed, "client_tool")
+	require.Equal(t, "dynamic:client_tool", listed["client_tool"].ID)
+	require.Equal(t, forkclitool.DispositionStandaloneCLI, listed["client_tool"].Disposition)
+	require.NotContains(t, listed, "computer")
+	require.NotContains(t, listed, chattool.ExecuteToolName)
+
+	described, refusal := forkCLIDescribeResult(snap, "client_tool")
+	require.Nil(t, refusal)
+	require.Equal(t, "dynamic:client_tool", described.Tool.ID)
+	require.Contains(t, string(described.InputSchema), `"name"`)
+
+	help := forkCLITestAdmit(t, d, forkCLIShellReady, "coder tool client_tool --help", nil)
+	require.Equal(t, forkCLIForegroundDiscovery, help.Kind)
+	decision := forkCLITestAdmit(t, d, forkCLIShellReady, `coder tool client_tool --json '{}' | cat`, nil)
+	requireForkCLIRejected(t, decision, forkclitool.ErrorStandalone)
+	index, bindErr := snap.bind("dynamic:client_tool")
+	require.Nil(t, bindErr)
+	require.NotNil(t, snap.refusals[index])
+	require.Equal(t, forkclitool.ErrorUnavailable, snap.refusals[index].Code)
+}
+
 // TestForkCLIForegroundControl admits a sole literal control action in the
 // foreground whether or not the turn has a shell, and never as a script.
 func TestForkCLIForegroundControl(t *testing.T) {

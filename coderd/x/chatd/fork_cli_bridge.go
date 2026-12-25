@@ -737,10 +737,15 @@ func forkCLIBridgeListed(snap *forkCLISnapshot) []forkclitool.ToolSummary {
 	var tools []forkclitool.ToolSummary
 	for i, entry := range snap.catalog.Entries {
 		refusal := snap.refusals[i]
+		route, control := snap.controlRoute(i)
 		disposition := forkclitool.Disposition(entry.Disposition)
 		switch {
 		case refusal == nil:
 		case refusal.Code == forkclitool.ErrorStandalone:
+			disposition = forkclitool.DispositionStandaloneCLI
+		case control && route == forkCLIControlClient:
+			// A script may not call a dynamic tool, but its client runs
+			// one standalone call, so the model must be able to find it.
 			disposition = forkclitool.DispositionStandaloneCLI
 		default:
 			continue

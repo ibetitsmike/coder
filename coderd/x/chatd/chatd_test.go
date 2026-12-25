@@ -4068,6 +4068,9 @@ func TestCreateWorkspaceTool_EndToEnd(t *testing.T) {
 	var streamedCallCount atomic.Int32
 	var streamedCallsMu sync.Mutex
 	streamedCalls := make([]recordedOpenAIRequest, 0, 2)
+	// fork #729: production offers bash, so the model calls the tool through it.
+	createChunk := chattest.OpenAIToolCallChunk("bash", forkCLIToolBash(t, "create_workspace", createWorkspaceArgs, 0))
+	createCallID := createChunk.Choices[0].ToolCalls[0].ID
 
 	openAIURL := chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
 		if !req.Stream {
@@ -4079,8 +4082,13 @@ func TestCreateWorkspaceTool_EndToEnd(t *testing.T) {
 		streamedCallsMu.Unlock()
 
 		if streamedCallCount.Add(1) == 1 {
+			return chattest.OpenAIStreamingResponse(createChunk)
+		}
+		// fork #729: MCP tools are coder tool commands, so the model lists
+		// them to see the workspace MCP tool.
+		if streamedCallCount.Load() == 2 {
 			return chattest.OpenAIStreamingResponse(
-				chattest.OpenAIToolCallChunk("create_workspace", createWorkspaceArgs),
+				chattest.OpenAIToolCallChunk("bash", forkCLIShellBash(t, "coder tool list", 0)),
 			)
 		}
 		return chattest.OpenAIStreamingResponse(
@@ -4195,11 +4203,11 @@ func TestCreateWorkspaceTool_EndToEnd(t *testing.T) {
 			continue
 		}
 		for _, part := range message.Content {
-			if part.Type != codersdk.ChatMessagePartTypeToolResult || part.ToolName != "create_workspace" {
+			// fork #729: the result is the bash result of the coder tool call.
+			if part.Type != codersdk.ChatMessagePartTypeToolResult || part.ToolCallID != createCallID {
 				continue
 			}
-			var result map[string]any
-			require.NoError(t, json.Unmarshal(part.Result, &result))
+			result := forkCLIToolOutput(t, part.Result)
 			created, ok := result["created"].(bool)
 			require.True(t, ok)
 			require.True(t, created)
@@ -4228,7 +4236,7 @@ func TestCreateWorkspaceTool_EndToEnd(t *testing.T) {
 	streamedCallsMu.Lock()
 	recordedStreamCalls := append([]recordedOpenAIRequest(nil), streamedCalls...)
 	streamedCallsMu.Unlock()
-	require.Len(t, recordedStreamCalls, 2)
+	require.Len(t, recordedStreamCalls, 3) // fork #729: plus the coder tool list step.
 
 	for i, call := range recordedStreamCalls {
 		var systemContent string
@@ -4248,8 +4256,12 @@ func TestCreateWorkspaceTool_EndToEnd(t *testing.T) {
 		require.Contains(t, systemContent, "<available-skills>")
 		require.Contains(t, systemContent, skillName)
 		require.Contains(t, systemContent, skillDescription)
-		require.Contains(t, call.Offered, mcpToolName)
 	}
+	// fork #729: the CLI form offers only bash and attach_file, and the
+	// list the continuation runs shows the workspace MCP tool.
+	require.ElementsMatch(t, []string{"bash", "attach_file"}, recordedStreamCalls[1].Offered)
+	require.True(t, openAIMessagesContain(recordedStreamCalls[2].Messages, mcpToolName),
+		"coder tool list in the continuation should list %s", mcpToolName)
 
 	var foundToolResultInSecondCall bool
 	for _, message := range recordedStreamCalls[1].Messages {
@@ -4305,9 +4317,10 @@ func TestCreateWorkspaceTool_BindFailureCreatesNoWorkspace(t *testing.T) {
 			return chattest.OpenAINonStreamingResponse("Bind failure test")
 		}
 		if streamedCallCount.Add(1) == 1 {
+			// fork #729: production offers bash, so the model calls the tool through it.
 			return chattest.OpenAIStreamingResponse(chattest.OpenAIToolCallChunk(
-				"create_workspace",
-				fmt.Sprintf(`{"template_id":%q,"name":"chat-bind-fails"}`, template.ID),
+				"bash",
+				forkCLIToolBash(t, "create_workspace", fmt.Sprintf(`{"template_id":%q,"name":"chat-bind-fails"}`, template.ID), 0),
 			))
 		}
 		return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks("Workspace creation failed.")...)
@@ -4327,7 +4340,8 @@ func TestCreateWorkspaceTool_BindFailureCreatesNoWorkspace(t *testing.T) {
 		return getErr == nil && got.Status == codersdk.ChatStatusWaiting
 	}, testutil.WaitLong, testutil.IntervalFast)
 
-	result := requireToolResultPart(t, chatToolParts(ctx, t, db, chat.ID), "create_workspace")
+	// fork #729: the result is the bash result of the coder tool call.
+	result := requireToolResultPart(t, chatToolParts(ctx, t, db, chat.ID), "bash")
 	require.Contains(t, string(result.Result), "bind chat to workspace")
 
 	workspaces, err := client.Workspaces(ctx, codersdk.WorkspaceFilter{Owner: codersdk.Me})
@@ -4405,13 +4419,14 @@ func TestStartWorkspaceTool_EndToEnd(t *testing.T) {
 		streamedCallsMu.Unlock()
 
 		switch streamedCallCount.Add(1) {
+		// fork #729: production offers bash, so the model calls the tool through it.
 		case 1:
 			return chattest.OpenAIStreamingResponse(
-				chattest.OpenAIToolCallChunk("start_workspace", "{}"),
+				chattest.OpenAIToolCallChunk("bash", forkCLIToolBash(t, "start_workspace", "{}", 0)),
 			)
 		case 2:
 			return chattest.OpenAIStreamingResponse(
-				chattest.OpenAIToolCallChunk("start_workspace", `{"parameters":{"region":"us"}}`),
+				chattest.OpenAIToolCallChunk("bash", forkCLIToolBash(t, "start_workspace", `{"parameters":{"region":"us"}}`, 0)),
 			)
 		default:
 			return chattest.OpenAIStreamingResponse(
@@ -4471,12 +4486,11 @@ func TestStartWorkspaceTool_EndToEnd(t *testing.T) {
 			continue
 		}
 		for _, part := range message.Content {
-			if part.Type != codersdk.ChatMessagePartTypeToolResult || part.ToolName != "start_workspace" {
+			// fork #729: the result is the bash result of the coder tool call.
+			if part.Type != codersdk.ChatMessagePartTypeToolResult || part.ToolName != "bash" {
 				continue
 			}
-			var result map[string]any
-			require.NoError(t, json.Unmarshal(part.Result, &result))
-			startResults = append(startResults, result)
+			startResults = append(startResults, forkCLIToolOutput(t, part.Result))
 		}
 	}
 	require.Len(t, startResults, 2)
@@ -13382,12 +13396,14 @@ func TestInterruptChatCancelsToolCallsOnAgent(t *testing.T) {
 	writtenPath := filepath.Join(t.TempDir(), "written.txt")
 	writeArgs, err := json.Marshal(map[string]string{"path": writtenPath, "content": "hello"})
 	require.NoError(t, err)
-	// The default timeout would end execute's wait before the interrupt.
-	executeArgs, err := json.Marshal(map[string]string{
-		"command": "sleep 300",
-		"timeout": "10m",
-	})
-	require.NoError(t, err)
+	// fork #729: production offers bash. The write is a literal coder tool
+	// call, and the command waits up to 10m before it moves to the
+	// background, so the wait outlasts the interrupt.
+	chunk := chattest.OpenAIToolCallChunk("bash", forkCLIToolBash(t, "write_file", string(writeArgs), 0))
+	executeCall := chattest.OpenAIToolCallChunk("bash", forkCLIShellBash(t, "sleep 300", 600000)).Choices[0].ToolCalls[0]
+	executeCall.Index = 1
+	chunk.Choices[0].ToolCalls = append(chunk.Choices[0].ToolCalls, executeCall)
+	writeCallID := chunk.Choices[0].ToolCalls[0].ID
 
 	var streamedCalls atomic.Int32
 	openAIURL := chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
@@ -13397,10 +13413,6 @@ func TestInterruptChatCancelsToolCallsOnAgent(t *testing.T) {
 		if streamedCalls.Add(1) > 1 {
 			return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks("done")...)
 		}
-		chunk := chattest.OpenAIToolCallChunk("write_file", string(writeArgs))
-		executeCall := chattest.OpenAIToolCallChunk("execute", string(executeArgs)).Choices[0].ToolCalls[0]
-		executeCall.Index = 1
-		chunk.Choices[0].ToolCalls = append(chunk.Choices[0].ToolCalls, executeCall)
 		return chattest.OpenAIStreamingResponse(chunk)
 	})
 	coderdtest.CreateOpenAICompatChatModel(t, expClient, openAIURL)
@@ -13421,7 +13433,7 @@ func TestInterruptChatCancelsToolCallsOnAgent(t *testing.T) {
 		return err == nil
 	}, testutil.IntervalFast, "write_file should act on the agent")
 	conn := dialAgentForChat(ctx, t, client, resources[0].Agents[0].ID, chat.ID)
-	_ = awaitRunningChatProcess(ctx, t, conn)
+	proc := awaitRunningChatProcess(ctx, t, conn)
 
 	_, err = expClient.InterruptChat(ctx, chat.ID)
 	require.NoError(t, err)
@@ -13432,20 +13444,40 @@ func TestInterruptChatCancelsToolCallsOnAgent(t *testing.T) {
 
 	messages, err := expClient.GetChatMessages(ctx, chat.ID, nil)
 	require.NoError(t, err)
+	// fork #729: both calls are bash calls, so the results are keyed by
+	// call ID, and the process runs under the ID of the sleep call.
 	results := make(map[string]codersdk.ChatMessagePart)
+	var callMessageID int64
 	for _, message := range messages.Messages {
 		for _, part := range message.Content {
 			if part.Type == codersdk.ChatMessagePartTypeToolResult {
-				results[part.ToolName] = part
+				results[part.ToolCallID] = part
+			}
+			if part.Type == codersdk.ChatMessagePartTypeToolCall && part.ToolCallID == executeCall.ID {
+				callMessageID = message.ID
 			}
 		}
 	}
 	require.Len(t, results, 2, "want one result per tool call")
+	require.Equal(t, chattool.ToolCallID(chat.ID, callMessageID, executeCall.ID).String(), proc.ID)
+	testutil.Eventually(ctx, t, func(ctx context.Context) bool {
+		list, err := conn.ListProcesses(ctx)
+		if err != nil {
+			return false
+		}
+		for _, p := range list.Processes {
+			if p.ID == proc.ID && p.Running {
+				return false
+			}
+		}
+		return true
+	}, testutil.IntervalFast, "the interrupt should cancel the sleep on the agent")
 
-	writeResult := results["write_file"]
+	writeResult := results[writeCallID]
 	require.False(t, writeResult.IsError, "write_file result: %s", writeResult.Result)
-	require.JSONEq(t, `{"ok":true}`, string(writeResult.Result))
-	executeResult := results["execute"]
+	// fork #729: the write result is the bash result of the coder tool call.
+	require.Equal(t, map[string]any{"ok": true}, forkCLIToolOutput(t, writeResult.Result))
+	executeResult := results[executeCall.ID]
 	require.False(t, executeResult.IsError, "execute result: %s", executeResult.Result)
 	require.JSONEq(t, `{"canceled":true,"error":"tool call was canceled while running","exit_code":-1,"success":false}`, string(executeResult.Result))
 }
