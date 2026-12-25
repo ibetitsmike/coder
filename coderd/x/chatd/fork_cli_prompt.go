@@ -301,6 +301,7 @@ func forkCLICommonCommands(listed map[string]bool) []string {
 		`'{"todos":[{"id":"1","content":"<text>","status":"in_progress"}]}'`+
 		"` sets your todo list")
 	add("read_skill", "`coder tool read_skill --name <skill>` reads a skill")
+	add(recallToolName, "`coder tool recall_memory --query <question>` searches what the user and their agents said in earlier chats")
 	add("propose_plan", "`coder tool propose_plan --path <file>` proposes your plan")
 	add(workflowReportToolName, "`coder tool workflow_report --help` shows the report this step sends when it ends")
 	return common

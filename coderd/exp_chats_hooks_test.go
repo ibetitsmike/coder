@@ -196,6 +196,9 @@ func TestChatLifecycleHooksWorkedExample(t *testing.T) {
 		secret            = "test-hook-secret-32-bytes-minimum!!"
 		deniedToolCallID  = "call_denied"
 		allowedToolCallID = "call_allowed"
+		// fork #729: the model names dynamic tools through bash.
+		deniedBashInput  = `{"command":"coder tool read_secret --json '{\"path\":\"/tmp/secret\"}'","description":"read"}`
+		allowedBashInput = `{"command":"coder tool search_docs --json '{\"query\":\"customer secret\"}'","description":"search"}`
 	)
 	ctx := testutil.Context(t, testutil.WaitLong)
 	var modelCalls atomic.Int32
@@ -207,12 +210,12 @@ func TestChatLifecycleHooksWorkedExample(t *testing.T) {
 		}
 		switch modelCalls.Add(1) {
 		case 1:
-			chunk := chattest.OpenAIToolCallChunk("read_secret", `{"path":"/tmp/secret"}`)
+			chunk := chattest.OpenAIToolCallChunk("bash", deniedBashInput)
 			chunk.Choices[0].ToolCalls[0].ID = deniedToolCallID
 			return chattest.OpenAIStreamingResponse(chunk)
 		case 2:
 			secondModelRequest <- bytes.Clone(req.RawBody)
-			chunk := chattest.OpenAIToolCallChunk("search_docs", `{"query":"customer secret"}`)
+			chunk := chattest.OpenAIToolCallChunk("bash", allowedBashInput)
 			chunk.Choices[0].ToolCalls[0].ID = allowedToolCallID
 			return chattest.OpenAIStreamingResponse(chunk)
 		case 3:
@@ -238,13 +241,15 @@ func TestChatLifecycleHooksWorkedExample(t *testing.T) {
 		},
 		PreToolUse: func(_ context.Context, _ agenthooks.Meta, tool agenthooks.PreToolUseData) (agenthooks.Response, error) {
 			recordHook(agenthooks.EventPreToolUse)
-			switch tool.ToolUseID {
-			case deniedToolCallID:
+			// fork #729: a bash call fires the hook as execute and as
+			// the named tool under one tool_use_id, so key on the name.
+			switch tool.ToolName {
+			case "read_secret":
 				return agenthooks.Response{Permission: &agenthooks.Permission{
 					Decision: agenthooks.PermissionDeny,
 					Reason:   "secret reads are blocked",
 				}}, nil
-			case allowedToolCallID:
+			case "search_docs":
 				return agenthooks.Response{Permission: &agenthooks.Permission{
 					Decision:      agenthooks.PermissionAllow,
 					InputOverride: json.RawMessage(`{"query":"public documentation"}`),
@@ -323,8 +328,16 @@ func TestChatLifecycleHooksWorkedExample(t *testing.T) {
 			}
 		}
 	}
+	// fork #729: the client receives the rewritten input of the named
+	// tool. The transcript keeps the model's bash input and marks it.
+	action, _ := forkNextActionRequired(ctx, t, forkClientPendingChat{chat: database.Chat{ID: chat.ID}}.stream(ctx, t, client))
+	require.Len(t, action.ToolCalls, 1)
+	require.Equal(t, allowedToolCallID, action.ToolCalls[0].ToolCallID)
+	require.Equal(t, "search_docs", action.ToolCalls[0].ToolName)
+	require.JSONEq(t, `{"query":"public documentation"}`, action.ToolCalls[0].Args)
 	require.NotNil(t, allowedCall)
-	require.JSONEq(t, `{"query":"public documentation"}`, string(allowedCall.Args))
+	// fork #836: a client also gets the description as model_intent.
+	require.JSONEq(t, strings.TrimSuffix(allowedBashInput, "}")+`,"model_intent":"search"}`, string(allowedCall.Args))
 	require.True(t, allowedCall.HookRewritten)
 	require.NotNil(t, deniedCall)
 	require.False(t, deniedCall.HookRewritten)

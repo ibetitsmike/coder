@@ -365,6 +365,9 @@ type forkCLIE2EOptions struct {
 	control bool
 	// experiments are the server's experiments.
 	experiments codersdk.Experiments
+	// production gives the server the turn source that coderd installs,
+	// forkCLIProductionTurn, instead of forkCLIE2ETurnSource.
+	production bool
 }
 
 // forkCLIE2E is a running server whose chat is bound to a real agent, with
@@ -478,6 +481,10 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 				turn.control = &forkCLIControlRuntime{Dispatcher: turn.script.Dispatcher, Journal: *forkCLIControlScope()}
 				return turn, nil
 			}
+		}
+		if opts.production {
+			server.forkCLITurnSource = nil
+			server.forkInitCLITools(true)
 		}
 		current.Store(server)
 		server.Start()
@@ -756,6 +763,53 @@ func TestForkCLIE2EForeground(t *testing.T) {
 	require.Equal(t, callID, rows[0].ProviderCallID)
 	require.Equal(t, f.chat.AgentID, rows[0].AgentID)
 	require.NotEmpty(t, rows[0].ProcessID)
+}
+
+// TestForkCLIE2EForegroundProduction runs the foreground script with the
+// turn source that coderd installs, so the production projection, grant and
+// bridge serve the script's call.
+func TestForkCLIE2EForegroundProduction(t *testing.T) {
+	t.Parallel()
+	path, content := forkCLIE2ENote(t)
+
+	command := forkCLIE2EClient(t, "read_file", "--path", path) + "; echo rc=$?"
+	f := newForkCLIE2E(t, forkCLIE2EOptions{
+		steps:      [][]chattest.AnthropicChunk{forkCLIBashStep(t, command)},
+		production: true,
+	})
+	f.wait(t, database.ChatStatusWaiting)
+
+	streams := f.streams()
+	require.Len(t, streams, 2)
+	text := promptLoadRequestText(t, streams[1])
+	require.Contains(t, text, content)
+	require.Contains(t, text, "rc=0")
+	rows := f.nestedCalls(t)
+	require.Len(t, rows, 1)
+	require.Equal(t, "builtin:read_file", rows[0].ToolID)
+	require.Equal(t, string(forkclitool.EventCompleted), rows[0].State)
+}
+
+// TestForkCLIE2EStdin runs a script that pipes the input of a tool to
+// `coder tool` with --json -, with the turn source that coderd installs.
+func TestForkCLIE2EStdin(t *testing.T) {
+	t.Parallel()
+	path, content := forkCLIE2ENote(t)
+	input, err := json.Marshal(map[string]string{"path": path})
+	require.NoError(t, err)
+
+	command := "echo " + forkCLIE2EQuote(string(input)) + " | " + forkCLIE2EClient(t, "read_file", "--json", "-") + "; echo rc=$?"
+	f := newForkCLIE2E(t, forkCLIE2EOptions{
+		steps:      [][]chattest.AnthropicChunk{forkCLIBashStep(t, command)},
+		production: true,
+	})
+	f.wait(t, database.ChatStatusWaiting)
+
+	streams := f.streams()
+	require.Len(t, streams, 2)
+	text := promptLoadRequestText(t, streams[1])
+	require.Contains(t, text, content)
+	require.Contains(t, text, "rc=0")
 }
 
 // TestForkCLIE2EDenied runs a script whose call the pre hook denies: the
@@ -1108,8 +1162,9 @@ func TestForkCLIE2ENoBridge(t *testing.T) {
 	t.Cleanup(login.Close)
 	path, content := forkCLIE2ENote(t)
 
-	command := fmt.Sprintf("CODER_URL=%s CODER_SESSION_TOKEN=x %s; echo rc=$? # coder tool",
-		forkCLIE2EQuote(login.URL), forkCLIE2EClient(t, "read_file", "--path", path))
+	// The shell that runs the tests can have a bridge of its own.
+	command := fmt.Sprintf("unset %s; CODER_URL=%s CODER_SESSION_TOKEN=x %s; echo rc=$? # coder tool",
+		forktoolcli.EnvBridge, forkCLIE2EQuote(login.URL), forkCLIE2EClient(t, "read_file", "--path", path))
 	f := newForkCLIE2E(t, forkCLIE2EOptions{
 		steps:     [][]chattest.AnthropicChunk{forkCLIBashStep(t, command)},
 		unbridged: true,
@@ -1580,8 +1635,9 @@ func TestForkCLIE2EBridgeVersion(t *testing.T) {
 	t.Parallel()
 	count := filepath.Join(t.TempDir(), "count")
 	path, content := forkCLIE2ENote(t)
-	command := fmt.Sprintf("echo run >> %s; %s; echo rc=$? # coder tool",
-		forkCLIE2EQuote(count), forkCLIE2EClient(t, "read_file", "--path", path))
+	// The shell that runs the tests can have a bridge of its own.
+	command := fmt.Sprintf("unset %s; echo run >> %s; %s; echo rc=$? # coder tool",
+		forktoolcli.EnvBridge, forkCLIE2EQuote(count), forkCLIE2EClient(t, "read_file", "--path", path))
 	var conn *forkCLIE2EVersionConn
 	f := newForkCLIE2E(t, forkCLIE2EOptions{
 		steps: [][]chattest.AnthropicChunk{

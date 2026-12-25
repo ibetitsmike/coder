@@ -37,6 +37,7 @@ var forkCLIStepControlTools = map[string]struct{}{
 	"list_family_chats":                {},
 	"search_chats":                     {},
 	"read_chat_transcript":             {},
+	recallToolName:                     {},
 	runWorkflowToolName:                {},
 	"list_workflows":                   {},
 	chattool.ReadMemoryToolName:        {},

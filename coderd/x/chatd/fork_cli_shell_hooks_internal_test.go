@@ -21,8 +21,6 @@ import (
 	"github.com/coder/coder/v2/testutil"
 )
 
-func forkCLIAllowShell(forkCLIShellInput) error { return nil }
-
 func newForkCLIShellHooks(hooks *chathooks.Trigger) forkCLIShellHooks {
 	return forkCLIShellHooks{
 		Hooks: hooks,

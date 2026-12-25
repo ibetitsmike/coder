@@ -25,6 +25,10 @@ import (
 	"github.com/coder/websocket"
 )
 
+// forkCLIBridgeCapabilities are the features of `coder tool` that a script
+// can use: a call can be canceled, and --json - reads the input from stdin.
+var forkCLIBridgeCapabilities = []forkclitool.Capability{forkclitool.CapabilityCancel, forkclitool.CapabilityStdin}
+
 const (
 	// forkCLIBridgeStartTimeout bounds each of the start write and the
 	// started read.
@@ -187,7 +191,7 @@ func startForkCLIBridge(ctx, startCtx context.Context, req forkCLIBridgeRequest)
 		Process:      forkclitool.ProcessRequest(req.Process),
 		TTLMS:        req.TTL.Milliseconds(),
 		Limits:       req.Limits,
-		Capabilities: []forkclitool.Capability{forkclitool.CapabilityCancel},
+		Capabilities: slices.Clone(forkCLIBridgeCapabilities),
 	}
 	if err := start.Validate(); err != nil {
 		return nil, xerrors.Errorf("invalid start: %w", err)
@@ -727,7 +731,7 @@ func (b *forkCLIBridge) whoami() (any, *forkclitool.Error) {
 	return forkclitool.Whoami{
 		Version:      forkclitool.Version,
 		Grant:        b.grant,
-		Capabilities: []forkclitool.Capability{forkclitool.CapabilityCancel},
+		Capabilities: slices.Clone(forkCLIBridgeCapabilities),
 	}, nil
 }
 
@@ -737,10 +741,15 @@ func forkCLIBridgeListed(snap *forkCLISnapshot) []forkclitool.ToolSummary {
 	var tools []forkclitool.ToolSummary
 	for i, entry := range snap.catalog.Entries {
 		refusal := snap.refusals[i]
+		route, control := snap.controlRoute(i)
 		disposition := forkclitool.Disposition(entry.Disposition)
 		switch {
 		case refusal == nil:
 		case refusal.Code == forkclitool.ErrorStandalone:
+			disposition = forkclitool.DispositionStandaloneCLI
+		case control && route == forkCLIControlClient:
+			// A script may not call a dynamic tool, but its client runs
+			// one standalone call, so the model must be able to find it.
 			disposition = forkclitool.DispositionStandaloneCLI
 		default:
 			continue

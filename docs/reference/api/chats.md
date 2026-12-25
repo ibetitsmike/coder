@@ -1670,6 +1670,180 @@ You can read a file you uploaded, or a file attached to a chat you can read.
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 
+## Get organization chat recall setting
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/recall \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/organizations/{organization}/recall`
+
+Returns the AI provider and the embedding model that index the chats of the organization for recall, or null settings while recall is off. Use it to check whether recall is on.
+
+### Parameters
+
+| Name           | In   | Type         | Required | Description     |
+|----------------|------|--------------|----------|-----------------|
+| `organization` | path | string(uuid) | true     | Organization ID |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "settings": {
+    "ai_provider_id": "5a3b8ff9-20e7-4c37-ba1a-5b433e355819",
+    "embedding_model": "string"
+  }
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                       |
+|--------|---------------------------------------------------------|-------------|--------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkChatRecall](schemas.md#codersdkforkchatrecall) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Update organization chat recall setting
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X PUT http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/recall \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`PUT /api/v2/chats/fork/organizations/{organization}/recall`
+
+Turns recall on for the organization, or changes its provider and embedding model, which indexes its chats again.
+
+> Body parameter
+
+```json
+{
+  "ai_provider_id": "5a3b8ff9-20e7-4c37-ba1a-5b433e355819",
+  "embedding_model": "string"
+}
+```
+
+### Parameters
+
+| Name           | In   | Type                                                                         | Required | Description     |
+|----------------|------|------------------------------------------------------------------------------|----------|-----------------|
+| `organization` | path | string(uuid)                                                                 | true     | Organization ID |
+| `body`         | body | [codersdk.ForkChatRecallSettings](schemas.md#codersdkforkchatrecallsettings) | true     | Request body    |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "settings": {
+    "ai_provider_id": "5a3b8ff9-20e7-4c37-ba1a-5b433e355819",
+    "embedding_model": "string"
+  }
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                       |
+|--------|---------------------------------------------------------|-------------|--------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkChatRecall](schemas.md#codersdkforkchatrecall) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Turn off organization chat recall
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X DELETE http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/recall \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`DELETE /api/v2/chats/fork/organizations/{organization}/recall`
+
+Deletes the recall index of the organization. The chats stay.
+
+### Parameters
+
+| Name           | In   | Type         | Required | Description     |
+|----------------|------|--------------|----------|-----------------|
+| `organization` | path | string(uuid) | true     | Organization ID |
+
+### Responses
+
+| Status | Meaning                                                         | Description | Schema |
+|--------|-----------------------------------------------------------------|-------------|--------|
+| 204    | [No Content](https://tools.ietf.org/html/rfc7231#section-6.3.5) | No Content  |        |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## List my chats in the recall index
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/recall/chats \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/organizations/{organization}/recall/chats`
+
+Includes the chats that the user took out of the index.
+
+### Parameters
+
+| Name           | In    | Type         | Required | Description             |
+|----------------|-------|--------------|----------|-------------------------|
+| `organization` | path  | string(uuid) | true     | Organization ID         |
+| `limit`        | query | integer      | false    | Page limit, at most 100 |
+| `offset`       | query | integer      | false    | Page offset             |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "chats": [
+    {
+      "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86",
+      "excerpt_count": 0,
+      "removed": true,
+      "title": "string",
+      "updated_at": "2019-08-24T14:15:22Z"
+    }
+  ],
+  "count": 0,
+  "enabled": true
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                 |
+|--------|---------------------------------------------------------|-------------|------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkChatRecallChats](schemas.md#codersdkforkchatrecallchats) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
 ## Get organization subagent limits
 
 ### Code samples
@@ -1996,6 +2170,102 @@ curl -X PUT http://coder-server:8080/api/v2/chats/fork/organizations/{organizati
 | Status | Meaning                                                 | Description | Schema                                                                                               |
 |--------|---------------------------------------------------------|-------------|------------------------------------------------------------------------------------------------------|
 | 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkOrganizationWakeupCapsResponse](schemas.md#codersdkforkorganizationwakeupcapsresponse) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## List the recall excerpts of a chat
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/{chat}/recall \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/{chat}/recall`
+
+Returns the text that the recall index holds of the chat, in the order of the conversation. Use it to see what later chats can find.
+
+### Parameters
+
+| Name     | In    | Type         | Required | Description             |
+|----------|-------|--------------|----------|-------------------------|
+| `chat`   | path  | string(uuid) | true     | Chat ID                 |
+| `limit`  | query | integer      | false    | Page limit, at most 100 |
+| `offset` | query | integer      | false    | Page offset             |
+
+### Example responses
+
+> 200 Response
+
+```json
+[
+  {
+    "content": "string",
+    "ended_at": "2019-08-24T14:15:22Z",
+    "id": 0,
+    "started_at": "2019-08-24T14:15:22Z"
+  }
+]
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                              |
+|--------|---------------------------------------------------------|-------------|-------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | array of [codersdk.ForkChatRecallExcerpt](schemas.md#codersdkforkchatrecallexcerpt) |
+
+<h3 id="list-the-recall-excerpts-of-a-chat-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+| Name           | Type              | Required | Restrictions | Description |
+|----------------|-------------------|----------|--------------|-------------|
+| `[array item]` | array             | false    |              |             |
+| `» content`    | string            | false    |              |             |
+| `» ended_at`   | string(date-time) | false    |              |             |
+| `» id`         | integer           | false    |              |             |
+| `» started_at` | string(date-time) | false    |              |             |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Take a chat out of the recall index or put it back
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X PUT http://coder-server:8080/api/v2/chats/fork/{chat}/recall \
+  -H 'Content-Type: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`PUT /api/v2/chats/fork/{chat}/recall`
+
+Taking a chat out deletes its excerpts. The chat stays.
+
+> Body parameter
+
+```json
+{
+  "removed": true
+}
+```
+
+### Parameters
+
+| Name   | In   | Type                                                                                           | Required | Description  |
+|--------|------|------------------------------------------------------------------------------------------------|----------|--------------|
+| `chat` | path | string(uuid)                                                                                   | true     | Chat ID      |
+| `body` | body | [codersdk.UpdateForkChatRecallChatRequest](schemas.md#codersdkupdateforkchatrecallchatrequest) | true     | Request body |
+
+### Responses
+
+| Status | Meaning                                                         | Description | Schema |
+|--------|-----------------------------------------------------------------|-------------|--------|
+| 204    | [No Content](https://tools.ietf.org/html/rfc7231#section-6.3.5) | No Content  |        |
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 

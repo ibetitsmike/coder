@@ -4,9 +4,9 @@ This page documents the bash and `coder tool` turns of this fork's `main`.
 It is for a user who runs Coder Agents chats, or writes skills and agent instructions for them, and wants to know how a model calls tools in such a turn and what it sees when a call fails.
 Like the other pages in `docs/fork`, it isn't in `docs/manifest.json`.
 
-This mode isn't on yet.
-No server turns it on until fork issue #729 adds the switch, so every chat still gets the flat list of tools.
-The code and the prompt that this page describes are on `main` so that they can be tested before then.
+Every chat runs bash turns, except a computer-use chat, which keeps the flat list of tools.
+A step that a server from before this mode wrote with a flat tool call runs that call once with the flat tools, and the next step is a bash turn.
+Provider web search isn't offered in root chats or child chats, and there is no opt-out.
 
 ## What the model sees
 
@@ -18,9 +18,15 @@ In a bash turn, the model gets at most these tools:
 | `attach_file`                | Sends a workspace file to the user, or shows the model an image a command rendered.    |
 | The provider's computer tool | Stays a tool of its own when the provider runs one for the chat.                       |
 
+The `description` is the label of the call in the chat.
+For clients that don't know `bash`, such as an older mobile app, the server also sends it as `model_intent` in the call's `args`.
+The stored message and the model's view don't have that field.
+
 Every other tool the chat can use is a `coder tool` command that the model runs inside `bash`.
 The chat keeps the same tools as before: agent rules, plan mode, read-only agents and denied tools decide what `coder tool list` lists.
 The `execute` tool becomes `bash`, and its `run_in_background` becomes `async_after_ms` 0.
+When a model still calls `execute` or a listed tool by its own name, the call doesn't run and no hook fires.
+The error names the `bash` form to use instead.
 
 A few tools are not commands:
 
@@ -147,6 +153,15 @@ Input from `@file` or `--json -` needs a script, so it doesn't work there.
 When the workspace agent reports macOS or Windows, the model's guidance and the bash description say so before the first call.
 They ask for one `coder tool` command per bash call and show no `coder tool` inside a script, a pipe or `@file`.
 An agent that reports no platform keeps the usual guidance, and the bash result note still says why a script failed.
+
+## Hooks
+
+Tool use hooks see a bash call as an `execute` call with the same call ID.
+A bash call that names one tool, such as `coder tool read_file --path <file>`, also fires the hooks of that tool, under the tool's name and the same `tool_use_id`.
+So a hook gets two pre tool use events for one call.
+Key a decision on `tool_use_id` and `tool_name` together.
+A hook that keys on `tool_use_id` alone and answers the `execute` event with input meant for the tool breaks the rewrite, and the call fails closed: the turn ends with a hook failure and nothing runs.
+The tool calls that a script makes fire their own hooks, once per call.
 
 ## Failure recovery
 

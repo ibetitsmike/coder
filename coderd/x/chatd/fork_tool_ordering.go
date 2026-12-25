@@ -107,6 +107,7 @@ var forkToolDeclarations = map[string]forkToolDeclaration{
 	"read_chat_transcript": {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"search_chats":         {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"chat_history":         {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
+	recallToolName:         {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"notes":                {replay: forkReplayCallID, ordering: forkOrderSerial},
 	"new_context":          {replay: forkReplayIdempotent, ordering: forkOrderSerial},
 	"view_image":           {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},

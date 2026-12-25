@@ -21,6 +21,7 @@ import {
 } from "#/components/Tooltip/Tooltip";
 import { useClipboard } from "#/hooks/useClipboard";
 import { supportsCoderDesktop } from "#/utils/platform";
+import { ForkDashboardGuideMenuItem } from "../../ForkDashboardGuide/ForkDashboardGuide";
 import { SupportIcon } from "../SupportIcon";
 
 const CODER_DESKTOP_DOCS_URL = "https://coder.com/docs/user-guides/desktop";
@@ -132,6 +133,7 @@ export const UserDropdownContent: React.FC<UserDropdownContentProps> = ({
 					</Link>
 				</DropdownMenuItem>
 			)}
+			<ForkDashboardGuideMenuItem />
 			{trialCta}
 			<DropdownMenuSeparator />
 			<Tooltip>

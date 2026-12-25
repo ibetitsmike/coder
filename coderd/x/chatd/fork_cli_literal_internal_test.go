@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/xerrors"
 
+	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/agent/agentproc"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
@@ -327,6 +328,7 @@ func TestForkCLICancelLiteral(t *testing.T) {
 
 		_, err := cancel(ctx, f, `coder tool spawn_agent --prompt hi`)
 
+		require.ErrorIs(t, err, errForkCLILiteralNoCancel)
 		require.ErrorContains(t, err, "cannot be canceled on the agent")
 		require.Zero(t, f.agent.counts().cancels)
 	})
@@ -341,5 +343,34 @@ func TestForkCLICancelLiteral(t *testing.T) {
 
 		require.ErrorContains(t, err, "boom")
 		require.Zero(t, f.agent.counts().cancels)
+	})
+}
+
+// TestForkCLIQuietCancelError checks that the cancel of a literal call
+// whose tool cannot be canceled logs at debug level, and that any other
+// cancel error is left to the caller's warning.
+func TestForkCLIQuietCancelError(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	call := fantasy.ToolCallContent{ToolCallID: "call-1", ToolName: forkCLIBashToolName}
+
+	t.Run("NoCancel", func(t *testing.T) {
+		t.Parallel()
+		sink := testutil.NewFakeSink(t)
+		err := xerrors.Errorf("%q: %w", "builtin:spawn_agent", errForkCLILiteralNoCancel)
+
+		require.True(t, forkCLIQuietCancelError(ctx, sink.Logger(), call, err))
+		entries := sink.Entries()
+		require.Len(t, entries, 1)
+		require.Equal(t, slog.LevelDebug, entries[0].Level)
+		require.Equal(t, "literal call gets the default interrupt result", entries[0].Message)
+	})
+
+	t.Run("RealFailure", func(t *testing.T) {
+		t.Parallel()
+		sink := testutil.NewFakeSink(t)
+
+		require.False(t, forkCLIQuietCancelError(ctx, sink.Logger(), call, xerrors.New("the agent has no record of the finished literal call")))
+		require.Empty(t, sink.Entries())
 	})
 }

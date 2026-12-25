@@ -104,7 +104,7 @@ const ChatQuestionAnswerPrefix = "Answer to ask_user_question call "
 // ChatSecretAnswerReport is the body of every secret question-answer part. The
 // server defines it, so no caller text reaches a secret part.
 func ChatSecretAnswerReport(toolCallID string) string {
-	return "The user gave a secret answer. Write {{secret:" + toolCallID + "}} where the value belongs in execute, write_file or edit_files input."
+	return "The user gave a secret answer. Write {{secret:" + toolCallID + "}} where the value belongs in bash or execute, write_file or edit_files input."
 }
 
 // ChatSecretAnswerDeclineReport is the body of the question-answer part that
