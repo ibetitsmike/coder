@@ -90,6 +90,11 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 			httpmw.ExtractWorkspaceParam(api.Database),
 		).Get("/workspaces/{workspace}/active-chats", api.forkWorkspaceActiveChats)
 
+		r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkDashboardGuide),
+			httpmw.ExtractOrganizationParam(api.Database),
+		).Post("/organizations/{organization}/dashboard-guide/ask", api.postForkDashboardGuideAsk)
+
 		r.NotFound(func(rw http.ResponseWriter, _ *http.Request) {
 			httpapi.RouteNotFound(rw)
 		})
@@ -109,6 +114,13 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 		)
 		orgTokenBudget.Get("/organizations/{organization}/token-budget", api.forkOrganizationTokenBudget)
 		orgTokenBudget.Put("/organizations/{organization}/token-budget", api.updateForkOrganizationTokenBudget)
+
+		orgModelPreferences := r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkModelPreferences),
+			httpmw.ExtractOrganizationParam(api.Database),
+		)
+		orgModelPreferences.Get("/organizations/{organization}/model-preferences", api.forkChatModelPreferences)
+		orgModelPreferences.Put("/organizations/{organization}/model-preferences/{model}", api.putForkChatModelPreference)
 
 		orgAgentDefinitions := r.With(
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkAgentDefinitions),

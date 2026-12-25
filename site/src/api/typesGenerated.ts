@@ -3860,6 +3860,28 @@ export interface ChatModelOverridesResponse {
 	readonly overrides: readonly ChatModelOverrideResponse[];
 }
 
+// From codersdk/fork_model_preferences.go
+/**
+ * ChatModelPreference is the stored preference of the caller for one model.
+ */
+export interface ChatModelPreference {
+	readonly model_id: string;
+	/**
+	 * Preference is favorite or hidden. The API never returns default,
+	 * because a model without a preference has no entry.
+	 */
+	readonly preference: ChatModelPreferenceValue;
+}
+
+// From codersdk/fork_model_preferences.go
+export type ChatModelPreferenceValue = "default" | "favorite" | "hidden";
+
+export const ChatModelPreferenceValues: ChatModelPreferenceValue[] = [
+	"default",
+	"favorite",
+	"hidden",
+];
+
 // From codersdk/chats.go
 /**
  * ChatModelProviderDescriptor is the redacted view of an AI provider carried
@@ -6979,9 +7001,11 @@ export type Experiment =
 	| "fork-context-cache"
 	| "fork-context-hash-rows"
 	| "fork-cursor-skills"
+	| "fork-dashboard-guide"
 	| "fork-family-messages"
 	| "fork-html-attachments"
 	| "fork-mcp-schema-compat"
+	| "fork-model-preferences"
 	| "fork-nested-subagents"
 	| "fork-pinned-skills"
 	| "fork-plugin-packs"
@@ -7085,9 +7109,11 @@ export const Experiments: Experiment[] = [
 	"fork-context-cache",
 	"fork-context-hash-rows",
 	"fork-cursor-skills",
+	"fork-dashboard-guide",
 	"fork-family-messages",
 	"fork-html-attachments",
 	"fork-mcp-schema-compat",
+	"fork-model-preferences",
 	"fork-nested-subagents",
 	"fork-pinned-skills",
 	"fork-plugin-packs",
@@ -8234,6 +8260,44 @@ export interface ForkChatFamilyCapacity {
 	 */
 	readonly waiting_for_capacity: readonly string[];
 }
+
+// From codersdk/fork_dashboard_guide.go
+/**
+ * ForkDashboardGuideAskRequest is a how-to question about the dashboard.
+ */
+export interface ForkDashboardGuideAskRequest {
+	readonly question: string;
+}
+
+// From codersdk/fork_dashboard_guide.go
+/**
+ * ForkDashboardGuideAskResponse answers a dashboard guide question.
+ */
+export interface ForkDashboardGuideAskResponse {
+	readonly answer: string;
+	/**
+	 * GuideID is the catalog guide for the answer, or empty when none fits.
+	 */
+	readonly guide_id?: ForkDashboardGuideID;
+}
+
+// From codersdk/fork_dashboard_guide.go
+export type ForkDashboardGuideID =
+	| "add_mcp_server"
+	| "create_workspace"
+	| "start_chat";
+
+export const ForkDashboardGuideIDs: ForkDashboardGuideID[] = [
+	"add_mcp_server",
+	"create_workspace",
+	"start_chat",
+];
+
+// From codersdk/fork_dashboard_guide.go
+/**
+ * ForkDashboardGuideMaxQuestionRunes is the longest question the guide takes.
+ */
+export const ForkDashboardGuideMaxQuestionRunes = 2000;
 
 // From codersdk/fork_plugin_pack_enablement.go
 /**
@@ -13919,6 +13983,15 @@ export interface UpdateChatModelACLRequest {
 export interface UpdateChatModelOverrideRequest {
 	readonly model_config_id: string;
 	readonly reasoning_effort?: string;
+}
+
+// From codersdk/fork_model_preferences.go
+/**
+ * UpdateChatModelPreferenceRequest sets the caller's preference for one
+ * model.
+ */
+export interface UpdateChatModelPreferenceRequest {
+	readonly preference: ChatModelPreferenceValue;
 }
 
 // From codersdk/chats.go

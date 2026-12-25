@@ -126,6 +126,9 @@ type Querier interface {
 	DeleteChatPluginPack(ctx context.Context, arg DeleteChatPluginPackParams) error
 	DeleteChatSecretAnswer(ctx context.Context, arg DeleteChatSecretAnswerParams) error
 	DeleteChatSubagentMessagesBefore(ctx context.Context, arg DeleteChatSubagentMessagesBeforeParams) error
+	// Restores a model to the default display. Deleting a missing row deletes
+	// nothing.
+	DeleteChatUserModelPreference(ctx context.Context, arg DeleteChatUserModelPreferenceParams) error
 	// Deletes a batch of the link codes past their expiry, on the database clock
 	// that ConsumePluginLinkCode checks. A code nobody entered stays until then.
 	DeleteExpiredPluginLinkCodes(ctx context.Context, limitCount int32) (int64, error)
@@ -234,6 +237,10 @@ type Querier interface {
 	// The depth guard stops the walk if a cycle ever appears in the hierarchy.
 	GetChatSubtreeIDs(ctx context.Context, rootID uuid.UUID) ([]GetChatSubtreeIDsRow, error)
 	GetChatTodosByChatID(ctx context.Context, chatID uuid.UUID) (ChatTodo, error)
+	// Lists the model preferences of a user in one organization. It does not
+	// check that the user may still use each model; the caller filters by the
+	// models that the user can read.
+	GetChatUserModelPreferences(ctx context.Context, arg GetChatUserModelPreferencesParams) ([]ChatUserModelPreference, error)
 	// Returns the record of a notify_user call by its tool-call ID, so a replay
 	// of the call finds what the first run did.
 	GetChatUserNotificationByToolCallID(ctx context.Context, toolCallID uuid.UUID) (ChatUserNotification, error)
@@ -691,6 +698,9 @@ type Querier interface {
 	UpsertChatOrganizationTokenBudget(ctx context.Context, arg UpsertChatOrganizationTokenBudgetParams) (ChatOrganizationTokenBudget, error)
 	UpsertChatOrganizationWakeupCaps(ctx context.Context, arg UpsertChatOrganizationWakeupCapsParams) (ChatOrganizationWakeupCap, error)
 	UpsertChatTodos(ctx context.Context, arg UpsertChatTodosParams) (ChatTodo, error)
+	// The model must belong to the organization, or the foreign key rejects the
+	// row.
+	UpsertChatUserModelPreference(ctx context.Context, arg UpsertChatUserModelPreferenceParams) (ChatUserModelPreference, error)
 	UpsertPluginPackSources(ctx context.Context, arg UpsertPluginPackSourcesParams) (PluginPackSource, error)
 	// Relinking an external identity to another user clears the active chat so
 	// replies never reach a chat the new user does not own.
