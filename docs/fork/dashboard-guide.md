@@ -54,7 +54,8 @@ Leaving the guide's pages or closing the panel removes the outline.
 ## Confirm an action
 
 `POST /api/v2/chats/fork/organizations/{organization}/dashboard-guide/confirm` checks and records that the user confirmed one guide action and its exact target.
-It takes no action. The dashboard then takes the action through its usual endpoint, which checks permissions again and writes its own audit entry for the action.
+It takes no action.
+The dashboard then takes the action through its usual endpoint, which checks permissions again and writes its own audit entry for the action.
 It answers 204 when the user may take the action now, and 403 when the user may not.
 
 | `guide_id`         | Target                                          | What the server checks                                                                     |
@@ -76,10 +77,12 @@ As in chat creation, a site owner who is not a member of the organization gets 4
 Each confirmation of a catalog guide, allowed, denied or invalid, writes an audit entry for the organization.
 Its additional fields hold `fork_resource` `dashboard_guide_confirmation`, the guide ID as `operation`, the target name as `resource_name` and, in `details`, `executed` `false` and the template or the server URL origin.
 A name enters the entry only after it passed validation, so a refused name stays out of the audit log.
-The entry never means the action ran. Look for the action's own audit entry, such as the workspace build or the MCP server configuration, to see whether it ran.
+The entry never means the action ran.
+Look for the action's own audit entry, such as the workspace build or the MCP server configuration, to see whether it ran.
 The request takes no form values such as parameters, headers or tokens.
 The path, query and fragment of a server URL can carry a secret, so the audit keeps only its scheme, host and port.
-The MCP server endpoint audits the whole URL it adds. The URL rule above keeps secrets out of that entry.
+The MCP server endpoint audits the whole URL it adds.
+The URL rule above keeps secrets out of that entry.
 
 ### Limits
 
