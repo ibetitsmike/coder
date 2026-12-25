@@ -8278,6 +8278,21 @@ export interface ForkComputeBinding {
 
 // From codersdk/fork_compute.go
 /**
+ * ForkComputeBindingRequest grants one operation to an organization member.
+ * TaskID and RunnerKeyID limit the grant to the current turn of a chat.
+ */
+export interface ForkComputeBindingRequest {
+	readonly instance_id: string;
+	readonly consumer: string;
+	readonly operation: string;
+	readonly scope: string;
+	readonly expires_at: string;
+	readonly task_id?: string;
+	readonly runner_key_id?: string;
+}
+
+// From codersdk/fork_compute.go
+/**
  * ForkComputeInstance excludes adapter settings and execution proofs.
  */
 export interface ForkComputeInstance extends ForkComputeObservation {
@@ -8297,12 +8312,30 @@ export interface ForkComputeInstance extends ForkComputeObservation {
 
 // From codersdk/fork_compute.go
 /**
+ * ForkComputeInstanceRequest connects an instance to an approved profile
+ * version. ID reconnects a disconnected instance and is otherwise omitted.
+ */
+export interface ForkComputeInstanceRequest {
+	readonly id?: string;
+	readonly name: string;
+	readonly profile: string;
+	readonly version: number;
+	readonly settings: Record<string, string>;
+}
+
+// From codersdk/fork_compute.go
+/**
  * ForkComputeInventory includes external instances only on the first page.
  */
 export interface ForkComputeInventory {
 	readonly can_manage: boolean;
 	readonly instances: readonly ForkComputeInstance[];
 	readonly workspace_count: number;
+	/**
+	 * Profiles and Types are empty unless the caller can manage compute.
+	 */
+	readonly profiles: readonly ForkComputeProfile[];
+	readonly types: readonly string[];
 }
 
 // From codersdk/fork_compute.go
@@ -8321,6 +8354,28 @@ export interface ForkComputeObservation {
 	 * Cost is measured in millionths of a US dollar. Omitted cost is unknown.
 	 */
 	readonly cost?: number;
+}
+
+// From codersdk/fork_compute.go
+/**
+ * ForkComputeProfile is an approved, immutable adapter configuration version.
+ * Its settings are not returned.
+ */
+export interface ForkComputeProfile {
+	readonly name: string;
+	readonly version: number;
+	readonly type: string;
+	readonly operator: string;
+	readonly limits: string;
+}
+
+// From codersdk/fork_compute.go
+/**
+ * ForkComputeProfileRequest approves a profile version. Settings depend on the
+ * type and must not contain credentials.
+ */
+export interface ForkComputeProfileRequest extends ForkComputeProfile {
+	readonly settings: Record<string, string>;
 }
 
 // From codersdk/fork_dashboard_guide.go

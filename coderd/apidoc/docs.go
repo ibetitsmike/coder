@@ -13999,7 +13999,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/coderd.computeBindingRequest"
+                            "$ref": "#/definitions/codersdk.ForkComputeBindingRequest"
                         }
                     }
                 ],
@@ -14148,7 +14148,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/forkcompute.Instance"
+                            "$ref": "#/definitions/codersdk.ForkComputeInstanceRequest"
                         }
                     }
                 ],
@@ -14337,7 +14337,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/forkcompute.Profile"
+                            "$ref": "#/definitions/codersdk.ForkComputeProfileRequest"
                         }
                     }
                 ],
@@ -25631,38 +25631,6 @@ const docTemplate = `{
                 "type": "string"
             }
         },
-        "coderd.computeBindingRequest": {
-            "type": "object",
-            "properties": {
-                "consumer": {
-                    "type": "string"
-                },
-                "expires_at": {
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "id": {
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "instance_id": {
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "operation": {
-                    "type": "string"
-                },
-                "runner_key_id": {
-                    "type": "string"
-                },
-                "scope": {
-                    "type": "string"
-                },
-                "task_id": {
-                    "type": "string"
-                }
-            }
-        },
         "coderd.cspViolation": {
             "type": "object",
             "properties": {
@@ -34520,6 +34488,35 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ForkComputeBindingRequest": {
+            "type": "object",
+            "properties": {
+                "consumer": {
+                    "type": "string"
+                },
+                "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "instance_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "operation": {
+                    "type": "string"
+                },
+                "runner_key_id": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "task_id": {
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
         "codersdk.ForkComputeInstance": {
             "type": "object",
             "properties": {
@@ -34583,6 +34580,27 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ForkComputeInstanceRequest": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "profile": {
+                    "type": "string"
+                },
+                "settings": {
+                    "type": "object"
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
         "codersdk.ForkComputeInventory": {
             "type": "object",
             "properties": {
@@ -34595,7 +34613,63 @@ const docTemplate = `{
                         "$ref": "#/definitions/codersdk.ForkComputeInstance"
                     }
                 },
+                "profiles": {
+                    "description": "Profiles and Types are empty unless the caller can manage compute.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/codersdk.ForkComputeProfile"
+                    }
+                },
+                "types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "workspace_count": {
+                    "type": "integer"
+                }
+            }
+        },
+        "codersdk.ForkComputeProfile": {
+            "type": "object",
+            "properties": {
+                "limits": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "operator": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "codersdk.ForkComputeProfileRequest": {
+            "type": "object",
+            "properties": {
+                "limits": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "operator": {
+                    "type": "string"
+                },
+                "settings": {
+                    "type": "object"
+                },
+                "type": {
+                    "type": "string"
+                },
+                "version": {
                     "type": "integer"
                 }
             }
@@ -45535,55 +45609,6 @@ const docTemplate = `{
                 },
                 "request_id": {
                     "type": "string"
-                }
-            }
-        },
-        "forkcompute.Instance": {
-            "type": "object",
-            "properties": {
-                "id": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "organization_id": {
-                    "type": "string"
-                },
-                "profile": {
-                    "type": "string"
-                },
-                "settings": {
-                    "type": "object"
-                },
-                "version": {
-                    "type": "integer"
-                }
-            }
-        },
-        "forkcompute.Profile": {
-            "type": "object",
-            "properties": {
-                "limits": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "operator": {
-                    "type": "string"
-                },
-                "organization_id": {
-                    "type": "string"
-                },
-                "settings": {
-                    "type": "object"
-                },
-                "type": {
-                    "type": "string"
-                },
-                "version": {
-                    "type": "integer"
                 }
             }
         },

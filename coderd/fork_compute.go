@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -230,8 +232,18 @@ func (c computeAPI) inventory(w http.ResponseWriter, r *http.Request, s *compute
 			Operations:             []string{}, Bindings: []forkcompute.Binding{},
 		})
 	}
+	profiles, types := []codersdk.ForkComputeProfile{}, []string{}
+	if s.admin {
+		types = slices.Sorted(maps.Keys(c.adapters))
+		for _, p := range s.catalog.Profiles {
+			profiles = append(profiles, codersdk.ForkComputeProfile{
+				Name: p.Name, Version: p.Version, Type: p.Type, Operator: p.Operator, Limits: p.Limits,
+			})
+		}
+	}
 	httpapi.Write(r.Context(), w, http.StatusOK, codersdk.ForkComputeInventory{
 		CanManage: s.admin, Instances: items, WorkspaceCount: rows[0].Count,
+		Profiles: profiles, Types: types,
 	})
 }
 
@@ -242,16 +254,19 @@ func (c computeAPI) inventory(w http.ResponseWriter, r *http.Request, s *compute
 // @Tags Organizations
 // @Accept json
 // @Param organization path string true "Organization ID or name"
-// @Param request body forkcompute.Profile true "Profile"
+// @Param request body codersdk.ForkComputeProfileRequest true "Profile"
 // @Success 204
 // @Router /api/v2/organizations/{organization}/compute/profiles [post]
 // @x-apidocgen {"skip": true}
 func (c computeAPI) approve(w http.ResponseWriter, r *http.Request, s *computeSession) {
-	var p forkcompute.Profile
-	if !computeRead(w, r, &p) {
+	var req codersdk.ForkComputeProfileRequest
+	if !computeRead(w, r, &req) {
 		return
 	}
-	p.OrganizationID = s.org
+	p := forkcompute.Profile{
+		OrganizationID: s.org, Name: req.Name, Version: req.Version, Type: req.Type,
+		Operator: req.Operator, Limits: req.Limits, Settings: req.Settings,
+	}
 	if s.catalog.Approve(c.adapters, p) != nil {
 		http.Error(w, "invalid or duplicate profile", 400)
 		return
@@ -267,16 +282,19 @@ func (c computeAPI) approve(w http.ResponseWriter, r *http.Request, s *computeSe
 // @Accept json
 // @Produce json
 // @Param organization path string true "Organization ID or name"
-// @Param request body forkcompute.Instance true "Instance"
+// @Param request body codersdk.ForkComputeInstanceRequest true "Instance"
 // @Success 201 {object} map[string]string
 // @Router /api/v2/organizations/{organization}/compute/instances [post]
 // @x-apidocgen {"skip": true}
 func (c computeAPI) connect(w http.ResponseWriter, r *http.Request, s *computeSession) {
-	var i forkcompute.Instance
-	if !computeRead(w, r, &i) {
+	var req codersdk.ForkComputeInstanceRequest
+	if !computeRead(w, r, &req) {
 		return
 	}
-	i.OrganizationID = s.org
+	i := forkcompute.Instance{
+		ID: req.ID, OrganizationID: s.org, Name: req.Name,
+		Profile: req.Profile, Version: req.Version, Settings: req.Settings,
+	}
 	if i.ID == uuid.Nil {
 		i.ID = uuid.New()
 	} else if !s.catalog.Frozen[i.ID] {
@@ -357,12 +375,6 @@ func (c computeAPI) probe(w http.ResponseWriter, r *http.Request, s *computeSess
 	c.save(w, r, s, nil)
 }
 
-type computeBindingRequest struct {
-	forkcompute.Binding
-	TaskID      uuid.UUID `json:"task_id,omitempty"`
-	RunnerKeyID string    `json:"runner_key_id,omitempty"`
-}
-
 func (c computeAPI) membership(ctx context.Context, org, user uuid.UUID) (string, bool) {
 	if user == uuid.Nil {
 		return "", false
@@ -378,11 +390,18 @@ func (c computeAPI) membership(ctx context.Context, org, user uuid.UUID) (string
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprint(m.CreatedAt.UnixMicro(), m.UpdatedAt.UnixMicro(), m.Roles, rows[0].GlobalRoles)))), rows[0].IsServiceAccount
 }
 
-// A task grant is valid only for the chat turn pinned at delegation.
+// A task grant is valid only for the chat turn pinned at delegation. One runner
+// can process several turns, and another runner can restart a turn, so a turn is
+// identified by both its runner and the user message that started it.
 func (c computeAPI) turn(ctx context.Context, org, task uuid.UUID) string {
 	//nolint:gocritic // Resolve only the execution's identity, before assuming its owner.
 	chat, err := c.Database.GetChatByID(dbauthz.AsSystemRestricted(ctx), task)
-	if err != nil || chat.OrganizationID != org || chat.Archived || chat.Status != database.ChatStatusRunning || !chat.StartedAt.Valid || !chat.WorkerID.Valid {
+	if err != nil || chat.OrganizationID != org || chat.Archived || chat.Status != database.ChatStatusRunning || !chat.WorkerID.Valid || !chat.RunnerID.Valid {
+		return ""
+	}
+	//nolint:gocritic // The delegated user's read access to this chat is checked below.
+	start, err := c.Database.GetChatTurnStartID(dbauthz.AsSystemRestricted(ctx), database.GetChatTurnStartIDParams{ChatID: task, MessageID: math.MaxInt64})
+	if err != nil {
 		return ""
 	}
 	actor, status, err := httpmw.UserRBACSubject(ctx, c.Database, chat.OwnerID, rbac.ScopeAll)
@@ -394,7 +413,7 @@ func (c computeAPI) turn(ctx context.Context, org, task uuid.UUID) string {
 	if stamp == "" {
 		return ""
 	}
-	return fmt.Sprintf("%s:%s:%d:%s", chat.OwnerID, chat.WorkerID.UUID, chat.StartedAt.Time.UnixMicro(), stamp)
+	return fmt.Sprintf("%s:%s:%d:%s", chat.OwnerID, chat.RunnerID.UUID, start, stamp)
 }
 
 func (c computeAPI) check(ctx context.Context, s *computeSession) func(forkcompute.Delegation) bool {
@@ -427,12 +446,12 @@ func (c computeAPI) check(ctx context.Context, s *computeSession) func(forkcompu
 // @Accept json
 // @Produce json
 // @Param organization path string true "Organization ID or name"
-// @Param request body computeBindingRequest true "Grant"
+// @Param request body codersdk.ForkComputeBindingRequest true "Grant"
 // @Success 201 {object} codersdk.ForkComputeBinding
 // @Router /api/v2/organizations/{organization}/compute/bindings [post]
 // @x-apidocgen {"skip": true}
 func (c computeAPI) bind(w http.ResponseWriter, r *http.Request, s *computeSession) {
-	var req computeBindingRequest
+	var req codersdk.ForkComputeBindingRequest
 	if !computeRead(w, r, &req) {
 		return
 	}
@@ -442,9 +461,13 @@ func (c computeAPI) bind(w http.ResponseWriter, r *http.Request, s *computeSessi
 		return
 	}
 	stamp, service := c.membership(r.Context(), s.org, user)
-	d := forkcompute.Delegation{Binding: req.Binding, Membership: stamp, TaskID: req.TaskID, RunnerKeyID: req.RunnerKeyID}
-	d.ID = uuid.New()
-	d.Consumer = user.String()
+	d := forkcompute.Delegation{
+		Binding: forkcompute.Binding{
+			ID: uuid.New(), InstanceID: req.InstanceID, Consumer: user.String(),
+			Operation: req.Operation, Scope: req.Scope, ExpiresAt: req.ExpiresAt,
+		},
+		Membership: stamp, TaskID: req.TaskID, RunnerKeyID: req.RunnerKeyID,
+	}
 	if d.TaskID != uuid.Nil {
 		if !service || d.RunnerKeyID == "" {
 			httpapi.Forbidden(w)

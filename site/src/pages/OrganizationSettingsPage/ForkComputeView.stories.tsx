@@ -1,32 +1,46 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { fn, userEvent, within } from "storybook/test";
+import { fn, screen, spyOn, userEvent, within } from "storybook/test";
+import { API } from "#/api/api";
 import { OrganizationSettingsContext } from "#/modules/management/OrganizationSettingsLayout";
-import { mockApiError } from "#/testHelpers/entities";
 import {
-	MockComputeApp,
+	MockOrganization,
+	MockOrganizationMember,
+	MockOrganizationMember2,
+	mockApiError,
+} from "#/testHelpers/entities";
+import {
 	MockComputeGit,
+	MockComputeInventory,
+	MockComputeProfile,
 	MockComputeWorkspace,
+	MockDisconnectedComputeInventory,
 } from "#/testHelpers/forkCompute";
 import { withDashboardProvider } from "#/testHelpers/storybook";
 import ForkComputePage from "./ForkComputePage";
 import { ForkComputeView } from "./ForkComputeView";
 
+const mockConsumer = {
+	...MockOrganizationMember,
+	user_id: MockComputeGit.bindings[0].consumer,
+};
+
 const meta = {
 	title: "pages/OrganizationSettingsPage/Compute",
 	component: ForkComputeView,
 	args: {
-		inventory: {
-			can_manage: true,
-			workspace_count: 1,
-			instances: [MockComputeGit, MockComputeApp, MockComputeWorkspace],
-		},
+		organizationId: MockOrganization.id,
+		inventory: MockComputeInventory,
+		members: [mockConsumer, MockOrganizationMember2],
+		membersError: undefined,
+		onRetryMembers: fn(),
 		page: 1,
 		onPageChange: fn(),
 		pending: false,
 		error: null,
 		onProbe: fn(),
 		onRevoke: fn(),
+		onDisconnect: fn(),
 	},
 } satisfies Meta<typeof ForkComputeView>;
 export default meta;
@@ -42,15 +56,22 @@ export const Mobile: Story = {
 export const ReadOnly: Story = {
 	args: {
 		inventory: {
+			...MockComputeInventory,
 			can_manage: false,
+			profiles: [],
+			types: [],
 			workspace_count: 0,
 			instances: [mockReadOnlyGit],
 		},
 	},
 };
-export const Empty: Story = {
-	args: { inventory: { can_manage: true, workspace_count: 0, instances: [] } },
+const mockEmptyInventory = {
+	...MockComputeInventory,
+	workspace_count: 0,
+	instances: [],
+	profiles: [],
 };
+export const Empty: Story = { args: { inventory: mockEmptyInventory } };
 export const Loading: Story = { args: { inventory: undefined } };
 export const ErrorState: Story = {
 	args: {
@@ -86,7 +107,7 @@ const mockUnavailableGit = {
 export const UnavailableAdapter: Story = {
 	args: {
 		inventory: {
-			can_manage: true,
+			...MockComputeInventory,
 			workspace_count: 0,
 			instances: [mockUnavailableGit],
 		},
@@ -109,19 +130,21 @@ const mockLongScopeGit = {
 	})),
 };
 
+const openDialog =
+	(name: string | RegExp): Story["play"] =>
+	async ({ canvasElement }) => {
+		await userEvent.click(within(canvasElement).getByRole("button", { name }));
+	};
+
 export const RevokeBinding: Story = {
 	args: {
 		inventory: {
-			can_manage: true,
+			...MockComputeInventory,
 			workspace_count: 0,
 			instances: [mockLongScopeGit],
 		},
 	},
-	play: async ({ canvasElement }) => {
-		await userEvent.click(
-			within(canvasElement).getByRole("button", { name: /Revoke/ }),
-		);
-	},
+	play: openDialog(/Revoke/),
 };
 
 export const StaleRevoke: Story = {
@@ -144,7 +167,7 @@ export const WorkspacePage: Story = {
 	args: {
 		page: 2,
 		inventory: {
-			can_manage: true,
+			...MockComputeInventory,
 			workspace_count: 51,
 			instances: [MockComputeWorkspace],
 		},
@@ -154,6 +177,102 @@ export const WorkspacePage: Story = {
 export const EmptiedWorkspacePage: Story = {
 	args: {
 		page: 2,
-		inventory: { can_manage: true, workspace_count: 50, instances: [] },
+		inventory: {
+			...MockComputeInventory,
+			workspace_count: 50,
+			instances: [],
+		},
 	},
+};
+
+export const ApproveProfile: Story = {
+	play: openDialog("Approve profile"),
+};
+
+export const ConnectResource: Story = {
+	play: openDialog("Connect resource"),
+};
+
+export const ConnectWithoutProfiles: Story = {
+	args: { inventory: mockEmptyInventory },
+	play: openDialog("Connect resource"),
+};
+
+export const GrantAccess: Story = {
+	play: openDialog("Grant access to engineering"),
+};
+
+export const DisconnectResource: Story = {
+	play: openDialog("Disconnect engineering"),
+};
+
+export const Reconnect: Story = {
+	args: {
+		inventory: {
+			...MockDisconnectedComputeInventory,
+			profiles: [MockComputeProfile, { ...MockComputeProfile, version: 4 }],
+		},
+	},
+	play: openDialog("Reconnect engineering"),
+};
+
+export const ReconnectWithoutHigherVersion: Story = {
+	args: { inventory: MockDisconnectedComputeInventory },
+	play: openDialog("Reconnect engineering"),
+};
+
+export const LoadingMembers: Story = {
+	args: { members: undefined },
+	play: async (context) => {
+		await openDialog("Grant access to engineering")?.(context);
+		await userEvent.click(
+			await screen.findByRole("button", { name: /^Member/ }),
+		);
+	},
+};
+
+export const MembersFailed: Story = {
+	args: {
+		members: undefined,
+		membersError: mockApiError({ message: "Could not reach the database." }),
+	},
+	play: openDialog("Grant access to engineering"),
+};
+
+const submitProfile =
+	(version: string, settings?: string): Story["play"] =>
+	async (context) => {
+		await openDialog("Approve profile")?.(context);
+		const dialog = within(await screen.findByRole("dialog"));
+		await userEvent.type(dialog.getByLabelText(/Name/), "regional");
+		await userEvent.clear(dialog.getByLabelText(/Version/));
+		await userEvent.type(dialog.getByLabelText(/Version/), version);
+		await userEvent.type(dialog.getByLabelText(/Operator/), "platform");
+		if (settings) {
+			await userEvent.clear(dialog.getByLabelText(/Settings/));
+			await userEvent.type(dialog.getByLabelText(/Settings/), settings);
+		}
+		await userEvent.click(dialog.getByRole("button", { name: "Approve" }));
+	};
+
+export const InvalidProfile: Story = {
+	play: submitProfile("3", "not JSON"),
+};
+
+export const ApprovingProfile: Story = {
+	beforeEach: () => {
+		spyOn(API.getAxiosInstance(), "post").mockReturnValue(
+			new Promise(() => {}),
+		);
+	},
+	play: submitProfile("4"),
+};
+
+export const RejectedProfile: Story = {
+	beforeEach: () => {
+		spyOn(API.getAxiosInstance(), "post").mockRejectedValue(
+			mockApiError({ status: 400, message: "" }),
+		);
+	},
+	play: submitProfile("4"),
 };

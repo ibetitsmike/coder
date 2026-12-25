@@ -13,7 +13,10 @@ Back up each target and the Coder database separately. A registry backup must in
 
 ## Connect and delegate
 
-Use a Coder session over HTTPS. The paths below are relative to `/api/v2/organizations/{organization}/compute`.
+Administrators can do this in **Organization settings > Compute**: approve a profile, connect a resource, grant access, revoke it, and disconnect or reconnect a resource.
+Creating Git repositories, uploading and publishing modules, and task grants need the API.
+
+For the API, use a Coder session over HTTPS. The paths below are relative to `/api/v2/organizations/{organization}/compute`.
 Management requires current membership and organization update permission.
 Execution requires an unrestricted session or API token (`coder:all` and `*:*`), including for isolated runners. A binding does not extend a restricted token.
 A concurrent catalog edit returns `409`. Reload inventory before retrying.
@@ -48,8 +51,10 @@ A concurrent catalog edit returns `409`. Reload inventory before retrying.
    ```
 
    Use a dedicated organization service account for a workload. For a task, use a new isolated runner and a dedicated service-account API token for that execution only.
+   Service accounts require a Premium license. Task grants accept only a service account.
    Include `task_id` (active chat UUID) and `runner_key_id` (public token ID) in the administrator's binding request.
-   Coder resolves the task owner, worker and start time. A different token, a completed or restarted turn, or a changed membership cannot renew access.
+   Coder resolves the task owner, its current runner and the user message that started the turn. A different token, a completed or restarted turn, or a changed membership cannot renew access.
+   A user message delivered while the turn runs also ends the grant. Create a new one for the rest of the turn.
    Keep the token in the runner, never in a shared workspace. Destroy it after the turn. A binding without these fields is an identity grant, not proof of task isolation.
 4. `GET` the base path to list authorized instances and operations. Workspace entries come from the existing workspace query.
    `limit` controls workspace page size (default and maximum 50). Advance `offset` by the page size until you reach `workspace_count`. Only the first page includes external instances.

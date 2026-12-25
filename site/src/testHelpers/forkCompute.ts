@@ -1,4 +1,8 @@
-import type { ForkComputeInstance } from "#/api/typesGenerated";
+import type {
+	ForkComputeInstance,
+	ForkComputeInventory,
+	ForkComputeProfile,
+} from "#/api/typesGenerated";
 
 const gitInstanceId = "872f1712-5de4-43f5-ad52-e0f2e5b04b68";
 
@@ -30,7 +34,7 @@ export const MockComputeGit: ForkComputeInstance = {
 };
 
 /** A metered app with no consumer bindings. */
-export const MockComputeApp: ForkComputeInstance = {
+const MockComputeApp: ForkComputeInstance = {
 	...MockComputeGit,
 	id: "ae6a7828-01f8-4034-b64d-4d7302c48c65",
 	name: "orders-api",
@@ -58,4 +62,41 @@ export const MockComputeWorkspace: ForkComputeInstance = {
 	health: "unknown",
 	operations: [],
 	bindings: [],
+};
+
+/** The approved version that MockComputeGit uses. */
+export const MockComputeProfile: ForkComputeProfile = {
+	name: "regional",
+	version: 3,
+	type: "git/v1",
+	operator: "infrastructure",
+	limits: "10 GB storage",
+};
+
+/** An administrator's inventory with Git, app and workspace instances. */
+export const MockComputeInventory: ForkComputeInventory = {
+	can_manage: true,
+	workspace_count: 1,
+	instances: [MockComputeGit, MockComputeApp, MockComputeWorkspace],
+	profiles: [
+		MockComputeProfile,
+		{
+			name: "private-app",
+			version: 3,
+			type: "server-app/v1",
+			operator: "infrastructure",
+			limits: "10 GB storage",
+		},
+	],
+	types: ["git/v1", "server-app/v1", "static-site/v1", "terraform-modules/v1"],
+};
+
+/** The Git instance after a disconnect, before a higher version is approved. */
+export const MockDisconnectedComputeInventory: ForkComputeInventory = {
+	...MockComputeInventory,
+	workspace_count: 0,
+	instances: [
+		{ ...MockComputeGit, health: "disconnected", operations: [], bindings: [] },
+	],
+	profiles: [MockComputeProfile],
 };

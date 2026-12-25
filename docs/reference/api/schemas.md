@@ -242,34 +242,6 @@ title: Schemas
 |------------------|--------|----------|--------------|-------------|
 | `[any property]` | string | false    |              |             |
 
-## coderd.computeBindingRequest
-
-```json
-{
-  "consumer": "string",
-  "expires_at": "2019-08-24T14:15:22Z",
-  "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
-  "instance_id": "06587974-2dbe-4e10-8bf9-38cce0f5a366",
-  "operation": "string",
-  "runner_key_id": "string",
-  "scope": "string",
-  "task_id": "string"
-}
-```
-
-### Properties
-
-| Name            | Type   | Required | Restrictions | Description |
-|-----------------|--------|----------|--------------|-------------|
-| `consumer`      | string | false    |              |             |
-| `expires_at`    | string | false    |              |             |
-| `id`            | string | false    |              |             |
-| `instance_id`   | string | false    |              |             |
-| `operation`     | string | false    |              |             |
-| `runner_key_id` | string | false    |              |             |
-| `scope`         | string | false    |              |             |
-| `task_id`       | string | false    |              |             |
-
 ## coderd.cspViolation
 
 ```json
@@ -12106,6 +12078,32 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `operation`   | string | false    |              |             |
 | `scope`       | string | false    |              |             |
 
+## codersdk.ForkComputeBindingRequest
+
+```json
+{
+  "consumer": "string",
+  "expires_at": "2019-08-24T14:15:22Z",
+  "instance_id": "06587974-2dbe-4e10-8bf9-38cce0f5a366",
+  "operation": "string",
+  "runner_key_id": "string",
+  "scope": "string",
+  "task_id": "736fde4d-9029-4915-8189-01353d6982cb"
+}
+```
+
+### Properties
+
+| Name            | Type   | Required | Restrictions | Description |
+|-----------------|--------|----------|--------------|-------------|
+| `consumer`      | string | false    |              |             |
+| `expires_at`    | string | false    |              |             |
+| `instance_id`   | string | false    |              |             |
+| `operation`     | string | false    |              |             |
+| `runner_key_id` | string | false    |              |             |
+| `scope`         | string | false    |              |             |
+| `task_id`       | string | false    |              |             |
+
 ## codersdk.ForkComputeInstance
 
 ```json
@@ -12161,6 +12159,28 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `usage`       | integer                                                             | false    |              | Usage is measured in bytes. An omitted value means unreported usage.    |
 | `version`     | integer                                                             | false    |              |                                                                         |
 
+## codersdk.ForkComputeInstanceRequest
+
+```json
+{
+  "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+  "name": "string",
+  "profile": "string",
+  "settings": {},
+  "version": 0
+}
+```
+
+### Properties
+
+| Name       | Type    | Required | Restrictions | Description |
+|------------|---------|----------|--------------|-------------|
+| `id`       | string  | false    |              |             |
+| `name`     | string  | false    |              |             |
+| `profile`  | string  | false    |              |             |
+| `settings` | object  | false    |              |             |
+| `version`  | integer | false    |              |             |
+
 ## codersdk.ForkComputeInventory
 
 ```json
@@ -12197,17 +12217,77 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
       "version": 0
     }
   ],
+  "profiles": [
+    {
+      "limits": "string",
+      "name": "string",
+      "operator": "string",
+      "type": "string",
+      "version": 0
+    }
+  ],
+  "types": [
+    "string"
+  ],
   "workspace_count": 0
 }
 ```
 
 ### Properties
 
-| Name              | Type                                                                  | Required | Restrictions | Description |
-|-------------------|-----------------------------------------------------------------------|----------|--------------|-------------|
-| `can_manage`      | boolean                                                               | false    |              |             |
-| `instances`       | array of [codersdk.ForkComputeInstance](#codersdkforkcomputeinstance) | false    |              |             |
-| `workspace_count` | integer                                                               | false    |              |             |
+| Name              | Type                                                                  | Required | Restrictions | Description                                                        |
+|-------------------|-----------------------------------------------------------------------|----------|--------------|--------------------------------------------------------------------|
+| `can_manage`      | boolean                                                               | false    |              |                                                                    |
+| `instances`       | array of [codersdk.ForkComputeInstance](#codersdkforkcomputeinstance) | false    |              |                                                                    |
+| `profiles`        | array of [codersdk.ForkComputeProfile](#codersdkforkcomputeprofile)   | false    |              | Profiles and Types are empty unless the caller can manage compute. |
+| `types`           | array of string                                                       | false    |              |                                                                    |
+| `workspace_count` | integer                                                               | false    |              |                                                                    |
+
+## codersdk.ForkComputeProfile
+
+```json
+{
+  "limits": "string",
+  "name": "string",
+  "operator": "string",
+  "type": "string",
+  "version": 0
+}
+```
+
+### Properties
+
+| Name       | Type    | Required | Restrictions | Description |
+|------------|---------|----------|--------------|-------------|
+| `limits`   | string  | false    |              |             |
+| `name`     | string  | false    |              |             |
+| `operator` | string  | false    |              |             |
+| `type`     | string  | false    |              |             |
+| `version`  | integer | false    |              |             |
+
+## codersdk.ForkComputeProfileRequest
+
+```json
+{
+  "limits": "string",
+  "name": "string",
+  "operator": "string",
+  "settings": {},
+  "type": "string",
+  "version": 0
+}
+```
+
+### Properties
+
+| Name       | Type    | Required | Restrictions | Description |
+|------------|---------|----------|--------------|-------------|
+| `limits`   | string  | false    |              |             |
+| `name`     | string  | false    |              |             |
+| `operator` | string  | false    |              |             |
+| `settings` | object  | false    |              |             |
+| `type`     | string  | false    |              |             |
+| `version`  | integer | false    |              |             |
 
 ## codersdk.ForkDashboardGuideAskRequest
 
@@ -25102,56 +25182,6 @@ Zero means unspecified. There might be a limit, but the client need not try to r
 | `organization_id`      | string  | false    |              |             |
 | `provider_call_id`     | string  | false    |              |             |
 | `request_id`           | string  | false    |              |             |
-
-## forkcompute.Instance
-
-```json
-{
-  "id": "string",
-  "name": "string",
-  "organization_id": "string",
-  "profile": "string",
-  "settings": {},
-  "version": 0
-}
-```
-
-### Properties
-
-| Name              | Type    | Required | Restrictions | Description |
-|-------------------|---------|----------|--------------|-------------|
-| `id`              | string  | false    |              |             |
-| `name`            | string  | false    |              |             |
-| `organization_id` | string  | false    |              |             |
-| `profile`         | string  | false    |              |             |
-| `settings`        | object  | false    |              |             |
-| `version`         | integer | false    |              |             |
-
-## forkcompute.Profile
-
-```json
-{
-  "limits": "string",
-  "name": "string",
-  "operator": "string",
-  "organization_id": "string",
-  "settings": {},
-  "type": "string",
-  "version": 0
-}
-```
-
-### Properties
-
-| Name              | Type    | Required | Restrictions | Description |
-|-------------------|---------|----------|--------------|-------------|
-| `limits`          | string  | false    |              |             |
-| `name`            | string  | false    |              |             |
-| `operator`        | string  | false    |              |             |
-| `organization_id` | string  | false    |              |             |
-| `settings`        | object  | false    |              |             |
-| `type`            | string  | false    |              |             |
-| `version`         | integer | false    |              |             |
 
 ## health.Code
 

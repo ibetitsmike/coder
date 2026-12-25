@@ -1,17 +1,17 @@
-import { isAxiosError } from "axios";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "react-query";
-import { getErrorMessage } from "#/api/errors";
 import {
 	computeInventory,
 	updateComputeInventory,
 } from "#/api/queries/forkCompute";
+import { organizationMembers } from "#/api/queries/organizations";
 import { EmptyState } from "#/components/EmptyState/EmptyState";
 import { toast } from "#/components/Toaster/toast";
 import { useDashboard } from "#/modules/dashboard/useDashboard";
 import { useOrganizationSettings } from "#/modules/management/OrganizationSettingsLayout";
 import NotFoundPage from "#/pages/NotFoundPage/NotFoundPage";
 import { pageTitle } from "#/utils/page";
+import { computeErrorMessage } from "./ForkComputeFormDialog";
 import { ForkComputeView } from "./ForkComputeView";
 
 /** Disabled deployments return a not-found page without requesting the inventory. */
@@ -36,43 +36,61 @@ const ForkComputePage: React.FC = () => {
 
 type InventoryProps = { organizationId: string };
 
-const mutationError = (error: unknown, fallback: string) =>
-	isAxiosError(error) && error.response?.status === 409
-		? "The compute catalog changed. Review the inventory and retry."
-		: getErrorMessage(error, fallback);
-
 const Inventory: React.FC<InventoryProps> = ({ organizationId }) => {
 	const queryClient = useQueryClient();
 	const [page, setPage] = useState(1);
 	const { data, error } = useQuery(computeInventory(organizationId, page));
 	const denied = data && "denied" in data;
+	const inventory = denied ? undefined : data;
+	const members = useQuery({
+		...organizationMembers(organizationId, { limit: 0 }),
+		enabled: inventory?.can_manage ?? false,
+	});
 	const update = useMutation(
 		updateComputeInventory(queryClient, organizationId),
 	);
 	return (
 		<ForkComputeView
-			inventory={denied ? undefined : data}
+			organizationId={organizationId}
+			inventory={inventory}
+			members={members.data?.members}
+			membersError={members.error}
+			onRetryMembers={() => void members.refetch()}
 			error={error ?? (denied ? data.denied : null)}
 			page={page}
 			onPageChange={setPage}
 			pending={update.isPending}
 			onProbe={(instanceId) =>
 				update.mutate(
-					{ instanceId },
+					{ action: "probe", instanceId },
 					{
 						onSuccess: () => toast.success("Probe complete."),
 						onError: (error) =>
-							toast.error(mutationError(error, "Probe failed.")),
+							toast.error(computeErrorMessage(error, "Probe failed.")),
 					},
 				)
 			}
 			onRevoke={(bindingId) =>
 				update.mutate(
-					{ bindingId },
+					{ action: "revoke", bindingId },
 					{
-						onSuccess: () => toast.success("Binding revoked."),
+						onSuccess: () => toast.success("Access revoked."),
 						onError: (error) =>
-							toast.error(mutationError(error, "Failed to revoke binding.")),
+							toast.error(
+								computeErrorMessage(error, "Failed to revoke access."),
+							),
+					},
+				)
+			}
+			onDisconnect={(instanceId) =>
+				update.mutate(
+					{ action: "disconnect", instanceId },
+					{
+						onSuccess: () => toast.success("Resource disconnected."),
+						onError: (error) =>
+							toast.error(
+								computeErrorMessage(error, "Failed to disconnect resource."),
+							),
 					},
 				)
 			}

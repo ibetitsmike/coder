@@ -1,7 +1,6 @@
 package coderd_test
 
 import (
-	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -18,6 +17,8 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/forkcompute"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -26,10 +27,10 @@ func TestForkComputeAuthorization(t *testing.T) {
 	t.Setenv("CODER_COMPUTE_MODULE_HOSTS", "modules.example.org")
 	moduleDir := filepath.Join(t.TempDir(), "registry")
 	t.Setenv("CODER_COMPUTE_MODULE_DIR", moduleDir)
-	ctx := testutil.Context(t, testutil.WaitLong)
+	ctx := testutil.Context(t, testutil.WaitSuperLong)
 	db, ps := dbtestutil.NewDB(t)
 	admin := coderdtest.New(t, &coderdtest.Options{
-		Database: db, Pubsub: ps, IncludeProvisionerDaemon: true,
+		Database: db, Pubsub: ps, IncludeProvisionerDaemon: true, ChatWorkerDisabled: true,
 		DeploymentValues: coderdtest.DeploymentValues(t, func(d *codersdk.DeploymentValues) {
 			d.Experiments = []string{string(codersdk.ExperimentForkCompute)}
 		}),
@@ -50,21 +51,28 @@ func TestForkComputeAuthorization(t *testing.T) {
 			require.NoError(t, json.Unmarshal(data, out))
 		}
 	}
-	p := forkcompute.Profile{Name: "private", Operator: "registry", Version: 1, Type: "terraform-modules/v1", Settings: json.RawMessage(`{"host":"modules.example.org","policy":"private","quota_bytes":1048576}`)}
+	p := codersdk.ForkComputeProfileRequest{ForkComputeProfile: codersdk.ForkComputeProfile{Name: "private", Operator: "registry", Version: 1, Type: "terraform-modules/v1"}, Settings: json.RawMessage(`{"host":"modules.example.org","policy":"private","quota_bytes":1048576}`)}
 	call(member, http.MethodPost, "/profiles", p, 403, nil)
 	call(admin, http.MethodPost, "/profiles", p, 204, nil)
 	call(admin, http.MethodPost, "/profiles", p, 400, nil)
 	var instance struct {
 		ID uuid.UUID `json:"id"`
 	}
-	call(admin, http.MethodPost, "/instances", forkcompute.Instance{Name: "modules", Profile: p.Name, Version: p.Version, Settings: json.RawMessage(`{}`)}, 201, &instance)
+	call(admin, http.MethodPost, "/instances", codersdk.ForkComputeInstanceRequest{Name: "modules", Profile: p.Name, Version: p.Version, Settings: json.RawMessage(`{}`)}, 201, &instance)
 	inventory := func(client *codersdk.Client) []codersdk.ForkComputeInstance {
 		t.Helper()
 		var result codersdk.ForkComputeInventory
 		call(client, http.MethodGet, "", nil, 200, &result)
 		return result.Instances
 	}
-	require.Empty(t, inventory(member))
+	var catalog codersdk.ForkComputeInventory
+	call(admin, http.MethodGet, "", nil, 200, &catalog)
+	require.Equal(t, []codersdk.ForkComputeProfile{p.ForkComputeProfile}, catalog.Profiles)
+	require.Contains(t, catalog.Types, p.Type)
+	call(member, http.MethodGet, "", nil, 200, &catalog)
+	require.Empty(t, catalog.Instances)
+	require.Empty(t, catalog.Profiles)
+	require.Empty(t, catalog.Types)
 	bind := map[string]any{"consumer": user.ID, "instance_id": instance.ID, "operation": "module.read", "scope": "ops/network/aws@1.2.0", "expires_at": time.Now().Add(10 * time.Minute)}
 	var access forkcompute.Binding
 	call(admin, http.MethodPost, "/bindings", bind, 201, &access)
@@ -148,9 +156,35 @@ func TestForkComputeAuthorization(t *testing.T) {
 
 	config := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{OrganizationID: org})
 	chat := dbgen.Chat(t, db, database.Chat{OrganizationID: org, OwnerID: user.ID, LastModelConfigID: config.ID})
-	running := database.UpdateChatStatusParams{ID: chat.ID, Status: database.ChatStatusRunning, WorkerID: uuid.NullUUID{UUID: uuid.New(), Valid: true}, StartedAt: sql.NullTime{Time: time.Now(), Valid: true}, HeartbeatAt: sql.NullTime{Time: time.Now(), Valid: true}}
-	_, err = db.UpdateChatStatus(ctx, running)
+	machine := chatstate.NewChatMachine(db, ps, chat.ID)
+	transition := func(apply func(*chatstate.Tx) error) {
+		t.Helper()
+		_, err := machine.Update(ctx, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error { return apply(tx) })
+		require.NoError(t, err)
+	}
+	prompt, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{codersdk.ChatMessageText("build")})
 	require.NoError(t, err)
+	send := func(tx *chatstate.Tx) error {
+		_, err := tx.SendMessage(chatstate.SendMessageInput{
+			Message: chatstate.Message{
+				Role: database.ChatMessageRoleUser, Content: prompt, Visibility: database.ChatMessageVisibilityBoth,
+				ContentVersion: chatprompt.CurrentContentVersion, CreatedBy: uuid.NullUUID{UUID: user.ID, Valid: true},
+				ModelConfigID: uuid.NullUUID{UUID: config.ID, Valid: true},
+			},
+			BusyBehavior: chatstate.BusyBehaviorQueue, MaxQueueSize: codersdk.DefaultChatMaxQueuedMessagesPerChat,
+		})
+		return err
+	}
+	acquire := func(tx *chatstate.Tx) error {
+		_, err := tx.Acquire(chatstate.AcquireInput{WorkerID: uuid.New(), RunnerID: uuid.New()})
+		return err
+	}
+	finish := func(tx *chatstate.Tx) error {
+		_, err := tx.FinishTurn(chatstate.FinishTurnInput{})
+		return err
+	}
+	transition(send)
+	transition(acquire)
 	service := dbgen.User(t, db, database.User{IsServiceAccount: true})
 	dbgen.OrganizationMember(t, db, database.OrganizationMember{OrganizationID: org, UserID: service.ID})
 	runner := func() (string, *codersdk.Client) {
@@ -174,13 +208,17 @@ func TestForkComputeAuthorization(t *testing.T) {
 	require.Len(t, inventory(isolated), 1)
 	requestVersions(t, isolated, chat.ID, http.StatusNotFound)
 	requestVersions(t, forged, chat.ID, http.StatusForbidden)
-	_, err = db.UpdateChatStatus(ctx, database.UpdateChatStatusParams{ID: chat.ID, Status: database.ChatStatusWaiting})
-	require.NoError(t, err)
-	require.Empty(t, inventory(isolated))
-	running.StartedAt.Time = running.StartedAt.Time.Add(time.Second)
-	_, err = db.UpdateChatStatus(ctx, running)
-	require.NoError(t, err)
-	require.Empty(t, inventory(isolated))
+	transition(send)
+	require.Len(t, inventory(isolated), 1, "a queued message belongs to the next turn")
+	transition(finish)
+	require.Empty(t, inventory(isolated), "the same runner started the next turn")
+	call(admin, http.MethodPost, "/bindings", bind, 201, &access)
+	require.Len(t, inventory(isolated), 1)
+	transition(acquire)
+	require.Empty(t, inventory(isolated), "another runner restarted the turn")
+	transition(finish)
+	call(admin, http.MethodPost, "/bindings", bind, 400, nil)
+	transition(send)
 	call(admin, http.MethodPost, "/bindings", bind, 201, &access)
 	require.Len(t, inventory(isolated), 1)
 	require.NoError(t, db.DeleteOrganizationMember(ctx, database.DeleteOrganizationMemberParams{OrganizationID: org, UserID: user.ID}))
@@ -193,7 +231,7 @@ func TestForkComputeAuthorization(t *testing.T) {
 	require.Empty(t, frozen[0].Bindings)
 	p.Version++
 	call(admin, http.MethodPost, "/profiles", p, 204, nil)
-	call(admin, http.MethodPost, "/instances", forkcompute.Instance{ID: instance.ID, Name: "modules", Profile: p.Name, Version: p.Version, Settings: json.RawMessage(`{}`)}, 201, nil)
+	call(admin, http.MethodPost, "/instances", codersdk.ForkComputeInstanceRequest{ID: instance.ID, Name: "modules", Profile: p.Name, Version: p.Version, Settings: json.RawMessage(`{}`)}, 201, nil)
 	resumed := inventory(admin)
 	require.Len(t, resumed, 1)
 	require.Equal(t, instance.ID, resumed[0].ID)
