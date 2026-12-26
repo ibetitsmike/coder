@@ -3,6 +3,10 @@ import { preferenceSettingsKey } from "#/api/queries/users";
 import type * as TypesGen from "#/api/typesGenerated";
 import { MockChatMessage } from "#/testHelpers/chatEntities";
 import { MockUserPreferenceSettings } from "#/testHelpers/entities";
+import {
+	MockBashStartMessages,
+	MockBashTestCallID,
+} from "#/testHelpers/forkBashWorkspaceStart";
 import { MessageScroller } from "#/vendor/message-scroller";
 import { ConversationTimeline } from "./ConversationTimeline";
 import { parseMessagesWithMergedTools } from "./messageParsing";
@@ -18,7 +22,9 @@ import {
 // shows it after a reconnect replays the step and once the step is saved.
 // The reconnect itself is covered by forkParallelWorkspaceStart.test.tsx,
 // and scroll-follow through it by
-// AgentChatPage/ForkParallelWorkspaceStartScroll.stories.tsx. Issue #601.
+// AgentChatPage/ForkParallelWorkspaceStartScroll.stories.tsx. In bash the
+// server refuses the start and runs the other command, and
+// AgentChatPage/forkBashWorkspaceStart.test.tsx covers that. Issue #601.
 
 const startCallID = "call-start-workspace";
 const readCallID = "call-read-file";
@@ -146,6 +152,29 @@ export const SavedStep: Story = {
 				],
 			},
 		]),
+		streamState: null,
+		streamTools: [],
+		liveStatus: buildLiveStatus({ chatStatus: "waiting" }),
+	},
+};
+
+export const BashStartRefusedBesideRunningCommand: Story = {
+	args: {
+		chatStatus: "running",
+		parsedMessages: parseMessagesWithMergedTools(
+			MockBashStartMessages.slice(0, 3),
+			{ pendingToolCallIDs: new Set([MockBashTestCallID]) },
+		),
+		streamState: null,
+		streamTools: [],
+		liveStatus: buildLiveStatus({ chatStatus: "running" }),
+	},
+};
+
+export const BashStartRefusedSavedStep: Story = {
+	args: {
+		chatStatus: "waiting",
+		parsedMessages: parseMessagesWithMergedTools(MockBashStartMessages),
 		streamState: null,
 		streamTools: [],
 		liveStatus: buildLiveStatus({ chatStatus: "waiting" }),
