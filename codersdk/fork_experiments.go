@@ -41,6 +41,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkSpawnFailures,
 	ExperimentForkMCPAvailability,
 	ExperimentForkChildMemory,
+	ExperimentForkProjectTemplates,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -191,6 +192,10 @@ const ExperimentForkMCPAvailability Experiment = "fork-mcp-availability"
 // ExperimentForkChildMemory lets a child agent read the memory of its root
 // chat's project, unless the spawn or the agent definition opts out.
 const ExperimentForkChildMemory Experiment = "fork-child-memory"
+
+// ExperimentForkProjectTemplates applies the template limit and the default
+// template of a chat project to the workspaces that its chats create.
+const ExperimentForkProjectTemplates Experiment = "fork-project-templates"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".

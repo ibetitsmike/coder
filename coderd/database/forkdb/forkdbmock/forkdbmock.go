@@ -996,6 +996,21 @@ func (mr *MockStoreMockRecorder) GetChatFamilyMessageRecipient(ctx, arg any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatFamilyMessageRecipient", reflect.TypeOf((*MockStore)(nil).GetChatFamilyMessageRecipient), ctx, arg)
 }
 
+// GetChatIDsByMCPServerConfigID mocks base method.
+func (m *MockStore) GetChatIDsByMCPServerConfigID(ctx context.Context, mcpServerConfigID uuid.UUID) ([]uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatIDsByMCPServerConfigID", ctx, mcpServerConfigID)
+	ret0, _ := ret[0].([]uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatIDsByMCPServerConfigID indicates an expected call of GetChatIDsByMCPServerConfigID.
+func (mr *MockStoreMockRecorder) GetChatIDsByMCPServerConfigID(ctx, mcpServerConfigID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatIDsByMCPServerConfigID", reflect.TypeOf((*MockStore)(nil).GetChatIDsByMCPServerConfigID), ctx, mcpServerConfigID)
+}
+
 // GetChatNestedCall mocks base method.
 func (m *MockStore) GetChatNestedCall(ctx context.Context, arg forkdb.GetChatNestedCallParams) (forkdb.ChatNestedCall, error) {
 	m.ctrl.T.Helper()
