@@ -37,7 +37,9 @@ func TestForkPurgeStoredChatFile(t *testing.T) {
 	require.NoError(t, err)
 
 	done := awaitDoTick(ctx, t, clk)
-	closer := dbpurge.New(ctx, slogtest.Make(t, nil), db, &codersdk.DeploymentValues{}, prometheus.NewRegistry(), dbpurge.WithClock(clk))
+	// Close cancels the second tick, which then logs an error.
+	logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
+	closer := dbpurge.New(ctx, logger, db, &codersdk.DeploymentValues{}, prometheus.NewRegistry(), dbpurge.WithClock(clk))
 	defer closer.Close()
 	testutil.TryReceive(ctx, t, done)
 
