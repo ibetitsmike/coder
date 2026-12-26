@@ -729,6 +729,8 @@ type ChatMessageInputProps = Omit<
 	 * composer intercepts it at submit time.
 	 */
 	slashCommands?: readonly ChatSlashCommand[];
+	/** Fork #604: receives the slashCommands that no skill takes over. */
+	forkAvailableCommandsRef?: React.Ref<readonly ChatSlashCommand[]>;
 	/**
 	 * Composer box element the skills menu is pinned above and sized
 	 * to match. Falls back to this component's own container.
@@ -887,6 +889,7 @@ const ChatMessageInput = ({
 	personalSkillsOverride,
 	workspaceSkills,
 	slashCommands,
+	forkAvailableCommandsRef,
 	skillsMenuAnchor,
 	"aria-label": ariaLabel,
 	"aria-describedby": ariaDescribedBy,
@@ -1382,6 +1385,7 @@ const ChatMessageInput = ({
 		}),
 		[],
 	);
+	useImperativeHandle(forkAvailableCommandsRef, () => availableSlashCommands);
 
 	return (
 		<LexicalComposer initialConfig={initialConfig} key={remountKey}>
