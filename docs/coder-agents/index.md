@@ -383,6 +383,13 @@ The warning names the kind of credential and never repeats the value.
 To turn it on, start the server with `--experiments=fork-secret-warnings` or add `fork-secret-warnings` to `CODER_EXPERIMENTS`.
 The full page, [Secret warnings](https://github.com/ibetitsmike/coder/blob/main/docs/fork/secret-warnings.md), is in this fork's repository.
 
+## Stored files
+
+With the `fork-chat-stored-files` experiment, you can attach files that the model can't read, such as a ZIP archive or a log over 10 MiB, also when the chat has no running workspace.
+The file stays in the chat, and the agent saves it into the workspace when it needs it.
+To turn it on, start the server with `--experiments=fork-chat-stored-files` or add `fork-chat-stored-files` to `CODER_EXPERIMENTS`.
+The full page, [Stored files](https://github.com/ibetitsmike/coder/blob/main/docs/fork/stored-files.md), is in this fork's repository.
+
 ## Dashboard guide
 
 With the `fork-dashboard-guide` experiment, a user who may create a chat can ask a chat model how to do something in the dashboard, without creating a chat or binding a workspace.
