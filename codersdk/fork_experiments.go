@@ -37,6 +37,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkModelPreferences,
 	ExperimentForkDashboardGuide,
 	ExperimentForkChatRecall,
+	ExperimentForkChildDefaults,
 	ExperimentForkSpawnFailures,
 	ExperimentForkMCPAvailability,
 }
@@ -170,6 +171,12 @@ const ExperimentForkDashboardGuide Experiment = "fork-dashboard-guide"
 // embedding model, in the organizations that chose one, so that later chats
 // can find them.
 const ExperimentForkChatRecall Experiment = "fork-chat-recall"
+
+// ExperimentForkChildDefaults runs a general or explore child that no
+// explicit model and no model override sets on the parent turn's model and
+// reasoning effort, so the child keeps an effort the user picked for the
+// parent instead of falling back to the model's default effort.
+const ExperimentForkChildDefaults Experiment = "fork-child-defaults"
 
 // ExperimentForkSpawnFailures makes a failed spawn_agent call return JSON with
 // a code, whether a retry can succeed and the next step, instead of a text.

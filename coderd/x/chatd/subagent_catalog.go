@@ -59,7 +59,7 @@ func allSubagentDefinitions() []subagentDefinition {
 		{
 			id:          subagentTypeGeneral,
 			description: "substantial delegated research, analysis, reasoning, review, planning support, and implementation",
-			buildOptions: func(ctx context.Context, p *Server, parent database.Chat, _ database.Chat, _ uuid.UUID, explicitModelConfigID *uuid.UUID, _ string) (childSubagentChatOptions, error) {
+			buildOptions: func(ctx context.Context, p *Server, parent database.Chat, turnParent database.Chat, currentModelConfigID uuid.UUID, explicitModelConfigID *uuid.UUID, _ string) (childSubagentChatOptions, error) {
 				if explicitModelConfigID != nil {
 					return childSubagentChatOptions{modelConfigIDOverride: explicitModelConfigID}, nil
 				}
@@ -72,7 +72,9 @@ func allSubagentDefinitions() []subagentDefinition {
 				if err != nil {
 					return childSubagentChatOptions{}, err
 				}
-				options := childSubagentChatOptions{}
+				// Fork: fork_child_defaults.go, the turn's model and effort
+				// when no override resolves.
+				options := p.forkChildTurnDefaults(turnParent, currentModelConfigID)
 				if modelConfigID != uuid.Nil {
 					options.modelConfigIDOverride = &modelConfigID
 					options.reasoningEffortOverride = reasoningEffort
@@ -101,7 +103,9 @@ func allSubagentDefinitions() []subagentDefinition {
 					if resolvedModelConfigID != uuid.Nil {
 						modelConfigID = resolvedModelConfigID
 					}
-					reasoningEffort = resolvedReasoningEffort
+					// Fork: fork_child_defaults.go, the turn's effort when no
+					// model override resolves.
+					reasoningEffort = p.forkExploreTurnEffort(turnParent, resolvedModelConfigID, resolvedReasoningEffort)
 				}
 				inheritedMCPServerIDs, err := p.resolveExploreToolSnapshot(
 					ctx,
