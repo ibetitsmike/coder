@@ -30,6 +30,7 @@ const (
 	spawnDepthExceeded        = "depth_exceeded"
 	spawnCapacityExceeded     = "capacity_exceeded"
 	spawnQuotaExceeded        = "quota_exceeded"
+	spawnCreationLimit        = "creation_limit"
 	spawnWorkspaceUnavailable = "workspace_unavailable"
 	spawnHookDenied           = "hook_denied"
 	spawnParentArchived       = "parent_archived"
@@ -49,6 +50,7 @@ var spawnFailureClasses = map[string]struct {
 	spawnDepthExceeded:        {false, "Do the work in this chat. It is at the maximum subagent depth.", ""},
 	spawnCapacityExceeded:     {true, "Wait for a running child with wait_agent, then call spawn_agent again.", ""},
 	spawnQuotaExceeded:        {false, "Spawn with isolation shared or worktree, or ask the user to free workspace quota.", "the chat owner's workspace quota is used up, so the child's workspace was not built"},
+	spawnCreationLimit:        {false, "Do not repeat this call before the time that the error names. Use an agent that you have, or do the work in this chat.", ""},
 	spawnWorkspaceUnavailable: {true, "Call spawn_agent again later, or spawn with isolation shared.", "the child's workspace or worktree could not be prepared"},
 	spawnHookDenied:           {false, "Change the prompt to address the denial, or do the work in this chat.", ""},
 	spawnParentArchived:       {false, "Stop. An archived chat can't spawn a child agent.", "cannot create a child agent because the parent chat is archived"},
