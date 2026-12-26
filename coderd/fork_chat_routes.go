@@ -76,7 +76,7 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkWorkspaceReuse),
 			httpmw.ExtractChatParam(api.Database),
 		)
-		workspaceRequest.Get("/{chat}/workspace-request", api.getChatWorkspaceRequest)
+		workspaceRequest.Get("/{chat}/workspace-request", api.chatWorkspaceRequest)
 		workspaceRequest.Post("/{chat}/workspace-request/answer", api.postChatWorkspaceRequestAnswer)
 
 		chatWakeups := r.With(

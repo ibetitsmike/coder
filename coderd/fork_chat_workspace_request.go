@@ -26,7 +26,7 @@ import (
 // @Description Returns the request of the chat to use an existing workspace
 // @Description while it waits for an answer, or 204. Only the chat owner can
 // @Description read it.
-func (api *API) getChatWorkspaceRequest(rw http.ResponseWriter, r *http.Request) {
+func (api *API) chatWorkspaceRequest(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	chat := httpmw.ChatParam(r)
 	if maybeWriteChatError(ctx, rw, api.checkSendChatMessage(ctx, httpmw.APIKey(r).UserID, chat)) {
