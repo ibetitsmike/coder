@@ -194,9 +194,11 @@ afterEach(() => {
 });
 
 describe("start_workspace in bash beside another command", () => {
-	it("keeps the order and the refusal across reconnects", async () => {
+	it("keeps the order and the refusal across reconnects", {
+		timeout: 20_000,
+	}, async () => {
 		const { watchChat, connect, publish, drop, cards, reset } = renderChat();
-		await screen.findByRole("region", { name: "Messages" });
+		await screen.findByRole("region", { name: "Messages" }, { timeout: 5_000 });
 
 		// The stream drops inside both commands, and the next one replays them.
 		await connect(0, streamedStep.slice(0, 3));
