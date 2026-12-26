@@ -96,6 +96,7 @@ import type { AgentContextUsage } from "./ContextUsageIndicator";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ForkComposerSlot } from "./ForkComposerSlot";
 import { ForkMCPAvailabilityNotice } from "./ForkMCPAvailabilityNotice";
+import { ForkMCPSendHoldPrompt, useForkMCPSendHold } from "./ForkMCPSendHold";
 import { ForkSecretWarning, useForkSecretWarning } from "./ForkSecretWarning";
 import { ForkSharedWorkspaceWarning } from "./ForkSharedWorkspaceWarning";
 import { ImageLightbox } from "./ImageLightbox";
@@ -140,7 +141,11 @@ const workspaceUploadPendingSendMessage =
 	"Wait for the current message to finish sending, then add the file again.";
 
 type AgentChatInputProps = {
-	onSend: (message: string, busyBehavior?: TypesGen.ChatBusyBehavior) => void;
+	onSend: (
+		message: string,
+		busyBehavior?: TypesGen.ChatBusyBehavior,
+		forkSkipMCPServerIds?: readonly string[],
+	) => void;
 	placeholder?: string;
 	isDisabled: boolean;
 	isReadOnly?: boolean;
@@ -567,6 +572,11 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		enabledMcpServers,
 		selectedMCPServerIds,
 	);
+	const forkMCPSendHold = useForkMCPSendHold(
+		enabledMcpServers,
+		selectedMCPServerIds,
+		slashCommands,
+	);
 
 	const handleRemoveWorkspace = onWorkspaceChange
 		? () => onWorkspaceChange(null)
@@ -783,6 +793,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		setHasChips(hasChipsInEditor);
 		setInvisibleCharCount(countInvisibleCharacters(content));
 		forkSecretWarning.onContentChange(content, serializedEditorState);
+		forkMCPSendHold.onContentChange(serializedEditorState);
 		onContentChange(content, serializedEditorState, hasChipsInEditor);
 	};
 
@@ -826,7 +837,10 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		hasModelOptions &&
 		hasSendableContent &&
 		!hasActiveUploads;
-	const submit = (busyBehavior?: TypesGen.ChatBusyBehavior) => {
+	const submit = (
+		busyBehavior?: TypesGen.ChatBusyBehavior,
+		forkSkipMCPServerIds?: readonly string[],
+	) => {
 		const text = internalRef.current?.getValue()?.trim() ?? "";
 
 		if (
@@ -855,11 +869,20 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		) {
 			return;
 		}
-		if (forkSecretWarning.holdsSend(internalRef.current, busyBehavior)) {
+		// Set, even if empty, once the user answered both of these.
+		if (
+			!forkSkipMCPServerIds &&
+			(forkSecretWarning.holdsSend(internalRef.current, busyBehavior) ||
+				forkMCPSendHold.holdsSend(internalRef.current, busyBehavior))
+		) {
 			return;
 		}
 
-		onSend(text, busyBehavior);
+		if (forkSkipMCPServerIds?.length) {
+			onSend(text, busyBehavior, forkSkipMCPServerIds);
+		} else {
+			onSend(text, busyBehavior);
+		}
 		resetPromptCycle();
 		if (!isMobileViewport()) {
 			internalRef.current?.focus();
@@ -1134,6 +1157,12 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 					isDisabled={isDisabled}
 					onSelectionChange={onMCPSelectionChange}
 					onResolved={() => internalRef.current?.focus()}
+				/>
+				<ForkMCPSendHoldPrompt
+					hold={forkMCPSendHold}
+					isDisabled={!canSend}
+					onSend={submit}
+					onCancel={() => internalRef.current?.focus()}
 				/>
 				{isEditingMessage && (
 					<div className="flex items-center justify-between border-b border-border/70 px-3 py-1.5">

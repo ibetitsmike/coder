@@ -20,7 +20,7 @@ import {
 	buildDebugWorkspaceBuildPath,
 	debugWorkspaceBuildSearchParam,
 } from "#/modules/workspaces/workspaceBuildDebugLink";
-import { MockChat } from "#/testHelpers/chatEntities";
+import { MockChat, MockMCPServerConfig } from "#/testHelpers/chatEntities";
 import {
 	MockChatModelProviderDescriptor,
 	MockDefaultChatModel,
@@ -939,7 +939,7 @@ describe("AgentCreatePage workspace uploads", () => {
 			return [mockUploadedFile];
 		});
 
-		await submit({ uploadWorkspaceFiles });
+		await submit({ uploadWorkspaceFiles, forkSkipMCPServerIds: ["mcp-1"] });
 
 		expect(events).toEqual(["create", `upload:${MockChat.id}`, "send"]);
 		expect(API.experimental.createChat).toHaveBeenCalledWith(
@@ -948,6 +948,7 @@ describe("AgentCreatePage workspace uploads", () => {
 		expect(API.experimental.createChatMessage).toHaveBeenCalledWith(
 			MockChat.id,
 			expect.objectContaining({
+				fork_skip_mcp_server_ids: ["mcp-1"],
 				content: [
 					{ type: "text", text: "inspect this archive" },
 					{
@@ -1119,6 +1120,27 @@ describe("AgentCreatePage prompt link", () => {
 		expect(createChat.mock.calls[0][0].content).toEqual([
 			{ type: "text", text: prompt },
 		]);
+	});
+
+	it("leaves a signed-out MCP server out of the first turn and keeps it selected", async () => {
+		enableExperiments("fork-mcp-availability");
+		const { createChat } = mockPageQueries();
+		vi.spyOn(API.experimental, "getMCPServerConfigs").mockResolvedValue([
+			{ ...MockMCPServerConfig, auth_type: "oauth2" },
+		]);
+		const user = userEvent.setup();
+
+		renderPage("/agents?prompt=hello");
+		await user.click(await findEnabledSendButton());
+		await user.click(
+			await screen.findByRole("button", { name: "Send without it" }),
+		);
+
+		await waitFor(() => expect(createChat).toHaveBeenCalledTimes(1));
+		expect(createChat.mock.calls[0][0]).toMatchObject({
+			mcp_server_ids: [MockMCPServerConfig.id],
+			fork_skip_mcp_server_ids: [MockMCPServerConfig.id],
+		});
 	});
 
 	it("ignores the prompt when a debug link is also present", async () => {
