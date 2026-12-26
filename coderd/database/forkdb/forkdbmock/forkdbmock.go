@@ -951,6 +951,21 @@ func (mr *MockStoreMockRecorder) GetChatAPNsDevicesByUserID(ctx, userID any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatAPNsDevicesByUserID", reflect.TypeOf((*MockStore)(nil).GetChatAPNsDevicesByUserID), ctx, userID)
 }
 
+// GetChatActivityByChatIDs mocks base method.
+func (m *MockStore) GetChatActivityByChatIDs(ctx context.Context, chatIds []uuid.UUID) ([]forkdb.GetChatActivityByChatIDsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatActivityByChatIDs", ctx, chatIds)
+	ret0, _ := ret[0].([]forkdb.GetChatActivityByChatIDsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatActivityByChatIDs indicates an expected call of GetChatActivityByChatIDs.
+func (mr *MockStoreMockRecorder) GetChatActivityByChatIDs(ctx, chatIds any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatActivityByChatIDs", reflect.TypeOf((*MockStore)(nil).GetChatActivityByChatIDs), ctx, chatIds)
+}
+
 // GetChatClientPendingCall mocks base method.
 func (m *MockStore) GetChatClientPendingCall(ctx context.Context, arg forkdb.GetChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
 	m.ctrl.T.Helper()
