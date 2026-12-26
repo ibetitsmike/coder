@@ -3,20 +3,16 @@
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { fn, userEvent, within } from "storybook/test";
-import type { ForkChatStoredFilesConfig } from "#/api/typesGenerated";
 import { mockApiError } from "#/testHelpers/entities";
+import { MockStoredFilesConfig } from "#/testHelpers/forkStoredFiles";
 import { ForkStoredFilesSettings } from "./ForkStoredFilesSettings";
-
-const mockStoredFilesConfig: ForkChatStoredFilesConfig = {
-	max_bytes: 50 * 1024 * 1024,
-};
 
 const meta = {
 	title:
 		"pages/AISettingsPage/CoderAgentsPage/components/ForkStoredFilesSettings",
 	component: ForkStoredFilesSettings,
 	args: {
-		setting: mockStoredFilesConfig,
+		setting: MockStoredFilesConfig,
 		isLoading: false,
 		loadError: null,
 		onSave: fn(),
@@ -62,7 +58,7 @@ export const Invalid: Story = {
 export const Saved: Story = {
 	args: { onSave: (_, { onSuccess }) => onSuccess?.() },
 	play: async ({ canvasElement }) => {
-		await enter(canvasElement, "50.0{Enter}");
+		await enter(canvasElement, "12.0{Enter}");
 	},
 };
 

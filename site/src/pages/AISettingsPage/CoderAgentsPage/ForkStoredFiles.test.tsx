@@ -7,7 +7,6 @@ import { QueryClientProvider } from "react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import * as storedFilesApi from "#/api/forkChatStoredFiles";
 import { forkChatStoredFilesConfigKey } from "#/api/queries/forkChatStoredFiles";
-import type { ForkChatStoredFilesConfig } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import {
 	MockAppearanceConfig,
@@ -16,6 +15,7 @@ import {
 	MockEntitlements,
 	mockApiQueryError,
 } from "#/testHelpers/entities";
+import { MockStoredFilesConfig } from "#/testHelpers/forkStoredFiles";
 import {
 	createTestQueryClient,
 	renderComponent,
@@ -23,14 +23,11 @@ import {
 import { CoderAgentsPageView } from "./CoderAgentsPageView";
 
 const mib = 1024 * 1024;
-const mockStoredFilesConfig: ForkChatStoredFilesConfig = {
-	max_bytes: 50 * mib,
-};
 
 const renderSettings = ({ on = true, canEdit = true } = {}) => {
 	const get = vi
 		.spyOn(storedFilesApi, "getForkChatStoredFilesConfig")
-		.mockResolvedValue(mockStoredFilesConfig);
+		.mockResolvedValue(MockStoredFilesConfig);
 	const put = vi
 		.spyOn(storedFilesApi, "updateForkChatStoredFilesConfig")
 		.mockResolvedValue(undefined);
@@ -90,7 +87,7 @@ afterEach(() => {
 it.each([
 	["100", 100 * mib],
 	["0.5", mib / 2],
-	["50.0", 50 * mib],
+	["12.0", MockStoredFilesConfig.max_bytes],
 	[String(1 / mib), 1],
 ])("saves %s MiB in bytes", async (value, bytes) => {
 	const { put, queryClient } = renderSettings();
