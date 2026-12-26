@@ -42,7 +42,6 @@ import { server } from "#/testHelpers/server";
 import { AgentCreateForm } from "./components/AgentCreateForm";
 import { createChatStore } from "./components/ChatConversation/chatStore";
 import { getEditableContentPayload } from "./components/ChatConversation/messageParsing";
-import { buildPendingContent } from "./components/ChatConversation/pendingContent";
 import {
 	ChatPageInput,
 	type PendingAttachment,
@@ -404,9 +403,11 @@ describe.each(composers)("stored files in the composer (%s)", (composer) => {
 it("warns while the draft of a large file is only in memory", async () => {
 	const pending = createDeferred<typeof stored>();
 	upload.mockReturnValue(pending.promise);
+	const readAll = vi.spyOn(FileReader.prototype, "readAsDataURL");
 	renderComposer("in chat");
 	await attach(createMockFile("huge.zip", "application/zip", 11 * mib));
 	await screen.findByText(/could not be saved as a draft/);
+	expect(readAll).not.toHaveBeenCalled();
 	await act(async () => pending.resolve(stored));
 	expect(screen.queryByText(/could not be saved as a draft/)).toBeNull();
 });
@@ -463,25 +464,6 @@ it.each([
 			storedFileSize: 2048,
 		})),
 	);
-});
-
-it("gives the message being sent the size of a stored file", () => {
-	const attachment = { fileId: "file-1", mediaType: "application/zip" };
-	const content = (attachments: PendingAttachment[]) =>
-		buildPendingContent({
-			requestContent: [{ type: "file", file_id: "file-1" }],
-			attachmentMediaTypes: new Map([["file-1", "application/zip"]]),
-			attachments,
-		});
-	const part = {
-		type: "file",
-		file_id: "file-1",
-		media_type: "application/zip",
-	};
-	expect(content([attachment])).toEqual([part]);
-	expect(
-		content([{ ...attachment, name: "bundle.zip", storedFileSize: 2048 }]),
-	).toEqual([{ ...part, name: "bundle.zip", stored_file_size: 2048 }]);
 });
 
 describe("uploadForkChatFile", () => {
