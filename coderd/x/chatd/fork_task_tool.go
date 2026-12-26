@@ -399,7 +399,7 @@ func (t forkTaskTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.T
 	if err != nil {
 		return fantasy.NewTextErrorResponse("marshal Task arguments: " + err.Error()), nil
 	}
-	resp, spawnErr := t.spawn.Run(ctx, fantasy.ToolCall{
+	resp, spawnErr := t.spawn.Run(withForkSpawnTextErrors(ctx), fantasy.ToolCall{
 		ID:    uuid.NewString(),
 		Name:  spawnAgentToolName,
 		Input: string(input),

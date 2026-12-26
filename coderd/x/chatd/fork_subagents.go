@@ -55,17 +55,17 @@ func subagentDepth(ctx context.Context, fdb forkdb.Store, chat database.Chat) (i
 // parent cannot spawn a child within maxDepth.
 func validateNestedSpawnParent(ctx context.Context, fdb forkdb.Store, parent database.Chat, maxDepth int) (int32, error) {
 	if isExploreSubagentMode(parent.Mode) {
-		return 0, xerrors.New("explore chats cannot create child subagents")
+		return 0, forkSpawnFailure(spawnPolicyDenied, "", nil, xerrors.New("explore chats cannot create child subagents"))
 	}
 	if parent.Mode.Valid && parent.Mode.ChatMode == database.ChatModeComputerUse {
-		return 0, xerrors.New("computer use chats cannot create child subagents")
+		return 0, forkSpawnFailure(spawnPolicyDenied, "", nil, xerrors.New("computer use chats cannot create child subagents"))
 	}
 	depth, err := subagentDepth(ctx, fdb, parent)
 	if err != nil {
 		return 0, err
 	}
 	if int(depth)+1 > maxDepth {
-		return 0, xerrors.Errorf("cannot create a child agent: this chat is at subagent depth %d and the maximum subagent depth is %d", depth, maxDepth)
+		return 0, forkSpawnFailure(spawnDepthExceeded, "", &maxDepth, xerrors.Errorf("cannot create a child agent: this chat is at subagent depth %d and the maximum subagent depth is %d", depth, maxDepth))
 	}
 	return depth, nil
 }
@@ -280,7 +280,7 @@ func validateFamilyLiveSubagents(ctx context.Context, fdb forkdb.Store, rootChat
 		return xerrors.Errorf("count live subagents of chat family %s: %w", rootChatID, err)
 	}
 	if live >= int64(maxLive) {
-		return xerrors.Errorf("cannot %s: this chat family has %d live subagents and the maximum is %d", action, live, maxLive)
+		return forkSpawnFailure(spawnCapacityExceeded, "", &maxLive, xerrors.Errorf("cannot %s: this chat family has %d live subagents and the maximum is %d", action, live, maxLive))
 	}
 	return nil
 }

@@ -24,7 +24,7 @@ import (
 // fakeWorkspaces stands in for coderd's workspace creation and stop. A
 // created workspace is bound to the chat and has an agent that conns
 // connects to, through conn when it is set, until the workspace is stopped.
-// Its build fails with buildFails, it has no agent with noAgent,
+// Its build fails with buildFails and jobErrorCode, it has no agent with noAgent,
 // its startup scripts fail with startupFails, and createErr fails the creation
 // itself. beforeCreate, when set, runs first in each creation.
 type fakeWorkspaces struct {
@@ -34,6 +34,7 @@ type fakeWorkspaces struct {
 	conn         workspacesdk.AgentConn
 	createErr    error
 	buildFails   bool
+	jobErrorCode string
 	noAgent      bool
 	startupFails bool
 	beforeCreate func(chatID uuid.UUID)
@@ -66,7 +67,7 @@ func (w *fakeWorkspaces) create(ctx context.Context, ownerID, chatID uuid.UUID, 
 		Name:           req.Name,
 	}).Seed(database.WorkspaceBuild{TemplateVersionID: template.ActiveVersionID})
 	if w.buildFails {
-		builder = builder.Failed()
+		builder = builder.Failed(dbfake.WithJobErrorCode(w.jobErrorCode))
 	} else if !w.noAgent {
 		builder = builder.WithAgent()
 	}

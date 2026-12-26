@@ -90,7 +90,7 @@ func (t forkReplaySafeSpawnTool) Run(ctx context.Context, call fantasy.ToolCall)
 	for range maxSpawnReplayAttempts {
 		child, state, err := t.spawnedChild(ctx, childID)
 		if err != nil {
-			return fantasy.NewTextErrorResponse(err.Error()), nil
+			return t.server.forkSpawnErrorResponse(ctx, err), nil
 		}
 		switch state {
 		case spawnedChildReady:
@@ -99,7 +99,7 @@ func (t forkReplaySafeSpawnTool) Run(ctx context.Context, call fantasy.ToolCall)
 			forkCLIAssociate(ctx, forkCLIAssociationChat, child.ID.String())
 			return toolJSONResponse(subagentChatResult(child)), nil
 		case spawnedChildTaken:
-			return fantasy.NewTextErrorResponse("spawn_agent: the child chat ID of this call is taken by another chat"), nil
+			return t.server.forkSpawnErrorResponse(ctx, xerrors.New("spawn_agent: the child chat ID of this call is taken by another chat")), nil
 		case spawnedChildRetired:
 			if !child.Archived {
 				// The run that spawned it stopped, so the child would wait
@@ -108,7 +108,7 @@ func (t forkReplaySafeSpawnTool) Run(ctx context.Context, call fantasy.ToolCall)
 				// child is started and the replay returns it.
 				kept, err := t.server.discardSubagentUnless(ctx, child.ID, forkSubagentStarted(child.ID))
 				if err != nil {
-					return fantasy.NewTextErrorResponse("spawn_agent: retire the unstarted child: " + err.Error()), nil
+					return t.server.forkSpawnErrorResponse(ctx, xerrors.Errorf("spawn_agent: retire the unstarted child: %w", err)), nil
 				}
 				if kept {
 					continue
@@ -141,7 +141,7 @@ func (t forkReplaySafeSpawnTool) Run(ctx context.Context, call fantasy.ToolCall)
 		// its own.
 		childID = uuid.NewSHA1(childID, []byte(spawnAgentToolName))
 	}
-	return fantasy.NewTextErrorResponse("spawn_agent: earlier runs of this call left no usable child; call spawn_agent again"), nil
+	return t.server.forkSpawnErrorResponse(ctx, xerrors.New("spawn_agent: earlier runs of this call left no usable child; call spawn_agent again")), nil
 }
 
 // spawnedChild returns the chat at childID and what state it is in for the

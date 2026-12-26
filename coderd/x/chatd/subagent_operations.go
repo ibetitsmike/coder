@@ -320,7 +320,7 @@ func (p *Server) createChildSubagentChatWithOptions(
 
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
-		return database.Chat{}, xerrors.New("prompt is required")
+		return database.Chat{}, forkSpawnFailure(spawnInvalidArgument, "prompt", nil, xerrors.New("prompt is required"))
 	}
 
 	title = strings.TrimSpace(title)
@@ -335,7 +335,7 @@ func (p *Server) createChildSubagentChatWithOptions(
 		modelConfigID = *opts.modelConfigIDOverride
 	}
 	if modelConfigID == uuid.Nil {
-		return database.Chat{}, xerrors.New("model config is required")
+		return database.Chat{}, forkSpawnFailure(spawnModelUnavailable, "", nil, xerrors.New("model config is required"))
 	}
 	childPlanMode := parent.PlanMode
 	if opts.planModeOverride != nil {

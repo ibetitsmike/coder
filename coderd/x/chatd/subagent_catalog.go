@@ -148,7 +148,7 @@ func allSubagentDefinitions() []subagentDefinition {
 					return childSubagentChatOptions{}, err
 				}
 				if reason != "" {
-					return childSubagentChatOptions{}, xerrors.New(reason)
+					return childSubagentChatOptions{}, forkSpawnFailure(spawnInvalidArgument, "type", nil, xerrors.New(reason))
 				}
 				return childSubagentChatOptions{
 					chatMode: database.NullChatMode{
@@ -242,27 +242,27 @@ func resolveSubagentDefinition(
 		if err != nil {
 			return subagentDefinition{}, err
 		}
-		return subagentDefinition{}, xerrors.Errorf(
+		return subagentDefinition{}, forkSpawnFailure(spawnInvalidArgument, "type", nil, xerrors.Errorf(
 			"type must be one of: %s",
 			strings.Join(ids, ", "),
-		)
+		))
 	}
 	reason, err := def.unavailableReasonText(ctx, p, currentChat)
 	if err != nil {
 		return subagentDefinition{}, err
 	}
 	if reason != "" {
-		return subagentDefinition{}, xerrors.New(reason)
+		return subagentDefinition{}, forkSpawnFailure(spawnInvalidArgument, "type", nil, xerrors.New(reason))
 	}
 	return def, nil
 }
 
 func validateSubagentSpawnParent(currentChat database.Chat) error {
 	if currentChat.ParentChatID.Valid {
-		return xerrors.New("delegated chats cannot create child subagents")
+		return forkSpawnFailure(spawnPolicyDenied, "", nil, xerrors.New("delegated chats cannot create child subagents"))
 	}
 	if isExploreSubagentMode(currentChat.Mode) {
-		return xerrors.New("explore chats cannot create child subagents")
+		return forkSpawnFailure(spawnPolicyDenied, "", nil, xerrors.New("explore chats cannot create child subagents"))
 	}
 	return nil
 }
