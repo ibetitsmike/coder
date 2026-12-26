@@ -6,6 +6,7 @@ package chatd
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"charm.land/fantasy"
@@ -14,6 +15,7 @@ import (
 	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 )
@@ -186,6 +188,34 @@ func TestForkSpawnFailuresNested(t *testing.T) {
 			tc.want.require(t, out.Result.Error.Message)
 		})
 	}
+
+	t.Run("LongHookDenial", func(t *testing.T) {
+		t.Parallel()
+		ctx := chatdTestContext(t)
+		f := newNestedSubagentsFixture(t, codersdk.Experiments{codersdk.ExperimentForkSpawnFailures}, Limits{})
+		denial := strings.Repeat(`no "database" <work> \ für 日本 🚫 `, 60)
+		body, err := json.Marshal(map[string]any{"permission": map[string]any{"decision": "deny"}, "user_message": denial})
+		require.NoError(t, err)
+		f.server.hooks, _ = newForkCLIEventHookTrigger(t, func(forkCLIHookEvent) (int, string) { return http.StatusOK, string(body) })
+		tools, err := f.server.subagentTools(ctx, func() database.Chat { return f.root }, f.root.LastModelConfigID)
+		require.NoError(t, err)
+		o := newForkCLIOrchestrationOn(ctx, t, f, tools)
+		out := o.call(ctx, t, "call_spawn", forkCLISpawnCommand)
+		requireForkCLIFailed(t, out, forkclitool.ErrorToolFailed, "")
+
+		_, calls, _, err := o.jf.journal.Snapshot(ctx, f.root.ID, forkclijournal.Page{}, 1)
+		require.NoError(t, err)
+		require.Len(t, calls, 1)
+		stored := calls[0].Result.Error.Message
+		require.Equal(t, out.Result.Error.Message, stored, "the journal cuts nothing more")
+		spawnFailureWant{"hook_denied", false, "prompt", 0, denial[:200]}.require(t, stored)
+		var got struct{ Error string }
+		require.NoError(t, json.Unmarshal([]byte(stored), &got))
+		kept, ok := strings.CutSuffix(got.Error, "…")
+		require.True(t, ok, got.Error)
+		require.True(t, strings.HasPrefix("user prompt denied by lifecycle hook: "+denial, kept), "the cut is at a rune")
+		require.Greater(t, len(stored), forkclijournal.MaxErrorMessage-10, "no more is cut than needed")
+	})
 
 	t.Run("DatabaseError", func(t *testing.T) {
 		t.Parallel()
