@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as storedFilesApi from "#/api/forkChatStoredFiles";
 import { forkChatStoredFilesConfigKey } from "#/api/queries/forkChatStoredFiles";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
+import { createDeferred } from "#/testHelpers/deferred";
 import {
 	MockAppearanceConfig,
 	MockBuildInfo,
@@ -140,6 +141,35 @@ it("takes a refetched value, but not over a draft", async () => {
 	await refetch(40);
 	await save();
 	expect(put.mock.lastCall?.[0]).toEqual({ max_bytes: 35 * mib });
+});
+
+it("keeps a draft when a refetch fails", async () => {
+	const { get, put, queryClient } = renderSettings();
+	await enter("20");
+	get.mockRejectedValue(mockApiQueryError({ message: "Unavailable." }));
+	await act(() =>
+		queryClient.invalidateQueries({ queryKey: forkChatStoredFilesConfigKey }),
+	);
+	await save();
+	expect(put.mock.lastCall?.[0]).toEqual({ max_bytes: 20 * mib });
+});
+
+it("keeps the saved value when an older refetch answers late", async () => {
+	const { get, queryClient } = renderSettings();
+	await field();
+	const refetch = createDeferred<typeof MockStoredFilesConfig>();
+	get.mockReturnValue(refetch.promise);
+	void queryClient.invalidateQueries({
+		queryKey: forkChatStoredFilesConfigKey,
+	});
+	expect(get).toHaveBeenCalledTimes(2);
+
+	const saved = { max_bytes: 20 * mib };
+	await enter("20{Enter}");
+	const cached = () => queryClient.getQueryData(forkChatStoredFilesConfigKey);
+	await waitFor(() => expect(cached()).toEqual(saved));
+	await act(async () => refetch.resolve(MockStoredFilesConfig));
+	expect(cached()).toEqual(saved);
 });
 
 it.each([

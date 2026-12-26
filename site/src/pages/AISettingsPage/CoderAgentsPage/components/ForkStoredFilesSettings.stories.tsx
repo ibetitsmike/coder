@@ -39,6 +39,14 @@ export const LoadError: Story = {
 	},
 };
 
+/** A refetch failed after the first load, while the form has a draft. */
+export const RefetchError: Story = {
+	args: { loadError: LoadError.args?.loadError },
+	play: async ({ canvasElement }) => {
+		await enter(canvasElement, "20");
+	},
+};
+
 const enter = async (canvasElement: HTMLElement, value: string) => {
 	const input = within(canvasElement).getByLabelText(
 		"Maximum file size in MiB",

@@ -47,7 +47,12 @@ export const ForkStoredFilesSettings: React.FC<
 	if (!setting) {
 		return <ErrorAlert error={loadError} />;
 	}
-	return <StoredFilesForm setting={setting} {...formProps} />;
+	return (
+		<div className="flex flex-col gap-4">
+			{loadError !== null && <ErrorAlert error={loadError} />}
+			<StoredFilesForm setting={setting} {...formProps} />
+		</div>
+	);
 };
 
 type StoredFilesFormProps = Omit<
