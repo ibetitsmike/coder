@@ -20,7 +20,9 @@ import { createChatStore } from "./ChatConversation/chatStore";
 import { ChatPageTimeline } from "./ChatPageContent";
 import { ForkWorkspaceRequestDock } from "./ForkWorkspaceRequestDock";
 
-const dashboard = vi.hoisted(() => ({ experiments: [] as Experiment[] }));
+const dashboard = vi.hoisted((): { experiments: Experiment[] } => ({
+	experiments: [],
+}));
 vi.mock("#/modules/dashboard/useDashboard", () => ({
 	useDashboard: () => dashboard,
 }));
@@ -32,7 +34,9 @@ const renderDock = (
 	experiments: Experiment[] = ["fork-workspace-reuse"],
 ) => {
 	dashboard.experiments = experiments;
-	const queryClient = new QueryClient();
+	const queryClient = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
 	const dock = (nextProps: DockProps) => (
 		<QueryClientProvider client={queryClient}>
 			<ForkWorkspaceRequestDock
@@ -173,6 +177,30 @@ describe("ForkWorkspaceRequestDock", () => {
 
 		await waitFor(() => expect(loaded()).toEqual(after));
 		watch.dispose();
+	});
+
+	it("keeps the request when a refresh fails, and Retry loads it again", async () => {
+		const { get, post } = spyOnRequests();
+		const user = userEvent.setup();
+		const { queryClient } = renderDock();
+		const query = () =>
+			queryClient.getQueryState(chatWorkspaceRequestKey(MockChat.id));
+		await waitFor(() => expect(query()?.status).toBe("success"));
+		get.mockRejectedValue(new Error("offline"));
+
+		await user.click(await screen.findByRole("button", { name: "Decline" }));
+		await waitFor(() => expect(query()?.status).toBe("error"));
+		await user.click(await screen.findByRole("button", { name: "Approve" }));
+		await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+
+		expect(query()?.data).toEqual(MockChatWorkspaceRequest);
+		expect(post).toHaveBeenCalledTimes(2);
+
+		get.mockResolvedValue({ data: MockChatWorkspaceRequest });
+		await user.click(await screen.findByRole("button", { name: "Retry" }));
+
+		await waitFor(() => expect(query()?.status).toBe("success"));
+		expect(get).toHaveBeenCalledTimes(4);
 	});
 
 	it.each([
