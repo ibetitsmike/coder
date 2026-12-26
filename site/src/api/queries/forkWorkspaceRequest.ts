@@ -6,12 +6,18 @@ import {
 import type { ChatWorkspaceRequestAnswer } from "#/api/typesGenerated";
 import { invalidateChatEntity } from "./chats";
 
+export const chatWorkspaceRequestRootKey = [
+	"chats",
+	"fork-workspace-request",
+] as const;
+
 export const chatWorkspaceRequestKey = (chatId: string) =>
-	["chats", "fork-workspace-request", chatId] as const;
+	[...chatWorkspaceRequestRootKey, chatId] as const;
 
 /**
- * The card is mounted only while the chat waits, and every end of a request
- * starts a turn. Without a cache, the next wait never shows an old request.
+ * The card is mounted only while the page sees the chat wait. Without a cache,
+ * the next wait never shows an old request. A page that missed a turn sees no
+ * change and keeps the card, so forkChatWatch.ts also refreshes this query.
  */
 export const chatWorkspaceRequest = (chatId: string) =>
 	queryOptions({

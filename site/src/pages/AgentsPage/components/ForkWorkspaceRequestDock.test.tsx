@@ -3,16 +3,26 @@ import userEvent from "@testing-library/user-event";
 import type React from "react";
 import { act } from "react";
 import { QueryClient, QueryClientProvider } from "react-query";
+import { defaultUrlTransform } from "streamdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API } from "#/api/api";
+import { createForkChatWatch } from "#/api/queries/forkChatWatch";
 import { chatWorkspaceRequestKey } from "#/api/queries/forkWorkspaceRequest";
-import type { Experiment } from "#/api/typesGenerated";
+import type { ChatWorkspaceRequest, Experiment } from "#/api/typesGenerated";
 import { MockChat } from "#/testHelpers/chatEntities";
 import { MockChatWorkspaceRequest } from "#/testHelpers/forkWorkspaceRequest";
-import { renderComponent } from "#/testHelpers/renderHelpers";
+import {
+	createPreferenceSeededQueryClient,
+	renderComponent,
+} from "#/testHelpers/renderHelpers";
+import { MessageScroller } from "#/vendor/message-scroller";
+import { createChatStore } from "./ChatConversation/chatStore";
+import { ChatPageTimeline } from "./ChatPageContent";
 import { ForkWorkspaceRequestDock } from "./ForkWorkspaceRequestDock";
 
-const dashboard = vi.hoisted(() => ({ experiments: [] as Experiment[] }));
+const dashboard = vi.hoisted((): { experiments: Experiment[] } => ({
+	experiments: [],
+}));
 vi.mock("#/modules/dashboard/useDashboard", () => ({
 	useDashboard: () => dashboard,
 }));
@@ -24,7 +34,9 @@ const renderDock = (
 	experiments: Experiment[] = ["fork-workspace-reuse"],
 ) => {
 	dashboard.experiments = experiments;
-	const queryClient = new QueryClient();
+	const queryClient = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
 	const dock = (nextProps: DockProps) => (
 		<QueryClientProvider client={queryClient}>
 			<ForkWorkspaceRequestDock
@@ -116,5 +128,114 @@ describe("ForkWorkspaceRequestDock", () => {
 		update({ chatStatus: "waiting" });
 
 		await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+	});
+
+	it.each<{
+		name: string;
+		before?: ChatWorkspaceRequest;
+		after?: ChatWorkspaceRequest;
+		notify: (watch: ReturnType<typeof createForkChatWatch>) => void;
+	}>([
+		{
+			name: "a questions event",
+			after: MockChatWorkspaceRequest,
+			notify: (watch) =>
+				watch.onEvent({
+					kind: "fork_change",
+					chat: MockChat,
+					fork_change: {
+						chat_id: MockChat.id,
+						root_chat_id: MockChat.id,
+						facets: ["questions"],
+					},
+				}),
+		},
+		{
+			name: "a status event, such as an answer in another tab",
+			before: MockChatWorkspaceRequest,
+			notify: (watch) =>
+				watch.onEvent({ kind: "status_change", chat: MockChat }),
+		},
+		{
+			name: "a reconnect",
+			after: MockChatWorkspaceRequest,
+			notify: (watch) => watch.onOpen(),
+		},
+	])("loads the request again after $name", async (testCase) => {
+		const { before = null, after = null, notify } = testCase;
+		const { get } = spyOnRequests();
+		get
+			.mockResolvedValueOnce({ data: before })
+			.mockResolvedValue({ data: after });
+		const { queryClient } = renderDock();
+		const loaded = () =>
+			queryClient.getQueryData(chatWorkspaceRequestKey(MockChat.id));
+		await waitFor(() => expect(loaded()).toEqual(before));
+		const watch = createForkChatWatch(queryClient);
+
+		notify(watch);
+
+		await waitFor(() => expect(loaded()).toEqual(after));
+		watch.dispose();
+	});
+
+	it("keeps the request when a refresh fails, and Retry loads it again", async () => {
+		const { get, post } = spyOnRequests();
+		const user = userEvent.setup();
+		const { queryClient } = renderDock();
+		const query = () =>
+			queryClient.getQueryState(chatWorkspaceRequestKey(MockChat.id));
+		await waitFor(() => expect(query()?.status).toBe("success"));
+		get.mockRejectedValue(new Error("offline"));
+
+		await user.click(await screen.findByRole("button", { name: "Decline" }));
+		await waitFor(() => expect(query()?.status).toBe("error"));
+		await user.click(await screen.findByRole("button", { name: "Approve" }));
+		await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+
+		expect(query()?.data).toEqual(MockChatWorkspaceRequest);
+		expect(post).toHaveBeenCalledTimes(2);
+
+		get.mockResolvedValue({ data: MockChatWorkspaceRequest });
+		await user.click(await screen.findByRole("button", { name: "Retry" }));
+
+		await waitFor(() => expect(query()?.status).toBe("success"));
+		expect(get).toHaveBeenCalledTimes(4);
+	});
+
+	it.each([
+		{ name: "sends nothing during a history edit", editing: 1, answers: 0 },
+		{ name: "answers outside a history edit", editing: null, answers: 1 },
+	])("$name", async ({ editing, answers }) => {
+		const { post } = spyOnRequests();
+		const user = userEvent.setup();
+		dashboard.experiments = ["fork-workspace-reuse"];
+		const store = createChatStore();
+		store.applyServerChatStatus("waiting");
+		renderComponent(
+			<QueryClientProvider client={createPreferenceSeededQueryClient()}>
+				<MessageScroller.Provider autoScroll defaultScrollPosition="end">
+					<ChatPageTimeline
+						chat={MockChat}
+						organizationId="organization-id"
+						store={store}
+						persistedError={undefined}
+						hasMoreMessages={false}
+						isFetchingMoreMessages={false}
+						hasFetchMoreError={false}
+						onFetchMoreMessages={async () => {}}
+						urlTransform={defaultUrlTransform}
+						mcpServers={[]}
+						onSendAskUserQuestionResponse={vi.fn()}
+						editingMessageId={editing}
+						isReadOnly={false}
+					/>
+				</MessageScroller.Provider>
+			</QueryClientProvider>,
+		);
+
+		await user.click(await screen.findByRole("button", { name: "Approve" }));
+
+		expect(post).toHaveBeenCalledTimes(answers);
 	});
 });
