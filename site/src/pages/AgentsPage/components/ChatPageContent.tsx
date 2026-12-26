@@ -86,6 +86,7 @@ import {
 } from "./ChatElements/tools/ACPContext";
 import { isAsyncAnswerPrompt } from "./ChatElements/tools/asyncAnswer";
 import { parseFamilyMessage } from "./ChatElements/tools/forkFamilyMessage";
+import { useForkExperiment } from "./ChatElements/tools/forkToolUtils";
 import type { SkillMetadata } from "./ChatMessageInput/SkillsTriggerMenu";
 import { ChatMessageScroller } from "./ChatMessageScroller";
 import type { AttachedWorkspaceInfo } from "./ChatToolBadges";
@@ -219,7 +220,10 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 		mcpServers,
 	});
 
-	const { titles, variants } = buildSubagentMaps(parsedMessages);
+	const forkSpawnFailures = useForkExperiment("fork-spawn-failures");
+	const { titles, variants } = buildSubagentMaps(parsedMessages, {
+		forkSpawnFailures,
+	});
 	const subagentTitles = useForkStableMap(titles);
 	const subagentVariants = useForkStableMap(variants);
 	const acpSessions = buildACPSessionDescriptors([
@@ -357,6 +361,8 @@ export type SendChatMessageOptions = {
 	attachments?: readonly PendingAttachment[];
 	workspaceUploads?: readonly PendingWorkspaceUpload[];
 	busyBehavior?: TypesGen.ChatBusyBehavior;
+	/** Fork #604: optional MCP servers to leave out of the turn. */
+	forkSkipMCPServerIds?: readonly string[];
 };
 
 // Converts the edited message's workspace file references uploaded to
@@ -805,7 +811,7 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 		/>
 	) : (
 		<AgentChatInput
-			onSend={(message, busyBehavior) => {
+			onSend={(message, busyBehavior, forkSkipMCPServerIds) => {
 				void (async () => {
 					const hasActiveUploads =
 						attachments.some((file) =>
@@ -873,6 +879,7 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 							attachments: attachmentsArg,
 							workspaceUploads: workspaceUploadsArg,
 							busyBehavior,
+							forkSkipMCPServerIds,
 						});
 					} catch {
 						// Attachments preserved for retry on failure.

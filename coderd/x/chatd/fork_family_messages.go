@@ -196,7 +196,7 @@ func (p *Server) sendFamilyMessage(ctx context.Context, sender database.Chat, ar
 		return database.Chat{}, false, err
 	}
 	ctx = context.WithValue(ctx, familyMessageSenderKey{}, familyMessageSender{id: sender.ID, title: sender.Title})
-	result, err := p.SendMessage(ctx, SendMessageOptions{
+	result, err := p.SendMessage(p.forkKeepingMCPSkips(ctx), SendMessageOptions{
 		ChatID:       target.ID,
 		CreatedBy:    target.OwnerID,
 		Content:      []codersdk.ChatMessagePart{codersdk.ChatMessageText(familyMessageEnvelope(sender.ID, sender.Title, body))},

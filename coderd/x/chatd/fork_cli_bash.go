@@ -1077,6 +1077,12 @@ func (c forkCLIScriptConn) StartProcess(ctx context.Context, req workspacesdk.St
 	return c.starter.start(ctx, c.AgentConn, req)
 }
 
+// forkShellExited reports whether the shell of the job of resp exited while
+// processes that it started still run.
+func forkShellExited(resp workspacesdk.ProcessOutputResponse) bool {
+	return resp.Running && resp.DescendantsRunning && resp.ExitCode != nil
+}
+
 func (c forkCLIScriptConn) ProcessOutput(ctx context.Context, id string, opts *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
 	resp, err := c.AgentConn.ProcessOutput(ctx, id, opts)
 	if err != nil {
@@ -1084,7 +1090,7 @@ func (c forkCLIScriptConn) ProcessOutput(ctx context.Context, id string, opts *w
 		return resp, err
 	}
 	c.starter.observe(id, resp.ForkProcessJob)
-	if resp.Running && resp.DescendantsRunning && resp.ExitCode != nil {
+	if forkShellExited(resp) {
 		// The shell exited and processes it started still run. The
 		// job stays running, but execute waits for the shell, so it
 		// returns the exit code and the output now, and the result

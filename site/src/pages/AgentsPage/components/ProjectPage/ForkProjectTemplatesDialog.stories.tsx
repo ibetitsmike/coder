@@ -46,6 +46,22 @@ export const ReadOnly: Story = {
 	},
 };
 
+export const HiddenDefault: Story = {
+	args: {
+		project: { ...MockChatProjectWithTemplates, default_template: undefined },
+	},
+};
+
+export const HiddenDefaultReadOnly: Story = {
+	args: {
+		project: {
+			...MockChatProjectWithTemplates,
+			default_template: undefined,
+			permissions: { ...MockChatProject.permissions, update: false },
+		},
+	},
+};
+
 export const TemplatesLoading: Story = {
 	parameters: { queries: [] },
 	beforeEach: () => {

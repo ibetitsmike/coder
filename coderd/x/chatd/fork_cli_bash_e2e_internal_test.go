@@ -1388,10 +1388,22 @@ var forkCLIE2EJobPattern = regexp.MustCompile(`[{,]\s*\\*"process_id\\*"\s*:\s*\
 // TestForkCLIE2EShellExitedDescendants runs a bash call whose shell exits
 // while a process it started still runs. The call returns with the shell's
 // exit code and output well before its foreground limit, and its job names
-// the process group. A watch of the job fires once a signal, as
+// the process group. A watch of the job fires at once and tells that
+// processes still run. One with an output pattern fires once a signal, as
 // process_signal sends it, ends the group.
 func TestForkCLIE2EShellExitedDescendants(t *testing.T) {
 	t.Parallel()
+	t.Run("Exit", func(t *testing.T) {
+		t.Parallel()
+		forkCLIE2EWatchLeftChild(t, "")
+	})
+	t.Run("OutputPattern", func(t *testing.T) {
+		t.Parallel()
+		forkCLIE2EWatchLeftChild(t, "never printed")
+	})
+}
+
+func forkCLIE2EWatchLeftChild(t *testing.T, pattern string) {
 	ctx := testutil.Context(t, forkCLIE2ETimeout)
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	const prompt = "The server stopped."
@@ -1416,8 +1428,11 @@ func TestForkCLIE2EShellExitedDescendants(t *testing.T) {
 			if match == nil {
 				return chattest.AnthropicTextChunks("no job")
 			}
-			input, _ := json.Marshal(forkCLIShellInput{Command: "coder tool wait_for_events --process_ids " +
-				forkCLIE2EQuote(string(match[1])) + " --prompt " + forkCLIE2EQuote(prompt), Description: "d"})
+			wait := "coder tool wait_for_events --process_ids " + forkCLIE2EQuote(string(match[1])) + " --prompt " + forkCLIE2EQuote(prompt)
+			if pattern != "" {
+				wait += " --process_output_pattern " + forkCLIE2EQuote(pattern)
+			}
+			input, _ := json.Marshal(forkCLIShellInput{Command: wait, Description: "d"})
 			return chattest.AnthropicToolCallChunks(forkCLIBashToolName, string(input))
 		},
 		wakeups: newForkCLIE2EReports(),
@@ -1449,18 +1464,25 @@ func TestForkCLIE2EShellExitedDescendants(t *testing.T) {
 	require.NoError(t, json.Unmarshal(parts[1].Result, &watch), string(parts[1].Result))
 	require.Empty(t, watch.Warning)
 	require.Len(t, watch.Processes, 1, string(parts[1].Result))
-	require.Len(t, f.streams(), 3)
 
 	pid, err := os.ReadFile(pidFile)
 	require.NoError(t, err)
 	require.True(t, forkCLIE2EAlive(t, string(pid)))
-	require.Empty(t, f.wakes(t, prompt), "the child still runs")
+	want := "exited with code 0, and processes it started still run."
+	if pattern != "" {
+		require.Len(t, f.streams(), 3)
+		require.Empty(t, f.wakes(t, prompt), "the child still runs")
+		want = "exited with code 0."
+	} else {
+		f.awaitWakes(t, prompt, 1)
+		require.True(t, forkCLIE2EAlive(t, string(pid)), "the wake waited for the child")
+	}
 
 	require.NoError(t, f.agent.conn.SignalProcess(ctx, id, "kill"))
 	forkCLIE2EGone(ctx, t, string(pid))
 	wake := f.awaitWakes(t, prompt, 1)[0]
 	require.Contains(t, wake, "Background process "+id)
-	require.Contains(t, wake, "exited with code 0.", "the wake carries the shell's exit code")
+	require.Contains(t, wake, want, "the wake carries the shell's exit code")
 	f.awaitStreams(t, 4)
 }
 

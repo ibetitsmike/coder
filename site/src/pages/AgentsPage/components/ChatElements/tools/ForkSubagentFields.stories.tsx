@@ -4,6 +4,11 @@ import { reactRouterParameters } from "storybook-addon-remix-react-router";
 import { chatModelKey } from "#/api/queries/chats";
 import { MockChatModel } from "#/testHelpers/chatModels";
 import { MockChatTodoList } from "#/testHelpers/forkChatTodos";
+import {
+	MockSpawnCapacityFailure,
+	MockSpawnInvalidArgumentFailure,
+	MockSpawnQuotaFailure,
+} from "#/testHelpers/forkSpawnFailures";
 import { withDashboardProvider } from "#/testHelpers/storybook";
 import { Tool } from "./Tool";
 
@@ -30,6 +35,7 @@ const meta: Meta<typeof Tool> = {
 			"fork-agent-definitions",
 			"fork-subagent-isolation",
 			"fork-child-defaults",
+			"fork-spawn-failures",
 		],
 		reactRouter: reactRouterParameters({
 			routing: { path: "/" },
@@ -236,6 +242,70 @@ export const SpawnLimitError: Story = {
 			error:
 				"cannot create a child agent: this chat family has 3 live subagents and the maximum is 3",
 		},
+	},
+};
+
+export const SpawnCapacityFailure: Story = {
+	args: {
+		name: "spawn_agent",
+		status: "error",
+		isError: true,
+		args: { type: "general", title: "Rewrite the docs page", prompt: "Go." },
+		result: MockSpawnCapacityFailure,
+	},
+};
+
+/** The chat_id in the arguments names no child, so the card has no link. */
+export const SpawnInvalidArgumentFailure: Story = {
+	args: {
+		...SpawnCapacityFailure.args,
+		args: {
+			type: "general",
+			title: "Fix the flaky test",
+			prompt: "Fix it.",
+			isolation: "worktree",
+			chat_id: reviewerChatId,
+		},
+		result: MockSpawnInvalidArgumentFailure,
+	},
+};
+
+export const SpawnQuotaFailure: Story = {
+	args: {
+		...SpawnCapacityFailure.args,
+		args: {
+			type: "general",
+			title: "Run the e2e suite",
+			prompt: "Run it.",
+			isolation: "workspace",
+		},
+		result: MockSpawnQuotaFailure,
+	},
+};
+
+export const SpawnUnknownCodeFailure: Story = {
+	args: {
+		...SpawnCapacityFailure.args,
+		result: {
+			code: "region_unavailable",
+			error: "the region of the child is offline",
+			next_step: "Call spawn_agent again later.",
+			retryable: true,
+		},
+	},
+};
+
+export const SpawnFailureExperimentOff: Story = {
+	...SpawnInvalidArgumentFailure,
+	parameters: { experiments: ["fork-nested-subagents"] },
+};
+
+/** A running spawn has no child yet, whatever its arguments say. */
+export const SpawnRunningWithChatID: Story = {
+	args: {
+		name: "spawn_agent",
+		status: "running",
+		args: SpawnInvalidArgumentFailure.args?.args,
 	},
 };
 
