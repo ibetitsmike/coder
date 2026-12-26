@@ -227,6 +227,11 @@ type Querier interface {
 	// pending row, so it still returns the marker after the payload is gone.
 	GetChatClientPendingMarker(ctx context.Context, arg GetChatClientPendingMarkerParams) (ChatClientPendingMarker, error)
 	GetChatFamilyMessageRecipient(ctx context.Context, arg GetChatFamilyMessageRecipientParams) (uuid.UUID, error)
+	// GetChatIDsByMCPServerConfigID lists the unarchived chats that selected an
+	// MCP server config. Deleting the config removes its ID from these chats, so
+	// the caller reads them first, in the same transaction, to tell them
+	// afterwards.
+	GetChatIDsByMCPServerConfigID(ctx context.Context, mcpServerConfigID uuid.UUID) ([]uuid.UUID, error)
 	GetChatNestedCall(ctx context.Context, arg GetChatNestedCallParams) (ChatNestedCall, error)
 	GetChatNestedCallCursor(ctx context.Context, chatID uuid.UUID) (int64, error)
 	GetChatNestedCallEffectiveInput(ctx context.Context, arg GetChatNestedCallEffectiveInputParams) (ChatNestedCallEffectiveInput, error)

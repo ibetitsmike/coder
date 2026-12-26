@@ -14,6 +14,8 @@ import {
 	MockBashMessages,
 	mockNestedCall,
 } from "#/testHelpers/forkNestedCalls";
+import { MockSpawnCapacityFailure } from "#/testHelpers/forkSpawnFailures";
+import { withDashboardProvider } from "#/testHelpers/storybook";
 import { MessageScroller } from "#/vendor/message-scroller";
 import { deriveAskUserQuestionState } from "./askUserQuestionState";
 import { ConversationTimeline } from "./ConversationTimeline";
@@ -184,6 +186,72 @@ export default meta;
 type Story = StoryObj<typeof ConversationTimeline>;
 
 export const Mixed: Story = {};
+
+export const SpawnModelAndEffort: Story = {
+	args: {
+		parsedMessages: buildEntries(
+			[
+				mockNestedCall(1, {
+					tool_id: "builtin:spawn_agent",
+					input: {
+						type: "general",
+						title: "Fix the flaky test",
+						prompt: "Fix it.",
+					},
+					text: JSON.stringify({
+						chat_id: "6f1c2a4e-8b3d-4c5e-9f70-1a2b3c4d5e6f",
+						status: "pending",
+						title: "Fix the flaky test",
+						type: "general",
+						model: "Claude Opus",
+						reasoning_effort: "high",
+					}),
+				}),
+			],
+			{
+				args: {
+					command:
+						"coder tool spawn_agent --type general --title 'Fix the flaky test' --prompt 'Fix it.'",
+					description: "Start an agent for the flaky test",
+				},
+			},
+		),
+	},
+	parameters: { experiments: ["fork-child-defaults"] },
+	decorators: [withDashboardProvider],
+};
+
+export const SpawnFailure: Story = {
+	args: {
+		parsedMessages: buildEntries(
+			[
+				mockNestedCall(1, {
+					tool_id: "builtin:spawn_agent",
+					input: {
+						type: "general",
+						title: "Rewrite the docs page",
+						prompt: "Go.",
+					},
+					error: {
+						code: "tool_failed",
+						message: JSON.stringify(MockSpawnCapacityFailure),
+					},
+				}),
+			],
+			{
+				args: {
+					command:
+						"coder tool spawn_agent --type general --title 'Rewrite the docs page' --prompt 'Go.'",
+					description: "Start an agent for the docs page",
+				},
+				isError: true,
+				result: { error: JSON.stringify(MockSpawnCapacityFailure) },
+			},
+		),
+	},
+	parameters: { experiments: ["fork-spawn-failures"] },
+	decorators: [withDashboardProvider],
+};
 
 export const MixedMobile: Story = {
 	parameters: {
@@ -599,4 +667,60 @@ export const ImageResult: Story = {
 			},
 		),
 	},
+};
+
+export const WorkspaceTemplateChoice: Story = {
+	args: {
+		parsedMessages: buildEntries(
+			[
+				mockNestedCall(1, {
+					tool_id: "builtin:create_workspace",
+					input: { name: "api-fix" },
+					text: JSON.stringify({
+						created: true,
+						owner_name: "alice",
+						workspace_name: "api-fix",
+						template_id: "2c6f1f0e-93a5-4f0e-8f5b-3d9f7a1b2c3d",
+						template_name: "go-dev",
+						template_source: "project_default",
+					}),
+				}),
+				mockNestedCall(2, {
+					tool_id: "builtin:create_workspace",
+					input: { name: "image-build" },
+					text: JSON.stringify({
+						created: true,
+						owner_name: "alice",
+						workspace_name: "image-build",
+						template_id: "7b1d5c9a-0e42-4a6b-9c3f-5e8d2f4a6b7c",
+						template_name: "docker",
+						template_source: "chosen",
+						template_reason: `**The task** builds images. ${"It needs a Docker daemon. ".repeat(20)}`,
+					}),
+				}),
+				mockNestedCall(3, {
+					tool_id: "builtin:create_workspace",
+					input: { name: "old-result" },
+					text: JSON.stringify({
+						created: true,
+						owner_name: "alice",
+						workspace_name: "old-result",
+					}),
+				}),
+			],
+			{
+				args: {
+					command: "./create-workspaces.sh",
+					description: "Create the workspaces",
+				},
+			},
+		),
+	},
+	parameters: { experiments: ["fork-project-templates"] },
+	decorators: [withDashboardProvider],
+};
+
+export const WorkspaceTemplateChoiceExperimentOff: Story = {
+	...WorkspaceTemplateChoice,
+	parameters: { experiments: [] },
 };

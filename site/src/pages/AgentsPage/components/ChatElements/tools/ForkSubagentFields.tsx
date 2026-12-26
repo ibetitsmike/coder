@@ -3,12 +3,17 @@
 
 import { WrenchIcon } from "lucide-react";
 import type React from "react";
+import { Badge } from "#/components/Badge/Badge";
+import {
+	type ForkSpawnFailure,
+	parseForkSpawnFailure,
+} from "./forkSpawnFailure";
 import { forkToolErrorMessage, useForkExperiment } from "./forkToolUtils";
 import type { SubagentDescriptor } from "./subagentDescriptor";
 import { ToolCall } from "./ToolCall";
 import { asRecord, asString, parseArgs, parseArray } from "./utils";
 
-/** The unparsed spawn or wait tool call; ForkSubagentFields does the parsing. */
+/** The unparsed args and result of a spawn or wait tool call. */
 export type ForkSubagentCall = {
 	args: unknown;
 	result: unknown;
@@ -135,6 +140,34 @@ const IsolationFields: React.FC<{ result: Record<string, unknown> }> = ({
 	return null;
 };
 
+const SpawnFailure: React.FC<{ failure: ForkSpawnFailure }> = ({
+	failure: { code, message, retryable, nextStep, field, limit },
+}) => (
+	<div className="mt-1.5 text-[13px] text-content-secondary">
+		<div className="flex flex-wrap items-center gap-1.5">
+			<Badge size="sm" variant="destructive">
+				{code}
+			</Badge>
+			<Badge size="sm" variant={retryable ? "warning" : "default"}>
+				{retryable ? "Retryable" : "Not retryable"}
+			</Badge>
+			{field && <span>Argument: {field}</span>}
+			{limit !== undefined && <span>Limit: {limit}</span>}
+		</div>
+		<ToolCall.ErrorDetail>{message}</ToolCall.ErrorDetail>
+		{nextStep && <div className="mt-1.5">Next step: {nextStep}</div>}
+	</div>
+);
+
+/**
+ * Returns the model that a spawn result names, or "" when it names none or
+ * fork-child-defaults is off.
+ */
+export const useForkSpawnModel = (call: ForkSubagentCall): string => {
+	const childDefaults = useForkExperiment("fork-child-defaults");
+	return childDefaults ? asString(parseArgs(call.result)?.model) : "";
+};
+
 /**
  * Shows the fork experiments' spawn_agent and wait_agent fields. It renders
  * outside the card's collapsed content, so a timed-out wait without a report
@@ -149,6 +182,8 @@ export const ForkSubagentFields: React.FC<{
 	const nestedSubagents = useForkExperiment("fork-nested-subagents");
 	const chatTodos = useForkExperiment("fork-chat-todos");
 	const subagentIsolation = useForkExperiment("fork-subagent-isolation");
+	const spawnFailures = useForkExperiment("fork-spawn-failures");
+	const model = useForkSpawnModel(call);
 	const result = parseArgs(call.result);
 
 	if (descriptor.action === "spawn") {
@@ -157,10 +192,13 @@ export const ForkSubagentFields: React.FC<{
 		// so a type that differs from the variant is a custom one.
 		const customType =
 			agentDefinitions && type.toLowerCase() !== descriptor.variant ? type : "";
+		const failure =
+			spawnFailures && isError ? parseForkSpawnFailure(result) : undefined;
 		const errorMessage =
-			nestedSubagents && isError
+			nestedSubagents && isError && !failure
 				? forkToolErrorMessage(call.result).trim()
 				: "";
+		const effort = asString(result?.reasoning_effort);
 		return (
 			<>
 				{customType && (
@@ -168,7 +206,14 @@ export const ForkSubagentFields: React.FC<{
 						Agent type: {customType}
 					</div>
 				)}
+				{model && (
+					<div className="mt-1.5 text-[13px] text-content-secondary">
+						Model: {model}
+						{effort && ` · Effort: ${effort}`}
+					</div>
+				)}
 				{subagentIsolation && result && <IsolationFields result={result} />}
+				{failure && <SpawnFailure failure={failure} />}
 				{errorMessage && (
 					<ToolCall.ErrorDetail>{errorMessage}</ToolCall.ErrorDetail>
 				)}

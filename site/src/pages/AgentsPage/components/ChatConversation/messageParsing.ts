@@ -7,6 +7,7 @@ import {
 	parseAsyncAnswer,
 } from "../ChatElements/tools/asyncAnswer";
 import { parseFamilyMessage } from "../ChatElements/tools/forkFamilyMessage";
+import { getForkSubagentChatId } from "../ChatElements/tools/forkSpawnFailure";
 import {
 	forkLeadingInlineCommentCount,
 	forkWithoutInlineComments,
@@ -16,7 +17,6 @@ import {
 } from "../ChatElements/tools/forkVersionedParts";
 import {
 	getProvidedSubagentTitle,
-	getSubagentChatId,
 	getSubagentDescriptor,
 	isSubagentToolName,
 	type SubagentVariant,
@@ -619,6 +619,7 @@ export const parseMessagesWithMergedTools = (
 
 export const buildSubagentMaps = (
 	parsedMessages: readonly ParsedMessageEntry[],
+	{ forkSpawnFailures = false }: { forkSpawnFailures?: boolean } = {},
 ): {
 	titles: Map<string, string>;
 	variants: Map<string, SubagentVariant>;
@@ -632,10 +633,7 @@ export const buildSubagentMaps = (
 				continue;
 			}
 
-			const chatId = getSubagentChatId({
-				args: tool.args,
-				result: tool.result,
-			});
+			const chatId = getForkSubagentChatId(tool, forkSpawnFailures);
 			if (!chatId) {
 				continue;
 			}
