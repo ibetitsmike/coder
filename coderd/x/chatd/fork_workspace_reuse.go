@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
@@ -58,11 +59,7 @@ func (p *Server) skipWorkspaceConfirmation(ctx context.Context, chat database.Ch
 		if required, err := WorkspaceReuseConfirmationRequired(ctx, p.db); err != nil || required {
 			return false, err
 		}
-		messages, err := p.db.GetChatMessagesByChatID(ctx, database.GetChatMessagesByChatIDParams{ChatID: chat.ID})
-		if err != nil {
-			return false, err
-		}
-		return forkUserStartedTurn(messages)
+		return p.forkUserStartedTurn(ctx, chat.ID)
 	}()
 	if err != nil {
 		p.logger.Error(ctx, "read workspace reuse settings", slog.F("chat_id", chat.ID), slog.Error(err))
@@ -71,29 +68,36 @@ func (p *Server) skipWorkspaceConfirmation(ctx context.Context, chat database.Ch
 }
 
 // forkUserStartedTurn reports whether the user wrote the newest message that
-// started or steered the current turn. Only the server stamps the origin of a part, and a message
-// of an automation, a wake-up, another chat or a plugin has another one. A
-// message without an origin, as with fork-versioned-parts off, does not count.
-func forkUserStartedTurn(messages []database.ChatMessage) (bool, error) {
-	index := lastUserPromptIndex(messages)
-	if index < 0 {
-		return false, nil
+// started or steered the current turn. Only the server stamps the origin of a
+// part, and a message of an automation, a wake-up, another chat or a plugin has
+// another one. A message without an origin, as with fork-versioned-parts off,
+// does not count.
+func (p *Server) forkUserStartedTurn(ctx context.Context, chatID uuid.UUID) (bool, error) {
+	var before int64
+	for {
+		// Newest first, so only a long turn costs more than one page.
+		page, err := p.db.GetChatMessagesByChatIDDescPaginated(ctx, database.GetChatMessagesByChatIDDescPaginatedParams{ChatID: chatID, BeforeID: before})
+		if err != nil || len(page) == 0 {
+			return false, err
+		}
+		for i := range page {
+			if lastUserPromptIndex(page[i:i+1]) == 0 {
+				return forkUserWrote(page[i])
+			}
+		}
+		before = page[len(page)-1].ID
 	}
-	parts, err := chatprompt.ParseContent(messages[index])
+}
+
+func forkUserWrote(message database.ChatMessage) (bool, error) {
+	parts, err := chatprompt.ParseContent(message)
 	if err != nil {
 		return false, xerrors.Errorf("parse the message of the turn: %w", err)
 	}
-	user := false
-	for _, part := range parts {
-		if part.Type != codersdk.ChatMessagePartTypeText {
-			continue
-		}
-		if part.PartOrigin() != codersdk.ChatPartOriginUser {
-			return false, nil
-		}
-		user = true
-	}
-	return user, nil
+	texts := slices.DeleteFunc(parts, func(part codersdk.ChatMessagePart) bool { return part.Type != codersdk.ChatMessagePartTypeText })
+	return len(texts) > 0 && !slices.ContainsFunc(texts, func(part codersdk.ChatMessagePart) bool {
+		return part.PartOrigin() != codersdk.ChatPartOriginUser
+	}), nil
 }
 
 // attachWorkspace binds the chat to workspace under the row lock of the chat.

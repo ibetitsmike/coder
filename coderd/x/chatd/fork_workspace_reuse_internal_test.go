@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/rbac/policy"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
@@ -44,11 +45,15 @@ func TestForkWorkspaceReuseOptOut(t *testing.T) {
 		noChoice bool
 		shared   bool
 		noOrigin bool
+		bound    bool                // The chat already has the workspace.
+		replies  int                 // Follow the message that started the turn.
 		send     *SendMessageOptions // Starts the turn instead of the user.
 	}{
 		{name: "Own"},
 		{name: "PolicyOff", policy: "false"},
 		{name: "NotChosen", noChoice: true, asks: true},
+		{name: "BoundNotChosen", noChoice: true, bound: true},
+		{name: "LongTurn", replies: 60},
 		{name: "Policy", policy: "true", asks: true},
 		{name: "PolicyUnreadable", policy: "?", asks: true},
 		{name: "OtherOwner", shared: true, asks: true},
@@ -84,6 +89,13 @@ func TestForkWorkspaceReuseOptOut(t *testing.T) {
 				seed, owner = database.WorkspaceTable{OwnerID: f.sharer.ID, UserACL: database.WorkspaceACL{f.user.ID.String(): {Permissions: []policy.Action{policy.ActionRead, policy.ActionSSH}}}}, f.sharer.Username
 			}
 			workspace := f.workspace(t, "box", seed)
+			if tc.bound {
+				_, err := f.db.UpdateChatWorkspaceBinding(ctx, database.UpdateChatWorkspaceBindingParams{ID: chat.ID, WorkspaceID: uuid.NullUUID{UUID: workspace.ID, Valid: true}})
+				require.NoError(t, err)
+			}
+			for range tc.replies {
+				dbgen.ChatMessage(t, f.db, database.ChatMessage{ChatID: chat.ID, Role: database.ChatMessageRoleAssistant})
+			}
 
 			var mu sync.Mutex
 			var selected uuid.UUID
@@ -99,7 +111,7 @@ func TestForkWorkspaceReuseOptOut(t *testing.T) {
 				bound, waits, _ := f.state(t, chat)
 				require.Equal(t, !tc.asks, bound.UUID == workspace.ID)
 				require.Equal(t, tc.asks, waits)
-				require.Equal(t, !tc.asks, selected == workspace.ID)
+				require.Equal(t, !tc.asks && !tc.bound, selected == workspace.ID)
 				require.False(t, forkWorkspaceAttached("propose_plan", json.RawMessage(resp.Content)), "only this tool")
 			}
 		})
