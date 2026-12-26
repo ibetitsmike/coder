@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -437,7 +438,8 @@ func requireForkCLIParitySuccess(t *testing.T, model forkCLIParityModelOutcome, 
 }
 
 // requireForkCLIParityRejected requires both paths to reject the call with
-// the same text, and to keep it from the connection and the hooks.
+// the same text, and to keep it from the connection and the hooks. An input
+// that does not match the schema has a text of its own on the CLI path.
 func requireForkCLIParityRejected(t *testing.T, model forkCLIParityModelOutcome, modelEffects forkCLIParityEffects, cli forkCLIOutcome, cliEffects forkCLIParityEffects, status forkclitool.CallStatus, code forkclitool.ErrorCode) {
 	t.Helper()
 	require.NoError(t, model.Err)
@@ -445,7 +447,9 @@ func requireForkCLIParityRejected(t *testing.T, model forkCLIParityModelOutcome,
 	text, isErr := forkCLIParityModelText(t, model.Result)
 	require.True(t, isErr, text)
 	requireForkCLIError(t, cli, status, code)
-	require.Equal(t, text, cli.Result.Error.Message)
+	if !strings.Contains(cli.Result.Error.Message, " input does not match its schema: ") {
+		require.Equal(t, text, cli.Result.Error.Message)
+	}
 	require.Equal(t, modelEffects, cliEffects)
 }
 

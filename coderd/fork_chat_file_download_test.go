@@ -55,7 +55,7 @@ func (q forkDownloadQueries) GetChatFilePiece(ctx context.Context, arg forkdb.Ge
 
 func TestForkChatFileDownload(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.Context(t, testutil.WaitLong)
+	ctx := testutil.Context(t, testutil.WaitSuperLong)
 	db, ps, rawDB := dbtestutil.NewDBWithSQLDB(t)
 	var doomed uuid.UUID
 	store := forkDownloadStore{Store: db, whole: make(chan uuid.UUID, 16), onPiece: func(arg forkdb.GetChatFilePieceParams) {

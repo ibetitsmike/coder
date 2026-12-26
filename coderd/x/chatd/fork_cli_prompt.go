@@ -96,6 +96,9 @@ func forkCLIWithGuidance(env turnEnvironment, turn *forkCLITurn) turnEnvironment
 	if guidance == "" {
 		return env
 	}
+	if turn.note != "" {
+		guidance += "\n" + turn.note
+	}
 	if platform := forkCLINoBridgePlatform(turn.snap, turn.shell, turn.agentOS); platform != "" {
 		tools := make([]fantasy.AgentTool, len(env.Tools))
 		for i, tool := range env.Tools {

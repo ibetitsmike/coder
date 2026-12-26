@@ -112,7 +112,11 @@ RETURNING *;
 -- agent reported or that chatd read from it. The agent drops an event once
 -- it is acked, so a paused wake-up keeps it for its resume. @wakeup_id
 -- narrows the watches when set. An event that ends the watch, @ended, is an
--- object with an exit or a lost key, which merges into the payload.
+-- object with an exit or a lost key, which merges into the payload. The
+-- first exit stays: a job sends one when its shell exits and another one when
+-- its processes ended, and an exit is never lost. A watch with shell_exited
+-- in its spec began after the shell exited, so an exit with
+-- descendants_running does not end it.
 -- Otherwise the event carries @matched output lines that matched the
 -- pattern of the watch, @lines, which add to the lines the payload holds
 -- until a delivery, keeping the last 16384 characters. Lines fire only a
@@ -148,9 +152,17 @@ WHERE w.id = x.wakeup_id
     AND x.process_id = @process_id::text
     AND (sqlc.narg('wakeup_id')::uuid IS NULL OR x.wakeup_id = sqlc.narg('wakeup_id')::uuid)
     AND (
-        sqlc.narg('ended')::jsonb IS NOT NULL
+        (
+            sqlc.narg('ended')::jsonb IS NOT NULL
+            AND x.fired_payload->'exit' IS NULL
+            AND NOT (
+                COALESCE((sqlc.narg('ended')::jsonb->'exit'->>'descendants_running')::boolean, false)
+                AND COALESCE((x.spec->>'shell_exited')::boolean, false)
+            )
+        )
         OR (
-            COALESCE(x.spec->>'output_pattern', '') <> ''
+            sqlc.narg('ended')::jsonb IS NULL
+            AND COALESCE(x.spec->>'output_pattern', '') <> ''
             AND x.deliveries < COALESCE((x.spec->>'output_max_events')::int, 0)
             AND x.fired_payload->'exit' IS NULL
             AND x.fired_payload->'lost' IS NULL
@@ -255,6 +267,7 @@ SET
 FROM lost
 WHERE x.id = lost.id
     AND x.delivered_at IS NULL
+    AND x.fired_payload->'exit' IS NULL
 RETURNING x.chat_id;
 
 -- Claims the open process watches of active wake-ups that no exit or loss

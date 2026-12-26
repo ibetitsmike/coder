@@ -89,6 +89,9 @@ type forkJob struct {
 	// its group checks again at once.
 	poke      chan struct{}
 	closeOnce sync.Once
+	// shellExited is closed when the shell exited and processes of its
+	// group still run.
+	shellExited chan struct{}
 
 	// log is the log of a job that a chat started, or nil.
 	log *forkJobLog
@@ -121,6 +124,8 @@ func (m *manager) forkCommand(ctx context.Context, req workspacesdk.StartProcess
 		drained: make(chan struct{}, 1),
 		poke:    make(chan struct{}, 1),
 		log:     m.forkNewJobLog(chatID, id),
+
+		shellExited: make(chan struct{}),
 	}
 	return m.execer.CommandContext(ctx, path, "-c", req.Command)
 }
@@ -200,6 +205,7 @@ func (m *manager) forkWait(proc *process) error {
 	proc.exitCode = &code
 	proc.mu.Unlock()
 	proc.buf.Close()
+	close(j.shellExited)
 
 	m.forkWaitGroup(j, pgid)
 	if !j.drain() {

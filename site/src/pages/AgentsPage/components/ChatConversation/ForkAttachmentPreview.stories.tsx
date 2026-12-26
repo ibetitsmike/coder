@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { fireEvent, fn, userEvent, within } from "storybook/test";
 import { reactRouterParameters } from "storybook-addon-remix-react-router";
+import type { ChatFilePart } from "#/api/typesGenerated";
 import {
 	MockChatHtmlAttachment,
 	MockChatHtmlFilePart,
@@ -10,6 +11,7 @@ import {
 	MockChatVideoFilePart,
 } from "#/testHelpers/forkChatAttachments";
 import { withDashboardProvider } from "#/testHelpers/storybook";
+import { getChatFileURL } from "../../utils/chatAttachments";
 import { AttachmentBlock } from "./AttachmentBlocks";
 import { FileProbeProvider } from "./FileProbeContext";
 import { ForkAttachmentPreview } from "./ForkAttachmentPreview";
@@ -65,7 +67,7 @@ export const AttachmentsMenu: Story = {
 	},
 };
 
-const htmlPageArgs = (block: typeof MockChatHtmlFilePart) => ({
+const htmlPageArgs = (block: ChatFilePart) => ({
 	block,
 	children: (
 		<AttachmentBlock
@@ -133,6 +135,49 @@ export const HtmlPageAttachmentsMenu: Story = {
 	play: async ({ canvasElement }) => {
 		await userEvent.click(
 			within(canvasElement).getByRole("button", { name: "Attachments (1)" }),
+		);
+	},
+};
+
+const MockStoredFileParts = [
+	{ name: "photo.png", media_type: "image/png" },
+	{ name: "server.log", media_type: "text/plain" },
+	{ name: "page.html", media_type: "text/html" },
+].map((file) => ({
+	...file,
+	type: "file" as const,
+	file_id: file.name,
+	stored_file_size: 0,
+}));
+
+// The model cannot read these files, so each one is a download card, also a
+// large image and a large text file.
+export const StoredFiles: Story = {
+	parameters: htmlPageParameters,
+	render: () => (
+		<div className="flex flex-col items-start gap-2">
+			{MockStoredFileParts.map((block) => (
+				<ForkAttachmentPreview key={block.name} {...htmlPageArgs(block)} />
+			))}
+		</div>
+	),
+};
+
+export const StoredFilesAttachmentsMenu: Story = {
+	parameters: htmlPageParameters,
+	render: () => (
+		<TurnAttachments
+			attachments={MockStoredFileParts.map((file) => ({
+				key: file.name,
+				role: "user",
+				file,
+				href: getChatFileURL(file.file_id),
+			}))}
+		/>
+	),
+	play: async ({ canvasElement }) => {
+		await userEvent.click(
+			within(canvasElement).getByRole("button", { name: "Attachments (3)" }),
 		);
 	},
 };
