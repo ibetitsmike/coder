@@ -101,6 +101,10 @@ type wakeupEvent struct {
 	OutputPattern         string `json:"output_pattern,omitempty"`
 	OutputCooldownSeconds int    `json:"output_cooldown_seconds,omitempty"`
 	OutputMaxEvents       int    `json:"output_max_events,omitempty"`
+	// ShellExited tells that the shell of a job with an output pattern had
+	// exited before the watch began, as after `server &`. The watch waits
+	// for the output of the processes it left, so only their end ends it.
+	ShellExited bool `json:"shell_exited,omitempty"`
 	// OutputAt is when the agent matched the output lines of its last
 	// report that fired the watch, and ReportedAt is when the agent last
 	// said that it holds no event that coderd did not ack.
@@ -189,7 +193,8 @@ func (p *Server) waitForEventsTool(chat database.Chat) fantasy.AgentTool {
 			"and sends one message when someone else reviews or comments, CI "+
 			"settles, or it closes. With process_ids, it watches background "+
 			"processes from execute or bash and sends one message per process "+
-			"when it exits, with its exit code and the end of its output; a process "+
+			"when it exits, with its exit code and the end of its output, also when "+
+			"processes that its shell started still run; a process "+
 			"that already exited wakes the chat right after this turn. The "+
 			"workspace agent reports the processes, so an agent too old for "+
 			"that fails the call. With "+

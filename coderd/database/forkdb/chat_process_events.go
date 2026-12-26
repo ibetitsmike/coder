@@ -29,10 +29,13 @@ const ChatProcessOutputWithheld = "(output withheld: the secret answers of this 
 
 // ChatProcessExit is how a watched process exited: its exit code, -1 when a
 // signal killed it, the end of its output, and when it exited.
+// DescendantsRunning tells that only the shell of a job exited, and
+// processes that it started still ran at that time.
 type ChatProcessExit struct {
-	Code int       `json:"code"`
-	Tail string    `json:"tail,omitempty"`
-	At   time.Time `json:"at"`
+	Code               int       `json:"code"`
+	Tail               string    `json:"tail,omitempty"`
+	At                 time.Time `json:"at"`
+	DescendantsRunning bool      `json:"descendants_running,omitempty"`
 }
 
 // ChatProcessLost tells why and since when a watched process is gone without
