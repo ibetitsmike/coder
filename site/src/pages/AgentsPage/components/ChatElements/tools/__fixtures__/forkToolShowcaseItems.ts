@@ -26,6 +26,7 @@ import {
 	MockForkWorkflowScript,
 	MockForkWorkflowStartedResult,
 } from "#/testHelpers/forkWorkflows";
+import { MockChatWorkspaceRequest } from "#/testHelpers/forkWorkspaceRequest";
 import type { Tool } from "../Tool";
 
 type ForkToolShowcaseItem = Pick<
@@ -79,4 +80,9 @@ export const forkToolShowcaseItems: readonly ForkToolShowcaseItem[] = [
 		result: MockMessageFamilyChatResult,
 	},
 	{ name: "list_family_chats", args: {}, result: MockListFamilyChatsResult },
+	{
+		name: "request_workspace",
+		args: { workspace_id: MockChatWorkspaceRequest.workspace.id },
+		result: { workspace: MockChatWorkspaceRequest.workspace },
+	},
 ];

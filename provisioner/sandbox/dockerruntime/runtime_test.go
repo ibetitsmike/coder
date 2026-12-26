@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,7 +27,8 @@ import (
 
 const testImage = "alpine:3.21"
 
-// newRuntime connects to the Docker daemon. fork-ci sets
+// newRuntime connects to the Docker daemon and pulls testImage, so that no
+// test depends on the single pull of Create. fork-ci sets
 // FORK_SANDBOX_DOCKER_TEST=1, and then a missing daemon fails the test
 // instead of skipping it.
 func newRuntime(t *testing.T) *dockerruntime.Runtime {
@@ -37,6 +39,7 @@ func newRuntime(t *testing.T) *dockerruntime.Runtime {
 	rt, err := dockerruntime.New(testutil.Context(t, testutil.WaitLong), "")
 	require.NoError(t, err, "FORK_SANDBOX_DOCKER_TEST=1 needs a Docker daemon")
 	t.Cleanup(func() { _ = rt.Close() })
+	require.NoError(t, sandboxtest.PullImage(testutil.Context(t, testutil.WaitSuperLong), t, "", testImage))
 	return rt
 }
 
@@ -59,10 +62,6 @@ func TestForeignContainer(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = c.Close() })
 
-	pull, err := c.ImagePull(ctx, testImage, client.ImagePullOptions{})
-	require.NoError(t, err)
-	require.NoError(t, pull.Wait(ctx))
-	_ = pull.Close()
 	id := "sbx-foreign-" + uuid.NewString()
 	_, err = c.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name:   id,
@@ -200,6 +199,38 @@ func TestRemoveVolumeWaitsForCreate(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	require.Less(t, slices.Index(calls, "POST /containers/create"), slices.Index(calls, "GET /volumes/sbx-v-home"))
+}
+
+// TestCreatePullsMissingImage checks that Create pulls an image that the
+// daemon does not have, and then creates the container.
+func TestCreatePullsMissingImage(t *testing.T) {
+	t.Parallel()
+	var pulled atomic.Bool
+	docker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/images/create"):
+			pulled.Store(true)
+		case strings.HasSuffix(r.URL.Path, "/containers/create") && !pulled.Load():
+			http.Error(w, "No such image", http.StatusNotFound)
+		case strings.HasSuffix(r.URL.Path, "/containers/create"):
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(container.CreateResponse{ID: "id"})
+		case strings.HasSuffix(r.URL.Path, "/json"):
+			config := &container.Config{Labels: map[string]string{dockerruntime.LabelSandbox: "true"}}
+			_ = json.NewEncoder(w).Encode(container.InspectResponse{Config: config})
+		default:
+			w.Header().Set("Api-Version", "1.47")
+		}
+	}))
+	t.Cleanup(docker.Close)
+	ctx := testutil.Context(t, testutil.WaitShort)
+	rt, err := dockerruntime.New(ctx, "tcp://"+docker.Listener.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Close() })
+
+	_, err = rt.Create(ctx, sandbox.CreateRequest{ID: "sbx-pull", Image: testImage})
+	require.NoError(t, err)
+	require.True(t, pulled.Load())
 }
 
 // TestCreateMapsLoopbackToTheHost checks what the runtime asks the daemon

@@ -13,7 +13,7 @@ import {
 	chatWorkspaceRequestKey,
 } from "#/api/queries/forkWorkspaceRequest";
 import type { Chat, ChatStatus } from "#/api/typesGenerated";
-import { Alert, AlertTitle } from "#/components/Alert/Alert";
+import { Alert, AlertDescription, AlertTitle } from "#/components/Alert/Alert";
 import { Button } from "#/components/Button/Button";
 import { Spinner } from "#/components/Spinner/Spinner";
 import { useDashboard } from "#/modules/dashboard/useDashboard";
@@ -57,29 +57,34 @@ const WorkspaceRequestCard: React.FC<CardProps> = ({ chatId, canAnswer }) => {
 	const mutation = useMutation(answerWorkspaceRequest(queryClient, chatId));
 	const className = cn("mx-auto mb-2 w-full", chatWidthClass(chatFullWidth));
 
-	if (!request) {
-		return query.isError ? (
-			<div className="px-4">
-				<Alert
-					className={className}
-					severity="error"
-					actions={
-						<Button
-							size="sm"
-							variant="subtle"
-							disabled={query.isFetching}
-							onClick={() => void query.refetch()}
-						>
-							Retry
-						</Button>
-					}
+	// A failed refresh keeps the loaded request, which may be stale by then.
+	const loadError = query.isError && (
+		<Alert
+			className={className}
+			severity="error"
+			actions={
+				<Button
+					size="sm"
+					variant="subtle"
+					disabled={query.isFetching}
+					onClick={() => void query.refetch()}
 				>
-					<AlertTitle>
-						Couldn't check whether the agent asks for a workspace
-					</AlertTitle>
-				</Alert>
-			</div>
-		) : null;
+					Retry
+				</Button>
+			}
+		>
+			<AlertTitle>
+				{request
+					? "Couldn't refresh this request"
+					: "Couldn't check whether the agent asks for a workspace"}
+			</AlertTitle>
+			<AlertDescription>
+				{getErrorMessage(query.error, "Something went wrong.")}
+			</AlertDescription>
+		</Alert>
+	);
+	if (!request) {
+		return loadError ? <div className="px-4">{loadError}</div> : null;
 	}
 
 	const { tool_call_id, workspace } = request;
@@ -106,6 +111,7 @@ const WorkspaceRequestCard: React.FC<CardProps> = ({ chatId, canAnswer }) => {
 
 	return (
 		<div className="px-4">
+			{loadError}
 			<section
 				aria-label="Workspace request"
 				className={cn(
@@ -132,16 +138,23 @@ const WorkspaceRequestCard: React.FC<CardProps> = ({ chatId, canAnswer }) => {
 							what this chat does there.
 						</div>
 					)}
-					{mutation.isError && (
-						<Alert severity="error">
-							<AlertTitle>
-								{getErrorMessage(mutation.error, "Failed to send the answer.")}
-							</AlertTitle>
-						</Alert>
-					)}
-					<div className="flex gap-2">
+					{/* A refresh can replace the request that this error is about. */}
+					{mutation.isError &&
+						mutation.variables.tool_call_id === tool_call_id && (
+							<Alert severity="error">
+								<AlertTitle>
+									{getErrorMessage(
+										mutation.error,
+										"Failed to send the answer.",
+									)}
+								</AlertTitle>
+							</Alert>
+						)}
+					<div className="flex flex-wrap items-center gap-2">
 						{answerButton(true)}
 						{answerButton(false)}
+						{!canAnswer &&
+							"You can answer once the chat is ready for a message."}
 					</div>
 				</div>
 			</section>
