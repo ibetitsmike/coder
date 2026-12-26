@@ -42,10 +42,7 @@ import { server } from "#/testHelpers/server";
 import { AgentCreateForm } from "./components/AgentCreateForm";
 import { createChatStore } from "./components/ChatConversation/chatStore";
 import { getEditableContentPayload } from "./components/ChatConversation/messageParsing";
-import {
-	ChatPageInput,
-	type PendingAttachment,
-} from "./components/ChatPageContent";
+import { ChatPageInput } from "./components/ChatPageContent";
 import { resetChatDraftAttachmentRegistryForTest } from "./hooks/useChatDraftAttachments";
 import { canRetryUpload, uploadForkChatFile } from "./utils/forkStoredFiles";
 
