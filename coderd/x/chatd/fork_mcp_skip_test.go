@@ -14,7 +14,10 @@ import (
 	"github.com/coder/coder/v2/codersdk"
 )
 
-const forkSkipNote = "The user sent this message without the MCP server"
+const (
+	forkSkipNote    = "The user left the MCP server"
+	forkSkipRefusal = "not available in this turn: `GitHub`: the user left it out for this message."
+)
 
 // TestForkMCPSkip sends a message without GitHub, which has connected again
 // before the turn runs.
@@ -63,13 +66,12 @@ func TestForkMCPSkip(t *testing.T) {
 		for i, req := range requests[1:] {
 			body := string(req.RawBody)
 			require.Equal(t, 1, strings.Count(body, forkSkipNote), "request %d", i+2)
-			require.Contains(t, body, forkSkipNote+" `GitHub`, so its tools are not available")
+			require.Contains(t, body, forkSkipNote+" `GitHub` out of the current turn, so its tools are not available")
 		}
 		require.True(t, openAIMessagesContain(requests[3].Messages, "healthy__ping"))
 		require.False(t, openAIMessagesContain(requests[3].Messages, "gh__ping"), "coder tool list leaves the server out")
-		const refusal = "not available in this turn: `GitHub`: the user left it out for this message."
-		require.Equal(t, 1, forkSchemaToolResults(recordOpenAIRequest(t, &requests[4]), refusal), "--help")
-		require.Equal(t, 2, forkSchemaToolResults(recordOpenAIRequest(t, &requests[5]), refusal), "call")
+		require.Equal(t, 1, forkSchemaToolResults(recordOpenAIRequest(t, &requests[4]), forkSkipRefusal), "--help")
+		require.Equal(t, 2, forkSchemaToolResults(recordOpenAIRequest(t, &requests[5]), forkSkipRefusal), "call")
 		require.True(t, openAIMessagesContain(requests[6].Messages, "flaky pong: six"), "a required server stays")
 
 		// The chat keeps its selection, so the next message has GitHub again.
