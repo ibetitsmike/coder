@@ -368,6 +368,9 @@ type forkCLIE2EOptions struct {
 	// production gives the server the turn source that coderd installs,
 	// forkCLIProductionTurn, instead of forkCLIE2ETurnSource.
 	production bool
+	// flat gives the server no turn source, so the model calls execute, as
+	// in a computer-use chat.
+	flat bool
 }
 
 // forkCLIE2E is a running server whose chat is bound to a real agent, with
@@ -485,6 +488,9 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 		if opts.production {
 			server.forkCLITurnSource = nil
 			server.forkInitCLITools(true)
+		}
+		if opts.flat {
+			server.forkCLITurnSource = nil
 		}
 		current.Store(server)
 		server.Start()
