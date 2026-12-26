@@ -105,7 +105,8 @@ func TestForkWorkspaceCreationLimits(t *testing.T) {
 				waiting, err := advisoryLockWaiters(ctx, f.sqlDB, lockID)
 				return err == nil && waiting == creations
 			}, testutil.IntervalFast, "the creations wait for the lock")
-			return nil
+			// Another user does not wait for this one.
+			return create(f.otherRoot(t, dbgen.User(t, f.db, database.User{}).ID), nil)
 		}, nil))
 		passed := 0
 		for range creations {
