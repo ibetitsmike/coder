@@ -117,7 +117,7 @@ func TestForkMCPSkipEndpoints(t *testing.T) {
 	defer mu.Unlock()
 	require.Len(t, bodies, 4)
 	for i, name := range []string{"Create", "Send", "QueuedEdit", "Edit"} {
-		const note = "The user sent this message without the MCP server"
+		const note = "The user left the MCP server"
 		require.Equal(t, 1, strings.Count(bodies[i], note), name)
 		require.Contains(t, bodies[i], note+" `"+name+"`")
 	}

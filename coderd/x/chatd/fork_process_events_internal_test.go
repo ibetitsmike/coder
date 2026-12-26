@@ -652,6 +652,17 @@ func TestWakeupEventsProcessOutcomes(t *testing.T) {
 			wantText: "Background process proc-1 (`sleep 600`) exited with code 3.\n\nLast 1 lines of output:\n```\nbye\n```",
 		},
 		{
+			// The shell exited and left a process behind (#861).
+			name:     "ShellExited",
+			process:  workspacesdk.ForkWatchProcessResponse{Known: true, Running: true, Command: "sleep 600", ExitCode: new(3)},
+			wantText: "Background process proc-1 (`sleep 600`) exited with code 3, and processes it started still run.\n\nLast 1 lines of output:\n```\nshots 0\n```",
+		},
+		{
+			name:     "ShellExitedZero",
+			process:  workspacesdk.ForkWatchProcessResponse{Known: true, Running: true, Command: "sleep 600", ExitCode: new(0)},
+			wantText: "Background process proc-1 (`sleep 600`) exited with code 0, and processes it started still run.\n\nLast 1 lines of output:\n```\nshots 0\n```",
+		},
+		{
 			name:     "NoExitCode",
 			process:  workspacesdk.ForkWatchProcessResponse{Known: true, Command: "sleep 600"},
 			wantText: "Background process proc-1 (`sleep 600`) exited without an exit code (killed by a signal).",
@@ -930,7 +941,8 @@ func TestForkProcessRecheck(t *testing.T) {
 		process *workspacesdk.ForkWatchProcessResponse
 		// wantText is the message the fired watch sends, or "" when the
 		// watch stays open.
-		wantText string
+		wantText                   string
+		shellExited, noDescendants bool
 	}{
 		{
 			name:     "Exited",
@@ -947,6 +959,29 @@ func TestForkProcessRecheck(t *testing.T) {
 			name:     "Unknown",
 			process:  &workspacesdk.ForkWatchProcessResponse{},
 			wantText: processLostText(wakeupEvent{ProcessID: "proc-1", Command: "sleep 600"}, processLostUnknown),
+		},
+		{
+			// The shell exited and left a process behind (#861).
+			name:     "ShellExited",
+			process:  &workspacesdk.ForkWatchProcessResponse{Known: true, Running: true, Command: "sleep 600", ExitCode: new(3)},
+			wantText: "Background process proc-1 (`sleep 600`) exited with code 3, and processes it started still run.\n\nLast 1 lines of output:\n```\nshots 0\n```",
+		},
+		{
+			name:     "ShellExitedZero",
+			process:  &workspacesdk.ForkWatchProcessResponse{Known: true, Running: true, Command: "sleep 600", ExitCode: new(0)},
+			wantText: "Background process proc-1 (`sleep 600`) exited with code 0, and processes it started still run.\n\nLast 1 lines of output:\n```\nshots 0\n```",
+		},
+		{
+			// The watch began after the shell had exited and waits for output.
+			name:        "ShellExitedBefore",
+			process:     &workspacesdk.ForkWatchProcessResponse{Known: true, Running: true, Command: "sleep 600", ExitCode: new(0)},
+			shellExited: true,
+		},
+		{
+			// An agent that does not report the processes a shell left.
+			name:          "NoDescendantsReport",
+			process:       &workspacesdk.ForkWatchProcessResponse{Known: true, Running: true, Command: "sleep 600", ExitCode: new(0)},
+			noDescendants: true,
 		},
 		{
 			name:    "Running",
@@ -967,13 +1002,14 @@ func TestForkProcessRecheck(t *testing.T) {
 				ExpiresAt: sql.NullTime{Time: wakeupTestSlot.Add(24 * time.Hour), Valid: true},
 			}, wakeupEvent{
 				Type: wakeupEventProcessExit, ProcessID: "proc-1", Command: "sleep 600", AgentID: agent.ID,
-				OutputPattern: "ERROR", OutputCooldownSeconds: 60, OutputMaxEvents: 10,
+				OutputPattern: "ERROR", OutputCooldownSeconds: 60, OutputMaxEvents: 10, ShellExited: tc.shellExited,
 			})
 			worker := f.newArchiveWorker(t, nil, nil, nil)
 			var conn *processFakeConn
 			var dials *atomic.Int32
 			if tc.process != nil {
 				conn = processTestConn(t, worker.server, chat, agent)
+				conn.noDescendants = tc.noDescendants
 				conn.set("proc-1", *tc.process)
 			} else {
 				dials = failingAgentConn(worker.server)
@@ -1130,6 +1166,38 @@ func TestWaitForEventsProcessExitOrder(t *testing.T) {
 			require.Equal(t, forkdb.ChatWakeupStatusCompleted, f.wakeup(t, callID).Status)
 		})
 	}
+}
+
+// A watch that begins after the shell of a job exited, as after `server &`,
+// ends at once, except for one with an output pattern, which waits for the
+// output of the processes that the shell left.
+func TestWaitForEventsShellExitedBefore(t *testing.T) {
+	t.Parallel()
+	f := newWorkerTestFixture(t)
+	ctx := chatdTestContext(t)
+	chat := f.createWakeupChat(t)
+	_, _, agent := f.bindProcessWorkspace(t, chat)
+	mClock := quartz.NewMock(t)
+	mClock.Set(wakeupTestSlot)
+	server := newUnstartedServer(t, f.pubsub, f.db, withInternalTestServerClock(mClock))
+	server.experiments = codersdk.Experiments{codersdk.ExperimentForkChatWakeups}
+	conn := processTestConn(t, server, chat, agent)
+	left := workspacesdk.ForkWatchProcessResponse{Known: true, Running: true, Command: "server &", ExitCode: new(0)}
+	conn.set("exit", left)
+	conn.set("lines", left)
+
+	exitID, linesID := uuid.New(), uuid.New()
+	callWaitForEvents(ctx, t, server, chat, exitID, waitForEventsArgs{ProcessIDs: []string{"exit"}}, false)
+	callWaitForEvents(ctx, t, server, chat, linesID, waitForEventsArgs{ProcessIDs: []string{"lines"}, ProcessOutputPattern: "ready"}, false)
+	fdb, err := forkdb.From(f.db)
+	require.NoError(t, err)
+	for id, ended := range map[uuid.UUID]bool{exitID: true, linesID: false} {
+		watches, err := fdb.ListChatWakeupWatchesByWakeupID(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, watches, 1)
+		require.Equal(t, ended, processWatchEnded(watches[0]), watches[0].ProcessID.String)
+	}
+	require.NotEmpty(t, f.fireProcessLines(t, chat, agent.ID, "lines", linesID, "ready"))
 }
 
 func TestProcessFiredText(t *testing.T) {
@@ -1369,7 +1437,9 @@ type processFakeConn struct {
 	processes map[string]workspacesdk.ForkWatchProcessResponse
 	calls     []processWatchCall
 	tooOld    bool
-	onWatch   func(id string, req workspacesdk.ForkWatchProcessRequest) error
+	// noDescendants leaves DescendantsRunning out of ProcessOutput.
+	noDescendants bool
+	onWatch       func(id string, req workspacesdk.ForkWatchProcessRequest) error
 }
 
 func (c *processFakeConn) ForkWatchProcess(_ context.Context, id string, req workspacesdk.ForkWatchProcessRequest) (workspacesdk.ForkWatchProcessResponse, error) {
@@ -1388,6 +1458,18 @@ func (c *processFakeConn) ForkWatchProcess(_ context.Context, id string, req wor
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.processes[id], nil
+}
+
+// ProcessOutput answers for the state that ForkWatchProcess returns, as an
+// agent that tracks the process group of a job does.
+func (c *processFakeConn) ProcessOutput(_ context.Context, id string, _ *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	process := c.processes[id]
+	return workspacesdk.ProcessOutputResponse{
+		Output: "shots 0\n", Running: process.Running, ExitCode: process.ExitCode,
+		ForkProcessJob: workspacesdk.ForkProcessJob{DescendantsRunning: !c.noDescendants && process.Running && process.ExitCode != nil},
+	}, nil
 }
 
 func (c *processFakeConn) set(id string, process workspacesdk.ForkWatchProcessResponse) {

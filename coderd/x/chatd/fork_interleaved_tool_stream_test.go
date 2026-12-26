@@ -3,6 +3,7 @@ package chatd_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/codersdk"
@@ -59,8 +61,8 @@ func TestForkInterleavedToolCallStream(t *testing.T) {
 
 	t.Run("ChatCompletions", func(t *testing.T) {
 		t.Parallel()
-		runInterleavedToolCallStream(t, func(t *testing.T, db database.Store, subscribed <-chan struct{}) (string, database.User, database.Organization, database.ChatModelConfig) {
-			url := interleavedOpenAIServer(t, subscribed)
+		runInterleavedToolCallStream(t, func(t *testing.T, db database.Store) (string, database.User, database.Organization, database.ChatModelConfig) {
+			url := interleavedOpenAIServer(t)
 			user, org, model := seedChatDependenciesWithProvider(t, db, "openai-compat", url)
 			return url, user, org, model
 		}, nil)
@@ -68,8 +70,8 @@ func TestForkInterleavedToolCallStream(t *testing.T) {
 
 	t.Run("Responses", func(t *testing.T) {
 		t.Parallel()
-		runInterleavedToolCallStream(t, func(t *testing.T, db database.Store, subscribed <-chan struct{}) (string, database.User, database.Organization, database.ChatModelConfig) {
-			url := interleavedOpenAIServer(t, subscribed)
+		runInterleavedToolCallStream(t, func(t *testing.T, db database.Store) (string, database.User, database.Organization, database.ChatModelConfig) {
+			url := interleavedOpenAIServer(t)
 			user, org, model := seedChatDependenciesWithProvider(t, db, "openai", url)
 			return url, user, org, model
 		}, nil)
@@ -77,17 +79,45 @@ func TestForkInterleavedToolCallStream(t *testing.T) {
 
 	t.Run("Anthropic", func(t *testing.T) {
 		t.Parallel()
-		runInterleavedToolCallStream(t, func(t *testing.T, db database.Store, subscribed <-chan struct{}) (string, database.User, database.Organization, database.ChatModelConfig) {
-			url := interleavedAnthropicServer(t, subscribed)
+		runInterleavedToolCallStream(t, func(t *testing.T, db database.Store) (string, database.User, database.Organization, database.ChatModelConfig) {
+			url := interleavedAnthropicServer(t)
 			user, org, model := seedAnthropicChatDependencies(t, db, url)
 			return url, user, org, model
 		}, []chattest.MockAIBridgeTransportOption{chattest.WithPreservePath()})
 	})
 }
 
+// holdAssistantCommitStore holds the insert of assistant messages until
+// release is closed. Subscribe returns before its relay reads the running
+// step, and the relay drops the live parts of a step that has committed.
+type holdAssistantCommitStore struct {
+	database.Store
+	release <-chan struct{}
+}
+
+func (s holdAssistantCommitStore) ForkUnwrap() database.Store           { return s.Store }
+func (holdAssistantCommitStore) ForkWrap(fdb forkdb.Store) forkdb.Store { return fdb }
+
+func (s holdAssistantCommitStore) InTx(fn func(database.Store) error, opts *database.TxOptions) error {
+	return s.Store.InTx(func(tx database.Store) error {
+		return fn(holdAssistantCommitStore{Store: tx, release: s.release})
+	}, opts)
+}
+
+func (s holdAssistantCommitStore) InsertChatMessages(ctx context.Context, arg database.InsertChatMessagesParams) ([]database.InsertChatMessagesRow, error) {
+	if slices.Contains(arg.Role, database.ChatMessageRoleAssistant) {
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return s.Store.InsertChatMessages(ctx, arg)
+}
+
 func runInterleavedToolCallStream(
 	t *testing.T,
-	setup func(t *testing.T, db database.Store, subscribed <-chan struct{}) (string, database.User, database.Organization, database.ChatModelConfig),
+	setup func(t *testing.T, db database.Store) (string, database.User, database.Organization, database.ChatModelConfig),
 	transportOpts []chattest.MockAIBridgeTransportOption,
 ) {
 	t.Helper()
@@ -99,8 +129,7 @@ func runInterleavedToolCallStream(
 
 	ctx := testutil.Context(t, testutil.WaitLong)
 	db, ps := dbtestutil.NewDB(t)
-	subscribed := make(chan struct{})
-	providerURL, user, org, model := setup(t, db, subscribed)
+	providerURL, user, org, model := setup(t, db)
 	ws, dbAgent := seedWorkspaceWithAgent(t, db, user.ID)
 
 	ctrl := gomock.NewController(t)
@@ -114,7 +143,8 @@ func runInterleavedToolCallStream(
 			Times(1)
 	}
 
-	server := newActiveTestServer(t, db, ps, func(cfg *chatd.Config) {
+	liveSeen := make(chan struct{})
+	server := newActiveTestServer(t, holdAssistantCommitStore{Store: db, release: liveSeen}, ps, func(cfg *chatd.Config) {
 		cfg.AIBridgeTransportFactory = chatAIGatewayTransportFactoryPointer(chattest.NewMockAIBridgeTransport(t, providerURL, transportOpts...))
 		cfg.AgentConn = func(_ context.Context, agentID uuid.UUID) (workspacesdk.AgentConn, func(), error) {
 			require.Equal(t, dbAgent.ID, agentID)
@@ -134,8 +164,6 @@ func runInterleavedToolCallStream(
 	})
 	require.NoError(t, err)
 
-	// The provider holds the stream until this subscription is live, so no
-	// delta is published before the collector runs.
 	_, events, cancelEvents, ok := server.Subscribe(ctx, chat.ID, nil, 0, 0)
 	require.True(t, ok)
 	t.Cleanup(cancelEvents)
@@ -170,9 +198,6 @@ func runInterleavedToolCallStream(
 			}
 		}
 	}()
-	close(subscribed)
-
-	waitForChatStatus(ctx, t, db, chat.ID, database.ChatStatusWaiting)
 
 	// The deltas reassembled per call id are what the UI renders while the
 	// arguments stream; the complete tool-call part replaces them.
@@ -182,6 +207,8 @@ func runInterleavedToolCallStream(
 		assert.Equal(c, wantArgs, liveDelta, "live deltas reassembled per call id")
 		assert.Len(c, liveArgs, 2, "live tool-call parts")
 	}, testutil.WaitShort, testutil.IntervalFast)
+	close(liveSeen)
+	waitForChatStatus(ctx, t, db, chat.ID, database.ChatStatusWaiting)
 	liveMu.Lock()
 	for id, want := range wantArgs {
 		require.True(t, json.Valid([]byte(liveDelta[id])), "live delta for %s", id)
@@ -216,7 +243,7 @@ func runInterleavedToolCallStream(
 // interleavedOpenAIServer serves interleavedToolChunks as tool_calls deltas
 // keyed by index. The fake converts them to Responses API events keyed by
 // output index for the openai provider.
-func interleavedOpenAIServer(t *testing.T, subscribed <-chan struct{}) string {
+func interleavedOpenAIServer(t *testing.T) string {
 	var modelCalls atomic.Int32
 	return chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
 		if !req.Stream {
@@ -247,13 +274,13 @@ func interleavedOpenAIServer(t *testing.T, subscribed <-chan struct{}) string {
 				Choices: []chattest.OpenAIChunkChoice{{ToolCalls: calls}},
 			})
 		}
-		return chattest.OpenAIResponse{StreamingChunks: gatedChunks(t, subscribed, chunks)}
+		return chattest.OpenAIStreamingResponse(chunks...)
 	})
 }
 
 // interleavedAnthropicServer serves interleavedToolChunks as two open
 // tool_use blocks whose input_json_delta events alternate by block index.
-func interleavedAnthropicServer(t *testing.T, subscribed <-chan struct{}) string {
+func interleavedAnthropicServer(t *testing.T) string {
 	var modelCalls atomic.Int32
 	return chattest.NewAnthropic(t, func(req *chattest.AnthropicRequest) chattest.AnthropicResponse {
 		if !req.Stream {
@@ -304,28 +331,6 @@ func interleavedAnthropicServer(t *testing.T, subscribed <-chan struct{}) string
 			},
 			chattest.AnthropicChunk{Type: "message_stop"},
 		)
-		return chattest.AnthropicResponse{StreamingChunks: gatedChunks(t, subscribed, chunks)}
+		return chattest.AnthropicStreamingResponse(chunks...)
 	})
-}
-
-// gatedChunks sends chunks once subscribed is closed, and stops when the
-// test ends.
-func gatedChunks[T any](t *testing.T, subscribed <-chan struct{}, chunks []T) <-chan T {
-	out := make(chan T)
-	go func() {
-		defer close(out)
-		select {
-		case <-subscribed:
-		case <-t.Context().Done():
-			return
-		}
-		for _, chunk := range chunks {
-			select {
-			case out <- chunk:
-			case <-t.Context().Done():
-				return
-			}
-		}
-	}()
-	return out
 }
