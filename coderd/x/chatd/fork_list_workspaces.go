@@ -248,8 +248,8 @@ func (p *Server) forkWorkspaceCandidates(ctx context.Context, chat database.Chat
 		candidates = append(candidates, forkWorkspaceCandidate{
 			Workspace: workspace,
 			status:    codersdk.ConvertWorkspaceStatus(codersdk.ProvisionerJobStatus(rows[i].LatestBuildStatus), codersdk.WorkspaceTransition(transition)),
-			usable: !workspace.DormantAt.Valid &&
-				transition != database.WorkspaceTransitionDelete &&
+			// Nobody has SSH access to a dormant workspace.
+			usable: transition != database.WorkspaceTransitionDelete &&
 				slices.ContainsFunc(templates, func(t database.Template) bool { return t.ID == workspace.TemplateID }) &&
 				policy.Allows(workspace.TemplateID) &&
 				p.forkMayUpload != nil && p.forkMayUpload(ctx, workspace),

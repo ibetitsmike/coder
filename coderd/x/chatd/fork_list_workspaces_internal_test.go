@@ -118,10 +118,7 @@ func TestForkListWorkspacesRules(t *testing.T) {
 	readOnly := database.WorkspaceACLEntry{Permissions: []policy.Action{policy.ActionRead}}
 	noAgents := template("noagents", database.Template{})
 	hidden := template("hidden", database.Template{AgentsAllowed: true, GroupACL: database.TemplateACL{}})
-	outside := template("outside", database.Template{AgentsAllowed: true})
-	project := seedForkTemplateProject(t, f.db, database.ChatProject{OrganizationID: f.org.ID, OwnerID: f.user.ID, LimitTemplates: true}, uuid.Nil,
-		f.base, database.Template{ID: noAgents.TemplateID}, database.Template{ID: hidden.TemplateID})
-	chat := dbgen.Chat(t, f.db, database.Chat{OrganizationID: f.org.ID, OwnerID: f.user.ID, LastModelConfigID: f.model.ID, ProjectID: project})
+	chat := dbgen.Chat(t, f.db, database.Chat{OrganizationID: f.org.ID, OwnerID: f.user.ID, LastModelConfigID: f.model.ID})
 
 	f.workspace(t, "ws-owned", database.WorkspaceTable{})
 	f.workspace(t, "ws-by-user", database.WorkspaceTable{OwnerID: f.sharer.ID, UserACL: database.WorkspaceACL{f.user.ID.String(): use}})
@@ -135,7 +132,6 @@ func TestForkListWorkspacesRules(t *testing.T) {
 	f.workspace(t, "ws-other-org", template("elsewhere", database.Template{AgentsAllowed: true, OrganizationID: other.ID}))
 	f.workspace(t, "ws-no-agents", noAgents)
 	f.workspace(t, "ws-hidden", hidden)
-	f.workspace(t, "ws-outside", outside)
 
 	raw, result := f.list(t, chat, "")
 	require.Equal(t, []string{f.user.Username + "/ws-owned", "sharer/ws-by-group", "sharer/ws-by-user"}, listedNames(result))
@@ -152,13 +148,22 @@ func TestForkListWorkspacesRules(t *testing.T) {
 	none := refusedList(forkWorkspaceMatchNone, forkWorkspaceNextNone)
 	for query, want := range map[string]string{
 		"ws-read-only": unavailable, "sharer/ws-read-only": unavailable, "ws-dormant": unavailable, "ws-deleting": unavailable,
-		"ws-no-agents": unavailable, "ws-hidden": unavailable, "ws-outside": unavailable,
+		"ws-no-agents": unavailable, "ws-hidden": unavailable,
 		"ws-not-given": none, "sharer/ws-not-given": none, "ws-deleted": none, "ws-other-org": none, "ws-missing": none, "elsewhere": none,
 		"ws-dorm": none, // Part of a refused name.
 	} {
 		raw, _ := f.list(t, chat, query)
 		require.Equal(t, want, raw, query)
 	}
+
+	// The project of a chat can allow fewer templates.
+	f.workspace(t, "ws-outside", template("outside", database.Template{AgentsAllowed: true}))
+	_, result = f.list(t, chat, "ws-outside")
+	require.Equal(t, forkWorkspaceMatchUnique, result.Match)
+	project := seedForkTemplateProject(t, f.db, database.ChatProject{OrganizationID: f.org.ID, OwnerID: f.user.ID, LimitTemplates: true}, uuid.Nil, f.base)
+	chat = dbgen.Chat(t, f.db, database.Chat{OrganizationID: f.org.ID, OwnerID: f.user.ID, LastModelConfigID: f.model.ID, ProjectID: project})
+	raw, _ = f.list(t, chat, "ws-outside")
+	require.Equal(t, unavailable, raw)
 
 	// An administrator can read and use every workspace, and gets no longer list.
 	admin := f.member(t, database.User{RBACRoles: []string{rbac.RoleOwner().String()}})
