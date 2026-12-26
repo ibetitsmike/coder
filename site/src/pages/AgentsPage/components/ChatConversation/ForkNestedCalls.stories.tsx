@@ -186,7 +186,6 @@ type Story = StoryObj<typeof ConversationTimeline>;
 
 export const Mixed: Story = {};
 
-// All chats spawn through bash, so the nested row has the fields of a flat one.
 export const SpawnModelAndEffort: Story = {
 	args: {
 		parsedMessages: buildEntries(
@@ -210,7 +209,8 @@ export const SpawnModelAndEffort: Story = {
 			],
 			{
 				args: {
-					command: "coder tool spawn_agent --type general --prompt 'Fix it.'",
+					command:
+						"coder tool spawn_agent --type general --title 'Fix the flaky test' --prompt 'Fix it.'",
 					description: "Start an agent for the flaky test",
 				},
 			},

@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { userEvent, within } from "storybook/test";
 import { reactRouterParameters } from "storybook-addon-remix-react-router";
+import { chatModelKey } from "#/api/queries/chats";
+import { MockChatModel } from "#/testHelpers/chatModels";
 import { MockChatTodoList } from "#/testHelpers/forkChatTodos";
 import { withDashboardProvider } from "#/testHelpers/storybook";
 import { Tool } from "./Tool";
@@ -123,6 +125,39 @@ export const SpawnModelWithoutEffort: Story = {
 			model: "GPT-4o mini",
 		},
 	},
+};
+
+export const SpawnRequestedModel: Story = {
+	args: {
+		...SpawnModelAndEffort.args,
+		organizationId: MockChatModel.organization_id,
+		args: {
+			type: "general",
+			title: "Fix the flaky test",
+			prompt: "Fix it.",
+			model_config_id: MockChatModel.id,
+		},
+		result: {
+			chat_id: reviewerChatId,
+			status: "pending",
+			title: "Fix the flaky test",
+			type: "general",
+			model: MockChatModel.display_name,
+		},
+	},
+	parameters: {
+		queries: [
+			{
+				key: chatModelKey(MockChatModel.organization_id, MockChatModel.id),
+				data: MockChatModel,
+			},
+		],
+	},
+};
+
+export const SpawnRequestedModelExperimentsOff: Story = {
+	...SpawnRequestedModel,
+	parameters: { ...SpawnRequestedModel.parameters, experiments: [] },
 };
 
 export const SpawnModelExperimentsOff: Story = {

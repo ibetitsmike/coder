@@ -8,7 +8,7 @@ import type { SubagentDescriptor } from "./subagentDescriptor";
 import { ToolCall } from "./ToolCall";
 import { asRecord, asString, parseArgs, parseArray } from "./utils";
 
-/** The unparsed spawn or wait tool call; ForkSubagentFields does the parsing. */
+/** The unparsed args and result of a spawn or wait tool call. */
 export type ForkSubagentCall = {
 	args: unknown;
 	result: unknown;
@@ -136,6 +136,15 @@ const IsolationFields: React.FC<{ result: Record<string, unknown> }> = ({
 };
 
 /**
+ * Returns the model that a spawn result names, or "" when it names none or
+ * fork-child-defaults is off.
+ */
+export const useForkSpawnModel = (call: ForkSubagentCall): string => {
+	const childDefaults = useForkExperiment("fork-child-defaults");
+	return childDefaults ? asString(parseArgs(call.result)?.model) : "";
+};
+
+/**
  * Shows the fork experiments' spawn_agent and wait_agent fields. It renders
  * outside the card's collapsed content, so a timed-out wait without a report
  * still shows what the child was doing.
@@ -149,7 +158,7 @@ export const ForkSubagentFields: React.FC<{
 	const nestedSubagents = useForkExperiment("fork-nested-subagents");
 	const chatTodos = useForkExperiment("fork-chat-todos");
 	const subagentIsolation = useForkExperiment("fork-subagent-isolation");
-	const childDefaults = useForkExperiment("fork-child-defaults");
+	const model = useForkSpawnModel(call);
 	const result = parseArgs(call.result);
 
 	if (descriptor.action === "spawn") {
@@ -162,7 +171,6 @@ export const ForkSubagentFields: React.FC<{
 			nestedSubagents && isError
 				? forkToolErrorMessage(call.result).trim()
 				: "";
-		const model = childDefaults ? asString(result?.model) : "";
 		const effort = asString(result?.reasoning_effort);
 		return (
 			<>
