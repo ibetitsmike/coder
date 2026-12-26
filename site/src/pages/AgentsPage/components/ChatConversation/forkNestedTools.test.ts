@@ -63,12 +63,31 @@ describe("getNestedToolsByCall", () => {
 	);
 
 	it.each([
-		["JSON", { text: '{"templates":[]}' }, { templates: [] }],
+		[
+			"JSON",
+			{
+				tool_id: "builtin:create_workspace",
+				text: '{"template_name":"docker","template_source":"chosen","template_reason":"Images"}',
+			},
+			{
+				template_name: "docker",
+				template_source: "chosen",
+				template_reason: "Images",
+			},
+		],
 		["other text", { text: "two templates" }, { output: "two templates" }],
 		[
 			"an error",
 			{ error: { code: "tool_failed", message: "no access" } },
 			{ error: "no access" },
+		],
+		[
+			"a spawned agent",
+			{
+				tool_id: "builtin:spawn_agent",
+				text: '{"chat_id":"c","model":"Claude Opus","reasoning_effort":"high"}',
+			},
+			{ chat_id: "c", model: "Claude Opus", reasoning_effort: "high" },
 		],
 		[
 			"a subagent error",
