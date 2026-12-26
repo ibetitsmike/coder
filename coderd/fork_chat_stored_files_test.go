@@ -67,6 +67,19 @@ func forkLargeText(size int) io.Reader {
 	return strings.NewReader(strings.Repeat("a", size))
 }
 
+// forkEndlessBody returns a body that sends data and then nothing until ctx
+// ends, so only a server that stops reading at its maximum answers. The server
+// drains up to 256 KiB more before it answers.
+func forkEndlessBody(ctx context.Context, data string) io.Reader {
+	pr, pw := io.Pipe()
+	go func() {
+		_, _ = io.WriteString(pw, data)
+		<-ctx.Done()
+		_ = pw.CloseWithError(ctx.Err())
+	}()
+	return pr
+}
+
 func TestForkChatStoredFilesUpload(t *testing.T) {
 	t.Parallel()
 	const maxBytes = 1024
@@ -115,12 +128,8 @@ func TestForkChatStoredFilesUpload(t *testing.T) {
 
 	t.Run("RefusesWhileReading", func(t *testing.T) {
 		t.Parallel()
-		// The body never ends, so only a server that stops at the maximum
-		// answers. It drains up to 256 KiB more before it answers.
-		pr, pw := io.Pipe()
-		defer pw.Close()
-		go func() { _, _ = pw.Write([]byte(zip(1 << 20))) }()
-		_, err := client.UploadChatFile(testutil.Context(t, testutil.WaitShort), user.OrganizationID, "application/zip", "a.zip", pr)
+		ctx := testutil.Context(t, testutil.WaitShort)
+		_, err := client.UploadChatFile(ctx, user.OrganizationID, "application/zip", "a.zip", forkEndlessBody(ctx, zip(1<<20)))
 		requireSDKError(t, err, http.StatusRequestEntityTooLarge)
 	})
 
@@ -249,14 +258,11 @@ func TestForkChatStoredFilesLarge(t *testing.T) {
 		require.NoError(t, testutil.RequireReceive(ctx, t, errs))
 	}
 
-	// Failed uploads free their slots too. These bodies never end, so the
-	// server must stop at the maximum.
+	// Failed uploads free their slots too.
 	require.NoError(t, client.UpdateForkChatStoredFilesConfig(ctx, codersdk.ForkChatStoredFilesConfig{MaxBytes: 11 << 20}))
 	for range 2 {
-		pr, pw := io.Pipe()
-		defer pw.Close()
-		go func() { _, _ = pw.Write(make([]byte, 12<<20)) }()
-		_, err := client.UploadChatFile(ctx, user.OrganizationID, "text/plain", "large.txt", pr)
+		shortCtx := testutil.Context(t, testutil.WaitShort)
+		_, err := client.UploadChatFile(shortCtx, user.OrganizationID, "text/plain", "large.txt", forkEndlessBody(shortCtx, strings.Repeat("a", 12<<20)))
 		requireSDKError(t, err, http.StatusRequestEntityTooLarge)
 	}
 	large, err := upload()
