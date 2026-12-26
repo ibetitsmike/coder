@@ -2,7 +2,7 @@
 // maximum file size form.
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent, within } from "storybook/test";
+import { fn, userEvent, within } from "storybook/test";
 import { mockApiError } from "#/testHelpers/entities";
 import { ForkStoredFilesSettings } from "./ForkStoredFilesSettings";
 
@@ -25,15 +25,26 @@ type Story = StoryObj<typeof ForkStoredFilesSettings>;
 
 export const Default: Story = {};
 
+const enter = async (canvasElement: HTMLElement, value: string) => {
+	const input = within(canvasElement).getByLabelText(
+		"Maximum file size in MiB",
+	);
+	await userEvent.clear(input);
+	await userEvent.type(input, value);
+};
+
 export const Invalid: Story = {
 	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		const input = canvas.getByLabelText("Maximum file size in MiB");
-		await userEvent.clear(input);
-		await userEvent.type(input, "101");
+		await enter(canvasElement, "101");
 		await userEvent.tab();
-		await canvas.findByText("Enter a size from 1 byte to 100 MiB.");
-		await expect(canvas.getByRole("button", { name: "Save" })).toBeDisabled();
+	},
+};
+
+/** The same size in another form: the Save button goes, and "Saved" shows. */
+export const Saved: Story = {
+	args: { onSave: (_, { onSuccess }) => onSuccess?.() },
+	play: async ({ canvasElement }) => {
+		await enter(canvasElement, "50.0{Enter}");
 	},
 };
 

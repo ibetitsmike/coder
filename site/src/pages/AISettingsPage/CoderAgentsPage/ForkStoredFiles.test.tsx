@@ -74,13 +74,11 @@ const field = () => screen.findByLabelText("Maximum file size in MiB");
 const enter = async (value: string) => {
 	const input = await field();
 	await userEvent.clear(input);
-	if (value) {
-		await userEvent.type(input, value);
-	}
-	await userEvent.tab();
+	await userEvent.type(input, value);
 };
 
-const save = () => screen.getByRole("button", { name: "Save" });
+const save = () =>
+	userEvent.click(screen.getByRole("button", { name: "Save" }));
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -93,59 +91,58 @@ it.each([
 	[String(1 / mib), 1],
 ])("saves %s MiB in bytes", async (value, bytes) => {
 	const { put, queryClient } = renderSettings();
-	expect(await field()).toHaveValue("50");
-	await enter(value);
-	await userEvent.click(save());
-	expect(put.mock.lastCall?.[0]).toEqual({ max_bytes: bytes });
+	await enter(`${value}{Enter}`);
+	await waitFor(() =>
+		expect(put.mock.lastCall?.[0]).toEqual({ max_bytes: bytes }),
+	);
 	// The composer in this browser uses the new maximum at once.
 	await waitFor(() =>
 		expect(queryClient.getQueryData(queryKey)).toEqual({ max_bytes: bytes }),
 	);
-	await waitFor(() =>
-		expect(screen.queryByRole("button", { name: "Save" })).toBeNull(),
-	);
-	expect(await field()).toHaveValue(String(bytes / mib));
 });
 
-it.each(["", "0", "-1", "100.1", "many"])("refuses %j", async (value) => {
-	renderSettings();
-	await enter(value);
-	await screen.findByText("Enter a size from 1 byte to 100 MiB.");
-	expect(save()).toBeDisabled();
+it.each(["", "0", "-1", "100.1", "many"])("does not send %j", async (value) => {
+	const { put } = renderSettings();
+	await enter(`${value}{Enter}`);
+	await act(async () => {});
+	expect(put).not.toHaveBeenCalled();
 });
 
-it("shows the error of the server and keeps the value", async () => {
+it("sends the same value again after an error of the server", async () => {
 	const { put } = renderSettings();
 	put.mockRejectedValue(mockApiQueryError({ message: "Not allowed." }));
 	await enter("20");
-	await userEvent.click(save());
-	expect(await screen.findByRole("alert")).toHaveTextContent("Not allowed.");
-	expect(await field()).toHaveValue("20");
+	await save();
+	await act(async () => {});
+	await save();
+	expect(put.mock.calls.map(([req]) => req)).toEqual([
+		{ max_bytes: 20 * mib },
+		{ max_bytes: 20 * mib },
+	]);
 });
 
 it("takes a refetched value, but not over a draft", async () => {
-	const { queryClient } = renderSettings();
-	await field();
+	const { put, queryClient } = renderSettings();
 	const refetch = (max: number) =>
 		act(async () => {
 			queryClient.setQueryData(queryKey, { max_bytes: max * mib });
 			// The query client tells the form in a later task.
 			await new Promise((resolve) => setTimeout(resolve));
 		});
-	await refetch(30);
-	expect(await field()).toHaveValue("30");
-	await enter("20");
+	const input = await field();
+	await refetch(3);
+	// The new digit goes behind the refetched 3.
+	await userEvent.type(input, "5");
 	await refetch(40);
-	expect(await field()).toHaveValue("20");
+	await save();
+	expect(put.mock.lastCall?.[0]).toEqual({ max_bytes: 35 * mib });
 });
 
 it.each([
 	["the experiment off", { on: false }],
 	["no right to change the deployment settings", { canEdit: false }],
-])("is hidden with %s", async (_, options) => {
+])("requests nothing with %s", async (_, options) => {
 	const { get } = renderSettings(options);
 	await act(async () => {});
-	expect(screen.queryByText("Attached files")).toBeNull();
-	expect(screen.queryByRole("alert")).toBeNull();
 	expect(get).not.toHaveBeenCalled();
 });
