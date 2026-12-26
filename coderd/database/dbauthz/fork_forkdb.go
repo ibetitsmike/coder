@@ -53,6 +53,14 @@ func (f *forkQuerier) AcquireSharedLock(ctx context.Context, lockID int64) error
 	return f.db.AcquireSharedLock(ctx, lockID)
 }
 
+// GetChatCreationLimitHit reads when the owner's chats were created.
+func (f *forkQuerier) GetChatCreationLimitHit(ctx context.Context, arg forkdb.GetChatCreationLimitHitParams) (forkdb.GetChatCreationLimitHitRow, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID)); err != nil {
+		return forkdb.GetChatCreationLimitHitRow{}, err
+	}
+	return f.db.GetChatCreationLimitHit(ctx, arg)
+}
+
 func (f *forkQuerier) CancelChatWakeupsByChatID(ctx context.Context, arg forkdb.CancelChatWakeupsByChatIDParams) ([]forkdb.ChatWakeup, error) {
 	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
 		return nil, err

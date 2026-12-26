@@ -7087,6 +7087,7 @@ export type Experiment =
 	| "fork-pinned-skills"
 	| "fork-plugin-packs"
 	| "fork-project-templates"
+	| "fork-runaway-guard"
 	| "fork-sandbox-provisioner"
 	| "fork-secret-warnings"
 	| "fork-spawn-failures"
@@ -7204,6 +7205,7 @@ export const Experiments: Experiment[] = [
 	"fork-pinned-skills",
 	"fork-plugin-packs",
 	"fork-project-templates",
+	"fork-runaway-guard",
 	"fork-sandbox-provisioner",
 	"fork-secret-warnings",
 	"fork-spawn-failures",
