@@ -1697,6 +1697,8 @@ Root chats in a project share durable memory; other chats have none. The agent s
 
 A moved root chat uses the instructions and memory of its new project from its next turn. The index it saw stays in its history, so that turn starts with an index update from the old index to the new project's. A chat that leaves its project, or whose project is deleted, has an empty index, and the update removes every memory it saw.
 
+With fork-child-memory on (`fork_child_memory.go`), a child chat at any depth, in explore and plan mode too, reads the memory of its root chat's project. It gets the index messages, guidance that says memory is read-only for it, and `read_memory`, but none of the tools that change memories, so `coder tool` does not know them either. `forkResolveChildMemory` runs `usableChatProject` for the owner of the child on every turn. If the owner lost access, a lookup fails, or the tool policy of the child removes `read_memory`, the turn sends no new index message, no guidance and no `read_memory`. An index already in the history stays there. `project_memory: false` in a `spawn_agent` call or an agent definition stores the label `coder_project_memory: off` on the child, and each spawn copies it to the new child, so the opt-out covers every chat below.
+
 Project instructions are loaded on every turn, so edits show up in existing chats on their next turn. They're loaded alongside the rest of the turn setup, sanitized again, and added to the system prompt by `buildSystemPrompt` as a `<project-instructions>` block, after the memory guidance and before the user prompt. Subagents get them from their root chat.
 
 ###### Project sharing

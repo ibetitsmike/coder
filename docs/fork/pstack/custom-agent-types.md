@@ -26,6 +26,8 @@ An `isolation` in the `spawn_agent` call, `shared` included, wins over the defin
 Without the experiment, a spawn ignores the definition's `isolation`.
 Any other `isolation` value makes the definition invalid, even without the experiment.
 A workspace file with one gets the status `invalid` and adds no custom type, and the API refuses to create or update a stored definition with one with status 400, `Invalid agent definition content.`
+With the `fork-child-memory` experiment, a child can read the memory of its root chat's project, and a definition with `project_memory: false` gives the child and every agent below it no project memory.
+A child whose `tools` or `disallowed_tools` leave out `read_memory` gets none either, and a `project_memory` value that isn't a boolean makes the definition invalid, even without the experiment.
 Coder Agents then removes tools by the definition's `tools`, `disallowed_tools`, `readonly`, and `mcp` fields, as [Custom agent tool policy](custom-agent-tool-policy.md) describes.
 Coder Agents ignores a definition named `general`, `explore`, or `computer_use`.
 With the experiment, the API also stores definitions for one user in an organization, for a whole organization, and for a chat project.

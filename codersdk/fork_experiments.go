@@ -38,6 +38,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkDashboardGuide,
 	ExperimentForkChatRecall,
 	ExperimentForkSpawnFailures,
+	ExperimentForkChildMemory,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -173,6 +174,10 @@ const ExperimentForkChatRecall Experiment = "fork-chat-recall"
 // ExperimentForkSpawnFailures makes a failed spawn_agent call return JSON with
 // a code, whether a retry can succeed and the next step, instead of a text.
 const ExperimentForkSpawnFailures Experiment = "fork-spawn-failures"
+
+// ExperimentForkChildMemory lets a child agent read the memory of its root
+// chat's project, unless the spawn or the agent definition opts out.
+const ExperimentForkChildMemory Experiment = "fork-child-memory"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".

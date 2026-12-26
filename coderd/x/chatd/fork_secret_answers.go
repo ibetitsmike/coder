@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -247,7 +246,7 @@ func (t secretAnswerTool) Run(ctx context.Context, call fantasy.ToolCall) (fanta
 	}
 	if err != nil {
 		if scrubbed := scrubSecretAnswers(err.Error(), answers); scrubbed != err.Error() {
-			err = errors.New(scrubbed)
+			err = xerrors.New(scrubbed)
 		}
 	}
 	return resp, err
