@@ -15,9 +15,12 @@ import (
 const (
 	maxStoredInput   = 64 << 10
 	maxStoredResult  = 256 << 10
-	maxErrorMessage  = 1 << 10
 	omittedResultFmt = "the result was not stored: %d bytes"
 )
+
+// MaxErrorMessage is the size in bytes that the journal cuts an error message
+// to.
+const MaxErrorMessage = 1 << 10
 
 // boundInput returns the copy of input that the journal stores: secrets by
 // key name redacted, except the flags true, false and null, and a
@@ -89,7 +92,7 @@ func boundError(cerr *forkclitool.Error) *forkclitool.Error {
 		return nil
 	}
 	bounded := *cerr
-	bounded.Message = truncate(bounded.Message, maxErrorMessage)
+	bounded.Message = truncate(bounded.Message, MaxErrorMessage)
 	return &bounded
 }
 

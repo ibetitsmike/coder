@@ -11,12 +11,15 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"sort"
 
 	"charm.land/fantasy"
 
 	"cdr.dev/slog/v3"
+	stringutil "github.com/coder/coder/v2/coderd/util/strings"
 	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
+	"github.com/coder/coder/v2/coderd/x/chatd/forkclijournal"
 	"github.com/coder/coder/v2/codersdk"
 )
 
@@ -119,5 +122,17 @@ func (p *Server) forkSpawnErrorResponse(ctx context.Context, err error) fantasy.
 	if failure.limit != nil {
 		result["limit"] = *failure.limit
 	}
-	return toolJSONErrorResponse(result)
+	resp := toolJSONErrorResponse(result)
+	if len(resp.Content) <= forkclijournal.MaxErrorMessage {
+		return resp
+	}
+	// The journal would cut the JSON, and the chat could not show it. Find the
+	// first length of the error text that is too long, and use one rune less.
+	cut := func(runes int) fantasy.ToolResponse {
+		result["error"] = stringutil.Truncate(text, runes, stringutil.TruncateWithEllipsis)
+		return toolJSONErrorResponse(result)
+	}
+	return cut(sort.Search(forkclijournal.MaxErrorMessage, func(runes int) bool {
+		return len(cut(runes).Content) > forkclijournal.MaxErrorMessage
+	}) - 1)
 }
