@@ -128,6 +128,23 @@ func (p *Server) listWorkspaces(ctx context.Context, chat database.Chat, query s
 	if err != nil {
 		return forkListWorkspacesResult{}, err
 	}
+	// One owner can have more matches than one read returns, but only one
+	// workspace of this exact name.
+	if hasOwner && !complete {
+		exact, err := p.db.GetWorkspaceByOwnerIDAndName(ctx, database.GetWorkspaceByOwnerIDAndNameParams{OwnerID: found[0].OwnerID, Name: name})
+		if err != nil && !httpapi.Is404Error(err) {
+			return forkListWorkspacesResult{}, xerrors.Errorf("get workspace: %w", err)
+		}
+		if err == nil {
+			only, _, err := p.forkWorkspaceCandidates(ctx, p.db, chat, database.GetWorkspacesParams{WorkspaceIds: []uuid.UUID{exact.ID}})
+			if err != nil {
+				return forkListWorkspacesResult{}, err
+			}
+			if len(only) > 0 {
+				found, complete = only, true
+			}
+		}
+	}
 	// An exact name counts also when the chat cannot use the workspace, so a
 	// similar name does not take its place.
 	isExact := func(c forkWorkspaceCandidate) bool { return strings.EqualFold(c.Name, name) }

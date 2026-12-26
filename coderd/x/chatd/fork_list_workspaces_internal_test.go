@@ -221,6 +221,12 @@ func TestForkListWorkspacesMatch(t *testing.T) {
 		require.Equal(t, strings.Contains(strings.Join(tc.want, " "), me), strings.Contains(raw, f.user.Username), tc.query)
 		require.Equal(t, []string{tc.match, tc.next}, []string{result.Match, result.NextStep}, tc.query)
 		require.True(t, result.Complete, tc.query)
+		// The workspace picker of a chat has no shared workspaces, so no text
+		// sends the user there.
+		require.NotContains(t, strings.ToLower(raw), "attach workspace", tc.query)
+		if tc.match == forkWorkspaceMatchUnique || tc.match == forkWorkspaceMatchAmbiguous {
+			require.Contains(t, result.NextStep, requestWorkspaceToolName, tc.query)
+		}
 	}
 }
 
@@ -247,11 +253,20 @@ func TestForkListWorkspacesLimits(t *testing.T) {
 	// The server reads 100. More than that never counts as none.
 	readOnly := database.WorkspaceACL{f.user.ID.String(): {Permissions: []policy.Action{policy.ActionRead}}}
 	for i := range 100 {
-		f.workspace(t, fmt.Sprintf("theirs-%d", i), database.WorkspaceTable{OwnerID: f.sharer.ID, UserACL: readOnly})
+		f.workspace(t, fmt.Sprintf("a-theirs-%d", i), database.WorkspaceTable{OwnerID: f.sharer.ID, UserACL: readOnly})
 	}
 	check("theirs", 0, true, forkWorkspaceMatchNone, forkWorkspaceNextNone)
-	f.workspace(t, "theirs-last", database.WorkspaceTable{OwnerID: f.sharer.ID, UserACL: readOnly})
+	f.workspace(t, "a-theirs-last", database.WorkspaceTable{OwnerID: f.sharer.ID, UserACL: readOnly})
 	check("theirs", 0, false, forkWorkspaceMatchIncomplete, forkWorkspaceNextNarrow)
+
+	// The exact owner/name is found behind more than 100 matches, and only
+	// when the owner was given it.
+	f.workspace(t, "theirs", database.WorkspaceTable{OwnerID: f.sharer.ID, UserACL: database.WorkspaceACL{f.user.ID.String(): {Permissions: []policy.Action{policy.ActionRead, policy.ActionSSH}}}})
+	f.workspace(t, "e", database.WorkspaceTable{OwnerID: f.sharer.ID})
+	check("theirs", 0, false, forkWorkspaceMatchIncomplete, forkWorkspaceNextNarrow)
+	check("sharer/Theirs", 1, true, forkWorkspaceMatchUnique, forkWorkspaceNextUnique)
+	check("sharer/e", 0, false, forkWorkspaceMatchIncomplete, forkWorkspaceNextNarrow)
+	check("sharer/a-theirs-last", 0, true, forkWorkspaceMatchUnavailable, forkWorkspaceNextUnavailable)
 }
 
 // TestForkListWorkspacesChanges reads everything again on every call.

@@ -1,0 +1,252 @@
+//go:build linux
+
+package chatd
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"charm.land/fantasy"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbauthz"
+	"github.com/coder/coder/v2/coderd/database/dbfake"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/rbac/policy"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
+	"github.com/coder/coder/v2/codersdk"
+)
+
+func (f listWorkspacesFixture) request(t *testing.T, chat database.Chat, id, name string) fantasy.ToolResponse {
+	input, err := json.Marshal(requestWorkspaceArgs{WorkspaceID: id, Name: name})
+	require.NoError(t, err)
+	resp, err := f.server.requestWorkspaceTool(chat).Run(chatdTestContext(t), fantasy.ToolCall{ID: "call-1", Input: string(input)})
+	require.NoError(t, err)
+	return resp
+}
+
+func (f listWorkspacesFixture) chat(t *testing.T, project uuid.NullUUID) database.Chat {
+	return dbgen.Chat(t, f.db, database.Chat{OrganizationID: f.org.ID, OwnerID: f.user.ID, LastModelConfigID: f.model.ID, ProjectID: project})
+}
+
+// answer answers as the chat owner.
+func (f listWorkspacesFixture) answer(t *testing.T, chat database.Chat, callID string, approve bool) error {
+	ctx := chatdTestContext(t)
+	owner, err := f.server.chatOwnerSubject(ctx, chat.OwnerID)
+	require.NoError(t, err)
+	return f.server.AnswerWorkspaceRequest(dbauthz.As(ctx, owner), chat, callID, approve)
+}
+
+// state returns the bound workspace, whether a request waits and the text of
+// the messages.
+func (f listWorkspacesFixture) state(t *testing.T, chat database.Chat) (uuid.NullUUID, bool, string) {
+	ctx := chatdTestContext(t)
+	got, err := f.db.GetChatByID(ctx, chat.ID)
+	require.NoError(t, err)
+	_, err = f.fdb.GetPendingChatDescendantQuestion(ctx, chat.ID)
+	pending := err == nil
+	if !pending {
+		require.ErrorIs(t, err, sql.ErrNoRows)
+	}
+	messages, err := f.db.GetChatMessagesByChatID(ctx, database.GetChatMessagesByChatIDParams{ChatID: chat.ID})
+	require.NoError(t, err)
+	var text strings.Builder
+	for _, message := range messages {
+		_, _ = text.Write(message.Content.RawMessage)
+	}
+	return got.WorkspaceID, pending, text.String()
+}
+
+func TestForkRequestWorkspace(t *testing.T) {
+	t.Parallel()
+	f := newListWorkspacesFixture(t)
+	chat := f.chat(t, uuid.NullUUID{})
+	mine := f.workspace(t, "mine", database.WorkspaceTable{})
+	refused := f.workspace(t, "refused", database.WorkspaceTable{DormantAt: sql.NullTime{Time: time.Now(), Valid: true}})
+	hidden := f.workspace(t, "hidden", database.WorkspaceTable{OwnerID: f.sharer.ID})
+	me := f.user.Username + "/"
+
+	// Each refusal reads the same.
+	want := f.request(t, chat, uuid.NewString(), me+"mine")
+	require.True(t, want.IsError)
+	for id, name := range map[uuid.UUID]string{refused.ID: me + "refused", hidden.ID: "sharer/hidden", mine.ID: "sharer/mine"} {
+		require.Equal(t, want, f.request(t, chat, id.String(), name), name)
+	}
+	require.Contains(t, f.request(t, chat, "mine", me+"mine").Content, "workspace_id must be")
+	_, err := f.fdb.GetPendingChatDescendantQuestion(chatdTestContext(t), chat.ID)
+	require.ErrorIs(t, err, sql.ErrNoRows, "a refused call stores nothing")
+
+	// The server stores the workspace that it read.
+	resp := f.request(t, chat, mine.ID.String(), strings.ToUpper(me)+"MINE")
+	require.False(t, resp.IsError, resp.Content)
+	row, err := f.fdb.GetPendingChatDescendantQuestion(chatdTestContext(t), chat.ID)
+	require.NoError(t, err)
+	require.Equal(t, "call-1", row.ToolCallID)
+	require.JSONEq(t, `[{"workspace":{"id":"`+mine.ID.String()+`","name":"mine","owner":"`+f.user.Username+`","template":"base","status":"running"}}]`, string(row.Questions))
+
+	bound := f.chat(t, uuid.NullUUID{})
+	_, err = f.db.UpdateChatWorkspaceBinding(chatdTestContext(t), database.UpdateChatWorkspaceBindingParams{ID: bound.ID, WorkspaceID: uuid.NullUUID{UUID: mine.ID, Valid: true}})
+	require.NoError(t, err)
+	require.Equal(t, fantasy.NewTextErrorResponse(forkWorkspaceNextBound), f.request(t, bound, mine.ID.String(), me+"mine"))
+}
+
+func TestForkAnswerWorkspaceRequest(t *testing.T) {
+	t.Parallel()
+	f := newListWorkspacesFixture(t)
+	share := func(actions ...policy.Action) database.WorkspaceACL {
+		return database.WorkspaceACL{f.user.ID.String(): {Permissions: actions}}
+	}
+	// pending returns a chat that asked for a workspace that was shared with
+	// its owner.
+	pending := func(t *testing.T, project uuid.NullUUID) (database.Chat, database.WorkspaceTable) {
+		chat := f.chat(t, project)
+		workspace := f.workspace(t, "ws-"+uuid.NewString()[:8], database.WorkspaceTable{OwnerID: f.sharer.ID, UserACL: share(policy.ActionRead, policy.ActionSSH)})
+		resp := f.request(t, chat, workspace.ID.String(), "sharer/"+workspace.Name)
+		require.False(t, resp.IsError, resp.Content)
+		return chat, workspace
+	}
+
+	t.Run("Approve", func(t *testing.T) {
+		t.Parallel()
+		chat, workspace := pending(t, uuid.NullUUID{})
+		// Two answers at the same time: one wins.
+		var group errgroup.Group
+		errs := make([]error, 2)
+		for i := range errs {
+			group.Go(func() error {
+				errs[i] = f.answer(t, chat, "call-1", true)
+				return nil
+			})
+		}
+		require.NoError(t, group.Wait())
+		if errs[0] != nil {
+			errs[0], errs[1] = errs[1], errs[0]
+		}
+		require.NoError(t, errs[0])
+		require.ErrorIs(t, errs[1], ErrWorkspaceRequestNotPending)
+		bound, waits, text := f.state(t, chat)
+		require.Equal(t, workspace.ID, bound.UUID)
+		require.False(t, waits)
+		require.Equal(t, 1, strings.Count(text, "I approve the request"))
+		require.Contains(t, text, chatstate.QuestionAnswerPrefix+"call-1:")
+	})
+
+	t.Run("Decline", func(t *testing.T) {
+		t.Parallel()
+		chat, _ := pending(t, uuid.NullUUID{})
+		require.NoError(t, f.answer(t, chat, "call-1", false))
+		bound, waits, text := f.state(t, chat)
+		require.False(t, bound.Valid)
+		require.False(t, waits)
+		require.Contains(t, text, "I decline the request")
+	})
+
+	// What changed since the request, and the error of an approval. No
+	// failure binds the workspace, sends a message or ends the request.
+	for _, tc := range []struct {
+		name   string
+		change func(ctx context.Context, chat database.Chat, workspace database.WorkspaceTable, project uuid.UUID) error
+		want   error
+	}{
+		{"RightLost", func(ctx context.Context, _ database.Chat, w database.WorkspaceTable, _ uuid.UUID) error {
+			return f.db.UpdateWorkspaceACLByID(ctx, database.UpdateWorkspaceACLByIDParams{ID: w.ID, UserACL: share(policy.ActionRead), GroupACL: database.WorkspaceACL{}})
+		}, ErrWorkspaceRequestRefused},
+		{"Renamed", func(ctx context.Context, _ database.Chat, w database.WorkspaceTable, _ uuid.UUID) error {
+			_, err := f.db.UpdateWorkspace(ctx, database.UpdateWorkspaceParams{ID: w.ID, Name: "renamed"})
+			return err
+		}, ErrWorkspaceRequestRefused},
+		{"TemplateNotAllowed", func(ctx context.Context, _ database.Chat, _ database.WorkspaceTable, project uuid.UUID) error {
+			_, err := f.db.DeleteChatProjectTemplate(ctx, database.DeleteChatProjectTemplateParams{ProjectID: project, TemplateID: f.base.ID})
+			return err
+		}, ErrWorkspaceRequestRefused},
+		{"Running", func(ctx context.Context, c database.Chat, _ database.WorkspaceTable, _ uuid.UUID) error {
+			setChatStatus(ctx, t, f.db, c.ID, database.ChatStatusRunning, "")
+			return nil
+		}, ErrWorkspaceRequestNotPending},
+		{"OtherQuestion", func(ctx context.Context, c database.Chat, _ database.WorkspaceTable, _ uuid.UUID) error {
+			_, err := f.fdb.UpsertChatDescendantQuestion(ctx, forkdb.UpsertChatDescendantQuestionParams{ChatID: c.ID, ToolCallID: "call-1", Questions: json.RawMessage(`[{"question":"?"}]`)})
+			return err
+		}, ErrWorkspaceRequestNotPending},
+		// The binding is undone when the message cannot be sent.
+		{"Archived", func(ctx context.Context, c database.Chat, _ database.WorkspaceTable, _ uuid.UUID) error {
+			_, err := f.db.ArchiveChatByID(ctx, c.ID)
+			return err
+		}, ErrChatArchived},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			project := seedForkTemplateProject(t, f.db, database.ChatProject{OrganizationID: f.org.ID, OwnerID: f.user.ID, LimitTemplates: true}, uuid.Nil, f.base)
+			chat, workspace := pending(t, project)
+			require.NoError(t, tc.change(chatdTestContext(t), chat, workspace, project.UUID))
+			require.ErrorIs(t, f.answer(t, chat, "call-1", true), tc.want)
+			bound, waits, text := f.state(t, chat)
+			require.False(t, bound.Valid)
+			require.True(t, waits)
+			require.Empty(t, text)
+		})
+	}
+
+	t.Run("BoundMeanwhile", func(t *testing.T) {
+		t.Parallel()
+		chat, _ := pending(t, uuid.NullUUID{})
+		other := f.workspace(t, "other", database.WorkspaceTable{})
+		_, err := f.db.UpdateChatWorkspaceBinding(chatdTestContext(t), database.UpdateChatWorkspaceBindingParams{ID: chat.ID, WorkspaceID: uuid.NullUUID{UUID: other.ID, Valid: true}})
+		require.NoError(t, err)
+		require.ErrorIs(t, f.answer(t, chat, "call-1", true), ErrWorkspaceRequestRefused)
+		bound, _, _ := f.state(t, chat)
+		require.Equal(t, other.ID, bound.UUID)
+	})
+
+	t.Run("NextMessage", func(t *testing.T) {
+		t.Parallel()
+		chat, _ := pending(t, uuid.NullUUID{})
+		require.ErrorIs(t, f.answer(t, chat, "call-2", true), ErrWorkspaceRequestNotPending)
+		_, err := f.server.SendMessage(chatdTestContext(t), SendMessageOptions{ChatID: chat.ID, CreatedBy: chat.OwnerID, Content: []codersdk.ChatMessagePart{codersdk.ChatMessageText("Use none.")}})
+		require.NoError(t, err)
+		setChatStatus(chatdTestContext(t), t, f.db, chat.ID, database.ChatStatusWaiting, "")
+		require.ErrorIs(t, f.answer(t, chat, "call-1", true), ErrWorkspaceRequestNotPending)
+	})
+}
+
+// TestForkRequestWorkspaceTurn asks in a chat without a workspace and without
+// a shell. The turn ends with the call, and the answer starts the next one.
+func TestForkRequestWorkspaceTurn(t *testing.T) {
+	t.Parallel()
+	var id uuid.UUID
+	steps := make([][]chattest.AnthropicChunk, 1)
+	f := newForkCLIParkFixture(t, forkCLIParkOptions{
+		authz: true, control: forkCLIControlScope(), experiments: codersdk.Experiments{codersdk.ExperimentForkWorkspaceReuse}, steps: steps,
+		setup: func(server *Server, db database.Store, user database.User, org database.Organization) {
+			server.forkMayUpload = func(context.Context, database.Workspace) bool { return true }
+			template := seedForkTemplate(t, db, database.Template{OrganizationID: org.ID, CreatedBy: user.ID})
+			id = dbfake.WorkspaceBuild(t, db, database.WorkspaceTable{Name: "box", OwnerID: user.ID, OrganizationID: org.ID, TemplateID: template.ID}).Do().Workspace.ID
+			steps[0] = forkCLIBashStep(t, "coder tool request_workspace --workspace_id "+id.String()+" --name "+user.Username+"/box")
+		},
+	})
+	f.wait(t, database.ChatStatusWaiting)
+	require.Len(t, f.streams(), 1, "the call ends the turn")
+	fdb, err := forkdb.From(f.store.db)
+	require.NoError(t, err)
+	row, err := fdb.GetPendingChatDescendantQuestion(f.ctx, f.chat.ID)
+	require.NoError(t, err)
+
+	owner, err := f.server.chatOwnerSubject(f.ctx, f.chat.OwnerID)
+	require.NoError(t, err)
+	require.NoError(t, f.server.AnswerWorkspaceRequest(dbauthz.As(f.ctx, owner), f.chat, row.ToolCallID, true))
+	require.Eventually(t, func() bool { return len(f.streams()) == 2 }, time.Minute, 50*time.Millisecond)
+	text := promptLoadRequestText(t, f.streams()[1])
+	require.Contains(t, text, "I approve the request")
+	require.Contains(t, text, `"box"`)
+	chat, err := f.store.db.GetChatByID(f.ctx, f.chat.ID)
+	require.NoError(t, err)
+	require.Equal(t, id, chat.WorkspaceID.UUID)
+}
