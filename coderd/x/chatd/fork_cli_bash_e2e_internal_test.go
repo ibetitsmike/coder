@@ -1694,3 +1694,38 @@ func TestForkCLIE2EBridgeVersion(t *testing.T) {
 	require.Equal(t, "run\n", string(runs), "the command did not run exactly once")
 	require.Empty(t, f.events("read_file"))
 }
+
+// TestForkCLIE2ESchemaErrors shows that a call whose input does not match the
+// schema tells the model what the field accepts, as a literal command, which
+// starts no process, and from a script on a real agent.
+func TestForkCLIE2ESchemaErrors(t *testing.T) {
+	t.Parallel()
+	const private = "sk-live-4242"
+	f := newForkCLIE2E(t, forkCLIE2EOptions{
+		production:  true,
+		experiments: codersdk.Experiments{codersdk.ExperimentForkSubagentIsolation},
+		steps: [][]chattest.AnthropicChunk{
+			forkCLIBashStep(t, `coder tool spawn_agent --json '{"type":"general","title":"x","prompt":5}'`),
+			forkCLIBashStep(t, "coder tool spawn_agent --type general --title x --prompt y --isolation "+private),
+			forkCLIBashStep(t, `coder tool edit_files --json '{"files":[{"path":"/a","edits":"`+private+`"}]}'`),
+			forkCLIBashStep(t, forkCLIE2EClient(t, "read_file", "--json", `{"path":["`+private+`"]}`)),
+		},
+	})
+	f.wait(t, database.ChatStatusWaiting)
+
+	streams := f.streams()
+	require.Len(t, streams, 5)
+	for i, want := range []string{
+		"spawn_agent input does not match its schema: prompt must be a string; run coder tool spawn_agent --help",
+		"spawn_agent input does not match its schema: isolation must be one of shared, worktree, workspace; run coder tool spawn_agent --help",
+		"edit_files input does not match its schema: files[0].edits must be an array; run coder tool edit_files --help",
+		"read_file input does not match its schema: path must be a string; run coder tool read_file --help",
+	} {
+		require.Contains(t, promptLoadRequestText(t, streams[i+1]), want)
+	}
+	for _, part := range f.results(t) {
+		require.NotContains(t, string(part.Result), private)
+	}
+	require.Empty(t, f.events("spawn_agent"))
+	require.Empty(t, f.events("read_file"))
+}
