@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "#/api/api";
 import { chatProjectsKey } from "#/api/queries/chatProjects";
 import { getTemplatesQueryKey } from "#/api/queries/templates";
+import { toast } from "#/components/Toaster/toast";
 import { MockChatProject, MockTemplate } from "#/testHelpers/entities";
 import { MockChatProjectWithTemplates } from "#/testHelpers/forkChatProjectTemplates";
 import {
@@ -27,6 +28,7 @@ vi.mock("#/modules/dashboard/useDashboard", () => ({
 
 const axios = API.getAxiosInstance();
 const projectUrl = `/api/experimental/organizations/${MockChatProject.organization_id}/chats/projects/${MockChatProject.id}`;
+const noDefault = "00000000-0000-0000-0000-000000000000";
 const templatesKey = getTemplatesQueryKey({ deprecated: false });
 
 const openDialog = async (project = MockChatProjectWithTemplates) => {
@@ -128,6 +130,60 @@ describe("ForkProjectTemplatesDialog", () => {
 			expect(axios.patch).toHaveBeenCalledExactlyOnceWith(projectUrl, {
 				limit_templates: false,
 			}),
+		);
+	});
+
+	it.each([
+		["another template", "Go", "go-template"],
+		["None", "None", noDefault],
+	])(
+		"sends only the template ID to change the default to %s",
+		async (_, name, template_id) => {
+			const { user } = await openDialog({
+				...MockChatProjectWithTemplates,
+				templates: [
+					...MockChatProjectWithTemplates.templates,
+					{ id: "go-template", name: "go", display_name: "Go", icon: "" },
+				],
+				hidden_template_count: 1,
+				default_template: {
+					template_id: "docker-template",
+					parameters: { region: "eu" },
+				},
+			});
+
+			await user.click(
+				screen.getByRole("combobox", { name: "Default template" }),
+			);
+			await user.click(await screen.findByRole("option", { name }));
+
+			await waitFor(() =>
+				expect(axios.patch).toHaveBeenCalledExactlyOnceWith(projectUrl, {
+					default_template: { template_id },
+				}),
+			);
+			expect(axios.request).not.toHaveBeenCalled();
+		},
+	);
+
+	it("clears a default that the editor cannot see and confirms it", async () => {
+		const success = vi.spyOn(toast, "success");
+		const { user } = await openDialog({
+			...MockChatProjectWithTemplates,
+			default_template: undefined,
+		});
+
+		await user.click(screen.getByRole("button", { name: "Clear default" }));
+
+		await waitFor(() =>
+			expect(axios.patch).toHaveBeenCalledExactlyOnceWith(projectUrl, {
+				default_template: { template_id: noDefault },
+			}),
+		);
+		await waitFor(() =>
+			expect(success).toHaveBeenCalledExactlyOnceWith(
+				"Default template saved.",
+			),
 		);
 	});
 
