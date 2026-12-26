@@ -340,8 +340,9 @@ export const StoredFiles: Story = {
 		const uploading = createMockFile("backup.zip", "application/zip");
 		const failed = createMockFile("report.docx", "application/msword");
 		const stored = createMockFile("photos.zip", "application/zip");
+		const second = createMockFile("disk.img", "application/x-raw-disk-image");
 		return {
-			attachments: [uploading, failed, stored],
+			attachments: [uploading, failed, stored, second],
 			uploadStates: new Map<File, UploadState>([
 				[uploading, { status: "uploading", fork: { progress: 42 } }],
 				[
@@ -356,6 +357,14 @@ export const StoredFiles: Story = {
 						fork: { storedFileSize: 2048 },
 					},
 				],
+				[
+					second,
+					{
+						status: "uploaded",
+						fileId: "file-2",
+						fork: { storedFileSize: 4096 },
+					},
+				],
 			]),
 			onRetry: fn(),
 		};
@@ -363,6 +372,11 @@ export const StoredFiles: Story = {
 	play: async ({ args, canvasElement }) => {
 		const canvas = within(canvasElement);
 		await expect(canvas.getByRole("progressbar")).toHaveTextContent("42%");
+		await expect(
+			canvas.getByText(
+				"The agent saves photos.zip, disk.img into the workspace when needed.",
+			),
+		).toBeVisible();
 		await userEvent.click(
 			canvas.getByRole("button", { name: "Retry upload of report.docx" }),
 		);

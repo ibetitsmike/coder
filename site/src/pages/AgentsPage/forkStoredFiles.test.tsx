@@ -362,8 +362,7 @@ describe.each(composers)("stored files in the composer (%s)", (composer) => {
 		await userEvent.click(
 			await screen.findByRole("button", { name: "Retry upload of huge.zip" }),
 		);
-		const line =
-			"huge.zip: the agent saves it into the workspace when it needs it.";
+		const line = "The agent saves huge.zip into the workspace when needed.";
 		await screen.findByText(line);
 		expect(screen.queryByText(/could not be saved as a draft/)).toBeNull();
 		first.unmount();
@@ -413,7 +412,7 @@ it("shows a stored image as a file", async () => {
 	upload.mockResolvedValue({ id: "file-1", stored_file_size: 11 * mib });
 	renderComposer("in chat");
 	await attach(createMockFile("big.png", "image/png", 11 * mib));
-	await screen.findByText(/^big.png: the agent saves it/);
+	await screen.findByText(/^The agent saves big.png into/);
 	expect(screen.queryByRole("img", { name: "big.png" })).toBeNull();
 });
 

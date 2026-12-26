@@ -275,8 +275,8 @@ export const AttachmentPreview: React.FC<{
 			</div>
 			{storedFileNames.length > 0 && (
 				<p className="m-0 px-3 pb-2 text-xs text-content-secondary">
-					{storedFileNames.join(", ")}: the agent saves it into the workspace
-					when it needs it.
+					The agent saves {storedFileNames.join(", ")} into the workspace when
+					needed.
 				</p>
 			)}
 			{draftWarnings.length > 0 && (
