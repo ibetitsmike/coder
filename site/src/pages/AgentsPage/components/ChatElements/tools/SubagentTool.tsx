@@ -16,6 +16,7 @@ import { useDesktopPanel } from "./DesktopPanelContext";
 import {
 	type ForkSubagentCall,
 	ForkSubagentFields,
+	useForkSpawnModel,
 } from "./ForkSubagentFields";
 import { InlineDesktopPreview } from "./InlineDesktopPreview";
 import { RecordingPreview } from "./RecordingPreview";
@@ -173,8 +174,11 @@ export const SubagentTool: React.FC<{
 	const location = useLocation();
 	const [expanded, setExpanded] = useState(false);
 	const { desktopChatId, onOpenDesktop } = useDesktopPanel();
+	const forkSpawnModel = useForkSpawnModel(forkCall);
 	const wantsModelDisplay =
-		descriptor.action === "spawn" && Boolean(descriptor.modelId);
+		descriptor.action === "spawn" &&
+		Boolean(descriptor.modelId) &&
+		!forkSpawnModel;
 	const modelQuery = useQuery({
 		...chatModel(organizationId, descriptor.modelId ?? ""),
 		enabled: wantsModelDisplay && organizationId !== "",

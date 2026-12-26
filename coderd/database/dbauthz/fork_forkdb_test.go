@@ -140,6 +140,11 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().GetChatSubagentsByParentChatID(gomock.Any(), chat.ID).Return(subs, nil).AnyTimes()
 			check.Args(chat.ID).Asserts(chat, policy.ActionRead).Returns(subs)
 		},
+		"GetChatIDsByMCPServerConfigID": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, _ *gofakeit.Faker, check *expects) {
+			id, chatIDs := uuid.New(), []uuid.UUID{uuid.New()}
+			fdb.EXPECT().GetChatIDsByMCPServerConfigID(gomock.Any(), id).Return(chatIDs, nil).AnyTimes()
+			check.Args(id).Asserts(rbac.ResourceSystem, policy.ActionRead).Returns(chatIDs)
+		},
 		"GetChatSubtreeIDs": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			rows := []forkdb.GetChatSubtreeIDsRow{testutil.Fake(t, faker, forkdb.GetChatSubtreeIDsRow{})}
