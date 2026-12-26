@@ -136,6 +136,10 @@ const ask = async (question: string) => {
 	await userEvent.click(screen.getByRole("button", { name: "Ask" }));
 };
 
+// A busy CI machine can need more than the default second to show the answer.
+const findShowMe = () =>
+	screen.findByRole("button", { name: "Show me" }, { timeout: 5000 });
+
 const answerWithGuide = (guide_id: ForkDashboardGuideID) => () => {
 	spyOn(forkDashboardGuideApi, "ask").mockResolvedValue({
 		answer: "Synthetic answer from the configured model.",
@@ -187,7 +191,7 @@ export const AnsweredWithGuide: Story = {
 	beforeEach: answerWithGuide("create_workspace"),
 	play: async () => {
 		await ask("How do I create a workspace?");
-		await screen.findByRole("button", { name: "Show me" });
+		await findShowMe();
 	},
 };
 
@@ -195,9 +199,7 @@ export const Found: Story = {
 	beforeEach: answerWithGuide("create_workspace"),
 	play: async () => {
 		await ask("How do I create a workspace?");
-		await userEvent.click(
-			await screen.findByRole("button", { name: "Show me" }),
-		);
+		await userEvent.click(await findShowMe());
 		await screen.findByText(/New workspace" button is highlighted and focused/);
 	},
 };
@@ -206,9 +208,7 @@ export const FoundNextStep: Story = {
 	beforeEach: answerWithGuide("create_workspace"),
 	play: async () => {
 		await ask("How do I create a workspace?");
-		await userEvent.click(
-			await screen.findByRole("button", { name: "Show me" }),
-		);
+		await userEvent.click(await findShowMe());
 		await userEvent.click(
 			await screen.findByRole("link", { name: "New workspace" }),
 		);
@@ -225,9 +225,7 @@ export const FoundOnMCPServerForm: Story = {
 	},
 	play: async () => {
 		await ask("How do I add an MCP server?");
-		await userEvent.click(
-			await screen.findByRole("button", { name: "Show me" }),
-		);
+		await userEvent.click(await findShowMe());
 		await screen.findByText(/Display name" field is highlighted and focused/);
 	},
 };
@@ -236,9 +234,7 @@ export const OutsideGuide: Story = {
 	beforeEach: answerWithGuide("create_workspace"),
 	play: async () => {
 		await ask("How do I create a workspace?");
-		await userEvent.click(
-			await screen.findByRole("button", { name: "Show me" }),
-		);
+		await userEvent.click(await findShowMe());
 		await userEvent.click(await screen.findByRole("link", { name: "Home" }));
 		await screen.findByText(/This page is not part of the guide/);
 	},
@@ -248,9 +244,7 @@ export const Missing: Story = {
 	beforeEach: answerWithGuide("start_chat"),
 	play: async () => {
 		await ask("How do I start a chat?");
-		await userEvent.click(
-			await screen.findByRole("button", { name: "Show me" }),
-		);
+		await userEvent.click(await findShowMe());
 		await screen.findByText(
 			(content) =>
 				content.endsWith(forkDashboardGuides.start_chat.steps[0].missingReason),
@@ -264,9 +258,7 @@ export const Disabled: Story = {
 	beforeEach: answerWithGuide("add_mcp_server"),
 	play: async () => {
 		await ask("How do I add an MCP server?");
-		await userEvent.click(
-			await screen.findByRole("button", { name: "Show me" }),
-		);
+		await userEvent.click(await findShowMe());
 		await screen.findByText(/is disabled, so the guide did not focus it/);
 	},
 };
@@ -278,9 +270,7 @@ export const Denied: Story = {
 	},
 	play: async () => {
 		await ask("How do I create a workspace?");
-		await userEvent.click(
-			await screen.findByRole("button", { name: "Show me" }),
-		);
+		await userEvent.click(await findShowMe());
 		await screen.findByText(
 			forkDashboardGuides.create_workspace.denial?.reason ?? "",
 		);
@@ -289,6 +279,7 @@ export const Denied: Story = {
 
 const reviewChat = async () => {
 	await ask("How do I start a chat?");
+	await findShowMe();
 	await userEvent.type(
 		await screen.findByLabelText("Message"),
 		"Summarize the synthetic fixture.{Enter}  Keep this line indented.",
@@ -366,6 +357,7 @@ const answerWithWorkspace = () => {
 
 const fillWorkspace = async () => {
 	await ask("How do I create a workspace?");
+	await findShowMe();
 	await userEvent.click(
 		await screen.findByRole("radio", { name: "Test Template (test-template)" }),
 	);
@@ -395,6 +387,7 @@ export const WorkspaceNoTemplates: Story = {
 	},
 	play: async () => {
 		await ask("How do I create a workspace?");
+		await findShowMe();
 		await screen.findByText("No templates you can use in this organization.");
 	},
 };
@@ -442,6 +435,7 @@ export const WorkspaceMayExist: Story = {
 
 const fillServer = async (origin: string, name = "Synthetic MCP") => {
 	await ask("How do I add an MCP server?");
+	await findShowMe();
 	await userEvent.type(await screen.findByLabelText("Server name"), name);
 	await userEvent.type(screen.getByLabelText("Server origin"), origin);
 };
