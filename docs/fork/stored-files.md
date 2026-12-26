@@ -22,8 +22,8 @@ Where such a file goes depends on the workspace of the chat:
 
 The attachment shows the progress of the upload, and removing it cancels the upload.
 When the server is busy, the chat input waits and tries again.
-If the upload still fails, or the connection is lost, select **Retry upload**.
-A stored file stays in your draft when you reload the page.
+If the upload still fails, or the connection is lost, select the retry icon at the bottom left of the attachment.
+After the upload, a stored file stays in your draft when you reload the page.
 You can download it from the message at any time.
 
 ## What the agent does
