@@ -832,4 +832,14 @@ func TestForkEnqueueCap(t *testing.T) {
 	require.Len(t, got, forkMaxPendingProcessExits)
 	require.Equal(t, "exit-1", got[0])
 	require.Equal(t, "exit-over", got[len(got)-1])
+
+	// The two exits of a job, of its shell and of its group, count as two.
+	shell := exit("job")
+	shell.GetExit().DescendantsRunning = true
+	api.forkEnqueue(shell)
+	api.forkEnqueue(exit("job"))
+	got = ids()
+	require.Len(t, got, forkMaxPendingProcessExits)
+	require.Equal(t, "exit-3", got[0])
+	require.Equal(t, []string{"job", "job"}, got[len(got)-2:])
 }

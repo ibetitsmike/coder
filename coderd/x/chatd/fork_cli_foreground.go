@@ -226,12 +226,13 @@ func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLI
 	}
 	// The flags parse to JSON but do not prove the input is complete, so a
 	// server handler gets only input that matches its schema. The
-	// validator's message can quote the input, so it is dropped. A client
-	// tool's input is its client's to check.
+	// validator's message can quote the input, so it is dropped and
+	// forkSchemaErrorText names the fields. A client tool's input is its
+	// client's to check.
 	if route == forkCLIControlServer {
 		if err := validateBuiltinToolInput(s.env, entry.Name, call.Input); err != nil {
 			return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorInvalidInput,
-				entry.Name+" input does not match its schema; run coder tool "+entry.Name+" --help"))
+				forkSchemaErrorText(s.env, entry.Name, call.Input)))
 		}
 	}
 	return forkCLIForegroundDecision{

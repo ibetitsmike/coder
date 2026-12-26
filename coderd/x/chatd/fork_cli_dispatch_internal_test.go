@@ -622,11 +622,13 @@ func TestForkCLIDispatchInputParity(t *testing.T) {
 	tool.params = map[string]any{"path": map[string]any{"type": "string"}}
 	tool.required = []string{"path"}
 
-	for _, input := range []string{
-		`{"path":`,
-		`{"path":"a","path":"b"}`,
-		`{}`,
-		`{"path":7}`,
+	// A call that is not JSON reads as on the model path. Every other one
+	// names the field.
+	for input, fault := range map[string]string{
+		`{"path":`:                "",
+		`{"path":"a","path":"b"}`: "a field is repeated",
+		`{}`:                      "path is required",
+		`{"path":7}`:              "path must be a string",
 	} {
 		t.Run(input, func(t *testing.T) {
 			t.Parallel()
@@ -641,7 +643,11 @@ func TestForkCLIDispatchInputParity(t *testing.T) {
 			outcome := d.Dispatch(testutil.Context(t, testutil.WaitShort), forkCLITestGrant(t, d), call)
 
 			requireForkCLIError(t, outcome, forkclitool.CallError, forkclitool.ErrorInvalidInput)
-			require.Equal(t, forkCLIResultText(modelRejected[0].Result), outcome.Result.Error.Message)
+			want := forkCLIResultText(modelRejected[0].Result)
+			if fault != "" {
+				want = "read_file input does not match its schema: " + fault + "; run coder tool read_file --help"
+			}
+			require.Equal(t, want, outcome.Result.Error.Message)
 			require.Empty(t, consumer.recorded())
 		})
 	}
