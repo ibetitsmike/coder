@@ -1,7 +1,7 @@
 package coderd_test
 
-// This file is fork code: it covers the uploads, the setting, the downloads
-// and the message refusal of the fork-chat-stored-files experiment.
+// This file is fork code: it covers the uploads, the setting and the downloads
+// of the fork-chat-stored-files experiment.
 
 import (
 	"bytes"
@@ -29,12 +29,11 @@ import (
 const forkStoredZip = "PK\x03\x04"
 
 // forkStoredFilesStore blocks the insert of a large file until release is
-// closed, and records the files whose bytes were read.
+// closed.
 type forkStoredFilesStore struct {
 	database.Store
 	inserting chan struct{}
 	release   chan struct{}
-	read      chan uuid.UUID
 }
 
 func (s forkStoredFilesStore) ForkUnwrap() database.Store         { return s.Store }
@@ -50,11 +49,6 @@ func (s forkStoredFilesStore) InsertChatFile(ctx context.Context, arg database.I
 		}
 	}
 	return s.Store.InsertChatFile(ctx, arg)
-}
-
-func (s forkStoredFilesStore) GetChatFileByID(ctx context.Context, id uuid.UUID) (database.ChatFile, error) {
-	s.read <- id
-	return s.Store.GetChatFileByID(ctx, id)
 }
 
 func newForkStoredFilesClient(t *testing.T, opts *coderdtest.Options, experiments ...codersdk.Experiment) (*codersdk.ExperimentalClient, codersdk.CreateFirstUserResponse) {
@@ -238,7 +232,7 @@ func TestForkChatStoredFilesLarge(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
 	db, ps := dbtestutil.NewDB(t)
-	store := forkStoredFilesStore{Store: db, inserting: make(chan struct{}, 8), release: make(chan struct{}), read: make(chan uuid.UUID, 8)}
+	store := forkStoredFilesStore{Store: db, inserting: make(chan struct{}, 8), release: make(chan struct{})}
 	client, user := newForkStoredFilesClient(t, &coderdtest.Options{Database: store, Pubsub: ps}, codersdk.ExperimentForkChatStoredFiles)
 	upload := func() (codersdk.UploadChatFileResponse, error) {
 		return client.UploadChatFile(ctx, user.OrganizationID, "text/plain", "large.txt", forkLargeText(codersdk.MaxChatFileSizeBytes+1))
@@ -255,7 +249,7 @@ func TestForkChatStoredFilesLarge(t *testing.T) {
 	}
 	_, err := upload()
 	require.Contains(t, requireSDKError(t, err, http.StatusServiceUnavailable).Detail, "upload the file again")
-	small, err := client.UploadChatFile(ctx, user.OrganizationID, "application/zip", "a.zip", strings.NewReader(forkStoredZip))
+	_, err = client.UploadChatFile(ctx, user.OrganizationID, "application/zip", "a.zip", strings.NewReader(forkStoredZip))
 	require.NoError(t, err)
 	close(store.release)
 	for range 2 {
@@ -269,15 +263,6 @@ func TestForkChatStoredFilesLarge(t *testing.T) {
 		_, err := client.UploadChatFile(shortCtx, user.OrganizationID, "text/plain", "large.txt", forkEndlessBody(shortCtx, strings.Repeat("a", 12<<20)))
 		requireSDKError(t, err, http.StatusRequestEntityTooLarge)
 	}
-	large, err := upload()
+	_, err = upload()
 	require.NoError(t, err)
-
-	for id, detail := range map[uuid.UUID]string{small.ID: "file type that cannot be used", large.ID: "too large to be used"} {
-		_, err := client.CreateChat(ctx, codersdk.CreateChatRequest{
-			OrganizationID: user.OrganizationID,
-			Content:        []codersdk.ChatInputPart{{Type: codersdk.ChatInputPartTypeFile, FileID: id}},
-		})
-		require.Contains(t, requireSDKError(t, err, http.StatusBadRequest).Detail, detail)
-	}
-	require.Empty(t, store.read, "the refusal must not load the bytes")
 }

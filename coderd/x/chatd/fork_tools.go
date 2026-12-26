@@ -22,16 +22,18 @@ import (
 // can supply. The variadic keeps every existing caller valid.
 type forkToolsOption struct {
 	getWorkspaceConn  func(context.Context) (workspacesdk.AgentConn, error)
+	getBinding        func(context.Context) (workspaceBinding, error)
 	model             *chatprovider.Model
 	prompt            *[]fantasy.Message
 	pending           []fantasy.Message
 	customAgentPolicy *customAgentToolPolicy
 }
 
-// forkToolsWithWorkspaceConn hands the turn's workspace connection getter to
-// the fork tools that read workspace files during a tool call.
-func forkToolsWithWorkspaceConn(get func(context.Context) (workspacesdk.AgentConn, error)) forkToolsOption {
-	return forkToolsOption{getWorkspaceConn: get}
+// forkToolsWithWorkspace hands the turn's workspace connection to the fork
+// tools that use workspace files during a tool call, and with getBinding the
+// workspace that the connection belongs to.
+func forkToolsWithWorkspace(getConn func(context.Context) (workspacesdk.AgentConn, error), getBinding func(context.Context) (workspaceBinding, error)) forkToolsOption {
+	return forkToolsOption{getWorkspaceConn: getConn, getBinding: getBinding}
 }
 
 // forkToolsWithModel hands the turn's model and prompt to the fork features
@@ -60,6 +62,7 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 	for _, o := range opts {
 		if o.getWorkspaceConn != nil {
 			opt.getWorkspaceConn = o.getWorkspaceConn
+			opt.getBinding = o.getBinding
 		}
 		if o.model != nil {
 			opt.model = o.model
@@ -158,6 +161,9 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 	tools = append(tools, recallTools...)
 	if p.experiments.Enabled(codersdk.ExperimentForkViewImage) && opt.model != nil {
 		tools = append(tools, viewImageTool(*opt.model, opt.getWorkspaceConn))
+	}
+	if p.experiments.Enabled(codersdk.ExperimentForkChatStoredFiles) && opt.getBinding != nil {
+		tools = append(tools, p.saveChatFileTool(chat.ID, opt.getBinding))
 	}
 	if p.experiments.Enabled(codersdk.ExperimentForkSubagentIsolation) {
 		tools = p.withForkSpawnIsolation(tools, chat)

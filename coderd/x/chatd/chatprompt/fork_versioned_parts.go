@@ -1,6 +1,7 @@
 package chatprompt
 
 import (
+	"context"
 	"encoding/json"
 	"regexp"
 
@@ -62,14 +63,20 @@ func forkEscapePartMarkers(text string) string {
 // whose audience excludes the model, redacts protected question answers
 // before the prompt falls back to their text, escapes text that imitates a
 // provenance marker in every text part, and wraps text whose origin isn't
-// the user in a provenance marker. It doesn't modify parts.
-func forkModelParts(parts []codersdk.ChatMessagePart) []codersdk.ChatMessagePart {
+// the user in a provenance marker. A file that the model cannot read becomes
+// a text that describes it, so nothing after this loads its bytes. It doesn't
+// modify parts.
+func forkModelParts(ctx context.Context, parts []codersdk.ChatMessagePart) []codersdk.ChatMessagePart {
 	out := make([]codersdk.ChatMessagePart, 0, len(parts))
 	for _, part := range parts {
 		if !part.VisibleToModel() {
 			continue
 		}
 		part = codersdk.RedactProtectedChatPart(part)
+		if part.Type == codersdk.ChatMessagePartTypeFile && part.StoredFileSize != nil {
+			out = append(out, codersdk.ChatMessageText(storedFileText(ctx, part)))
+			continue
+		}
 		if part.Type != codersdk.ChatMessagePartTypeText {
 			out = append(out, part)
 			continue

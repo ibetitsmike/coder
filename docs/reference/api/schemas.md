@@ -2986,6 +2986,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
     "media_type": "string",
     "name": "string",
+    "stored_file_size": 0,
     "type": "file"
   },
   "message_id": 0,
@@ -3011,19 +3012,21 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
   "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
   "media_type": "string",
   "name": "string",
+  "stored_file_size": 0,
   "type": "file"
 }
 ```
 
 ### Properties
 
-| Name         | Type                                                               | Required | Restrictions | Description                                                          |
-|--------------|--------------------------------------------------------------------|----------|--------------|----------------------------------------------------------------------|
-| `data`       | string                                                             | false    |              | Holds an inline file's bytes, which JSON carries as a base64 string. |
-| `file_id`    | string                                                             | false    |              | Omitted, not null, for an inline file.                               |
-| `media_type` | string                                                             | false    |              |                                                                      |
-| `name`       | string                                                             | false    |              |                                                                      |
-| `type`       | [codersdk.ChatAttachmentFileType](#codersdkchatattachmentfiletype) | false    |              |                                                                      |
+| Name               | Type                                                               | Required | Restrictions | Description                                                          |
+|--------------------|--------------------------------------------------------------------|----------|--------------|----------------------------------------------------------------------|
+| `data`             | string                                                             | false    |              | Holds an inline file's bytes, which JSON carries as a base64 string. |
+| `file_id`          | string                                                             | false    |              | Omitted, not null, for an inline file.                               |
+| `media_type`       | string                                                             | false    |              |                                                                      |
+| `name`             | string                                                             | false    |              |                                                                      |
+| `stored_file_size` | integer                                                            | false    |              | The size in bytes of a file that the model cannot read.              |
+| `type`             | [codersdk.ChatAttachmentFileType](#codersdkchatattachmentfiletype) | false    |              |                                                                      |
 
 ## codersdk.ChatAttachmentFileType
 
@@ -3064,6 +3067,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
         "media_type": "string",
         "name": "string",
+        "stored_file_size": 0,
         "type": "file"
       },
       "message_id": 0,
@@ -4005,6 +4009,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "skill_source": "personal",
       "source_id": "string",
       "start_line": 0,
+      "stored_file_size": 0,
       "text": "string",
       "title": "string",
       "tool_call_id": "string",
@@ -4099,6 +4104,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
   "skill_source": "personal",
   "source_id": "string",
   "start_line": 0,
+  "stored_file_size": 0,
   "text": "string",
   "title": "string",
   "tool_call_id": "string",
@@ -4157,6 +4163,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 | `skill_source`                 | [codersdk.ChatSkillSource](#codersdkchatskillsource)         | false    |              | Where the invoked skill of a skill-invocation part is stored.                                                                                                                                                                                                                                                                                                                                 |
 | `source_id`                    | string                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `start_line`                   | integer                                                      | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
+| `stored_file_size`             | integer                                                      | false    |              | The size in bytes of a chat file that the model cannot read. Only the server sets it. The model gets a description of the file.                                                                                                                                                                                                                                                               |
 | `text`                         | string                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `title`                        | string                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `tool_call_id`                 | string                                                       | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -4278,6 +4285,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
           "skill_source": "personal",
           "source_id": "string",
           "start_line": 0,
+          "stored_file_size": 0,
           "text": "string",
           "title": "string",
           "tool_call_id": "string",
@@ -4358,6 +4366,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
           "skill_source": "personal",
           "source_id": "string",
           "start_line": 0,
+          "stored_file_size": 0,
           "text": "string",
           "title": "string",
           "tool_call_id": "string",
@@ -6456,6 +6465,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "skill_source": "personal",
       "source_id": "string",
       "start_line": 0,
+      "stored_file_size": 0,
       "text": "string",
       "title": "string",
       "tool_call_id": "string",
@@ -6667,6 +6677,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         "skill_source": "personal",
         "source_id": "string",
         "start_line": 0,
+        "stored_file_size": 0,
         "text": "string",
         "title": "string",
         "tool_call_id": "string",
@@ -6744,6 +6755,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "skill_source": "personal",
       "source_id": "string",
       "start_line": 0,
+      "stored_file_size": 0,
       "text": "string",
       "title": "string",
       "tool_call_id": "string",
@@ -6809,6 +6821,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
           "skill_source": "personal",
           "source_id": "string",
           "start_line": 0,
+          "stored_file_size": 0,
           "text": "string",
           "title": "string",
           "tool_call_id": "string",
@@ -6941,6 +6954,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     "skill_source": "personal",
     "source_id": "string",
     "start_line": 0,
+    "stored_file_size": 0,
     "text": "string",
     "title": "string",
     "tool_call_id": "string",
@@ -8066,6 +8080,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         "skill_source": "personal",
         "source_id": "string",
         "start_line": 0,
+        "stored_file_size": 0,
         "text": "string",
         "title": "string",
         "tool_call_id": "string",
@@ -8145,6 +8160,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
           "skill_source": "personal",
           "source_id": "string",
           "start_line": 0,
+          "stored_file_size": 0,
           "text": "string",
           "title": "string",
           "tool_call_id": "string",
@@ -8225,6 +8241,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         "skill_source": "personal",
         "source_id": "string",
         "start_line": 0,
+        "stored_file_size": 0,
         "text": "string",
         "title": "string",
         "tool_call_id": "string",
@@ -11355,6 +11372,7 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
         "skill_source": "personal",
         "source_id": "string",
         "start_line": 0,
+        "stored_file_size": 0,
         "text": "string",
         "title": "string",
         "tool_call_id": "string",
@@ -11434,6 +11452,7 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
           "skill_source": "personal",
           "source_id": "string",
           "start_line": 0,
+          "stored_file_size": 0,
           "text": "string",
           "title": "string",
           "tool_call_id": "string",

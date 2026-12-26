@@ -200,7 +200,8 @@ const ExperimentForkProjectTemplates Experiment = "fork-project-templates"
 
 // ExperimentForkChatStoredFiles lets the chat file upload accept files that
 // the model cannot read: other media types, and files over 10 MiB up to a
-// maximum that an admin sets.
+// maximum that an admin sets. An agent can save such a file from a message into
+// the workspace.
 const ExperimentForkChatStoredFiles Experiment = "fork-chat-stored-files"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased

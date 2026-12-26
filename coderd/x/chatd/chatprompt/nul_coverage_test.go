@@ -158,6 +158,7 @@ func chatMessagePartNULSafeType(typ reflect.Type) bool {
 	case reflect.TypeFor[bool](),
 		reflect.TypeFor[int](),
 		reflect.TypeFor[int64](),
+		reflect.TypeFor[*int64](),
 		reflect.TypeFor[[]byte](),
 		reflect.TypeFor[uuid.UUID](),
 		reflect.TypeFor[uuid.NullUUID](),
@@ -193,6 +194,8 @@ func chatMessagePartNULProbeValue(t *testing.T, typ reflect.Type) reflect.Value 
 		return reflect.ValueOf(42)
 	case reflect.TypeFor[int64]():
 		return reflect.ValueOf(int64(42))
+	case reflect.TypeFor[*int64]():
+		return reflect.ValueOf(new(int64(42)))
 	case reflect.TypeFor[[]byte]():
 		return reflect.ValueOf([]byte{0, 1, 2})
 	case reflect.TypeFor[uuid.UUID]():

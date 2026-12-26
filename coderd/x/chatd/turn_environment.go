@@ -533,6 +533,7 @@ func (p *Server) buildTurnEnvironment(
 		var err error
 		acceptsFilePart := model.AcceptsFilePartMediaType
 		fileResolver := p.chatFileResolver(model)
+		ctx := chatprompt.WithForkStoredFiles(ctx, p.experiments.Enabled(codersdk.ExperimentForkChatStoredFiles))
 		prompt, err = chatprompt.ConvertMessagesWithFiles(ctx, promptRows[:pendingRowsStart], fileResolver, logger, acceptsFilePart, chat.WorkspaceID)
 		if err != nil {
 			return xerrors.Errorf("build chat prompt: %w", err)
@@ -775,7 +776,7 @@ func (p *Server) buildTurnEnvironment(
 	}
 	// The viewed-image bound needs the policy, so it loads before the fork
 	// hook. The tools the policy filters are built later.
-	if tools, err = p.appendForkTools(ctx, tools, chat, modelConfig.ID, forkToolsWithWorkspaceConn(workspaceCtx.getWorkspaceConn), forkToolsWithModel(model, &prompt, pendingPrompt), forkToolsWithCustomAgentPolicy(customAgentPolicy)); err != nil {
+	if tools, err = p.appendForkTools(ctx, tools, chat, modelConfig.ID, forkToolsWithWorkspace(workspaceCtx.getWorkspaceConn, workspaceCtx.getWorkspaceBinding), forkToolsWithModel(model, &prompt, pendingPrompt), forkToolsWithCustomAgentPolicy(customAgentPolicy)); err != nil {
 		return turnEnvironment{}, err
 	}
 	acpSubagentsAvailable := !isExploreSubagent && customAgentPolicy.keepsACPTools(tools)

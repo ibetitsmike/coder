@@ -793,6 +793,9 @@ type ChatMessagePart struct {
 	Origin ChatPartOrigin `json:"origin,omitempty" variants:"text?"`
 	// Who may see the part. Empty means shared.
 	Audience ChatPartAudience `json:"audience,omitempty" variants:"text?"`
+	// The size in bytes of a chat file that the model cannot read. Only the
+	// server sets it. The model gets a description of the file.
+	StoredFileSize *int64 `json:"stored_file_size,omitempty" variants:"file?"`
 }
 
 // StripInternal removes internal-only fields that must not be
@@ -1290,6 +1293,8 @@ type ChatAttachmentFile struct {
 	Data []byte `json:"data,omitempty" swaggertype:"string" format:"byte"`
 	// Omitted, not null, for an inline file.
 	FileID uuid.NullUUID `json:"file_id,omitzero" format:"uuid"`
+	// The size in bytes of a file that the model cannot read.
+	StoredFileSize *int64 `json:"stored_file_size,omitempty"`
 }
 
 // ChatAttachmentsResponse is the payload of

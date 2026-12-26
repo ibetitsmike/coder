@@ -81,6 +81,7 @@ var forkCLIBuiltinDispositions = map[string]forkCLIDisposition{
 	"todo_write":                 forkCLIWorkspaceCLI,
 	"todo_read":                  forkCLIWorkspaceCLI,
 	viewImageToolName:            forkCLIWorkspaceCLI,
+	saveChatFileToolName:         forkCLIWorkspaceCLI,
 	chatNotesToolName:            forkCLIWorkspaceCLI,
 	chatHistoryToolName:          forkCLIWorkspaceCLI,
 	listSubagentModelsToolName:   forkCLIWorkspaceCLI,

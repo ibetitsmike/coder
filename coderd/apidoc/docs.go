@@ -28080,6 +28080,10 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
+                "stored_file_size": {
+                    "description": "The size in bytes of a file that the model cannot read.",
+                    "type": "integer"
+                },
                 "type": {
                     "$ref": "#/definitions/codersdk.ChatAttachmentFileType"
                 }
@@ -29272,6 +29276,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "start_line": {
+                    "type": "integer"
+                },
+                "stored_file_size": {
+                    "description": "The size in bytes of a chat file that the model cannot read. Only the\nserver sets it. The model gets a description of the file.",
                     "type": "integer"
                 },
                 "text": {

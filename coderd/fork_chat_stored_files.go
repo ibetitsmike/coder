@@ -23,6 +23,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/httpapi"
 	"github.com/coder/coder/v2/coderd/httpmw"
+	"github.com/coder/coder/v2/coderd/rbac/policy"
 	"github.com/coder/coder/v2/coderd/x/chatfiles"
 	"github.com/coder/coder/v2/codersdk"
 )
@@ -152,33 +153,50 @@ func (api *API) forkPostStoredChatFile(rw http.ResponseWriter, r *http.Request, 
 	return true
 }
 
-// forkRefuseStoredChatFile refuses a stored-only file as message content
-// before anything loads its bytes. It returns nil for a file that the caller
-// cannot read or that does not exist, which the caller reports itself. It does
-// not depend on the experiment, because the files outlive it.
-func forkRefuseStoredChatFile(ctx context.Context, db database.Store, id uuid.UUID, field string) *codersdk.Response {
+type forkStoredFilesKey struct{}
+
+// forkStoredChatFilePart returns the message part of a stored-only file, or
+// why the message cannot have it, before anything loads its bytes. Only its
+// owner can send it, and only while the experiment is on. The part carries the
+// size, so no later reader takes it for a file whose content it can load. Both
+// results are nil for a file that the model can read, and for one that the
+// caller cannot read or that does not exist, which the caller reports itself.
+func forkStoredChatFilePart(ctx context.Context, db database.Store, id uuid.UUID, field string) (*codersdk.ChatMessagePart, *codersdk.Response) {
 	fdb, err := forkdb.From(db)
 	if err != nil {
-		return &codersdk.Response{Message: "Internal error.", Detail: err.Error()}
+		return nil, &codersdk.Response{Message: "Internal error.", Detail: err.Error()}
 	}
 	info, err := fdb.GetChatFileInfo(ctx, id)
-	switch {
-	case httpapi.Is404Error(err):
-		return nil
-	case err != nil:
-		return &codersdk.Response{Message: "Internal error.", Detail: fmt.Sprintf("Failed to retrieve file for %s.", field)}
-	case !chatfiles.IsAllowedPromptInputMediaType(info.Mimetype):
-		return &codersdk.Response{
-			Message: "Invalid input part.",
-			Detail:  fmt.Sprintf("%s.file_id references a file type that cannot be used as prompt input. Allowed types: %s.", field, chatfiles.AllowedPromptInputMediaTypesString()),
-		}
-	case chatfiles.IsStoredOnly(info.Mimetype, info.SizeBytes):
-		return &codersdk.Response{
-			Message: "Invalid input part.",
-			Detail:  fmt.Sprintf("%s.file_id references a file of %d bytes, which is too large to be used as prompt input. Maximum size: %d bytes.", field, info.SizeBytes, codersdk.MaxChatFileSizeBytes),
-		}
+	if httpapi.Is404Error(err) {
+		return nil, nil
 	}
-	return nil
+	if err != nil {
+		return nil, &codersdk.Response{Message: "Internal error.", Detail: fmt.Sprintf("Failed to retrieve file for %s.", field)}
+	}
+	if !chatfiles.IsStoredOnly(info.Mimetype, info.SizeBytes) {
+		return nil, nil
+	}
+	on, _ := ctx.Value(forkStoredFilesKey{}).(bool)
+	sender, _ := dbauthz.ActorFromContext(ctx)
+	detail := "references a file of another user. You can only send a file of this type or size that you uploaded."
+	switch {
+	case on && info.OwnerID.String() == sender.ID:
+		part := codersdk.ChatMessageFile(id, info.Mimetype, info.Name)
+		part.StoredFileSize = &info.SizeBytes
+		return &part, nil
+	case on:
+	case !chatfiles.IsAllowedPromptInputMediaType(info.Mimetype):
+		detail = fmt.Sprintf("references a file type that cannot be used as prompt input. Allowed types: %s.", chatfiles.AllowedPromptInputMediaTypesString())
+	default:
+		detail = fmt.Sprintf("references a file of %d bytes, which is too large to be used as prompt input. Maximum size: %d bytes.", info.SizeBytes, codersdk.MaxChatFileSizeBytes)
+	}
+	return nil, &codersdk.Response{Message: "Invalid input part.", Detail: fmt.Sprintf("%s.file_id %s", field, detail)}
+}
+
+// forkAuthorizeWorkspaceUpload reports whether the actor of ctx may write a
+// file into workspace. The direct upload and save_chat_file share it.
+func (api *API) forkAuthorizeWorkspaceUpload(ctx context.Context, workspace database.Workspace) bool {
+	return api.HTTPAuth.AuthorizeContext(ctx, policy.ActionSSH, workspace)
 }
 
 func (api *API) forkStoredFileMaxBytes(ctx context.Context) (int64, error) {

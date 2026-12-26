@@ -2526,6 +2526,10 @@ export interface ChatAttachmentFile {
 	 * Omitted, not null, for an inline file.
 	 */
 	readonly file_id?: string;
+	/**
+	 * The size in bytes of a file that the model cannot read.
+	 */
+	readonly stored_file_size?: number;
 }
 
 // From codersdk/chats.go
@@ -3259,6 +3263,11 @@ export interface ChatFilePart {
 	 */
 	readonly data?: string;
 	readonly file_id?: string;
+	/**
+	 * The size in bytes of a chat file that the model cannot read. Only the
+	 * server sets it. The model gets a description of the file.
+	 */
+	readonly stored_file_size?: number;
 }
 
 // From codersdk/chats.go
