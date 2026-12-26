@@ -39,6 +39,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkChatRecall,
 	ExperimentForkChildDefaults,
 	ExperimentForkSpawnFailures,
+	ExperimentForkMCPAvailability,
 	ExperimentForkChildMemory,
 }
 
@@ -182,6 +183,11 @@ const ExperimentForkChildDefaults Experiment = "fork-child-defaults"
 // a code, whether a retry can succeed and the next step, instead of a text.
 const ExperimentForkSpawnFailures Experiment = "fork-spawn-failures"
 
+// ExperimentForkMCPAvailability tells the user and the model which selected
+// or required MCP servers did not connect for a turn, and why, while the
+// tools of the healthy servers stay usable.
+const ExperimentForkMCPAvailability Experiment = "fork-mcp-availability"
+
 // ExperimentForkChildMemory lets a child agent read the memory of its root
 // chat's project, unless the spawn or the agent definition opts out.
 const ExperimentForkChildMemory Experiment = "fork-child-memory"
@@ -192,6 +198,7 @@ var forkExperimentDisplayNames = map[Experiment]string{
 	ExperimentForkHTMLAttachments: "Fork HTML Attachments",
 	ExperimentForkAPNsPush:        "Fork APNs Push",
 	ExperimentForkMCPSchemaCompat: "Fork MCP Schema Compat",
+	ExperimentForkMCPAvailability: "Fork MCP Availability",
 }
 
 // forkExperimentDisplayName returns the display name of a fork experiment

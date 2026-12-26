@@ -7007,6 +7007,7 @@ export type Experiment =
 	| "fork-dashboard-guide"
 	| "fork-family-messages"
 	| "fork-html-attachments"
+	| "fork-mcp-availability"
 	| "fork-mcp-schema-compat"
 	| "fork-model-preferences"
 	| "fork-nested-subagents"
@@ -7119,6 +7120,7 @@ export const Experiments: Experiment[] = [
 	"fork-dashboard-guide",
 	"fork-family-messages",
 	"fork-html-attachments",
+	"fork-mcp-availability",
 	"fork-mcp-schema-compat",
 	"fork-model-preferences",
 	"fork-nested-subagents",

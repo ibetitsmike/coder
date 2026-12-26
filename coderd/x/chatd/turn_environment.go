@@ -86,6 +86,7 @@ type turnEnvironment struct {
 	Debug *generationDebug
 
 	forkSchemaNotice string
+	forkMissingMCP   forkUnavailableMCPServers
 	forkCLI          *forkCLITurn
 	forkBinding      func(context.Context) (workspaceBinding, error)
 	// forkMCPSources names the source of the inline and internal MCP
@@ -811,6 +812,7 @@ func (p *Server) buildTurnEnvironment(
 	if pendingUserRows == nil {
 		compactionPromptMessages = prompt
 	}
+	prompt, forkMissingMCP := p.forkMCPAvailability(prompt, mcpConnectConfigs, mcpTokens, mcpSummaries)
 	setAdvisorPromptSnapshot(prompt)
 
 	skillOpts := chattool.ReadSkillOptions{
@@ -881,7 +883,7 @@ func (p *Server) buildTurnEnvironment(
 	// Append sources in trust order so less trusted tools cannot replace
 	// trusted tools: built-in, internal, admin, workspace, then inline.
 	// Apply the plan-mode filter after all sources join.
-	forkSchemaNotice := p.forkAdaptMCPSchemas(ctx, logger, chat, resolved, &mcpTools, &workspaceMCPTools, &inlineMCPTools)
+	forkSchemaNotice := forkMissingMCP.withNotice(input.Messages, p.forkAdaptMCPSchemas(ctx, logger, chat, resolved, &mcpTools, &workspaceMCPTools, &inlineMCPTools))
 	tools = mcpclient.AppendTools(ctx, logger, tools, internalMCPTools)
 	// Exclude rejected tools from deferral so a name collision cannot
 	// hide the winning tool through the rejected tool's deferral policy.
@@ -1147,6 +1149,7 @@ func (p *Server) buildTurnEnvironment(
 		},
 		Debug:            debug,
 		forkSchemaNotice: forkSchemaNotice,
+		forkMissingMCP:   forkMissingMCP,
 		forkBinding:      workspaceCtx.getWorkspaceBinding,
 		forkMCPSources:   forkCLIMCPSources(inlineMCPServers, internalMCPServers),
 		cleanup:          cleanup,
