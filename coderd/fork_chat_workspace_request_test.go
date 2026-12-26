@@ -65,6 +65,21 @@ func TestForkChatWorkspaceRequest(t *testing.T) {
 				require.Equal(t, want, sdkErr.StatusCode(), sdkErr.Error())
 				return sdkErr
 			}
+			// waiting reads the request as client and returns its call ID.
+			waiting := func(client *codersdk.Client, chat database.Chat, want int) string {
+				t.Helper()
+				res, err := client.Request(ctx, http.MethodGet, "/api/v2/chats/fork/"+chat.ID.String()+"/workspace-request", nil)
+				require.NoError(t, err)
+				defer res.Body.Close()
+				require.Equal(t, want, res.StatusCode)
+				if want != http.StatusOK {
+					return ""
+				}
+				var got codersdk.ChatWorkspaceRequest
+				require.NoError(t, json.NewDecoder(res.Body).Decode(&got))
+				require.Equal(t, user.Username, got.Workspace.Owner)
+				return got.ToolCallID
+			}
 			bound := func() uuid.NullUUID {
 				got, err := db.GetChatByID(ctx, chat.ID)
 				require.NoError(t, err)
@@ -72,16 +87,21 @@ func TestForkChatWorkspaceRequest(t *testing.T) {
 			}
 			if !on {
 				status(client, chat, http.StatusForbidden)
+				waiting(client, chat, http.StatusForbidden)
 				require.False(t, bound().Valid)
 				return
 			}
 
 			status(admin, chat, http.StatusForbidden)
 			status(other, chat, http.StatusNotFound)
+			waiting(admin, chat, http.StatusForbidden)
+			waiting(other, chat, http.StatusNotFound)
+			require.Equal(t, "call-1", waiting(client, chat, http.StatusOK))
 			require.False(t, bound().Valid)
 			require.NoError(t, client.AnswerChatWorkspaceRequest(ctx, chat.ID, approve))
 			require.Equal(t, workspace.ID, bound().UUID)
 			status(client, chat, http.StatusConflict)
+			waiting(client, chat, http.StatusNoContent)
 
 			gone := ask(uuid.New(), "gone-box")
 			require.Equal(t, codersdk.Response{Message: "This chat cannot use the workspace any more. Nothing was changed."}, status(client, gone, http.StatusConflict).Response)

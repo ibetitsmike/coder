@@ -65,21 +65,12 @@ type forkListWorkspacesArgs struct {
 	Query string `json:"query,omitempty" description:"Optional workspace name, part of a name, or owner/name."`
 }
 
-type forkListedWorkspace struct {
-	ID       uuid.UUID                `json:"id"`
-	Name     string                   `json:"name"`
-	Owner    string                   `json:"owner"`
-	Shared   bool                     `json:"shared,omitempty"`
-	Template string                   `json:"template"`
-	Status   codersdk.WorkspaceStatus `json:"status"`
-}
-
 type forkListWorkspacesResult struct {
-	Workspaces         []forkListedWorkspace `json:"workspaces"`
-	Complete           bool                  `json:"complete"`
-	Match              string                `json:"match,omitempty"`
-	CurrentWorkspaceID *uuid.UUID            `json:"current_workspace_id,omitempty"`
-	NextStep           string                `json:"next_step"`
+	Workspaces         []codersdk.ChatWorkspaceChoice `json:"workspaces"`
+	Complete           bool                           `json:"complete"`
+	Match              string                         `json:"match,omitempty"`
+	CurrentWorkspaceID *uuid.UUID                     `json:"current_workspace_id,omitempty"`
+	NextStep           string                         `json:"next_step"`
 }
 
 // workspaceReuseEnabled reports whether chat gets list_workspaces and
@@ -150,7 +141,7 @@ func (p *Server) listWorkspaces(ctx context.Context, chat database.Chat, query s
 	isExact := func(c forkWorkspaceCandidate) bool { return strings.EqualFold(c.Name, name) }
 	exact := query != "" && slices.ContainsFunc(found, isExact)
 	named := 0
-	result := forkListWorkspacesResult{Workspaces: []forkListedWorkspace{}, Complete: complete}
+	result := forkListWorkspacesResult{Workspaces: []codersdk.ChatWorkspaceChoice{}, Complete: complete}
 	for _, c := range found {
 		if exact && !isExact(c) {
 			continue
@@ -225,8 +216,8 @@ type forkWorkspaceCandidate struct {
 	usable bool
 }
 
-func (c forkWorkspaceCandidate) listed(chat database.Chat) forkListedWorkspace {
-	return forkListedWorkspace{
+func (c forkWorkspaceCandidate) listed(chat database.Chat) codersdk.ChatWorkspaceChoice {
+	return codersdk.ChatWorkspaceChoice{
 		ID:       c.ID,
 		Name:     c.Name,
 		Owner:    c.OwnerUsername,

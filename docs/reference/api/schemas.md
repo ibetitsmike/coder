@@ -7554,6 +7554,53 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 |------------------------------------------------------|
 | `questions`, `wakeups`, `workflow_logs`, `workflows` |
 
+## codersdk.ChatWorkspaceChoice
+
+```json
+{
+  "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+  "name": "string",
+  "owner": "string",
+  "shared": true,
+  "status": "pending",
+  "template": "string"
+}
+```
+
+### Properties
+
+| Name       | Type                                                 | Required | Restrictions | Description                                                |
+|------------|------------------------------------------------------|----------|--------------|------------------------------------------------------------|
+| `id`       | string                                               | false    |              |                                                            |
+| `name`     | string                                               | false    |              |                                                            |
+| `owner`    | string                                               | false    |              |                                                            |
+| `shared`   | boolean                                              | false    |              | Shared is true when the workspace is not the chat owner's. |
+| `status`   | [codersdk.WorkspaceStatus](#codersdkworkspacestatus) | false    |              |                                                            |
+| `template` | string                                               | false    |              |                                                            |
+
+## codersdk.ChatWorkspaceRequest
+
+```json
+{
+  "tool_call_id": "string",
+  "workspace": {
+    "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+    "name": "string",
+    "owner": "string",
+    "shared": true,
+    "status": "pending",
+    "template": "string"
+  }
+}
+```
+
+### Properties
+
+| Name           | Type                                                         | Required | Restrictions | Description |
+|----------------|--------------------------------------------------------------|----------|--------------|-------------|
+| `tool_call_id` | string                                                       | false    |              |             |
+| `workspace`    | [codersdk.ChatWorkspaceChoice](#codersdkchatworkspacechoice) | false    |              |             |
+
 ## codersdk.ChatWorkspaceRequestAnswer
 
 ```json
