@@ -63,7 +63,18 @@ describe("getNestedToolsByCall", () => {
 	);
 
 	it.each([
-		["JSON", { text: '{"templates":[]}' }, { templates: [] }],
+		[
+			"JSON",
+			{
+				tool_id: "builtin:create_workspace",
+				text: '{"template_name":"docker","template_source":"chosen","template_reason":"Images"}',
+			},
+			{
+				template_name: "docker",
+				template_source: "chosen",
+				template_reason: "Images",
+			},
+		],
 		["other text", { text: "two templates" }, { output: "two templates" }],
 		[
 			"an error",
@@ -97,20 +108,6 @@ describe("getNestedToolsByCall", () => {
 			status,
 			isError: status === "error",
 		});
-	});
-
-	it("gives a created workspace its template choice", () => {
-		const choice = {
-			template_name: "docker",
-			template_source: "chosen",
-			template_reason: "The task needs Docker.",
-		};
-		expect(
-			toTool({
-				tool_id: "builtin:create_workspace",
-				text: JSON.stringify({ created: true, ...choice }),
-			}).result,
-		).toEqual({ created: true, ...choice });
 	});
 
 	it("marks a call that a policy changed", () => {
