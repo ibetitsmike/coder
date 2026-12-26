@@ -49,7 +49,7 @@ type ForkMCPAvailabilityNoticeProps = {
 
 /**
  * Warns about each selected or required MCP server whose sign-in expired or
- * is missing, and offers to reconnect it or to remove it from the chat.
+ * is missing, and offers to reconnect it or to remove it from the selection.
  */
 export const ForkMCPAvailabilityNotice: React.FC<
 	ForkMCPAvailabilityNoticeProps
@@ -136,7 +136,7 @@ const AvailabilityNotice: React.FC<
 							size="xs"
 							className="shrink-0"
 							disabled={isDisabled}
-							aria-label={`Remove ${server.display_name} from this chat`}
+							aria-label={`Remove ${server.display_name}`}
 							onClick={() => removeServer(server.id)}
 						>
 							Remove

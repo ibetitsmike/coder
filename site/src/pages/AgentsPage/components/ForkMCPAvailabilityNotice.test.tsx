@@ -182,15 +182,13 @@ describe("forkSignedOutMCPServers", () => {
 });
 
 describe("ForkMCPAvailabilityNotice", () => {
-	it("removes one server from the chat and keeps the others", async () => {
+	it("removes one server from the selection and keeps the others", async () => {
 		const user = userEvent.setup();
 		const { onSelectionChange } = renderComposer({
 			servers: [mockGitHub, mockJira],
 		});
 
-		await user.click(
-			screen.getByRole("button", { name: "Remove GitHub from this chat" }),
-		);
+		await user.click(screen.getByRole("button", { name: "Remove GitHub" }));
 		await waitFor(() => expect(editor()).toHaveFocus());
 		expect(onSelectionChange).toHaveBeenCalledExactlyOnceWith([mockJira.id]);
 	});
@@ -202,9 +200,7 @@ describe("ForkMCPAvailabilityNotice", () => {
 			isDisabled: true,
 		});
 
-		await user.click(
-			screen.getByRole("button", { name: "Remove GitHub from this chat" }),
-		);
+		await user.click(screen.getByRole("button", { name: "Remove GitHub" }));
 		expect(onSelectionChange).not.toHaveBeenCalled();
 	});
 
