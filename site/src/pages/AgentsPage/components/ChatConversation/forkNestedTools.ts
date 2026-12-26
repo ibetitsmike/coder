@@ -290,6 +290,7 @@ const WHOLE_CALL_TOOLS: ReadonlySet<string> = new Set([
 	"read_chat_transcript",
 	"read_memory",
 	"recall_memory",
+	"request_workspace",
 	"run_workflow",
 	"save_memory",
 	"schedule_wakeup",
