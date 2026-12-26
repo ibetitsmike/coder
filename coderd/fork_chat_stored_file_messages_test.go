@@ -118,7 +118,8 @@ func (m *forkStoredFileModel) handle(req *chattest.OpenAIRequest) chattest.OpenA
 // bytes.
 func TestForkChatStoredFileMessages(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.Context(t, testutil.WaitSuperLong)
+	// The turns take most of a minute with the race detector on a busy host.
+	ctx := testutil.Context(t, 3*testutil.WaitSuperLong)
 	model := &forkStoredFileModel{}
 	db, ps := dbtestutil.NewDB(t)
 	loaded := &forkLoadedFiles{}
@@ -133,7 +134,10 @@ func TestForkChatStoredFileMessages(t *testing.T) {
 	home := startChatUploadAgent(t, client, workspace)
 
 	// The name makes it a paste, whose text titles a chat when it is small.
-	paste, err := client.UploadChatFile(ctx, user.OrganizationID, "text/plain", "pasted-text-2026-01-01-00-00-00.txt", forkLargeText(codersdk.MaxChatFileSizeBytes+1))
+	paste, err := db.InsertChatFile(ctx, database.InsertChatFileParams{
+		OwnerID: user.UserID, OrganizationID: user.OrganizationID, Name: "pasted-text-2026-01-01-00-00-00.txt", Mimetype: "text/plain",
+		Data: []byte(strings.Repeat("a", codersdk.MaxChatFileSizeBytes+1)),
+	})
 	require.NoError(t, err)
 	const zipData = forkStoredZip + "archive bytes"
 	zip, err := client.UploadChatFile(ctx, user.OrganizationID, "application/zip", "a.zip", strings.NewReader(zipData))

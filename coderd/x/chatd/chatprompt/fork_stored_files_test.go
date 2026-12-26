@@ -33,7 +33,7 @@ func TestForkStoredFileText(t *testing.T) {
 			ContentVersion: chatprompt.CurrentContentVersion,
 		}}, func(context.Context, []uuid.UUID) (map[uuid.UUID]chatprompt.FileData, error) {
 			t.Error("the prompt asked for the bytes")
-			return nil, nil
+			return map[uuid.UUID]chatprompt.FileData{}, nil
 		}, slog.Make(), nil, uuid.NullUUID{})
 		require.NoError(t, err)
 		require.Len(t, messages, 1)

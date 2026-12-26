@@ -95,7 +95,7 @@ func TestForkSaveChatFile(t *testing.T) {
 			RootChatID:   uuid.NullUUID{UUID: parent, Valid: parent != uuid.Nil},
 		})
 	}
-	data := bytes.Repeat([]byte("PK\x03\x04"), forkchatfiles.PieceBytes/4+1)
+	data := []byte("PK\x03\x04")
 	newFile := func(chatID uuid.UUID, name string, limit int32) uuid.UUID {
 		file, err := db.InsertChatFile(ctx, database.InsertChatFileParams{
 			OwnerID: user.ID, OrganizationID: org.ID, Name: name, Mimetype: "application/zip", Data: data,
@@ -169,8 +169,12 @@ func TestForkSaveChatFile(t *testing.T) {
 	require.NoError(t, err)
 	requireRefused(other, foreign.ID.String(), "does not exist")
 
-	// The file limit of the chat pushes the file out while it is saved.
+	// The file limit of the chat pushes the file out while its second piece
+	// is read.
+	small := data
+	data = bytes.Repeat(small, forkchatfiles.PieceBytes/len(small)+1)
 	evicted := newFile(other.ID, "old.zip", 50)
+	data = small
 	var kept uuid.UUID
 	onSecondPiece = func() { kept = newFile(other.ID, "new.zip", 1) }
 	requireRefused(other, evicted.String(), "deleted while it was read")
