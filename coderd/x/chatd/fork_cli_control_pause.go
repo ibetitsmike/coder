@@ -211,7 +211,7 @@ func (p *Server) forkDecideGenerationAction(ctx context.Context, input generatio
 		}
 	}
 	turn := input.messages[currentTurnStartIndex(input.messages):]
-	_, paused, err := forkCLIControlPaused(ctx, p.db, input.chat.ID, forkCLIControlPauses(forkCLIControlVisibleRows(turn), wanted), nil)
+	_, paused, err := forkCLIControlPaused(ctx, p.db, input.chat.ID, forkCLIControlPauses(forkCLIControlVisibleRows(turn), wanted), forkWorkspacePauses)
 	if err != nil {
 		return generationDecision{}, err
 	}

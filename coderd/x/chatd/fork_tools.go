@@ -7,6 +7,7 @@ package chatd
 import (
 	"context"
 	"slices"
+	"sync"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
@@ -27,13 +28,16 @@ type forkToolsOption struct {
 	prompt            *[]fantasy.Message
 	pending           []fantasy.Message
 	customAgentPolicy *customAgentToolPolicy
+	workspaceMu       *sync.Mutex
+	selectWorkspace   func(database.Chat)
 }
 
 // forkToolsWithWorkspace hands the turn's workspace connection to the fork
 // tools that use workspace files during a tool call, and with getBinding the
-// workspace that the connection belongs to.
-func forkToolsWithWorkspace(getConn func(context.Context) (workspacesdk.AgentConn, error), getBinding func(context.Context) (workspaceBinding, error)) forkToolsOption {
-	return forkToolsOption{getWorkspaceConn: getConn, getBinding: getBinding}
+// workspace that the connection belongs to. A tool that binds the chat to a
+// workspace holds mu, as create_workspace does, and calls selectWorkspace.
+func forkToolsWithWorkspace(getConn func(context.Context) (workspacesdk.AgentConn, error), getBinding func(context.Context) (workspaceBinding, error), mu *sync.Mutex, selectWorkspace func(database.Chat)) forkToolsOption {
+	return forkToolsOption{getWorkspaceConn: getConn, getBinding: getBinding, workspaceMu: mu, selectWorkspace: selectWorkspace}
 }
 
 // forkToolsWithModel hands the turn's model and prompt to the fork features
@@ -63,6 +67,7 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 		if o.getWorkspaceConn != nil {
 			opt.getWorkspaceConn = o.getWorkspaceConn
 			opt.getBinding = o.getBinding
+			opt.workspaceMu, opt.selectWorkspace = o.workspaceMu, o.selectWorkspace
 		}
 		if o.model != nil {
 			opt.model = o.model
@@ -166,7 +171,7 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 		tools = append(tools, p.saveChatFileTool(chat.ID, opt.getBinding))
 	}
 	if p.workspaceReuseEnabled(chat) {
-		tools = append(tools, p.listWorkspacesTool(chat), p.requestWorkspaceTool(chat))
+		tools = append(tools, p.listWorkspacesTool(chat), p.requestWorkspaceTool(chat, opt))
 	}
 	if p.experiments.Enabled(codersdk.ExperimentForkSubagentIsolation) {
 		tools = p.withForkSpawnIsolation(tools, chat)
