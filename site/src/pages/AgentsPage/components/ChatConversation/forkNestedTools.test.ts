@@ -65,7 +65,18 @@ describe("getNestedToolsByCall", () => {
 	);
 
 	it.each([
-		["JSON", { text: '{"templates":[]}' }, { templates: [] }],
+		[
+			"JSON",
+			{
+				tool_id: "builtin:create_workspace",
+				text: '{"template_name":"docker","template_source":"chosen","template_reason":"Images"}',
+			},
+			{
+				template_name: "docker",
+				template_source: "chosen",
+				template_reason: "Images",
+			},
+		],
 		["other text", { text: "two templates" }, { output: "two templates" }],
 		[
 			"an error",

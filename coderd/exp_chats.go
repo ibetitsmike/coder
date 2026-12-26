@@ -1571,6 +1571,7 @@ func (api *API) createChat(
 		return database.Chat{}, codersdk.Chat{}, httperror.NewResponseError(http.StatusBadRequest, invalidReasoningEffortResponse(*reasoningEffort))
 	}
 
+	ownerCtx = api.chatDaemon.ForkWithSkippedMCPServers(ownerCtx, req.ForkSkipMCPServerIDs)
 	chat, err := api.chatDaemon.CreateChat(ownerCtx, chatd.CreateOptions{
 		OrganizationID:     req.OrganizationID,
 		OwnerID:            ownerID,
@@ -3369,6 +3370,7 @@ func (api *API) sendChatMessage(
 		}
 	}
 
+	ctx = api.chatDaemon.ForkWithSkippedMCPServers(ctx, req.ForkSkipMCPServerIDs)
 	sendResult, sendErr := api.chatDaemon.SendMessage(
 		ctx,
 		chatd.SendMessageOptions{
@@ -3578,6 +3580,7 @@ func (api *API) patchChatMessage(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx = api.chatDaemon.ForkWithSkippedMCPServers(ctx, req.ForkSkipMCPServerIDs)
 	editResult, editErr := api.chatDaemon.EditMessage(ctx, chatd.EditMessageOptions{
 		ChatID:          chat.ID,
 		CreatedBy:       apiKey.UserID,
@@ -3933,6 +3936,7 @@ func (api *API) patchChatQueuedMessage(rw http.ResponseWriter, r *http.Request) 
 		opts.ReasoningEffort = req.ReasoningEffort
 	}
 
+	ctx = api.chatDaemon.ForkWithSkippedMCPServers(ctx, req.ForkSkipMCPServerIDs)
 	err = api.chatDaemon.EditQueuedMessage(ctx, opts)
 	if err != nil {
 		if writeChatSkillInvocationError(ctx, rw, err) {

@@ -228,6 +228,7 @@ func (p *Server) buildTurnEnvironment(
 	if err := g.Wait(); err != nil {
 		return turnEnvironment{}, err
 	}
+	mcpConfigs, promptRows, forkSkippedMCP := p.forkSkipMCPServers(mcpConfigs, promptRows)
 
 	apiKeyID, err := p.ensureSyntheticAPIKeyID(ctx, chat.OwnerID)
 	if err != nil {
@@ -1149,7 +1150,7 @@ func (p *Server) buildTurnEnvironment(
 		},
 		Debug:            debug,
 		forkSchemaNotice: forkSchemaNotice,
-		forkMissingMCP:   forkMissingMCP,
+		forkMissingMCP:   append(forkMissingMCP, forkSkippedMCP...),
 		forkBinding:      workspaceCtx.getWorkspaceBinding,
 		forkMCPSources:   forkCLIMCPSources(inlineMCPServers, internalMCPServers),
 		cleanup:          cleanup,
