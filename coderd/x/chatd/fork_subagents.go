@@ -301,6 +301,7 @@ func (p *Server) createSubagentChatWithID(
 	customAgent *workspacesdk.AgentDefinition,
 	input chatstate.CreateChatInput,
 ) (chatstate.CreateChatResult, error) {
+	input.BeforeInsert = p.creationGuard.beforeSubagentInsert(ctx, chatID, parent)
 	nested := p.nestedSubagentsEnabled()
 	isolation, isolated, err := p.subagentIsolationOf(ctx, customAgent)
 	if err != nil {
