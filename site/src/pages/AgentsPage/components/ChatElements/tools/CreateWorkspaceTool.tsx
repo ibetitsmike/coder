@@ -1,6 +1,7 @@
 import { ExternalLinkIcon } from "lucide-react";
 import type React from "react";
 import { Link } from "react-router";
+import { ForkWorkspaceTemplateChoice } from "./ForkWorkspaceTemplateChoice";
 import { ToolCall } from "./ToolCall";
 import { asString, parseArgs, type ToolStatus } from "./utils";
 import { WorkspaceAgentLogSection } from "./WorkspaceAgentLogSection";
@@ -80,6 +81,7 @@ export const CreateWorkspaceTool: React.FC<{
 					</ToolCall.HeaderActions>
 				)}
 			</ToolCall.HeaderLayout>
+			<ForkWorkspaceTemplateChoice result={rec} />
 			<ToolCall.Content>
 				<WorkspaceBuildLogSection status={status} buildId={buildId} />
 				<WorkspaceAgentLogSection status={status} buildId={buildId} />
