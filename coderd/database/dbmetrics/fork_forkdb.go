@@ -142,6 +142,11 @@ func (f forkQueryMetricsStore) InsertChatFamilyMessage(ctx context.Context, arg 
 	return f.s.InsertChatFamilyMessage(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetChatFileInfo(ctx context.Context, id uuid.UUID) (forkdb.GetChatFileInfoRow, error) {
+	defer f.observe(ctx, "GetChatFileInfo", time.Now())
+	return f.s.GetChatFileInfo(ctx, id)
+}
+
 func (f forkQueryMetricsStore) InsertChatFileIfAbsent(ctx context.Context, arg forkdb.InsertChatFileIfAbsentParams) (int64, error) {
 	defer f.observe(ctx, "InsertChatFileIfAbsent", time.Now())
 	return f.s.InsertChatFileIfAbsent(ctx, arg)

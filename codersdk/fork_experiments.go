@@ -42,6 +42,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkMCPAvailability,
 	ExperimentForkChildMemory,
 	ExperimentForkProjectTemplates,
+	ExperimentForkChatStoredFiles,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -196,6 +197,11 @@ const ExperimentForkChildMemory Experiment = "fork-child-memory"
 // ExperimentForkProjectTemplates applies the template limit and the default
 // template of a chat project to the workspaces that its chats create.
 const ExperimentForkProjectTemplates Experiment = "fork-project-templates"
+
+// ExperimentForkChatStoredFiles lets the chat file upload accept files that
+// the model cannot read: other media types, and files over 10 MiB up to a
+// maximum that an admin sets.
+const ExperimentForkChatStoredFiles Experiment = "fork-chat-stored-files"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".

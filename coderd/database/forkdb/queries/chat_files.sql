@@ -4,3 +4,10 @@
 INSERT INTO chat_files (id, owner_id, organization_id, name, mimetype, data)
 VALUES (@id::uuid, @owner_id::uuid, @organization_id::uuid, @name::text, @mimetype::text, @data::bytea)
 ON CONFLICT (id) DO NOTHING;
+
+-- name: GetChatFileInfo :one
+-- Returns what describes a chat file. octet_length reads the stored length,
+-- not the content.
+SELECT id, owner_id, organization_id, name, mimetype, octet_length(data)::bigint AS size_bytes
+FROM chat_files
+WHERE id = @id::uuid;

@@ -9,6 +9,11 @@ import (
 	"github.com/coder/coder/v2/coderd/rbac"
 )
 
+// RBACObject is the object of the chat file, like upstream's ChatFile.
+func (r GetChatFileInfoRow) RBACObject() rbac.Object {
+	return rbac.ResourceChat.WithID(r.ID).WithOwner(r.OwnerID.String()).InOrg(r.OrganizationID)
+}
+
 func (p Plugin) RBACObject() rbac.Object {
 	return rbac.ResourcePlugin.WithID(p.ID).InOrg(p.OrganizationID)
 }

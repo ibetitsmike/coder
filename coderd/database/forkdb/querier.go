@@ -227,6 +227,9 @@ type Querier interface {
 	// pending row, so it still returns the marker after the payload is gone.
 	GetChatClientPendingMarker(ctx context.Context, arg GetChatClientPendingMarkerParams) (ChatClientPendingMarker, error)
 	GetChatFamilyMessageRecipient(ctx context.Context, arg GetChatFamilyMessageRecipientParams) (uuid.UUID, error)
+	// Returns what describes a chat file. octet_length reads the stored length,
+	// not the content.
+	GetChatFileInfo(ctx context.Context, id uuid.UUID) (GetChatFileInfoRow, error)
 	// GetChatIDsByMCPServerConfigID lists the unarchived chats that selected an
 	// MCP server config. Deleting the config removes its ID from these chats, so
 	// the caller reads them first, in the same transaction, to tell them
