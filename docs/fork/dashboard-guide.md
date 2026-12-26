@@ -6,7 +6,7 @@ Like the other pages in `docs/fork`, it isn't in `docs/manifest.json`.
 The guide exists only with the `fork-dashboard-guide` experiment: start the server with `--experiments=fork-dashboard-guide` or add it to `CODER_EXPERIMENTS`.
 A fork experiment is not safe for production use and can change or be removed at any time.
 The guide is a prototype.
-It has an API and a dashboard panel, and the panel starts a chat or creates a workspace only after you confirm its exact target.
+It has an API and a dashboard panel, and the panel starts a chat, creates a workspace or adds an MCP server only after you confirm its exact target.
 
 ## Ask a question
 
@@ -54,7 +54,6 @@ Leaving the guide's pages or closing the panel removes the outline.
 ## Start a chat from the panel
 
 When the answer names the chat guide, the panel also offers to start the chat for you.
-The MCP server guide takes no action from the panel yet.
 Pick the organization and type the first message.
 The organization starts on the one the panel asks, and the panel lists each organization by its unique name.
 The panel never fills the message from the answer.
@@ -104,6 +103,26 @@ When workspace creation refuses the workspace, for example for a duplicate name,
 It doesn't try again.
 When the request got no answer or a server error, the workspace may exist anyway, so the panel links to your workspaces.
 A workspace name is unique for its owner, so trying again with the same name can't create a second workspace.
+
+## Add an MCP server from the panel
+
+When the answer names the MCP server guide, the panel also offers to add the server for you.
+Pick the organization, type the server name and its origin, such as `https://mcp.example.com`, and pick the path `/mcp` or `/sse`.
+The panel never fills the name or the origin from the answer.
+The panel checks the origin as the confirm endpoint does, so "Review" stays disabled for an origin with credentials, a path, a query or a fragment.
+
+The panel adds the server as the add form does by default: enabled, with no authentication, and "Default off", so each user turns it on.
+"Review" opens a dialog that shows the organization, the server name, its slug, URL, transport, authentication, enabled state and availability.
+The slug comes from the server name, or from the origin's host when the name has no ASCII letters or digits.
+As for a chat, the panel freezes that target, and "Cancel" or Escape sends nothing.
+"Confirm" sends `add_mcp_server` with `name` and `url` to the confirm endpoint below.
+Only when that answers 204 does the panel call `POST /api/v2/organizations/{organization}/mcp-servers` with the same target.
+After the server is added, the panel refreshes the MCP server lists and links to the MCP servers page of the organization the server went to.
+
+When the confirmation fails, the panel shows the error and adds nothing.
+When the request fails, the panel shows the error and doesn't try again.
+When the request got no answer or a server error, the server may exist anyway, so the panel links to the MCP servers page.
+A slug is unique in its organization, so trying again with the same name can't add a second server.
 
 ## Confirm an action
 
