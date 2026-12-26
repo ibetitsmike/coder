@@ -185,7 +185,7 @@ func TestForkListWorkspacesMatch(t *testing.T) {
 	dormant := sql.NullTime{Time: time.Now(), Valid: true}
 	f.workspace(t, "api", database.WorkspaceTable{})
 	f.workspace(t, "api-staging", database.WorkspaceTable{})
-	f.workspace(t, "db", database.WorkspaceTable{DormantAt: dormant})
+	refused := f.workspace(t, "db", database.WorkspaceTable{DormantAt: dormant})
 	f.workspace(t, "db", database.WorkspaceTable{OwnerID: f.sharer.ID, UserACL: use})
 	f.workspace(t, "web", database.WorkspaceTable{})
 	f.workspace(t, "web", database.WorkspaceTable{OwnerID: f.sharer.ID, UserACL: use})
@@ -199,6 +199,7 @@ func TestForkListWorkspacesMatch(t *testing.T) {
 	}{
 		// An exact name wins over names that contain it.
 		{"api", forkWorkspaceMatchUnique, forkWorkspaceNextUnique, []string{me + "api"}},
+		{"API", forkWorkspaceMatchUnique, forkWorkspaceNextUnique, []string{me + "api"}},
 		{" API-Staging ", forkWorkspaceMatchUnique, forkWorkspaceNextUnique, []string{me + "api-staging"}},
 		{strings.ToUpper(me) + "api", forkWorkspaceMatchUnique, forkWorkspaceNextUnique, []string{me + "api"}},
 		{"stag", forkWorkspaceMatchUnique, forkWorkspaceNextUnique, []string{me + "api-staging"}},
@@ -213,8 +214,11 @@ func TestForkListWorkspacesMatch(t *testing.T) {
 		{"job", forkWorkspaceMatchUnavailable, forkWorkspaceNextUnavailable, []string{}},
 		{"missing", forkWorkspaceMatchNone, forkWorkspaceNextNone, []string{}},
 	} {
-		_, result := f.list(t, chat, tc.query)
+		raw, result := f.list(t, chat, tc.query)
 		require.Equal(t, tc.want, listedNames(result), tc.query)
+		// The refused one stays hidden beside a usable one of the same name.
+		require.NotContains(t, raw, refused.ID.String(), tc.query)
+		require.Equal(t, strings.Contains(strings.Join(tc.want, " "), me), strings.Contains(raw, f.user.Username), tc.query)
 		require.Equal(t, []string{tc.match, tc.next}, []string{result.Match, result.NextStep}, tc.query)
 		require.True(t, result.Complete, tc.query)
 	}
