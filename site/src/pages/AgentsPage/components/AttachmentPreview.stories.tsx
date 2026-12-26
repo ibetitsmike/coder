@@ -339,7 +339,7 @@ export const StoredFiles: Story = {
 	args: (() => {
 		const uploading = createMockFile("backup.zip", "application/zip");
 		const failed = createMockFile("report.docx", "application/msword");
-		const stored = createMockFile("photos.zip", "application/zip");
+		const stored = createMockFile("server.log", "text/plain");
 		const image = createMockFile("huge.png", "image/png");
 		return {
 			attachments: [uploading, failed, stored, image],
