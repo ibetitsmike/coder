@@ -180,6 +180,95 @@ func TestReportChatProcessEvents(t *testing.T) {
 	require.Equal(t, fired.FiredAt, getWatch().FiredAt)
 }
 
+// The exit of a shell that left processes behind keeps that fact, and the
+// later end of its job changes nothing (#861). The first report fails after
+// it fired the watch: it still pokes the chat, since the agent sends the
+// batch again and that fires nothing. The output is stored without the
+// secret answers of the chat, or withheld when they cannot be read.
+func TestReportChatProcessEventsShellExit(t *testing.T) {
+	t.Parallel()
+
+	const value = "s3cr3t-value"
+	for name, wantTail := range map[string]string{
+		"Scrubbed":  "token {{secret:ask}}\n",
+		"ReadFails": forkdb.ChatProcessOutputWithheld,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			db, _ := dbtestutil.NewDB(t)
+			fdb, err := forkdb.From(db)
+			require.NoError(t, err)
+			chat := dbgen.Chat(t, db, database.Chat{
+				OrganizationID:    dbgen.Organization(t, db, database.Organization{}).ID,
+				OwnerID:           dbgen.User(t, db, database.User{}).ID,
+				LastModelConfigID: dbgen.ChatModelConfig(t, db, database.ChatModelConfig{}).ID,
+			})
+			now := dbtime.Now()
+			wakeup, err := fdb.InsertChatWakeup(ctx, forkdb.InsertChatWakeupParams{
+				ID: uuid.New(), ChatID: chat.ID, CreatedBy: chat.OwnerID, Source: "wait_for_events",
+				Kind: forkdb.ChatWakeupKindEvents, Prompt: "continue", Timezone: "UTC", Status: forkdb.ChatWakeupStatusActive,
+				NextRunAt: sql.NullTime{Time: now.Add(time.Hour), Valid: true},
+				ExpiresAt: sql.NullTime{Time: now.Add(time.Hour), Valid: true},
+				CreatedAt: now, UpdatedAt: now,
+			})
+			require.NoError(t, err)
+			agentID := uuid.New()
+			_, err = fdb.InsertChatWakeupWatch(ctx, forkdb.InsertChatWakeupWatchParams{
+				ID: uuid.New(), WakeupID: wakeup.ID, Kind: forkdb.ChatWakeupWatchKindProcess,
+				AgentID:   uuid.NullUUID{UUID: agentID, Valid: true},
+				ProcessID: sql.NullString{String: "job", Valid: true},
+				Spec:      json.RawMessage(`{}`), CreatedAt: now,
+			})
+			require.NoError(t, err)
+			poked := make(chan uuid.UUID, 10)
+			api := agentapi.New(agentapi.Options{
+				AgentID: agentID, AuthenticatedCtx: ctx, Database: db,
+				Log:   slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
+				Clock: quartz.NewMock(t),
+				ForkChatProcessEvents: &agentapi.ForkChatProcessEvents{
+					Poke: func(chatID uuid.UUID) { poked <- chatID },
+					Scrub: func(context.Context, uuid.UUID) (func(string) string, error) {
+						if name == "ReadFails" {
+							return nil, xerrors.New("answers unavailable")
+						}
+						return func(text string) string { return strings.ReplaceAll(text, value, "{{secret:ask}}") }, nil
+					},
+				},
+			}, database.Workspace{}, database.WorkspaceAgent{ID: agentID})
+			exit := func(processID string, descendants bool) *agentproto.ReportChatProcessEventsRequest_Event {
+				return &agentproto.ReportChatProcessEventsRequest_Event{
+					ChatId: chat.ID.String(), ProcessId: processID, At: timestamppb.New(now),
+					Kind: &agentproto.ReportChatProcessEventsRequest_Event_Exit_{Exit: &agentproto.ReportChatProcessEventsRequest_Event_Exit{
+						ExitCode: 3, OutputTail: "token " + value + "\n", DescendantsRunning: descendants,
+					}},
+				}
+			}
+
+			// Postgres refuses the second process ID.
+			_, err = api.ReportChatProcessEvents(ctx, &agentproto.ReportChatProcessEventsRequest{
+				Events: []*agentproto.ReportChatProcessEventsRequest_Event{exit("job", true), exit("\xff", false)},
+			})
+			require.Error(t, err)
+			require.Len(t, poked, 1)
+
+			_, err = api.ReportChatProcessEvents(ctx, &agentproto.ReportChatProcessEventsRequest{
+				Events: []*agentproto.ReportChatProcessEventsRequest_Event{exit("job", true), exit("job", false)},
+			})
+			require.NoError(t, err)
+			require.Len(t, poked, 1)
+			watches, err := fdb.ListChatWakeupWatchesByWakeupID(ctx, wakeup.ID)
+			require.NoError(t, err)
+			require.Len(t, watches, 1)
+			var fired forkdb.ChatProcessFired
+			require.NoError(t, json.Unmarshal(watches[0].FiredPayload.RawMessage, &fired))
+			require.NotNil(t, fired.Exit)
+			require.True(t, fired.Exit.DescendantsRunning)
+			require.Equal(t, wantTail, fired.Exit.Tail)
+		})
+	}
+}
+
 // A resent output match, after a lost ack, fires nothing, so it does not
 // count against the output_max_events of the watch, and a later match
 // fires it again. An output event that no open watch takes lines for is
