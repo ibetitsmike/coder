@@ -185,7 +185,7 @@ func subscribePoll(ctx context.Context, options ToolOptions, session *mcpclient.
 // the server checks the arguments.
 func refusal(err error) error {
 	var eventsErr *mcpclient.EventsError
-	if !errors.As(err, &eventsErr) {
+	if !forkRefused(err) || !errors.As(err, &eventsErr) {
 		return err
 	}
 	field := "event"

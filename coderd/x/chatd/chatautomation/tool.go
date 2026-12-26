@@ -301,7 +301,7 @@ func toolErrorText(err error) (string, bool) {
 	switch {
 	case errors.Is(err, errUnknownAction), errors.Is(err, errNotInThisChat),
 		errors.Is(err, errNoEvents), errors.Is(err, errUnknownMCPServer), errors.Is(err, errUnknownEvent),
-		errors.Is(err, errSubscribeInterrupted):
+		errors.Is(err, errSubscribeInterrupted), errors.Is(err, errForkSubscribeLost):
 		return err.Error(), true
 	case errors.Is(err, ErrMCPAuthRequired):
 		return "The chat owner must connect to this MCP server first.", true
