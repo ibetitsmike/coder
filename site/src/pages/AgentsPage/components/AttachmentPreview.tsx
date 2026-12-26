@@ -255,7 +255,7 @@ export const AttachmentPreview: React.FC<{
 								<button
 									type="button"
 									onClick={() => onRetry(file)}
-									className="absolute -bottom-2 -right-2 flex size-6 cursor-pointer items-center justify-center rounded-full bg-surface-primary text-content-secondary shadow-xs hover:bg-surface-secondary hover:text-content-primary"
+									className="absolute -bottom-2 -left-2 flex size-6 cursor-pointer items-center justify-center rounded-full bg-surface-primary text-content-secondary shadow-xs hover:bg-surface-secondary hover:text-content-primary"
 									aria-label={`Retry upload of ${file.name}`}
 								>
 									<RotateCwIcon aria-hidden="true" className="size-3.5" />

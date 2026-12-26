@@ -1,10 +1,4 @@
-import {
-	act,
-	fireEvent,
-	renderHook,
-	screen,
-	waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { useState } from "react";
@@ -49,14 +43,12 @@ import { AgentCreateForm } from "./components/AgentCreateForm";
 import { createChatStore } from "./components/ChatConversation/chatStore";
 import { getEditableContentPayload } from "./components/ChatConversation/messageParsing";
 import { ChatPageInput } from "./components/ChatPageContent";
-import {
-	resetChatDraftAttachmentRegistryForTest,
-	useChatDraftAttachments,
-} from "./hooks/useChatDraftAttachments";
-import { useFileAttachments } from "./hooks/useFileAttachments";
+import { resetChatDraftAttachmentRegistryForTest } from "./hooks/useChatDraftAttachments";
+import { persistedAttachmentsStorageKey } from "./hooks/useFileAttachments";
+import { formatAgentAttachmentTooLargeError } from "./utils/fileAttachmentLimits";
 import {
 	canRetryUpload,
-	type ForkStoredFiles,
+	chatFileUploadLimit,
 	uploadForkChatFile,
 } from "./utils/forkStoredFiles";
 
@@ -69,8 +61,11 @@ const mib = 1024 * 1024;
 const zip = () => createMockFile("bundle.zip", "application/zip", 2048);
 const largeLog = () =>
 	createMockFile("server.log", "text/plain", MaxChatFileSizeBytes + 1);
-const stored = { id: "file-1", stored_file_size: 2048 };
-const chat = {
+const mockStoredUpload: TypesGen.UploadChatFileResponse = {
+	id: "file-1",
+	stored_file_size: 2048,
+};
+const mockChat: TypesGen.Chat = {
 	...MockChat,
 	id: "chat-1",
 	organization_id: MockDefaultOrganization.id,
@@ -112,7 +107,7 @@ const renderComposer = (composer: Composer, options: Options = {}) => {
 			/>
 		) : (
 			<ChatPageInput
-				chat={{ ...chat, workspace_id: workspace?.id }}
+				chat={{ ...mockChat, workspace_id: workspace?.id }}
 				workspace={workspace}
 				workspaceAgent={workspace && MockWorkspaceAgent}
 				store={store}
@@ -188,10 +183,22 @@ const clickSend = async (composer: Composer) => {
 		);
 		await userEvent.paste("look at this");
 	}
-	const button = screen.getByRole("button", { name: /^(Send|Save edit)$/ });
-	await waitFor(() => expect(button).toBeEnabled());
-	await userEvent.click(button);
+	await userEvent.click(
+		screen.getByRole("button", { name: /^(Send|Save edit)$/ }),
+	);
 };
+
+/** The part of the sent payload that carries the stored file. */
+const sentFile = (composer: Composer, name: string, mediaType: string) =>
+	expect.objectContaining(
+		composer === "new chat"
+			? { fileIDs: ["file-1"] }
+			: {
+					attachments: [
+						{ fileId: "file-1", mediaType, name, storedFileSize: 2048 },
+					],
+				},
+	);
 
 const setting = vi.fn<() => Response>();
 let upload: MockInstance<typeof API.experimental.uploadChatFile>;
@@ -223,7 +230,7 @@ beforeEach(() => {
 	vi.spyOn(API.experimental, "getMCPServerConfigs").mockResolvedValue([]);
 	upload = vi
 		.spyOn(API.experimental, "uploadChatFile")
-		.mockResolvedValue(stored);
+		.mockResolvedValue(mockStoredUpload);
 	workspaceUpload = vi
 		.spyOn(API.experimental, "uploadChatWorkspaceFile")
 		.mockRejectedValue(new Error("not under test"));
@@ -235,6 +242,9 @@ afterEach(() => {
 	vi.restoreAllMocks();
 	Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
 });
+
+const image = createMockFile("big.png", "image/png", 11 * mib);
+const refused = mockAxiosError({ status: 413, message: "File too large." });
 
 describe.each(composers)("stored files in the composer (%s)", (composer) => {
 	it("changes nothing while the experiment is off", async () => {
@@ -260,7 +270,6 @@ describe.each(composers)("stored files in the composer (%s)", (composer) => {
 		expect(setting).not.toHaveBeenCalled();
 	});
 
-	const image = createMockFile("big.png", "image/png", 11 * mib);
 	const small = createMockFile("small.txt", "text/plain");
 	it.each([
 		["a zip", zip(), undefined, "chat"],
@@ -324,7 +333,9 @@ describe.each(composers)("stored files in the composer (%s)", (composer) => {
 	});
 
 	it("holds the send during an upload and cancels it on remove", async () => {
-		upload.mockReturnValue(createDeferred<typeof stored>().promise);
+		upload.mockReturnValue(
+			createDeferred<TypesGen.UploadChatFileResponse>().promise,
+		);
 		const { send } = renderComposer(composer);
 		await attach(zip());
 		await chip("bundle.zip");
@@ -357,22 +368,49 @@ describe.each(composers)("stored files in the composer (%s)", (composer) => {
 		await clickSend(composer);
 		await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
 		expect(send).toHaveBeenLastCalledWith(
-			expect.objectContaining(
-				composer === "new chat"
-					? { fileIDs: ["file-1"] }
-					: {
-							attachments: [
-								{
-									fileId: "file-1",
-									mediaType: "application/zip",
-									name: "huge.zip",
-									storedFileSize: 2048,
-								},
-							],
-						},
-			),
+			sentFile(composer, "huge.zip", "application/zip"),
 		);
 		expect(upload).toHaveBeenCalledTimes(2);
+	});
+
+	it("uploads a refused file once and does not send it", async () => {
+		upload.mockRejectedValue(refused);
+		const { send } = renderComposer(composer);
+		await attach(zip());
+		await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+		await clickSend(composer);
+		await waitFor(() => expect(send).toHaveBeenCalledOnce());
+		expect(send.mock.calls[0][0]).toMatchObject(
+			composer === "new chat"
+				? { fileIDs: undefined }
+				: { attachments: undefined },
+		);
+		expect(upload).toHaveBeenCalledOnce();
+	});
+
+	it("sends a stored image after a reload and never loads it", async () => {
+		const load = vi.spyOn(globalThis, "fetch");
+		const first = renderComposer(composer);
+		await attach(image);
+		await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+		await act(async () => {});
+		if (composer === "new chat") {
+			const draft = localStorage.getItem(persistedAttachmentsStorageKey);
+			expect(JSON.parse(draft ?? "[]")).toMatchObject([
+				{ fileId: "file-1", storedFileSize: 2048 },
+			]);
+		}
+		first.unmount();
+		resetChatDraftAttachmentRegistryForTest();
+
+		const { send } = renderComposer(composer);
+		await chip("big.png");
+		await clickSend(composer);
+		await waitFor(() => expect(send).toHaveBeenCalledOnce());
+		expect(send).toHaveBeenLastCalledWith(
+			sentFile(composer, "big.png", "image/png"),
+		);
+		expect(load).not.toHaveBeenCalled();
 	});
 });
 
@@ -385,7 +423,7 @@ it("refuses a file for the workspace while a send is pending", async () => {
 	expect(upload).not.toHaveBeenCalled();
 });
 
-const storedPart: TypesGen.ChatFilePart = {
+const mockStoredPart: TypesGen.ChatFilePart = {
 	type: "file",
 	file_id: "file-1",
 	media_type: "application/zip",
@@ -394,8 +432,10 @@ const storedPart: TypesGen.ChatFilePart = {
 };
 
 it("cancels the upload of an edit that ends", async () => {
-	upload.mockReturnValue(createDeferred<typeof stored>().promise);
-	renderComposer("in chat", { editing: [storedPart] });
+	upload.mockReturnValue(
+		createDeferred<TypesGen.UploadChatFileResponse>().promise,
+	);
+	renderComposer("in chat", { editing: [mockStoredPart] });
 	await attach(createMockFile("new.zip", "application/zip"));
 	await chip("new.zip");
 	await userEvent.click(screen.getByRole("button", { name: /Cancel edit/ }));
@@ -406,9 +446,9 @@ it.each([
 	[false, [{ fileId: "file-1", mediaType: "application/zip" }]],
 	[true, undefined],
 ])("edits a message with a zip (experiment off: %s)", async (off, want) => {
-	const editing = getEditableContentPayload([storedPart]).fileBlocks?.filter(
-		(block) => block.type === "file",
-	);
+	const editing = getEditableContentPayload([
+		mockStoredPart,
+	]).fileBlocks?.filter((block) => block.type === "file");
 	const { send } = renderComposer("in chat", { off, editing });
 	await screen.findByRole("button", { name: "Save edit" });
 	await clickSend("in chat");
@@ -422,100 +462,63 @@ it.each([
 	);
 });
 
-const useNewChat = (storedFiles: ForkStoredFiles | undefined) =>
-	useFileAttachments("org-1", { persist: true, storedFiles });
-const useInChat = (storedFiles: ForkStoredFiles | undefined) =>
-	useChatDraftAttachments("org-1", "chat-1", { storedFiles });
+it("starts an upload again after a reload", async () => {
+	upload.mockReturnValue(
+		createDeferred<TypesGen.UploadChatFileResponse>().promise,
+	);
+	const saved = vi.spyOn(Storage.prototype, "setItem");
+	const first = renderComposer("in chat");
+	await attach(zip());
+	await waitFor(() =>
+		expect(saved).toHaveBeenCalledWith(
+			expect.any(String),
+			expect.stringContaining("bundle.zip"),
+		),
+	);
+	first.unmount();
+	resetChatDraftAttachmentRegistryForTest();
 
-describe.each([
-	["new chat", useNewChat],
-	["in chat", useInChat],
-] as const)("upload state (%s)", (_, useAttachments) => {
-	const start = (storedFiles: ForkStoredFiles | undefined, file?: File) => {
-		const view = renderHook(() => useAttachments(storedFiles));
-		if (file) {
-			act(() => view.result.current.handleAttach([file]));
-		}
-		return {
-			...view,
-			state: () => [...view.result.current.uploadStates.values()][0],
-		};
-	};
-
-	it.each([
-		[undefined, "File too large (13.0 MiB). Maximum is 10 MiB."],
-		[{ maxBytes: 12 * mib }, "File too large (13.0 MiB). Maximum is 12 MiB."],
-	])("names the limit of %o", (storedFiles, error) => {
-		const file = createMockFile("big.log", "text/plain", 13 * mib);
-		const { state } = start(storedFiles, file);
-		expect(state()).toMatchObject({ status: "error", error });
-	});
-
-	it("reports the progress in percent", async () => {
-		upload.mockReturnValue(createDeferred<typeof stored>().promise);
-		const { state } = start({}, zip());
-		const progress = { loaded: 1, total: 3, bytes: 1, lengthComputable: true };
-		await act(async () =>
-			upload.mock.calls[0][2]?.onUploadProgress?.(progress),
-		);
-		expect(state()).toMatchObject({
-			status: "uploading",
-			fork: { progress: 33 },
-		});
-	});
-
-	it("keeps the refusal of the server and allows no retry", async () => {
-		upload.mockRejectedValue(
-			mockAxiosError({
-				status: 413,
-				message: "File too large.",
-				detail: "Maximum file size is 1024 bytes.",
-			}),
-		);
-		const { state } = start({}, zip());
-		await waitFor(() =>
-			expect(state()).toMatchObject({
-				status: "error",
-				error: "File too large. Maximum file size is 1024 bytes.",
-				fork: { canRetry: false },
-			}),
-		);
-		expect(upload).toHaveBeenCalledOnce();
-	});
-
-	it("restores a stored image after a reload and never loads it", async () => {
-		const load = vi.spyOn(globalThis, "fetch");
-		const uploaded = {
-			status: "uploaded",
-			fileId: "file-1",
-			fork: { storedFileSize: 2048 },
-		};
-		const image = createMockFile("big.png", "image/png", 11 * mib);
-		const first = start({}, image);
-		await waitFor(() => expect(first.state()).toMatchObject(uploaded));
-		first.unmount();
-		resetChatDraftAttachmentRegistryForTest();
-		expect(start({}).state()).toMatchObject(uploaded);
-		expect(load).not.toHaveBeenCalled();
-	});
+	renderComposer("in chat");
+	await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+	expect(upload.mock.calls[1][2]?.signal?.aborted).toBe(false);
 });
 
-it("warns while the draft of a large file is only in memory", async () => {
-	const pending = createDeferred<typeof stored>();
-	upload.mockReturnValue(pending.promise);
-	const readAll = vi.spyOn(FileReader.prototype, "readAsDataURL");
-	const { result } = renderHook(() => useInChat({}));
-	const warning = () =>
-		[...result.current.uploadStates.values()][0]?.draftWarning;
-	act(() =>
-		result.current.handleAttach([
-			createMockFile("huge.zip", "application/zip", 11 * mib),
-		]),
+it("does not read a large file into the draft", async () => {
+	upload.mockReturnValue(
+		createDeferred<TypesGen.UploadChatFileResponse>().promise,
 	);
-	await waitFor(() => expect(warning()).toMatch(/could not be saved/));
-	expect(readAll).not.toHaveBeenCalled();
-	await act(async () => pending.resolve(stored));
-	expect(warning()).toBeUndefined();
+	const read = vi.spyOn(FileReader.prototype, "readAsDataURL");
+	renderComposer("in chat");
+	await attach(createMockFile("huge.zip", "application/zip", 11 * mib));
+	await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+	expect(read).not.toHaveBeenCalled();
+});
+
+it.each([
+	[undefined, "File too large (13.0 MiB). Maximum is 10 MiB."],
+	[{ maxBytes: mib }, "File too large (13.0 MiB). Maximum is 10 MiB."],
+	[{ maxBytes: 12 * mib }, "File too large (13.0 MiB). Maximum is 12 MiB."],
+])("names the limit of %o", (storedFiles, error) => {
+	expect(
+		formatAgentAttachmentTooLargeError(
+			13 * mib,
+			chatFileUploadLimit(storedFiles),
+		),
+	).toBe(error);
+});
+
+it.each([
+	["a refusal", refused, {}, false],
+	[
+		"a busy server",
+		mockAxiosError({ status: 503, message: "Busy." }),
+		{},
+		true,
+	],
+	["a lost connection", new Error("Network Error"), {}, true],
+	["the experiment off", new Error("Network Error"), undefined, false],
+])("decides on a retry after %s", (_, error, storedFiles, want) => {
+	expect(canRetryUpload(error, storedFiles)).toBe(want);
 });
 
 describe("uploadForkChatFile", () => {
@@ -557,7 +560,35 @@ describe("uploadForkChatFile", () => {
 			expect(upload).toHaveBeenCalledTimes(calls);
 		}
 		expect(settled).toHaveBeenCalledWith(last);
-		expect(canRetryUpload(last, {})).toBe(true);
+	});
+
+	it("reports whole percents, each one once", async () => {
+		const onProgress = vi.fn();
+		upload.mockImplementation(async (_file, _organizationId, config) => {
+			for (const loaded of [1000, 1001, 2000]) {
+				config?.onUploadProgress?.({
+					loaded,
+					total: 3000,
+					bytes: 1,
+					lengthComputable: true,
+				});
+			}
+			return mockStoredUpload;
+		});
+		await uploadForkChatFile(
+			zip(),
+			"org",
+			new AbortController().signal,
+			onProgress,
+		);
+		expect(onProgress.mock.calls).toEqual([[33], [66]]);
+	});
+
+	it("does not wait after a refusal", async () => {
+		upload.mockRejectedValue(refused);
+		const { settled } = start();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(settled).toHaveBeenCalledWith(refused);
 	});
 
 	it("stops waiting when the file is removed", async () => {

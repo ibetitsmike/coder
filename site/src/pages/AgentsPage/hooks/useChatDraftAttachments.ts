@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { API } from "#/api/api";
 import { MaxChatFileSizeBytes } from "#/api/typesGenerated";
 import { generateUUID } from "#/utils/random";
@@ -525,10 +525,9 @@ export function useChatDraftAttachments(
 	options?: { provider?: string; storedFiles?: ForkStoredFiles },
 ) {
 	const storedFiles = options?.storedFiles;
-	const storedFilesRef = useRef(storedFiles);
-	useEffect(() => {
-		storedFilesRef.current = storedFiles;
-	}, [storedFiles]);
+	const beginRestoredUpload = useEffectEvent((entry: UploadRegistryEntry) =>
+		beginUpload(entry, storedFiles),
+	);
 	const [views, setViews] = useState(() =>
 		hydrateViews(organizationId, chatId),
 	);
@@ -610,7 +609,7 @@ export function useChatDraftAttachments(
 			() => scopeRef.current === scopeKey,
 		);
 		for (const entry of restoredEntriesToStart) {
-			beginUpload(entry, storedFilesRef.current);
+			beginRestoredUpload(entry);
 		}
 	}, [organizationId, chatId]);
 
