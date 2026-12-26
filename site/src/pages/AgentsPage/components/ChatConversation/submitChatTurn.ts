@@ -137,7 +137,8 @@ export const resolveEditModelConfigID = ({
 	return undefined;
 };
 
-const findBuiltInChatCommand = (
+/** Matches a built-in command by content only, not by its availability. */
+export const findBuiltInChatCommand = (
 	content: readonly TypesGen.ChatInputPart[],
 	editingTarget: EditingTarget | undefined,
 ): (typeof CHAT_SLASH_COMMANDS)[number] | undefined => {

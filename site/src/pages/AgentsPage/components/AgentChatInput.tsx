@@ -575,7 +575,6 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 	const forkMCPSendHold = useForkMCPSendHold(
 		enabledMcpServers,
 		selectedMCPServerIds,
-		slashCommands,
 	);
 
 	const handleRemoveWorkspace = onWorkspaceChange
@@ -873,7 +872,11 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		if (
 			!forkSkipMCPServerIds &&
 			(forkSecretWarning.holdsSend(internalRef.current, busyBehavior) ||
-				forkMCPSendHold.holdsSend(internalRef.current, busyBehavior))
+				forkMCPSendHold.holdsSend(
+					internalRef.current,
+					hasUploadedAttachments,
+					busyBehavior,
+				))
 		) {
 			return;
 		}
@@ -1238,6 +1241,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 					projectId={chatProjectId}
 					workspaceSkills={workspaceSkills}
 					slashCommands={slashCommands}
+					forkAvailableCommandsRef={forkMCPSendHold.availableCommandsRef}
 					skillsMenuAnchor={composerElement}
 				/>
 				{/* Warn about invisible Unicode in the message text.

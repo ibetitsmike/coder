@@ -2,13 +2,12 @@
 // composer asks before it sends while an MCP server is signed out. Upstream's
 // AgentChatInput.tsx asks the hook before it sends and renders the prompt once.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type * as TypesGen from "#/api/typesGenerated";
 import { Button } from "#/components/Button/Button";
-import {
-	type ChatSlashCommand,
-	chatSlashCommandTriggerText,
-} from "../utils/slashCommands";
+import { buildChatInputContent } from "../utils/chatInputContent";
+import type { ChatSlashCommand } from "../utils/slashCommands";
+import { findBuiltInChatCommand } from "./ChatConversation/submitChatTurn";
 import { useForkExperiment } from "./ChatElements/tools/forkToolUtils";
 import type { ChatMessageInputRef } from "./ChatMessageInput/ChatMessageInput";
 import { forkSignedOutMCPServers } from "./ForkMCPAvailabilityNotice";
@@ -22,9 +21,12 @@ type HeldSend = {
 type ForkMCPSendHold = {
 	signedOut: ReturnType<typeof forkSignedOutMCPServers>;
 	held: HeldSend | null;
+	/** The editor sets it to the built-in commands that no skill takes over. */
+	availableCommandsRef: React.RefObject<readonly ChatSlashCommand[] | null>;
 	/** Holds the send and returns true when the user must answer first. */
 	holdsSend: (
-		editor: Pick<ChatMessageInputRef, "getValue" | "getEditorState"> | null,
+		editor: ChatMessageInputRef | null,
+		hasUploads: boolean,
 		busyBehavior?: TypesGen.ChatBusyBehavior,
 	) => boolean;
 	/** Drops a held send when the message changes, so no answer covers new text. */
@@ -33,19 +35,19 @@ type ForkMCPSendHold = {
 };
 
 /**
- * Holds a send while a selected or required MCP server is signed out. The
- * built-in slash commands are not held, because they start no turn.
+ * Holds a send while a selected or required MCP server is signed out. A send
+ * that runs a built-in slash command is not held, because it starts no turn.
  */
 export const useForkMCPSendHold = (
 	servers: readonly TypesGen.MCPServerConfig[],
 	selectedIds: readonly string[] | undefined,
-	slashCommands: readonly ChatSlashCommand[] = [],
 ): ForkMCPSendHold => {
 	const enabled = useForkExperiment("fork-mcp-availability");
 	const signedOut = enabled
 		? forkSignedOutMCPServers(servers, selectedIds)
 		: [];
 	const [held, setHeld] = useState<HeldSend | null>(null);
+	const availableCommandsRef = useRef<readonly ChatSlashCommand[]>(null);
 	// A send that was held for a server must not come back when the server
 	// signs out again later.
 	if (held && signedOut.length === 0) {
@@ -55,12 +57,21 @@ export const useForkMCPSendHold = (
 	return {
 		signedOut,
 		held,
-		holdsSend: (editor, busyBehavior) => {
-			const text = editor?.getValue().trim();
-			const isCommand = slashCommands.some(
-				(command) => text === chatSlashCommandTriggerText(command),
-			);
-			if (!editor || signedOut.length === 0 || isCommand) {
+		availableCommandsRef,
+		holdsSend: (editor, hasUploads, busyBehavior) => {
+			if (!editor || signedOut.length === 0) {
+				return false;
+			}
+			const { content } = buildChatInputContent({
+				message: editor.getValue(),
+				composerParts: editor.getContentParts(),
+			});
+			const command = findBuiltInChatCommand(content, undefined);
+			if (
+				command &&
+				!hasUploads &&
+				availableCommandsRef.current?.includes(command)
+			) {
 				return false;
 			}
 			setHeld({ editorState: editor.getEditorState(), busyBehavior });

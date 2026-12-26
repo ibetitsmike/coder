@@ -14,6 +14,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { AppProviders } from "#/AppProviders";
 import { API } from "#/api/api";
 import { mcpServerConfigs, mcpServerConfigsKey } from "#/api/queries/chats";
+import { organizationSkillsKey } from "#/api/queries/organizationSkills";
+import { userSkillsKey } from "#/api/queries/userSkills";
 import type * as TypesGen from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import { MockMCPServerConfig } from "#/testHelpers/chatEntities";
@@ -25,6 +27,7 @@ import {
 	MockEntitlements,
 } from "#/testHelpers/entities";
 import { createTestQueryClient } from "#/testHelpers/renderHelpers";
+import { MockSkill } from "#/testHelpers/skills";
 import fixtures from "../utils/forkSecretFixtures.json";
 import { CHAT_SLASH_COMMANDS } from "../utils/slashCommands";
 import { AgentChatInput } from "./AgentChatInput";
@@ -54,9 +57,14 @@ const mockSentryRequired: TypesGen.MCPServerConfig = {
 	availability: "force_on",
 };
 
+const mockFile = new File(["logs"], "logs.txt", { type: "text/plain" });
+const uploadStates = new Map([
+	[mockFile, { status: "uploaded", fileId: "file-1" } as const],
+]);
+
 type HarnessProps = Pick<
 	React.ComponentProps<typeof AgentChatInput>,
-	"isDisabled" | "onInterrupt" | "onSend"
+	"attachments" | "isDisabled" | "onInterrupt" | "onSend"
 > & {
 	onSelectionChange: (ids: string[]) => void;
 };
@@ -72,6 +80,7 @@ const Harness: React.FC<HarnessProps> = ({ onSelectionChange, ...props }) => {
 		<AgentChatInput
 			{...props}
 			isStreaming
+			uploadStates={uploadStates}
 			slashCommands={CHAT_SLASH_COMMANDS}
 			initialValue=""
 			onContentChange={vi.fn()}
@@ -99,10 +108,15 @@ const Harness: React.FC<HarnessProps> = ({ onSelectionChange, ...props }) => {
 const renderComposer = ({
 	servers,
 	isDisabled = false,
+	attachments,
+	skills = [],
 	experiments = ["fork-mcp-availability"],
 }: {
 	servers: TypesGen.MCPServerConfig[];
 	isDisabled?: boolean;
+	attachments?: File[];
+	/** The user's skills, or null while they are not loaded. */
+	skills?: TypesGen.SkillMetadata[] | null;
 	experiments?: TypesGen.Experiment[];
 }) => {
 	const getServers = vi
@@ -113,6 +127,10 @@ const renderComposer = ({
 	const onInterrupt = vi.fn();
 	const queryClient = createTestQueryClient();
 	queryClient.setQueryData(serversKey, servers);
+	queryClient.setQueryData(organizationSkillsKey(organizationId), []);
+	if (skills) {
+		queryClient.setQueryData(userSkillsKey(), skills);
+	}
 	render(
 		<AppProviders queryClient={queryClient}>
 			<DashboardContext.Provider
@@ -128,6 +146,7 @@ const renderComposer = ({
 			>
 				<Harness
 					isDisabled={isDisabled}
+					attachments={attachments}
 					onInterrupt={onInterrupt}
 					onSend={onSend}
 					onSelectionChange={onSelectionChange}
@@ -236,7 +255,6 @@ describe("ForkMCPAvailabilityNotice", () => {
 
 		await user.click(screen.getByRole("button", { name: "Reconnect Sentry" }));
 		expect(open.mock.lastCall?.[0]).toBe(connectPath(mockSentryRequired));
-		// Clicks every Remove button that the composer shows.
 		for (const remove of screen.getAllByRole("button", { name: /^Remove/ })) {
 			await user.click(remove);
 		}
@@ -381,6 +399,25 @@ describe("ForkMCPSendHoldPrompt", () => {
 
 		await pasteAndSend(user, fixtures.secrets[0].parts.join(""));
 		await user.click(answer("Send anyway"));
+		expect(onSend).not.toHaveBeenCalled();
+		await user.click(answer("Send without it"));
+		expect(onSend).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		{ name: "an attachment", attachments: [mockFile] },
+		{
+			name: "a skill of that name",
+			skills: [{ ...MockSkill, name: "compact" }],
+		},
+		{ name: "skills that are not loaded", skills: null },
+	])("holds a built-in command with $name", async ({ name: _, ...props }) => {
+		const { user, onSend } = renderComposer({
+			servers: [mockGitHub],
+			...props,
+		});
+
+		await pasteAndSend(user, "/compact ");
 		expect(onSend).not.toHaveBeenCalled();
 		await user.click(answer("Send without it"));
 		expect(onSend).toHaveBeenCalledTimes(1);
