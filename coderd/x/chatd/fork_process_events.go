@@ -191,15 +191,22 @@ func (p *Server) processWaitEvents(ctx context.Context, chat database.Chat, ids 
 		event.ProcessID = id
 		event.Command = scrubCommand(process.Command)
 		event.AgentID = chat.AgentID.UUID
+		event.ShellExited = event.OutputPattern != "" && process.Running && process.ExitCode != nil
 		events = append(events, event)
 	}
 	return events, nil
 }
 
+// processConn is the part of an agent connection that process watches use.
+type processConn interface {
+	workspacesdk.ForkProcessEventsConn
+	ProcessOutput(ctx context.Context, id string, opts *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error)
+}
+
 // processAgentConn dials the workspace agent agentID for the processes of
 // the chat chatID. It fails with processAgentTooOld when the agent has no
 // process watch API. The caller calls the returned release.
-func (p *Server) processAgentConn(ctx context.Context, chatID, agentID uuid.UUID) (workspacesdk.ForkProcessEventsConn, func(), error) {
+func (p *Server) processAgentConn(ctx context.Context, chatID, agentID uuid.UUID) (processConn, func(), error) {
 	if p.agentConnFn == nil {
 		return nil, nil, xerrors.New("workspace agent connections are not available")
 	}
@@ -210,7 +217,7 @@ func (p *Server) processAgentConn(ctx context.Context, chatID, agentID uuid.UUID
 	if err != nil {
 		return nil, nil, xerrors.Errorf("connect to workspace agent: %w", err)
 	}
-	events, ok := conn.(workspacesdk.ForkProcessEventsConn)
+	events, ok := conn.(processConn)
 	if !ok {
 		release()
 		return nil, nil, xerrors.New(processAgentTooOld)
@@ -224,11 +231,11 @@ func (p *Server) processAgentConn(ctx context.Context, chatID, agentID uuid.UUID
 // API, a 404 for an unknown route, to processAgentTooOld. An agent with the
 // API answers an unknown process with Known false.
 type processEventsConn struct {
-	workspacesdk.ForkProcessEventsConn
+	processConn
 }
 
 func (c processEventsConn) ForkWatchProcess(ctx context.Context, id string, req workspacesdk.ForkWatchProcessRequest) (workspacesdk.ForkWatchProcessResponse, error) {
-	resp, err := c.ForkProcessEventsConn.ForkWatchProcess(ctx, id, req)
+	resp, err := c.processConn.ForkWatchProcess(ctx, id, req)
 	if sdkErr, ok := errors.AsType[*codersdk.Error](err); ok && sdkErr.StatusCode() == http.StatusNotFound {
 		return workspacesdk.ForkWatchProcessResponse{}, xerrors.New(processAgentTooOld)
 	}
@@ -255,7 +262,7 @@ func (p *Server) registerProcessWatches(ctx context.Context, chat database.Chat,
 	ctx, cancel := context.WithTimeout(ctx, processWatchTimeout)
 	defer cancel()
 	type agentConn struct {
-		conn    workspacesdk.ForkProcessEventsConn
+		conn    processConn
 		release func()
 		err     error
 	}
@@ -305,8 +312,11 @@ func (p *Server) registerProcessWatches(ctx context.Context, chat database.Chat,
 
 // registerProcessWatch registers the watch of event with conn, or fails
 // with dialErr, and fires the watch when the process already exited or the
-// agent does not know it. It reports whether it fired the watch.
-func (p *Server) registerProcessWatch(ctx context.Context, fdb forkdb.Store, conn workspacesdk.ForkProcessEventsConn, dialErr error, chatID, wakeupID uuid.UUID, event wakeupEvent) (bool, error) {
+// agent does not know it. A job whose shell exited counts as exited, although
+// the agent runs it on while processes that the shell started still run: a
+// server that a script left behind would hold the watch open until the
+// expiry. It reports whether it fired the watch.
+func (p *Server) registerProcessWatch(ctx context.Context, fdb forkdb.Store, conn processConn, dialErr error, chatID, wakeupID uuid.UUID, event wakeupEvent) (bool, error) {
 	if dialErr != nil {
 		return false, dialErr
 	}
@@ -338,6 +348,19 @@ func (p *Server) registerProcessWatch(ctx context.Context, fdb forkdb.Store, con
 			exit.At = time.Unix(*resp.ExitedAt, 0).UTC()
 		}
 		ended, err = forkdb.ChatProcessExitEnded(exit)
+	case resp.ExitCode != nil && !event.ShellExited:
+		output, outputErr := conn.ProcessOutput(ctx, event.ProcessID, nil)
+		if outputErr != nil {
+			return false, xerrors.Errorf("read process output: %w", outputErr)
+		}
+		if !forkShellExited(output) {
+			return false, nil
+		}
+		scrub, _ := p.processOutputScrub(ctx, chatID)
+		tail, _ := processOutputTail(scrub(output.Output))
+		ended, err = forkdb.ChatProcessExitEnded(forkdb.ChatProcessExit{
+			Code: *output.ExitCode, Tail: strings.ReplaceAll(tail, "\x00", "\uFFFD"), At: now, DescendantsRunning: true,
+		})
 	default:
 		return false, nil
 	}
@@ -528,7 +551,7 @@ func processFiredText(wakeup forkdb.ChatWakeup, watch forkdb.ChatWakeupWatch, ev
 		if cutOff(fired.Exit.At.Add(time.Second)) {
 			return "", false
 		}
-		text := processExitText(event, fired.Exit.Code, fired.Exit.Tail)
+		text := processExitText(event, *fired.Exit)
 		if folded := processFoldedLinesText(event, fired.Matched, fired.Lines, true); folded != "" {
 			text += "\n\n" + folded
 		}
@@ -657,15 +680,17 @@ func processLostText(event wakeupEvent, reason string) string {
 	return fmt.Sprintf("Lost the watch on background process %s (`%s`): %s.", event.ProcessID, event.Command, reason)
 }
 
-// processExitText tells how the process of event exited, with code, -1 for
-// a process killed by a signal, and the end of its output, tail.
-func processExitText(event wakeupEvent, code int, tail string) string {
-	exit := "exited without an exit code (killed by a signal)."
-	if code >= 0 {
-		exit = fmt.Sprintf("exited with code %d.", code)
+// processExitText tells how the process of event exited.
+func processExitText(event wakeupEvent, exited forkdb.ChatProcessExit) string {
+	exit := "exited without an exit code (killed by a signal)"
+	if exited.Code >= 0 {
+		exit = fmt.Sprintf("exited with code %d", exited.Code)
 	}
-	text := fmt.Sprintf("Background process %s (`%s`) %s", event.ProcessID, event.Command, exit)
-	tail, lines := processOutputTail(tail)
+	if exited.DescendantsRunning {
+		exit += ", and processes it started still run"
+	}
+	text := fmt.Sprintf("Background process %s (`%s`) %s.", event.ProcessID, event.Command, exit)
+	tail, lines := processOutputTail(exited.Tail)
 	if lines == 0 {
 		return text
 	}
