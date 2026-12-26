@@ -10,6 +10,7 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/google/uuid"
@@ -72,7 +73,7 @@ func TestForkChatFileDownload(t *testing.T) {
 		require.NoError(t, err)
 		return row.ID
 	}
-	get := func(client *codersdk.Client, url string, header ...string) (*http.Response, []byte, error) {
+	get := func(client *codersdk.Client, url string, header ...string) (forkHTMLAttachmentResponse, error) {
 		res, err := client.Request(ctx, http.MethodGet, url, nil, func(r *http.Request) {
 			if len(header) == 2 {
 				r.Header.Set(header[0], header[1])
@@ -81,7 +82,7 @@ func TestForkChatFileDownload(t *testing.T) {
 		require.NoError(t, err)
 		defer res.Body.Close()
 		body, err := io.ReadAll(res.Body)
-		return res, body, err
+		return forkHTMLAttachmentResponse{status: res.StatusCode, header: res.Header, body: string(body)}, err
 	}
 	data := make([]byte, codersdk.MaxChatFileSizeBytes+1000)
 	_, _ = rand.New(rand.NewSource(1)).Read(data) //nolint:gosec // Test data.
@@ -89,46 +90,46 @@ func TestForkChatFileDownload(t *testing.T) {
 	large := insert("large.html", data)
 	path := "/api/v2/chats/files/" + large.String()
 
-	res, body, err := get(client.Client, path)
+	res, err := get(client.Client, path)
 	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, res.StatusCode)
-	require.EqualValues(t, len(data), res.ContentLength)
-	require.Equal(t, sum, sha256.Sum256(body))
-	require.NotEmpty(t, res.Header.Get("Last-Modified"))
+	require.Equal(t, http.StatusOK, res.status)
+	require.Equal(t, strconv.Itoa(len(data)), res.header.Get("Content-Length"))
+	require.Equal(t, sum, sha256.Sum256([]byte(res.body)))
+	require.NotEmpty(t, res.header.Get("Last-Modified"))
 
 	// The range crosses the end of the first piece.
-	res, body, err = get(client.Client, path, "Range", "bytes=4194300-4194309")
+	res, err = get(client.Client, path, "Range", "bytes=4194300-4194309")
 	require.NoError(t, err)
-	require.Equal(t, http.StatusPartialContent, res.StatusCode)
-	require.Equal(t, data[4194300:4194310], body)
+	require.Equal(t, http.StatusPartialContent, res.status)
+	require.Equal(t, string(data[4194300:4194310]), res.body)
 
 	signed, err := client.ChatFileDownloadURL(ctx, large)
 	require.NoError(t, err)
 	require.Equal(t, hex.EncodeToString(sum[:]), signed.SHA256)
 	require.EqualValues(t, len(data), signed.SizeBytes)
-	res, body, err = get(codersdk.New(client.URL), signed.URL)
+	res, err = get(codersdk.New(client.URL), signed.URL)
 	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, res.StatusCode)
-	require.Equal(t, sum, sha256.Sum256(body))
+	require.Equal(t, http.StatusOK, res.status)
+	require.Equal(t, sum, sha256.Sum256([]byte(res.body)))
 
 	require.Equal(t, http.StatusBadRequest, getForkHTMLAttachment(t, client.Client, large.String()).status)
-	res, _, err = get(memberClient, path)
+	res, err = get(memberClient, path)
 	require.NoError(t, err)
-	require.Equal(t, http.StatusNotFound, res.StatusCode)
+	require.Equal(t, http.StatusNotFound, res.status)
 	require.Empty(t, store.whole, "a large file must not be read whole")
 
 	small := insert("small.txt", []byte("small"))
-	_, body, err = get(client.Client, "/api/v2/chats/files/"+small.String())
+	res, err = get(client.Client, "/api/v2/chats/files/"+small.String())
 	require.NoError(t, err)
-	require.Equal(t, "small", string(body))
+	require.Equal(t, "small", res.body)
 	require.Equal(t, small, testutil.RequireReceive(ctx, t, store.whole))
 
 	// The client must not take the part it got for the file.
 	for _, header := range [][]string{nil, {"Range", "bytes=0-9000000"}} {
 		doomed = insert("doomed.txt", data)
-		_, body, err = get(client.Client, "/api/v2/chats/files/"+doomed.String(), header...)
+		res, err = get(client.Client, "/api/v2/chats/files/"+doomed.String(), header...)
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-		require.Less(t, len(body), 9000000)
+		require.Less(t, len(res.body), 9000000)
 	}
 	doomed = insert("doomed.txt", data)
 	_, err = client.ChatFileDownloadURL(ctx, doomed)
