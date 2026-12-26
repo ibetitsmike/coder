@@ -24,11 +24,15 @@ type forkInlineCommentsKey struct{}
 // forkInlineCommentGate marks the context of a chat request when the
 // fork-versioned-parts experiment is on. forkInlineCommentInput refuses
 // inline-comment input without the mark, so a server with the experiment off
-// accepts no new input, and a caller outside the chat routes gets none.
+// accepts no new input, and a caller outside the chat routes gets none. It
+// marks the fork-chat-stored-files experiment too, for forkStoredChatFilePart.
 func (api *API) forkInlineCommentGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if api.Experiments.Enabled(codersdk.ExperimentForkVersionedParts) {
 			r = r.WithContext(context.WithValue(r.Context(), forkInlineCommentsKey{}, true))
+		}
+		if api.Experiments.Enabled(codersdk.ExperimentForkChatStoredFiles) {
+			r = r.WithContext(context.WithValue(r.Context(), forkStoredFilesKey{}, true))
 		}
 		next.ServeHTTP(rw, r)
 	})

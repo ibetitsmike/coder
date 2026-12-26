@@ -3013,6 +3013,7 @@ Returns every file part in the user-visible user and assistant messages of a cha
         "file_id": "8a0cfb4f-ddc9-436d-91bb-75133c583767",
         "media_type": "string",
         "name": "string",
+        "stored_file_size": 0,
         "type": "file"
       },
       "message_id": 0,
@@ -3903,6 +3904,7 @@ Pass only `after_id` to poll for newer messages, oldest first, and expect `queue
           "skill_source": "personal",
           "source_id": "string",
           "start_line": 0,
+          "stored_file_size": 0,
           "text": "string",
           "title": "string",
           "tool_call_id": "string",
@@ -3983,6 +3985,7 @@ Pass only `after_id` to poll for newer messages, oldest first, and expect `queue
           "skill_source": "personal",
           "source_id": "string",
           "start_line": 0,
+          "stored_file_size": 0,
           "text": "string",
           "title": "string",
           "tool_call_id": "string",
@@ -4156,6 +4159,7 @@ Only the chat owner can send messages, and setting `inline_mcp_servers` requires
         "skill_source": "personal",
         "source_id": "string",
         "start_line": 0,
+        "stored_file_size": 0,
         "text": "string",
         "title": "string",
         "tool_call_id": "string",
@@ -4235,6 +4239,7 @@ Only the chat owner can send messages, and setting `inline_mcp_servers` requires
           "skill_source": "personal",
           "source_id": "string",
           "start_line": 0,
+          "stored_file_size": 0,
           "text": "string",
           "title": "string",
           "tool_call_id": "string",
@@ -4315,6 +4320,7 @@ Only the chat owner can send messages, and setting `inline_mcp_servers` requires
         "skill_source": "personal",
         "source_id": "string",
         "start_line": 0,
+        "stored_file_size": 0,
         "text": "string",
         "title": "string",
         "tool_call_id": "string",
@@ -4471,6 +4477,7 @@ Only the chat owner can edit messages, and only user messages can be edited. The
         "skill_source": "personal",
         "source_id": "string",
         "start_line": 0,
+        "stored_file_size": 0,
         "text": "string",
         "title": "string",
         "tool_call_id": "string",
@@ -4550,6 +4557,7 @@ Only the chat owner can edit messages, and only user messages can be edited. The
           "skill_source": "personal",
           "source_id": "string",
           "start_line": 0,
+          "stored_file_size": 0,
           "text": "string",
           "title": "string",
           "tool_call_id": "string",
@@ -5282,6 +5290,7 @@ When the server can't subscribe to the chat or read it, the server returns `500 
           "skill_source": "personal",
           "source_id": "string",
           "start_line": 0,
+          "stored_file_size": 0,
           "text": "string",
           "title": "string",
           "tool_call_id": "string",
@@ -5359,6 +5368,7 @@ When the server can't subscribe to the chat or read it, the server returns `500 
         "skill_source": "personal",
         "source_id": "string",
         "start_line": 0,
+        "stored_file_size": 0,
         "text": "string",
         "title": "string",
         "tool_call_id": "string",
@@ -5424,6 +5434,7 @@ When the server can't subscribe to the chat or read it, the server returns `500 
             "skill_source": "personal",
             "source_id": "string",
             "start_line": 0,
+            "stored_file_size": 0,
             "text": "string",
             "title": "string",
             "tool_call_id": "string",
@@ -5535,6 +5546,7 @@ Status Code **101**
 | `»»» skill_source`                 | [codersdk.ChatSkillSource](schemas.md#codersdkchatskillsource)                   | false    |              | Where the invoked skill of a skill-invocation part is stored.                                                                                                                                                                                                                                                                                                                                 |
 | `»»» source_id`                    | string                                                                           | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `»»» start_line`                   | integer                                                                          | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
+| `»»» stored_file_size`             | integer                                                                          | false    |              | The size in bytes of a chat file that the model cannot read. Only the server sets it. The model gets a description of the file.                                                                                                                                                                                                                                                               |
 | `»»» text`                         | string                                                                           | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `»»» title`                        | string                                                                           | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |
 | `»»» tool_call_id`                 | string                                                                           | false    |              |                                                                                                                                                                                                                                                                                                                                                                                               |

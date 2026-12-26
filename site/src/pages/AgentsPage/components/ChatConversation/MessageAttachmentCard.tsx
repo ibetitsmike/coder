@@ -347,6 +347,12 @@ export const MessageAttachmentCard: React.FC<AttachmentCardProps> = ({
 	const { hasExpired } = useFileProbes();
 	const isKnownExpired = file.file_id !== undefined && hasExpired(file.file_id);
 
+	if (file.stored_file_size !== undefined) {
+		return (
+			<DownloadFileCard attachment={attachment} expired={isKnownExpired} />
+		);
+	}
+
 	// Cards take expiry as a prop, not an early return here, so a focused card
 	// keeps focus when its file expires.
 	if (isRasterImageMediaType(file.media_type)) {

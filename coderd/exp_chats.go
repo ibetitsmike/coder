@@ -2262,6 +2262,8 @@ func (api *API) getChatAttachments(rw http.ResponseWriter, r *http.Request) {
 					Name:      part.Name,
 					Data:      part.Data,
 					FileID:    part.FileID,
+
+					StoredFileSize: part.StoredFileSize,
 				},
 			})
 		}
@@ -7636,7 +7638,7 @@ func (api *API) postChatWorkspaceFile(rw http.ResponseWriter, r *http.Request) {
 	// capability. The exec helper also admits app-connect-only
 	// callers (it serves the read-oriented stream endpoints), so
 	// require SSH explicitly, matching validateChatWorkspaceSelection.
-	if !api.Authorize(r, policy.ActionSSH, workspace) {
+	if !api.forkAuthorizeWorkspaceUpload(ctx, workspace) {
 		httpapi.Write(ctx, rw, http.StatusForbidden, codersdk.Response{
 			Message: chatWorkspaceUploadWorkspaceNotFoundMessage,
 		})
@@ -8009,8 +8011,11 @@ func createChatInputFromParts(
 					Detail:  fmt.Sprintf("%s[%d].file_id is required for file parts.", fieldName, i),
 				}
 			}
-			if refused := forkRefuseStoredChatFile(ctx, db, part.FileID, fmt.Sprintf("%s[%d]", fieldName, i)); refused != nil {
+			if stored, refused := forkStoredChatFilePart(ctx, db, part.FileID, fmt.Sprintf("%s[%d]", fieldName, i)); refused != nil {
 				return nil, nil, refused
+			} else if stored != nil {
+				content = append(content, *stored)
+				continue
 			}
 			// Validate that the file exists and get its media type.
 			// The loaded file data is only retained for synthetic

@@ -1007,6 +1007,7 @@ func New(options *Options) *API {
 				Auditor:                        &api.Auditor,
 				Limits:                         api.chatLimits,
 				ForkPullRequestActivity:        api.forkChatPullRequestActivity,
+				ForkAuthorizeWorkspaceUpload:   api.forkAuthorizeWorkspaceUpload,
 				ForkCLITools:                   true,
 			})
 			if err != nil {

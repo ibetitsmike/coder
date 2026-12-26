@@ -39,6 +39,7 @@ var forkCLIWantBuiltinAuthority = map[string]forkCLIAuthority{
 	"todo_write":                 forkCLIAuthorityScript,
 	"todo_read":                  forkCLIAuthorityScript,
 	viewImageToolName:            forkCLIAuthorityScript,
+	saveChatFileToolName:         forkCLIAuthorityScript,
 	chatNotesToolName:            forkCLIAuthorityScript,
 	chatHistoryToolName:          forkCLIAuthorityScript,
 	// A parent's subagent tool is unbilled, so it runs alone.

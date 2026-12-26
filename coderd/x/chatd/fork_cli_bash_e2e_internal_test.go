@@ -371,6 +371,8 @@ type forkCLIE2EOptions struct {
 	// flat gives the server no turn source, so the model calls execute, as
 	// in a computer-use chat.
 	flat bool
+	// configure, when set, changes each server before it starts.
+	configure func(*Server)
 }
 
 // forkCLIE2E is a running server whose chat is bound to a real agent, with
@@ -496,6 +498,9 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 		}
 		if opts.flat {
 			server.forkCLITurnSource = nil
+		}
+		if opts.configure != nil {
+			opts.configure(server)
 		}
 		current.Store(server)
 		server.Start()
