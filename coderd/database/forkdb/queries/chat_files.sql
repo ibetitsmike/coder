@@ -8,6 +8,12 @@ ON CONFLICT (id) DO NOTHING;
 -- name: GetChatFileInfo :one
 -- Returns what describes a chat file. octet_length reads the stored length,
 -- not the content.
-SELECT id, owner_id, organization_id, name, mimetype, octet_length(data)::bigint AS size_bytes
+SELECT id, owner_id, organization_id, created_at, name, mimetype, octet_length(data)::bigint AS size_bytes
+FROM chat_files
+WHERE id = @id::uuid;
+
+-- name: GetChatFilePiece :one
+-- Returns length bytes of a chat file from start_at, which counts from 1.
+SELECT substr(data, @start_at::int, @length::int)::bytea AS piece
 FROM chat_files
 WHERE id = @id::uuid;

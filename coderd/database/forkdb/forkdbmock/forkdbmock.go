@@ -1011,6 +1011,21 @@ func (mr *MockStoreMockRecorder) GetChatFileInfo(ctx, id any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatFileInfo", reflect.TypeOf((*MockStore)(nil).GetChatFileInfo), ctx, id)
 }
 
+// GetChatFilePiece mocks base method.
+func (m *MockStore) GetChatFilePiece(ctx context.Context, arg forkdb.GetChatFilePieceParams) ([]byte, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatFilePiece", ctx, arg)
+	ret0, _ := ret[0].([]byte)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatFilePiece indicates an expected call of GetChatFilePiece.
+func (mr *MockStoreMockRecorder) GetChatFilePiece(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatFilePiece", reflect.TypeOf((*MockStore)(nil).GetChatFilePiece), ctx, arg)
+}
+
 // GetChatIDsByMCPServerConfigID mocks base method.
 func (m *MockStore) GetChatIDsByMCPServerConfigID(ctx context.Context, mcpServerConfigID uuid.UUID) ([]uuid.UUID, error) {
 	m.ctrl.T.Helper()

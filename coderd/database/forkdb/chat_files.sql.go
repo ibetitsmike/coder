@@ -7,12 +7,13 @@ package forkdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
 
 const getChatFileInfo = `-- name: GetChatFileInfo :one
-SELECT id, owner_id, organization_id, name, mimetype, octet_length(data)::bigint AS size_bytes
+SELECT id, owner_id, organization_id, created_at, name, mimetype, octet_length(data)::bigint AS size_bytes
 FROM chat_files
 WHERE id = $1::uuid
 `
@@ -21,6 +22,7 @@ type GetChatFileInfoRow struct {
 	ID             uuid.UUID `db:"id" json:"id"`
 	OwnerID        uuid.UUID `db:"owner_id" json:"owner_id"`
 	OrganizationID uuid.UUID `db:"organization_id" json:"organization_id"`
+	CreatedAt      time.Time `db:"created_at" json:"created_at"`
 	Name           string    `db:"name" json:"name"`
 	Mimetype       string    `db:"mimetype" json:"mimetype"`
 	SizeBytes      int64     `db:"size_bytes" json:"size_bytes"`
@@ -35,11 +37,32 @@ func (q *Queries) GetChatFileInfo(ctx context.Context, id uuid.UUID) (GetChatFil
 		&i.ID,
 		&i.OwnerID,
 		&i.OrganizationID,
+		&i.CreatedAt,
 		&i.Name,
 		&i.Mimetype,
 		&i.SizeBytes,
 	)
 	return i, err
+}
+
+const getChatFilePiece = `-- name: GetChatFilePiece :one
+SELECT substr(data, $1::int, $2::int)::bytea AS piece
+FROM chat_files
+WHERE id = $3::uuid
+`
+
+type GetChatFilePieceParams struct {
+	StartAt int32     `db:"start_at" json:"start_at"`
+	Length  int32     `db:"length" json:"length"`
+	ID      uuid.UUID `db:"id" json:"id"`
+}
+
+// Returns length bytes of a chat file from start_at, which counts from 1.
+func (q *Queries) GetChatFilePiece(ctx context.Context, arg GetChatFilePieceParams) ([]byte, error) {
+	row := q.db.QueryRowContext(ctx, getChatFilePiece, arg.StartAt, arg.Length, arg.ID)
+	var piece []byte
+	err := row.Scan(&piece)
+	return piece, err
 }
 
 const insertChatFileIfAbsent = `-- name: InsertChatFileIfAbsent :execrows
