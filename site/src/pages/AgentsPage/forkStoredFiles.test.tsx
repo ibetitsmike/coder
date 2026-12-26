@@ -286,19 +286,28 @@ describe.each(composers)("stored files in the composer (%s)", (composer) => {
 	});
 
 	it("refuses a file over the limit of the setting before the upload", async () => {
-		setting.mockImplementation(() => HttpResponse.json({ max_bytes: mib }));
+		setting.mockImplementation(() =>
+			HttpResponse.json({ max_bytes: 12 * mib }),
+		);
 		renderComposer(composer);
 		await screen.findByTestId("chat-attachment-file-input");
 		await waitFor(() => expect(setting).toHaveBeenCalled());
 		await act(async () => {});
 
-		await attach(createMockFile("big.zip", "application/zip", 2 * mib));
+		await attach(createMockFile("big.zip", "application/zip", 13 * mib));
 		expect(await uploadError()).toContain(
-			"File too large (2.0 MiB). Maximum is 1 MiB.",
+			"File too large (13.0 MiB). Maximum is 12 MiB.",
 		);
 		expect(upload).not.toHaveBeenCalled();
-		// A readable file keeps its own limit.
-		await attach(createMockFile("readable.txt", "text/plain", 2 * mib));
+	});
+
+	it("leaves a maximum below the inline limit to the server", async () => {
+		setting.mockImplementation(() => HttpResponse.json({ max_bytes: mib }));
+		renderComposer(composer);
+		await screen.findByTestId("chat-attachment-file-input");
+		await waitFor(() => expect(setting).toHaveBeenCalled());
+		await act(async () => {});
+		await attach(createMockFile("a.yaml", "application/yaml", 2 * mib));
 		await waitFor(() => expect(upload).toHaveBeenCalledOnce());
 	});
 

@@ -39,19 +39,19 @@ export const isInlineChatFile = (file: File): boolean =>
 	isChatAttachmentFile(file) &&
 	(file.size <= MaxChatFileSizeBytes || isRasterImageMediaType(file.type));
 
-/** The largest size worth uploading. The server keeps the last word. */
+/**
+ * The largest size worth uploading. Up to the inline limit only the server can
+ * tell whether the model reads the file, so a lower maximum is left to it.
+ */
 export const chatFileUploadLimit = (
-	file: File,
 	storedFiles: ForkStoredFiles | undefined,
-): number => {
-	if (!storedFiles) {
-		return MaxChatFileSizeBytes;
-	}
-	const maxBytes = storedFiles.maxBytes ?? Number.POSITIVE_INFINITY;
-	return isChatAttachmentFile(file)
-		? Math.max(maxBytes, MaxChatFileSizeBytes)
-		: maxBytes;
-};
+): number =>
+	storedFiles
+		? Math.max(
+				storedFiles.maxBytes ?? Number.POSITIVE_INFINITY,
+				MaxChatFileSizeBytes,
+			)
+		: MaxChatFileSizeBytes;
 
 const maxBusyRetries = 3;
 const maxRetryDelaySeconds = 30;

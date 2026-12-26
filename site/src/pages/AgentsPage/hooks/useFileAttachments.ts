@@ -414,7 +414,7 @@ export function useFileAttachments(
 			// Resize failed and the original still exceeds the
 			// server cap; show the too-large error instead of
 			// kicking off an upload that will 413.
-			const limit = chatFileUploadLimit(replacement, storedFiles);
+			const limit = chatFileUploadLimit(storedFiles);
 			if (replacement.size > limit) {
 				setUploadStates((prev) =>
 					new Map(prev).set(replacement, {
@@ -482,7 +482,7 @@ export function useFileAttachments(
 		setUploadStates((prev) => {
 			const next = new Map(prev);
 			for (const { file, needsResize } of items) {
-				const limit = chatFileUploadLimit(file, storedFiles);
+				const limit = chatFileUploadLimit(storedFiles);
 				if (file.size > limit && !needsResize) {
 					next.set(file, {
 						status: "error" as const,
@@ -518,7 +518,7 @@ export function useFileAttachments(
 
 		for (const { file, needsResize } of items) {
 			if (needsResize) continue;
-			if (file.size > chatFileUploadLimit(file, storedFiles)) continue; // already marked as error above
+			if (file.size > chatFileUploadLimit(storedFiles)) continue; // already marked as error above
 			startUpload(file);
 		}
 

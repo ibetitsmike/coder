@@ -644,7 +644,7 @@ export function useChatDraftAttachments(
 
 		// Resize failed entirely or couldn't shrink enough; show
 		// the too-large error instead of uploading and 413-ing.
-		const limit = chatFileUploadLimit(replacement, storedFiles);
+		const limit = chatFileUploadLimit(storedFiles);
 		if (replacement.size > limit) {
 			setViews((prev) =>
 				prev.map((view) => {
@@ -788,7 +788,7 @@ export function useChatDraftAttachments(
 			};
 			const needsResize =
 				isChatAttachmentFile(file) && imageNeedsResize(file, budget);
-			const limit = chatFileUploadLimit(file, storedFiles);
+			const limit = chatFileUploadLimit(storedFiles);
 			// Non-image files over the upload cap are rejected.
 			// Oversized images take the resize pipeline regardless;
 			// the post-resize check validates the result.
