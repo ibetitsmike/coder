@@ -87,6 +87,10 @@ type fakeEventsServer struct {
 	noEvents bool
 	// onRequest runs once, at the next HTTP request, before the answer.
 	onRequest func()
+	// loseAnswer, when set, answers a loseMethod request in place of the
+	// server, after the server ran it.
+	loseAnswer func(http.ResponseWriter)
+	loseMethod string
 }
 
 // signWebhook signs body as a Standard Webhooks sender of the fake
@@ -161,7 +165,7 @@ func newFakeEventsServer(t *testing.T) (*fakeEventsServer, string) {
 	withoutEvents := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return plain }, &mcp.StreamableHTTPOptions{Stateless: true})
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fake.mu.Lock()
-		unauthorized, dropConn, jsonResponse, ssePad, noEvents, onRequest, token := fake.unauthorized, fake.dropConn, fake.jsonResponse, fake.ssePad, fake.noEvents, fake.onRequest, fake.token
+		unauthorized, dropConn, jsonResponse, ssePad, noEvents, onRequest, token, loseAnswer, loseMethod := fake.unauthorized, fake.dropConn, fake.jsonResponse, fake.ssePad, fake.noEvents, fake.onRequest, fake.token, fake.loseAnswer, fake.loseMethod
 		fake.onRequest = nil
 		fake.mu.Unlock()
 		if onRequest != nil {
@@ -176,6 +180,9 @@ func newFakeEventsServer(t *testing.T) (*fakeEventsServer, string) {
 			if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
 				_ = conn.Close()
 			}
+		case loseAnswer != nil && r.Header.Get("Mcp-Method") == loseMethod:
+			sse.ServeHTTP(httptest.NewRecorder(), r)
+			loseAnswer(w)
 		case jsonResponse:
 			jsonBodies.ServeHTTP(w, r)
 		case ssePad > 0:
@@ -688,6 +695,50 @@ func TestAutomationEvents(t *testing.T) {
 				all, err := f.worker.db.GetChatAutomationsByOrganizationID(ctx, database.GetChatAutomationsByOrganizationIDParams{OrganizationID: f.worker.org.ID, OwnerID: f.worker.user.ID})
 				require.NoError(t, err)
 				require.Len(t, all, 1, "a failed webhook subscribe left its automation")
+			})
+		}
+	})
+
+	// A subscribe that the server ran but did not confirm is not a refusal,
+	// and no poll replaces it.
+	t.Run("UnconfirmedSubscribe", func(t *testing.T) {
+		t.Parallel()
+		const (
+			lost        = "it may hold the subscription. Run list"
+			unavailable = "The automations are unavailable. Try again later."
+		)
+		dropConn := func(http.ResponseWriter) { panic(http.ErrAbortHandler) }
+		for _, tc := range []struct {
+			name       string
+			delivery   mcpclient.DeliveryMode
+			loseMethod string
+			loseAnswer func(http.ResponseWriter)
+			code       int64
+			want       string
+		}{
+			{"ConnectionDropped", mcpclient.DeliveryWebhook, "events/subscribe", dropConn, 0, lost},
+			{"StreamEnds", mcpclient.DeliveryWebhook, "events/subscribe", func(w http.ResponseWriter) { w.Header().Set("Content-Type", "text/event-stream") }, 0, lost},
+			{"GatewayTimeout", mcpclient.DeliveryWebhook, "events/subscribe", func(w http.ResponseWriter) { w.WriteHeader(http.StatusGatewayTimeout) }, 0, lost},
+			{"Refused", mcpclient.DeliveryWebhook, "", nil, -32602, "The automation is invalid. arguments: The MCP server refused the subscription: -32602 refused"},
+			// A poll leaves nothing on the server.
+			{"PollDropped", mcpclient.DeliveryPoll, "events/poll", dropConn, 0, unavailable},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				ctx := testutil.Context(t, testutil.WaitLong)
+				f := setupWith(t, "https://coder.example.com", []mcpclient.DeliveryMode{tc.delivery, mcpclient.DeliveryPoll})
+				f.events.loseMethod, f.events.loseAnswer, f.events.subscribeCode = tc.loseMethod, tc.loseAnswer, tc.code
+				resp := call(ctx, t, f, f.chat, subscribeInput)
+				require.True(t, resp.IsError)
+				require.Contains(t, resp.Content, tc.want)
+
+				f.events.mu.Lock()
+				if tc.delivery == mcpclient.DeliveryWebhook {
+					require.Len(t, f.events.subscribes, 1)
+					require.Zero(t, f.events.polls)
+				}
+				f.events.mu.Unlock()
+				require.JSONEq(t, `{"automations":[]}`, call(ctx, t, f, f.chat, `{"action":"list"}`).Content)
 			})
 		}
 	})

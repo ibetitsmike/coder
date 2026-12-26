@@ -151,6 +151,7 @@ func subscribeWebhook(ctx context.Context, options ToolOptions, session *mcpclie
 	if err == nil {
 		var res mcpclient.SubscribeResult
 		res, err = session.Subscribe(ctx, params)
+		err = forkSubscribeError(ctx, options.Logger, err)
 		if err == nil {
 			_, err = options.DB.UpdateChatAutomationWebhookGrant(ctx, WebhookGrant(created.ID, res, sub.RenewAt.Time, options.Clock.Now()))
 		}
