@@ -230,6 +230,14 @@ type Querier interface {
 	// the chat, and no row once the message is deleted. It does not need the
 	// pending row, so it still returns the marker after the payload is gone.
 	GetChatClientPendingMarker(ctx context.Context, arg GetChatClientPendingMarkerParams) (ChatClientPendingMarker, error)
+	// Returns the creation limit that the new chat @chat_id would exceed, and no
+	// row when it is within both. A limit of N is hit when N chats were created in
+	// the last hour. created_at belongs to the Nth newest, so one more is possible
+	// an hour after it. If both limits are hit, the row blocks longer. Subagents
+	// and the chats of automations count, archived ones too, but not a subagent
+	// that was archived before its own workspace was ready: its spawn failed. A
+	// chat that exists is not refused. Another run of its call created it.
+	GetChatCreationLimitHit(ctx context.Context, arg GetChatCreationLimitHitParams) (GetChatCreationLimitHitRow, error)
 	GetChatFamilyMessageRecipient(ctx context.Context, arg GetChatFamilyMessageRecipientParams) (uuid.UUID, error)
 	// Returns what describes a chat file. octet_length reads the stored length,
 	// not the content.

@@ -47,6 +47,11 @@ type forkQueryMetricsStore struct {
 
 var _ forkdb.Store = forkQueryMetricsStore{}
 
+func (f forkQueryMetricsStore) GetChatCreationLimitHit(ctx context.Context, arg forkdb.GetChatCreationLimitHitParams) (forkdb.GetChatCreationLimitHitRow, error) {
+	defer f.observe(ctx, "GetChatCreationLimitHit", time.Now())
+	return f.s.GetChatCreationLimitHit(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) DeleteChatPinnedSkills(ctx context.Context, chatID uuid.UUID) error {
 	defer f.observe(ctx, "DeleteChatPinnedSkills", time.Now())
 	return f.s.DeleteChatPinnedSkills(ctx, chatID)
