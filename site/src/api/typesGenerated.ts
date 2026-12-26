@@ -5237,6 +5237,15 @@ export interface ChatWorkspaceFileReferencePart {
 	readonly workspace_file_media_type?: string;
 }
 
+// From codersdk/fork_chat_workspace_request.go
+/**
+ * ChatWorkspaceRequestAnswer answers the request_workspace call ToolCallID.
+ */
+export interface ChatWorkspaceRequestAnswer {
+	readonly tool_call_id: string;
+	readonly approve: boolean;
+}
+
 // From codersdk/chats.go
 /**
  * ChatWorkspaceTTLResponse is the response for getting the chat

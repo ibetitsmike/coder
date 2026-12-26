@@ -9644,6 +9644,51 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v2/chats/fork/{chat}/workspace-request/answer": {
+            "post": {
+                "description": "Approves or declines the pending request of the chat to use\nan existing workspace. Only the chat owner can answer. An\napproval checks the workspace again and makes it the workspace\nof the chat. When a check fails, nothing changes.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Answer chat workspace request",
+                "operationId": "answer-chat-workspace-request",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat ID",
+                        "name": "chat",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Answer",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatWorkspaceRequestAnswer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
         "/api/v2/chats/watch": {
             "get": {
                 "description": "Upgrades to a WebSocket and sends one event per message. The server closes the connection if you send a message.",
@@ -31332,6 +31377,20 @@ const docTemplate = `{
                 "ChatWatchForkFacetWorkflows",
                 "ChatWatchForkFacetWorkflowLogs"
             ]
+        },
+        "codersdk.ChatWorkspaceRequestAnswer": {
+            "type": "object",
+            "required": [
+                "tool_call_id"
+            ],
+            "properties": {
+                "approve": {
+                    "type": "boolean"
+                },
+                "tool_call_id": {
+                    "type": "string"
+                }
+            }
         },
         "codersdk.ChatWorkspaceTTLResponse": {
             "type": "object",

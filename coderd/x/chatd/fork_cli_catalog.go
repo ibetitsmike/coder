@@ -121,6 +121,7 @@ var forkCLIBuiltinDispositions = map[string]forkCLIDisposition{
 	"run_workflow":                     forkCLIStandaloneCLI,
 	"list_workflows":                   forkCLIStandaloneCLI,
 	listWorkspacesToolName:             forkCLIStandaloneCLI,
+	requestWorkspaceToolName:           forkCLIStandaloneCLI,
 	chattool.ReadMemoryToolName:        forkCLIStandaloneCLI,
 	chattool.SaveMemoryToolName:        forkCLIStandaloneCLI,
 	chattool.DeleteMemoryToolName:      forkCLIStandaloneCLI,

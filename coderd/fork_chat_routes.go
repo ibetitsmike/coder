@@ -72,6 +72,11 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 		chatQuestions.Get("/{chat}/questions", api.getChatDescendantQuestions)
 		chatQuestions.Post("/{chat}/questions/secret-answer", api.postChatSecretAnswer)
 
+		r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkWorkspaceReuse),
+			httpmw.ExtractChatParam(api.Database),
+		).Post("/{chat}/workspace-request/answer", api.postChatWorkspaceRequestAnswer)
+
 		chatWakeups := r.With(
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkChatWakeups),
 			httpmw.ExtractChatParam(api.Database),

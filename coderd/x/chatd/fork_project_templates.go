@@ -27,37 +27,48 @@ func (p *Server) forkTemplatePolicy(chat database.Chat) chattool.ForkTemplatePol
 	if !p.experiments.Enabled(codersdk.ExperimentForkProjectTemplates) {
 		return nil
 	}
-	return func(ctx context.Context) (policy chattool.ForkTemplatePolicy, err error) {
-		defer func() {
-			if err != nil {
-				p.logger.Warn(ctx, "read project template settings", slog.F("chat_id", chat.ID), slog.Error(err))
-				err = errForkTemplatePolicy
-			}
-		}()
-		//nolint:gocritic // Finds the project. The templates are read as the chat owner.
-		chatdCtx := dbauthz.AsChatd(ctx)
-		root, err := p.db.GetChatByID(chatdCtx, cmp.Or(chat.RootChatID.UUID, chat.ID))
-		if err != nil {
-			return chattool.ForkTemplatePolicy{}, xerrors.Errorf("get chat: %w", err)
-		}
-		if !root.ProjectID.Valid {
-			return chattool.ForkTemplatePolicy{}, nil
-		}
-		project, err := p.db.GetChatProjectByID(chatdCtx, root.ProjectID.UUID)
-		if err != nil {
-			return chattool.ForkTemplatePolicy{}, xerrors.Errorf("get chat project: %w", err)
-		}
+	return func(ctx context.Context) (chattool.ForkTemplatePolicy, error) {
 		owner, err := p.chatOwnerSubject(ctx, chat.OwnerID)
 		if err != nil {
-			return chattool.ForkTemplatePolicy{}, err
+			p.logger.Warn(ctx, "read project template settings", slog.F("chat_id", chat.ID), slog.Error(err))
+			return chattool.ForkTemplatePolicy{}, errForkTemplatePolicy
 		}
 		//nolint:gocritic // An owner without access sees no template, and the limit holds.
-		templates, err := chattool.LoadProjectTemplates(dbauthz.As(ctx, owner), p.db, project)
-		if err != nil {
-			return chattool.ForkTemplatePolicy{}, err
-		}
-		return chattool.ForkTemplatePolicy{ProjectTemplates: templates, DefaultSet: project.DefaultTemplateID.Valid}, nil
+		return p.readForkTemplatePolicy(dbauthz.As(ctx, owner), p.db, chat)
 	}
+}
+
+// readForkTemplatePolicy reads the policy from db, which can be a
+// transaction. ctx must act as the chat owner. Without the experiment there
+// is no rule.
+func (p *Server) readForkTemplatePolicy(ctx context.Context, db database.Store, chat database.Chat) (policy chattool.ForkTemplatePolicy, err error) {
+	if !p.experiments.Enabled(codersdk.ExperimentForkProjectTemplates) {
+		return chattool.ForkTemplatePolicy{}, nil
+	}
+	defer func() {
+		if err != nil {
+			p.logger.Warn(ctx, "read project template settings", slog.F("chat_id", chat.ID), slog.Error(err))
+			err = errForkTemplatePolicy
+		}
+	}()
+	//nolint:gocritic // Finds the project. The templates are read as the chat owner.
+	chatdCtx := dbauthz.AsChatd(ctx)
+	root, err := db.GetChatByID(chatdCtx, cmp.Or(chat.RootChatID.UUID, chat.ID))
+	if err != nil {
+		return chattool.ForkTemplatePolicy{}, xerrors.Errorf("get chat: %w", err)
+	}
+	if !root.ProjectID.Valid {
+		return chattool.ForkTemplatePolicy{}, nil
+	}
+	project, err := db.GetChatProjectByID(chatdCtx, root.ProjectID.UUID)
+	if err != nil {
+		return chattool.ForkTemplatePolicy{}, xerrors.Errorf("get chat project: %w", err)
+	}
+	templates, err := chattool.LoadProjectTemplates(ctx, db, project)
+	if err != nil {
+		return chattool.ForkTemplatePolicy{}, err
+	}
+	return chattool.ForkTemplatePolicy{ProjectTemplates: templates, DefaultSet: project.DefaultTemplateID.Valid}, nil
 }
 
 // checkForkSpawnTemplate refuses to copy a workspace of a forbidden template

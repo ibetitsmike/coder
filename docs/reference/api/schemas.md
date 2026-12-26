@@ -7554,6 +7554,22 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 |------------------------------------------------------|
 | `questions`, `wakeups`, `workflow_logs`, `workflows` |
 
+## codersdk.ChatWorkspaceRequestAnswer
+
+```json
+{
+  "approve": true,
+  "tool_call_id": "string"
+}
+```
+
+### Properties
+
+| Name           | Type    | Required | Restrictions | Description |
+|----------------|---------|----------|--------------|-------------|
+| `approve`      | boolean | false    |              |             |
+| `tool_call_id` | string  | true     |              |             |
+
 ## codersdk.ChatWorkspaceTTLResponse
 
 ```json
