@@ -635,3 +635,59 @@ export const ImageResult: Story = {
 		),
 	},
 };
+
+export const WorkspaceTemplateChoice: Story = {
+	args: {
+		parsedMessages: buildEntries(
+			[
+				mockNestedCall(1, {
+					tool_id: "builtin:create_workspace",
+					input: { name: "api-fix" },
+					text: JSON.stringify({
+						created: true,
+						owner_name: "alice",
+						workspace_name: "api-fix",
+						template_id: "2c6f1f0e-93a5-4f0e-8f5b-3d9f7a1b2c3d",
+						template_name: "go-dev",
+						template_source: "project_default",
+					}),
+				}),
+				mockNestedCall(2, {
+					tool_id: "builtin:create_workspace",
+					input: { name: "image-build" },
+					text: JSON.stringify({
+						created: true,
+						owner_name: "alice",
+						workspace_name: "image-build",
+						template_id: "7b1d5c9a-0e42-4a6b-9c3f-5e8d2f4a6b7c",
+						template_name: "docker",
+						template_source: "chosen",
+						template_reason: `**The task** builds images. ${"It needs a Docker daemon. ".repeat(20)}`,
+					}),
+				}),
+				mockNestedCall(3, {
+					tool_id: "builtin:create_workspace",
+					input: { name: "old-result" },
+					text: JSON.stringify({
+						created: true,
+						owner_name: "alice",
+						workspace_name: "old-result",
+					}),
+				}),
+			],
+			{
+				args: {
+					command: "./create-workspaces.sh",
+					description: "Create the workspaces",
+				},
+			},
+		),
+	},
+	parameters: { experiments: ["fork-project-templates"] },
+	decorators: [withDashboardProvider],
+};
+
+export const WorkspaceTemplateChoiceExperimentOff: Story = {
+	...WorkspaceTemplateChoice,
+	parameters: { experiments: [] },
+};
