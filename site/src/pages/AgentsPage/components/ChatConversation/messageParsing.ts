@@ -408,7 +408,9 @@ const isEditableAttachmentMediaType = (mediaType: string): boolean =>
 const isEditableUserMessageFileBlock = (
 	block: RenderBlock,
 ): block is TypesGen.ChatFilePart | TypesGen.ChatWorkspaceFileReferencePart =>
-	(block.type === "file" && isEditableAttachmentMediaType(block.media_type)) ||
+	(block.type === "file" &&
+		(isEditableAttachmentMediaType(block.media_type) ||
+			block.stored_file_size !== undefined)) ||
 	// Workspace file bytes already live in the workspace; editing
 	// preserves the reference (or drops it when the chip is removed).
 	block.type === "workspace-file-reference";

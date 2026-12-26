@@ -1190,6 +1190,8 @@ type EditChatMessageResponse struct {
 // UploadChatFileResponse is the response from uploading a chat file.
 type UploadChatFileResponse struct {
 	ID uuid.UUID `json:"id" format:"uuid"`
+	// The size in bytes of a file that the model cannot read.
+	StoredFileSize *int64 `json:"stored_file_size,omitempty"`
 }
 
 // ChatFileDownloadURLResponse contains a short-lived URL for downloading a chat file.

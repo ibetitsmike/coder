@@ -146,7 +146,7 @@ func (api *API) forkPostStoredChatFile(rw http.ResponseWriter, r *http.Request, 
 		})
 		return true
 	}
-	httpapi.Write(ctx, rw, http.StatusCreated, codersdk.UploadChatFileResponse{ID: file.ID})
+	httpapi.Write(ctx, rw, http.StatusCreated, codersdk.UploadChatFileResponse{ID: file.ID, StoredFileSize: new(int64(len(data)))})
 	return true
 }
 

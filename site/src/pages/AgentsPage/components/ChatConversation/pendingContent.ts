@@ -1,4 +1,5 @@
 import type * as TypesGen from "#/api/typesGenerated";
+import type { PendingAttachment } from "../ChatPageContent";
 
 /**
  * The parts that a pending message or queued row shows for requestContent.
@@ -8,10 +9,12 @@ export const buildPendingContent = ({
 	requestContent,
 	originalContent = [],
 	attachmentMediaTypes,
+	attachments,
 }: {
 	requestContent: readonly TypesGen.ChatInputPart[];
 	originalContent?: readonly TypesGen.ChatMessagePart[];
 	attachmentMediaTypes?: ReadonlyMap<string, string>;
+	attachments?: readonly PendingAttachment[];
 }): readonly TypesGen.ChatMessagePart[] => {
 	const existingFilePartsByID = new Map<string, TypesGen.ChatFilePart>();
 	for (const part of originalContent) {
@@ -61,12 +64,20 @@ export const buildPendingContent = ({
 			};
 		}
 		const fileId = part.file_id ?? "";
+		const stored = attachments?.find(
+			(attachment) =>
+				attachment.fileId === fileId && attachment.storedFileSize !== undefined,
+		);
 		return (
 			existingFilePartsByID.get(fileId) ?? {
 				type: "file",
 				file_id: part.file_id,
 				media_type:
 					attachmentMediaTypes?.get(fileId) ?? "application/octet-stream",
+				...(stored && {
+					name: stored.name,
+					stored_file_size: stored.storedFileSize,
+				}),
 			}
 		);
 	});

@@ -21176,15 +21176,17 @@ Deprecated: use `shareable_workspace_owners` instead|
 
 ```json
 {
-  "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08"
+  "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+  "stored_file_size": 0
 }
 ```
 
 ### Properties
 
-| Name | Type   | Required | Restrictions | Description |
-|------|--------|----------|--------------|-------------|
-| `id` | string | false    |              |             |
+| Name               | Type    | Required | Restrictions | Description                                             |
+|--------------------|---------|----------|--------------|---------------------------------------------------------|
+| `id`               | string  | false    |              |                                                         |
+| `stored_file_size` | integer | false    |              | The size in bytes of a file that the model cannot read. |
 
 ## codersdk.UploadChatWorkspaceFileResponse
 

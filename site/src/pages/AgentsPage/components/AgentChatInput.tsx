@@ -73,6 +73,7 @@ import {
 	isChatAttachmentFile,
 	shouldRouteFileToWorkspace,
 } from "../utils/chatAttachments";
+import { isInlineChatFile } from "../utils/forkStoredFiles";
 import type { ChatSlashCommand } from "../utils/slashCommands";
 import { AgentChatSendButton } from "./AgentChatSendButton";
 import {
@@ -86,6 +87,7 @@ import {
 } from "./AttachmentPreview";
 import { isPendingRowID } from "./ChatConversation/chatStore";
 import type { EditingTarget } from "./ChatConversation/types";
+import { useForkExperiment } from "./ChatElements/tools/forkToolUtils";
 import {
 	ChatMessageInput,
 	type ChatMessageInputRef,
@@ -237,6 +239,7 @@ type AgentChatInputProps = {
 	attachments?: readonly File[];
 	onAttach?: (files: File[]) => void;
 	onRemoveAttachment?: (attachment: number | File) => void;
+	onRetryAttachment?: (file: File) => void;
 	uploadStates?: Map<File, UploadState>;
 	previewUrls?: Map<File, string>;
 	textContents?: Map<File, string>;
@@ -375,6 +378,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 	attachments = [],
 	onAttach,
 	onRemoveAttachment,
+	onRetryAttachment,
 	uploadStates,
 	previewUrls,
 	textContents,
@@ -412,6 +416,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		preferencesQuery.isLoading,
 	);
 	const [chatFullWidth] = useChatFullWidth();
+	const storesFiles = useForkExperiment("fork-chat-stored-files");
 	const forkModelPreferences = useForkModelPreferences(chatOrganizationId);
 	const { organizations } = useDashboard();
 	const chatOrganization = organizations.find(
@@ -669,6 +674,18 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		// toast.
 		const workspaceRequired: File[] = [];
 		for (const file of files) {
+			// Fork: a file that the model cannot read goes to a running
+			// workspace, and else into the chat.
+			if (storesFiles && !isInlineChatFile(file)) {
+				if (onWorkspaceAttach) {
+					forWorkspace.push(file);
+				} else if (workspaceUploads?.onAttach) {
+					workspaceRequired.push(file);
+				} else {
+					attachable.push(file);
+				}
+				continue;
+			}
 			if (onWorkspaceAttach && shouldRouteFileToWorkspace(file)) {
 				forWorkspace.push(file);
 			} else if (isChatAttachmentFile(file)) {
@@ -1196,6 +1213,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 					<AttachmentPreview
 						attachments={attachments}
 						onRemove={onRemoveAttachment}
+						onRetry={onRetryAttachment}
 						uploadStates={uploadStates}
 						previewUrls={previewUrls}
 						onPreview={setPreviewImage}

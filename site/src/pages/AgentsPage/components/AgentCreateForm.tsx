@@ -25,6 +25,7 @@ import {
 	useFileAttachments,
 } from "../hooks/useFileAttachments";
 import { useForkSecretDraftGuard } from "../hooks/useForkSecretGuards";
+import { useForkStoredFiles } from "../hooks/useForkStoredFiles";
 import {
 	useWorkspaceFileUploads,
 	type WorkspaceFileUpload,
@@ -738,6 +739,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 	const workspaceValidationPending =
 		selectedWorkspaceId !== null && isWorkspacesLoading;
 
+	const storedFiles = useForkStoredFiles();
 	const {
 		organizationAdopted,
 		attachments,
@@ -746,6 +748,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 		previewUrls,
 		handleAttach,
 		handleRemoveAttachment,
+		startUpload,
 		resetAttachments,
 	} = useFileAttachments(
 		// Avoid restoring against effectiveOrg's fallback when no org is permitted;
@@ -758,6 +761,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 			persist: prefill === undefined,
 			provider: getProviderForModelOption(modelOptions, selectedModel),
 			storageKey: draftKeys.attachments,
+			storedFiles,
 		},
 	);
 
@@ -1151,6 +1155,7 @@ const AgentCreateFormContent: React.FC<AgentCreateFormProps> = ({
 					// when restoration completes.
 					onAttach={organizationAdopted ? handleAttachWhenIdle : undefined}
 					onRemoveAttachment={handleRemoveAttachment}
+					onRetryAttachment={startUpload}
 					uploadStates={uploadStates}
 					previewUrls={previewUrls}
 					textContents={textContents}

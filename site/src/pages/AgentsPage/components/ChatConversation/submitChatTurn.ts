@@ -319,6 +319,7 @@ export async function submitChatTurn(
 					requestContent: content,
 					originalContent: row?.content,
 					attachmentMediaTypes: buildAttachmentMediaTypes(attachments),
+					attachments,
 				}),
 			},
 			() => saveQueuedMessage(queuedMessageID, request),
@@ -351,6 +352,7 @@ export async function submitChatTurn(
 					requestContent: content,
 					originalContent: originalEditedMessage?.content,
 					attachmentMediaTypes: buildAttachmentMediaTypes(attachments),
+					attachments,
 				}),
 			},
 			() => editMessage({ messageId: editedMessageID, req: request }),
@@ -377,6 +379,7 @@ export async function submitChatTurn(
 			content: buildPendingContent({
 				requestContent: content,
 				attachmentMediaTypes: buildAttachmentMediaTypes(attachments),
+				attachments,
 			}),
 			modelConfigID: selectedModelConfigID,
 		},
