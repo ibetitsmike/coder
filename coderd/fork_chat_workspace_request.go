@@ -1,7 +1,7 @@
 package coderd
 
-// This file is fork code: it answers the request_workspace call of a chat
-// (fork-workspace-reuse). registerForkChatRoutes mounts the handler.
+// This file is fork code: it reads and answers the request_workspace call of a
+// chat (fork-workspace-reuse). registerForkChatRoutes mounts the handlers.
 
 import (
 	"errors"
@@ -12,6 +12,36 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd"
 	"github.com/coder/coder/v2/codersdk"
 )
+
+// @Summary Get chat workspace request
+// @ID get-chat-workspace-request
+// @Security CoderSessionToken
+// @Produce json
+// @Tags Chats
+// @Param chat path string true "Chat ID" format(uuid)
+// @Success 200 {object} codersdk.ChatWorkspaceRequest
+// @Success 204
+// @Router /api/v2/chats/fork/{chat}/workspace-request [get]
+// @x-apidocgen {"skip": true}
+// @Description Returns the request of the chat to use an existing workspace
+// @Description while it waits for an answer, or 204. Only the chat owner can
+// @Description read it.
+func (api *API) chatWorkspaceRequest(rw http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	chat := httpmw.ChatParam(r)
+	if maybeWriteChatError(ctx, rw, api.checkSendChatMessage(ctx, httpmw.APIKey(r).UserID, chat)) {
+		return
+	}
+	request, err := api.chatDaemon.PendingWorkspaceRequest(ctx, chat)
+	switch {
+	case errors.Is(err, chatd.ErrWorkspaceRequestNotPending):
+		rw.WriteHeader(http.StatusNoContent)
+	case err != nil:
+		httpapi.InternalServerError(rw, err)
+	default:
+		httpapi.Write(ctx, rw, http.StatusOK, request)
+	}
+}
 
 // @Summary Answer chat workspace request
 // @ID answer-chat-workspace-request
