@@ -30754,6 +30754,7 @@
 				"fork-model-preferences",
 				"fork-dashboard-guide",
 				"fork-chat-recall",
+				"fork-spawn-failures",
 				"fork-mcp-availability"
 			],
 			"x-enum-comments": {
@@ -30799,6 +30800,7 @@
 				"Enables webhook and scheduled automations that deliver prompts to agent chats.",
 				"Enables skills and MCP servers from Agent Plugins (agent-plugins.org) in workspaces.",
 				"Enables workspace previews in Coder Agents.",
+				"",
 				"",
 				"",
 				"",
@@ -30876,6 +30878,7 @@
 				"ExperimentForkModelPreferences",
 				"ExperimentForkDashboardGuide",
 				"ExperimentForkChatRecall",
+				"ExperimentForkSpawnFailures",
 				"ExperimentForkMCPAvailability"
 			]
 		},

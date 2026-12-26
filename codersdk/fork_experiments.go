@@ -37,6 +37,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkModelPreferences,
 	ExperimentForkDashboardGuide,
 	ExperimentForkChatRecall,
+	ExperimentForkSpawnFailures,
 	ExperimentForkMCPAvailability,
 }
 
@@ -169,6 +170,10 @@ const ExperimentForkDashboardGuide Experiment = "fork-dashboard-guide"
 // embedding model, in the organizations that chose one, so that later chats
 // can find them.
 const ExperimentForkChatRecall Experiment = "fork-chat-recall"
+
+// ExperimentForkSpawnFailures makes a failed spawn_agent call return JSON with
+// a code, whether a retry can succeed and the next step, instead of a text.
+const ExperimentForkSpawnFailures Experiment = "fork-spawn-failures"
 
 // ExperimentForkMCPAvailability tells the user and the model which selected
 // or required MCP servers did not connect for a turn, and why, while the
