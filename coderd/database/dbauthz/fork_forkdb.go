@@ -357,7 +357,6 @@ func (f *forkQuerier) GetChatSubagentsByParentChatID(ctx context.Context, parent
 	return f.db.GetChatSubagentsByParentChatID(ctx, parentChatID)
 }
 
-// GetChatSubtreeIDs authorizes through the subtree's root chat.
 // GetChatIDsByMCPServerConfigID is system-only: it reads the chats of every
 // user that selected the config.
 func (f *forkQuerier) GetChatIDsByMCPServerConfigID(ctx context.Context, mcpServerConfigID uuid.UUID) ([]uuid.UUID, error) {
@@ -367,6 +366,7 @@ func (f *forkQuerier) GetChatIDsByMCPServerConfigID(ctx context.Context, mcpServ
 	return f.db.GetChatIDsByMCPServerConfigID(ctx, mcpServerConfigID)
 }
 
+// GetChatSubtreeIDs authorizes through the subtree's root chat.
 func (f *forkQuerier) GetChatSubtreeIDs(ctx context.Context, rootID uuid.UUID) ([]forkdb.GetChatSubtreeIDsRow, error) {
 	if err := f.authorizeChat(ctx, policy.ActionRead, rootID); err != nil {
 		return nil, err
