@@ -146,19 +146,19 @@ func (p *Server) forkStampSendOrigins(ctx context.Context, opts SendMessageOptio
 	if p.experiments.Enabled(codersdk.ExperimentForkVersionedParts) {
 		forkMarkSecretAnswerReport(ctx, out)
 	}
-	return out
+	return forkAddMCPSkips(ctx, out)
 }
 
 // forkStampCreateOrigins stamps the initial user message of a CreateChat
 // with forkCreateOrigin.
 func (p *Server) forkStampCreateOrigins(ctx context.Context, opts CreateOptions, submitted, parts []codersdk.ChatMessagePart) []codersdk.ChatMessagePart {
-	return p.forkStampOrigins(forkCreateOrigin(ctx, opts), submitted, parts)
+	return forkAddMCPSkips(ctx, p.forkStampOrigins(forkCreateOrigin(ctx, opts), submitted, parts))
 }
 
 // forkStampEditOrigins stamps the parts of an edit, which is the user's
 // unless the request context says otherwise.
 func (p *Server) forkStampEditOrigins(ctx context.Context, parts []codersdk.ChatMessagePart) []codersdk.ChatMessagePart {
-	return p.forkStampOrigins(forkRequestOrigin(ctx, ""), nil, parts)
+	return forkAddMCPSkips(ctx, p.forkStampOrigins(forkRequestOrigin(ctx, ""), nil, parts))
 }
 
 // forkLoopCommandFrom parses a /loop command like forkLoopCommand, but with
