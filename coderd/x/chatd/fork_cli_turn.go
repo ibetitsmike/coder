@@ -35,6 +35,8 @@ type forkCLITurn struct {
 	// when the turn did not load the row. It picks the guidance of an
 	// agent whose platform has no tool bridge.
 	agentOS string
+	// note is text that follows the guidance of the turn, or "".
+	note string
 }
 
 // forkWithCLITurn sets the CLI runtime of the step on env. Without a source
@@ -62,6 +64,7 @@ func (p *Server) forkWithCLITurn(ctx context.Context, workspace *turnWorkspaceCo
 		}
 		turn.shell = shell
 		turn.agentOS = workspace.forkCLIAgentOS()
+		turn.note = p.forkCommandModelEnvGuidance(turn)
 		env = forkCLIWithGuidance(env, turn)
 		// The source took its snapshot, so script calls keep the unmarked
 		// tool.

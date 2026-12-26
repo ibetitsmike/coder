@@ -24,6 +24,7 @@ import {
 	userChatPersonalModelOverrides,
 	userChatProviderConfigsKey,
 } from "#/api/queries/chats";
+import { forkChatStoredFilesConfigKey } from "#/api/queries/forkChatStoredFiles";
 import { permittedOrganizationsKey } from "#/api/queries/organizations";
 import { preferenceSettingsKey } from "#/api/queries/users";
 import type * as TypesGen from "#/api/typesGenerated";
@@ -43,6 +44,10 @@ import {
 	MockWorkspace,
 	MockWorkspaceBuildLogs,
 } from "#/testHelpers/entities";
+import {
+	attachStoredFiles,
+	MockStoredFilesConfig,
+} from "#/testHelpers/forkStoredFiles";
 import { MockSkills } from "#/testHelpers/skills";
 import { withDashboardProvider, withToaster } from "#/testHelpers/storybook";
 import { persistedAttachmentsStorageKey } from "../hooks/useFileAttachments";
@@ -1291,6 +1296,35 @@ export const PreservesAttachmentsOnFailedSend: Story = {
 		expect(parsed).toHaveLength(1);
 		expect(parsed[0].fileId).toBe("persisted-file-1");
 	},
+};
+
+export const StoredFiles: Story = {
+	parameters: {
+		experiments: ["fork-chat-stored-files"],
+		queries: [
+			...defaultQueries,
+			{
+				key: forkChatStoredFilesConfigKey,
+				data: MockStoredFilesConfig,
+			},
+		],
+	},
+	beforeEach: () => {
+		localStorage.setItem(
+			persistedAttachmentsStorageKey,
+			JSON.stringify([
+				{
+					fileId: "persisted-file-1",
+					fileName: "restored.png",
+					fileType: "image/png",
+					lastModified: 1000,
+					organizationId: MockDefaultOrganization.id,
+					storedFileSize: 11 * 1024 * 1024,
+				},
+			]),
+		);
+	},
+	play: ({ canvasElement }) => attachStoredFiles(canvasElement),
 };
 
 export const HookDispatchFailed: Story = {

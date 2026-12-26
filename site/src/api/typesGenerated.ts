@@ -7037,6 +7037,7 @@ export type Experiment =
 	| "fork-chat-wakeups"
 	| "fork-child-defaults"
 	| "fork-child-memory"
+	| "fork-command-model-env"
 	| "fork-compaction-recovery"
 	| "fork-context-cache"
 	| "fork-context-hash-rows"
@@ -7152,6 +7153,7 @@ export const Experiments: Experiment[] = [
 	"fork-chat-wakeups",
 	"fork-child-defaults",
 	"fork-child-memory",
+	"fork-command-model-env",
 	"fork-compaction-recovery",
 	"fork-context-cache",
 	"fork-context-hash-rows",

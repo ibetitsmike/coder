@@ -20,27 +20,31 @@ import (
 	"github.com/coder/coder/v2/testutil"
 )
 
-// pieceStore calls onPiece before each piece query.
+// pieceStore calls onPiece before each piece query, and cuts bytes off the end
+// of each piece.
 type pieceStore struct {
 	database.Store
 	onPiece func(context.Context, forkdb.GetChatFilePieceParams) error
+	cut     int
 }
 
 type pieceQueries struct {
 	forkdb.Store
 	onPiece func(context.Context, forkdb.GetChatFilePieceParams) error
+	cut     int
 }
 
 func (s pieceStore) ForkUnwrap() database.Store { return s.Store }
 func (s pieceStore) ForkWrap(q forkdb.Store) forkdb.Store {
-	return pieceQueries{Store: q, onPiece: s.onPiece}
+	return pieceQueries{Store: q, onPiece: s.onPiece, cut: s.cut}
 }
 
 func (q pieceQueries) GetChatFilePiece(ctx context.Context, arg forkdb.GetChatFilePieceParams) ([]byte, error) {
 	if err := q.onPiece(ctx, arg); err != nil {
 		return nil, err
 	}
-	return q.Store.GetChatFilePiece(ctx, arg)
+	piece, err := q.Store.GetChatFilePiece(ctx, arg)
+	return piece[:max(0, len(piece)-q.cut)], err
 }
 
 func insertFile(t *testing.T, db database.Store, data []byte) forkdb.GetChatFileInfoRow {
@@ -142,6 +146,36 @@ func TestReader(t *testing.T) {
 		require.NoError(t, testutil.RequireReceive(ctx, t, fifth))
 	})
 
+	t.Run("ShortPiece", func(t *testing.T) {
+		store := pieceStore{Store: db, cut: 1, onPiece: func(context.Context, forkdb.GetChatFilePieceParams) error { return nil }}
+		reader, err := forkchatfiles.NewReader(testutil.Context(t, testutil.WaitLong), store, info)
+		require.NoError(t, err)
+		n, err := reader.Read(make([]byte, 1))
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		require.Zero(t, n)
+	})
+
+	t.Run("KeepsItsError", func(t *testing.T) {
+		failed := xerrors.New("query failed")
+		failures := []error{failed}
+		store := pieceStore{Store: db, onPiece: func(context.Context, forkdb.GetChatFilePieceParams) error {
+			if len(failures) == 0 {
+				return nil
+			}
+			err := failures[0]
+			failures = failures[1:]
+			return err
+		}}
+		reader, err := forkchatfiles.NewReader(testutil.Context(t, testutil.WaitLong), store, info)
+		require.NoError(t, err)
+		// The query would work again for the second read.
+		for range 2 {
+			_, err = reader.Read(make([]byte, 1))
+			require.ErrorIs(t, err, failed)
+			require.ErrorIs(t, reader.Err(), failed)
+		}
+	})
+
 	t.Run("DeletedMidway", func(t *testing.T) {
 		ctx := testutil.Context(t, testutil.WaitLong)
 		reader, err := forkchatfiles.NewReader(ctx, db, info)
@@ -152,5 +186,6 @@ func TestReader(t *testing.T) {
 		require.NoError(t, err)
 		_, err = io.ReadAll(reader)
 		require.ErrorContains(t, err, "deleted while it was read")
+		require.Equal(t, err, reader.Err())
 	})
 }

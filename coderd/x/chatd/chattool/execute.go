@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"time"
 
 	"charm.land/fantasy"
@@ -36,6 +37,9 @@ type ExecuteOptions struct {
 	// AGENT_BROWSER_SESSION so agent-browser CLI invocations land in a
 	// browser session scoped to this chat instead of a shared default.
 	AgentBrowserSession string
+	// ForkModelEnv is added to the environment of each command. Fork code,
+	// see forkCommandModelEnv in chatd.
+	ForkModelEnv map[string]string
 }
 
 // ProcessToolOptions configures a process management tool
@@ -87,6 +91,7 @@ func executeTool(
 	if options.AgentBrowserSession != "" {
 		env["AGENT_BROWSER_SESSION"] = options.AgentBrowserSession
 	}
+	maps.Copy(env, options.ForkModelEnv)
 	req := workspacetools.ExecuteRequest{
 		Command:         args.Command,
 		Timeout:         args.Timeout,
