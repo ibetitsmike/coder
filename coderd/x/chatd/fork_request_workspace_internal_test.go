@@ -219,22 +219,25 @@ func TestForkAnswerWorkspaceRequest(t *testing.T) {
 }
 
 // TestForkRequestWorkspaceTurn asks in a chat without a workspace and without
-// a shell. The turn ends with the call, and the answer starts the next one.
+// a shell. A refused call does not end the turn, so the model can correct it.
+// The accepted call ends it, and the answer starts the next one.
 func TestForkRequestWorkspaceTurn(t *testing.T) {
 	t.Parallel()
 	var id uuid.UUID
-	steps := make([][]chattest.AnthropicChunk, 1)
+	steps := make([][]chattest.AnthropicChunk, 2)
 	f := newForkCLIParkFixture(t, forkCLIParkOptions{
 		authz: true, control: forkCLIControlScope(), experiments: codersdk.Experiments{codersdk.ExperimentForkWorkspaceReuse}, steps: steps,
 		setup: func(server *Server, db database.Store, user database.User, org database.Organization) {
 			server.forkMayUpload = func(context.Context, database.Workspace) bool { return true }
 			template := seedForkTemplate(t, db, database.Template{OrganizationID: org.ID, CreatedBy: user.ID})
 			id = dbfake.WorkspaceBuild(t, db, database.WorkspaceTable{Name: "box", OwnerID: user.ID, OrganizationID: org.ID, TemplateID: template.ID}).Do().Workspace.ID
-			steps[0] = forkCLIBashStep(t, "coder tool request_workspace --workspace_id "+id.String()+" --name "+user.Username+"/box")
+			command := "coder tool request_workspace --workspace_id " + id.String() + " --name " + user.Username
+			steps[0], steps[1] = forkCLIBashStep(t, command+"/bax"), forkCLIBashStep(t, command+"/box")
 		},
 	})
 	f.wait(t, database.ChatStatusWaiting)
-	require.Len(t, f.streams(), 1, "the call ends the turn")
+	require.Len(t, f.streams(), 2, "only the accepted call ends the turn")
+	require.Contains(t, promptLoadRequestText(t, f.streams()[1]), "can use no workspace with this workspace_id and name")
 	fdb, err := forkdb.From(f.store.db)
 	require.NoError(t, err)
 	row, err := fdb.GetPendingChatDescendantQuestion(f.ctx, f.chat.ID)
@@ -243,8 +246,8 @@ func TestForkRequestWorkspaceTurn(t *testing.T) {
 	owner, err := f.server.chatOwnerSubject(f.ctx, f.chat.OwnerID)
 	require.NoError(t, err)
 	require.NoError(t, f.server.AnswerWorkspaceRequest(dbauthz.As(f.ctx, owner), f.chat, codersdk.ChatWorkspaceRequestAnswer{ToolCallID: row.ToolCallID, Approve: true}))
-	require.Eventually(t, func() bool { return len(f.streams()) == 2 }, testutil.WaitLong, testutil.IntervalFast)
-	text := promptLoadRequestText(t, f.streams()[1])
+	require.Eventually(t, func() bool { return len(f.streams()) == 3 }, testutil.WaitLong, testutil.IntervalFast)
+	text := promptLoadRequestText(t, f.streams()[2])
 	require.Contains(t, text, "I approve the request")
 	require.Contains(t, text, `"box"`)
 	chat, err := f.store.db.GetChatByID(f.ctx, f.chat.ID)

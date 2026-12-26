@@ -117,7 +117,7 @@ func (p *Server) usableWorkspace(ctx context.Context, db database.Store, chat da
 // lock of the chat and binds the workspace in the transaction that sends the
 // answer, so a failure changes nothing and sends nothing.
 func (p *Server) AnswerWorkspaceRequest(ctx context.Context, chat database.Chat, answer codersdk.ChatWorkspaceRequestAnswer) error {
-	text := "I decline the request. This chat still has no workspace."
+	text := "I decline the request."
 	if answer.Approve {
 		text = "I approve the request. The requested workspace is now the workspace of this chat."
 	}
