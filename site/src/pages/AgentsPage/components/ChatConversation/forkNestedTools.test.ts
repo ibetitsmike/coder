@@ -11,6 +11,8 @@ import {
 	MockBashMessages,
 	mockNestedCall,
 } from "#/testHelpers/forkNestedCalls";
+import { MockSpawnCapacityFailure } from "#/testHelpers/forkSpawnFailures";
+import { parseForkSpawnFailure } from "../ChatElements/tools/forkSpawnFailure";
 import { toolRendererNames } from "../ChatElements/tools/Tool";
 import { forkAttachNestedTools, getNestedToolsByCall } from "./forkNestedTools";
 import {
@@ -301,6 +303,73 @@ describe("forkAttachNestedTools", () => {
 		expect(buildSubagentMaps(attached).titles).toEqual(
 			new Map([["child-chat", "Review the API"]]),
 		);
+	});
+
+	// The CLI error around the nested one says retryable: false. The card must
+	// show the inner value.
+	it("gives a failed spawn the same typed error nested and flat", () => {
+		const args = { prompt: "Go.", title: "Docs", chat_id: "other-chat" };
+		const nested = forkAttachNestedTools(
+			entries,
+			getNestedToolsByCall(
+				[
+					mockNestedCall(1, {
+						tool_id: "builtin:spawn_agent",
+						input: args,
+						error: {
+							code: "tool_failed",
+							message: JSON.stringify(MockSpawnCapacityFailure),
+						},
+					}),
+				],
+				[],
+			),
+			"waiting",
+		);
+		const [, call, result] = MockBashMessages;
+		const flat = parseMessagesWithMergedTools([
+			{
+				...call,
+				content: [
+					{
+						type: "tool-call",
+						tool_call_id: "call-spawn",
+						tool_name: "spawn_agent",
+						args,
+					},
+				],
+			},
+			{
+				...result,
+				content: [
+					{
+						type: "tool-result",
+						tool_call_id: "call-spawn",
+						tool_name: "spawn_agent",
+						result: MockSpawnCapacityFailure,
+						is_error: true,
+					},
+				],
+			},
+		]);
+		for (const [parsed, tool] of [
+			[nested, nested[1].parsed.tools[0].forkNestedCalls?.[0]],
+			[flat, flat[0].parsed.tools[0]],
+		] as const) {
+			expect(tool).toMatchObject({ status: "error", isError: true });
+			expect(parseForkSpawnFailure(tool?.result)).toMatchObject({
+				code: "capacity_exceeded",
+				retryable: true,
+				limit: 1,
+				nextStep: MockSpawnCapacityFailure.next_step,
+			});
+			expect(
+				buildSubagentMaps(parsed, { forkSpawnFailures: true }).titles,
+			).toEqual(new Map());
+			expect(buildSubagentMaps(parsed).titles).toEqual(
+				new Map([["other-chat", "Docs"]]),
+			);
+		}
 	});
 
 	it("marks the cards of a process that a nested call killed", () => {

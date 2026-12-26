@@ -14,6 +14,7 @@ import {
 	MockBashMessages,
 	mockNestedCall,
 } from "#/testHelpers/forkNestedCalls";
+import { MockSpawnCapacityFailure } from "#/testHelpers/forkSpawnFailures";
 import { withDashboardProvider } from "#/testHelpers/storybook";
 import { MessageScroller } from "#/vendor/message-scroller";
 import { deriveAskUserQuestionState } from "./askUserQuestionState";
@@ -217,6 +218,38 @@ export const SpawnModelAndEffort: Story = {
 		),
 	},
 	parameters: { experiments: ["fork-child-defaults"] },
+	decorators: [withDashboardProvider],
+};
+
+export const SpawnFailure: Story = {
+	args: {
+		parsedMessages: buildEntries(
+			[
+				mockNestedCall(1, {
+					tool_id: "builtin:spawn_agent",
+					input: {
+						type: "general",
+						title: "Rewrite the docs page",
+						prompt: "Go.",
+					},
+					error: {
+						code: "tool_failed",
+						message: JSON.stringify(MockSpawnCapacityFailure),
+					},
+				}),
+			],
+			{
+				args: {
+					command:
+						"coder tool spawn_agent --type general --title 'Rewrite the docs page' --prompt 'Go.'",
+					description: "Start an agent for the docs page",
+				},
+				isError: true,
+				result: { error: JSON.stringify(MockSpawnCapacityFailure) },
+			},
+		),
+	},
+	parameters: { experiments: ["fork-spawn-failures"] },
 	decorators: [withDashboardProvider],
 };
 
