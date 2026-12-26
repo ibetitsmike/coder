@@ -34,7 +34,7 @@ func TestParseAgentDefinition(t *testing.T) {
 		},
 		{
 			name:     "PstackPotetoAgentCursor",
-			content:  "\xef\xbb\xbf---\nname: poteto-agent\ndescription: Runs the poteto loop.\nis_background: true\nreadonly: true\nmodel: fast\n---\nDo the loop.",
+			content:  "\xef\xbb\xbf---\nname: poteto-agent\ndescription: Runs the poteto loop.\nis_background: true\nreadonly: true\nproject_memory: false\nmodel: fast\n---\nDo the loop.",
 			fallback: "poteto-agent",
 			want: workspacesdk.AgentDefinition{
 				Name:        "poteto-agent",
@@ -42,6 +42,7 @@ func TestParseAgentDefinition(t *testing.T) {
 				Prompt:      "Do the loop.",
 				Model:       "fast",
 				ReadOnly:    true,
+				NoMemory:    true,
 				MCPMode:     workspacesdk.AgentDefinitionMCPInherit,
 				BaseType:    workspacesdk.AgentDefinitionBaseGeneral,
 			},
@@ -121,6 +122,7 @@ func TestParseAgentDefinitionErrors(t *testing.T) {
 		{name: "EmptyBody", content: "---\nname: a\n---\n<!-- only a comment -->\n", errMsg: "agent definition has no prompt body"},
 		{name: "BadBaseType", content: "---\nname: a\nbase_type: plan\n---\nBody.", errMsg: `"base_type"`},
 		{name: "BadIsolation", content: "---\nname: a\nisolation: container\n---\nBody.", errMsg: `"isolation" must be one of shared, worktree, workspace`},
+		{name: "ProjectMemoryNotBool", content: "---\nname: a\nproject_memory: \"no\"\n---\nBody.", errMsg: `"project_memory"`},
 		{name: "ReadonlyNotBool", content: "---\nname: a\nreadonly: \"yes\"\n---\nBody.", errMsg: `"readonly"`},
 		{name: "ToolsWrongType", content: "---\nname: a\ntools: {read: true}\n---\nBody.", errMsg: `"tools"`},
 		{name: "DisallowedToolsNonString", content: "---\nname: a\ndisallowedTools: [1]\n---\nBody.", errMsg: `"disallowedTools"`},

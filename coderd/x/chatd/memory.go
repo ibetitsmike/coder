@@ -22,6 +22,10 @@ import (
 // project, subagents, chats whose owner cannot use the project, and transient
 // lookup failures all report ok=false.
 func (p *Server) resolveProjectMemory(ctx context.Context, chat database.Chat) (store chattool.MemoryStore, projectName string, ok bool) {
+	// Fork: a child reads its root chat's project memory (fork-child-memory).
+	if chat.ParentChatID.Valid {
+		return p.forkResolveChildMemory(ctx, chat)
+	}
 	if chat.ParentChatID.Valid || !chat.ProjectID.Valid {
 		return nil, "", false
 	}
@@ -93,11 +97,9 @@ func toolAuditor[T audit.Auditable](p *Server, chat database.Chat) func(ctx cont
 // so it reads the prompt only at a turn start, which history (the chat's
 // user-visible messages) shows without a query.
 func (p *Server) memoryIndexMessage(ctx context.Context, chat database.Chat, history []database.ChatMessage) (chatstate.Message, bool, error) {
-	if chat.ParentChatID.Valid {
-		return chatstate.Message{}, false, nil
-	}
 	var store chattool.MemoryStore
-	if chat.ProjectID.Valid {
+	// Fork: a child has no project of its own (fork-child-memory).
+	if chat.ProjectID.Valid || chat.ParentChatID.Valid {
 		var ok bool
 		store, _, ok = p.resolveProjectMemory(ctx, chat)
 		if !ok {

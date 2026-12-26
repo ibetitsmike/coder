@@ -11,6 +11,7 @@ pstack's agents set none of these fields, so their children keep every tool of `
 
 - `readonly: true` keeps only the `explore` tools without the shell tools: `read_file`, `read_skill`, `read_skill_file`, and the deployment MCP tools allowed in subagents.
   It also keeps `view_image` when the `fork-view-image` experiment is on.
+  It also keeps `read_memory` when the `fork-child-memory` experiment gives the child project memory.
   It removes `execute` and `process_output`, because Coder Agents can't limit a shell command to reads.
   Of the provider tools, it keeps only `web_search`.
 - `tools` lists the non-MCP tools that the child keeps, and an empty list keeps none.

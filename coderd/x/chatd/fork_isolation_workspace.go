@@ -54,6 +54,9 @@ func (p *Server) subagentWorkspaceSourceOf(ctx context.Context, parent database.
 	if err != nil {
 		return subagentWorkspaceSource{}, xerrors.Errorf("get workspace: %w", err)
 	}
+	if err := p.checkForkSpawnTemplate(ctx, parent, workspace.TemplateID); err != nil {
+		return subagentWorkspaceSource{}, err
+	}
 	build, err := p.db.GetLatestWorkspaceBuildByWorkspaceID(ownerCtx, workspace.ID)
 	if err != nil {
 		return subagentWorkspaceSource{}, xerrors.Errorf("get latest workspace build: %w", err)

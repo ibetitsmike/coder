@@ -715,7 +715,7 @@ func (p *Server) buildTurnEnvironment(
 	memoryStore, memoryProjectName, hasMemory := p.resolveProjectMemory(ctx, chat)
 	memoryIndex := ""
 	if hasMemory {
-		memoryIndex = chattool.FormatMemoryGuidance(memoryProjectName)
+		memoryIndex = forkMemoryGuidance(chat, memoryProjectName)
 	}
 
 	storeChatAttachment := p.newStoreChatAttachmentFunc(&workspaceCtx)
@@ -859,7 +859,7 @@ func (p *Server) buildTurnEnvironment(
 	}
 	tools, _ = appendCurrentSkillTools(tools)
 	if hasMemory {
-		tools = append(tools, chattool.ReadMemory(memoryStore), chattool.SaveMemory(memoryStore, memoryProjectName), chattool.DeleteMemory(memoryStore, memoryProjectName), chattool.ConsolidateMemory(memoryStore, memoryProjectName))
+		tools = append(tools, forkMemoryTools(chat, memoryStore, memoryProjectName)...)
 	}
 	if advisorRuntime != nil {
 		tools = append(tools, forkCLIAdvisorTool(chatadvisor.ToolOptions{
@@ -2153,7 +2153,7 @@ func toolAllowedForTurn(
 	if !mode.Valid || mode.ChatPlanMode != database.ChatPlanModePlan {
 		return true
 	}
-	if builtinPlanToolAllowed(tool.Info().Name, !parentChatID.Valid) {
+	if builtinPlanToolAllowed(tool.Info().Name, !parentChatID.Valid) || isForkChildReadMemory(tool) {
 		return true
 	}
 	mcpTool, ok := tool.(mcpclient.MCPToolIdentifier)
@@ -2207,7 +2207,7 @@ func exploreToolAllowed(tool fantasy.AgentTool) bool {
 	// allow_in_subagents. Internal servers decide access in ServerForChat.
 	// WorkspaceMCPTool lacks MCPToolIdentifier and remains excluded.
 	_, ok := tool.(mcpclient.MCPToolIdentifier)
-	return ok
+	return ok || isForkChildReadMemory(tool)
 }
 
 func allowedExploreToolNames(allTools []fantasy.AgentTool) []string {
@@ -2670,13 +2670,15 @@ func (p *Server) appendRootChatTools(
 			OwnerID: opts.chat.OwnerID,
 			Logger:  p.logger,
 			Clock:   p.clock,
+
+			ForkTemplatePolicy: p.forkTemplatePolicy(opts.chat),
 		}),
 		chattool.ReadTemplate(p.db, opts.chat.OrganizationID, chattool.ReadTemplateOptions{
 			OwnerID:          opts.chat.OwnerID,
 			RenderParameters: p.renderTemplateParametersFn,
 			Logger:           p.logger,
 		}),
-		chattool.CreateWorkspace(p.db, opts.chat.OrganizationID, opts.chat.ID, chattool.CreateWorkspaceOptions{
+		chattool.WithForkTemplatePolicy(chattool.CreateWorkspace(p.db, opts.chat.OrganizationID, opts.chat.ID, chattool.CreateWorkspaceOptions{
 			OwnerID:                        opts.chat.OwnerID,
 			CreateFn:                       p.createWorkspaceFn,
 			AgentConnFn:                    chattool.AgentConnFunc(p.agentConnFn),
@@ -2684,7 +2686,7 @@ func (p *Server) appendRootChatTools(
 			WorkspaceMu:                    opts.workspaceMu,
 			OnChatUpdated:                  onChatUpdated,
 			Logger:                         p.logger,
-		}),
+		}), p.forkTemplatePolicy(opts.chat)),
 		chattool.StartWorkspace(p.db, opts.chat.ID, chattool.StartWorkspaceOptions{
 			OwnerID:       opts.chat.OwnerID,
 			BuildFn:       p.buildWorkspaceFn,
