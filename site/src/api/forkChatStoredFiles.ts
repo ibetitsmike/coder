@@ -12,3 +12,12 @@ export const getForkChatStoredFilesConfig = async (
 	);
 	return response.data;
 };
+
+export const updateForkChatStoredFilesConfig = async (
+	req: ForkChatStoredFilesConfig,
+): Promise<void> => {
+	await API.getAxiosInstance().put(
+		"/api/v2/chats/fork/config/stored-files",
+		req,
+	);
+};

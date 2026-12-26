@@ -14,6 +14,7 @@ import {
 	type SavePersonalModelOverridesAdminSetting,
 } from "./components/AdminPersonalModelOverridesSettings";
 import type { MutationCallbacks } from "./components/SubagentModelOverrideSettings";
+import { ForkStoredFiles } from "./ForkStoredFiles";
 
 export type CoderAgentsPageViewProps = {
 	organization?: TypesGen.Organization;
@@ -129,6 +130,7 @@ export const CoderAgentsPageView: React.FC<CoderAgentsPageViewProps> = ({
 							isSaveAdvisorConfigError={isSaveAdvisorConfigError}
 							saveAdvisorConfigError={saveAdvisorConfigError}
 						/>
+						<ForkStoredFiles />
 					</div>
 				</SettingsSection>
 			)}
