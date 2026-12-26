@@ -6049,7 +6049,8 @@ func (s chatOperationalSetting) defaultValue() string {
 	case chatOperationalSettingWorkspaceTTL:
 		return "0s"
 	case chatOperationalSettingDebugLoggingAllowUsers,
-		chatOperationalSettingPersonalModelOverridesEnabled:
+		chatOperationalSettingPersonalModelOverridesEnabled,
+		forkChatOperationalSettingWorkspaceReuseRequireConfirmation:
 		return "false"
 	case forkChatOperationalSettingStoredFileMaxBytes:
 		return strconv.Itoa(codersdk.DefaultForkChatStoredFileMaxBytes)
@@ -6075,6 +6076,8 @@ func (s chatOperationalSetting) auditValue(value string, id uuid.UUID) database.
 		settings.PersonalModelOverridesEnabled = value
 	case forkChatOperationalSettingStoredFileMaxBytes:
 		settings.ForkStoredFileMaxBytes = value
+	case forkChatOperationalSettingWorkspaceReuseRequireConfirmation:
+		settings.ForkWorkspaceReuseRequireConfirmation = value
 	default:
 		panic(fmt.Sprintf("unknown chat operational setting %q", s))
 	}

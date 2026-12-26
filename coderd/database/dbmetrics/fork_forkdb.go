@@ -1132,6 +1132,16 @@ func (f forkQueryMetricsStore) DeleteChatUserModelPreference(ctx context.Context
 	return f.s.DeleteChatUserModelPreference(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, userID uuid.UUID) (bool, error) {
+	defer f.observe(ctx, "GetUserChatWorkspaceReuseSkipConfirmation", time.Now())
+	return f.s.GetUserChatWorkspaceReuseSkipConfirmation(ctx, userID)
+}
+
+func (f forkQueryMetricsStore) UpsertUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, arg forkdb.UpsertUserChatWorkspaceReuseSkipConfirmationParams) error {
+	defer f.observe(ctx, "UpsertUserChatWorkspaceReuseSkipConfirmation", time.Now())
+	return f.s.UpsertUserChatWorkspaceReuseSkipConfirmation(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) InsertSandboxOperation(ctx context.Context, arg forkdb.InsertSandboxOperationParams) (forkdb.SandboxOperation, error) {
 	defer f.observe(ctx, "InsertSandboxOperation", time.Now())
 	return f.s.InsertSandboxOperation(ctx, arg)
