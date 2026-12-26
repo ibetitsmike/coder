@@ -279,6 +279,12 @@ export const PluginPacksRefetchError: Story = {
 	},
 };
 
+export const WithTemplates: Story = {
+	args: {
+		templates: { count: 3, error: undefined, onOpen: fn() },
+	},
+};
+
 export const Unset: Story = {
 	args: { instructions: MockUnsetChatProjectInstructions },
 };

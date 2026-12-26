@@ -16,6 +16,7 @@ import { useAuthenticated } from "#/hooks/useAuthenticated";
 import { useDashboard } from "#/modules/dashboard/useDashboard";
 import { useDialogFocusReturn } from "../useDialogFocusReturn";
 import { ForkProjectPluginPacksDialog } from "./ForkProjectPluginPacksDialog";
+import { useForkProjectTemplates } from "./ForkProjectTemplatesDialog";
 import { ProjectAccessDialog } from "./ProjectAccessDialog";
 import { ProjectAgentDefinitionsDialog } from "./ProjectAgentDefinitionsDialog";
 import { ProjectDetailsPanelView } from "./ProjectDetailsPanelView";
@@ -102,6 +103,7 @@ const ProjectDetailsPanelContent: React.FC<ProjectDetailsPanelProps> = ({
 	});
 	const [isPluginPacksDialogOpen, setIsPluginPacksDialogOpen] = useState(false);
 	const pluginPacksFocusReturn = useDialogFocusReturn();
+	const forkTemplates = useForkProjectTemplates(project);
 	// The ACL endpoints return 403 when chat sharing is disabled.
 	const isSharingDisabled = getErrorStatus(aclQuery.error) === 403;
 	const accessEntries = aclQuery.data
@@ -179,6 +181,7 @@ const ProjectDetailsPanelContent: React.FC<ProjectDetailsPanelProps> = ({
 							}
 						: undefined
 				}
+				templates={forkTemplates.row}
 				instructions={instructionsQuery.data}
 				error={instructionsQuery.error}
 				onRetry={() => void instructionsQuery.refetch()}
@@ -249,6 +252,7 @@ const ProjectDetailsPanelContent: React.FC<ProjectDetailsPanelProps> = ({
 				onOpenChange={setIsPluginPacksDialogOpen}
 				onCloseAutoFocus={pluginPacksFocusReturn.restoreFocus}
 			/>
+			{forkTemplates.dialog}
 			<ProjectAccessDialog
 				open={isAccessDialogOpen}
 				onOpenChange={setIsAccessDialogOpen}

@@ -71,6 +71,14 @@ describe("getNestedToolsByCall", () => {
 			{ error: "no access" },
 		],
 		[
+			"a spawned agent",
+			{
+				tool_id: "builtin:spawn_agent",
+				text: '{"chat_id":"c","model":"Claude Opus","reasoning_effort":"high"}',
+			},
+			{ chat_id: "c", model: "Claude Opus", reasoning_effort: "high" },
+		],
+		[
 			"a subagent error",
 			{
 				tool_id: "builtin:spawn_agent",

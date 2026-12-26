@@ -1025,6 +1025,9 @@ type CreateChatRequest struct {
 	// agent definition. It requires the fork-agent-definitions
 	// experiment.
 	AgentType string `json:"agent_type,omitempty"`
+	// With fork-mcp-availability, leaves these optional MCP servers out of
+	// the turn that this message starts. The chat keeps its selection.
+	ForkSkipMCPServerIDs []uuid.UUID `json:"fork_skip_mcp_server_ids,omitempty" format:"uuid"`
 }
 
 // InlineMCPServerRequest declares a streamable HTTP MCP server by value on
@@ -1132,6 +1135,9 @@ type CreateChatMessageRequest struct {
 	// enable, ptr to "": clear.
 	PlanMode        *ChatPlanMode `json:"plan_mode,omitempty"`
 	ReasoningEffort *string       `json:"reasoning_effort,omitempty"`
+	// With fork-mcp-availability, leaves these optional MCP servers out of
+	// the turn that this message starts. The chat keeps its selection.
+	ForkSkipMCPServerIDs []uuid.UUID `json:"fork_skip_mcp_server_ids,omitempty" format:"uuid"`
 }
 
 // EditChatMessageRequest is the request to edit a user message in a chat.
@@ -1145,6 +1151,9 @@ type EditChatMessageRequest struct {
 	// When set, replaces the chat's MCP server selection before the replacement
 	// turn runs. When nil the current selection is preserved.
 	MCPServerIDs *[]uuid.UUID `json:"mcp_server_ids,omitempty" format:"uuid"`
+	// With fork-mcp-availability, leaves these optional MCP servers out of
+	// the turn that this message starts. The chat keeps its selection.
+	ForkSkipMCPServerIDs []uuid.UUID `json:"fork_skip_mcp_server_ids,omitempty" format:"uuid"`
 }
 
 // CreateChatMessageResponse is the response from adding a message to a chat.
@@ -2247,6 +2256,9 @@ type EditChatQueuedMessageRequest struct {
 	// message returns 409. Ending the edit of a paused chat's head sends
 	// it.
 	Editing *bool `json:"editing,omitempty"`
+	// With fork-mcp-availability, leaves these optional MCP servers out of
+	// the turn that this message starts. The chat keeps its selection.
+	ForkSkipMCPServerIDs []uuid.UUID `json:"fork_skip_mcp_server_ids,omitempty" format:"uuid"`
 }
 
 // ChatStreamMessagePart is a streamed message part update.
