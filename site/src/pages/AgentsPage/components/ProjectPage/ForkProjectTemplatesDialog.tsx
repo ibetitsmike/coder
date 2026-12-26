@@ -22,9 +22,17 @@ import {
 import { Label } from "#/components/Label/Label";
 import { Loader } from "#/components/Loader/Loader";
 import { RetryButton } from "#/components/RetryButton/RetryButton";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "#/components/Select/Select";
 import { Switch } from "#/components/Switch/Switch";
 import { toast } from "#/components/Toaster/toast";
 import { useDashboard } from "#/modules/dashboard/useDashboard";
+import { NIL_UUID } from "../../utils/modelOptions";
 import { useDialogFocusReturn } from "../useDialogFocusReturn";
 
 const templateLabel = (
@@ -43,13 +51,17 @@ type ForkProjectTemplatesDialogProps = {
 	readonly onCloseAutoFocus: (event: Event) => void;
 };
 
-/** Edits a project's templates and its limit. Every switch saves on its own. */
+/**
+ * Edits a project's templates, limit and default template. Every control
+ * saves on its own and sends only the setting it changes.
+ */
 export const ForkProjectTemplatesDialog: React.FC<
 	ForkProjectTemplatesDialogProps
 > = ({ project, open, onOpenChange, onCloseAutoFocus }) => {
 	const queryClient = useQueryClient();
 	const canEdit = project.permissions.update;
 	const limitId = useId();
+	const defaultId = useId();
 	const templatesQuery = useQuery({
 		...templates({ deprecated: false }),
 		enabled: open && canEdit,
@@ -60,11 +72,19 @@ export const ForkProjectTemplatesDialog: React.FC<
 		...setChatProjectTemplate(queryClient),
 		onError: toastError,
 	});
-	const limitMutation = useMutation({
+	const updateMutation = useMutation({
 		...updateChatProject(queryClient),
 		onError: toastError,
 	});
-	const isPending = templateMutation.isPending || limitMutation.isPending;
+	const isPending = templateMutation.isPending || updateMutation.isPending;
+	// The request replaces the default as a whole, so the old preset and
+	// parameters go too. The zero ID clears it, even if the editor cannot see it.
+	const setDefault = (templateId: string) =>
+		updateMutation.mutate(
+			{ project, request: { default_template: { template_id: templateId } } },
+			// The dialog looks the same after it clears a hidden default.
+			{ onSuccess: () => toast.success("Default template saved.") },
+		);
 
 	const attachedIds = project.templates.map((template) => template.id);
 	const attachable = (templatesQuery.data ?? []).filter(
@@ -77,9 +97,6 @@ export const ForkProjectTemplatesDialog: React.FC<
 	);
 	const rows = [...project.templates, ...attachable].sort((a, b) =>
 		templateLabel(a).localeCompare(templateLabel(b)),
-	);
-	const defaultTemplate = project.templates.find(
-		(template) => template.id === project.default_template?.template_id,
 	);
 	const hiddenCount = project.hidden_template_count;
 
@@ -149,13 +166,6 @@ export const ForkProjectTemplatesDialog: React.FC<
 							You cannot access {hiddenCount} of the attached templates.
 						</p>
 					)}
-					{canEdit && defaultTemplate && (
-						<p className="m-0 text-content-secondary">
-							{templateLabel(defaultTemplate)} is the project's default
-							template. Turning it off also clears the default with its preset
-							and parameters.
-						</p>
-					)}
 					<div className="flex items-start justify-between gap-4">
 						<div className="flex flex-col gap-1">
 							<Label htmlFor={limitId}>Limit chats to these templates</Label>
@@ -169,12 +179,56 @@ export const ForkProjectTemplatesDialog: React.FC<
 							checked={project.limit_templates}
 							disabled={!canEdit || isPending}
 							onCheckedChange={(checked) =>
-								limitMutation.mutate({
+								updateMutation.mutate({
 									project,
 									request: { limit_templates: checked },
 								})
 							}
 						/>
+					</div>
+					<div className="flex flex-col gap-2">
+						<Label htmlFor={defaultId}>Default template</Label>
+						<Select
+							value={project.default_template?.template_id ?? NIL_UUID}
+							disabled={!canEdit || isPending}
+							onValueChange={setDefault}
+						>
+							<SelectTrigger id={defaultId}>
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value={NIL_UUID}>None</SelectItem>
+								{project.templates.map((template) => (
+									<SelectItem key={template.id} value={template.id}>
+										{templateLabel(template)}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+						<p className="m-0 text-xs text-content-secondary">
+							Agents use the default template unless they give a reason for
+							another one.
+							{canEdit &&
+								" Changing the default or turning its template off clears its preset and parameters."}
+						</p>
+						{!project.default_template && (
+							<div className="flex items-center justify-between gap-4">
+								<p className="m-0 text-xs text-content-secondary">
+									The default can also be a template that is not listed here,
+									such as one you cannot access.
+								</p>
+								{canEdit && (
+									<Button
+										size="sm"
+										variant="outline"
+										disabled={isPending}
+										onClick={() => setDefault(NIL_UUID)}
+									>
+										Clear default
+									</Button>
+								)}
+							</div>
+						)}
 					</div>
 				</div>
 				<DialogFooter>
