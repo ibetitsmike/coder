@@ -29,6 +29,7 @@ import {
 	MockChatDiffStatus,
 	MockChatMessage,
 	MockChatQueuedMessage,
+	MockMCPServerConfig,
 	MockOpenPreviewResult,
 	MockPreviewAddressResponse,
 	MockPreviewSignInResponse,
@@ -1347,6 +1348,67 @@ describe("AgentChatPage", () => {
 			),
 		);
 	});
+
+	it.each([
+		{ name: "a send", edit: undefined, method: "createChatMessage" },
+		{ name: "a history edit", edit: "Edit message", method: "editChatMessage" },
+		{ name: "a queued edit", edit: "Edit", method: "editChatQueuedMessage" },
+	] as const)(
+		"leaves a signed-out MCP server out of $name",
+		async ({ edit, method }) => {
+			vi.spyOn(API, "getExperiments").mockResolvedValue([
+				"fork-mcp-availability",
+			]);
+			const mockSignedOut: TypesGen.MCPServerConfig = {
+				...MockMCPServerConfig,
+				auth_type: "oauth2",
+			};
+			const chat = { ...MockChat, mcp_server_ids: [mockSignedOut.id] };
+			mockChatPageApi(chat);
+			vi.spyOn(API.experimental, "getChatMessages").mockResolvedValue({
+				messages: [MockChatMessage],
+				queued_messages: [MockChatQueuedMessage],
+				has_more: false,
+				snapshot_version: 1,
+			});
+			vi.spyOn(API.experimental, "getMCPServerConfigs").mockResolvedValue([
+				mockSignedOut,
+			]);
+			// The request never settles, so its response does not matter here.
+			const request = vi.fn(
+				(..._args: unknown[]) => new Promise<never>(() => {}),
+			);
+			vi.spyOn(API.experimental, method).mockImplementation(request);
+			vi.spyOn(API.experimental, "editChatQueuedMessage").mockImplementation(
+				async (...args) => {
+					if (!args[2].editing) {
+						await request(...args);
+					}
+				},
+			);
+			const user = userEvent.setup();
+
+			renderChatPage(chat);
+			if (edit) {
+				await user.click(await screen.findByRole("button", { name: edit }));
+			}
+			await user.click(
+				await screen.findByRole("textbox", { name: "Chat message" }),
+			);
+			await user.paste(" now");
+			await user.click(
+				screen.getByRole("button", { name: edit ? "Save edit" : "Send" }),
+			);
+			await user.click(
+				await screen.findByRole("button", { name: "Send without it" }),
+			);
+
+			await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+			expect(request.mock.lastCall?.at(-1)).toMatchObject({
+				fork_skip_mcp_server_ids: [mockSignedOut.id],
+			});
+		},
+	);
 
 	describe("comments on a selected reply", () => {
 		const otherChat: Chat = { ...MockChat, id: "other-chat" };

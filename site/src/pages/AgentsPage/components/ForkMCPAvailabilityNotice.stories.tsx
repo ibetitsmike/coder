@@ -80,6 +80,22 @@ export const Reconnecting: Story = {
 	},
 };
 
+export const SendHeld: Story = {
+	play: async () => {
+		await userEvent.click(await screen.findByRole("button", { name: "Send" }));
+	},
+};
+
+export const SendHeldWithRequiredServer: Story = {
+	args: RequiredAndSelectedServers.args,
+	play: SendHeld.play,
+};
+
+export const SendHeldForRequiredServerOnly: Story = {
+	args: { mcpServers: [mockSlackRequiredSignedOut] },
+	play: SendHeld.play,
+};
+
 export const ExperimentOff: Story = {
 	parameters: { experiments: [] },
 };

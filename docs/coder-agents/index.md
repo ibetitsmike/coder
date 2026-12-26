@@ -388,6 +388,11 @@ The full page, [Secret warnings](https://github.com/ibetitsmike/coder/blob/main/
 With the `fork-dashboard-guide` experiment, a user who may create a chat can ask a chat model how to do something in the dashboard, without creating a chat or binding a workspace.
 The guide is a prototype API, and the full page, [Dashboard guide](https://github.com/ibetitsmike/coder/blob/main/docs/fork/dashboard-guide.md), is in this fork's repository.
 
+## Command model environment
+
+With the `fork-command-model-env` experiment, each command that a chat runs with bash gets the model ID, the provider type and the reasoning effort of its step in `CODER_CHAT_MODEL`, `CODER_CHAT_MODEL_PROVIDER` and `CODER_CHAT_REASONING_EFFORT`.
+The full page, [Command model environment](https://github.com/ibetitsmike/coder/blob/main/docs/fork/command-model-env.md), is in this fork's repository and has a Git hook that adds a commit trailer.
+
 ## Saved workflow administration
 
 Organization administrators save, share, and manage workflows for their members in **AI Settings** > **Workflows**.

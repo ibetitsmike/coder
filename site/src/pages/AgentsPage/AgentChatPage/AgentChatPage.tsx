@@ -773,6 +773,7 @@ const AgentChatPage: React.FC = () => {
 		attachments,
 		workspaceUploads,
 		busyBehavior,
+		forkSkipMCPServerIds,
 		editingTarget,
 		composerParts,
 	}: SendChatTurnOptions) {
@@ -782,6 +783,7 @@ const AgentChatPage: React.FC = () => {
 			attachments,
 			workspaceUploads,
 			busyBehavior,
+			forkSkipMCPServerIds,
 			composerParts:
 				composerParts ?? editing.chatInputRef.current?.getContentParts() ?? [],
 			editingTarget,
