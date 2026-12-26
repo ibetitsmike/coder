@@ -796,7 +796,7 @@ func (r *workflowRun) notify(ctx context.Context) {
 	r.mu.Unlock()
 	text := fmt.Sprintf("Workflow run %s ended with status %q. Call %s with run_id %q to read the result.",
 		r.id, status, awaitWorkflowToolName, r.id.String())
-	sent, err := r.p.SendMessage(ctx, SendMessageOptions{
+	sent, err := r.p.SendMessage(r.p.forkKeepingMCPSkips(ctx), SendMessageOptions{
 		ChatID:       r.parent.ID,
 		CreatedBy:    r.parent.OwnerID,
 		Content:      []codersdk.ChatMessagePart{codersdk.ChatMessageText(text)},

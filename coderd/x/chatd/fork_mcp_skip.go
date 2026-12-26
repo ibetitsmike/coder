@@ -3,8 +3,9 @@ package chatd
 // This file is fork code for issue #604. Behind fork-mcp-availability a user
 // can send a message without some of the chat's MCP servers. The message
 // stores the server IDs, so every step of the turn it starts leaves them
-// out, and the next message has them again. The turn passes the IDs on to
-// the summary of a compaction and to the messages it sends to child agents.
+// out, and the next turn has them again. The turn passes the IDs on to the
+// summary of a compaction and to the messages it sends to child agents, and
+// keeps them when an agent or a workflow writes to the chat meanwhile.
 
 import (
 	"context"
@@ -28,6 +29,18 @@ type forkSkippedMCPServersKey struct{}
 // its turn. The turn ignores an ID that is not an enabled, optional server
 // of the chat's organization.
 func (p *Server) ForkWithSkippedMCPServers(ctx context.Context, ids []uuid.UUID) context.Context {
+	return p.forkMarkMCPSkips(ctx, slices.DeleteFunc(slices.Clone(ids), func(id uuid.UUID) bool { return id == uuid.Nil }))
+}
+
+// forkKeepingMCPSkips returns ctx marked so that a message no user wrote
+// keeps the skips of the turn it arrives in. The mark is a skip part without
+// a server. It counts only on a message that waited in the queue, which means
+// that the chat was busy: an idle chat starts a new turn, with the servers.
+func (p *Server) forkKeepingMCPSkips(ctx context.Context) context.Context {
+	return p.forkMarkMCPSkips(ctx, []uuid.UUID{uuid.Nil})
+}
+
+func (p *Server) forkMarkMCPSkips(ctx context.Context, ids []uuid.UUID) context.Context {
 	if len(ids) == 0 || !p.experiments.Enabled(codersdk.ExperimentForkMCPAvailability) {
 		return ctx
 	}
@@ -57,14 +70,29 @@ func forkIsMCPSkip(part codersdk.ChatMessagePart) bool {
 }
 
 // forkMCPSkipIndex returns the index of the row that holds the skip parts of
-// the current turn: the latest user prompt or, when a compaction folded it
-// into a summary, that summary. It returns -1 without either.
+// the current turn: the latest user prompt that does not keep the skips of
+// an earlier one or, when a compaction folded it into a summary, that
+// summary. It returns -1 without either.
 func forkMCPSkipIndex(rows []database.ChatMessage) int {
-	if index := lastUserPromptIndex(rows); index >= 0 {
-		return index
+	for index := lastUserPromptIndex(rows); index >= 0; index = lastUserPromptIndex(rows[:index]) {
+		if !forkKeepsMCPSkips(rows[index]) {
+			return index
+		}
 	}
 	return slices.IndexFunc(rows, func(row database.ChatMessage) bool {
 		return row.Compressed && row.Role == database.ChatMessageRoleUser
+	})
+}
+
+// forkKeepsMCPSkips reports whether row has the mark of forkKeepingMCPSkips
+// and came from the queue.
+func forkKeepsMCPSkips(row database.ChatMessage) bool {
+	if !row.QueuedMessageID.Valid {
+		return false
+	}
+	parts, err := chatprompt.ParseContent(row)
+	return err == nil && slices.ContainsFunc(parts, func(part codersdk.ChatMessagePart) bool {
+		return forkIsMCPSkip(part) && part.MCPServerConfigID.UUID == uuid.Nil
 	})
 }
 
@@ -85,7 +113,7 @@ func (p *Server) forkWithTurnMCPSkips(ctx context.Context, chatID uuid.UUID) (co
 	return p.ForkWithSkippedMCPServers(ctx, ids), nil
 }
 
-// forkTurnMCPSkips returns the IDs of the skip parts of the current turn.
+// forkTurnMCPSkips returns the servers that the current turn leaves out.
 func forkTurnMCPSkips(rows []database.ChatMessage) ([]uuid.UUID, error) {
 	index := forkMCPSkipIndex(rows)
 	if index < 0 {
@@ -97,7 +125,7 @@ func forkTurnMCPSkips(rows []database.ChatMessage) ([]uuid.UUID, error) {
 	}
 	var ids []uuid.UUID
 	for _, part := range parts {
-		if forkIsMCPSkip(part) {
+		if forkIsMCPSkip(part) && part.MCPServerConfigID.UUID != uuid.Nil {
 			ids = append(ids, part.MCPServerConfigID.UUID)
 		}
 	}
@@ -164,7 +192,7 @@ func (p *Server) forkSkipMCPServers(configs []database.MCPServerConfig, rows []d
 			continue
 		}
 		name := "`" + forkMCPServerLabel(kept[at]) + "`"
-		parts[i].Text = "The user left the MCP server " + name + " out of the current turn, so its tools are not available until the next user message."
+		parts[i].Text = "The user left the MCP server " + name + " out of the current turn, so its tools are not available until the turn ends."
 		skipped = append(skipped, forkUnavailableMCPServer{
 			slug: aidmcp.SanitizeToolName(kept[at].Slug),
 			text: name + ": the user left it out for this message.",

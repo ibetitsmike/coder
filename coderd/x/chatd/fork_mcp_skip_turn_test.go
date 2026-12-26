@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http/httptest"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +29,7 @@ const forkSkipPing = `coder tool gh__ping --json '{"input":"x"}'`
 func TestForkMCPSkipChildren(t *testing.T) {
 	t.Parallel()
 
+	childID := regexp.MustCompile(`chat_id\W+([0-9a-f-]{36})`)
 	var mu sync.Mutex
 	// commands holds the bash commands each agent still runs. An empty one,
 	// or none, ends the turn of the agent.
@@ -35,10 +38,15 @@ func TestForkMCPSkipChildren(t *testing.T) {
 	run := startForkAvailabilityChat(t, codersdk.ExperimentsKnown, func(run *forkAvailabilityRun, n int) chattest.OpenAIResponse {
 		req := run.requests.all()[n-1]
 		agent := "ROOT"
-		for _, name := range []string{"GENERAL", "EXPLORE", "NESTED", "LATER"} {
-			if childMemoryCount(&req, "user", name+"-CHILD") > 0 {
+		for _, name := range []string{"GENERAL", "EXPLORE", "NESTED", "LATER", "REPORTER", "SLOW"} {
+			if slices.ContainsFunc(req.Messages, func(msg chattest.OpenAIMessage) bool {
+				return msg.Role == "user" && strings.HasPrefix(msg.Content, name+"-CHILD")
+			}) {
 				agent = name
 			}
+		}
+		if agent == "SLOW" {
+			waitForChatStatus(run.ctx, t, run.db, run.chat.ID, database.ChatStatusWaiting)
 		}
 		mu.Lock()
 		defer mu.Unlock()
@@ -49,7 +57,14 @@ func TestForkMCPSkipChildren(t *testing.T) {
 		}
 		command := commands[agent][0]
 		commands[agent] = commands[agent][1:]
-		return forkAvailabilityBash(t, command)
+		// CHILD-ID stands for the agent the chat spawned last.
+		var spawned string
+		for _, msg := range req.Messages {
+			if match := childID.FindStringSubmatch(msg.Content); match != nil && msg.Role == "tool" {
+				spawned = match[1]
+			}
+		}
+		return forkAvailabilityBash(t, strings.ReplaceAll(command, "CHILD-ID", spawned))
 	})
 	run.signIn(t)
 	spawn := func(kind, name string) string {
@@ -112,6 +127,23 @@ func TestForkMCPSkipChildren(t *testing.T) {
 	})
 	requireResults("GENERAL", 2, 1)
 	requireResults("LATER", 0, 1)
+
+	// REPORTER writes to the root chat while its turn waits for the agent.
+	report := fmt.Sprintf(`coder tool message_family_chat --json '{"chat_id":%q,"message":"news"}'`, run.chat.ID)
+	turn(map[string][]string{
+		"ROOT":     {spawn("general", "REPORTER"), `coder tool wait_agent --json '{"chat_id":"CHILD-ID"}'`, forkSkipPing, ""},
+		"REPORTER": {report, ""},
+	}, run.githubID)
+	requireResults("ROOT", 1, 0)
+	root := last["ROOT"]
+	require.Equal(t, 1, childMemoryCount(&root, "user", "news"))
+
+	// SLOW ends after the turn, so its wake-up starts a new one.
+	turn(map[string][]string{
+		"ROOT": {spawn("general", "SLOW"), `coder tool wait_for_events --json '{"child_chat_ids":["CHILD-ID"]}'`, forkSkipPing, "", forkSkipPing, ""},
+		"SLOW": {""},
+	}, run.githubID)
+	requireResults("ROOT", 2, 1)
 }
 
 // TestForkMCPSkipCompaction compacts twice in a turn without GitHub: before
