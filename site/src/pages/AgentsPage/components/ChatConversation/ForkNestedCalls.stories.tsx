@@ -14,6 +14,7 @@ import {
 	MockBashMessages,
 	mockNestedCall,
 } from "#/testHelpers/forkNestedCalls";
+import { withDashboardProvider } from "#/testHelpers/storybook";
 import { MessageScroller } from "#/vendor/message-scroller";
 import { deriveAskUserQuestionState } from "./askUserQuestionState";
 import { ConversationTimeline } from "./ConversationTimeline";
@@ -184,6 +185,40 @@ export default meta;
 type Story = StoryObj<typeof ConversationTimeline>;
 
 export const Mixed: Story = {};
+
+// All chats spawn through bash, so the nested row has the fields of a flat one.
+export const SpawnModelAndEffort: Story = {
+	args: {
+		parsedMessages: buildEntries(
+			[
+				mockNestedCall(1, {
+					tool_id: "builtin:spawn_agent",
+					input: {
+						type: "general",
+						title: "Fix the flaky test",
+						prompt: "Fix it.",
+					},
+					text: JSON.stringify({
+						chat_id: "6f1c2a4e-8b3d-4c5e-9f70-1a2b3c4d5e6f",
+						status: "pending",
+						title: "Fix the flaky test",
+						type: "general",
+						model: "Claude Opus",
+						reasoning_effort: "high",
+					}),
+				}),
+			],
+			{
+				args: {
+					command: "coder tool spawn_agent --type general --prompt 'Fix it.'",
+					description: "Start an agent for the flaky test",
+				},
+			},
+		),
+	},
+	parameters: { experiments: ["fork-child-defaults"] },
+	decorators: [withDashboardProvider],
+};
 
 export const MixedMobile: Story = {
 	parameters: {

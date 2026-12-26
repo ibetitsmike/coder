@@ -12,10 +12,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/coderd/database"
@@ -29,7 +31,8 @@ import (
 
 // TestForkChildDefaults spawns children from a root whose turn uses a
 // reasoning effort other than the model default, and checks the
-// reasoning_effort each child sends to the model.
+// reasoning_effort each child sends to the model and the model and effort of
+// the spawn_agent result.
 func TestForkChildDefaults(t *testing.T) {
 	t.Parallel()
 
@@ -93,6 +96,7 @@ func TestForkChildDefaults(t *testing.T) {
 			setup: func(t *testing.T, ctx context.Context, db database.Store, _ database.User, model database.ChatModelConfig) database.ChatModelConfig {
 				override := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{
 					Model:          "override-model",
+					DisplayName:    "Override Model",
 					AIProviderID:   model.AIProviderID,
 					OrganizationID: model.OrganizationID,
 				})
@@ -119,6 +123,7 @@ func TestForkChildDefaults(t *testing.T) {
 			setup: func(t *testing.T, ctx context.Context, db database.Store, _ database.User, model database.ChatModelConfig) database.ChatModelConfig {
 				override := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{
 					Model:          "override-model",
+					DisplayName:    "Override Model",
 					AIProviderID:   model.AIProviderID,
 					OrganizationID: model.OrganizationID,
 				})
@@ -179,6 +184,27 @@ func TestForkChildDefaults(t *testing.T) {
 			want: map[string]string{rootPrompt: "high", childPrompt: "high"},
 		},
 		{
+			name:        "effort above the model maximum is clamped",
+			experiments: codersdk.Experiments{codersdk.ExperimentForkChildDefaults},
+			rootEffort:  new("high"),
+			spawnArgs:   `"type":"general","reasoning_effort":"max"`,
+			want:        map[string]string{rootPrompt: "high", childPrompt: "high"},
+		},
+		{
+			name:        "reasoning off and no display name",
+			experiments: codersdk.Experiments{codersdk.ExperimentForkChildDefaults},
+			rootEffort:  new("high"),
+			spawnArgs:   `"type":"general"`,
+			setup: func(t *testing.T, _ context.Context, db database.Store, _ database.User, model database.ChatModelConfig) database.ChatModelConfig {
+				model.DisplayName = ""
+				return updateChatModelCallConfig(t, db, model, codersdk.ChatModelCallConfig{
+					Capabilities:    codersdk.ChatModelCapabilities{Reasoning: new(false)},
+					ReasoningEffort: &codersdk.ChatModelReasoningEffortConfig{Default: new("low"), Max: new("high")},
+				})
+			},
+			want: map[string]string{rootPrompt: "", childPrompt: ""},
+		},
+		{
 			name:        "turn without an effort keeps the model default",
 			experiments: codersdk.Experiments{codersdk.ExperimentForkChildDefaults},
 			spawnArgs:   `"type":"general"`,
@@ -211,6 +237,7 @@ func TestForkChildDefaults(t *testing.T) {
 			var mu sync.Mutex
 			got := map[string]string{}
 			gotModel := map[string]string{}
+			var spawnResult string
 			spawnArgs := tc.spawnArgs
 			openAIURL := chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
 				if !req.Stream {
@@ -243,6 +270,9 @@ func TestForkChildDefaults(t *testing.T) {
 				if _, ok := got[prompt]; !ok {
 					got[prompt] = body.ReasoningEffort
 					gotModel[prompt] = req.Model
+				}
+				if prompt == rootPrompt && len(toolResults) == 1 {
+					spawnResult = toolResults[0]
 				}
 				mu.Unlock()
 
@@ -282,10 +312,12 @@ func TestForkChildDefaults(t *testing.T) {
 					Max:     new("high"),
 				},
 			})
-			wantChildModel := model.Model
+			wantChildModel, wantChildName := model.Model, model.DisplayName
 			if tc.setup != nil {
 				other := tc.setup(t, ctx, db, user, model)
-				wantChildModel = cmp.Or(other.Model, model.Model)
+				if other.ID != uuid.Nil {
+					wantChildModel, wantChildName = other.Model, cmp.Or(other.DisplayName, other.Model)
+				}
 				if tc.explicitModel {
 					spawnArgs += `,"model_config_id":"` + other.ID.String() + `"`
 				}
@@ -310,6 +342,17 @@ func TestForkChildDefaults(t *testing.T) {
 			defer mu.Unlock()
 			require.Equal(t, tc.want, got)
 			require.Equal(t, wantChildModel, gotModel[childPrompt])
+
+			var spawned map[string]any
+			require.NoError(t, json.Unmarshal([]byte(spawnResult), &spawned), spawnResult)
+			wantSpawned := map[string]any{"chat_id": spawned["chat_id"], "status": spawned["status"], "title": "child", "type": spawned["type"]}
+			if slices.Contains(tc.experiments, codersdk.ExperimentForkChildDefaults) {
+				wantSpawned["model"] = wantChildName
+				if effort := got[childPrompt]; effort != "" {
+					wantSpawned["reasoning_effort"] = effort
+				}
+			}
+			require.Equal(t, wantSpawned, spawned)
 		})
 	}
 }

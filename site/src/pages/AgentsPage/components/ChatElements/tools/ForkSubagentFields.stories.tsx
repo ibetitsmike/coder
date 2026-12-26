@@ -27,6 +27,7 @@ const meta: Meta<typeof Tool> = {
 			"fork-nested-subagents",
 			"fork-agent-definitions",
 			"fork-subagent-isolation",
+			"fork-child-defaults",
 		],
 		reactRouter: reactRouterParameters({
 			routing: { path: "/" },
@@ -94,6 +95,39 @@ export const SpawnCustomType: Story = {
 			type: "reviewer",
 		},
 	},
+};
+
+export const SpawnModelAndEffort: Story = {
+	args: {
+		name: "spawn_agent",
+		args: { type: "general", title: "Fix the flaky test", prompt: "Fix it." },
+		result: {
+			chat_id: reviewerChatId,
+			status: "pending",
+			title: "Fix the flaky test",
+			type: "general",
+			model: "Claude Opus",
+			reasoning_effort: "high",
+		},
+	},
+};
+
+export const SpawnModelWithoutEffort: Story = {
+	args: {
+		...SpawnModelAndEffort.args,
+		result: {
+			chat_id: reviewerChatId,
+			status: "pending",
+			title: "Fix the flaky test",
+			type: "general",
+			model: "GPT-4o mini",
+		},
+	},
+};
+
+export const SpawnModelExperimentsOff: Story = {
+	...SpawnModelAndEffort,
+	parameters: { experiments: [] },
 };
 
 export const SpawnWorktree: Story = {
