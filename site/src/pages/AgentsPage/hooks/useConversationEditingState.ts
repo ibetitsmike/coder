@@ -510,6 +510,7 @@ export function useConversationEditingState(deps: {
 		attachments,
 		workspaceUploads,
 		busyBehavior,
+		forkSkipMCPServerIds,
 	}: SendChatMessageOptions) => {
 		const sendTarget = target ?? undefined;
 		// An edit opened during the request keeps its editor: skip the
@@ -522,6 +523,7 @@ export function useConversationEditingState(deps: {
 			attachments,
 			workspaceUploads,
 			busyBehavior,
+			forkSkipMCPServerIds,
 			editingTarget: sendTarget,
 			composerParts: answerPrefix
 				? prependAnswerPrefix(

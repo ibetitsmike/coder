@@ -361,6 +361,8 @@ export type SendChatMessageOptions = {
 	attachments?: readonly PendingAttachment[];
 	workspaceUploads?: readonly PendingWorkspaceUpload[];
 	busyBehavior?: TypesGen.ChatBusyBehavior;
+	/** Fork #604: optional MCP servers to leave out of the turn. */
+	forkSkipMCPServerIds?: readonly string[];
 };
 
 // Converts the edited message's workspace file references uploaded to
@@ -809,7 +811,7 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 		/>
 	) : (
 		<AgentChatInput
-			onSend={(message, busyBehavior) => {
+			onSend={(message, busyBehavior, forkSkipMCPServerIds) => {
 				void (async () => {
 					const hasActiveUploads =
 						attachments.some((file) =>
@@ -877,6 +879,7 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 							attachments: attachmentsArg,
 							workspaceUploads: workspaceUploadsArg,
 							busyBehavior,
+							forkSkipMCPServerIds,
 						});
 					} catch {
 						// Attachments preserved for retry on failure.

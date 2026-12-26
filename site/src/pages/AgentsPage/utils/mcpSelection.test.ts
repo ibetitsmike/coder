@@ -172,6 +172,12 @@ describe("MCP selection persistence", () => {
 			expect(result).toContain("s3");
 		});
 
+		it("restores a saved server whose sign-in expired", () => {
+			const signedOut = buildServer({ id: "s4", auth_type: "oauth2" });
+			saveMCPSelection(organizationId, ["s4"]);
+			expect(getSavedMCPSelection(organizationId, [signedOut])).toEqual(["s4"]);
+		});
+
 		it("filters out IDs for servers that no longer exist", () => {
 			saveMCPSelection(organizationId, ["s2", "deleted-server"]);
 			const result = getSavedMCPSelection(organizationId, servers);
