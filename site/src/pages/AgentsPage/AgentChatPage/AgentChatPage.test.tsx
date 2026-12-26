@@ -1355,6 +1355,7 @@ describe("AgentChatPage", () => {
 		{ name: "a queued edit", edit: "Edit", method: "editChatQueuedMessage" },
 	] as const)(
 		"leaves a signed-out MCP server out of $name",
+		{ timeout: 20_000 },
 		async ({ edit, method }) => {
 			vi.spyOn(API, "getExperiments").mockResolvedValue([
 				"fork-mcp-availability",
@@ -1388,7 +1389,11 @@ describe("AgentChatPage", () => {
 			);
 			const user = userEvent.setup();
 
+			// A busy machine needs seconds to render the chat page.
+			const pageRender = { timeout: 5_000 };
 			renderChatPage(chat);
+			// The composer holds a send only once the server list is loaded.
+			await screen.findByRole("button", { name: /^Reconnect/ }, pageRender);
 			if (edit) {
 				await user.click(await screen.findByRole("button", { name: edit }));
 			}
@@ -1396,11 +1401,17 @@ describe("AgentChatPage", () => {
 				await screen.findByRole("textbox", { name: "Chat message" }),
 			);
 			await user.paste(" now");
+			const submit = screen.getByRole("button", {
+				name: edit ? "Save edit" : "Send",
+			});
+			await waitFor(() => expect(submit).toBeEnabled());
+			await user.click(submit);
 			await user.click(
-				screen.getByRole("button", { name: edit ? "Save edit" : "Send" }),
-			);
-			await user.click(
-				await screen.findByRole("button", { name: "Send without it" }),
+				await screen.findByRole(
+					"button",
+					{ name: "Send without it" },
+					pageRender,
+				),
 			);
 
 			await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
