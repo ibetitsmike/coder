@@ -13,9 +13,7 @@ import {
 import { MockChatProjectWithTemplates } from "#/testHelpers/forkChatProjectTemplates";
 import { ForkProjectTemplatesDialog } from "./ForkProjectTemplatesDialog";
 
-const queries = (data: (typeof MockTemplate)[]) => [
-	{ key: getTemplatesQueryKey({ deprecated: false }), data },
-];
+const templatesKey = getTemplatesQueryKey({ deprecated: false });
 
 const meta: Meta<typeof ForkProjectTemplatesDialog> = {
 	title: "pages/AgentsPage/ProjectPage/ForkProjectTemplatesDialog",
@@ -26,7 +24,7 @@ const meta: Meta<typeof ForkProjectTemplatesDialog> = {
 		onOpenChange: fn(),
 		onCloseAutoFocus: fn(),
 	},
-	parameters: { queries: queries([MockTemplate]) },
+	parameters: { queries: [{ key: templatesKey, data: [MockTemplate] }] },
 };
 
 export default meta;
@@ -36,7 +34,7 @@ export const Editable: Story = {};
 
 export const NoTemplates: Story = {
 	args: { project: MockChatProject },
-	parameters: { queries: queries([]) },
+	parameters: { queries: [{ key: templatesKey, data: [] }] },
 };
 
 export const ReadOnly: Story = {
