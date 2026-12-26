@@ -205,7 +205,11 @@ type Querier interface {
 	// agent reported or that chatd read from it. The agent drops an event once
 	// it is acked, so a paused wake-up keeps it for its resume. @wakeup_id
 	// narrows the watches when set. An event that ends the watch, @ended, is an
-	// object with an exit or a lost key, which merges into the payload.
+	// object with an exit or a lost key, which merges into the payload. The
+	// first exit stays: a job sends one when its shell exits and another one when
+	// its processes ended, and an exit is never lost. A watch with shell_exited
+	// in its spec began after the shell exited, so an exit with
+	// descendants_running does not end it.
 	// Otherwise the event carries @matched output lines that matched the
 	// pattern of the watch, @lines, which add to the lines the payload holds
 	// until a delivery, keeping the last 16384 characters. Lines fire only a

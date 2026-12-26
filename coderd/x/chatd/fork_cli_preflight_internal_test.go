@@ -166,7 +166,7 @@ func TestForkCLIPreflightBootstrapRefusals(t *testing.T) {
 	const (
 		usage      = "usage: the tool's flags are not valid"
 		standalone = "standalone_required: list_templates must run in the foreground; omit async_after_ms 0"
-		invalid    = "invalid_input: list_templates input does not match its schema; run coder tool list_templates --help"
+		invalid    = "invalid_input: list_templates input does not match its schema: page must be an integer; run coder tool list_templates --help"
 	)
 	states := []struct {
 		name  string
@@ -311,7 +311,7 @@ func TestForkCLIPreflightRewrite(t *testing.T) {
 		{name: "BootstrapToBackground", shell: forkCLIShellStopped, command: "coder tool list_templates", override: `{"command":"coder tool list_templates","run_in_background":true}`, refusal: "standalone_required: list_templates must run in the foreground; omit async_after_ms 0"},
 		{name: "BootstrapToBadFlag", shell: forkCLIShellUnknown, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --bogus x"}`, refusal: "usage: the tool's flags are not valid"},
 		{name: "BootstrapToInvalidInput", shell: forkCLIShellDetached, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --page x"}`, refusal: "usage: the tool's flags are not valid"},
-		{name: "BootstrapToWrongType", shell: forkCLIShellUnknown, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --json '{\"page\":\"x\"}'"}`, refusal: "invalid_input: list_templates input does not match its schema; run coder tool list_templates --help"},
+		{name: "BootstrapToWrongType", shell: forkCLIShellUnknown, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --json '{\"page\":\"x\"}'"}`, refusal: "invalid_input: list_templates input does not match its schema: page must be an integer; run coder tool list_templates --help"},
 		// Input from stdin or a file needs a shell.
 		{name: "BootstrapToStdin", shell: forkCLIShellStopped, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --json -"}`, refusal: "unavailable: the workspace is stopped"},
 		{name: "BootstrapToFile", shell: forkCLIShellUnknown, command: "coder tool list_templates", override: `{"command":"coder tool list_templates --json @in.json"}`, refusal: "unavailable: the workspace shell is not available"},

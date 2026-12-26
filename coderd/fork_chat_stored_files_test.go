@@ -106,6 +106,7 @@ func TestForkChatStoredFilesUpload(t *testing.T) {
 		{name: "ReadableKeepsItsLimit", contentType: "text/plain", file: "a.txt", body: strings.Repeat("a", maxBytes+1), stored: "text/plain"},
 		{name: "ReadableKeepsTypeCheck", contentType: "image/png", file: "a.png", body: zip(8), status: http.StatusBadRequest},
 		{name: "ReadableBytesStayReadable", contentType: "application/yaml", file: "a.yaml", body: "a: b", stored: "text/plain"},
+		{name: "ReadableBytesKeepTheirLimit", contentType: "application/yaml", file: "a.yaml", body: "a: " + strings.Repeat("b", maxBytes), stored: "text/plain"},
 		{name: "NoName", contentType: "application/zip", body: zip(8), status: http.StatusBadRequest},
 	} {
 		// A reader that hides its length makes the client send no
@@ -133,7 +134,7 @@ func TestForkChatStoredFilesUpload(t *testing.T) {
 	t.Run("RefusesWhileReading", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitShort)
-		_, err := client.UploadChatFile(ctx, user.OrganizationID, "application/zip", "a.zip", forkEndlessBody(ctx, zip(1<<20)))
+		_, err := client.UploadChatFile(ctx, user.OrganizationID, "application/zip", "a.zip", forkEndlessBody(ctx, zip(codersdk.MaxChatFileSizeBytes+1<<20)))
 		requireSDKError(t, err, http.StatusRequestEntityTooLarge)
 	})
 

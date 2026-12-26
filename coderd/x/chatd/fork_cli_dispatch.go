@@ -340,7 +340,11 @@ func (d *forkCLIDispatcher) run(ctx context.Context, snap *forkCLISnapshot, entr
 	defer func() { slot.settle(settled, out.Err) }()
 
 	if _, _, rejected := partitionInvalidToolCalls(snap.env, []fantasy.ToolCallContent{call}); len(rejected) > 0 {
-		return fail(forkclitool.CallError, forkclitool.ErrorInvalidInput, forkCLIResultText(rejected[0].Result))
+		text := forkCLIResultText(rejected[0].Result)
+		if json.Valid(inv.Input) {
+			text = forkSchemaErrorText(snap.env, entry.Name, inv.Input)
+		}
+		return fail(forkclitool.CallError, forkclitool.ErrorInvalidInput, text)
 	}
 
 	canceled := func() forkCLIOutcome {

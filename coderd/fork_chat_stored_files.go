@@ -66,13 +66,10 @@ func (api *API) forkPostStoredChatFile(rw http.ResponseWriter, r *http.Request, 
 	if header := r.Header.Get("Content-Type"); header != "" {
 		declared = chatfiles.BaseMediaType(header)
 	}
-	unknown := declared == "application/octet-stream"
 	readable := chatfiles.IsAllowedPromptInputMediaType(declared)
-	// A file that may turn out readable keeps at least the normal limit.
-	limit := maxBytes
-	if unknown || readable {
-		limit = max(limit, codersdk.MaxChatFileSizeBytes)
-	}
+	// A file of any declared type may turn out readable, so each keeps at least
+	// the normal limit until its bytes are classified.
+	limit := max(maxBytes, codersdk.MaxChatFileSizeBytes)
 	tooLarge := func(limit int64) {
 		httpapi.RecordRequestBodyLimit(ctx, limit)
 		httpapi.Write(ctx, rw, http.StatusRequestEntityTooLarge, codersdk.Response{

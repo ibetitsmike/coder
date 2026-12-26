@@ -522,7 +522,8 @@ func TestForkCLIForegroundRejects(t *testing.T) {
 				requireForkCLIRejected(t, decision, tc.code)
 				if tc.code == forkclitool.ErrorInvalidInput {
 					// The refusal never quotes the input or the validator.
-					require.Equal(t, askUserQuestionToolName+" input does not match its schema; run coder tool "+
+					fault := map[string]string{"MissingInput": "question is required", "WrongType": "question must be a string"}[tc.name]
+					require.Equal(t, askUserQuestionToolName+" input does not match its schema: "+fault+"; run coder tool "+
 						askUserQuestionToolName+" --help", decision.Refusal.Message)
 				}
 				requireForkCLINoneRan(t, tools)
