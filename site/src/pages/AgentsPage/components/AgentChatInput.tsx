@@ -95,6 +95,7 @@ import { type AttachedWorkspaceInfo, ChatToolBadges } from "./ChatToolBadges";
 import type { AgentContextUsage } from "./ContextUsageIndicator";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ForkComposerSlot } from "./ForkComposerSlot";
+import { ForkMCPAvailabilityNotice } from "./ForkMCPAvailabilityNotice";
 import { ForkSecretWarning, useForkSecretWarning } from "./ForkSecretWarning";
 import { ForkSharedWorkspaceWarning } from "./ForkSharedWorkspaceWarning";
 import { ImageLightbox } from "./ImageLightbox";
@@ -1125,6 +1126,14 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 					warning={forkSecretWarning}
 					onSend={submit}
 					onEdit={() => internalRef.current?.focus()}
+				/>
+				<ForkMCPAvailabilityNotice
+					servers={enabledMcpServers}
+					selectedIds={selectedMCPServerIds}
+					organizationId={chatOrganizationId}
+					isDisabled={isDisabled}
+					onSelectionChange={onMCPSelectionChange}
+					onResolved={() => internalRef.current?.focus()}
 				/>
 				{isEditingMessage && (
 					<div className="flex items-center justify-between border-b border-border/70 px-3 py-1.5">

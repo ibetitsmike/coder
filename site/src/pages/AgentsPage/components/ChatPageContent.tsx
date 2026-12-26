@@ -86,6 +86,7 @@ import {
 } from "./ChatElements/tools/ACPContext";
 import { isAsyncAnswerPrompt } from "./ChatElements/tools/asyncAnswer";
 import { parseFamilyMessage } from "./ChatElements/tools/forkFamilyMessage";
+import { useForkExperiment } from "./ChatElements/tools/forkToolUtils";
 import type { SkillMetadata } from "./ChatMessageInput/SkillsTriggerMenu";
 import { ChatMessageScroller } from "./ChatMessageScroller";
 import type { AttachedWorkspaceInfo } from "./ChatToolBadges";
@@ -219,7 +220,10 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 		mcpServers,
 	});
 
-	const { titles, variants } = buildSubagentMaps(parsedMessages);
+	const forkSpawnFailures = useForkExperiment("fork-spawn-failures");
+	const { titles, variants } = buildSubagentMaps(parsedMessages, {
+		forkSpawnFailures,
+	});
 	const subagentTitles = useForkStableMap(titles);
 	const subagentVariants = useForkStableMap(variants);
 	const acpSessions = buildACPSessionDescriptors([
