@@ -1,5 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useQuery } from "react-query";
 import { fn, screen, spyOn, userEvent } from "storybook/test";
+import { API } from "#/api/api";
+import { mcpServerConfigs } from "#/api/queries/chats";
 import { preferenceSettingsKey } from "#/api/queries/users";
 import type * as TypesGen from "#/api/typesGenerated";
 import { MockMCPServerConfig } from "#/testHelpers/chatEntities";
@@ -94,6 +97,21 @@ export const SendHeldWithRequiredServer: Story = {
 export const SendHeldForRequiredServerOnly: Story = {
 	args: { mcpServers: [mockSlackRequiredSignedOut] },
 	play: SendHeld.play,
+};
+
+export const WaitingForServerList: Story = {
+	args: { mcpServers: [] },
+	beforeEach: () => {
+		spyOn(API.experimental, "getMCPServerConfigs").mockReturnValue(
+			new Promise(() => {}),
+		);
+	},
+	decorators: [
+		(Story) => {
+			useQuery(mcpServerConfigs("org-1"));
+			return <Story />;
+		},
+	],
 };
 
 export const ExperimentOff: Story = {

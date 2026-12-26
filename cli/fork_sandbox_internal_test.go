@@ -27,7 +27,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	moby "github.com/moby/moby/client"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
@@ -387,13 +386,7 @@ func TestSandboxAgentConnects(t *testing.T) {
 	// The build pulls the image inside its run, so a slow pull can eat the
 	// 15s the build helper waits. Pull it here first, under the test's own
 	// context, so a pull failure names the pull.
-	mobyClient, err := moby.New(moby.FromEnv, moby.WithAPIVersionNegotiation())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mobyClient.Close() })
-	pull, err := mobyClient.ImagePull(ctx, image, moby.ImagePullOptions{})
-	require.NoError(t, err, "pull image %s", image)
-	require.NoError(t, pull.Wait(ctx), "pull image %s", image)
-	_ = pull.Close()
+	require.NoError(t, sandboxtest.PullImage(ctx, t, "", image))
 
 	agentBin := filepath.Join(t.TempDir(), "coder-linux-"+arch)
 	build := exec.CommandContext(ctx, "go", "build", "-tags", "slim", "-o", agentBin, "../cmd/coder")

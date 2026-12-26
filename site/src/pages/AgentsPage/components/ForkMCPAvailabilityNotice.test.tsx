@@ -66,16 +66,19 @@ type HarnessProps = Pick<
 	React.ComponentProps<typeof AgentChatInput>,
 	"attachments" | "isDisabled" | "onInterrupt" | "onSend"
 > & {
+	initialSelected: readonly string[];
 	onSelectionChange: (ids: string[]) => void;
 };
 
 // Mirrors AgentChatPage: the server list comes from the MCP config query and
 // the selection lives in state that the composer changes.
-const Harness: React.FC<HarnessProps> = ({ onSelectionChange, ...props }) => {
+const Harness: React.FC<HarnessProps> = ({
+	initialSelected,
+	onSelectionChange,
+	...props
+}) => {
 	const serversQuery = useQuery(mcpServerConfigs(organizationId));
-	const [selected, setSelected] = useState(
-		() => serversQuery.data?.map((server) => server.id) ?? [],
-	);
+	const [selected, setSelected] = useState(initialSelected);
 	return (
 		<AgentChatInput
 			{...props}
@@ -107,12 +110,19 @@ const Harness: React.FC<HarnessProps> = ({ onSelectionChange, ...props }) => {
 
 const renderComposer = ({
 	servers,
+	selected = servers.map((server) => server.id),
+	isListCached = true,
+	retry = 0,
 	isDisabled = false,
 	attachments,
 	skills = [],
 	experiments = ["fork-mcp-availability"],
 }: {
 	servers: TypesGen.MCPServerConfig[];
+	selected?: readonly string[];
+	isListCached?: boolean;
+	/** Retries of a failed server list load, one minute apart. */
+	retry?: number;
 	isDisabled?: boolean;
 	attachments?: File[];
 	/** The user's skills, or null while they are not loaded. */
@@ -126,7 +136,10 @@ const renderComposer = ({
 	const onSend = vi.fn();
 	const onInterrupt = vi.fn();
 	const queryClient = createTestQueryClient();
-	queryClient.setQueryData(serversKey, servers);
+	queryClient.setQueryDefaults(serversKey, { retry, retryDelay: 60_000 });
+	if (isListCached) {
+		queryClient.setQueryData(serversKey, servers);
+	}
 	queryClient.setQueryData(organizationSkillsKey(organizationId), []);
 	if (skills) {
 		queryClient.setQueryData(userSkillsKey(), skills);
@@ -145,6 +158,7 @@ const renderComposer = ({
 				}}
 			>
 				<Harness
+					initialSelected={selected}
 					isDisabled={isDisabled}
 					attachments={attachments}
 					onInterrupt={onInterrupt}
@@ -435,4 +449,37 @@ describe("ForkMCPSendHoldPrompt", () => {
 		await pasteAndSend(user, text);
 		expect(onSend.mock.calls).toEqual([[text.trim(), undefined]]);
 	});
+
+	const hang = () => new Promise<never>(() => {});
+	const fail = () => Promise.reject(new Error("unavailable"));
+	it.each([
+		{ name: "the first load fails", loads: [fail] },
+		{ name: "a failed first load is retried", loads: [fail], retry: 1 },
+		{ name: "the list loads again after a failure", loads: [fail, hang] },
+		{ name: "a cached list is refreshed", loads: [hang], isListCached: true },
+		{ name: "no server is selected", loads: [hang], selected: [] },
+		{ name: "the experiment is off", loads: [hang], experiments: [] },
+	])(
+		"sends without a wait when $name",
+		async ({ name: _, loads, isListCached = false, ...props }) => {
+			const getServers = vi.spyOn(API.experimental, "getMCPServerConfigs");
+			for (const load of loads) {
+				getServers.mockImplementationOnce(load);
+			}
+			const { user, onSend, queryClient } = renderComposer({
+				servers: [{ ...mockGitHub, auth_connected: true }],
+				isListCached,
+				...props,
+			});
+			const failures = () =>
+				queryClient.getQueryState(serversKey)?.fetchFailureCount;
+			await waitFor(() => expect(failures()).toBe(loads[0] === fail ? 1 : 0));
+			if (loads.length > 1) {
+				act(() => void queryClient.refetchQueries({ queryKey: serversKey }));
+			}
+
+			await pasteAndSend(user, "hello");
+			expect(onSend.mock.calls).toEqual([["hello", undefined]]);
+		},
+	);
 });

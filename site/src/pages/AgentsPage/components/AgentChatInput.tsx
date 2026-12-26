@@ -580,6 +580,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 	const forkMCPSendHold = useForkMCPSendHold(
 		enabledMcpServers,
 		selectedMCPServerIds,
+		chatOrganizationId,
 	);
 
 	const handleRemoveWorkspace = onWorkspaceChange
@@ -852,7 +853,8 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		!isLoading &&
 		hasModelOptions &&
 		hasSendableContent &&
-		!hasActiveUploads;
+		!hasActiveUploads &&
+		!forkMCPSendHold.isWaitingForServers;
 	const submit = (
 		busyBehavior?: TypesGen.ChatBusyBehavior,
 		forkSkipMCPServerIds?: readonly string[],
@@ -881,7 +883,8 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 			isReadOnly ||
 			isLoading ||
 			hasActiveUploads ||
-			!hasModelOptions
+			!hasModelOptions ||
+			forkMCPSendHold.isWaitingForServers
 		) {
 			return;
 		}
