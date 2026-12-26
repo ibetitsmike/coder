@@ -37,7 +37,7 @@ func (api *API) postChatWorkspaceRequestAnswer(rw http.ResponseWriter, r *http.R
 	if !httpapi.Read(ctx, rw, r, &req) {
 		return
 	}
-	err := api.chatDaemon.AnswerWorkspaceRequest(ctx, chat, req.ToolCallID, req.Approve)
+	err := api.chatDaemon.AnswerWorkspaceRequest(ctx, chat, req)
 	switch {
 	case errors.Is(err, chatd.ErrWorkspaceRequestNotPending):
 		httpapi.Write(ctx, rw, http.StatusConflict, codersdk.Response{Message: "The chat does not wait for an answer to this request."})

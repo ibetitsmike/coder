@@ -189,34 +189,31 @@ func (p *Server) listWorkspaces(ctx context.Context, chat database.Chat, query s
 	}
 
 	// The turn may have created a workspace since it read the chat.
-	result.CurrentWorkspaceID, err = boundWorkspace(ctx, p.db, chat.ID)
+	bound, err := boundWorkspace(ctx, p.db, chat.ID)
 	if err != nil {
 		return forkListWorkspacesResult{}, err
 	}
-	if result.CurrentWorkspaceID != nil {
-		result.NextStep = forkWorkspaceNextBound
+	if bound.Valid {
+		result.CurrentWorkspaceID, result.NextStep = &bound.UUID, forkWorkspaceNextBound
 	}
 	return result, nil
 }
 
-// boundWorkspace returns the ID of the chat's workspace, or nil when it has
-// none that still exists. ctx must act as the chat owner.
-func boundWorkspace(ctx context.Context, db database.Store, chatID uuid.UUID) (*uuid.UUID, error) {
+// boundWorkspace returns the ID of the chat's workspace. It is not valid when
+// the chat has none or it was deleted. ctx must act as the chat owner.
+func boundWorkspace(ctx context.Context, db database.Store, chatID uuid.UUID) (uuid.NullUUID, error) {
 	chat, err := db.GetChatByID(ctx, chatID)
 	if err != nil {
-		return nil, xerrors.Errorf("get chat: %w", err)
+		return uuid.NullUUID{}, xerrors.Errorf("get chat: %w", err)
 	}
 	if !chat.WorkspaceID.Valid {
-		return nil, nil
+		return uuid.NullUUID{}, nil
 	}
 	workspace, err := db.GetWorkspaceByID(ctx, chat.WorkspaceID.UUID)
 	if err != nil && !httpapi.Is404Error(err) {
-		return nil, xerrors.Errorf("get workspace: %w", err)
+		return uuid.NullUUID{}, xerrors.Errorf("get workspace: %w", err)
 	}
-	if err != nil || workspace.Deleted {
-		return nil, nil
-	}
-	return &workspace.ID, nil
+	return uuid.NullUUID{UUID: chat.WorkspaceID.UUID, Valid: err == nil && !workspace.Deleted}, nil
 }
 
 // forkWorkspaceCandidate is a workspace that the chat owner owns or was given.

@@ -24,6 +24,7 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/testutil"
 )
 
 func (f listWorkspacesFixture) request(t *testing.T, chat database.Chat, id, name string) fantasy.ToolResponse {
@@ -43,7 +44,7 @@ func (f listWorkspacesFixture) answer(t *testing.T, chat database.Chat, callID s
 	ctx := chatdTestContext(t)
 	owner, err := f.server.chatOwnerSubject(ctx, chat.OwnerID)
 	require.NoError(t, err)
-	return f.server.AnswerWorkspaceRequest(dbauthz.As(ctx, owner), chat, callID, approve)
+	return f.server.AnswerWorkspaceRequest(dbauthz.As(ctx, owner), chat, codersdk.ChatWorkspaceRequestAnswer{ToolCallID: callID, Approve: approve})
 }
 
 // state returns the bound workspace, whether a request waits and the text of
@@ -241,8 +242,8 @@ func TestForkRequestWorkspaceTurn(t *testing.T) {
 
 	owner, err := f.server.chatOwnerSubject(f.ctx, f.chat.OwnerID)
 	require.NoError(t, err)
-	require.NoError(t, f.server.AnswerWorkspaceRequest(dbauthz.As(f.ctx, owner), f.chat, row.ToolCallID, true))
-	require.Eventually(t, func() bool { return len(f.streams()) == 2 }, time.Minute, 50*time.Millisecond)
+	require.NoError(t, f.server.AnswerWorkspaceRequest(dbauthz.As(f.ctx, owner), f.chat, codersdk.ChatWorkspaceRequestAnswer{ToolCallID: row.ToolCallID, Approve: true}))
+	require.Eventually(t, func() bool { return len(f.streams()) == 2 }, testutil.WaitLong, testutil.IntervalFast)
 	text := promptLoadRequestText(t, f.streams()[1])
 	require.Contains(t, text, "I approve the request")
 	require.Contains(t, text, `"box"`)

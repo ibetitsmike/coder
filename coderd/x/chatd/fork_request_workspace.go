@@ -80,7 +80,7 @@ func (p *Server) requestWorkspace(ctx context.Context, chat database.Chat, args 
 	if err != nil {
 		return workspaceRequest{}, err
 	}
-	if bound != nil {
+	if bound.Valid {
 		return workspaceRequest{}, xerrors.New(forkWorkspaceNextBound)
 	}
 	workspace, ok, err := p.usableWorkspace(ownerCtx, p.db, chat, id)
@@ -112,23 +112,23 @@ func (p *Server) usableWorkspace(ctx context.Context, db database.Store, chat da
 	return found[0].listed(chat), true, nil
 }
 
-// AnswerWorkspaceRequest answers the pending request of toolCallID. ctx must
-// act as the chat owner. An approval checks every rule again under the row
+// AnswerWorkspaceRequest answers the pending request of the chat. ctx must act
+// as the chat owner. An approval checks every rule again under the row
 // lock of the chat and binds the workspace in the transaction that sends the
 // answer, so a failure changes nothing and sends nothing.
-func (p *Server) AnswerWorkspaceRequest(ctx context.Context, chat database.Chat, toolCallID string, approve bool) error {
-	answer := "I decline the request. This chat still has no workspace."
-	if approve {
-		answer = "I approve the request. The requested workspace is now the workspace of this chat."
+func (p *Server) AnswerWorkspaceRequest(ctx context.Context, chat database.Chat, answer codersdk.ChatWorkspaceRequestAnswer) error {
+	text := "I decline the request. This chat still has no workspace."
+	if answer.Approve {
+		text = "I approve the request. The requested workspace is now the workspace of this chat."
 	}
 	_, err := p.SendMessage(ctx, SendMessageOptions{
 		ChatID:       chat.ID,
 		CreatedBy:    chat.OwnerID,
-		Content:      []codersdk.ChatMessagePart{codersdk.ChatMessageText(chatstate.QuestionAnswerPrefix + toolCallID + ":\n" + answer)},
+		Content:      []codersdk.ChatMessagePart{codersdk.ChatMessageText(chatstate.QuestionAnswerPrefix + answer.ToolCallID + ":\n" + text)},
 		BusyBehavior: SendMessageBusyBehaviorQueue,
 		BeforeSend: func(store database.Store, snapshot *chatstate.ChatSnapshot) error {
-			request, err := pendingWorkspaceRequest(ctx, store, snapshot.Chat, toolCallID)
-			if err != nil || !approve {
+			request, err := pendingWorkspaceRequest(ctx, store, snapshot.Chat, answer.ToolCallID)
+			if err != nil || !answer.Approve {
 				return err
 			}
 			return p.bindRequestedWorkspace(ctx, store, snapshot.Chat, request)
@@ -169,12 +169,14 @@ func (p *Server) bindRequestedWorkspace(ctx context.Context, store database.Stor
 		return err
 	}
 	// The user approved this owner and this name.
-	if bound != nil || !ok || workspace.Owner != request.Workspace.Owner || workspace.Name != request.Workspace.Name {
+	if bound.Valid || !ok || workspace.Owner != request.Workspace.Owner || workspace.Name != request.Workspace.Name {
 		return ErrWorkspaceRequestRefused
 	}
 	_, err = store.UpdateChatWorkspaceBinding(ctx, database.UpdateChatWorkspaceBindingParams{
 		ID:          chat.ID,
 		WorkspaceID: uuid.NullUUID{UUID: workspace.ID, Valid: true},
+		BuildID:     uuid.NullUUID{},
+		AgentID:     uuid.NullUUID{},
 	})
 	if err != nil {
 		return xerrors.Errorf("bind workspace: %w", err)
