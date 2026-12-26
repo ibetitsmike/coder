@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Link, Outlet } from "react-router";
-import { expect, screen, spyOn, userEvent, waitFor } from "storybook/test";
+import { screen, spyOn, userEvent, waitFor } from "storybook/test";
 import { API } from "#/api/api";
 import { forkDashboardGuideApi } from "#/api/forkDashboardGuide";
 import type { ForkDashboardGuideID } from "#/api/typesGenerated";
@@ -129,9 +129,11 @@ const openGuide = async () => {
 		await screen.findByRole("menuitem", { name: "Dashboard guide" }),
 	);
 	// While the menu closes, it swallows the first click outside of it.
-	await waitFor(() =>
-		expect(screen.queryByRole("menu")).not.toBeInTheDocument(),
-	);
+	await waitFor(() => {
+		if (screen.queryByRole("menu")) {
+			throw new Error("The user menu is still open.");
+		}
+	});
 };
 
 const ask = async (question: string) => {
