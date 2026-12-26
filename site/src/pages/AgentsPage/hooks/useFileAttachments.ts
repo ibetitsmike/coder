@@ -1,9 +1,13 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { API } from "#/api/api";
-import { MaxChatFileSizeBytes } from "#/api/typesGenerated";
+import {
+	MaxChatFileSizeBytes,
+	type UploadChatFileResponse,
+} from "#/api/typesGenerated";
 import type { UploadState } from "../components/AgentChatInput";
 import {
 	getChatFileURL,
+	isChatAttachmentFile,
 	isRasterImageMediaType,
 	renameChatFileForUpload,
 } from "../utils/chatAttachments";
@@ -11,6 +15,13 @@ import {
 	formatAgentAttachmentTooLargeError,
 	formatAgentAttachmentUploadError,
 } from "../utils/fileAttachmentLimits";
+import {
+	canRetryUpload,
+	chatFileUploadLimit,
+	type ForkStoredFiles,
+	storedUpload,
+	uploadForkChatFile,
+} from "../utils/forkStoredFiles";
 import {
 	imageBudgetForProvider,
 	imageNeedsResize,
@@ -31,6 +42,7 @@ type PersistedAttachment = {
 	fileType: string;
 	lastModified: number;
 	organizationId: string;
+	storedFileSize?: number;
 };
 
 /**
@@ -90,7 +102,11 @@ function restorePersistedAttachments(
 				lastModified: p.lastModified,
 			});
 			attachments.push(file);
-			uploadStates.set(file, { status: "uploaded", fileId: p.fileId });
+			uploadStates.set(file, {
+				status: "uploaded",
+				fileId: p.fileId,
+				...storedUpload(p.storedFileSize),
+			});
 			if (isRasterImageMediaType(p.fileType)) {
 				previewUrls.set(file, getChatFileURL(p.fileId));
 			}
@@ -110,6 +126,7 @@ function addPersistedAttachment(
 	file: File,
 	fileId: string,
 	organizationId: string,
+	storedFileSize?: number,
 ) {
 	const stored = localStorage.getItem(storageKey);
 	let persisted: PersistedAttachment[];
@@ -124,6 +141,7 @@ function addPersistedAttachment(
 		fileType: file.type,
 		lastModified: file.lastModified,
 		organizationId,
+		storedFileSize,
 	});
 	localStorage.setItem(storageKey, JSON.stringify(persisted));
 }
@@ -179,10 +197,13 @@ export function useFileAttachments(
 		// Separates drafts per destination, such as a project. Must not change
 		// during the hook's lifetime; remount to switch drafts.
 		storageKey?: string;
+		storedFiles?: ForkStoredFiles;
 	},
 ): UseFileAttachmentsReturn {
 	const persist = options?.persist ?? false;
 	const storageKey = options?.storageKey ?? persistedAttachmentsStorageKey;
+	const storedFiles = options?.storedFiles;
+	const uploadControllersRef = useRef(new WeakMap<File, AbortController>());
 
 	// providerRef lets event-driven handlers (paste/drop) see the
 	// latest model selection without rebuilding handleAttach. The
@@ -231,7 +252,13 @@ export function useFileAttachments(
 		}
 		setUploadStates((prev) => new Map(prev).set(file, state));
 		if (persist && state.status === "uploaded" && state.fileId) {
-			addPersistedAttachment(storageKey, file, state.fileId, uploadOrgId);
+			addPersistedAttachment(
+				storageKey,
+				file,
+				state.fileId,
+				uploadOrgId,
+				state.fork?.storedFileSize,
+			);
 		}
 	};
 
@@ -248,26 +275,45 @@ export function useFileAttachments(
 
 		const uploadOrgId = organizationId;
 		const uploadEpoch = adoptionEpochRef.current;
-		const isImage = isRasterImageMediaType(file.type);
+		const isInlineImage = (result: UploadChatFileResponse) =>
+			isRasterImageMediaType(file.type) &&
+			result.stored_file_size === undefined;
 
 		setUploadStates((prev) => new Map(prev).set(file, { status: "uploading" }));
+		const controller = new AbortController();
+		uploadControllersRef.current.set(file, controller);
+		const showProgress = (progress: number) =>
+			setUploadStates((prev) =>
+				prev.get(file)?.status === "uploading"
+					? new Map(prev).set(file, { status: "uploading", fork: { progress } })
+					: prev,
+			);
+		const upload = () =>
+			storedFiles
+				? uploadForkChatFile(file, uploadOrgId, controller.signal, showProgress)
+				: API.experimental.uploadChatFile(file, uploadOrgId);
 		void (async () => {
 			try {
-				const result = await API.experimental.uploadChatFile(file, uploadOrgId);
+				const result = await upload();
 				commitUploadOutcome(file, uploadOrgId, uploadEpoch, {
 					status: "uploaded",
 					fileId: result.id,
+					...storedUpload(result.stored_file_size),
 				});
-				if (isImage) {
+				if (isInlineImage(result)) {
 					// Pre-warm the HTTP cache so the timeline can
 					// render the image instantly after send. Text
 					// content is already local in the composer.
 					void fetch(getChatFileURL(result.id));
 				}
 			} catch (err: unknown) {
+				if (controller.signal.aborted) {
+					return;
+				}
 				commitUploadOutcome(file, uploadOrgId, uploadEpoch, {
 					status: "error",
 					error: formatAgentAttachmentUploadError(err),
+					fork: { canRetry: canRetryUpload(err, storedFiles) },
 				});
 			}
 		})();
@@ -368,11 +414,12 @@ export function useFileAttachments(
 			// Resize failed and the original still exceeds the
 			// server cap; show the too-large error instead of
 			// kicking off an upload that will 413.
-			if (replacement.size > MaxChatFileSizeBytes) {
+			const limit = chatFileUploadLimit(replacement, storedFiles);
+			if (replacement.size > limit) {
 				setUploadStates((prev) =>
 					new Map(prev).set(replacement, {
 						status: "error" as const,
-						error: formatAgentAttachmentTooLargeError(replacement.size),
+						error: formatAgentAttachmentTooLargeError(replacement.size, limit),
 					}),
 				);
 				continue;
@@ -383,7 +430,9 @@ export function useFileAttachments(
 			// the server backstop reject only at send time.
 			if (
 				isRasterImageMediaType(replacement.type) &&
-				replacement.size > budget
+				replacement.size > budget &&
+				// Fork: over the inline limit it is stored, not sent to the model.
+				replacement.size <= MaxChatFileSizeBytes
 			) {
 				setUploadStates((prev) =>
 					new Map(prev).set(replacement, {
@@ -417,7 +466,7 @@ export function useFileAttachments(
 		const budget = imageBudgetForProvider(providerSnapshot);
 		const items: AttachItem[] = files.map((file) => ({
 			file,
-			needsResize: imageNeedsResize(file, budget),
+			needsResize: isChatAttachmentFile(file) && imageNeedsResize(file, budget),
 		}));
 
 		setAttachments((prev) => [...prev, ...files]);
@@ -433,10 +482,11 @@ export function useFileAttachments(
 		setUploadStates((prev) => {
 			const next = new Map(prev);
 			for (const { file, needsResize } of items) {
-				if (file.size > MaxChatFileSizeBytes && !needsResize) {
+				const limit = chatFileUploadLimit(file, storedFiles);
+				if (file.size > limit && !needsResize) {
 					next.set(file, {
 						status: "error" as const,
-						error: formatAgentAttachmentTooLargeError(file.size),
+						error: formatAgentAttachmentTooLargeError(file.size, limit),
 					});
 				} else if (needsResize) {
 					next.set(file, { status: "processing" });
@@ -468,7 +518,7 @@ export function useFileAttachments(
 
 		for (const { file, needsResize } of items) {
 			if (needsResize) continue;
-			if (file.size > MaxChatFileSizeBytes) continue; // already marked as error above
+			if (file.size > chatFileUploadLimit(file, storedFiles)) continue; // already marked as error above
 			startUpload(file);
 		}
 
@@ -488,6 +538,7 @@ export function useFileAttachments(
 			// In-flight resize would otherwise resurrect this file
 			// by swapping in a replacement after the clear below.
 			abandonedResizesRef.current.add(removed);
+			uploadControllersRef.current.get(removed)?.abort();
 		}
 		if (persist && removed) {
 			const state = uploadStates.get(removed);
@@ -531,6 +582,7 @@ export function useFileAttachments(
 		// against the now-stale scope).
 		for (const file of attachments) {
 			abandonedResizesRef.current.add(file);
+			uploadControllersRef.current.get(file)?.abort();
 		}
 		for (const [, url] of previewUrls) {
 			if (url.startsWith("blob:")) URL.revokeObjectURL(url);

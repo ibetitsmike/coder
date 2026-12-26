@@ -22,6 +22,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatfiles"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -116,6 +117,12 @@ func TestForkChatStoredFilesUpload(t *testing.T) {
 					return
 				}
 				require.NoError(t, err)
+				if chatfiles.IsStoredOnly(tc.stored, int64(len(tc.body))) {
+					require.NotNil(t, uploaded.StoredFileSize)
+					require.EqualValues(t, len(tc.body), *uploaded.StoredFileSize)
+				} else {
+					require.Nil(t, uploaded.StoredFileSize)
+				}
 				data, contentType, err := client.GetChatFile(ctx, uploaded.ID)
 				require.NoError(t, err)
 				require.Equal(t, tc.stored, contentType)

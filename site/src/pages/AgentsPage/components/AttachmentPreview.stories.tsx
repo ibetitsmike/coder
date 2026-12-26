@@ -333,3 +333,39 @@ export const MixedStates: Story = {
 		};
 	})(),
 };
+
+/** With fork-chat-stored-files on. */
+export const StoredFiles: Story = {
+	args: (() => {
+		const uploading = createMockFile("backup.zip", "application/zip");
+		const failed = createMockFile("report.docx", "application/msword");
+		const stored = createMockFile("photos.zip", "application/zip");
+		return {
+			attachments: [uploading, failed, stored],
+			uploadStates: new Map<File, UploadState>([
+				[uploading, { status: "uploading", fork: { progress: 42 } }],
+				[
+					failed,
+					{ status: "error", error: "Network Error", fork: { canRetry: true } },
+				],
+				[
+					stored,
+					{
+						status: "uploaded",
+						fileId: "file-1",
+						fork: { storedFileSize: 2048 },
+					},
+				],
+			]),
+			onRetry: fn(),
+		};
+	})(),
+	play: async ({ args, canvasElement }) => {
+		const canvas = within(canvasElement);
+		await expect(canvas.getByRole("progressbar")).toHaveTextContent("42%");
+		await userEvent.click(
+			canvas.getByRole("button", { name: "Retry upload of report.docx" }),
+		);
+		await expect(args.onRetry).toHaveBeenCalledWith(args.attachments?.[1]);
+	},
+};

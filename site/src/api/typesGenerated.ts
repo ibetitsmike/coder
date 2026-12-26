@@ -14968,6 +14968,10 @@ export interface UpdateWorkspaceTTLRequest {
  */
 export interface UploadChatFileResponse {
 	readonly id: string;
+	/**
+	 * The size in bytes of a file that the model cannot read.
+	 */
+	readonly stored_file_size?: number;
 }
 
 // From codersdk/chats.go

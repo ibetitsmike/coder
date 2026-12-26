@@ -1631,7 +1631,8 @@ Send the file bytes as the request body, set `Content-Disposition` to carry the 
 
 ```json
 {
-  "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08"
+  "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+  "stored_file_size": 0
 }
 ```
 

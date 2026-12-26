@@ -42562,6 +42562,10 @@ const docTemplate = `{
                 "id": {
                     "type": "string",
                     "format": "uuid"
+                },
+                "stored_file_size": {
+                    "description": "The size in bytes of a file that the model cannot read.",
+                    "type": "integer"
                 }
             }
         },

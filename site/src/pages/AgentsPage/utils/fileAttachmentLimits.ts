@@ -1,8 +1,11 @@
 import { getErrorMessage, isApiError, isApiErrorResponse } from "#/api/errors";
 import { MaxChatFileSizeBytes } from "#/api/typesGenerated";
 
-export const formatAgentAttachmentTooLargeError = (fileSize: number): string =>
-	`File too large (${(fileSize / 1024 / 1024).toFixed(1)} MiB). Maximum is ${MaxChatFileSizeBytes / 1024 / 1024} MiB.`;
+export const formatAgentAttachmentTooLargeError = (
+	fileSize: number,
+	limit: number = MaxChatFileSizeBytes,
+): string =>
+	`File too large (${(fileSize / 1024 / 1024).toFixed(1)} MiB). Maximum is ${Number((limit / 1024 / 1024).toFixed(2))} MiB.`;
 
 // Unlike getErrorDetail, never fall back to the developer console hint:
 // upload errors render on compact chips next to the file.
