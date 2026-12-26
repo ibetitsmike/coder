@@ -1673,6 +1673,78 @@ You can read a file you uploaded, or a file attached to a chat you can read.
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 
+## Get stored chat files setting
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/config/stored-files \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/config/stored-files`
+
+Returns the maximum size of a chat file that the model cannot read: a file of another type, or one over 10 MiB.
+The default is 50 MiB. Any authenticated user can read this setting.
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "max_bytes": 52428800
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                             |
+|--------|---------------------------------------------------------|-------------|------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkChatStoredFilesConfig](schemas.md#codersdkforkchatstoredfilesconfig) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Update stored chat files setting
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X PUT http://coder-server:8080/api/v2/chats/fork/config/stored-files \
+  -H 'Content-Type: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`PUT /api/v2/chats/fork/config/stored-files`
+
+Sets the maximum size of a chat file that the model cannot read, from 1 byte to 100 MiB.
+Requires permission to update deployment configuration.
+
+> Body parameter
+
+```json
+{
+  "max_bytes": 52428800
+}
+```
+
+### Parameters
+
+| Name   | In   | Type                                                                               | Required | Description                                         |
+|--------|------|------------------------------------------------------------------------------------|----------|-----------------------------------------------------|
+| `body` | body | [codersdk.ForkChatStoredFilesConfig](schemas.md#codersdkforkchatstoredfilesconfig) | true     | Stored chat files setting. `max_bytes` is in bytes. |
+
+### Responses
+
+| Status | Meaning                                                         | Description | Schema |
+|--------|-----------------------------------------------------------------|-------------|--------|
+| 204    | [No Content](https://tools.ietf.org/html/rfc7231#section-6.3.5) | No Content  |        |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
 ## Get organization chat recall setting
 
 ### Code samples

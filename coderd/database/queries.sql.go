@@ -30906,7 +30906,8 @@ WHERE site_configs.key = $1
         'agents_chat_auto_archive_days',
         'agents_workspace_ttl',
         'agents_chat_debug_logging_allow_users',
-        'agents_chat_personal_model_overrides_enabled'
+        'agents_chat_personal_model_overrides_enabled',
+        'agents_chat_stored_file_max_bytes'
     )
 `
 

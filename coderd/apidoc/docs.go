@@ -5501,6 +5501,64 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v2/chats/fork/config/stored-files": {
+            "get": {
+                "description": "Returns the maximum size of a chat file that the model cannot read: a file of another type, or one over 10 MiB.\nThe default is 50 MiB. Any authenticated user can read this setting.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Get stored chat files setting",
+                "operationId": "get-stored-chat-files-setting",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkChatStoredFilesConfig"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            },
+            "put": {
+                "description": "Sets the maximum size of a chat file that the model cannot read, from 1 byte to 100 MiB.\nRequires permission to update deployment configuration.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Update stored chat files setting",
+                "operationId": "update-stored-chat-files-setting",
+                "parameters": [
+                    {
+                        "description": "Stored chat files setting. ` + "`" + `max_bytes` + "`" + ` is in bytes.",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkChatStoredFilesConfig"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            }
+        },
         "/api/v2/chats/fork/files/{file}/html": {
             "get": {
                 "description": "Serves a stored .html or .htm chat file as text/html with a\nContent-Security-Policy that sandboxes it and blocks fetches\nand subresource loads. It does not stop WebRTC in browsers\nthat ignore webrtc 'block', such as Chromium, and it does not\nstop the page from navigating itself.",
@@ -33681,7 +33739,8 @@ const docTemplate = `{
                 "fork-mcp-availability",
                 "fork-child-memory",
                 "fork-project-templates",
-                "fork-command-model-env"
+                "fork-command-model-env",
+                "fork-chat-stored-files"
             ],
             "x-enum-comments": {
                 "ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
@@ -33726,6 +33785,7 @@ const docTemplate = `{
                 "Enables webhook and scheduled automations that deliver prompts to agent chats.",
                 "Enables skills and MCP servers from Agent Plugins (agent-plugins.org) in workspaces.",
                 "Enables workspace previews in Coder Agents.",
+                "",
                 "",
                 "",
                 "",
@@ -33813,7 +33873,8 @@ const docTemplate = `{
                 "ExperimentForkMCPAvailability",
                 "ExperimentForkChildMemory",
                 "ExperimentForkProjectTemplates",
-                "ExperimentForkCommandModelEnv"
+                "ExperimentForkCommandModelEnv",
+                "ExperimentForkChatStoredFiles"
             ]
         },
         "codersdk.ExperimentRule": {
@@ -34397,6 +34458,16 @@ const docTemplate = `{
                 "embedding_model": {
                     "description": "EmbeddingModel is the name of the model at the provider. Changing it\nindexes every chat again.",
                     "type": "string"
+                }
+            }
+        },
+        "codersdk.ForkChatStoredFilesConfig": {
+            "type": "object",
+            "properties": {
+                "max_bytes": {
+                    "description": "MaxBytes is the maximum size of one file. It does not lower the 10 MiB\nlimit of files that the model can read.",
+                    "type": "integer",
+                    "example": 52428800
                 }
             }
         },

@@ -1050,6 +1050,12 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().InsertChatFamilyMessage(gomock.Any(), arg).Return(nil).AnyTimes()
 			check.Args(arg).Asserts(chat, policy.ActionUpdate).Returns()
 		},
+		"GetChatFileInfo": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			info := testutil.Fake(t, faker, forkdb.GetChatFileInfoRow{})
+			fdb.EXPECT().GetChatFileInfo(gomock.Any(), info.ID).Return(info, nil).AnyTimes()
+			db.EXPECT().GetAuthorizedChatsByChatFileID(gomock.Any(), info.ID, gomock.Any()).Return([]database.Chat{}, nil).AnyTimes()
+			check.Args(info.ID).Asserts(info, policy.ActionRead).Returns(info)
+		},
 		"InsertChatFileIfAbsent": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			arg := forkdb.InsertChatFileIfAbsentParams{ID: uuid.New(), OwnerID: uuid.New(), OrganizationID: uuid.New(), Name: "out.png", Mimetype: "image/png", Data: []byte("png")}
 			fdb.EXPECT().InsertChatFileIfAbsent(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()

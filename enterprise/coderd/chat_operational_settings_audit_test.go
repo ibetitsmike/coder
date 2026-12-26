@@ -43,6 +43,8 @@ type chatOperationalSettingAuditCase struct {
 func newChatOperationalSettingsAuditFixture(t *testing.T) chatOperationalSettingsAuditFixture {
 	t.Helper()
 
+	values := coderdtest.DeploymentValues(t)
+	values.Experiments = []string{string(codersdk.ExperimentForkChatStoredFiles)}
 	db, ps := dbtestutil.NewDB(t)
 	auditor := entaudit.NewAuditor(db, entaudit.DefaultFilter, backends.NewPostgres(db, true))
 	ownerClient, _ := coderdenttest.New(t, &coderdenttest.Options{
@@ -51,6 +53,8 @@ func newChatOperationalSettingsAuditFixture(t *testing.T) chatOperationalSetting
 			Database: db,
 			Pubsub:   ps,
 			Auditor:  auditor,
+
+			DeploymentValues: values,
 		},
 		LicenseOptions: &coderdenttest.LicenseOptions{
 			Features: license.Features{codersdk.FeatureAuditLog: 1},
@@ -196,6 +200,21 @@ func TestChatOperationalSettingsAudit(t *testing.T) {
 				return client.UpdateChatPersonalModelOverridesAdminSettings(ctx, codersdk.UpdateChatPersonalModelOverridesAdminSettingsRequest{
 					AllowUsers: allowUsers,
 				})
+			},
+		},
+		{
+			name:             "ForkStoredFiles",
+			key:              "agents_chat_stored_file_max_bytes",
+			diffField:        "fork_stored_file_max_bytes",
+			oldValue:         "1",
+			newValue:         "2",
+			effectiveDefault: strconv.Itoa(codersdk.DefaultForkChatStoredFileMaxBytes),
+			write: func(ctx context.Context, client *codersdk.ExperimentalClient, value string) error {
+				maxBytes, err := strconv.ParseInt(value, 10, 64)
+				if err != nil {
+					return err
+				}
+				return client.UpdateForkChatStoredFilesConfig(ctx, codersdk.ForkChatStoredFilesConfig{MaxBytes: maxBytes})
 			},
 		},
 	}

@@ -6594,6 +6594,13 @@ export const DefaultChatMaxSubagentDepth = 2;
  */
 export const DefaultChatWorkspaceTTL = 0;
 
+// From codersdk/fork_chat_stored_files.go
+/**
+ * DefaultForkChatStoredFileMaxBytes is the maximum size of a stored
+ * chat file when no admin has set one.
+ */
+export const DefaultForkChatStoredFileMaxBytes = 52428800;
+
 // From codersdk/externalauth.go
 export interface DeleteExternalAuthByIDResponse {
 	/**
@@ -7016,6 +7023,7 @@ export type Experiment =
 	| "fork-agent-definitions"
 	| "fork-chat-recall"
 	| "fork-chat-scratch"
+	| "fork-chat-stored-files"
 	| "fork-chat-todos"
 	| "fork-chat-wakeups"
 	| "fork-child-defaults"
@@ -7131,6 +7139,7 @@ export const Experiments: Experiment[] = [
 	"fork-agent-definitions",
 	"fork-chat-recall",
 	"fork-chat-scratch",
+	"fork-chat-stored-files",
 	"fork-chat-todos",
 	"fork-chat-wakeups",
 	"fork-child-defaults",
@@ -8369,6 +8378,26 @@ export interface ForkChatRecallSettings {
 	 * indexes every chat again.
 	 */
 	readonly embedding_model: string;
+}
+
+// From codersdk/fork_chat_stored_files.go
+/**
+ * ForkChatStoredFileMaxBytesCeiling is the highest maximum an admin can
+ * set. The server holds a whole upload in memory.
+ */
+export const ForkChatStoredFileMaxBytesCeiling = 104857600;
+
+// From codersdk/fork_chat_stored_files.go
+/**
+ * ForkChatStoredFilesConfig is the deployment setting for chat files that the
+ * model cannot read.
+ */
+export interface ForkChatStoredFilesConfig {
+	/**
+	 * MaxBytes is the maximum size of one file. It does not lower the 10 MiB
+	 * limit of files that the model can read.
+	 */
+	readonly max_bytes: number;
 }
 
 // From codersdk/fork_dashboard_guide.go

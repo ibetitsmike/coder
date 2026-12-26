@@ -11,6 +11,37 @@ import (
 	"github.com/google/uuid"
 )
 
+const getChatFileInfo = `-- name: GetChatFileInfo :one
+SELECT id, owner_id, organization_id, name, mimetype, octet_length(data)::bigint AS size_bytes
+FROM chat_files
+WHERE id = $1::uuid
+`
+
+type GetChatFileInfoRow struct {
+	ID             uuid.UUID `db:"id" json:"id"`
+	OwnerID        uuid.UUID `db:"owner_id" json:"owner_id"`
+	OrganizationID uuid.UUID `db:"organization_id" json:"organization_id"`
+	Name           string    `db:"name" json:"name"`
+	Mimetype       string    `db:"mimetype" json:"mimetype"`
+	SizeBytes      int64     `db:"size_bytes" json:"size_bytes"`
+}
+
+// Returns what describes a chat file. octet_length reads the stored length,
+// not the content.
+func (q *Queries) GetChatFileInfo(ctx context.Context, id uuid.UUID) (GetChatFileInfoRow, error) {
+	row := q.db.QueryRowContext(ctx, getChatFileInfo, id)
+	var i GetChatFileInfoRow
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.OrganizationID,
+		&i.Name,
+		&i.Mimetype,
+		&i.SizeBytes,
+	)
+	return i, err
+}
+
 const insertChatFileIfAbsent = `-- name: InsertChatFileIfAbsent :execrows
 INSERT INTO chat_files (id, owner_id, organization_id, name, mimetype, data)
 VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::text, $6::bytea)

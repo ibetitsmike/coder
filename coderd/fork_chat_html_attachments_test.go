@@ -124,10 +124,10 @@ func TestForkChatHTMLAttachment(t *testing.T) {
 		require.NotContains(t, res.header.Get("Content-Security-Policy"), "allow-same-origin")
 	})
 
-	t.Run("AcceptsHTMLMediaTypeAndHtmExtension", func(t *testing.T) {
+	t.Run("AcceptsHtmExtension", func(t *testing.T) {
 		t.Parallel()
 
-		fileID := insertForkHTMLChatFile(t, db, user, "PLAN.HTM", "text/html", page)
+		fileID := insertForkHTMLChatFile(t, db, user, "PLAN.HTM", "text/plain", page)
 
 		res := getForkHTMLAttachment(t, client, fileID.String())
 		require.Equal(t, http.StatusOK, res.status)
@@ -140,6 +140,7 @@ func TestForkChatHTMLAttachment(t *testing.T) {
 		for _, file := range []struct{ name, mimetype string }{
 			{"notes.txt", "text/plain"},
 			{"image.html", "image/png"},
+			{"upload.html", "text/html"},
 			{"drawing.svg", "image/svg+xml"},
 		} {
 			fileID := insertForkHTMLChatFile(t, db, user, file.name, file.mimetype, page)

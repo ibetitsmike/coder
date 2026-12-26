@@ -43,6 +43,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkChildMemory,
 	ExperimentForkProjectTemplates,
 	ExperimentForkCommandModelEnv,
+	ExperimentForkChatStoredFiles,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -201,6 +202,11 @@ const ExperimentForkProjectTemplates Experiment = "fork-project-templates"
 // ExperimentForkCommandModelEnv puts the model, the provider type and the
 // reasoning effort of a chat step in the environment of its commands.
 const ExperimentForkCommandModelEnv Experiment = "fork-command-model-env"
+
+// ExperimentForkChatStoredFiles lets the chat file upload accept files that
+// the model cannot read: other media types, and files over 10 MiB up to a
+// maximum that an admin sets.
+const ExperimentForkChatStoredFiles Experiment = "fork-chat-stored-files"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".

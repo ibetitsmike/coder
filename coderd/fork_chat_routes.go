@@ -90,6 +90,10 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 			httpmw.ExtractWorkspaceParam(api.Database),
 		).Get("/workspaces/{workspace}/active-chats", api.forkWorkspaceActiveChats)
 
+		storedFiles := r.With(httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkChatStoredFiles))
+		storedFiles.Get("/config/stored-files", api.forkChatStoredFilesConfig)
+		storedFiles.Put("/config/stored-files", api.putForkChatStoredFilesConfig)
+
 		dashboardGuide := r.With(
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkDashboardGuide),
 			httpmw.ExtractOrganizationParam(api.Database),

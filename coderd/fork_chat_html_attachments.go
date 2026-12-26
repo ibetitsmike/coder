@@ -57,18 +57,18 @@ func forkHTMLAttachmentHeaders(next http.Handler) http.Handler {
 
 // isForkHTMLAttachment reports whether a stored chat file is an HTML page.
 // The classifier stores HTML as text/plain, which the upstream file route
-// serves as a download, so the name decides.
+// serves as a download, so the name decides. A stored-only file, such as an
+// upload declared as text/html, is a download on every route.
 func isForkHTMLAttachment(chatFile database.ChatFile) bool {
+	if chatfiles.IsStoredOnly(chatFile.Mimetype, int64(len(chatFile.Data))) {
+		return false
+	}
 	switch strings.ToLower(filepath.Ext(chatFile.Name)) {
 	case ".html", ".htm":
 	default:
 		return false
 	}
-	switch chatfiles.BaseMediaType(chatFile.Mimetype) {
-	case "text/plain", "text/html":
-		return true
-	}
-	return false
+	return chatfiles.BaseMediaType(chatFile.Mimetype) == "text/plain"
 }
 
 // @Summary Get a chat HTML attachment for the sandboxed viewer
