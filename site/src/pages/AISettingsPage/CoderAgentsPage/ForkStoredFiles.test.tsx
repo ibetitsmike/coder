@@ -89,6 +89,7 @@ afterEach(() => {
 it.each([
 	["100", 100 * mib],
 	["0.5", mib / 2],
+	["50.0", 50 * mib],
 	[String(1 / mib), 1],
 ])("saves %s MiB in bytes", async (value, bytes) => {
 	const { put, queryClient } = renderSettings();
@@ -100,10 +101,10 @@ it.each([
 	await waitFor(() =>
 		expect(queryClient.getQueryData(queryKey)).toEqual({ max_bytes: bytes }),
 	);
-	expect(await field()).toHaveValue(value);
 	await waitFor(() =>
 		expect(screen.queryByRole("button", { name: "Save" })).toBeNull(),
 	);
+	expect(await field()).toHaveValue(String(bytes / mib));
 });
 
 it.each(["", "0", "-1", "100.1", "many"])("refuses %j", async (value) => {
@@ -128,9 +129,11 @@ it("takes a refetched value, but not over a draft", async () => {
 	const refetch = (max: number) =>
 		act(async () => {
 			queryClient.setQueryData(queryKey, { max_bytes: max * mib });
+			// The query client tells the form in a later task.
+			await new Promise((resolve) => setTimeout(resolve));
 		});
 	await refetch(30);
-	await waitFor(async () => expect(await field()).toHaveValue("30"));
+	expect(await field()).toHaveValue("30");
 	await enter("20");
 	await refetch(40);
 	expect(await field()).toHaveValue("20");
@@ -143,5 +146,6 @@ it.each([
 	const { get } = renderSettings(options);
 	await act(async () => {});
 	expect(screen.queryByText("Attached files")).toBeNull();
+	expect(screen.queryByRole("alert")).toBeNull();
 	expect(get).not.toHaveBeenCalled();
 });
