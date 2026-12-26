@@ -7062,6 +7062,7 @@ export type Experiment =
 	| "fork-versioned-parts"
 	| "fork-view-image"
 	| "fork-workflows"
+	| "fork-workspace-reuse"
 	| "mcp-server-http"
 	| "no_nats_pubsub"
 	| "notifications"
@@ -7178,6 +7179,7 @@ export const Experiments: Experiment[] = [
 	"fork-versioned-parts",
 	"fork-view-image",
 	"fork-workflows",
+	"fork-workspace-reuse",
 	"mcp-server-http",
 	"no_nats_pubsub",
 	"notifications",
