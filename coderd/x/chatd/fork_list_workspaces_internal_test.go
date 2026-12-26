@@ -33,6 +33,7 @@ type listWorkspacesFixture struct {
 	*isolationFixture
 	sharer database.User
 	base   database.Template
+	turn   forkToolsOption
 }
 
 func newListWorkspacesFixture(t *testing.T) listWorkspacesFixture {

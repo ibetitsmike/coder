@@ -85,6 +85,12 @@ func TestForkWorkspaceReuseOptOut(t *testing.T) {
 			}
 			workspace := f.workspace(t, "box", seed)
 
+			var mu sync.Mutex
+			var selected uuid.UUID
+			f.turn = forkToolsOption{workspaceMu: &mu, selectWorkspace: func(chat database.Chat) {
+				require.False(t, mu.TryLock(), "create_workspace waits")
+				selected = chat.WorkspaceID.UUID
+			}}
 			// The second call is the first one again after a restart.
 			for range 2 {
 				resp := f.request(t, chat, workspace.ID.String(), owner+"/box")
@@ -93,6 +99,8 @@ func TestForkWorkspaceReuseOptOut(t *testing.T) {
 				bound, waits, _ := f.state(t, chat)
 				require.Equal(t, !tc.asks, bound.UUID == workspace.ID)
 				require.Equal(t, tc.asks, waits)
+				require.Equal(t, !tc.asks, selected == workspace.ID)
+				require.False(t, forkWorkspaceAttached("propose_plan", json.RawMessage(resp.Content)), "only this tool")
 			}
 		})
 	}

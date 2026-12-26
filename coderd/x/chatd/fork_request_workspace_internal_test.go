@@ -31,7 +31,7 @@ import (
 func (f listWorkspacesFixture) request(t *testing.T, chat database.Chat, id, name string) fantasy.ToolResponse {
 	input, err := json.Marshal(requestWorkspaceArgs{WorkspaceID: id, Name: name})
 	require.NoError(t, err)
-	resp, err := f.server.requestWorkspaceTool(chat, forkToolsOption{}).Run(chatdTestContext(t), fantasy.ToolCall{ID: "call-1", Input: string(input)})
+	resp, err := f.server.requestWorkspaceTool(chat, f.turn).Run(chatdTestContext(t), fantasy.ToolCall{ID: "call-1", Input: string(input)})
 	require.NoError(t, err)
 	return resp
 }

@@ -76,7 +76,7 @@ func (p *Server) skipWorkspaceConfirmation(ctx context.Context, chat database.Ch
 // message without an origin, as with fork-versioned-parts off, does not count.
 func forkUserStartedTurn(messages []database.ChatMessage) (bool, error) {
 	index := lastUserPromptIndex(messages)
-	if index < 0 || messages[index].AutomationID.Valid {
+	if index < 0 {
 		return false, nil
 	}
 	parts, err := chatprompt.ParseContent(messages[index])
@@ -102,9 +102,6 @@ func (p *Server) attachWorkspace(ctx context.Context, chatID uuid.UUID, workspac
 		chat, err := tx.GetChatByIDForUpdate(ctx, chatID)
 		if err != nil {
 			return err
-		}
-		if chat.Archived {
-			return ErrWorkspaceRequestRefused
 		}
 		updated, err = p.bindRequestedWorkspace(ctx, tx, chat, workspace)
 		return err
