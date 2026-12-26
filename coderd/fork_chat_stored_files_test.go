@@ -43,7 +43,11 @@ func (forkStoredFilesStore) ForkWrap(s forkdb.Store) forkdb.Store { return s }
 func (s forkStoredFilesStore) InsertChatFile(ctx context.Context, arg database.InsertChatFileParams) (database.InsertChatFileRow, error) {
 	if len(arg.Data) > codersdk.MaxChatFileSizeBytes {
 		s.inserting <- struct{}{}
-		<-s.release
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return database.InsertChatFileRow{}, ctx.Err()
+		}
 	}
 	return s.Store.InsertChatFile(ctx, arg)
 }
