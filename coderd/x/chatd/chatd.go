@@ -205,6 +205,7 @@ type Server struct {
 
 	aibridgeTransportFactory *atomic.Pointer[aibridge.TransportFactory]
 	experiments              codersdk.Experiments
+	creationGuard            *forkCreationGuard
 	// automationsEnabled reports whether chat automations run for an
 	// owner. Nil means that no automation runs.
 	automationsEnabled func(ctx context.Context, ownerID uuid.UUID) bool
@@ -1479,6 +1480,7 @@ func New(ps pubsub.Pubsub, cfg Config) (*Server, error) {
 		},
 		aibridgeTransportFactory: cfg.AIBridgeTransportFactory,
 		experiments:              cfg.Experiments,
+		creationGuard:            newForkCreationGuard(cfg.Experiments, cfg.PrometheusRegistry),
 		automationsEnabled:       cfg.AutomationsEnabled,
 		accessURL:                cfg.AccessURL,
 		inFlightChatStaleAfter:   inFlightChatStaleAfter,

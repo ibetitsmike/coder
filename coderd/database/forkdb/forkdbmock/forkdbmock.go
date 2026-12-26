@@ -981,6 +981,21 @@ func (mr *MockStoreMockRecorder) GetChatClientPendingMarker(ctx, arg any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatClientPendingMarker", reflect.TypeOf((*MockStore)(nil).GetChatClientPendingMarker), ctx, arg)
 }
 
+// GetChatCreationLimitHit mocks base method.
+func (m *MockStore) GetChatCreationLimitHit(ctx context.Context, arg forkdb.GetChatCreationLimitHitParams) (forkdb.GetChatCreationLimitHitRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatCreationLimitHit", ctx, arg)
+	ret0, _ := ret[0].(forkdb.GetChatCreationLimitHitRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatCreationLimitHit indicates an expected call of GetChatCreationLimitHit.
+func (mr *MockStoreMockRecorder) GetChatCreationLimitHit(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatCreationLimitHit", reflect.TypeOf((*MockStore)(nil).GetChatCreationLimitHit), ctx, arg)
+}
+
 // GetChatFamilyMessageRecipient mocks base method.
 func (m *MockStore) GetChatFamilyMessageRecipient(ctx context.Context, arg forkdb.GetChatFamilyMessageRecipientParams) (uuid.UUID, error) {
 	m.ctrl.T.Helper()
