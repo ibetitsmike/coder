@@ -92,6 +92,8 @@ func TestForkChatCreationLimits(t *testing.T) {
 			require.NoError(t, f.sqlDB.QueryRowContext(chatdTestContext(t), `SELECT created_at FROM chats WHERE id = $1`, oldest.ID).Scan(&oldest.CreatedAt))
 			require.Contains(t, text, "This chat and its subagents created 2 chats in the last hour, the most allowed. The next one is possible at "+
 				oldest.CreatedAt.UTC().Truncate(time.Minute).Add(61*time.Minute).Format("15:04")+" UTC.")
+			// With nested subagents, the parent is a child here.
+			f.requireRefused(t, parent, creationScopeRootChat, 2)
 
 			// Another family of the user has its own count.
 			f.mustSpawn(t, f.otherRoot(t, f.root.OwnerID))
