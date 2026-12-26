@@ -39,6 +39,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkChatRecall,
 	ExperimentForkChildDefaults,
 	ExperimentForkSpawnFailures,
+	ExperimentForkProjectTemplates,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -180,6 +181,10 @@ const ExperimentForkChildDefaults Experiment = "fork-child-defaults"
 // ExperimentForkSpawnFailures makes a failed spawn_agent call return JSON with
 // a code, whether a retry can succeed and the next step, instead of a text.
 const ExperimentForkSpawnFailures Experiment = "fork-spawn-failures"
+
+// ExperimentForkProjectTemplates applies the template limit and the default
+// template of a chat project to the workspaces that its chats create.
+const ExperimentForkProjectTemplates Experiment = "fork-project-templates"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".

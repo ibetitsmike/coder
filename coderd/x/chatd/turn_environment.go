@@ -2667,13 +2667,15 @@ func (p *Server) appendRootChatTools(
 			OwnerID: opts.chat.OwnerID,
 			Logger:  p.logger,
 			Clock:   p.clock,
+
+			ForkTemplatePolicy: p.forkTemplatePolicy(opts.chat),
 		}),
 		chattool.ReadTemplate(p.db, opts.chat.OrganizationID, chattool.ReadTemplateOptions{
 			OwnerID:          opts.chat.OwnerID,
 			RenderParameters: p.renderTemplateParametersFn,
 			Logger:           p.logger,
 		}),
-		chattool.CreateWorkspace(p.db, opts.chat.OrganizationID, opts.chat.ID, chattool.CreateWorkspaceOptions{
+		chattool.WithForkTemplatePolicy(chattool.CreateWorkspace(p.db, opts.chat.OrganizationID, opts.chat.ID, chattool.CreateWorkspaceOptions{
 			OwnerID:                        opts.chat.OwnerID,
 			CreateFn:                       p.createWorkspaceFn,
 			AgentConnFn:                    chattool.AgentConnFunc(p.agentConnFn),
@@ -2681,7 +2683,7 @@ func (p *Server) appendRootChatTools(
 			WorkspaceMu:                    opts.workspaceMu,
 			OnChatUpdated:                  onChatUpdated,
 			Logger:                         p.logger,
-		}),
+		}), p.forkTemplatePolicy(opts.chat)),
 		chattool.StartWorkspace(p.db, opts.chat.ID, chattool.StartWorkspaceOptions{
 			OwnerID:       opts.chat.OwnerID,
 			BuildFn:       p.buildWorkspaceFn,

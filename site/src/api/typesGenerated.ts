@@ -7011,6 +7011,7 @@ export type Experiment =
 	| "fork-nested-subagents"
 	| "fork-pinned-skills"
 	| "fork-plugin-packs"
+	| "fork-project-templates"
 	| "fork-sandbox-provisioner"
 	| "fork-secret-warnings"
 	| "fork-spawn-failures"
@@ -7122,6 +7123,7 @@ export const Experiments: Experiment[] = [
 	"fork-nested-subagents",
 	"fork-pinned-skills",
 	"fork-plugin-packs",
+	"fork-project-templates",
 	"fork-sandbox-provisioner",
 	"fork-secret-warnings",
 	"fork-spawn-failures",

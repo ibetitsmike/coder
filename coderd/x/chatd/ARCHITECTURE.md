@@ -366,6 +366,8 @@ Project instructions are optional context injected into all chats in a project. 
 
 Project skills are the project's enabled skills, which every chat in the project gets as a project skill source alongside personal, organization, and workspace skills. Each turn checks ChatProjectUsableBy once for the chat owner, and that one result gates both project instructions and skills, so a chat gets both or neither. Skills are then read as chatd, so role grants do not count. Subagents use the root chat's project. If loading fails, the turn continues without them.
 
+Project templates are the limit and the default template that a project sets for the workspaces of its chats, behind the fork-project-templates experiment. `forkTemplatePolicy` reads them on every call of `list_templates` and `create_workspace`, with the templates as the chat owner sees them, so a changed setting or a lost permission applies at once. A `ForkTemplatePolicy` refuses a template outside the limit, uses the default when the call names no template, and asks for a reason for any other one. The two tools carry the policy themselves, so a call through `bash` cannot go around it. `spawn_agent` with `isolation: workspace` checks only the limit, because it copies the parent's template and the model does not choose one. A failed read refuses the call, and an owner who lost access to the project keeps its limit but sees none of its templates.
+
 If the distinction isn't completely clear to you at this point, don't worry. It should become clearer as you learn more about the core state machine.
 
 ## Execution states
