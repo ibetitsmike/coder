@@ -107,9 +107,10 @@ func (p *Server) createSubagentWorkspace(ctx context.Context, child database.Cha
 	if err != nil {
 		return database.Chat{}, xerrors.Errorf("marshal workspace request: %w", err)
 	}
+	var limited error
 	tool := chattool.CreateWorkspace(p.db, child.OrganizationID, child.ID, chattool.CreateWorkspaceOptions{
 		OwnerID:                        child.OwnerID,
-		CreateFn:                       p.createWorkspaceFn,
+		CreateFn:                       catchCreationLimit(p.createWorkspaceFn, &limited),
 		AgentConnFn:                    chattool.AgentConnFunc(p.agentConnFn),
 		AgentInactiveDisconnectTimeout: p.agentInactiveDisconnectTimeout,
 		Logger:                         p.logger,
@@ -117,6 +118,9 @@ func (p *Server) createSubagentWorkspace(ctx context.Context, child database.Cha
 	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: child.ID.String(), Name: tool.Info().Name, Input: string(input)})
 	if err != nil {
 		return database.Chat{}, forkSpawnFailure(spawnWorkspaceUnavailable, "isolation", nil, xerrors.Errorf("create the child's workspace: %w", err))
+	}
+	if limited != nil {
+		return database.Chat{}, limited
 	}
 	// create_workspace reports most failures as a JSON result, not as an
 	// error response. It also reports a created workspace whose agent is

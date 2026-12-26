@@ -302,6 +302,8 @@ type Querier interface {
 	// Lists the prompts of every wake-up of a chat. A message that starts with one
 	// was sent by the server, not typed by the user.
 	GetChatWakeupPromptsByChatID(ctx context.Context, chatID uuid.UUID) ([]string, error)
+	// Is GetChatCreationLimitHit for the workspaces that chats create.
+	GetChatWorkspaceCreationLimitHit(ctx context.Context, arg GetChatWorkspaceCreationLimitHitParams) (GetChatWorkspaceCreationLimitHitRow, error)
 	// Returns the descendants of the given chats up to max_depth levels below
 	// them (at most 64) in one statement, with the row
 	// shape of upstream's GetChildChatsByParentIDs, optionally filtered by
@@ -439,6 +441,9 @@ type Querier interface {
 	// The chat and organization come from the wake-up. Returns no row when the
 	// wake-up is gone.
 	InsertChatWakeupWatch(ctx context.Context, arg InsertChatWakeupWatchParams) (ChatWakeupWatch, error)
+	// Records a workspace that a chat creates, and deletes the owner's records
+	// that are older than a day.
+	InsertChatWorkspaceCreation(ctx context.Context, arg InsertChatWorkspaceCreationParams) error
 	InsertOrganizationAgentDefinition(ctx context.Context, arg InsertOrganizationAgentDefinitionParams) (AgentDefinition, error)
 	InsertOrganizationSavedWorkflow(ctx context.Context, arg InsertOrganizationSavedWorkflowParams) (SavedWorkflow, error)
 	InsertPlugin(ctx context.Context, arg InsertPluginParams) (Plugin, error)

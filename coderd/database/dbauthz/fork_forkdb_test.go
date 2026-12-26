@@ -69,6 +69,17 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().GetChatCreationLimitHit(gomock.Any(), arg).Return(row, nil).AnyTimes()
 			check.Args(arg).Asserts(rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID), policy.ActionRead).Returns(row)
 		},
+		"GetChatWorkspaceCreationLimitHit": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			arg := testutil.Fake(t, faker, forkdb.GetChatWorkspaceCreationLimitHitParams{})
+			row := testutil.Fake(t, faker, forkdb.GetChatWorkspaceCreationLimitHitRow{})
+			fdb.EXPECT().GetChatWorkspaceCreationLimitHit(gomock.Any(), arg).Return(row, nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID), policy.ActionRead).Returns(row)
+		},
+		"InsertChatWorkspaceCreation": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			arg := testutil.Fake(t, faker, forkdb.InsertChatWorkspaceCreationParams{})
+			fdb.EXPECT().InsertChatWorkspaceCreation(gomock.Any(), arg).Return(nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID), policy.ActionUpdate).Returns()
+		},
 		"CountLiveSubagentsInFamily": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
