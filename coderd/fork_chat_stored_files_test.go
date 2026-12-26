@@ -191,7 +191,8 @@ func TestForkChatStoredFilesConfig(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
 	auditor := audit.NewMock()
-	client, user := newForkStoredFilesClient(t, &coderdtest.Options{Auditor: auditor}, codersdk.ExperimentForkChatStoredFiles)
+	db, ps := dbtestutil.NewDB(t)
+	client, user := newForkStoredFilesClient(t, &coderdtest.Options{Database: db, Pubsub: ps, Auditor: auditor}, codersdk.ExperimentForkChatStoredFiles)
 	member, _ := coderdtest.CreateAnotherUser(t, client.Client, user.OrganizationID)
 	requireMax := func(want int64) {
 		t.Helper()
@@ -211,6 +212,12 @@ func TestForkChatStoredFilesConfig(t *testing.T) {
 		requireSDKError(t, client.UpdateForkChatStoredFilesConfig(ctx, codersdk.ForkChatStoredFilesConfig{MaxBytes: invalid}), http.StatusBadRequest)
 	}
 	requireSDKError(t, member.UpdateForkChatStoredFilesConfig(ctx, codersdk.ForkChatStoredFilesConfig{MaxBytes: 1}), http.StatusForbidden)
+	requireMax(100 << 20)
+
+	// A value over the ceiling that is already in the database is capped.
+	require.NoError(t, db.UpsertRuntimeConfig(dbauthz.AsSystemRestricted(ctx), database.UpsertRuntimeConfigParams{
+		Key: "agents_chat_stored_file_max_bytes", Value: "209715200",
+	}))
 	requireMax(100 << 20)
 }
 
@@ -240,6 +247,17 @@ func TestForkChatStoredFilesLarge(t *testing.T) {
 	close(store.release)
 	for range 2 {
 		require.NoError(t, testutil.RequireReceive(ctx, t, errs))
+	}
+
+	// Failed uploads free their slots too. These bodies never end, so the
+	// server must stop at the maximum.
+	require.NoError(t, client.UpdateForkChatStoredFilesConfig(ctx, codersdk.ForkChatStoredFilesConfig{MaxBytes: 11 << 20}))
+	for range 2 {
+		pr, pw := io.Pipe()
+		defer pw.Close()
+		go func() { _, _ = pw.Write(make([]byte, 12<<20)) }()
+		_, err := client.UploadChatFile(ctx, user.OrganizationID, "text/plain", "large.txt", pr)
+		requireSDKError(t, err, http.StatusRequestEntityTooLarge)
 	}
 	large, err := upload()
 	require.NoError(t, err)
