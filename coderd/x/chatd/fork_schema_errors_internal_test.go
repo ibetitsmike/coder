@@ -86,6 +86,8 @@ func TestForkSchemaErrorText(t *testing.T) {
 		{"UnionKind", `{"prompt":"x","agent":{"id":"sk-live-4242"}}`, "agent.id must be one of claude, codex"},
 		{"UnionBranch", `{"prompt":"x","agent":{"id":"codex","model":4242}}`, "agent.model must be a string"},
 		{"UnionAlternatives", `{"prompt":"x","either":{}}`, "either.text is required, or either.secret is required"},
+		// A branch does not list every allowed field, so it gives no hint.
+		{"UnionAllowedField", `{"prompt":"x","either":{"other":1}}`, "either.text is required, or either.secret is required"},
 		// The walk does not know pattern, so the text names no field.
 		{"NoFault", `{"prompt":"x","odd":"sk-live-4242"}`, ""},
 	} {
@@ -151,7 +153,9 @@ func TestForkSchemaErrorTextLargeArray(t *testing.T) {
 			"edits[199999].id must be one of a, b, c, d",
 		},
 		{
-			"UnionOfArrays", map[string]any{"anyOf": []any{array(kind("a")), array(union)}}, wrong,
+			"UnionOfArrays",
+			map[string]any{"anyOf": []any{array(kind("a")), array(union)}},
+			wrong,
 			"edits matches none of its accepted forms",
 		},
 	} {
