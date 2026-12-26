@@ -3,13 +3,15 @@ package chatd
 // This file is fork code for issue #604. Behind fork-mcp-availability a user
 // can send a message without some of the chat's MCP servers. The message
 // stores the server IDs, so every step of the turn it starts leaves them
-// out, and the next message has them again.
+// out, and the next message has them again. The turn passes the IDs on to
+// the summary of a compaction and to the messages it sends to child agents.
 
 import (
 	"context"
 	"slices"
 
 	"github.com/google/uuid"
+	"golang.org/x/xerrors"
 
 	aidmcp "github.com/coder/coder/v2/aibridge/mcp"
 	"github.com/coder/coder/v2/coderd/database"
@@ -37,6 +39,10 @@ func (p *Server) ForkWithSkippedMCPServers(ctx context.Context, ids []uuid.UUID)
 // server, where forkSkipMCPServers fills it.
 func forkAddMCPSkips(ctx context.Context, parts []codersdk.ChatMessagePart) []codersdk.ChatMessagePart {
 	ids, _ := ctx.Value(forkSkippedMCPServersKey{}).([]uuid.UUID)
+	return forkAppendMCPSkips(parts, ids)
+}
+
+func forkAppendMCPSkips(parts []codersdk.ChatMessagePart, ids []uuid.UUID) []codersdk.ChatMessagePart {
 	for _, id := range ids {
 		parts = append(parts, codersdk.ChatMessagePart{
 			Type:              codersdk.ChatMessagePartTypeHookContext,
@@ -46,12 +52,97 @@ func forkAddMCPSkips(ctx context.Context, parts []codersdk.ChatMessagePart) []co
 	return parts
 }
 
-// forkSkipMCPServers drops the servers that the latest user prompt of rows
+func forkIsMCPSkip(part codersdk.ChatMessagePart) bool {
+	return part.Type == codersdk.ChatMessagePartTypeHookContext && part.MCPServerConfigID.Valid
+}
+
+// forkMCPSkipIndex returns the index of the row that holds the skip parts of
+// the current turn: the latest user prompt or, when a compaction folded it
+// into a summary, that summary. It returns -1 without either.
+func forkMCPSkipIndex(rows []database.ChatMessage) int {
+	if index := lastUserPromptIndex(rows); index >= 0 {
+		return index
+	}
+	return slices.IndexFunc(rows, func(row database.ChatMessage) bool {
+		return row.Compressed && row.Role == database.ChatMessageRoleUser
+	})
+}
+
+// forkWithTurnMCPSkips returns ctx marked so that a message the current turn
+// of chatID sends to a child agent leaves out the same servers.
+func (p *Server) forkWithTurnMCPSkips(ctx context.Context, chatID uuid.UUID) (context.Context, error) {
+	if !p.experiments.Enabled(codersdk.ExperimentForkMCPAvailability) {
+		return ctx, nil
+	}
+	rows, err := p.db.GetChatMessagesForPromptByChatID(ctx, chatID)
+	if err != nil {
+		return nil, xerrors.Errorf("load prompt for MCP skips: %w", err)
+	}
+	ids, err := forkTurnMCPSkips(rows)
+	if err != nil {
+		return nil, err
+	}
+	return p.ForkWithSkippedMCPServers(ctx, ids), nil
+}
+
+// forkTurnMCPSkips returns the IDs of the skip parts of the current turn.
+func forkTurnMCPSkips(rows []database.ChatMessage) ([]uuid.UUID, error) {
+	index := forkMCPSkipIndex(rows)
+	if index < 0 {
+		return nil, nil
+	}
+	parts, err := chatprompt.ParseContent(rows[index])
+	if err != nil {
+		return nil, xerrors.Errorf("parse MCP skips: %w", err)
+	}
+	var ids []uuid.UUID
+	for _, part := range parts {
+		if forkIsMCPSkip(part) {
+			ids = append(ids, part.MCPServerConfigID.UUID)
+		}
+	}
+	return ids, nil
+}
+
+// forkBuildCompactionMessages builds the rows of a compaction of rows. The
+// summary row gets the skip parts of the current turn. The copies of waiting
+// user messages lose theirs, which hold a note that is true only in this
+// turn.
+func forkBuildCompactionMessages(rows []database.ChatMessage, input buildCompactionMessagesInput) (compactionMessagesForCommit, error) {
+	out, err := buildCompactionMessages(input)
+	if err != nil {
+		return out, err
+	}
+	ids, err := forkTurnMCPSkips(rows)
+	if err != nil || len(ids) == 0 {
+		return out, err
+	}
+	for i := range out.Messages {
+		msg := &out.Messages[i]
+		if msg.Role != database.ChatMessageRoleUser {
+			continue
+		}
+		parts, err := chatprompt.ParseContent(database.ChatMessage{Role: msg.Role, Content: msg.Content, ContentVersion: msg.ContentVersion})
+		if err != nil {
+			return out, xerrors.Errorf("parse compaction row for MCP skips: %w", err)
+		}
+		parts = slices.DeleteFunc(parts, forkIsMCPSkip)
+		if msg.Compressed {
+			parts = forkAppendMCPSkips(parts, ids)
+		}
+		if msg.Content, err = chatprompt.MarshalParts(parts); err != nil {
+			return out, xerrors.Errorf("marshal compaction row with MCP skips: %w", err)
+		}
+	}
+	return out, nil
+}
+
+// forkSkipMCPServers drops the servers that the current turn of rows
 // leaves out from configs, the enabled servers of the step, except those an
 // admin requires. It returns the dropped servers, and rows with the note for
-// the model in that prompt. It does not modify configs or rows.
+// the model in the row that holds the skips. It does not modify configs or rows.
 func (p *Server) forkSkipMCPServers(configs []database.MCPServerConfig, rows []database.ChatMessage) ([]database.MCPServerConfig, []database.ChatMessage, forkUnavailableMCPServers) {
-	index := lastUserPromptIndex(rows)
+	index := forkMCPSkipIndex(rows)
 	if index < 0 || len(configs) == 0 || !p.experiments.Enabled(codersdk.ExperimentForkMCPAvailability) {
 		return configs, rows, nil
 	}
@@ -63,7 +154,7 @@ func (p *Server) forkSkipMCPServers(configs []database.MCPServerConfig, rows []d
 	kept := slices.Clone(configs)
 	var skipped forkUnavailableMCPServers
 	for i, part := range parts {
-		if part.Type != codersdk.ChatMessagePartTypeHookContext || !part.MCPServerConfigID.Valid {
+		if !forkIsMCPSkip(part) {
 			continue
 		}
 		at := slices.IndexFunc(kept, func(cfg database.MCPServerConfig) bool {
@@ -73,7 +164,7 @@ func (p *Server) forkSkipMCPServers(configs []database.MCPServerConfig, rows []d
 			continue
 		}
 		name := "`" + forkMCPServerLabel(kept[at]) + "`"
-		parts[i].Text = "The user sent this message without the MCP server " + name + ", so its tools are not available while you answer it."
+		parts[i].Text = "The user left the MCP server " + name + " out of the current turn, so its tools are not available until the next user message."
 		skipped = append(skipped, forkUnavailableMCPServer{
 			slug: aidmcp.SanitizeToolName(kept[at].Slug),
 			text: name + ": the user left it out for this message.",

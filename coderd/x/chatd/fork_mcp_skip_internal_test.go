@@ -36,4 +36,8 @@ func TestForkSkipMCPServersDottedSlug(t *testing.T) {
 	kept, _, skipped = (&Server{}).forkSkipMCPServers([]database.MCPServerConfig{cfg}, rows)
 	require.Len(t, kept, 1)
 	require.Empty(t, skipped)
+
+	// A spawn reads no rows then: this server has no store.
+	_, err = (&Server{}).forkWithTurnMCPSkips(ctx, uuid.New())
+	require.NoError(t, err)
 }
