@@ -447,6 +447,11 @@ func (f forkQueryMetricsStore) GetChatReportMessages(ctx context.Context, arg fo
 	return f.s.GetChatReportMessages(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetChatIDsByMCPServerConfigID(ctx context.Context, mcpServerConfigID uuid.UUID) ([]uuid.UUID, error) {
+	defer f.observe(ctx, "GetChatIDsByMCPServerConfigID", time.Now())
+	return f.s.GetChatIDsByMCPServerConfigID(ctx, mcpServerConfigID)
+}
+
 func (f forkQueryMetricsStore) GetChatSubtreeIDs(ctx context.Context, rootID uuid.UUID) ([]forkdb.GetChatSubtreeIDsRow, error) {
 	defer f.observe(ctx, "GetChatSubtreeIDs", time.Now())
 	return f.s.GetChatSubtreeIDs(ctx, rootID)
