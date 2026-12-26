@@ -75,6 +75,7 @@ var forkToolDeclarations = map[string]forkToolDeclaration{
 	"attach_file":          {replay: forkReplayCallID, ordering: forkOrderConcurrent},
 	"ask_user_question":    {replay: forkReplayIdempotent, ordering: forkOrderConcurrent},
 	"list_templates":       {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
+	listWorkspacesToolName: {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"read_template":        {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"create_workspace":     {replay: forkReplayIdempotent, ordering: forkOrderConcurrent},
 	"start_workspace":      {replay: forkReplayIdempotent, ordering: forkOrderConcurrent},

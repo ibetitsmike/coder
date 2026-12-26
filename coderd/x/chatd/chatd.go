@@ -1370,7 +1370,7 @@ type Config struct {
 	Limits Limits
 	// ForkPullRequestActivity reads pull request activity as a chat owner for wait_for_events.
 	ForkPullRequestActivity ForkPullRequestActivityFunc
-	// ForkAuthorizeWorkspaceUpload is the permission check of save_chat_file, for the actor of the context.
+	// ForkAuthorizeWorkspaceUpload is the SSH check of save_chat_file and list_workspaces, for the actor of the context.
 	ForkAuthorizeWorkspaceUpload func(context.Context, database.Workspace) bool
 	// ForkCLITools gives ordinary chats bash and attach_file and runs other tools as coder tool commands (fork #729).
 	// Production always sets it. The chatd unit tests of the flat handlers leave it off. The removal PR of #729 deletes it.

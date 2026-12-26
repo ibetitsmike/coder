@@ -191,7 +191,8 @@ func forkStoredChatFilePart(ctx context.Context, db database.Store, id uuid.UUID
 }
 
 // forkAuthorizeWorkspaceUpload reports whether the actor of ctx may write a
-// file into workspace. The direct upload and save_chat_file share it.
+// file into workspace. The direct upload, save_chat_file and list_workspaces
+// share it.
 func (api *API) forkAuthorizeWorkspaceUpload(ctx context.Context, workspace database.Workspace) bool {
 	return api.HTTPAuth.AuthorizeContext(ctx, policy.ActionSSH, workspace)
 }

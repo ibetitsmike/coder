@@ -165,6 +165,9 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 	if p.experiments.Enabled(codersdk.ExperimentForkChatStoredFiles) && opt.getBinding != nil {
 		tools = append(tools, p.saveChatFileTool(chat.ID, opt.getBinding))
 	}
+	if p.experiments.Enabled(codersdk.ExperimentForkWorkspaceReuse) && !chat.ParentChatID.Valid && !isExploreSubagentMode(chat.Mode) {
+		tools = append(tools, p.listWorkspacesTool(chat))
+	}
 	if p.experiments.Enabled(codersdk.ExperimentForkSubagentIsolation) {
 		tools = p.withForkSpawnIsolation(tools, chat)
 		tools = p.withForkIsolationReport(tools, chat)

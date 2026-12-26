@@ -281,6 +281,7 @@ const WHOLE_CALL_TOOLS: ReadonlySet<string> = new Set([
 	"list_agents",
 	"list_family_chats",
 	"list_workflows",
+	"list_workspaces",
 	"manage_automations",
 	"message_agent",
 	"message_family_chat",
