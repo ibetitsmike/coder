@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
@@ -850,6 +851,31 @@ func (f *forkQuerier) InsertChatFamilyMessage(ctx context.Context, arg forkdb.In
 		return err
 	}
 	return f.db.InsertChatFamilyMessage(ctx, arg)
+}
+
+// GetChatFileInfo authorizes like upstream's GetChatFileByID: a read of the
+// file, or of a chat that the file is linked to.
+func (f *forkQuerier) GetChatFileInfo(ctx context.Context, id uuid.UUID) (forkdb.GetChatFileInfoRow, error) {
+	info, err := f.db.GetChatFileInfo(ctx, id)
+	if err != nil {
+		return forkdb.GetChatFileInfoRow{}, err
+	}
+	fileErr := f.q.authorizeContext(ctx, policy.ActionRead, info)
+	if fileErr == nil {
+		return info, nil
+	}
+	prepared, err := prepareSQLFilter(ctx, f.q.auth, policy.ActionRead, rbac.ResourceChat.Type)
+	if err != nil {
+		return forkdb.GetChatFileInfoRow{}, xerrors.Errorf("(dev error) prepare sql filter: %w", err)
+	}
+	chats, err := f.q.db.GetAuthorizedChatsByChatFileID(ctx, id, prepared)
+	if err != nil {
+		return forkdb.GetChatFileInfoRow{}, err
+	}
+	if len(chats) == 0 {
+		return forkdb.GetChatFileInfoRow{}, fileErr
+	}
+	return info, nil
 }
 
 // InsertChatFileIfAbsent authorizes as a create of a chat of the file owner

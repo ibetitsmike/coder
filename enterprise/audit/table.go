@@ -696,6 +696,7 @@ var auditableResourcesTypes = map[any]map[string]Action{
 		"workspace_ttl":                    ActionTrack,
 		"debug_logging_allow_users":        ActionTrack,
 		"personal_model_overrides_enabled": ActionTrack,
+		"fork_stored_file_max_bytes":       ActionTrack,
 	},
 	&database.ExperimentRule{}: {
 		"id":         ActionIgnore, // Derived from the experiment name.

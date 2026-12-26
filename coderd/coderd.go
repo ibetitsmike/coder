@@ -2354,6 +2354,8 @@ type API struct {
 	// forkPush sends chat pushes over APNs. It is nil unless the
 	// fork-apns-push experiment and the APNs key are set.
 	forkPush *forkPushDispatcher
+	// forkLargeChatUploads counts the large chat file uploads in progress.
+	forkLargeChatUploads atomic.Int32
 	// previewHosts is how this server hosts agent-authored previews. It is
 	// nil when previewsUnavailable says why not.
 	previewHosts        *previewhost.Hosts

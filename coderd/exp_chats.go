@@ -6052,6 +6052,8 @@ func (s chatOperationalSetting) defaultValue() string {
 	case chatOperationalSettingDebugLoggingAllowUsers,
 		chatOperationalSettingPersonalModelOverridesEnabled:
 		return "false"
+	case forkChatOperationalSettingStoredFileMaxBytes:
+		return strconv.Itoa(codersdk.DefaultForkChatStoredFileMaxBytes)
 	default:
 		panic(fmt.Sprintf("unknown chat operational setting %q", s))
 	}
@@ -6072,6 +6074,8 @@ func (s chatOperationalSetting) auditValue(value string, id uuid.UUID) database.
 		settings.DebugLoggingAllowUsers = value
 	case chatOperationalSettingPersonalModelOverridesEnabled:
 		settings.PersonalModelOverridesEnabled = value
+	case forkChatOperationalSettingStoredFileMaxBytes:
+		settings.ForkStoredFileMaxBytes = value
 	default:
 		panic(fmt.Sprintf("unknown chat operational setting %q", s))
 	}
@@ -7212,6 +7216,9 @@ func (api *API) postChatFile(rw http.ResponseWriter, r *http.Request) {
 		httpapi.Forbidden(rw)
 		return
 	}
+	if api.forkPostStoredChatFile(rw, r, orgID) { // Fork: see fork_chat_stored_files.go.
+		return
+	}
 
 	contentType := r.Header.Get("Content-Type")
 	if contentType == "" {
@@ -7493,7 +7500,7 @@ func serveChatFile(rw http.ResponseWriter, r *http.Request, chatFile database.Ch
 	// Set before ServeContent so it never sniffs the type from the body.
 	rw.Header().Set("Content-Type", chatFile.Mimetype)
 	disposition := "attachment"
-	if chatfiles.IsInlineRenderableStoredMediaType(chatFile.Mimetype) {
+	if chatfiles.IsInlineRenderableStoredMediaType(chatFile.Mimetype) && !chatfiles.IsStoredOnly(chatFile.Mimetype, int64(len(chatFile.Data))) {
 		disposition = "inline"
 	}
 	if chatFile.Name != "" {
@@ -8000,6 +8007,9 @@ func createChatInputFromParts(
 					Message: "Invalid input part.",
 					Detail:  fmt.Sprintf("%s[%d].file_id is required for file parts.", fieldName, i),
 				}
+			}
+			if refused := forkRefuseStoredChatFile(ctx, db, part.FileID, fmt.Sprintf("%s[%d]", fieldName, i)); refused != nil {
+				return nil, nil, refused
 			}
 			// Validate that the file exists and get its media type.
 			// The loaded file data is only retained for synthetic
