@@ -284,10 +284,10 @@ func (p *Server) resolveExplicitSpawnOverrides(
 	if raw := strings.TrimSpace(args.ModelConfigID); raw != "" {
 		modelConfigID, err := uuid.Parse(raw)
 		if err != nil {
-			return nil, nil, xerrors.New(
-				"invalid model_config_id: must be a valid UUID; use " +
-					listSubagentModelsToolName + " to see available models",
-			)
+			return nil, nil, forkSpawnFailure(spawnInvalidArgument, "model_config_id", nil, xerrors.New(
+				"invalid model_config_id: must be a valid UUID; use "+
+					listSubagentModelsToolName+" to see available models",
+			))
 		}
 		modelConfig, provider, err := p.resolveModelConfigForOrganization(
 			ctx,
@@ -298,15 +298,15 @@ func (p *Server) resolveExplicitSpawnOverrides(
 		if err != nil {
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
-				return nil, nil, xerrors.New(
-					"model_config_id not found or is disabled; use " +
-						listSubagentModelsToolName + " to see available models",
-				)
+				return nil, nil, forkSpawnFailure(spawnModelUnavailable, "model_config_id", nil, xerrors.New(
+					"model_config_id not found or is disabled; use "+
+						listSubagentModelsToolName+" to see available models",
+				))
 			case errors.Is(err, errInvalidModelOverrideMetadata):
-				return nil, nil, xerrors.Errorf(
+				return nil, nil, forkSpawnFailure(spawnModelUnavailable, "model_config_id", nil, xerrors.Errorf(
 					"model_config_id metadata is invalid: %w",
 					err,
-				)
+				))
 			default:
 				p.logger.Warn(ctx, "failed to resolve spawn_agent model_config_id",
 					slog.F("model_config_id", modelConfigID),
@@ -325,10 +325,10 @@ func (p *Server) resolveExplicitSpawnOverrides(
 			return nil, nil, xerrors.New("internal error looking up model config")
 		}
 		if !usable {
-			return nil, nil, xerrors.Errorf(
+			return nil, nil, forkSpawnFailure(spawnModelUnavailable, "model_config_id", nil, xerrors.Errorf(
 				"model_config_id credentials are unavailable for provider %q",
 				chatprovider.NormalizeProvider(string(provider.Type)),
-			)
+			), "model_config_id credentials are unavailable")
 		}
 		explicitModelConfigID = &modelConfig.ID
 	}
@@ -337,10 +337,10 @@ func (p *Server) resolveExplicitSpawnOverrides(
 	if raw := strings.TrimSpace(args.ReasoningEffort); raw != "" {
 		effort := strings.ToLower(raw)
 		if !chatprovider.IsValidReasoningEffort(effort) {
-			return nil, nil, xerrors.Errorf(
+			return nil, nil, forkSpawnFailure(spawnInvalidArgument, "reasoning_effort", nil, xerrors.Errorf(
 				"invalid reasoning_effort: must be one of %s",
 				strings.Join(codersdk.ChatModelReasoningEffortValues(), ", "),
-			)
+			))
 		}
 		explicitReasoningEffort = &effort
 	}
@@ -447,7 +447,7 @@ func (p *Server) subagentTools(
 					// chathooks.UserPromptDeniedError.Error() carries the
 					// user-facing denial message, so the model can adjust its
 					// prompt.
-					return fantasy.NewTextErrorResponse(err.Error()), nil
+					return p.forkSpawnErrorResponse(ctx, err), nil
 				}
 				return toolJSONResponse(subagentChatResult(chat)), nil
 			},
@@ -616,7 +616,7 @@ func (p *Server) spawnAgent(
 		return database.Chat{}, err
 	}
 	if !p.agentDefinitionsEnabled() && definition.id == subagentTypeComputerUse && (strings.TrimSpace(args.ModelConfigID) != "" || strings.TrimSpace(args.ReasoningEffort) != "") {
-		return database.Chat{}, xerrors.New("model_config_id and reasoning_effort are not supported for type \"" + subagentTypeComputerUse + "\"")
+		return database.Chat{}, forkSpawnFailure(spawnInvalidArgument, "", nil, xerrors.New("model_config_id and reasoning_effort are not supported for type \""+subagentTypeComputerUse+"\""))
 	}
 	explicitModelConfigID, explicitReasoningEffort, err := p.resolveExplicitSpawnOverrides(ctx, parent.OwnerID, parent.OrganizationID, args)
 	if err != nil {

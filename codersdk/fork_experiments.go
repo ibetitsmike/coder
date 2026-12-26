@@ -37,6 +37,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkModelPreferences,
 	ExperimentForkDashboardGuide,
 	ExperimentForkChatRecall,
+	ExperimentForkSpawnFailures,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -168,6 +169,10 @@ const ExperimentForkDashboardGuide Experiment = "fork-dashboard-guide"
 // embedding model, in the organizations that chose one, so that later chats
 // can find them.
 const ExperimentForkChatRecall Experiment = "fork-chat-recall"
+
+// ExperimentForkSpawnFailures makes a failed spawn_agent call return JSON with
+// a code, whether a retry can succeed and the next step, instead of a text.
+const ExperimentForkSpawnFailures Experiment = "fork-spawn-failures"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".
