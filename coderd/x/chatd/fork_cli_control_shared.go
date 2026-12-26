@@ -40,6 +40,7 @@ var forkCLIStepControlTools = map[string]struct{}{
 	recallToolName:                     {},
 	runWorkflowToolName:                {},
 	"list_workflows":                   {},
+	listWorkspacesToolName:             {},
 	chattool.ReadMemoryToolName:        {},
 	chattool.SaveMemoryToolName:        {},
 	chattool.DeleteMemoryToolName:      {},

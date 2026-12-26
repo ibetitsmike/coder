@@ -44,6 +44,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkProjectTemplates,
 	ExperimentForkCommandModelEnv,
 	ExperimentForkChatStoredFiles,
+	ExperimentForkWorkspaceReuse,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -208,6 +209,10 @@ const ExperimentForkCommandModelEnv Experiment = "fork-command-model-env"
 // maximum that an admin sets. An agent can save such a file from a message into
 // the workspace.
 const ExperimentForkChatStoredFiles Experiment = "fork-chat-stored-files"
+
+// ExperimentForkWorkspaceReuse lets a chat find the existing workspaces that
+// it can use instead of a new one.
+const ExperimentForkWorkspaceReuse Experiment = "fork-workspace-reuse"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".
