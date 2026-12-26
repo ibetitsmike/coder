@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Link, Outlet } from "react-router";
-import { screen, spyOn, userEvent } from "storybook/test";
+import { expect, screen, spyOn, userEvent, waitFor } from "storybook/test";
 import { API } from "#/api/api";
 import { forkDashboardGuideApi } from "#/api/forkDashboardGuide";
 import type { ForkDashboardGuideID } from "#/api/typesGenerated";
@@ -128,6 +128,10 @@ const openGuide = async () => {
 	await userEvent.click(
 		await screen.findByRole("menuitem", { name: "Dashboard guide" }),
 	);
+	// While the menu closes, it swallows the first click outside of it.
+	await waitFor(() =>
+		expect(screen.queryByRole("menu")).not.toBeInTheDocument(),
+	);
 };
 
 const ask = async (question: string) => {
@@ -136,9 +140,7 @@ const ask = async (question: string) => {
 	await userEvent.click(screen.getByRole("button", { name: "Ask" }));
 };
 
-// A busy CI machine can need more than the default second to show the answer.
-const findShowMe = () =>
-	screen.findByRole("button", { name: "Show me" }, { timeout: 5000 });
+const findShowMe = () => screen.findByRole("button", { name: "Show me" });
 
 const answerWithGuide = (guide_id: ForkDashboardGuideID) => () => {
 	spyOn(forkDashboardGuideApi, "ask").mockResolvedValue({
