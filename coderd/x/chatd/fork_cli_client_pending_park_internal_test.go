@@ -92,6 +92,8 @@ type forkCLIParkOptions struct {
 	// its tools as production does. The server's tools stay deferred, as in
 	// production when find_tools never activated them.
 	workspaceMCP string
+	// projectID is the project of the chat, which setup seeds.
+	projectID uuid.NullUUID
 	// clientType is the chat's client type, the default when empty.
 	clientType database.ChatClientType
 	// webpush receives the server's web pushes.
@@ -295,6 +297,7 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 	chat, err := server.CreateChat(ctx, CreateOptions{
 		PlanMode:           planMode,
 		ClientType:         opts.clientType,
+		ProjectID:          opts.projectID,
 		WorkspaceID:        workspaceID,
 		BuildID:            buildID,
 		AgentID:            agentID,
