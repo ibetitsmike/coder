@@ -71,6 +71,7 @@ type Composer = (typeof composers)[number];
 type Options = {
 	off?: boolean;
 	workspace?: TypesGen.Workspace;
+	sending?: boolean;
 	editing?: readonly TypesGen.ChatFilePart[];
 };
 
@@ -86,6 +87,7 @@ const renderComposer = (composer: Composer, options: Options = {}) => {
 	};
 	const Harness: React.FC = () => {
 		const [store] = useState(createChatStore);
+		const [isEditing, setIsEditing] = useState(editing.length > 0);
 		return composer === "new chat" ? (
 			<AgentCreateForm
 				onCreateChat={send}
@@ -110,7 +112,7 @@ const renderComposer = (composer: Composer, options: Options = {}) => {
 				onPromoteQueuedMessage={vi.fn()}
 				onInterrupt={vi.fn()}
 				isInputDisabled={false}
-				isSendPending={false}
+				isSendPending={options.sending ?? false}
 				isInterruptPending={false}
 				hasModelOptions
 				selectedModel={model.id}
@@ -118,8 +120,8 @@ const renderComposer = (composer: Composer, options: Options = {}) => {
 				modelOptions={[model]}
 				modelSelectorPlaceholder="Select model"
 				canConfigureAgentSetup={false}
-				editingTarget={editing.length > 0 ? { kind: "history", id: 1 } : null}
-				onCancelEdit={vi.fn()}
+				editingTarget={isEditing ? { kind: "history", id: 1 } : null}
+				onCancelEdit={() => setIsEditing(false)}
 				isReadOnly={false}
 				onReasoningEffortChange={vi.fn()}
 				unsupportedProviderNames={[]}
@@ -408,18 +410,37 @@ it("shows a stored image as a file", async () => {
 	expect(screen.queryByRole("img", { name: "big.png" })).toBeNull();
 });
 
+it("refuses a file for the workspace while a send is pending", async () => {
+	renderComposer("in chat", { workspace: MockWorkspace, sending: true });
+	await attach(zip());
+	expect(toast.error).toHaveBeenCalledWith(
+		"Wait for the current message to finish sending, then add the file again.",
+	);
+	expect(upload).not.toHaveBeenCalled();
+});
+
+const storedPart: TypesGen.ChatFilePart = {
+	type: "file",
+	file_id: "file-1",
+	media_type: "application/zip",
+	name: "bundle.zip",
+	stored_file_size: 2048,
+};
+
+it("cancels the upload of an edit that ends", async () => {
+	upload.mockReturnValue(createDeferred<typeof stored>().promise);
+	renderComposer("in chat", { editing: [storedPart] });
+	await attach(createMockFile("new.zip", "application/zip"));
+	await chip("new.zip");
+	await userEvent.click(screen.getByRole("button", { name: /Cancel edit/ }));
+	expect(upload.mock.calls[0][2]?.signal?.aborted).toBe(true);
+});
+
 it.each([
 	[false, [{ fileId: "file-1", mediaType: "application/zip" }]],
 	[true, undefined],
 ])("edits a message with a zip (experiment off: %s)", async (off, want) => {
-	const part: TypesGen.ChatFilePart = {
-		type: "file",
-		file_id: "file-1",
-		media_type: "application/zip",
-		name: "bundle.zip",
-		stored_file_size: 2048,
-	};
-	const editing = getEditableContentPayload([part]).fileBlocks?.filter(
+	const editing = getEditableContentPayload([storedPart]).fileBlocks?.filter(
 		(block) => block.type === "file",
 	);
 	const { send } = renderComposer("in chat", { off, editing });
