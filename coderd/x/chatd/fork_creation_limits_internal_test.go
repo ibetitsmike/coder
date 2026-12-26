@@ -216,16 +216,14 @@ def main(args):
 }
 
 // TestForkChatCreationLimitConcurrent holds the creation lock until spawns of
-// two families wait for it at one below the limit. Exactly one may pass. The
-// family lock, the creation lock and the capacity admission lock do not
-// deadlock.
+// two families wait for it at one below the limit. Exactly one may pass.
 func TestForkChatCreationLimitConcurrent(t *testing.T) {
 	t.Parallel()
 	const spawns = 4
 	f := newCreationLimitFixture(t, creationLimits{perRootChat: 100, perUser: 2}, codersdk.ExperimentForkNestedSubagents)
 	f.server.chatLimits.Fork.MaxLiveSubagentsPerFamily = 100
 	ctx := chatdTestContext(t)
-	running := f.mustSpawn(t, f.root)
+	f.mustSpawn(t, f.root)
 	roots := []database.Chat{f.root, f.otherRoot(t, f.root.OwnerID)}
 	lockID := creationLockID(creationKindChat, f.root.OrganizationID, f.root.OwnerID)
 	errs := make(chan error, spawns)
@@ -243,14 +241,11 @@ func TestForkChatCreationLimitConcurrent(t *testing.T) {
 			waiting, err := advisoryLockWaiters(ctx, f.sqlDB, lockID)
 			return err == nil && waiting == len(roots)
 		}, testutil.IntervalFast, "the spawns wait for the creation lock")
-		// Another user does not wait for this one.
+		// Another user's spawn waits neither for this user nor for the
+		// capacity admission lock, so spawns cannot deadlock with admission.
+		require.NoError(t, tx.AcquireLock(ctx, database.LockIDChatCapacityAdmission))
 		f.mustSpawn(t, f.otherRoot(t, dbgen.User(t, f.db, database.User{}).ID))
-		// An admission does not wait for spawns that hold these locks.
-		limiter := testForkCapacityLimiter(codersdk.Experiments{codersdk.ExperimentForkNestedSubagents}, ForkLimits{MaxConcurrentSubagents: 10})
-		return f.db.InTx(func(tx database.Store) error {
-			_, err := limiter.Admit(ctx, tx, running)
-			return err
-		}, nil)
+		return nil
 	}, nil))
 
 	passed := 0
