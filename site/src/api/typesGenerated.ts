@@ -6999,6 +6999,7 @@ export type Experiment =
 	| "fork-chat-todos"
 	| "fork-chat-wakeups"
 	| "fork-child-defaults"
+	| "fork-child-memory"
 	| "fork-compaction-recovery"
 	| "fork-context-cache"
 	| "fork-context-hash-rows"
@@ -7006,6 +7007,7 @@ export type Experiment =
 	| "fork-dashboard-guide"
 	| "fork-family-messages"
 	| "fork-html-attachments"
+	| "fork-mcp-availability"
 	| "fork-mcp-schema-compat"
 	| "fork-model-preferences"
 	| "fork-nested-subagents"
@@ -7111,6 +7113,7 @@ export const Experiments: Experiment[] = [
 	"fork-chat-todos",
 	"fork-chat-wakeups",
 	"fork-child-defaults",
+	"fork-child-memory",
 	"fork-compaction-recovery",
 	"fork-context-cache",
 	"fork-context-hash-rows",
@@ -7118,6 +7121,7 @@ export const Experiments: Experiment[] = [
 	"fork-dashboard-guide",
 	"fork-family-messages",
 	"fork-html-attachments",
+	"fork-mcp-availability",
 	"fork-mcp-schema-compat",
 	"fork-model-preferences",
 	"fork-nested-subagents",

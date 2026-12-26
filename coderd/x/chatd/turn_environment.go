@@ -86,6 +86,7 @@ type turnEnvironment struct {
 	Debug *generationDebug
 
 	forkSchemaNotice string
+	forkMissingMCP   forkUnavailableMCPServers
 	forkCLI          *forkCLITurn
 	forkBinding      func(context.Context) (workspaceBinding, error)
 	// forkMCPSources names the source of the inline and internal MCP
@@ -714,7 +715,7 @@ func (p *Server) buildTurnEnvironment(
 	memoryStore, memoryProjectName, hasMemory := p.resolveProjectMemory(ctx, chat)
 	memoryIndex := ""
 	if hasMemory {
-		memoryIndex = chattool.FormatMemoryGuidance(memoryProjectName)
+		memoryIndex = forkMemoryGuidance(chat, memoryProjectName)
 	}
 
 	storeChatAttachment := p.newStoreChatAttachmentFunc(&workspaceCtx)
@@ -811,6 +812,7 @@ func (p *Server) buildTurnEnvironment(
 	if pendingUserRows == nil {
 		compactionPromptMessages = prompt
 	}
+	prompt, forkMissingMCP := p.forkMCPAvailability(prompt, mcpConnectConfigs, mcpTokens, mcpSummaries)
 	setAdvisorPromptSnapshot(prompt)
 
 	skillOpts := chattool.ReadSkillOptions{
@@ -857,7 +859,7 @@ func (p *Server) buildTurnEnvironment(
 	}
 	tools, _ = appendCurrentSkillTools(tools)
 	if hasMemory {
-		tools = append(tools, chattool.ReadMemory(memoryStore), chattool.SaveMemory(memoryStore, memoryProjectName), chattool.DeleteMemory(memoryStore, memoryProjectName), chattool.ConsolidateMemory(memoryStore, memoryProjectName))
+		tools = append(tools, forkMemoryTools(chat, memoryStore, memoryProjectName)...)
 	}
 	if advisorRuntime != nil {
 		tools = append(tools, forkCLIAdvisorTool(chatadvisor.ToolOptions{
@@ -881,7 +883,7 @@ func (p *Server) buildTurnEnvironment(
 	// Append sources in trust order so less trusted tools cannot replace
 	// trusted tools: built-in, internal, admin, workspace, then inline.
 	// Apply the plan-mode filter after all sources join.
-	forkSchemaNotice := p.forkAdaptMCPSchemas(ctx, logger, chat, resolved, &mcpTools, &workspaceMCPTools, &inlineMCPTools)
+	forkSchemaNotice := forkMissingMCP.withNotice(input.Messages, p.forkAdaptMCPSchemas(ctx, logger, chat, resolved, &mcpTools, &workspaceMCPTools, &inlineMCPTools))
 	tools = mcpclient.AppendTools(ctx, logger, tools, internalMCPTools)
 	// Exclude rejected tools from deferral so a name collision cannot
 	// hide the winning tool through the rejected tool's deferral policy.
@@ -1147,6 +1149,7 @@ func (p *Server) buildTurnEnvironment(
 		},
 		Debug:            debug,
 		forkSchemaNotice: forkSchemaNotice,
+		forkMissingMCP:   forkMissingMCP,
 		forkBinding:      workspaceCtx.getWorkspaceBinding,
 		forkMCPSources:   forkCLIMCPSources(inlineMCPServers, internalMCPServers),
 		cleanup:          cleanup,
@@ -2150,7 +2153,7 @@ func toolAllowedForTurn(
 	if !mode.Valid || mode.ChatPlanMode != database.ChatPlanModePlan {
 		return true
 	}
-	if builtinPlanToolAllowed(tool.Info().Name, !parentChatID.Valid) {
+	if builtinPlanToolAllowed(tool.Info().Name, !parentChatID.Valid) || isForkChildReadMemory(tool) {
 		return true
 	}
 	mcpTool, ok := tool.(mcpclient.MCPToolIdentifier)
@@ -2204,7 +2207,7 @@ func exploreToolAllowed(tool fantasy.AgentTool) bool {
 	// allow_in_subagents. Internal servers decide access in ServerForChat.
 	// WorkspaceMCPTool lacks MCPToolIdentifier and remains excluded.
 	_, ok := tool.(mcpclient.MCPToolIdentifier)
-	return ok
+	return ok || isForkChildReadMemory(tool)
 }
 
 func allowedExploreToolNames(allTools []fantasy.AgentTool) []string {

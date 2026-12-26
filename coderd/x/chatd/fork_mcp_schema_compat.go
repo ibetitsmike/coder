@@ -127,12 +127,14 @@ func (p *Server) forkSchemaNoticeRow(ctx context.Context, prepared turnEnvironme
 	}, true
 }
 
+// forkIsSchemaNotice reports whether msg shows notice, alone or in a message
+// that joins it with the notice of unavailable servers.
 func forkIsSchemaNotice(msg database.ChatMessage, notice string) bool {
 	if msg.Role != database.ChatMessageRoleSystem || msg.Visibility != database.ChatMessageVisibilityUser {
 		return false
 	}
 	parts, err := chatprompt.ParseContent(msg)
-	return err == nil && len(parts) == 1 && parts[0].Text == notice
+	return err == nil && len(parts) == 1 && strings.Contains(parts[0].Text, notice)
 }
 
 type forkSchemaNoticeKey struct{}
