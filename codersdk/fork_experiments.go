@@ -37,6 +37,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkModelPreferences,
 	ExperimentForkDashboardGuide,
 	ExperimentForkChatRecall,
+	ExperimentForkMCPAvailability,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -169,12 +170,18 @@ const ExperimentForkDashboardGuide Experiment = "fork-dashboard-guide"
 // can find them.
 const ExperimentForkChatRecall Experiment = "fork-chat-recall"
 
+// ExperimentForkMCPAvailability tells the user and the model which selected
+// or required MCP servers did not connect for a turn, and why, while the
+// tools of the healthy servers stay usable.
+const ExperimentForkMCPAvailability Experiment = "fork-mcp-availability"
+
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".
 var forkExperimentDisplayNames = map[Experiment]string{
 	ExperimentForkHTMLAttachments: "Fork HTML Attachments",
 	ExperimentForkAPNsPush:        "Fork APNs Push",
 	ExperimentForkMCPSchemaCompat: "Fork MCP Schema Compat",
+	ExperimentForkMCPAvailability: "Fork MCP Availability",
 }
 
 // forkExperimentDisplayName returns the display name of a fork experiment

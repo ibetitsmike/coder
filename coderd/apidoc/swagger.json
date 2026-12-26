@@ -30753,7 +30753,8 @@
 				"fork-versioned-parts",
 				"fork-model-preferences",
 				"fork-dashboard-guide",
-				"fork-chat-recall"
+				"fork-chat-recall",
+				"fork-mcp-availability"
 			],
 			"x-enum-comments": {
 				"ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
@@ -30798,6 +30799,7 @@
 				"Enables webhook and scheduled automations that deliver prompts to agent chats.",
 				"Enables skills and MCP servers from Agent Plugins (agent-plugins.org) in workspaces.",
 				"Enables workspace previews in Coder Agents.",
+				"",
 				"",
 				"",
 				"",
@@ -30873,7 +30875,8 @@
 				"ExperimentForkVersionedParts",
 				"ExperimentForkModelPreferences",
 				"ExperimentForkDashboardGuide",
-				"ExperimentForkChatRecall"
+				"ExperimentForkChatRecall",
+				"ExperimentForkMCPAvailability"
 			]
 		},
 		"codersdk.ExperimentRule": {
