@@ -2,6 +2,7 @@ package chatd
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/coderd/database"
@@ -25,9 +27,7 @@ func seedForkTemplate(t *testing.T, db database.Store, seed database.Template) d
 	version := dbgen.TemplateVersion(t, db, database.TemplateVersion{OrganizationID: seed.OrganizationID, CreatedBy: seed.CreatedBy})
 	seed.ActiveVersionID, seed.AgentsAllowed = version.ID, true
 	template := dbgen.Template(t, db, seed)
-	require.NoError(t, db.UpdateTemplateVersionByID(chatdTestContext(t), database.UpdateTemplateVersionByIDParams{
-		ID: version.ID, TemplateID: uuid.NullUUID{UUID: template.ID, Valid: true}, Name: version.Name,
-	}))
+	require.NoError(t, db.UpdateTemplateVersionByID(chatdTestContext(t), database.UpdateTemplateVersionByIDParams{ID: version.ID, TemplateID: uuid.NullUUID{UUID: template.ID, Valid: true}, Name: version.Name}))
 	return template
 }
 
@@ -39,6 +39,12 @@ func seedForkTemplateProject(t *testing.T, db database.Store, project database.C
 		dbgen.ChatProjectTemplate(t, db, database.ChatProjectTemplate{ProjectID: project.ID, TemplateID: template.ID, CreatedBy: project.OwnerID})
 	}
 	return uuid.NullUUID{UUID: project.ID, Valid: true}
+}
+
+type failingProjectStore struct{ database.Store }
+
+func (failingProjectStore) GetChatProjectByID(context.Context, uuid.UUID) (database.ChatProject, error) {
+	return database.ChatProject{}, xerrors.New("pq: raw detail")
 }
 
 func TestForkProjectTemplates(t *testing.T) {
@@ -55,25 +61,23 @@ func TestForkProjectTemplates(t *testing.T) {
 	require.NoError(t, db.UpdateTemplateAccessControlByID(t.Context(), database.UpdateTemplateAccessControlByIDParams{ID: deprecated.ID, Deprecated: "old"}))
 	require.NoError(t, db.UpdateTemplateDeletedByID(t.Context(), database.UpdateTemplateDeletedByIDParams{ID: deleted.ID, Deleted: true}))
 	secrets := strings.Join([]string{hidden.Name, hidden.ID.String(), deprecated.Name, deprecated.ID.String(), deleted.Name, deleted.ID.String()}, "|")
-	stranger := dbgen.User(t, db, database.User{})
 	preset := uuid.NullUUID{UUID: dbgen.Preset(t, db, database.InsertPresetParams{TemplateVersionID: def.ActiveVersionID}).ID, Valid: true}
 
 	const refused, noDefault = "does not allow that template; allowed templates: default (", "default template of this chat's project is not available"
 	for _, tc := range []struct {
-		name      string
-		project   database.ChatProject
-		defaultID uuid.UUID
-		id        string
-		reason    string
-		want      database.Template // The template used, or none for a refusal.
-		source    any
-		wantErr   string
+		name       string
+		project    database.ChatProject
+		defaultID  uuid.UUID
+		id, reason string
+		want       database.Template // The template used, or none for a refusal.
+		source     any
+		wantErr    string
 	}{
 		{name: "LimitRefusesOutside", project: database.ChatProject{LimitTemplates: true}, id: outside.ID.String(), wantErr: refused + def.ID.String() + "), other (" + other.ID.String() + ")"},
 		{name: "LimitRefusesHidden", project: database.ChatProject{LimitTemplates: true}, id: hidden.ID.String(), wantErr: refused},
 		{name: "LimitBeatsReason", project: database.ChatProject{LimitTemplates: true}, defaultID: def.ID, id: outside.ID.String(), reason: "gpu", wantErr: refused},
 		{name: "LimitAllowsAttached", project: database.ChatProject{LimitTemplates: true}, id: other.ID.String(), want: other, source: "chosen"},
-		{name: "LimitOfUnsharedProject", project: database.ChatProject{LimitTemplates: true, OwnerID: stranger.ID}, defaultID: def.ID, id: def.ID.String(), wantErr: "can use none of the templates"},
+		{name: "LimitOfUnsharedProject", project: database.ChatProject{LimitTemplates: true, OwnerID: dbgen.User(t, db, database.User{}).ID}, defaultID: def.ID, id: def.ID.String(), wantErr: "can use none of the templates"},
 		{name: "PermissionsStillApply", defaultID: def.ID, id: hidden.ID.String(), reason: "gpu", wantErr: "look up template"},
 		{name: "DefaultWithoutID", project: database.ChatProject{DefaultParameters: json.RawMessage(`{"region":"eu","size":"small"}`)}, defaultID: def.ID, want: def, source: "project_default"},
 		{name: "DefaultByID", project: database.ChatProject{DefaultTemplateVersionPresetID: preset}, defaultID: def.ID, id: def.ID.String(), want: def, source: "project_default"},
@@ -83,6 +87,7 @@ func TestForkProjectTemplates(t *testing.T) {
 		{name: "DeprecatedDefault", defaultID: deprecated.ID, wantErr: noDefault},
 		{name: "DeletedDefault", defaultID: deleted.ID, wantErr: noDefault},
 		{name: "NoSettings", id: outside.ID.String(), want: outside},
+		{name: "LimitWithoutID", project: database.ChatProject{LimitTemplates: true}, wantErr: "template_id is required"},
 		{name: "NoSettingsWithoutID", wantErr: "template_id is required"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -133,10 +138,26 @@ func TestForkProjectTemplates(t *testing.T) {
 		require.Contains(t, got, chattool.NextStepUseProjectDefault)
 		require.Contains(t, got, other.ID.String())
 		require.NotContains(t, got, outside.ID.String())
-
 		_, err := db.DeleteChatProjectTemplate(ctx, database.DeleteChatProjectTemplateParams{ProjectID: projectID.UUID, TemplateID: def.ID})
 		require.NoError(t, err)
 		require.NotContains(t, list(), def.ID.String())
+	})
+
+	t.Run("FailedRead", func(t *testing.T) {
+		t.Parallel()
+		projectID := seedForkTemplateProject(t, db, database.ChatProject{OrganizationID: orgID, OwnerID: userID, LimitTemplates: true}, uuid.Nil)
+		chat := dbgen.Chat(t, db, database.Chat{OrganizationID: orgID, OwnerID: userID, LastModelConfigID: f.model.ID, ProjectID: projectID})
+		load := (&Server{db: failingProjectStore{f.server.db}, logger: f.server.logger, experiments: f.server.experiments}).forkTemplatePolicy(chat)
+		workspaces := &fakeWorkspaces{t: t, db: db, noAgent: true}
+		for _, tool := range []fantasy.AgentTool{
+			chattool.WithForkTemplatePolicy(chattool.CreateWorkspace(f.server.db, orgID, chat.ID, chattool.CreateWorkspaceOptions{OwnerID: userID, CreateFn: workspaces.create}), load),
+			chattool.ListTemplates(f.server.db, orgID, chattool.ListTemplatesOptions{OwnerID: userID, ForkTemplatePolicy: load}),
+		} {
+			resp, err := tool.Run(chatdTestContext(t), fantasy.ToolCall{Input: `{"template_id":"` + outside.ID.String() + `"}`})
+			require.NoError(t, err)
+			require.Equal(t, fantasy.NewTextErrorResponse(errForkTemplatePolicy.Error()), resp)
+		}
+		require.Empty(t, workspaces.creates)
 	})
 }
 

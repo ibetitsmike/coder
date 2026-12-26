@@ -1,8 +1,7 @@
 package chattool
 
-// This file is fork code: it applies the template settings of a chat's
-// project to list_templates and create_workspace, behind the
-// fork-project-templates experiment.
+// This file is fork code: it applies the template settings of a chat's project
+// to list_templates and create_workspace (fork-project-templates).
 
 import (
 	"context"
@@ -19,16 +18,14 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 )
 
-// NextStepUseProjectDefault is the list_templates next step when the project
-// of the chat has a usable default template.
+// NextStepUseProjectDefault is the next step for a usable project default.
 const NextStepUseProjectDefault = "Call create_workspace without template_id to use recommended_template_id, the default template of this chat's project. A different template needs a reason."
 
 // ForkTemplatePolicy is what the project of a chat says about templates, as
 // the chat owner sees it. The zero value has no rules.
 type ForkTemplatePolicy struct {
 	ProjectTemplates
-	// DefaultSet is true when the project has a default template, even one
-	// the chat owner cannot use. DefaultTemplateID holds only a usable one.
+	// DefaultSet is true also for a default that the chat owner cannot use.
 	DefaultSet bool
 }
 
@@ -37,8 +34,7 @@ type ForkTemplatePolicy struct {
 type ForkTemplatePolicyFn func(ctx context.Context) (ForkTemplatePolicy, error)
 
 // Check returns an error when the project does not allow the template. The
-// error is the same for a template that the owner cannot see and for one that
-// does not exist, and it names only templates that the owner can see.
+// error names only templates that the owner can see, and never the refused one.
 func (p ForkTemplatePolicy) Check(templateID uuid.UUID) error {
 	if p.Allows(templateID) {
 		return nil
@@ -53,39 +49,19 @@ func (p ForkTemplatePolicy) Check(templateID uuid.UUID) error {
 	return xerrors.Errorf("this chat's project does not allow that template; allowed templates: %s", strings.Join(allowed, ", "))
 }
 
-// choose returns the template of a new workspace. templateID is uuid.Nil when
-// the call names none.
-func (p ForkTemplatePolicy) choose(templateID uuid.UUID, reason string) (uuid.UUID, error) {
-	switch def := p.DefaultTemplateID; {
-	case templateID == uuid.Nil && def.Valid:
-		return def.UUID, nil
-	case templateID == uuid.Nil && p.DefaultSet:
-		return uuid.Nil, xerrors.New("the default template of this chat's project is not available to the chat owner any more; tell the user, or choose a template from list_templates and pass its template_id")
-	case templateID == uuid.Nil:
-		return uuid.Nil, xerrors.New("template_id is required; use list_templates to find one")
-	case !p.Allows(templateID):
-		return uuid.Nil, p.Check(templateID)
-	case def.Valid && templateID != def.UUID && reason == "":
-		return uuid.Nil, xerrors.New("this chat's project has a default template; omit template_id to use it, or pass a reason that says why the task needs a different template")
-	}
-	return templateID, nil
-}
-
-// filterForkTemplates reads the policy, if any, and drops the templates that
-// it does not allow.
+// filterForkTemplates reads the policy and drops the templates it forbids.
 func filterForkTemplates(ctx context.Context, load ForkTemplatePolicyFn, templates []database.Template) (ForkTemplatePolicy, []database.Template, error) {
 	if load == nil {
 		return ForkTemplatePolicy{}, templates, nil
 	}
 	policy, err := load(ctx)
 	if err != nil {
-		return ForkTemplatePolicy{}, nil, xerrors.Errorf("load project templates: %w", err)
+		return ForkTemplatePolicy{}, nil, err
 	}
 	return policy, slices.DeleteFunc(templates, func(t database.Template) bool { return !policy.Allows(t.ID) }), nil
 }
 
-// recommendDefault makes a usable project default the recommendation of a
-// list_templates result.
+// recommendDefault recommends a usable default in a list_templates result.
 func (p ForkTemplatePolicy) recommendDefault(result map[string]any) {
 	if p.DefaultTemplateID.Valid {
 		result["recommended_template_id"] = p.DefaultTemplateID.UUID.String()
@@ -98,8 +74,7 @@ type forkTemplatePolicyTool struct {
 	load ForkTemplatePolicyFn
 }
 
-// WithForkTemplatePolicy makes a create_workspace tool follow the policy that
-// load returns. A nil load returns tool unchanged.
+// WithForkTemplatePolicy makes create_workspace follow the policy, if any.
 func WithForkTemplatePolicy(tool fantasy.AgentTool, load ForkTemplatePolicyFn) fantasy.AgentTool {
 	if load == nil {
 		return tool
@@ -110,6 +85,7 @@ func WithForkTemplatePolicy(tool fantasy.AgentTool, load ForkTemplatePolicyFn) f
 func (t forkTemplatePolicyTool) Info() fantasy.ToolInfo {
 	info := t.AgentTool.Info()
 	info.Description += " If this chat's project has a default template, omit template_id to use it, or pass a reason with a different template_id."
+	info.Parameters = maps.Clone(info.Parameters)
 	info.Parameters["reason"] = map[string]any{
 		"type":        "string",
 		"description": "Why the task needs a template other than the default template of this chat's project. Required for such a template.",
@@ -121,7 +97,7 @@ func (t forkTemplatePolicyTool) Info() fantasy.ToolInfo {
 func (t forkTemplatePolicyTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	policy, err := t.load(ctx)
 	if err != nil {
-		return fantasy.NewTextErrorResponse(xerrors.Errorf("load project templates: %w", err).Error()), nil
+		return fantasy.NewTextErrorResponse(err.Error()), nil
 	}
 	if !policy.Limit && !policy.DefaultSet {
 		return t.AgentTool.Run(ctx, call)
@@ -140,9 +116,17 @@ func (t forkTemplatePolicyTool) Run(ctx context.Context, call fantasy.ToolCall) 
 		}
 	}
 	reason := strings.TrimSpace(args.Reason)
-	templateID, err = policy.choose(templateID, reason)
-	if err != nil {
-		return fantasy.NewTextErrorResponse(err.Error()), nil
+	switch def := policy.DefaultTemplateID; {
+	case templateID == uuid.Nil && def.Valid:
+		templateID = def.UUID
+	case templateID == uuid.Nil && policy.DefaultSet:
+		return fantasy.NewTextErrorResponse("the default template of this chat's project is not available to the chat owner any more; tell the user, or choose a template from list_templates and pass its template_id"), nil
+	case templateID == uuid.Nil:
+		return fantasy.NewTextErrorResponse("template_id is required; use list_templates to find one"), nil
+	case !policy.Allows(templateID):
+		return fantasy.NewTextErrorResponse(policy.Check(templateID).Error()), nil
+	case def.Valid && templateID != def.UUID && reason == "":
+		return fantasy.NewTextErrorResponse("this chat's project has a default template; omit template_id to use it, or pass a reason that says why the task needs a different template"), nil
 	}
 
 	args.TemplateID = templateID.String()
@@ -169,7 +153,8 @@ func (t forkTemplatePolicyTool) Run(ctx context.Context, call fantasy.ToolCall) 
 
 	// The result of an existing workspace or a failed build stays as it is.
 	var result map[string]any
-	if json.Unmarshal([]byte(resp.Content), &result) != nil || result["created"] != true {
+	err = json.Unmarshal([]byte(resp.Content), &result)
+	if created, _ := result["created"].(bool); err != nil || !created {
 		return resp, nil
 	}
 	result["template_id"] = args.TemplateID
