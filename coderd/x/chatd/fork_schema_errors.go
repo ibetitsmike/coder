@@ -23,6 +23,9 @@ const (
 	forkSchemaMaxFaults     = 3
 	forkSchemaMaxFaultBytes = 240
 	forkSchemaMaxListBytes  = 160
+	// An array or object is walked until it has this many faults, so many
+	// wrong items cost no more than the first ones.
+	forkSchemaMaxWalkFaults = 100
 )
 
 // forkSchemaErrorText says which fields of input do not match the schema of
@@ -34,14 +37,22 @@ const (
 func forkSchemaErrorText(env turnEnvironment, name string, input []byte) string {
 	text := name + " input does not match its schema"
 	var faults []string
+	var stopped bool
 	for _, tool := range env.Tools {
 		if info := tool.Info(); info.Name == name {
-			faults = forkSchemaInputFaults(info.Parameters, info.Required, input)
+			faults, stopped = forkSchemaInputFaults(info.Parameters, info.Required, input)
 			break
 		}
 	}
-	if more := len(faults) - forkSchemaMaxFaults; more > 0 {
-		faults = append(faults[:forkSchemaMaxFaults:forkSchemaMaxFaults], fmt.Sprintf("and %d more", more))
+	more := len(faults) - forkSchemaMaxFaults
+	if more > 0 {
+		faults = faults[:forkSchemaMaxFaults]
+	}
+	switch {
+	case stopped:
+		faults = append(faults, "and more")
+	case more > 0:
+		faults = append(faults, fmt.Sprintf("and %d more", more))
 	}
 	if len(faults) > 0 {
 		text += ": " + strings.Join(faults, "; ")
@@ -49,26 +60,29 @@ func forkSchemaErrorText(env turnEnvironment, name string, input []byte) string 
 	return text + "; run coder tool " + name + " --help"
 }
 
-// forkSchemaInputFaults checks input as validateBuiltinToolInput does.
-func forkSchemaInputFaults(properties map[string]any, required []string, input []byte) []string {
+// forkSchemaInputFaults checks input as validateBuiltinToolInput does. It
+// reports whether the walk stopped early, so that there can be more faults.
+func forkSchemaInputFaults(properties map[string]any, required []string, input []byte) (texts []string, stopped bool) {
 	schema := &jsonschema.Schema{Type: "object", Required: required}
 	var value any
 	raw, err := json.Marshal(properties)
 	if err != nil || json.Unmarshal(raw, &schema.Properties) != nil || json.Unmarshal(input, &value) != nil {
-		return nil
+		return nil, false
 	}
 	normalizeToolMapSchemas(schema)
-	var texts []string
 	// The decoded value has a repeated field once, so only this check sees it.
 	if err := toolschema.ValidateUnambiguous(properties, input); err != nil && strings.HasPrefix(err.Error(), "input repeats the key ") {
 		texts = append(texts, "a field is repeated")
 	}
-	for _, fault := range forkSchemaFaults(schema, value, "") {
-		if text := fault.String(); !slices.Contains(texts, text) {
+	faults := forkSchemaFaults(schema, value, "")
+	seen := map[string]bool{}
+	for _, fault := range faults {
+		if text := fault.String(); !seen[text] {
+			seen[text] = true
 			texts = append(texts, text)
 		}
 	}
-	return texts
+	return texts, len(faults) >= forkSchemaMaxWalkFaults
 }
 
 // forkSchemaFault is one field that does not match. path holds only names of
@@ -158,6 +172,9 @@ func forkSchemaFaults(schema *jsonschema.Schema, value any, path string) []forkS
 			add("must have %v or fewer items", *schema.MaxItems)
 		}
 		for i, item := range value {
+			if len(faults) >= forkSchemaMaxWalkFaults {
+				break
+			}
 			faults = append(faults, forkSchemaFaults(schema.Items, item, fmt.Sprintf("%s[%d]", path, i))...)
 		}
 	case map[string]any:
@@ -183,6 +200,9 @@ func forkSchemaObjectFaults(schema *jsonschema.Schema, value map[string]any, pat
 	refused = refused || (additional == nil && len(faults) > 0 && schema.Type == "object")
 	unknown := false
 	for _, key := range slices.Sorted(maps.Keys(value)) {
+		if len(faults) >= forkSchemaMaxWalkFaults {
+			break
+		}
 		if property, ok := schema.Properties[key]; ok {
 			faults = append(faults, forkSchemaFaults(property, value[key], join(key))...)
 			continue

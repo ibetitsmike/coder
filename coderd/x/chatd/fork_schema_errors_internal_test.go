@@ -6,7 +6,10 @@ import (
 	"testing"
 
 	"charm.land/fantasy"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/stretchr/testify/require"
+
+	"github.com/coder/coder/v2/testutil"
 )
 
 // TestForkSchemaErrorText checks inputs that validateBuiltinToolInput
@@ -112,5 +115,80 @@ func TestForkSchemaErrorText(t *testing.T) {
 		text := forkSchemaErrorText(turnEnvironment{Tools: []fantasy.AgentTool{wide}}, "spawn_agent", []byte(`{}`))
 		require.Contains(t, text, "...; and 6 more; run coder tool")
 		require.Less(t, len(text), 1024)
+	})
+}
+
+// TestForkSchemaErrorTextLargeArray checks that many wrong items, each with a
+// path of its own, cost no more than a walk of the input.
+func TestForkSchemaErrorTextLargeArray(t *testing.T) {
+	t.Parallel()
+	const items = 200000
+	wrong := strings.Repeat("1,", items-1) + "1"
+	kind := func(name string) map[string]any {
+		return map[string]any{
+			"type": "object", "required": []string{"id"},
+			"properties": map[string]any{"id": map[string]any{"type": "string", "enum": []string{name}}},
+		}
+	}
+	array := func(items map[string]any) map[string]any { return map[string]any{"type": "array", "items": items} }
+	union := map[string]any{"anyOf": []any{kind("a"), kind("b"), kind("c"), kind("d")}}
+	for _, tc := range []struct {
+		name  string
+		edits map[string]any
+		input string
+		want  string
+	}{
+		{
+			"Items", array(map[string]any{"type": "object"}), wrong,
+			"edits[0] must be an object; edits[1] must be an object; edits[2] must be an object; and more",
+		},
+		{
+			"UnionItems", array(union), strings.Repeat(`{"id":"x"},`, items-1) + `{"id":"x"}`,
+			"edits[0].id must be one of a, b, c, d; edits[1].id must be one of a, b, c, d; edits[2].id must be one of a, b, c, d; and more",
+		},
+		{
+			"UnionItemsLastWrong", array(union), strings.Repeat(`{"id":"d"},`, items-1) + `{"id":"x"}`,
+			"edits[199999].id must be one of a, b, c, d",
+		},
+		{
+			"UnionOfArrays", map[string]any{"anyOf": []any{array(kind("a")), array(union)}}, wrong,
+			"edits matches none of its accepted forms",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tool := newForkCLITestTool("edit_files")
+			tool.params = map[string]any{"edits": tc.edits}
+			env := turnEnvironment{Tools: []fantasy.AgentTool{tool}}
+			text := make(chan string, 1)
+			go func() { text <- forkSchemaErrorText(env, "edit_files", []byte(`{"edits":[`+tc.input+`]}`)) }()
+			got := testutil.RequireReceive(testutil.Context(t, testutil.WaitShort), t, text)
+			require.Equal(t, "edit_files input does not match its schema: "+tc.want+"; run coder tool edit_files --help", got)
+		})
+	}
+
+	// Entries of a map share one path, so the limit counts them too.
+	t.Run("MapEntries", func(t *testing.T) {
+		t.Parallel()
+		properties := map[string]any{"labels": map[string]any{"type": "object", "properties": map[string]any{"*": map[string]any{"type": "string"}}}}
+		var entries []string
+		for i := range 2 * forkSchemaMaxWalkFaults {
+			entries = append(entries, fmt.Sprintf(`"k%d":1`, i))
+		}
+		tool := newForkCLITestTool("edit_files")
+		tool.params = properties
+		text := forkSchemaErrorText(turnEnvironment{Tools: []fantasy.AgentTool{tool}}, "edit_files", []byte(`{"labels":{`+strings.Join(entries, ",")+`}}`))
+		require.Equal(t, "edit_files input does not match its schema: labels.* must be a string; and more; run coder tool edit_files --help", text)
+	})
+
+	t.Run("WalkStops", func(t *testing.T) {
+		t.Parallel()
+		str := &jsonschema.Schema{Type: "string"}
+		list, entries := make([]any, 2*forkSchemaMaxWalkFaults), map[string]any{}
+		for i := range list {
+			entries[fmt.Sprint(i)] = nil
+		}
+		require.Len(t, forkSchemaFaults(&jsonschema.Schema{Items: str}, list, "a"), forkSchemaMaxWalkFaults)
+		require.Len(t, forkSchemaFaults(&jsonschema.Schema{AdditionalProperties: str}, entries, "a"), forkSchemaMaxWalkFaults)
 	})
 }
