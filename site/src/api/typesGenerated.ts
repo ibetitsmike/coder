@@ -5261,7 +5261,6 @@ export interface ChatWorkspaceFileReferencePart {
 export interface ChatWorkspaceRequest {
 	readonly tool_call_id: string;
 	readonly workspace: ChatWorkspaceChoice;
-	readonly created_at: string;
 }
 
 // From codersdk/fork_chat_workspace_request.go

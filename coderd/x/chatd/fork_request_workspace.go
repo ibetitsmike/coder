@@ -165,7 +165,7 @@ func pendingWorkspaceRequest(ctx context.Context, store database.Store, chat dat
 		json.Unmarshal(question.Questions, &requests) != nil || len(requests) != 1 || requests[0].Workspace.ID == uuid.Nil {
 		return codersdk.ChatWorkspaceRequest{}, ErrWorkspaceRequestNotPending
 	}
-	return codersdk.ChatWorkspaceRequest{ToolCallID: question.ToolCallID, Workspace: requests[0].Workspace, CreatedAt: question.CreatedAt}, nil
+	return codersdk.ChatWorkspaceRequest{ToolCallID: question.ToolCallID, Workspace: requests[0].Workspace}, nil
 }
 
 func (p *Server) bindRequestedWorkspace(ctx context.Context, store database.Store, chat database.Chat, requested codersdk.ChatWorkspaceChoice) error {

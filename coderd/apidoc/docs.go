@@ -31448,10 +31448,6 @@ const docTemplate = `{
         "codersdk.ChatWorkspaceRequest": {
             "type": "object",
             "properties": {
-                "created_at": {
-                    "type": "string",
-                    "format": "date-time"
-                },
                 "tool_call_id": {
                     "type": "string"
                 },

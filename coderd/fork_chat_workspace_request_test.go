@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -79,7 +78,6 @@ func TestForkChatWorkspaceRequest(t *testing.T) {
 				var got codersdk.ChatWorkspaceRequest
 				require.NoError(t, json.NewDecoder(res.Body).Decode(&got))
 				require.Equal(t, user.Username, got.Workspace.Owner)
-				require.WithinDuration(t, time.Now(), got.CreatedAt, testutil.WaitLong)
 				return got.ToolCallID
 			}
 			bound := func() uuid.NullUUID {

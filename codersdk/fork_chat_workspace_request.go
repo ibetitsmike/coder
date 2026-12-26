@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/google/uuid"
 )
@@ -28,7 +27,6 @@ type ChatWorkspaceChoice struct {
 type ChatWorkspaceRequest struct {
 	ToolCallID string              `json:"tool_call_id"`
 	Workspace  ChatWorkspaceChoice `json:"workspace"`
-	CreatedAt  time.Time           `json:"created_at" format:"date-time"`
 }
 
 // ChatWorkspaceRequestAnswer answers the request_workspace call ToolCallID.
