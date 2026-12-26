@@ -54,6 +54,23 @@ export const SharedAndInUse: Story = {
 	},
 };
 
+const approve: Story["play"] = async ({ canvasElement }) => {
+	await userEvent.click(
+		await within(canvasElement).findByRole("button", { name: "Approve" }),
+	);
+};
+
+export const Sending: Story = {
+	beforeEach: () => {
+		spyOn(API.getAxiosInstance(), "post").mockReturnValue(
+			new Promise(() => {}),
+		);
+	},
+	play: approve,
+};
+
+export const AnswersDisabled: Story = { args: { canAnswer: false } };
+
 export const Refused: Story = {
 	beforeEach: () => {
 		spyOn(API.getAxiosInstance(), "get").mockResolvedValue({
@@ -66,9 +83,40 @@ export const Refused: Story = {
 			}),
 		);
 	},
-	play: async ({ canvasElement }) => {
-		await userEvent.click(
-			await within(canvasElement).findByRole("button", { name: "Approve" }),
+	play: approve,
+};
+
+export const LoadFailed: Story = {
+	parameters: { queries: [] },
+	beforeEach: () => {
+		spyOn(API.getAxiosInstance(), "get").mockRejectedValue(
+			mockApiError({ message: "Failed to read the request." }),
 		);
 	},
+};
+
+/** Each answer loads the request again. */
+export const RefreshFailed: Story = {
+	beforeEach: () => {
+		spyOn(API.getAxiosInstance(), "get").mockRejectedValue(
+			mockApiError({ message: "Failed to read the request." }),
+		);
+		spyOn(API.getAxiosInstance(), "post").mockResolvedValue({});
+	},
+	play: approve,
+};
+
+export const RefusedAndRefreshFailed: Story = {
+	beforeEach: () => {
+		spyOn(API.getAxiosInstance(), "get").mockRejectedValue(
+			mockApiError({ message: "Failed to read the request." }),
+		);
+		spyOn(API.getAxiosInstance(), "post").mockRejectedValue(
+			mockApiError({
+				message:
+					"This chat cannot use the workspace any more. Nothing was changed.",
+			}),
+		);
+	},
+	play: approve,
 };

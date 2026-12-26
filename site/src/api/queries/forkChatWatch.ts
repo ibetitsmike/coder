@@ -17,6 +17,10 @@ import {
 	chatWorkflowRunsKey,
 	chatWorkflowRunsRootKey,
 } from "./forkWorkflows";
+import {
+	chatWorkspaceRequestKey,
+	chatWorkspaceRequestRootKey,
+} from "./forkWorkspaceRequest";
 
 /**
  * The shortest gap between two refetches of one panel. A running workflow
@@ -56,6 +60,7 @@ const forkInvalidationsForEvent = (
 				case "questions":
 					return [
 						{ queryKey: chatDescendantQuestionsKey(change.root_chat_id) },
+						{ queryKey: chatWorkspaceRequestKey(change.chat_id) },
 					];
 				case "wakeups":
 					return [{ queryKey: chatWakeupsKey(change.chat_id) }];
@@ -83,6 +88,11 @@ const forkInvalidationsForEvent = (
 		// Archiving a chat cancels its wake-ups.
 		invalidations.push({ queryKey: chatWakeupsKey(chat.id) });
 	}
+	if (event.kind === "status_change" && !chat.parent_chat_id) {
+		// A workspace request is pending only once its turn has ended, and
+		// its answer starts a turn. Only a root chat asks.
+		invalidations.push({ queryKey: chatWorkspaceRequestKey(chat.id) });
+	}
 	const root = chat.parent_chat_id
 		? (chat.root_chat_id ?? chat.parent_chat_id)
 		: undefined;
@@ -107,6 +117,7 @@ const forkPanelRootKeys: readonly QueryKey[] = [
 	chatDescendantQuestionsRootKey,
 	chatWakeupsRootKey,
 	chatWorkflowRunsRootKey,
+	chatWorkspaceRequestRootKey,
 	forkChatFamilyRootKey,
 ];
 

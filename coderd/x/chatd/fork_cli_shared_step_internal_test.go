@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
@@ -229,6 +230,79 @@ func TestForkCLISharedStepOrderKey(t *testing.T) {
 	require.Contains(t, text, "message_agent to this agent failed earlier in this step, so wait_agent did not wait")
 	require.Contains(t, text, "the child is gone")
 	require.NotContains(t, text, "must be the only tool call of its step")
+}
+
+// TestForkCLISharedStepDelivered sends message_agent and then wait_agent to
+// the same child in one step, under tool ordering. The child already has a
+// report and runs again on the message. The wait returns its new report.
+func TestForkCLISharedStepDelivered(t *testing.T) {
+	t.Parallel()
+	const oldReport, newReport = "OLD-REPORT", "NEW-REPORT"
+	var (
+		asked = make(chan struct{}, 1)
+		ready = make(chan struct{})
+		// The first reply waits for the child, whose ID its commands name.
+		// The child gets the next two.
+		steps = [][]chattest.AnthropicChunk{
+			nil,
+			chattest.AnthropicTextChunks(oldReport),
+			chattest.AnthropicTextChunks(newReport),
+		}
+		waited = make(chan struct{})
+	)
+	f := newForkCLIParkFixture(t, forkCLIParkOptions{
+		control:     forkCLIControlScope(),
+		experiments: codersdk.Experiments{codersdk.ExperimentForkToolOrdering},
+		steps:       steps,
+		onStream: func(i int) {
+			if i == 0 {
+				asked <- struct{}{}
+				<-ready
+			}
+		},
+		// The message waits for wait_agent to return, or for a bound, so
+		// without an order the wait reads the child before the message
+		// reaches it.
+		wrapControl: func(tool fantasy.AgentTool) fantasy.AgentTool {
+			switch tool.Info().Name {
+			case messageAgentToolName:
+				return forkGatedTool{AgentTool: tool, before: func(context.Context) {
+					select {
+					case <-waited:
+					case <-time.After(testutil.IntervalSlow):
+					}
+				}}
+			case waitAgentToolName:
+				return forkGatedTool{AgentTool: tool, after: func(context.Context, fantasy.ToolResponse) {
+					close(waited)
+				}}
+			}
+			return tool
+		},
+	})
+	testutil.RequireReceive(f.ctx, t, asked)
+	child, err := f.server.createChildSubagentChatWithOptions(f.ctx, f.chat, "do the work", "", childSubagentChatOptions{})
+	require.NoError(t, err)
+	testutil.Eventually(f.ctx, t, func(ctx context.Context) bool {
+		got, err := f.store.db.GetChatByID(ctx, child.ID)
+		return err == nil && got.Status == database.ChatStatusWaiting
+	}, testutil.IntervalFast)
+	steps[0] = forkCLITwoCallStep(
+		forkCLIBashStep(t, "coder tool message_agent --chat_id "+child.ID.String()+" --message more"),
+		forkCLIBashStep(t, forkCLIWaitCommand(child.ID)),
+	)
+	close(ready)
+
+	f.wait(t, database.ChatStatusWaiting)
+	results := f.toolParts(t, codersdk.ChatMessagePartTypeToolResult)
+	require.Len(t, results, 2)
+	for _, result := range results {
+		require.False(t, result.IsError, string(result.Result))
+		require.NotContains(t, string(result.Result), oldReport)
+	}
+	require.Contains(t, string(results[1].Result), newReport)
+	require.Equal(t, 1, f.completedRows(t, messageAgentToolName))
+	require.Equal(t, 1, f.completedRows(t, waitAgentToolName))
 }
 
 // TestForkCLISharedStepSerial sends run_workflow between two

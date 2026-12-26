@@ -321,7 +321,12 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 						chat={chat}
 						chatStatus={chatStatus}
 						isReadOnly={isReadOnly}
-						canAnswer={onSendAskUserQuestionResponse !== undefined}
+						// As for the question below, a history edit would delete the
+						// answer, and an approval would keep its workspace.
+						canAnswer={
+							onSendAskUserQuestionResponse !== undefined &&
+							typeof editingMessageId !== "number"
+						}
 					/>
 				)}
 				{dockedQuestion && (
