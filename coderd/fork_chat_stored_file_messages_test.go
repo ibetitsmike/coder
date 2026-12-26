@@ -40,6 +40,12 @@ func (l *forkLoadedFiles) add(ids ...uuid.UUID) {
 	l.ids = append(l.ids, ids...)
 }
 
+func (l *forkLoadedFiles) all() []uuid.UUID {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.ids)
+}
+
 type forkLoadedFilesStore struct {
 	database.Store
 	loaded *forkLoadedFiles
@@ -220,7 +226,7 @@ func TestForkChatStoredFileMessages(t *testing.T) {
 		require.NotContains(t, body, "archive bytes")
 		require.NotContains(t, body, "aaaaaaaaaaaaaaaa")
 	}
-	require.Empty(t, loaded.ids)
+	require.Empty(t, loaded.all())
 }
 
 // TestForkChatStoredFileMessagesOff covers files from before the experiment
@@ -244,5 +250,5 @@ func TestForkChatStoredFileMessagesOff(t *testing.T) {
 		})
 		require.Contains(t, requireSDKError(t, err, http.StatusBadRequest).Detail, tc.detail)
 	}
-	require.Empty(t, loaded.ids, "the refusal must not load the bytes")
+	require.Empty(t, loaded.all(), "the refusal must not load the bytes")
 }

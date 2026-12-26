@@ -141,50 +141,56 @@ describe("a file that the model cannot read", () => {
 		["photo.heic", "image/heic"],
 		["log.txt", "text/plain"],
 		["page.html", "text/html"],
-	])("shows %s as a download card without a preview", async (name, mediaType) => {
-		const file = {
-			type: "file" as const,
-			file_id: "stored-file",
-			name,
-			media_type: mediaType,
-			stored_file_size: 0,
-		};
-		const { container } = renderWithExperiments(
-			["fork-html-attachments"],
-			<>
-				<ForkAttachmentPreview block={file}>
-					<AttachmentBlock
-						block={file}
-						onImageClick={vi.fn()}
-						onTextFileClick={vi.fn()}
-						framePreview
+	])(
+		"shows %s as a download card without a preview",
+		async (name, mediaType) => {
+			const file = {
+				type: "file" as const,
+				file_id: "stored-file",
+				name,
+				media_type: mediaType,
+				stored_file_size: 0,
+			};
+			const { container } = renderWithExperiments(
+				["fork-html-attachments"],
+				<>
+					<section aria-label="Message">
+						<ForkAttachmentPreview block={file}>
+							<AttachmentBlock
+								block={file}
+								onImageClick={vi.fn()}
+								onTextFileClick={vi.fn()}
+								framePreview
+							/>
+						</ForkAttachmentPreview>
+					</section>
+					<TurnAttachments
+						attachments={[
+							{
+								key: "1:0",
+								role: "user",
+								file,
+								href: "/api/v2/chats/files/stored-file",
+							},
+						]}
 					/>
-				</ForkAttachmentPreview>
-				<TurnAttachments
-					attachments={[
-						{
-							key: "1:0",
-							role: "user",
-							file,
-							href: "/api/v2/chats/files/stored-file",
-						},
-					]}
-				/>
-			</>,
-		);
-		const requireCard = (scope: HTMLElement) => {
-			const card = within(scope).getByRole("link", {
-				name: `Download ${name}`,
-			});
-			expect(card.textContent).toContain("Download file");
-			expect(within(scope).queryByRole("button", { name: /^View/ })).toBeNull();
-			expect(scope.querySelector("img, iframe")).toBeNull();
-		};
-		requireCard(container);
+				</>,
+			);
+			const requireCard = (scope: HTMLElement) => {
+				const card = within(scope).getByRole("link", {
+					name: `Download ${name}`,
+				});
+				expect(card.textContent).toContain("Download file");
+				expect(within(scope).queryByRole("button")).toBeNull();
+				expect(scope.querySelector("img, iframe")).toBeNull();
+			};
+			requireCard(screen.getByRole("region", { name: "Message" }));
+			expect(container.querySelector("img")).toBeNull();
 
-		await userEvent.click(
-			screen.getByRole("button", { name: "Attachments (1)" }),
-		);
-		requireCard(await screen.findByRole("dialog", { name: "Attachments" }));
-	});
+			await userEvent.click(
+				screen.getByRole("button", { name: "Attachments (1)" }),
+			);
+			requireCard(await screen.findByRole("dialog", { name: "Attachments" }));
+		},
+	);
 });

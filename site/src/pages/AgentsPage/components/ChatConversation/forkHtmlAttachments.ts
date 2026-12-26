@@ -31,7 +31,6 @@ export const isForkHtmlAttachment = (
 	block: TypesGen.ChatFilePart,
 ): block is TypesGen.ChatFilePart & { file_id: string; name: string } =>
 	Boolean(block.file_id) &&
-	block.stored_file_size === undefined &&
 	/\.html?$/i.test(block.name ?? "") &&
 	(block.media_type === "text/plain" || block.media_type === "text/html");
 

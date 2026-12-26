@@ -183,6 +183,13 @@ func TestForkSaveChatFile(t *testing.T) {
 	requireRefused(other, kept.String(), "may not write files")
 	server.forkMayUpload = func(context.Context, database.Workspace) bool { return true }
 
+	for _, deleted := range []bool{true, false} {
+		require.NoError(t, db.UpdateWorkspaceDeletedByID(ctx, database.UpdateWorkspaceDeletedByIDParams{ID: workspace.ID, Deleted: deleted}))
+		if deleted {
+			requireRefused(other, kept.String(), "may not write files")
+		}
+	}
+
 	bindingErr = errChatHasNoWorkspace
 	requireRefused(other, kept.String(), errChatHasNoWorkspace.Error())
 	bindingErr = nil
