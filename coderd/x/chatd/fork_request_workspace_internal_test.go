@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -188,6 +189,10 @@ func TestForkAnswerWorkspaceRequest(t *testing.T) {
 			project := seedForkTemplateProject(t, f.db, database.ChatProject{OrganizationID: f.org.ID, OwnerID: f.user.ID, LimitTemplates: true}, uuid.Nil, f.base)
 			chat, workspace := pending(t, project)
 			require.NoError(t, tc.change(chatdTestContext(t), chat, workspace, project.UUID))
+			now, err := f.db.GetChatByID(chatdTestContext(t), chat.ID)
+			require.NoError(t, err)
+			_, err = f.server.PendingWorkspaceRequest(chatdTestContext(t), now)
+			require.Equal(t, errors.Is(tc.want, ErrWorkspaceRequestNotPending), errors.Is(err, ErrWorkspaceRequestNotPending), "the card shows only what can be answered")
 			require.ErrorIs(t, f.answer(t, chat, "call-1", true), tc.want)
 			bound, waits, text := f.state(t, chat)
 			require.False(t, bound.Valid)

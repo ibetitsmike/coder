@@ -42,7 +42,7 @@ type requestWorkspaceArgs struct {
 
 // workspaceRequest is the one element of the stored question.
 type workspaceRequest struct {
-	Workspace forkListedWorkspace `json:"workspace"`
+	Workspace codersdk.ChatWorkspaceChoice `json:"workspace"`
 }
 
 func (p *Server) requestWorkspaceTool(chat database.Chat) fantasy.AgentTool {
@@ -104,10 +104,10 @@ func (p *Server) requestWorkspace(ctx context.Context, chat database.Chat, args 
 
 // usableWorkspace returns the workspace id when the rules let chat use it.
 // ctx must act as the chat owner.
-func (p *Server) usableWorkspace(ctx context.Context, db database.Store, chat database.Chat, id uuid.UUID) (forkListedWorkspace, bool, error) {
+func (p *Server) usableWorkspace(ctx context.Context, db database.Store, chat database.Chat, id uuid.UUID) (codersdk.ChatWorkspaceChoice, bool, error) {
 	found, _, err := p.forkWorkspaceCandidates(ctx, db, chat, database.GetWorkspacesParams{WorkspaceIds: []uuid.UUID{id}})
 	if err != nil || len(found) == 0 || !found[0].usable {
-		return forkListedWorkspace{}, false, err
+		return codersdk.ChatWorkspaceChoice{}, false, err
 	}
 	return found[0].listed(chat), true, nil
 }
@@ -127,49 +127,58 @@ func (p *Server) AnswerWorkspaceRequest(ctx context.Context, chat database.Chat,
 		Content:      []codersdk.ChatMessagePart{codersdk.ChatMessageText(chatstate.QuestionAnswerPrefix + answer.ToolCallID + ":\n" + text)},
 		BusyBehavior: SendMessageBusyBehaviorQueue,
 		BeforeSend: func(store database.Store, snapshot *chatstate.ChatSnapshot) error {
-			request, err := pendingWorkspaceRequest(ctx, store, snapshot.Chat, answer.ToolCallID)
+			request, err := pendingWorkspaceRequest(ctx, store, snapshot.Chat)
+			if err == nil && request.ToolCallID != answer.ToolCallID {
+				err = ErrWorkspaceRequestNotPending
+			}
 			if err != nil || !answer.Approve {
 				return err
 			}
-			return p.bindRequestedWorkspace(ctx, store, snapshot.Chat, request)
+			return p.bindRequestedWorkspace(ctx, store, snapshot.Chat, request.Workspace)
 		},
 	})
 	return err
 }
 
+// PendingWorkspaceRequest returns the request that waits for the user, or
+// ErrWorkspaceRequestNotPending.
+func (p *Server) PendingWorkspaceRequest(ctx context.Context, chat database.Chat) (codersdk.ChatWorkspaceRequest, error) {
+	return pendingWorkspaceRequest(ctx, p.db, chat)
+}
+
 // pendingWorkspaceRequest reads the request that waits for the user. The chat
 // must be idle, because a running turn can still create a workspace.
-func pendingWorkspaceRequest(ctx context.Context, store database.Store, chat database.Chat, toolCallID string) (workspaceRequest, error) {
+func pendingWorkspaceRequest(ctx context.Context, store database.Store, chat database.Chat) (codersdk.ChatWorkspaceRequest, error) {
 	fdb, err := forkdb.From(store)
 	if err != nil {
-		return workspaceRequest{}, xerrors.Errorf("fork queries: %w", err)
+		return codersdk.ChatWorkspaceRequest{}, xerrors.Errorf("fork queries: %w", err)
 	}
 	question, err := fdb.GetPendingChatDescendantQuestion(ctx, chat.ID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return workspaceRequest{}, ErrWorkspaceRequestNotPending
+		return codersdk.ChatWorkspaceRequest{}, ErrWorkspaceRequestNotPending
 	}
 	if err != nil {
-		return workspaceRequest{}, xerrors.Errorf("get pending request: %w", err)
+		return codersdk.ChatWorkspaceRequest{}, xerrors.Errorf("get pending request: %w", err)
 	}
 	var requests []workspaceRequest
-	if chat.Status != database.ChatStatusWaiting || question.ToolCallID != toolCallID ||
+	if chat.Status != database.ChatStatusWaiting ||
 		json.Unmarshal(question.Questions, &requests) != nil || len(requests) != 1 || requests[0].Workspace.ID == uuid.Nil {
-		return workspaceRequest{}, ErrWorkspaceRequestNotPending
+		return codersdk.ChatWorkspaceRequest{}, ErrWorkspaceRequestNotPending
 	}
-	return requests[0], nil
+	return codersdk.ChatWorkspaceRequest{ToolCallID: question.ToolCallID, Workspace: requests[0].Workspace, CreatedAt: question.CreatedAt}, nil
 }
 
-func (p *Server) bindRequestedWorkspace(ctx context.Context, store database.Store, chat database.Chat, request workspaceRequest) error {
+func (p *Server) bindRequestedWorkspace(ctx context.Context, store database.Store, chat database.Chat, requested codersdk.ChatWorkspaceChoice) error {
 	bound, err := boundWorkspace(ctx, store, chat.ID)
 	if err != nil {
 		return err
 	}
-	workspace, ok, err := p.usableWorkspace(ctx, store, chat, request.Workspace.ID)
+	workspace, ok, err := p.usableWorkspace(ctx, store, chat, requested.ID)
 	if err != nil {
 		return err
 	}
 	// The user approved this owner and this name.
-	if bound.Valid || !ok || workspace.Owner != request.Workspace.Owner || workspace.Name != request.Workspace.Name {
+	if bound.Valid || !ok || workspace.Owner != requested.Owner || workspace.Name != requested.Name {
 		return ErrWorkspaceRequestRefused
 	}
 	_, err = store.UpdateChatWorkspaceBinding(ctx, database.UpdateChatWorkspaceBindingParams{

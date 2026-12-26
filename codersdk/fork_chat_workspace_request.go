@@ -4,12 +4,32 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 )
 
-// This file is fork code: it answers the workspace request of a chat
-// (fork-workspace-reuse).
+// This file is fork code: it reads and answers the workspace request of a
+// chat (fork-workspace-reuse).
+
+// ChatWorkspaceChoice is an existing workspace that a chat can use, as the
+// server read it for the chat.
+type ChatWorkspaceChoice struct {
+	ID    uuid.UUID `json:"id" format:"uuid"`
+	Name  string    `json:"name"`
+	Owner string    `json:"owner"`
+	// Shared is true when the workspace is not the chat owner's.
+	Shared   bool            `json:"shared,omitempty"`
+	Template string          `json:"template"`
+	Status   WorkspaceStatus `json:"status"`
+}
+
+// ChatWorkspaceRequest is the request_workspace call that waits for the user.
+type ChatWorkspaceRequest struct {
+	ToolCallID string              `json:"tool_call_id"`
+	Workspace  ChatWorkspaceChoice `json:"workspace"`
+	CreatedAt  time.Time           `json:"created_at" format:"date-time"`
+}
 
 // ChatWorkspaceRequestAnswer answers the request_workspace call ToolCallID.
 type ChatWorkspaceRequestAnswer struct {
