@@ -168,7 +168,7 @@ func (s *forkCLISnapshot) admitForeground(shell forkCLIShellState, input forkCLI
 
 	i := slices.IndexFunc(s.catalog.Entries, func(e forkCLICatalogEntry) bool { return e.Name == invocation.Tool })
 	if i < 0 || s.catalog.Entries[i].ID == "" {
-		return forkCLIRejectForeground(forkclitool.NewError(forkclitool.ErrorUnknownTool,
+		return forkCLIRejectForeground(s.env.forkMissingMCP.unknownTool(invocation.Tool,
 			"the tool is not available in this chat; run coder tool list"))
 	}
 	if bound, refusal := s.bind(s.catalog.Entries[i].ID); refusal != nil {

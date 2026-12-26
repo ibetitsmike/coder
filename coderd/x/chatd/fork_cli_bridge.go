@@ -824,7 +824,7 @@ func forkCLIDescribeResult(snap *forkCLISnapshot, name string) (forkclitool.Desc
 			}, nil
 		}
 	}
-	return forkclitool.DescribeResult{}, forkclitool.NewError(forkclitool.ErrorUnknownTool, "no tool named "+name+" is available in this chat")
+	return forkclitool.DescribeResult{}, snap.env.forkMissingMCP.unknownTool(name, "no tool named "+name+" is available in this chat")
 }
 
 // respond writes the response to frame id. A response that cannot be
