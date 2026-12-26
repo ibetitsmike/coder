@@ -70,8 +70,8 @@ func (p *Server) skipWorkspaceConfirmation(ctx context.Context, chat database.Ch
 	return skip && err == nil
 }
 
-// forkUserStartedTurn reports whether the user wrote the message that started
-// the current turn. Only the server stamps the origin of a part, and a message
+// forkUserStartedTurn reports whether the user wrote the newest message that
+// started or steered the current turn. Only the server stamps the origin of a part, and a message
 // of an automation, a wake-up, another chat or a plugin has another one. A
 // message without an origin, as with fork-versioned-parts off, does not count.
 func forkUserStartedTurn(messages []database.ChatMessage) (bool, error) {

@@ -210,3 +210,50 @@ func TestForkWorkspaceReuseTurn(t *testing.T) {
 		})
 	}
 }
+
+// TestForkWorkspaceReuseSteered starts a turn as the user, who skips the
+// question. Another chat sends a message in the middle of it, so the request
+// that follows asks.
+func TestForkWorkspaceReuseSteered(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, forkCLIE2ETimeout)
+	started, sent := make(chan struct{}), make(chan struct{})
+	var command string
+	f := newForkCLIE2E(t, forkCLIE2EOptions{
+		chatOrg: true, detached: true, production: true,
+		experiments: codersdk.Experiments{codersdk.ExperimentForkWorkspaceReuse, codersdk.ExperimentForkVersionedParts},
+		configure: func(server *Server) {
+			rows, err := server.db.GetWorkspaces(ctx, database.GetWorkspacesParams{})
+			require.NoError(t, err)
+			command = "coder tool request_workspace --workspace_id " + rows[0].ID.String() + " --name " + rows[0].OwnerUsername + "/" + rows[0].Name
+			forkSkipWorkspaceConfirmation(ctx, t, server.db, rows[0].OwnerID)
+			server.forkMayUpload = func(context.Context, database.Workspace) bool { return true }
+		},
+		step: func(i int, _ *chattest.AnthropicRequest) []chattest.AnthropicChunk {
+			switch i {
+			case 0:
+				close(started)
+				<-sent
+				return forkCLIBashStep(t, "coder tool list_workspaces")
+			case 1:
+				return forkCLIBashStep(t, command)
+			}
+			return nil
+		},
+	})
+	testutil.TryReceive(ctx, t, started)
+	_, err := f.server.SendMessage(f.ctx, SendMessageOptions{
+		ChatID: f.chat.ID, CreatedBy: f.chat.OwnerID, BusyBehavior: SendMessageBusyBehaviorSteer, forkOrigin: codersdk.ChatPartOriginAgent,
+		Content: []codersdk.ChatMessagePart{codersdk.ChatMessageText("Use the workspace.")},
+	})
+	require.NoError(t, err)
+	close(sent)
+	chat := f.wait(t, database.ChatStatusWaiting)
+	require.Len(t, f.streams(), 2, "the request ends the turn")
+	require.Contains(t, string(f.streams()[1].Messages[len(f.streams()[1].Messages)-1].Content), "Use the workspace.")
+	require.False(t, chat.WorkspaceID.Valid)
+	fdb, err := forkdb.From(f.db)
+	require.NoError(t, err)
+	_, err = fdb.GetPendingChatDescendantQuestion(ctx, chat.ID)
+	require.NoError(t, err)
+}
