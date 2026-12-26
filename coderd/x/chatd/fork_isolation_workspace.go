@@ -36,13 +36,13 @@ type subagentWorkspaceSource struct {
 // of parent's workspace.
 func (p *Server) subagentWorkspaceSourceOf(ctx context.Context, parent database.Chat, input chatstate.CreateChatInput) (subagentWorkspaceSource, error) {
 	if input.Mode.Valid && input.Mode.ChatMode == database.ChatModeComputerUse {
-		return subagentWorkspaceSource{}, xerrors.New("isolation workspace is not supported for computer use agents")
+		return subagentWorkspaceSource{}, forkSpawnFailure(spawnInvalidArgument, "isolation", nil, xerrors.New("isolation workspace is not supported for computer use agents"))
 	}
 	if !parent.WorkspaceID.Valid {
-		return subagentWorkspaceSource{}, xerrors.New("isolation workspace copies this chat's workspace, and this chat has none")
+		return subagentWorkspaceSource{}, forkSpawnFailure(spawnInvalidArgument, "isolation", nil, xerrors.New("isolation workspace copies this chat's workspace, and this chat has none"))
 	}
 	if p.createWorkspaceFn == nil {
-		return subagentWorkspaceSource{}, xerrors.New("isolation workspace needs workspace creation, which is not configured")
+		return subagentWorkspaceSource{}, forkSpawnFailure(spawnInvalidArgument, "isolation", nil, xerrors.New("isolation workspace needs workspace creation, which is not configured"))
 	}
 	owner, err := p.chatOwnerSubject(ctx, parent.OwnerID)
 	if err != nil {
@@ -113,7 +113,7 @@ func (p *Server) createSubagentWorkspace(ctx context.Context, child database.Cha
 	})
 	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: child.ID.String(), Name: tool.Info().Name, Input: string(input)})
 	if err != nil {
-		return database.Chat{}, xerrors.Errorf("create the child's workspace: %w", err)
+		return database.Chat{}, forkSpawnFailure(spawnWorkspaceUnavailable, "isolation", nil, xerrors.Errorf("create the child's workspace: %w", err))
 	}
 	// create_workspace reports most failures as a JSON result, not as an
 	// error response. It also reports a created workspace whose agent is
@@ -123,10 +123,15 @@ func (p *Server) createSubagentWorkspace(ctx context.Context, child database.Cha
 		Created        bool   `json:"created"`
 		AgentStatus    string `json:"agent_status"`
 		StartupScripts string `json:"startup_scripts"`
+		ErrorCode      string `json:"error_code"`
 	}
 	if resp.IsError || json.Unmarshal([]byte(resp.Content), &result) != nil ||
 		!result.Created || result.AgentStatus != "" || result.StartupScripts != "" {
-		return database.Chat{}, xerrors.Errorf("create the child's workspace: %s", resp.Content)
+		code := spawnWorkspaceUnavailable
+		if codersdk.JobIsInsufficientQuotaErrorCode(codersdk.JobErrorCode(result.ErrorCode)) {
+			code = spawnQuotaExceeded
+		}
+		return database.Chat{}, forkSpawnFailure(code, "isolation", nil, xerrors.Errorf("create the child's workspace: %s", resp.Content))
 	}
 
 	var started database.Chat

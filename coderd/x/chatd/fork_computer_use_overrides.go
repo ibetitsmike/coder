@@ -70,10 +70,10 @@ func (p *Server) requireComputerUseModel(ctx context.Context, modelConfigID uuid
 	}
 	provider, ok := chatprovider.ComputerUseProvider(aiProvider.Type, config.Model)
 	if !ok {
-		return xerrors.Errorf(
+		return forkSpawnFailure(spawnModelUnavailable, "model_config_id", nil, xerrors.Errorf(
 			`model_config_id model %s uses AI provider %q of type %q, which cannot run type %q; computer use requires %s`,
 			computerUseModelLabel(config), aiProvider.Name, aiProvider.Type, subagentTypeComputerUse, chatprovider.ComputerUseModelRequirement,
-		)
+		))
 	}
 	if provider == codersdk.ChatComputerUseProviderOpenAI {
 		// The child's first turn would fail in requireResponsesAPI otherwise.
@@ -82,7 +82,7 @@ func (p *Server) requireComputerUseModel(ctx context.Context, modelConfigID uuid
 			return xerrors.Errorf("parse options for model %s: %w", config.ID, err)
 		}
 		if _, err := requireResponsesAPI(callConfig.OpenAIConfig, config.Model); err != nil {
-			return xerrors.Errorf("model_config_id: %w", err)
+			return forkSpawnFailure(spawnModelUnavailable, "model_config_id", nil, xerrors.Errorf("model_config_id: %w", err))
 		}
 	}
 	return nil

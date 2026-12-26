@@ -2834,7 +2834,7 @@ func TestSpawnAgent_ComputerUseRejectsDesktopDisabled(t *testing.T) {
 
 	db, ps := dbtestutil.NewDB(t)
 	experiments := slices.DeleteFunc(
-		slices.Clone(codersdk.ExperimentsKnown),
+		upstreamExperimentsKnown(),
 		func(e codersdk.Experiment) bool { return e == codersdk.ExperimentChatVirtualDesktop },
 	)
 	server := newInternalTestServer(t, db, ps, withInternalTestServerExperiments(experiments))
