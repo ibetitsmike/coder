@@ -6,7 +6,8 @@ import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import * as storedFilesApi from "#/api/forkChatStoredFiles";
-import { forkChatStoredFilesConfig } from "#/api/queries/forkChatStoredFiles";
+import { forkChatStoredFilesConfigKey } from "#/api/queries/forkChatStoredFiles";
+import type { ForkChatStoredFilesConfig } from "#/api/typesGenerated";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
 import {
 	MockAppearanceConfig,
@@ -22,12 +23,14 @@ import {
 import { CoderAgentsPageView } from "./CoderAgentsPageView";
 
 const mib = 1024 * 1024;
-const { queryKey } = forkChatStoredFilesConfig();
+const mockStoredFilesConfig: ForkChatStoredFilesConfig = {
+	max_bytes: 50 * mib,
+};
 
 const renderSettings = ({ on = true, canEdit = true } = {}) => {
 	const get = vi
 		.spyOn(storedFilesApi, "getForkChatStoredFilesConfig")
-		.mockResolvedValue({ max_bytes: 50 * mib });
+		.mockResolvedValue(mockStoredFilesConfig);
 	const put = vi
 		.spyOn(storedFilesApi, "updateForkChatStoredFilesConfig")
 		.mockResolvedValue(undefined);
@@ -97,7 +100,9 @@ it.each([
 	);
 	// The composer in this browser uses the new maximum at once.
 	await waitFor(() =>
-		expect(queryClient.getQueryData(queryKey)).toEqual({ max_bytes: bytes }),
+		expect(queryClient.getQueryData(forkChatStoredFilesConfigKey)).toEqual({
+			max_bytes: bytes,
+		}),
 	);
 });
 
@@ -125,7 +130,9 @@ it("takes a refetched value, but not over a draft", async () => {
 	const { put, queryClient } = renderSettings();
 	const refetch = (max: number) =>
 		act(async () => {
-			queryClient.setQueryData(queryKey, { max_bytes: max * mib });
+			queryClient.setQueryData(forkChatStoredFilesConfigKey, {
+				max_bytes: max * mib,
+			});
 			// The query client tells the form in a later task.
 			await new Promise((resolve) => setTimeout(resolve));
 		});

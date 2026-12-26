@@ -5,7 +5,10 @@ import {
 } from "#/api/forkChatStoredFiles";
 import type { ForkChatStoredFilesConfig } from "#/api/typesGenerated";
 
-const forkChatStoredFilesConfigKey = ["chats", "fork-stored-files"] as const;
+export const forkChatStoredFilesConfigKey = [
+	"chats",
+	"fork-stored-files",
+] as const;
 
 /** The largest file that a user can attach when the model cannot read it. */
 export const forkChatStoredFilesConfig = () =>

@@ -3,15 +3,20 @@
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { fn, userEvent, within } from "storybook/test";
+import type { ForkChatStoredFilesConfig } from "#/api/typesGenerated";
 import { mockApiError } from "#/testHelpers/entities";
 import { ForkStoredFilesSettings } from "./ForkStoredFilesSettings";
+
+const mockStoredFilesConfig: ForkChatStoredFilesConfig = {
+	max_bytes: 50 * 1024 * 1024,
+};
 
 const meta = {
 	title:
 		"pages/AISettingsPage/CoderAgentsPage/components/ForkStoredFilesSettings",
 	component: ForkStoredFilesSettings,
 	args: {
-		setting: { max_bytes: 50 * 1024 * 1024 },
+		setting: mockStoredFilesConfig,
 		isLoading: false,
 		loadError: null,
 		onSave: fn(),
@@ -24,6 +29,19 @@ export default meta;
 type Story = StoryObj<typeof ForkStoredFilesSettings>;
 
 export const Default: Story = {};
+
+export const Loading: Story = {
+	args: { setting: undefined, isLoading: true },
+};
+
+export const LoadError: Story = {
+	args: {
+		setting: undefined,
+		loadError: mockApiError({
+			message: "Failed to read the stored chat files setting.",
+		}),
+	},
+};
 
 const enter = async (canvasElement: HTMLElement, value: string) => {
 	const input = within(canvasElement).getByLabelText(
