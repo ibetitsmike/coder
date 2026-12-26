@@ -11,6 +11,7 @@ import (
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/x/chatd/mcpclient"
+	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/testutil"
 )
 
@@ -91,4 +92,17 @@ func TestForkAvailabilityNoticeWithSchemaNotice(t *testing.T) {
 	})
 	env.forkSchemaNotice = servers.withNotice(env.Messages, schema)
 	require.Empty(t, (&Server{}).forkWithSchemaNotice(ctx, env, nil))
+}
+
+// Tool names carry the slug as mcpclient sanitizes it, so a dotted slug must
+// still match.
+func TestForkUnavailableMCPServersUnknownTool(t *testing.T) {
+	t.Parallel()
+
+	cfg := database.MCPServerConfig{ID: uuid.New(), Slug: "awslabs.docs", DisplayName: "AWS"}
+	servers := forkFindUnavailableMCPServers([]database.MCPServerConfig{cfg}, nil,
+		[]mcpclient.ConnectSummary{{ConfigID: cfg.ID, Outcome: mcpclient.ConnectOutcomeError}}, time.Now())
+
+	require.Equal(t, forkclitool.ErrorUnavailable, servers.unknownTool("awslabs_docs__search", "unknown").Code)
+	require.Equal(t, forkclitool.ErrorUnknownTool, servers.unknownTool("other__search", "unknown").Code)
 }

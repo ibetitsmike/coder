@@ -14,6 +14,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/google/uuid"
 
+	aidmcp "github.com/coder/coder/v2/aibridge/mcp"
 	"github.com/coder/coder/v2/coderd/database"
 	stringutil "github.com/coder/coder/v2/coderd/util/strings"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
@@ -32,7 +33,7 @@ const (
 )
 
 // forkUnavailableMCPServer is one server that did not connect. text is
-// "`name`: reason".
+// "`name`: reason". slug is sanitized as in the names of its tools.
 type forkUnavailableMCPServer struct{ slug, text string }
 
 type forkUnavailableMCPServers []forkUnavailableMCPServer
@@ -110,7 +111,7 @@ func forkFindUnavailableMCPServers(configs []database.MCPServerConfig, tokens []
 		outcome := outcomes[cfg.ID]
 		if outcome == mcpclient.ConnectOutcomeError || outcome == mcpclient.ConnectOutcomeTimeout {
 			reason := forkAvailabilityReason(cfg, tokenByID[cfg.ID], outcome, now)
-			servers = append(servers, forkUnavailableMCPServer{slug: cfg.Slug, text: "`" + forkMCPServerLabel(cfg) + "`: " + reason})
+			servers = append(servers, forkUnavailableMCPServer{slug: aidmcp.SanitizeToolName(cfg.Slug), text: "`" + forkMCPServerLabel(cfg) + "`: " + reason})
 		}
 	}
 	return servers
