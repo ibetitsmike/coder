@@ -50,6 +50,13 @@ func newForkCLIOrchestration(t *testing.T, limits Limits, opts ...internalTestSe
 
 // newForkCLIOrchestrationOn runs the bash calls of f.root on tools.
 func newForkCLIOrchestrationOn(ctx context.Context, t *testing.T, f nestedSubagentsFixture, tools []fantasy.AgentTool) forkCLIOrchestration {
+	return newForkCLIOrchestrationOnWithJournal(ctx, t, f, tools, newForkCLIRerunJournal(ctx, t, f.db, f.root))
+}
+
+// newForkCLIOrchestrationOnWithJournal is newForkCLIOrchestrationOn with a
+// journal fixture the test built, so a test can stamp chat state before the
+// calls run.
+func newForkCLIOrchestrationOnWithJournal(ctx context.Context, t *testing.T, f nestedSubagentsFixture, tools []fantasy.AgentTool, jf forkCLIJournalFixture) forkCLIOrchestration {
 	t.Helper()
 	hooks, _ := newForkCLIHookTrigger(t, nil)
 	d := newForkCLITestDispatcher(t, hooks, tools...)
@@ -57,7 +64,7 @@ func newForkCLIOrchestrationOn(ctx context.Context, t *testing.T, f nestedSubage
 	d.Scope.ActorID, d.Scope.OrganizationID, d.Scope.ChatID = f.root.OwnerID, f.root.OrganizationID, f.root.ID
 	return forkCLIOrchestration{
 		nestedSubagentsFixture: f,
-		jf:                     newForkCLIRerunJournal(ctx, t, f.db, f.root),
+		jf:                     jf,
 		tools:                  tools,
 		d:                      d,
 		owner:                  uuid.New(),
