@@ -56,7 +56,7 @@ const mockSentryRequired: TypesGen.MCPServerConfig = {
 
 type HarnessProps = Pick<
 	React.ComponentProps<typeof AgentChatInput>,
-	"isDisabled" | "isStreaming" | "onInterrupt" | "onSend"
+	"isDisabled" | "onInterrupt" | "onSend"
 > & {
 	onSelectionChange: (ids: string[]) => void;
 };
@@ -71,6 +71,7 @@ const Harness: React.FC<HarnessProps> = ({ onSelectionChange, ...props }) => {
 	return (
 		<AgentChatInput
 			{...props}
+			isStreaming
 			slashCommands={CHAT_SLASH_COMMANDS}
 			initialValue=""
 			onContentChange={vi.fn()}
@@ -98,12 +99,10 @@ const Harness: React.FC<HarnessProps> = ({ onSelectionChange, ...props }) => {
 const renderComposer = ({
 	servers,
 	isDisabled = false,
-	isStreaming = false,
 	experiments = ["fork-mcp-availability"],
 }: {
 	servers: TypesGen.MCPServerConfig[];
 	isDisabled?: boolean;
-	isStreaming?: boolean;
 	experiments?: TypesGen.Experiment[];
 }) => {
 	const getServers = vi
@@ -129,7 +128,6 @@ const renderComposer = ({
 			>
 				<Harness
 					isDisabled={isDisabled}
-					isStreaming={isStreaming}
 					onInterrupt={onInterrupt}
 					onSend={onSend}
 					onSelectionChange={onSelectionChange}
@@ -138,7 +136,14 @@ const renderComposer = ({
 		</AppProviders>,
 		{ wrapper: MemoryRouter },
 	);
-	return { onSelectionChange, onSend, onInterrupt, getServers, queryClient };
+	return {
+		user: userEvent.setup(),
+		onSelectionChange,
+		onSend,
+		onInterrupt,
+		getServers,
+		queryClient,
+	};
 };
 
 const editor = () => screen.getByRole("textbox", { name: "Chat message" });
@@ -223,6 +228,21 @@ describe("ForkMCPAvailabilityNotice", () => {
 		expect(onSelectionChange).toHaveBeenCalledExactlyOnceWith([mockJira.id]);
 	});
 
+	it("reconnects a required server and does not offer to remove it", async () => {
+		const { user, onSelectionChange } = renderComposer({
+			servers: [mockSentryRequired, mockGitHub],
+		});
+		const { open } = mockPopup();
+
+		await user.click(screen.getByRole("button", { name: "Reconnect Sentry" }));
+		expect(open.mock.lastCall?.[0]).toBe(connectPath(mockSentryRequired));
+		// Clicks every Remove button that the composer shows.
+		for (const remove of screen.getAllByRole("button", { name: /^Remove/ })) {
+			await user.click(remove);
+		}
+		expect(onSelectionChange.mock.calls).toEqual([[[mockSentryRequired.id]]]);
+	});
+
 	it("does not change the selection of a disabled composer", async () => {
 		const user = userEvent.setup();
 		const { onSelectionChange } = renderComposer({
@@ -276,8 +296,7 @@ describe("ForkMCPAvailabilityNotice", () => {
 
 describe("ForkMCPSendHoldPrompt", () => {
 	it("skips only the optional server, for one message", async () => {
-		const user = userEvent.setup();
-		const { onSend } = renderComposer({
+		const { user, onSend } = renderComposer({
 			servers: [mockGitHub, mockSentryRequired],
 		});
 
@@ -292,8 +311,7 @@ describe("ForkMCPSendHoldPrompt", () => {
 	});
 
 	it("sends without a skip list when only a required server is signed out", async () => {
-		const user = userEvent.setup();
-		const { onSend } = renderComposer({ servers: [mockSentryRequired] });
+		const { user, onSend } = renderComposer({ servers: [mockSentryRequired] });
 
 		await pasteAndSend(user, "hello");
 		expect(onSend).not.toHaveBeenCalled();
@@ -302,11 +320,7 @@ describe("ForkMCPSendHoldPrompt", () => {
 	});
 
 	it("keeps the queue choice of a held send", async () => {
-		const user = userEvent.setup();
-		const { onSend } = renderComposer({
-			servers: [mockGitHub],
-			isStreaming: true,
-		});
+		const { user, onSend } = renderComposer({ servers: [mockGitHub] });
 
 		await pasteAndSend(user, "hello", "{Control>}{Enter}{/Control}");
 		await user.click(answer("Send without it"));
@@ -316,20 +330,15 @@ describe("ForkMCPSendHoldPrompt", () => {
 	it.each(["{Enter}", "{Escape}"])(
 		"focuses Cancel, and %s keeps the draft and the running turn",
 		async (key) => {
-			const user = userEvent.setup();
-			const { onSend, onInterrupt } = renderComposer({
+			const { user, onSend, onInterrupt } = renderComposer({
 				servers: [mockGitHub],
-				isStreaming: true,
 			});
 
 			await pasteAndSend(user, "hello");
 			expect(answer("Cancel")).toHaveFocus();
 			// The Enter key that sent the message is still down.
-			const isAccepted = fireEvent.keyDown(answer("Cancel"), {
-				key: "Enter",
-				repeat: true,
-			});
-			expect(isAccepted).toBe(false);
+			const held = { key: "Enter", repeat: true };
+			expect(fireEvent.keyDown(answer("Cancel"), held)).toBe(false);
 
 			await user.keyboard(key);
 			await waitFor(() => expect(editor()).toHaveFocus());
@@ -340,8 +349,7 @@ describe("ForkMCPSendHoldPrompt", () => {
 	);
 
 	it("asks again after an edit", async () => {
-		const user = userEvent.setup();
-		renderComposer({ servers: [mockGitHub] });
+		const { user } = renderComposer({ servers: [mockGitHub] });
 
 		await pasteAndSend(user, "hello");
 		await pasteAndSend(user, " again");
@@ -350,8 +358,7 @@ describe("ForkMCPSendHoldPrompt", () => {
 	});
 
 	it("asks again when the server signs out again", async () => {
-		const user = userEvent.setup();
-		const { queryClient } = renderComposer({ servers: [mockGitHub] });
+		const { user, queryClient } = renderComposer({ servers: [mockGitHub] });
 		const reconnect = { name: "Reconnect GitHub" };
 
 		await pasteAndSend(user, "hello");
@@ -367,8 +374,7 @@ describe("ForkMCPSendHoldPrompt", () => {
 	});
 
 	it("asks once about a credential and once about the server", async () => {
-		const user = userEvent.setup();
-		const { onSend } = renderComposer({
+		const { user, onSend } = renderComposer({
 			servers: [mockGitHub],
 			experiments: ["fork-mcp-availability", "fork-secret-warnings"],
 		});
@@ -384,8 +390,7 @@ describe("ForkMCPSendHoldPrompt", () => {
 		{ name: "a built-in command", text: "/compact ", on: true },
 		{ name: "a message while the experiment is off", text: "hello", on: false },
 	])("does not hold $name", async ({ text, on }) => {
-		const user = userEvent.setup();
-		const { onSend } = renderComposer({
+		const { user, onSend } = renderComposer({
 			servers: [mockGitHub],
 			experiments: on ? ["fork-mcp-availability"] : [],
 		});
