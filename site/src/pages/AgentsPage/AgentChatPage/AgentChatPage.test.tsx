@@ -1354,7 +1354,7 @@ describe("AgentChatPage", () => {
 		{ name: "a history edit", edit: "Edit message", method: "editChatMessage" },
 		{ name: "a queued edit", edit: "Edit", method: "editChatQueuedMessage" },
 	] as const)(
-		"leaves a signed-out MCP server out of $name",
+		"waits for the server list, then leaves a signed-out MCP server out of $name",
 		{ timeout: 20_000 },
 		async ({ edit, method }) => {
 			vi.spyOn(API, "getExperiments").mockResolvedValue([
@@ -1372,9 +1372,10 @@ describe("AgentChatPage", () => {
 				has_more: false,
 				snapshot_version: 1,
 			});
-			vi.spyOn(API.experimental, "getMCPServerConfigs").mockResolvedValue([
-				mockSignedOut,
-			]);
+			const servers = createDeferred<TypesGen.MCPServerConfig[]>();
+			vi.spyOn(API.experimental, "getMCPServerConfigs").mockReturnValue(
+				servers.promise,
+			);
 			// The request never settles, so its response does not matter here.
 			const request = vi.fn(
 				(..._args: unknown[]) => new Promise<never>(() => {}),
@@ -1392,8 +1393,7 @@ describe("AgentChatPage", () => {
 			// A busy machine needs seconds to render the chat page.
 			const pageRender = { timeout: 5_000 };
 			renderChatPage(chat);
-			// The composer holds a send only once the server list is loaded.
-			await screen.findByRole("button", { name: /^Reconnect/ }, pageRender);
+			await screen.findByRole("region", { name: "Messages" }, pageRender);
 			if (edit) {
 				await user.click(await screen.findByRole("button", { name: edit }));
 			}
@@ -1404,6 +1404,11 @@ describe("AgentChatPage", () => {
 			const submit = screen.getByRole("button", {
 				name: edit ? "Save edit" : "Send",
 			});
+			await user.keyboard("{Enter}");
+			await user.click(submit);
+			expect(request).not.toHaveBeenCalled();
+
+			await act(async () => servers.resolve([mockSignedOut]));
 			await waitFor(() => expect(submit).toBeEnabled());
 			await user.click(submit);
 			await user.click(
@@ -1416,6 +1421,7 @@ describe("AgentChatPage", () => {
 
 			await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
 			expect(request.mock.lastCall?.at(-1)).toMatchObject({
+				content: [{ type: "text", text: expect.stringMatching(/now$/) }],
 				fork_skip_mcp_server_ids: [mockSignedOut.id],
 			});
 		},

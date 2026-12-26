@@ -3,6 +3,8 @@
 // AgentChatInput.tsx asks the hook before it sends and renders the prompt once.
 
 import { useRef, useState } from "react";
+import { useQuery } from "react-query";
+import { mcpServerConfigs } from "#/api/queries/chats";
 import type * as TypesGen from "#/api/typesGenerated";
 import { Button } from "#/components/Button/Button";
 import { buildChatInputContent } from "../utils/chatInputContent";
@@ -19,6 +21,8 @@ type HeldSend = {
 };
 
 type ForkMCPSendHold = {
+	/** The first server list is loading, so no send may start yet. */
+	isWaitingForServers: boolean;
 	signedOut: ReturnType<typeof forkSignedOutMCPServers>;
 	held: HeldSend | null;
 	/** The editor sets it to the built-in commands that no skill takes over. */
@@ -41,8 +45,21 @@ type ForkMCPSendHold = {
 export const useForkMCPSendHold = (
 	servers: readonly TypesGen.MCPServerConfig[],
 	selectedIds: readonly string[] | undefined,
+	organizationId = "",
 ): ForkMCPSendHold => {
 	const enabled = useForkExperiment("fork-mcp-availability");
+	// The page fetches the list. This only watches that query.
+	const { isLoading, isFetched, failureCount } = useQuery({
+		...mcpServerConfigs(organizationId),
+		enabled: false,
+	});
+	// A failed attempt ends the wait, so a broken list never blocks a send.
+	const isWaitingForServers =
+		enabled &&
+		Boolean(selectedIds?.length) &&
+		isLoading &&
+		!isFetched &&
+		failureCount === 0;
 	const signedOut = enabled
 		? forkSignedOutMCPServers(servers, selectedIds)
 		: [];
@@ -55,6 +72,7 @@ export const useForkMCPSendHold = (
 	}
 
 	return {
+		isWaitingForServers,
 		signedOut,
 		held,
 		availableCommandsRef,
