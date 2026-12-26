@@ -35,7 +35,8 @@ type ForkChatProcessEvents struct {
 // of req match and pokes the chats of those watches. Events that match no
 // watch change nothing, and with the fork-chat-wakeups experiment off it
 // acks without a write. An error makes the agent send the whole batch
-// again, which fires the same watches with the same events. The response
+// again, which changes nothing for the watches that it already fired, so
+// their chats are poked also when a later event fails. The response
 // names the output events that no open watch takes lines for, so the agent
 // stops their output watches.
 //
@@ -76,6 +77,13 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 		return resp, nil
 	}
 	poked := make(map[uuid.UUID]struct{})
+	defer func() {
+		if poke := a.opts.ForkChatProcessEvents.Poke; poke != nil {
+			for id := range poked {
+				poke(id)
+			}
+		}
+	}()
 	// One read of the answers per chat and report. A failed read does not
 	// fail the report, which the agent would send again forever: the event
 	// is stored with its output withheld.
@@ -125,6 +133,8 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 				Code: int(kind.Exit.GetExitCode()),
 				Tail: withoutNUL(scrub(chatID, kind.Exit.GetOutputTail())),
 				At:   at,
+
+				DescendantsRunning: kind.Exit.GetDescendantsRunning(),
 			})
 			if err != nil {
 				return nil, err
@@ -167,11 +177,6 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 			if !takes {
 				resp.ClosedOutputEvents = append(resp.ClosedOutputEvents, int32(i)) //nolint:gosec // A batch holds few events.
 			}
-		}
-	}
-	if poke := a.opts.ForkChatProcessEvents.Poke; poke != nil {
-		for id := range poked {
-			poke(id)
 		}
 	}
 	return resp, nil

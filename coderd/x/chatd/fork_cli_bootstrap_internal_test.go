@@ -164,7 +164,7 @@ func TestForkCLIBootstrapRejects(t *testing.T) {
 		// The refusal never quotes the input or the validator.
 		{
 			name: "WrongType", command: `coder tool list_templates --json '{"page":"x"}'`, code: forkclitool.ErrorInvalidInput,
-			message: "list_templates input does not match its schema; run coder tool list_templates --help",
+			message: "list_templates input does not match its schema: page must be an integer; run coder tool list_templates --help",
 		},
 		{name: "OtherWorkspaceToolAsync", command: "coder tool read_file --path a.txt", async: &positive, code: forkclitool.ErrorUnavailable, shell: true},
 		{name: "Lookalike", command: "coder tool list_templates_v2", code: forkclitool.ErrorUnknownTool},

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
@@ -184,6 +185,77 @@ func TestFireChatProcessWatches(t *testing.T) {
 	require.Len(t, watches, 1)
 	require.Equal(t, canceledWatch.ID, watches[0].ID)
 	require.False(t, watches[0].FiredAt.Valid)
+}
+
+// A job sends an exit when its shell exits and another one when its process
+// group ends (#861). A watch that no exit ended takes the first one, except
+// one that began after the shell exited, which waits for the group. Nothing
+// changes an exit that waits for its delivery.
+func TestFireChatProcessWatchesShellExit(t *testing.T) {
+	t.Parallel()
+
+	db, _ := dbtestutil.NewDB(t)
+	fdb := mustFrom(t, db)
+	ctx := testutil.Context(t, testutil.WaitShort)
+	chat := wakeupTestChat(t, db)
+	wakeup := insertEventsWakeup(ctx, t, fdb, chat)
+	agentID := uuid.New()
+	for ordinal, processID := range []string{"job", "job", "gone"} {
+		_, err := fdb.InsertChatWakeupWatch(ctx, forkdb.InsertChatWakeupWatchParams{
+			ID:        uuid.New(),
+			WakeupID:  wakeup.ID,
+			Kind:      forkdb.ChatWakeupWatchKindProcess,
+			Ordinal:   int32(ordinal), //nolint:gosec // Three watches.
+			AgentID:   uuid.NullUUID{UUID: agentID, Valid: true},
+			ProcessID: sql.NullString{String: processID, Valid: true},
+			Spec:      json.RawMessage([]string{`{}`, `{"output_pattern": "ready", "output_max_events": 10, "shell_exited": true}`, `{}`}[ordinal]),
+			CreatedAt: dbtime.Now(),
+		})
+		require.NoError(t, err)
+	}
+	payloads := func() [3]string {
+		t.Helper()
+		watches, err := fdb.ListChatWakeupWatchesByWakeupID(ctx, wakeup.ID)
+		require.NoError(t, err)
+		require.Len(t, watches, 3)
+		var out [3]string
+		for _, watch := range watches {
+			out[watch.Ordinal] = string(watch.FiredPayload.RawMessage)
+		}
+		return out
+	}
+	fire := func(ended pqtype.NullRawMessage, err error) []uuid.UUID {
+		t.Helper()
+		require.NoError(t, err)
+		chats, err := fdb.FireChatProcessWatches(ctx, forkdb.FireChatProcessWatchesParams{
+			FiredAt: dbtime.Now(), Ended: ended, ChatID: chat.ID, AgentID: agentID, ProcessID: "job",
+		})
+		require.NoError(t, err)
+		return chats
+	}
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	const (
+		shell = `{"exit": {"code": 0, "at": "2026-01-02T03:04:05Z", "descendants_running": true}}`
+		group = `{"exit": {"code": 0, "at": "2026-01-02T03:05:05Z"}}`
+	)
+
+	require.Equal(t, []uuid.UUID{chat.ID}, fire(forkdb.ChatProcessExitEnded(forkdb.ChatProcessExit{At: at, DescendantsRunning: true})))
+	got := payloads()
+	require.JSONEq(t, shell, got[0])
+	require.Empty(t, got[1])
+
+	require.Equal(t, []uuid.UUID{chat.ID}, fire(forkdb.ChatProcessExitEnded(forkdb.ChatProcessExit{At: at.Add(time.Minute)})))
+	got = payloads()
+	require.JSONEq(t, shell, got[0])
+	require.JSONEq(t, group, got[1])
+
+	require.Empty(t, fire(forkdb.ChatProcessLostEnded(forkdb.ChatProcessLost{Reason: "gone", At: at})))
+	_, err := fdb.MarkLostChatProcessWatches(ctx, forkdb.MarkLostChatProcessWatchesParams{Now: at, Reason: "stopped", RestartedReason: "restarted"})
+	require.NoError(t, err)
+	got = payloads()
+	require.JSONEq(t, shell, got[0])
+	require.JSONEq(t, group, got[1])
+	require.Contains(t, got[2], "stopped")
 }
 
 func TestMarkChatProcessWatchesReported(t *testing.T) {

@@ -850,9 +850,13 @@ message ReportChatProcessEventsRequest {
 	message Event {
 		// Exit tells that the process exited. exit_code is -1 for a process
 		// killed by a signal. output_tail is the end of its output.
+		// descendants_running tells that only the shell of a job exited,
+		// and processes that it started still run. The job then sends a
+		// second Exit without it when they ended.
 		message Exit {
 			int32 exit_code = 1;
 			string output_tail = 2;
+			bool descendants_running = 3;
 		}
 		// OutputMatch carries the output lines that matched the pattern of
 		// a watch since its last report. matched counts them; lines may

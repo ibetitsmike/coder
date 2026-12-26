@@ -42,6 +42,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkMCPAvailability,
 	ExperimentForkChildMemory,
 	ExperimentForkProjectTemplates,
+	ExperimentForkCommandModelEnv,
 	ExperimentForkChatStoredFiles,
 }
 
@@ -197,6 +198,10 @@ const ExperimentForkChildMemory Experiment = "fork-child-memory"
 // ExperimentForkProjectTemplates applies the template limit and the default
 // template of a chat project to the workspaces that its chats create.
 const ExperimentForkProjectTemplates Experiment = "fork-project-templates"
+
+// ExperimentForkCommandModelEnv puts the model, the provider type and the
+// reasoning effort of a chat step in the environment of its commands.
+const ExperimentForkCommandModelEnv Experiment = "fork-command-model-env"
 
 // ExperimentForkChatStoredFiles lets the chat file upload accept files that
 // the model cannot read: other media types, and files over 10 MiB up to a

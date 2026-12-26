@@ -265,6 +265,48 @@ func TestForkJobTracksChildren(t *testing.T) {
 	}
 }
 
+// A job whose shell exited reports that exit at once, also while a process
+// that the shell started still runs, and the end of the group later (#861).
+// A pattern watch keeps reading the output of that process in between. A job
+// that leaves nothing behind reports one exit.
+func TestForkJobReportsShellExit(t *testing.T) {
+	t.Parallel()
+	forkRequireBash(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	f := newForkJobTest(t)
+	client := newForkEventsClient(0)
+	stop := forkReport(ctx, t, f.api, client)
+	defer stop()
+	gate, end := forkGate(t), forkGate(t)
+
+	id, _ := f.start(t, forkJobRequest(`(read x < "$G"; echo late; read x < "$E") & echo early; exit 3`, map[string]string{"G": gate, "E": end}))
+	shell := testutil.TryReceive(ctx, t, client.calls)
+	requireExitReport(t, shell, f.chatID, id, 3)
+	require.True(t, shell.GetEvents()[0].GetExit().GetDescendantsRunning())
+	require.Equal(t, "early\n", shell.GetEvents()[0].GetExit().GetOutputTail())
+
+	_, state := forkWatch(t, f.handler, f.chatID, id, workspacesdk.ForkWatchProcessRequest{WakeupID: uuid.New(), OutputPattern: "late"})
+	require.True(t, state.Running)
+	require.Equal(t, 3, *state.ExitCode)
+	forkRelease(t, gate)
+	match := testutil.TryReceive(ctx, t, client.calls)
+	require.Len(t, match.GetEvents(), 1)
+	require.Equal(t, []string{"late"}, match.GetEvents()[0].GetOutputMatch().GetLines())
+
+	forkRelease(t, end)
+	group := testutil.TryReceive(ctx, t, client.calls)
+	requireExitReport(t, group, f.chatID, id, 3)
+	require.False(t, group.GetEvents()[0].GetExit().GetDescendantsRunning())
+	require.Equal(t, "early\nlate\n", group.GetEvents()[0].GetExit().GetOutputTail())
+
+	id, _ = f.start(t, forkJobRequest(`exit 4`, nil))
+	whole := testutil.TryReceive(ctx, t, client.calls)
+	requireExitReport(t, whole, f.chatID, id, 4)
+	require.False(t, whole.GetEvents()[0].GetExit().GetDescendantsRunning())
+	f.waitEnded(ctx, t, id)
+	require.Empty(t, client.calls)
+}
+
 func TestForkJobStopKillsGroup(t *testing.T) {
 	t.Parallel()
 	forkRequireBash(t)

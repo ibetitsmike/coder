@@ -489,6 +489,7 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 			return conn, nil
 		},
 		AgentBrowserSession: st.prepared.Chat.ID.String(),
+		ForkModelEnv:        st.s.server.forkCommandModelEnv(st.prepared.StageModel),
 	}))
 	if err != nil {
 		return fantasy.NewTextErrorResponse(err.Error())

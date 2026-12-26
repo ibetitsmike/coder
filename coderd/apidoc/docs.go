@@ -33739,6 +33739,7 @@ const docTemplate = `{
                 "fork-mcp-availability",
                 "fork-child-memory",
                 "fork-project-templates",
+                "fork-command-model-env",
                 "fork-chat-stored-files"
             ],
             "x-enum-comments": {
@@ -33784,6 +33785,7 @@ const docTemplate = `{
                 "Enables webhook and scheduled automations that deliver prompts to agent chats.",
                 "Enables skills and MCP servers from Agent Plugins (agent-plugins.org) in workspaces.",
                 "Enables workspace previews in Coder Agents.",
+                "",
                 "",
                 "",
                 "",
@@ -33871,6 +33873,7 @@ const docTemplate = `{
                 "ExperimentForkMCPAvailability",
                 "ExperimentForkChildMemory",
                 "ExperimentForkProjectTemplates",
+                "ExperimentForkCommandModelEnv",
                 "ExperimentForkChatStoredFiles"
             ]
         },

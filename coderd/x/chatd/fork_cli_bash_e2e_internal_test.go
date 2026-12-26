@@ -368,6 +368,9 @@ type forkCLIE2EOptions struct {
 	// production gives the server the turn source that coderd installs,
 	// forkCLIProductionTurn, instead of forkCLIE2ETurnSource.
 	production bool
+	// flat gives the server no turn source, so the model calls execute, as
+	// in a computer-use chat.
+	flat bool
 }
 
 // forkCLIE2E is a running server whose chat is bound to a real agent, with
@@ -447,6 +450,11 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 		}, database.Workspace{}, database.WorkspaceAgent{ID: dbAgent.ID})
 		realAgent.mu.Lock()
 		realAgent.events = func(ctx context.Context, req *proto.ReportChatProcessEventsRequest) (*proto.ReportChatProcessEventsResponse, error) {
+			for _, event := range req.GetEvents() {
+				if exit := event.GetExit(); exit != nil && opts.wakeups.oldCoderd {
+					exit.DescendantsRunning = false
+				}
+			}
 			resp, err := api.ReportChatProcessEvents(ctx, req)
 			if err == nil {
 				opts.wakeups.record(req)
@@ -485,6 +493,9 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 		if opts.production {
 			server.forkCLITurnSource = nil
 			server.forkInitCLITools(true)
+		}
+		if opts.flat {
+			server.forkCLITurnSource = nil
 		}
 		current.Store(server)
 		server.Start()
@@ -1188,6 +1199,8 @@ type forkCLIE2EReports struct {
 	events []*proto.ReportChatProcessEventsRequest_Event
 	// changed closes on the next report.
 	changed chan struct{}
+	// oldCoderd drops the fields that a coderd from before #861 ignores.
+	oldCoderd bool
 }
 
 func newForkCLIE2EReports() *forkCLIE2EReports {
@@ -1228,6 +1241,19 @@ func (r *forkCLIE2EReports) awaitExit(ctx context.Context, id string) (*proto.Re
 			return nil, xerrors.Errorf("no exit of process %s: %w", id, ctx.Err())
 		}
 	}
+}
+
+// exits counts the reported exits of process id.
+func (r *forkCLIE2EReports) exits(id string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var n int
+	for _, event := range r.events {
+		if event.GetProcessId() == id && event.GetExit() != nil {
+			n++
+		}
+	}
+	return n
 }
 
 // forkCLIE2EProcessIDPattern finds the background process ID in the
@@ -1373,6 +1399,66 @@ func TestForkCLIE2EExitWake(t *testing.T) {
 	require.Contains(t, wake, "exited with code 3")
 	require.Contains(t, wake, "finished")
 	f.awaitStreams(t, 4)
+}
+
+// TestForkCLIE2EShellExitWake watches a background command that leaves a
+// process behind. The report of the agent wakes the chat when the shell
+// exits, without a recheck, and the end of the process wakes it no more. A
+// coderd that does not know descendants_running sends the message without
+// its note (#861).
+func TestForkCLIE2EShellExitWake(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]string{
+		"Current":   "exited with code 3, and processes it started still run.",
+		"OldCoderd": "exited with code 3.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, forkCLIE2ETimeout)
+			release := forkCLIE2EFIFO(t, "release")
+			pidFile := filepath.Join(t.TempDir(), "pid")
+			const prompt = "The build is done."
+			reports := newForkCLIE2EReports()
+			reports.oldCoderd = name == "OldCoderd"
+
+			command := fmt.Sprintf("read x < %s; sleep 300 & echo $! > %s; exit 3", forkCLIE2EQuote(release), forkCLIE2EQuote(pidFile))
+			f := newForkCLIE2E(t, forkCLIE2EOptions{
+				steps:   [][]chattest.AnthropicChunk{chattest.AnthropicToolCallChunks(forkCLIBashToolName, forkCLIScriptAsyncJSON(t, command, 0))},
+				step:    forkCLIE2EWatch(prompt, nil, nil),
+				wakeups: reports,
+			})
+			f.wait(t, database.ChatStatusWaiting)
+			id := f.backgrounded(t)
+			require.Empty(t, f.wakes(t, prompt), "the shell still runs")
+
+			forkCLIE2EWrite(ctx, t, release)
+			wake := f.awaitWakes(t, prompt, 1)[0]
+			require.Contains(t, wake, want)
+			f.awaitStreams(t, 4)
+			pid, err := os.ReadFile(pidFile)
+			require.NoError(t, err)
+			require.True(t, forkCLIE2EAlive(t, string(pid)), "the wake waited for the child")
+			require.Equal(t, 1, reports.exits(id))
+
+			require.NoError(t, f.agent.conn.SignalProcess(ctx, id, "kill"))
+			testutil.Eventually(ctx, t, func(context.Context) bool {
+				return reports.exits(id) == 2
+			}, testutil.IntervalFast, "the agent did not report the end of the job")
+			require.Len(t, f.wakes(t, prompt), 1)
+			require.Len(t, f.streams(), 4)
+
+			results := f.results(t)
+			var result waitForEventsResult
+			require.NoError(t, json.Unmarshal(results[len(results)-1].Result, &result))
+			fdb, err := forkdb.From(f.db)
+			require.NoError(t, err)
+			watches, err := fdb.ListChatWakeupWatchesByWakeupID(ctx, result.ID)
+			require.NoError(t, err)
+			require.Len(t, watches, 1)
+			require.True(t, watches[0].DeliveredAt.Valid, "nothing is left to deliver")
+			require.NotContains(t, string(watches[0].Spec), "rechecked_at")
+		})
+	}
 }
 
 // forkCLIE2EJobPattern finds the first process_id key in the tool results
@@ -1692,5 +1778,40 @@ func TestForkCLIE2EBridgeVersion(t *testing.T) {
 	runs, err := os.ReadFile(count)
 	require.NoError(t, err)
 	require.Equal(t, "run\n", string(runs), "the command did not run exactly once")
+	require.Empty(t, f.events("read_file"))
+}
+
+// TestForkCLIE2ESchemaErrors shows that a call whose input does not match the
+// schema tells the model what the field accepts, as a literal command, which
+// starts no process, and from a script on a real agent.
+func TestForkCLIE2ESchemaErrors(t *testing.T) {
+	t.Parallel()
+	const private = "sk-live-4242"
+	f := newForkCLIE2E(t, forkCLIE2EOptions{
+		production:  true,
+		experiments: codersdk.Experiments{codersdk.ExperimentForkSubagentIsolation},
+		steps: [][]chattest.AnthropicChunk{
+			forkCLIBashStep(t, `coder tool spawn_agent --json '{"type":"general","title":"x","prompt":5}'`),
+			forkCLIBashStep(t, "coder tool spawn_agent --type general --title x --prompt y --isolation "+private),
+			forkCLIBashStep(t, `coder tool edit_files --json '{"files":[{"path":"/a","edits":"`+private+`"}]}'`),
+			forkCLIBashStep(t, forkCLIE2EClient(t, "read_file", "--json", `{"path":["`+private+`"]}`)),
+		},
+	})
+	f.wait(t, database.ChatStatusWaiting)
+
+	streams := f.streams()
+	require.Len(t, streams, 5)
+	for i, want := range []string{
+		"spawn_agent input does not match its schema: prompt must be a string; run coder tool spawn_agent --help",
+		"spawn_agent input does not match its schema: isolation must be one of shared, worktree, workspace; run coder tool spawn_agent --help",
+		"edit_files input does not match its schema: files[0].edits must be an array; run coder tool edit_files --help",
+		"read_file input does not match its schema: path must be a string; run coder tool read_file --help",
+	} {
+		require.Contains(t, promptLoadRequestText(t, streams[i+1]), want)
+	}
+	for _, part := range f.results(t) {
+		require.NotContains(t, string(part.Result), private)
+	}
+	require.Empty(t, f.events("spawn_agent"))
 	require.Empty(t, f.events("read_file"))
 }
