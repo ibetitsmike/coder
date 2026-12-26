@@ -5529,6 +5529,11 @@ export interface CreateChatMessageRequest {
 	 */
 	readonly plan_mode?: ChatPlanMode;
 	readonly reasoning_effort?: string;
+	/**
+	 * With fork-mcp-availability, leaves these optional MCP servers out of
+	 * the turn that this message starts. The chat keeps its selection.
+	 */
+	readonly fork_skip_mcp_server_ids?: readonly string[];
 }
 
 // From codersdk/chats.go
@@ -5653,6 +5658,11 @@ export interface CreateChatRequest {
 	 * experiment.
 	 */
 	readonly agent_type?: string;
+	/**
+	 * With fork-mcp-availability, leaves these optional MCP servers out of
+	 * the turn that this message starts. The chat keeps its selection.
+	 */
+	readonly fork_skip_mcp_server_ids?: readonly string[];
 }
 
 // From codersdk/users.go
@@ -6885,6 +6895,11 @@ export interface EditChatMessageRequest {
 	 * turn runs. When nil the current selection is preserved.
 	 */
 	readonly mcp_server_ids?: string[];
+	/**
+	 * With fork-mcp-availability, leaves these optional MCP servers out of
+	 * the turn that this message starts. The chat keeps its selection.
+	 */
+	readonly fork_skip_mcp_server_ids?: readonly string[];
 }
 
 // From codersdk/chats.go
@@ -6932,6 +6947,11 @@ export interface EditChatQueuedMessageRequest {
 	 * it.
 	 */
 	readonly editing?: boolean;
+	/**
+	 * With fork-mcp-availability, leaves these optional MCP servers out of
+	 * the turn that this message starts. The chat keeps its selection.
+	 */
+	readonly fork_skip_mcp_server_ids?: readonly string[];
 }
 
 // From codersdk/externalauth.go

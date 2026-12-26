@@ -1,18 +1,24 @@
 package chatd
 
 // This file is fork code: it drives one real `coder tool spawn_agent` bash
-// call through the dispatcher and reads the child chat row, so the bash
-// path inherits the parent turn's model and effort exactly as a native
-// spawn does.
+// call through the dispatcher and reads the child chat row and the result,
+// so the bash path inherits and reports the parent turn's model and effort
+// exactly as a native spawn does.
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"testing"
 
+	"charm.land/fantasy"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/workspacesdk"
 )
 
 // forkChildDefaultsSetRootEffort stamps the effort of the root's latest
@@ -48,12 +54,22 @@ func TestForkChildDefaultsBashSpawn(t *testing.T) {
 		rootEffort  string
 		wantEffort  string
 		wantValid   bool
+		// legacyReasoningOff turns reasoning off with the deprecated
+		// openai_config setting, so the model call sends no effort.
+		legacyReasoningOff bool
 	}{
 		{
 			name:       "On",
 			rootEffort: "high",
 			wantEffort: "high",
 			wantValid:  true,
+		},
+		{
+			name:               "LegacyReasoningOff",
+			rootEffort:         "high",
+			wantEffort:         "high",
+			wantValid:          true,
+			legacyReasoningOff: true,
 		},
 		{
 			name:        "Off",
@@ -79,6 +95,12 @@ func TestForkChildDefaultsBashSpawn(t *testing.T) {
 			// journal fixture names, so the turn carries it.
 			jf := newForkCLIRerunJournal(ctx, t, f.db, f.root)
 			forkChildDefaultsSetRootEffort(ctx, t, f, jf.msg.ID, tc.rootEffort)
+			_, err := f.sqlDB.ExecContext(ctx,
+				`UPDATE chat_model_configs SET options = jsonb_build_object(
+					'reasoning_effort', '{"default":"low","max":"high"}'::jsonb,
+					'openai_config', jsonb_build_object('reasoning_model', NOT $2::boolean)) WHERE id = $1`,
+				f.root.LastModelConfigID, tc.legacyReasoningOff)
+			require.NoError(t, err)
 
 			// The turn parent snapshot carries the turn's effort, so it is
 			// taken after the stamp.
@@ -91,15 +113,36 @@ func TestForkChildDefaultsBashSpawn(t *testing.T) {
 			o := newForkCLIOrchestrationOnWithJournal(ctx, t, f, tools, jf)
 			o.root = turnSnapshot
 
-			child := o.spawn(ctx, t, "call_spawn")
+			result := forkCLIResultJSON(t, o.call(ctx, t, "call_spawn", forkCLISpawnCommand))
+			child, err := f.db.GetChatByID(ctx, uuid.MustParse(result["chat_id"].(string)))
+			require.NoError(t, err)
+
+			// A crash can lose the journaled result. The call then runs
+			// again under its ID, finds the child and gives the same result.
+			spawn := tools[slices.IndexFunc(tools, func(tool fantasy.AgentTool) bool { return tool.Info().Name == spawnAgentToolName })]
+			replay, err := spawn.Run(
+				workspacesdk.WithToolCallID(ctx, chattool.ToolCallID(o.root.ID, jf.msg.ID, "call_spawn")),
+				fantasy.ToolCall{ID: "call_spawn", Name: spawnAgentToolName, Input: `{"type":"general","prompt":"do the work"}`})
+			require.NoError(t, err)
+			var replayed map[string]any
+			require.NoError(t, json.Unmarshal([]byte(replay.Content), &replayed), replay.Content)
+			require.Equal(t, result, replayed)
 
 			require.Equal(t, o.root.LastModelConfigID, child.LastModelConfigID)
 			if !tc.wantValid {
 				require.False(t, child.LastReasoningEffort.Valid)
+				require.NotContains(t, result, "model")
+				require.NotContains(t, result, "reasoning_effort")
 				return
 			}
 			require.True(t, child.LastReasoningEffort.Valid)
 			require.Equal(t, database.ChatReasoningEffort(tc.wantEffort), child.LastReasoningEffort.ChatReasoningEffort)
+			require.Equal(t, "Test Model", result["model"])
+			if tc.legacyReasoningOff {
+				require.NotContains(t, result, "reasoning_effort")
+				return
+			}
+			require.Equal(t, tc.wantEffort, result["reasoning_effort"])
 		})
 	}
 }

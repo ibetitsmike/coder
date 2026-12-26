@@ -41,7 +41,9 @@ type forkAvailabilityRun struct {
 	chat     database.Chat
 	githubID uuid.UUID
 	flakyUp  atomic.Bool
-	requests forkCLITwinRecorder
+	// githubCalls counts the HTTP requests that reached GitHub.
+	githubCalls atomic.Int32
+	requests    forkCLITwinRecorder
 }
 
 // startForkAvailabilityChat starts the chat and waits for its first turn.
@@ -78,7 +80,10 @@ func startForkAvailabilityChat(t *testing.T, experiments codersdk.Experiments, r
 	addServer(database.MCPServerConfig{Slug: "flaky", DisplayName: "Flaky", Availability: "force_on"},
 		func(*http.Request) bool { return run.flakyUp.Load() })
 	run.githubID = addServer(database.MCPServerConfig{Slug: "gh", DisplayName: "GitHub", AuthType: "oauth2"},
-		func(r *http.Request) bool { return r.Header.Get("Authorization") == "Bearer "+forkAvailabilityToken })
+		func(r *http.Request) bool {
+			run.githubCalls.Add(1)
+			return r.Header.Get("Authorization") == "Bearer "+forkAvailabilityToken
+		})
 	addServer(database.MCPServerConfig{Slug: "unselected", DisplayName: "Unselected"},
 		func(*http.Request) bool { return false })
 
@@ -100,10 +105,10 @@ func startForkAvailabilityChat(t *testing.T, experiments codersdk.Experiments, r
 	return run
 }
 
-// send runs one more turn.
-func (r *forkAvailabilityRun) send(t *testing.T) {
+// send runs one more turn without the servers in skip.
+func (r *forkAvailabilityRun) send(t *testing.T, skip ...uuid.UUID) {
 	t.Helper()
-	_, err := r.server.SendMessage(r.ctx, chatd.SendMessageOptions{
+	_, err := r.server.SendMessage(r.server.ForkWithSkippedMCPServers(r.ctx, skip), chatd.SendMessageOptions{
 		ChatID:       r.chat.ID,
 		CreatedBy:    r.chat.OwnerID,
 		Content:      []codersdk.ChatMessagePart{codersdk.ChatMessageText("again")},
@@ -111,6 +116,17 @@ func (r *forkAvailabilityRun) send(t *testing.T) {
 	})
 	require.NoError(t, err)
 	waitForChatStatus(r.ctx, t, r.db, r.chat.ID, database.ChatStatusWaiting)
+}
+
+// signIn stores the user's token for GitHub, so the server connects.
+func (r *forkAvailabilityRun) signIn(t *testing.T) {
+	t.Helper()
+	_, err := r.db.UpsertMCPServerUserToken(r.ctx, database.UpsertMCPServerUserTokenParams{
+		MCPServerConfigID: r.githubID,
+		UserID:            r.chat.OwnerID,
+		AccessToken:       forkAvailabilityToken,
+	})
+	require.NoError(t, err)
 }
 
 // notices returns the text of the stored user-visible system messages. It
@@ -204,12 +220,7 @@ func TestForkMCPAvailability(t *testing.T) {
 		require.True(t, openAIMessagesContain(run.requests.all()[5].Messages, "flaky pong: five"))
 
 		// The user signs in. The next turn has no note and no notice.
-		_, err := run.db.UpsertMCPServerUserToken(run.ctx, database.UpsertMCPServerUserTokenParams{
-			MCPServerConfigID: run.githubID,
-			UserID:            run.chat.OwnerID,
-			AccessToken:       forkAvailabilityToken,
-		})
-		require.NoError(t, err)
+		run.signIn(t)
 		run.send(t)
 		require.Len(t, run.notices(t), 2)
 		notes = run.notes(t)
