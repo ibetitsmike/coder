@@ -259,3 +259,58 @@ func TestForkRequestWorkspaceTurn(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, id, chat.WorkspaceID.UUID)
 }
+
+// TestForkWorkspaceReuseNote builds the whole prompt of a turn. The note is
+// the only text that the experiment adds, and only a root chat without a
+// workspace gets it.
+func TestForkWorkspaceReuseNote(t *testing.T) {
+	t.Parallel()
+	ctx := chatdTestContext(t)
+	f := newListWorkspacesFixture(t)
+	f.server.aibridgeTransportFactory = aibridgeTestFactoryPointer(&aibridgeTestFactory{})
+	f.server.forkCLITurnSource = f.server.forkCLIProductionTurn()
+	experiments := f.server.experiments
+	prompt := func(t *testing.T, chat database.Chat, on bool) string {
+		t.Helper()
+		f.server.experiments = codersdk.Experiments{}
+		if on {
+			f.server.experiments = experiments
+		}
+		chat, err := f.db.GetChatByID(ctx, chat.ID)
+		require.NoError(t, err)
+		messages, err := f.db.GetChatMessagesForPromptByChatID(ctx, chat.ID)
+		require.NoError(t, err)
+		env, err := f.server.buildTurnEnvironment(ctx, generationPrepareInput{Chat: chat, Messages: messages})
+		require.NoError(t, err)
+		t.Cleanup(env.Close)
+		text, err := json.Marshal(env.Prompt)
+		require.NoError(t, err)
+		require.Contains(t, string(text), "bash-and-coder-tool")
+		return string(text)
+	}
+	bound := func(transition database.WorkspaceTransition) database.Chat {
+		chat := f.rootChat(t, nil)
+		workspace := f.workspace(t, string(transition), database.WorkspaceTable{})
+		if transition != database.WorkspaceTransitionStart {
+			dbfake.WorkspaceBuild(t, f.db, workspace).Seed(database.WorkspaceBuild{BuildNumber: 2, Transition: transition}).Do()
+		}
+		_, err := f.db.UpdateChatWorkspaceBinding(ctx, database.UpdateChatWorkspaceBindingParams{ID: chat.ID, WorkspaceID: uuid.NullUUID{UUID: workspace.ID, Valid: true}})
+		require.NoError(t, err)
+		return chat
+	}
+
+	root := f.rootChat(t, nil)
+	on, off := prompt(t, root, true), prompt(t, root, false)
+	note, err := json.Marshal(" " + forkWorkspaceReuseNote)
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(on, strings.Trim(string(note), `"`)))
+	require.Equal(t, off, strings.Replace(on, strings.Trim(string(note), `"`), "", 1))
+
+	for name, chat := range map[string]database.Chat{
+		"child":   f.spawnChild(t, root, map[string]any{}),
+		"running": bound(database.WorkspaceTransitionStart),
+		"stopped": bound(database.WorkspaceTransitionStop),
+	} {
+		require.Equal(t, prompt(t, chat, false), prompt(t, chat, true), name)
+	}
+}
