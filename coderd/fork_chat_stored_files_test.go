@@ -230,7 +230,8 @@ func TestForkChatStoredFilesConfig(t *testing.T) {
 
 func TestForkChatStoredFilesLarge(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.Context(t, testutil.WaitLong)
+	// The race detector makes the large bodies slow.
+	ctx := testutil.Context(t, testutil.WaitSuperLong)
 	db, ps := dbtestutil.NewDB(t)
 	store := forkStoredFilesStore{Store: db, inserting: make(chan struct{}, 8), release: make(chan struct{})}
 	client, user := newForkStoredFilesClient(t, &coderdtest.Options{Database: store, Pubsub: ps}, codersdk.ExperimentForkChatStoredFiles)
