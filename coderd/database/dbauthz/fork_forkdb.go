@@ -878,6 +878,14 @@ func (f *forkQuerier) GetChatFileInfo(ctx context.Context, id uuid.UUID) (forkdb
 	return info, nil
 }
 
+// GetChatFilePiece authorizes like GetChatFileInfo, before it reads content.
+func (f *forkQuerier) GetChatFilePiece(ctx context.Context, arg forkdb.GetChatFilePieceParams) ([]byte, error) {
+	if _, err := f.GetChatFileInfo(ctx, arg.ID); err != nil {
+		return nil, err
+	}
+	return f.db.GetChatFilePiece(ctx, arg)
+}
+
 // InsertChatFileIfAbsent authorizes as a create of a chat of the file owner
 // in the file organization, like upstream's InsertChatFile.
 func (f *forkQuerier) InsertChatFileIfAbsent(ctx context.Context, arg forkdb.InsertChatFileIfAbsentParams) (int64, error) {

@@ -234,6 +234,8 @@ type Querier interface {
 	// Returns what describes a chat file. octet_length reads the stored length,
 	// not the content.
 	GetChatFileInfo(ctx context.Context, id uuid.UUID) (GetChatFileInfoRow, error)
+	// Returns length bytes of a chat file from start_at, which counts from 1.
+	GetChatFilePiece(ctx context.Context, arg GetChatFilePieceParams) ([]byte, error)
 	// GetChatIDsByMCPServerConfigID lists the unarchived chats that selected an
 	// MCP server config. Deleting the config removes its ID from these chats, so
 	// the caller reads them first, in the same transaction, to tell them

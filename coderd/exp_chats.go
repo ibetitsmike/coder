@@ -1,12 +1,9 @@
 package coderd
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -7357,7 +7354,7 @@ func (api *API) postChatFileDownloadURL(rw http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	chatFile, err := api.Database.GetChatFileByID(ctx, fileID)
+	chatFile, err := api.forkChatFileForDownload(ctx, fileID)
 	if err != nil {
 		if httpapi.Is404Error(err) {
 			httpapi.ResourceNotFound(rw)
@@ -7393,12 +7390,16 @@ func (api *API) postChatFileDownloadURL(rw http.ResponseWriter, r *http.Request)
 
 	downloadURL := api.AccessURL.JoinPath("api", "v2", "chats", "files", fileID.String(), "download")
 	downloadURL.RawQuery = url.Values{"token": {token}}.Encode()
-	digest := sha256.Sum256(chatFile.Data)
+	digest, err := chatFile.sha256()
+	if err != nil {
+		httpapi.InternalServerError(rw, err)
+		return
+	}
 	httpapi.Write(ctx, rw, http.StatusOK, codersdk.ChatFileDownloadURLResponse{
 		URL:       downloadURL.String(),
 		ExpiresAt: expiresAt,
-		SHA256:    hex.EncodeToString(digest[:]),
-		SizeBytes: int64(len(chatFile.Data)),
+		SHA256:    digest,
+		SizeBytes: chatFile.size,
 		Name:      chatFile.Name,
 		MimeType:  chatFile.Mimetype,
 	})
@@ -7433,7 +7434,7 @@ func (api *API) downloadChatFile(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	chatFile, err := api.Database.GetChatFileByID(dbauthz.As(ctx, subject), fileID)
+	chatFile, err := api.forkChatFileForDownload(dbauthz.As(ctx, subject), fileID)
 	if err != nil {
 		if httpapi.Is404Error(err) {
 			httpapi.ResourceNotFound(rw)
@@ -7475,7 +7476,7 @@ func (api *API) chatFileByID(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	chatFile, err := api.Database.GetChatFileByID(ctx, fileID)
+	chatFile, err := api.forkChatFileForDownload(ctx, fileID)
 	if err != nil {
 		if httpapi.Is404Error(err) {
 			httpapi.ResourceNotFound(rw)
@@ -7496,11 +7497,11 @@ func (api *API) chatFileByID(rw http.ResponseWriter, r *http.Request) {
 // Cache-Control because signed and session-authenticated downloads have
 // different caching requirements. http.ServeContent answers Range requests,
 // which Safari requires before it plays a video.
-func serveChatFile(rw http.ResponseWriter, r *http.Request, chatFile database.ChatFile) {
+func serveChatFile(rw http.ResponseWriter, r *http.Request, chatFile forkChatFileDownload) {
 	// Set before ServeContent so it never sniffs the type from the body.
 	rw.Header().Set("Content-Type", chatFile.Mimetype)
 	disposition := "attachment"
-	if chatfiles.IsInlineRenderableStoredMediaType(chatFile.Mimetype) && !chatfiles.IsStoredOnly(chatFile.Mimetype, int64(len(chatFile.Data))) {
+	if chatfiles.IsInlineRenderableStoredMediaType(chatFile.Mimetype) && !chatfiles.IsStoredOnly(chatFile.Mimetype, chatFile.size) {
 		disposition = "inline"
 	}
 	if chatFile.Name != "" {
@@ -7508,7 +7509,7 @@ func serveChatFile(rw http.ResponseWriter, r *http.Request, chatFile database.Ch
 	} else {
 		rw.Header().Set("Content-Disposition", disposition)
 	}
-	http.ServeContent(rw, r, "", chatFile.CreatedAt, bytes.NewReader(chatFile.Data))
+	chatFile.serveContent(rw, r)
 }
 
 const (

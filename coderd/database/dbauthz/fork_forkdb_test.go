@@ -1056,6 +1056,14 @@ func TestForkQuerier(t *testing.T) {
 			db.EXPECT().GetAuthorizedChatsByChatFileID(gomock.Any(), info.ID, gomock.Any()).Return([]database.Chat{}, nil).AnyTimes()
 			check.Args(info.ID).Asserts(info, policy.ActionRead).Returns(info)
 		},
+		"GetChatFilePiece": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			info := testutil.Fake(t, faker, forkdb.GetChatFileInfoRow{})
+			arg := forkdb.GetChatFilePieceParams{ID: info.ID, StartAt: 1, Length: 3}
+			fdb.EXPECT().GetChatFileInfo(gomock.Any(), info.ID).Return(info, nil).AnyTimes()
+			fdb.EXPECT().GetChatFilePiece(gomock.Any(), arg).Return([]byte("abc"), nil).AnyTimes()
+			db.EXPECT().GetAuthorizedChatsByChatFileID(gomock.Any(), info.ID, gomock.Any()).Return([]database.Chat{}, nil).AnyTimes()
+			check.Args(arg).Asserts(info, policy.ActionRead).Returns([]byte("abc"))
+		},
 		"InsertChatFileIfAbsent": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			arg := forkdb.InsertChatFileIfAbsentParams{ID: uuid.New(), OwnerID: uuid.New(), OrganizationID: uuid.New(), Name: "out.png", Mimetype: "image/png", Data: []byte("png")}
 			fdb.EXPECT().InsertChatFileIfAbsent(gomock.Any(), arg).Return(int64(1), nil).AnyTimes()
