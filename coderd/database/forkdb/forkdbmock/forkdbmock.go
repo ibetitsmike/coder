@@ -951,6 +951,21 @@ func (mr *MockStoreMockRecorder) GetChatAPNsDevicesByUserID(ctx, userID any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatAPNsDevicesByUserID", reflect.TypeOf((*MockStore)(nil).GetChatAPNsDevicesByUserID), ctx, userID)
 }
 
+// GetChatActivityByChatIDs mocks base method.
+func (m *MockStore) GetChatActivityByChatIDs(ctx context.Context, chatIds []uuid.UUID) ([]forkdb.GetChatActivityByChatIDsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatActivityByChatIDs", ctx, chatIds)
+	ret0, _ := ret[0].([]forkdb.GetChatActivityByChatIDsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatActivityByChatIDs indicates an expected call of GetChatActivityByChatIDs.
+func (mr *MockStoreMockRecorder) GetChatActivityByChatIDs(ctx, chatIds any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatActivityByChatIDs", reflect.TypeOf((*MockStore)(nil).GetChatActivityByChatIDs), ctx, chatIds)
+}
+
 // GetChatClientPendingCall mocks base method.
 func (m *MockStore) GetChatClientPendingCall(ctx context.Context, arg forkdb.GetChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
 	m.ctrl.T.Helper()
@@ -1446,6 +1461,21 @@ func (mr *MockStoreMockRecorder) GetChatWakeupPromptsByChatID(ctx, chatID any) *
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatWakeupPromptsByChatID", reflect.TypeOf((*MockStore)(nil).GetChatWakeupPromptsByChatID), ctx, chatID)
 }
 
+// GetChatWorkspaceCreationLimitHit mocks base method.
+func (m *MockStore) GetChatWorkspaceCreationLimitHit(ctx context.Context, arg forkdb.GetChatWorkspaceCreationLimitHitParams) (forkdb.GetChatWorkspaceCreationLimitHitRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatWorkspaceCreationLimitHit", ctx, arg)
+	ret0, _ := ret[0].(forkdb.GetChatWorkspaceCreationLimitHitRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatWorkspaceCreationLimitHit indicates an expected call of GetChatWorkspaceCreationLimitHit.
+func (mr *MockStoreMockRecorder) GetChatWorkspaceCreationLimitHit(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatWorkspaceCreationLimitHit", reflect.TypeOf((*MockStore)(nil).GetChatWorkspaceCreationLimitHit), ctx, arg)
+}
+
 // GetDescendantChatsByRootIDs mocks base method.
 func (m *MockStore) GetDescendantChatsByRootIDs(ctx context.Context, arg forkdb.GetDescendantChatsByRootIDsParams) ([]forkdb.GetDescendantChatsByRootIDsRow, error) {
 	m.ctrl.T.Helper()
@@ -1881,6 +1911,21 @@ func (mr *MockStoreMockRecorder) GetUserAgentDefinitionByName(ctx, arg any) *gom
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserAgentDefinitionByName", reflect.TypeOf((*MockStore)(nil).GetUserAgentDefinitionByName), ctx, arg)
 }
 
+// GetUserChatWorkspaceReuseSkipConfirmation mocks base method.
+func (m *MockStore) GetUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, userID uuid.UUID) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetUserChatWorkspaceReuseSkipConfirmation", ctx, userID)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetUserChatWorkspaceReuseSkipConfirmation indicates an expected call of GetUserChatWorkspaceReuseSkipConfirmation.
+func (mr *MockStoreMockRecorder) GetUserChatWorkspaceReuseSkipConfirmation(ctx, userID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserChatWorkspaceReuseSkipConfirmation", reflect.TypeOf((*MockStore)(nil).GetUserChatWorkspaceReuseSkipConfirmation), ctx, userID)
+}
+
 // GetUserSavedWorkflowByName mocks base method.
 func (m *MockStore) GetUserSavedWorkflowByName(ctx context.Context, arg forkdb.GetUserSavedWorkflowByNameParams) (forkdb.SavedWorkflow, error) {
 	m.ctrl.T.Helper()
@@ -2233,6 +2278,20 @@ func (m *MockStore) InsertChatWakeupWatch(ctx context.Context, arg forkdb.Insert
 func (mr *MockStoreMockRecorder) InsertChatWakeupWatch(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertChatWakeupWatch", reflect.TypeOf((*MockStore)(nil).InsertChatWakeupWatch), ctx, arg)
+}
+
+// InsertChatWorkspaceCreation mocks base method.
+func (m *MockStore) InsertChatWorkspaceCreation(ctx context.Context, arg forkdb.InsertChatWorkspaceCreationParams) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InsertChatWorkspaceCreation", ctx, arg)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// InsertChatWorkspaceCreation indicates an expected call of InsertChatWorkspaceCreation.
+func (mr *MockStoreMockRecorder) InsertChatWorkspaceCreation(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertChatWorkspaceCreation", reflect.TypeOf((*MockStore)(nil).InsertChatWorkspaceCreation), ctx, arg)
 }
 
 // InsertOrganizationAgentDefinition mocks base method.
@@ -3669,6 +3728,20 @@ func (m *MockStore) UpsertPluginUserLink(ctx context.Context, arg forkdb.UpsertP
 func (mr *MockStoreMockRecorder) UpsertPluginUserLink(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertPluginUserLink", reflect.TypeOf((*MockStore)(nil).UpsertPluginUserLink), ctx, arg)
+}
+
+// UpsertUserChatWorkspaceReuseSkipConfirmation mocks base method.
+func (m *MockStore) UpsertUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, arg forkdb.UpsertUserChatWorkspaceReuseSkipConfirmationParams) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpsertUserChatWorkspaceReuseSkipConfirmation", ctx, arg)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpsertUserChatWorkspaceReuseSkipConfirmation indicates an expected call of UpsertUserChatWorkspaceReuseSkipConfirmation.
+func (mr *MockStoreMockRecorder) UpsertUserChatWorkspaceReuseSkipConfirmation(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertUserChatWorkspaceReuseSkipConfirmation", reflect.TypeOf((*MockStore)(nil).UpsertUserChatWorkspaceReuseSkipConfirmation), ctx, arg)
 }
 
 // WriteChatNote mocks base method.

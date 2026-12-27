@@ -46,6 +46,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkChatStoredFiles,
 	ExperimentForkWorkspaceReuse,
 	ExperimentForkRunawayGuard,
+	ExperimentForkChatActivity,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -215,9 +216,13 @@ const ExperimentForkChatStoredFiles Experiment = "fork-chat-stored-files"
 // it can use instead of a new one.
 const ExperimentForkWorkspaceReuse Experiment = "fork-workspace-reuse"
 
-// ExperimentForkRunawayGuard limits how many chats agents and automations
-// create in an hour, and counts repeated tool calls.
+// ExperimentForkRunawayGuard limits how many chats and workspaces agents and
+// automations create in an hour, and counts repeated tool calls.
 const ExperimentForkRunawayGuard Experiment = "fork-runaway-guard"
+
+// ExperimentForkChatActivity reports what an idle chat still waits for: active
+// child agents, background commands and questions of child agents.
+const ExperimentForkChatActivity Experiment = "fork-chat-activity"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".

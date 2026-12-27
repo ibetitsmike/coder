@@ -5559,6 +5559,122 @@ const docTemplate = `{
                 ]
             }
         },
+        "/api/v2/chats/fork/config/user-workspace-reuse": {
+            "get": {
+                "description": "Returns whether your chats can use a workspace of yours without a question.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Get user chat workspace reuse setting",
+                "operationId": "get-user-chat-workspace-reuse-setting",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatWorkspaceReuseSettings"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            },
+            "put": {
+                "description": "Sets whether your chats can use a workspace of yours without a question. It has no effect while the deployment requires a confirmation.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Update user chat workspace reuse setting",
+                "operationId": "update-user-chat-workspace-reuse-setting",
+                "parameters": [
+                    {
+                        "description": "Workspace reuse setting",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatWorkspaceReuseSettings"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            }
+        },
+        "/api/v2/chats/fork/config/workspace-reuse": {
+            "get": {
+                "description": "Returns whether every chat has to ask before it uses an existing workspace. Any authenticated user can read this setting.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Get chat workspace reuse policy",
+                "operationId": "get-chat-workspace-reuse-policy",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatWorkspaceReusePolicy"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            },
+            "put": {
+                "description": "Sets whether every chat has to ask before it uses an existing workspace. Requires permission to update deployment configuration.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Update chat workspace reuse policy",
+                "operationId": "update-chat-workspace-reuse-policy",
+                "parameters": [
+                    {
+                        "description": "Workspace reuse policy",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatWorkspaceReusePolicy"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            }
+        },
         "/api/v2/chats/fork/files/{file}/html": {
             "get": {
                 "description": "Serves a stored .html or .htm chat file as text/html with a\nContent-Security-Policy that sandboxes it and blocks fetches\nand subresource loads. It does not stop WebRTC in browsers\nthat ignore webrtc 'block', such as Chromium, and it does not\nstop the page from navigating itself.",
@@ -27974,6 +28090,14 @@ const docTemplate = `{
                         "$ref": "#/definitions/codersdk.ChatFileMetadata"
                     }
                 },
+                "fork_activity": {
+                    "description": "ForkActivity is the work below this chat that is not done. Absent means\nnot known, as always without the fork-chat-activity experiment.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkChatActivity"
+                        }
+                    ]
+                },
                 "has_unread": {
                     "description": "True when assistant messages exist beyond the owner's read cursor, which\nupdates on stream connect and disconnect and via UpdateChatRequest.Read.",
                     "type": "boolean"
@@ -31470,6 +31594,24 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ChatWorkspaceReusePolicy": {
+            "type": "object",
+            "properties": {
+                "require_confirmation": {
+                    "description": "RequireConfirmation makes every chat ask before it uses an existing\nworkspace. The choice of a user then has no effect.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "codersdk.ChatWorkspaceReuseSettings": {
+            "type": "object",
+            "properties": {
+                "skip_confirmation": {
+                    "description": "SkipConfirmation lets a chat use a workspace of the user without a\nquestion, in a turn that the user started with a message.",
+                    "type": "boolean"
+                }
+            }
+        },
         "codersdk.ChatWorkspaceTTLResponse": {
             "type": "object",
             "properties": {
@@ -33887,7 +34029,8 @@ const docTemplate = `{
                 "fork-command-model-env",
                 "fork-chat-stored-files",
                 "fork-workspace-reuse",
-                "fork-runaway-guard"
+                "fork-runaway-guard",
+                "fork-chat-activity"
             ],
             "x-enum-comments": {
                 "ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
@@ -33932,6 +34075,7 @@ const docTemplate = `{
                 "Enables webhook and scheduled automations that deliver prompts to agent chats.",
                 "Enables skills and MCP servers from Agent Plugins (agent-plugins.org) in workspaces.",
                 "Enables workspace previews in Coder Agents.",
+                "",
                 "",
                 "",
                 "",
@@ -34025,7 +34169,8 @@ const docTemplate = `{
                 "ExperimentForkCommandModelEnv",
                 "ExperimentForkChatStoredFiles",
                 "ExperimentForkWorkspaceReuse",
-                "ExperimentForkRunawayGuard"
+                "ExperimentForkRunawayGuard",
+                "ExperimentForkChatActivity"
             ]
         },
         "codersdk.ExperimentRule": {
@@ -34461,6 +34606,30 @@ const docTemplate = `{
                 "source": {
                     "description": "Source is builtin, personal, org, project or workspace.",
                     "type": "string"
+                }
+            }
+        },
+        "codersdk.ForkChatActivity": {
+            "type": "object",
+            "properties": {
+                "active_subagents": {
+                    "description": "ActiveSubagents counts the unarchived descendants, at any depth, that\nare running, interrupting, requires_action or paused, or idle while\nthey wait for an event, such as the exit of a background command.",
+                    "type": "integer",
+                    "example": 2
+                },
+                "background_commands": {
+                    "description": "BackgroundCommands counts the running commands of this chat that it\nwaits for with wait_for_events.",
+                    "type": "integer",
+                    "example": 1
+                },
+                "unanswered_questions": {
+                    "description": "UnansweredQuestions counts the unarchived descendants that wait for\nthe user's answer. An idle one is not an active subagent.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "working": {
+                    "description": "Working is true while a descendant is running or interrupting, or this\nchat or a descendant waits for a running command.",
+                    "type": "boolean"
                 }
             }
         },

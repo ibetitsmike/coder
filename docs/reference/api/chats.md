@@ -167,6 +167,12 @@ It returns up to 50 chats unless you set `limit`, and each result is a root chat
         "size_bytes": 0
       }
     ],
+    "fork_activity": {
+      "active_subagents": 2,
+      "background_commands": 1,
+      "unanswered_questions": 0,
+      "working": true
+    },
     "has_unread": true,
     "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
     "inline_mcp_servers": [
@@ -321,6 +327,11 @@ Status Code **200**
 | `»» organization_id`       | string(uuid)                                                                       | false    |              |                                                                                                                                                                                                                                                                                                             |
 | `»» owner_id`              | string(uuid)                                                                       | false    |              |                                                                                                                                                                                                                                                                                                             |
 | `»» size_bytes`            | integer                                                                            | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `» fork_activity`          | [codersdk.ForkChatActivity](schemas.md#codersdkforkchatactivity)                   | false    |              | Fork activity is the work below this chat that is not done. Absent means not known, as always without the fork-chat-activity experiment.                                                                                                                                                                    |
+| `»» active_subagents`      | integer                                                                            | false    |              | Active subagents counts the unarchived descendants, at any depth, that are running, interrupting, requires_action or paused, or idle while they wait for an event, such as the exit of a background command.                                                                                                |
+| `»» background_commands`   | integer                                                                            | false    |              | Background commands counts the running commands of this chat that it waits for with wait_for_events.                                                                                                                                                                                                        |
+| `»» unanswered_questions`  | integer                                                                            | false    |              | Unanswered questions counts the unarchived descendants that wait for the user's answer. An idle one is not an active subagent.                                                                                                                                                                              |
+| `»» working`               | boolean                                                                            | false    |              | Working is true while a descendant is running or interrupting, or this chat or a descendant waits for a running command.                                                                                                                                                                                    |
 | `» has_unread`             | boolean                                                                            | false    |              | True when assistant messages exist beyond the owner's read cursor, which updates on stream connect and disconnect and via UpdateChatRequest.Read.                                                                                                                                                           |
 | `» id`                     | string(uuid)                                                                       | false    |              |                                                                                                                                                                                                                                                                                                             |
 | `» inline_mcp_servers`     | array                                                                              | false    |              | Lists the inline MCP servers declared on the chat, without headers. Only the single-chat GET sets it. Experimental.                                                                                                                                                                                         |
@@ -586,6 +597,12 @@ Set `organization_id`, which is required, and optionally `workspace_id`, `model_
           "size_bytes": 0
         }
       ],
+      "fork_activity": {
+        "active_subagents": 2,
+        "background_commands": 1,
+        "unanswered_questions": 0,
+        "working": true
+      },
       "has_unread": true,
       "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
       "inline_mcp_servers": [
@@ -733,6 +750,12 @@ Set `organization_id`, which is required, and optionally `workspace_id`, `model_
       "size_bytes": 0
     }
   ],
+  "fork_activity": {
+    "active_subagents": 2,
+    "background_commands": 1,
+    "unanswered_questions": 0,
+    "working": true
+  },
   "has_unread": true,
   "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
   "inline_mcp_servers": [
@@ -1746,6 +1769,146 @@ Requires permission to update deployment configuration.
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 
+## Get user chat workspace reuse setting
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/config/user-workspace-reuse \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/config/user-workspace-reuse`
+
+Returns whether your chats can use a workspace of yours without a question.
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "skip_confirmation": true
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                               |
+|--------|---------------------------------------------------------|-------------|--------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ChatWorkspaceReuseSettings](schemas.md#codersdkchatworkspacereusesettings) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Update user chat workspace reuse setting
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X PUT http://coder-server:8080/api/v2/chats/fork/config/user-workspace-reuse \
+  -H 'Content-Type: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`PUT /api/v2/chats/fork/config/user-workspace-reuse`
+
+Sets whether your chats can use a workspace of yours without a question. It has no effect while the deployment requires a confirmation.
+
+> Body parameter
+
+```json
+{
+  "skip_confirmation": true
+}
+```
+
+### Parameters
+
+| Name   | In   | Type                                                                                 | Required | Description             |
+|--------|------|--------------------------------------------------------------------------------------|----------|-------------------------|
+| `body` | body | [codersdk.ChatWorkspaceReuseSettings](schemas.md#codersdkchatworkspacereusesettings) | true     | Workspace reuse setting |
+
+### Responses
+
+| Status | Meaning                                                         | Description | Schema |
+|--------|-----------------------------------------------------------------|-------------|--------|
+| 204    | [No Content](https://tools.ietf.org/html/rfc7231#section-6.3.5) | No Content  |        |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Get chat workspace reuse policy
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/config/workspace-reuse \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/config/workspace-reuse`
+
+Returns whether every chat has to ask before it uses an existing workspace. Any authenticated user can read this setting.
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "require_confirmation": true
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                           |
+|--------|---------------------------------------------------------|-------------|----------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ChatWorkspaceReusePolicy](schemas.md#codersdkchatworkspacereusepolicy) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Update chat workspace reuse policy
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X PUT http://coder-server:8080/api/v2/chats/fork/config/workspace-reuse \
+  -H 'Content-Type: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`PUT /api/v2/chats/fork/config/workspace-reuse`
+
+Sets whether every chat has to ask before it uses an existing workspace. Requires permission to update deployment configuration.
+
+> Body parameter
+
+```json
+{
+  "require_confirmation": true
+}
+```
+
+### Parameters
+
+| Name   | In   | Type                                                                             | Required | Description            |
+|--------|------|----------------------------------------------------------------------------------|----------|------------------------|
+| `body` | body | [codersdk.ChatWorkspaceReusePolicy](schemas.md#codersdkchatworkspacereusepolicy) | true     | Workspace reuse policy |
+
+### Responses
+
+| Status | Meaning                                                         | Description | Schema |
+|--------|-----------------------------------------------------------------|-------------|--------|
+| 204    | [No Content](https://tools.ietf.org/html/rfc7231#section-6.3.5) | No Content  |        |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
 ## Get organization chat recall setting
 
 ### Code samples
@@ -2490,6 +2653,12 @@ Upgrades to a WebSocket and sends one event per message. The server closes the c
         "size_bytes": 0
       }
     ],
+    "fork_activity": {
+      "active_subagents": 2,
+      "background_commands": 1,
+      "unanswered_questions": 0,
+      "working": true
+    },
     "has_unread": true,
     "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
     "inline_mcp_servers": [
@@ -2704,6 +2873,12 @@ Use it to check a chat's status or inspect its pinned workspace context, which `
           "size_bytes": 0
         }
       ],
+      "fork_activity": {
+        "active_subagents": 2,
+        "background_commands": 1,
+        "unanswered_questions": 0,
+        "working": true
+      },
       "has_unread": true,
       "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
       "inline_mcp_servers": [
@@ -2851,6 +3026,12 @@ Use it to check a chat's status or inspect its pinned workspace context, which `
       "size_bytes": 0
     }
   ],
+  "fork_activity": {
+    "active_subagents": 2,
+    "background_commands": 1,
+    "unanswered_questions": 0,
+    "working": true
+  },
   "has_unread": true,
   "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
   "inline_mcp_servers": [
@@ -3160,6 +3341,12 @@ Use it when `context.dirty` is `true` and you want the chat to pick up changed i
           "size_bytes": 0
         }
       ],
+      "fork_activity": {
+        "active_subagents": 2,
+        "background_commands": 1,
+        "unanswered_questions": 0,
+        "working": true
+      },
       "has_unread": true,
       "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
       "inline_mcp_servers": [
@@ -3307,6 +3494,12 @@ Use it when `context.dirty` is `true` and you want the chat to pick up changed i
       "size_bytes": 0
     }
   ],
+  "fork_activity": {
+    "active_subagents": 2,
+    "background_commands": 1,
+    "unanswered_questions": 0,
+    "working": true
+  },
   "has_unread": true,
   "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
   "inline_mcp_servers": [
@@ -3605,6 +3798,12 @@ If the chat has nothing to interrupt, for example because its turn already ended
           "size_bytes": 0
         }
       ],
+      "fork_activity": {
+        "active_subagents": 2,
+        "background_commands": 1,
+        "unanswered_questions": 0,
+        "working": true
+      },
       "has_unread": true,
       "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
       "inline_mcp_servers": [
@@ -3752,6 +3951,12 @@ If the chat has nothing to interrupt, for example because its turn already ended
       "size_bytes": 0
     }
   ],
+  "fork_activity": {
+    "active_subagents": 2,
+    "background_commands": 1,
+    "unanswered_questions": 0,
+    "working": true
+  },
   "has_unread": true,
   "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
   "inline_mcp_servers": [
@@ -4929,6 +5134,12 @@ Queued messages are kept and pending client-executed tool calls are canceled. Th
           "size_bytes": 0
         }
       ],
+      "fork_activity": {
+        "active_subagents": 2,
+        "background_commands": 1,
+        "unanswered_questions": 0,
+        "working": true
+      },
       "has_unread": true,
       "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
       "inline_mcp_servers": [
@@ -5076,6 +5287,12 @@ Queued messages are kept and pending client-executed tool calls are canceled. Th
       "size_bytes": 0
     }
   ],
+  "fork_activity": {
+    "active_subagents": 2,
+    "background_commands": 1,
+    "unanswered_questions": 0,
+    "working": true
+  },
   "has_unread": true,
   "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
   "inline_mcp_servers": [

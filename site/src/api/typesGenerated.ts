@@ -2459,6 +2459,11 @@ export interface Chat {
 	 * Only set with the fork-agent-definitions experiment.
 	 */
 	readonly agent_type?: string;
+	/**
+	 * ForkActivity is the work below this chat that is not done. Absent means
+	 * not known, as always without the fork-chat-activity experiment.
+	 */
+	readonly fork_activity?: ForkChatActivity;
 }
 
 // From codersdk/chats.go
@@ -5272,6 +5277,31 @@ export interface ChatWorkspaceRequestAnswer {
 	readonly approve: boolean;
 }
 
+// From codersdk/fork_chat_workspace_reuse.go
+/**
+ * ChatWorkspaceReusePolicy is the deployment setting for chats that use an
+ * existing workspace.
+ */
+export interface ChatWorkspaceReusePolicy {
+	/**
+	 * RequireConfirmation makes every chat ask before it uses an existing
+	 * workspace. The choice of a user then has no effect.
+	 */
+	readonly require_confirmation: boolean;
+}
+
+// From codersdk/fork_chat_workspace_reuse.go
+/**
+ * ChatWorkspaceReuseSettings is the choice of one user.
+ */
+export interface ChatWorkspaceReuseSettings {
+	/**
+	 * SkipConfirmation lets a chat use a workspace of the user without a
+	 * question, in a turn that the user started with a message.
+	 */
+	readonly skip_confirmation: boolean;
+}
+
 // From codersdk/chats.go
 /**
  * ChatWorkspaceTTLResponse is the response for getting the chat
@@ -7065,6 +7095,7 @@ export type Experiment =
 	| "example"
 	| "fork-apns-push"
 	| "fork-agent-definitions"
+	| "fork-chat-activity"
 	| "fork-chat-recall"
 	| "fork-chat-scratch"
 	| "fork-chat-stored-files"
@@ -7183,6 +7214,7 @@ export const Experiments: Experiment[] = [
 	"example",
 	"fork-apns-push",
 	"fork-agent-definitions",
+	"fork-chat-activity",
 	"fork-chat-recall",
 	"fork-chat-scratch",
 	"fork-chat-stored-files",
@@ -8271,6 +8303,36 @@ export interface ForkCLIWhoami {
  */
 export interface ForkCLIWhoamiRequest {
 	readonly version: string;
+}
+
+// From codersdk/fork_chat_activity.go
+/**
+ * ForkChatActivity is the work below a chat that is not done, whatever the
+ * status of the chat itself is. It covers only descendants that the requester
+ * may read.
+ */
+export interface ForkChatActivity {
+	/**
+	 * ActiveSubagents counts the unarchived descendants, at any depth, that
+	 * are running, interrupting, requires_action or paused, or idle while
+	 * they wait for an event, such as the exit of a background command.
+	 */
+	readonly active_subagents: number;
+	/**
+	 * BackgroundCommands counts the running commands of this chat that it
+	 * waits for with wait_for_events.
+	 */
+	readonly background_commands: number;
+	/**
+	 * UnansweredQuestions counts the unarchived descendants that wait for
+	 * the user's answer. An idle one is not an active subagent.
+	 */
+	readonly unanswered_questions: number;
+	/**
+	 * Working is true while a descendant is running or interrupting, or this
+	 * chat or a descendant waits for a running command.
+	 */
+	readonly working: boolean;
 }
 
 // From codersdk/fork_chat_config.go

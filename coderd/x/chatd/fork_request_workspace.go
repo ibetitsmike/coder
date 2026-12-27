@@ -48,66 +48,107 @@ type requestWorkspaceArgs struct {
 	Name        string `json:"name" description:"The owner and name of the same workspace, as owner/name."`
 }
 
+const (
+	// workspaceRequestWaiting ends the turn, and the user answers.
+	workspaceRequestWaiting = "waiting"
+	// workspaceRequestAttached means that the chat has the workspace, so the
+	// turn goes on.
+	workspaceRequestAttached = "attached"
+)
+
+// requestWorkspaceResult is the result of a call. forkWorkspaceAttached reads
+// Outcome from the stored result to decide whether the turn ends.
+type requestWorkspaceResult struct {
+	Workspace codersdk.ChatWorkspaceChoice `json:"workspace"`
+	Outcome   string                       `json:"outcome"`
+	Status    string                       `json:"status"`
+}
+
 // workspaceRequest is the one element of the stored question.
 type workspaceRequest struct {
 	Workspace codersdk.ChatWorkspaceChoice `json:"workspace"`
 }
 
-func (p *Server) requestWorkspaceTool(chat database.Chat) fantasy.AgentTool {
+func (p *Server) requestWorkspaceTool(chat database.Chat, turn forkToolsOption) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		requestWorkspaceToolName,
 		"Ask the user to let this chat use an existing workspace that "+listWorkspacesToolName+" returned. "+
 			"The user sees the workspace and approves or declines. "+
-			"Your turn ends after the call, and the answer arrives as your next user message. "+
+			"Your turn ends after the call, and the answer arrives as your next user message, unless the outcome in the result is attached. "+
 			"Only an approval changes the workspace of the chat. A chat that has a workspace cannot ask for another one.",
 		func(ctx context.Context, args requestWorkspaceArgs, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
-			request, err := p.requestWorkspace(ctx, chat, args, call.ID)
+			result, err := p.requestWorkspace(ctx, chat, args, call.ID, turn)
 			if err != nil {
 				return fantasy.NewTextErrorResponse(err.Error()), nil
 			}
-			return toolJSONResponse(map[string]any{
-				"workspace": request.Workspace,
-				"status":    "The user sees the request. Your turn ends now, and the answer arrives as your next user message.",
-			}), nil
+			return toolJSONResponse(result), nil
 		},
 	)
 }
 
-func (p *Server) requestWorkspace(ctx context.Context, chat database.Chat, args requestWorkspaceArgs, callID string) (workspaceRequest, error) {
+func (p *Server) requestWorkspace(ctx context.Context, chat database.Chat, args requestWorkspaceArgs, callID string, turn forkToolsOption) (requestWorkspaceResult, error) {
 	id, err := uuid.Parse(args.WorkspaceID)
 	if err != nil {
-		return workspaceRequest{}, xerrors.New("workspace_id must be the id of a workspace in the result of list_workspaces")
+		return requestWorkspaceResult{}, xerrors.New("workspace_id must be the id of a workspace in the result of list_workspaces")
 	}
 	owner, err := p.chatOwnerSubject(ctx, chat.OwnerID)
 	if err != nil {
-		return workspaceRequest{}, err
+		return requestWorkspaceResult{}, err
 	}
 	//nolint:gocritic // The chat owner's permissions decide what the chat can use.
 	ownerCtx := dbauthz.As(ctx, owner)
+	if turn.workspaceMu != nil {
+		// create_workspace of the same step must not create one meanwhile.
+		turn.workspaceMu.Lock()
+		defer turn.workspaceMu.Unlock()
+	}
 	bound, err := boundWorkspace(ownerCtx, p.db, chat.ID)
 	if err != nil {
-		return workspaceRequest{}, err
+		return requestWorkspaceResult{}, err
 	}
-	if bound.Valid {
-		return workspaceRequest{}, xerrors.New(forkWorkspaceNextBound)
+	if bound.Valid && bound.UUID != id {
+		return requestWorkspaceResult{}, xerrors.New(forkWorkspaceNextBound)
 	}
+	errRefused := xerrors.New("this chat can use no workspace with this workspace_id and name; call list_workspaces and pass the id and owner/name of one result")
 	workspace, ok, err := p.usableWorkspace(ownerCtx, p.db, chat, id)
 	if err != nil {
-		return workspaceRequest{}, err
+		return requestWorkspaceResult{}, err
 	}
 	if !ok || !strings.EqualFold(workspace.Owner+"/"+workspace.Name, args.Name) {
-		return workspaceRequest{}, xerrors.New("this chat can use no workspace with this workspace_id and name; call list_workspaces and pass the id and owner/name of one result")
+		return requestWorkspaceResult{}, errRefused
 	}
-	request := workspaceRequest{Workspace: workspace}
-	question, err := json.Marshal([]workspaceRequest{request})
+	attached := requestWorkspaceResult{Workspace: workspace, Outcome: workspaceRequestAttached, Status: "This chat uses the workspace now. Continue with the task."}
+	// A call that runs again after a restart finds what its first run attached.
+	if bound.Valid {
+		return attached, nil
+	}
+	if p.skipWorkspaceConfirmation(ownerCtx, chat, workspace) {
+		updated, err := p.attachWorkspace(ownerCtx, chat.ID, workspace)
+		if errors.Is(err, ErrWorkspaceRequestRefused) {
+			return requestWorkspaceResult{}, errRefused
+		}
+		if err != nil {
+			p.logger.Error(ctx, "attach workspace", slog.F("chat_id", chat.ID), slog.Error(err))
+			return requestWorkspaceResult{}, xerrors.New("the workspace could not be attached; try again")
+		}
+		if turn.selectWorkspace != nil {
+			turn.selectWorkspace(updated)
+		}
+		p.publishChatPubsubEvent(updated, codersdk.ChatWatchEventKindStatusChange, nil)
+		return attached, nil
+	}
+	question, err := json.Marshal([]workspaceRequest{{Workspace: workspace}})
 	if err != nil {
-		return workspaceRequest{}, xerrors.Errorf("encode the request: %w", err)
+		return requestWorkspaceResult{}, xerrors.Errorf("encode the request: %w", err)
 	}
 	if err := p.recordDescendantQuestion(ctx, chat.ID, callID, question, false); err != nil {
 		p.logger.Error(ctx, "record workspace request", slog.F("chat_id", chat.ID), slog.Error(err))
-		return workspaceRequest{}, xerrors.New("the request could not be stored; try again")
+		return requestWorkspaceResult{}, xerrors.New("the request could not be stored; try again")
 	}
-	return request, nil
+	return requestWorkspaceResult{
+		Workspace: workspace, Outcome: workspaceRequestWaiting,
+		Status: "The user sees the request. Your turn ends now, and the answer arrives as your next user message.",
+	}, nil
 }
 
 // usableWorkspace returns the workspace id when the rules let chat use it.
@@ -142,7 +183,8 @@ func (p *Server) AnswerWorkspaceRequest(ctx context.Context, chat database.Chat,
 			if err != nil || !answer.Approve {
 				return err
 			}
-			return p.bindRequestedWorkspace(ctx, store, snapshot.Chat, request.Workspace)
+			_, err = p.bindRequestedWorkspace(ctx, store, snapshot.Chat, request.Workspace)
+			return err
 		},
 	})
 	return err
@@ -176,27 +218,29 @@ func pendingWorkspaceRequest(ctx context.Context, store database.Store, chat dat
 	return codersdk.ChatWorkspaceRequest{ToolCallID: question.ToolCallID, Workspace: requests[0].Workspace}, nil
 }
 
-func (p *Server) bindRequestedWorkspace(ctx context.Context, store database.Store, chat database.Chat, requested codersdk.ChatWorkspaceChoice) error {
+// bindRequestedWorkspace checks every rule again and binds the workspace.
+// store must be a transaction that holds the row lock of chat.
+func (p *Server) bindRequestedWorkspace(ctx context.Context, store database.Store, chat database.Chat, requested codersdk.ChatWorkspaceChoice) (database.Chat, error) {
 	bound, err := boundWorkspace(ctx, store, chat.ID)
 	if err != nil {
-		return err
+		return database.Chat{}, err
 	}
 	workspace, ok, err := p.usableWorkspace(ctx, store, chat, requested.ID)
 	if err != nil {
-		return err
+		return database.Chat{}, err
 	}
 	// The user approved this owner and this name.
 	if bound.Valid || !ok || workspace.Owner != requested.Owner || workspace.Name != requested.Name {
-		return ErrWorkspaceRequestRefused
+		return database.Chat{}, ErrWorkspaceRequestRefused
 	}
-	_, err = store.UpdateChatWorkspaceBinding(ctx, database.UpdateChatWorkspaceBindingParams{
+	updated, err := store.UpdateChatWorkspaceBinding(ctx, database.UpdateChatWorkspaceBindingParams{
 		ID:          chat.ID,
 		WorkspaceID: uuid.NullUUID{UUID: workspace.ID, Valid: true},
 		BuildID:     uuid.NullUUID{},
 		AgentID:     uuid.NullUUID{},
 	})
 	if err != nil {
-		return xerrors.Errorf("bind workspace: %w", err)
+		return database.Chat{}, xerrors.Errorf("bind workspace: %w", err)
 	}
-	return nil
+	return updated, nil
 }

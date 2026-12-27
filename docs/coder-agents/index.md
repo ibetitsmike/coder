@@ -400,6 +400,20 @@ The guide is a prototype API, and the full page, [Dashboard guide](https://githu
 With the `fork-command-model-env` experiment, each command that a chat runs with bash gets the model ID, the provider type and the reasoning effort of its step in `CODER_CHAT_MODEL`, `CODER_CHAT_MODEL_PROVIDER` and `CODER_CHAT_REASONING_EFFORT`.
 The full page, [Command model environment](https://github.com/ibetitsmike/coder/blob/main/docs/fork/command-model-env.md), is in this fork's repository and has a Git hook that adds a commit trailer.
 
+## Chat activity
+
+With the `fork-chat-activity` experiment, the chat list and the chat API return `fork_activity`, which tells what a chat still waits for after its turn ended:
+
+- `active_subagents`: the child agents at any depth that are not done. An idle child counts while it waits for an event of its own, such as the end of a background command.
+- `background_commands`: the running commands that the chat waits for with `wait_for_events`, which needs the `fork-chat-wakeups` experiment. A command that no one waits for, such as a dev server, doesn't count.
+- `unanswered_questions`: the child agents that wait for your answer.
+- `working`: whether a child agent or one of these commands runs now.
+
+The counts cover only the chats that you may read.
+A workflow counts only while one of its steps runs as a child agent, so the time between two steps shows nothing.
+A chat that waits only for a pull request or a scheduled wake-up shows no activity.
+After a workspace stops or its agent restarts, a command can count for up to about five minutes more.
+
 ## Saved workflow administration
 
 Organization administrators save, share, and manage workflows for their members in **AI Settings** > **Workflows**.

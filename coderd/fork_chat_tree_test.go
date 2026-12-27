@@ -190,6 +190,7 @@ type chatTreeCountStore struct {
 	database.Store
 	children    *atomic.Int64
 	descendants *atomic.Int64
+	activity    *atomic.Int64 // Only set by TestForkChatActivity.
 }
 
 func (s chatTreeCountStore) GetChildChatsByParentIDs(ctx context.Context, arg database.GetChildChatsByParentIDsParams) ([]database.GetChildChatsByParentIDsRow, error) {
@@ -199,19 +200,25 @@ func (s chatTreeCountStore) GetChildChatsByParentIDs(ctx context.Context, arg da
 
 func (s chatTreeCountStore) InTx(fn func(database.Store) error, opts *database.TxOptions) error {
 	return s.Store.InTx(func(tx database.Store) error {
-		return fn(chatTreeCountStore{Store: tx, children: s.children, descendants: s.descendants})
+		return fn(chatTreeCountStore{Store: tx, children: s.children, descendants: s.descendants, activity: s.activity})
 	}, opts)
 }
 
 func (s chatTreeCountStore) ForkUnwrap() database.Store { return s.Store }
 
 func (s chatTreeCountStore) ForkWrap(inner forkdb.Store) forkdb.Store {
-	return chatTreeCountForkStore{Store: inner, descendants: s.descendants}
+	return chatTreeCountForkStore{Store: inner, descendants: s.descendants, activity: s.activity}
 }
 
 type chatTreeCountForkStore struct {
 	forkdb.Store
 	descendants *atomic.Int64
+	activity    *atomic.Int64
+}
+
+func (s chatTreeCountForkStore) GetChatActivityByChatIDs(ctx context.Context, ids []uuid.UUID) ([]forkdb.GetChatActivityByChatIDsRow, error) {
+	s.activity.Add(1)
+	return s.Store.GetChatActivityByChatIDs(ctx, ids)
 }
 
 func (s chatTreeCountForkStore) GetDescendantChatsByRootIDs(ctx context.Context, arg forkdb.GetDescendantChatsByRootIDsParams) ([]forkdb.GetDescendantChatsByRootIDsRow, error) {
