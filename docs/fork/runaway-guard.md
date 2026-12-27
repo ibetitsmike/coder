@@ -45,7 +45,11 @@ Without the `fork-versioned-parts` experiment, the server doesn't know who sent 
 ## Change the settings of an organization
 
 An organization administrator can set each value, higher or lower than the default.
-There is no page in the settings yet, so use the API:
+Change them in the **Runaway protection** section of **AI Settings** > **Coder Agents**. An auditor can view them there.
+Each field shows its default and the value in force.
+An empty field uses the default.
+
+The API has the same settings:
 
 ```sh
 curl -X PUT "$CODER_URL/api/v2/chats/fork/organizations/$ORGANIZATION_ID/runaway-guard" \
@@ -63,7 +67,7 @@ A setting that you leave out uses its default.
 - A creation limit is from 1 to 10,000.
 
 The hint of a rule must be below its pause.
-When you set only one of them, your value wins and the default of the other one moves next to it.
+When you set only one of them, your value wins, and the default of the other one moves out of its way.
 For example, with `same_result_hint` at 40, the effective pause is 41 and not 30.
 
 A new creation limit applies to the next creation.
