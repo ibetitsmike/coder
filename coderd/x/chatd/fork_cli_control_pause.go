@@ -204,6 +204,9 @@ func forkCLIControlPauseCompleted(row forkdb.ChatNestedCall, chatID uuid.UUID, p
 // decideGenerationAction does, and also ends the turn after a bash call
 // that ran a stop-after tool of the turn as a control action.
 func (p *Server) forkDecideGenerationAction(ctx context.Context, input generationDecisionInput) (generationDecision, error) {
+	if decision, ok, err := forkACPLaunchDecision(input.messages); ok || err != nil {
+		return decision, err
+	}
 	wanted := map[string]struct{}{}
 	for name := range input.stopAfterTools {
 		if _, ok := forkCLIControlPauseNames[name]; ok {

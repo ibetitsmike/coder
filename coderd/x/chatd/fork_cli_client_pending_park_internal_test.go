@@ -108,6 +108,11 @@ type forkCLIParkOptions struct {
 	onStream func(i int)
 	// setup configures the server before it starts.
 	setup func(server *Server, db database.Store, user database.User, org database.Organization)
+	// harness is the ACP harness that the bound agent reports, none when
+	// empty.
+	harness string
+	// create changes the options that create the chat.
+	create func(*CreateOptions)
 }
 
 // forkCLIParkFixture is a running server with a mock model, a hook
@@ -176,6 +181,9 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 		workspace, build, agent := seedWorkspaceBinding(t, db, user.ID)
 		if opts.workspaceMCP != "" {
 			seedWorkspaceMCP(t, db, agent, opts.workspaceMCP, "")
+		}
+		if opts.harness != "" {
+			seedACPHarness(t, db, agent, opts.harness)
 		}
 		workspaceID = uuid.NullUUID{UUID: workspace.ID, Valid: true}
 		buildID = uuid.NullUUID{UUID: build.ID, Valid: true}
@@ -294,7 +302,7 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 	if opts.planMode {
 		planMode = database.NullChatPlanMode{ChatPlanMode: database.ChatPlanModePlan, Valid: true}
 	}
-	chat, err := server.CreateChat(ctx, CreateOptions{
+	create := CreateOptions{
 		PlanMode:           planMode,
 		ClientType:         opts.clientType,
 		ProjectID:          opts.projectID,
@@ -307,7 +315,11 @@ func newForkCLIParkFixture(t *testing.T, opts forkCLIParkOptions) *forkCLIParkFi
 		ModelConfigID:      model.ID,
 		InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("hi")},
 		DynamicTools:       tools,
-	})
+	}
+	if opts.create != nil {
+		opts.create(&create)
+	}
+	chat, err := server.CreateChat(ctx, create)
 	require.NoError(t, err)
 	return &forkCLIParkFixture{
 		store: store, server: server, sdk: sdk, recorder: recorder,

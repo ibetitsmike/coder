@@ -38,8 +38,9 @@ type forkChatActivityFeed struct {
 }
 
 // watchForkChatActivity starts a read when event, which a watch socket got,
-// can change a count. Archiving a root ends its wake-ups without a wakeups
-// event, so the events of a root count too.
+// can change a value. The events of a root count too: archiving it ends its
+// wake-ups without a wakeups event, and a message, a clear or the end of a
+// compaction ends its own question with only a status_change.
 func (api *API) watchForkChatActivity(event codersdk.ChatWatchEvent) {
 	switch event.Kind {
 	case codersdk.ChatWatchEventKindForkChange:

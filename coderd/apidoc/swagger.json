@@ -31791,6 +31791,10 @@
 					"type": "integer",
 					"example": 0
 				},
+				"waits_for_answer": {
+					"description": "WaitsForAnswer is true while this chat itself waits for the user to\nanswer its question or its request to use a workspace. It changes none\nof the counts of this chat.",
+					"type": "boolean"
+				},
 				"working": {
 					"description": "Working is true while a descendant is running or interrupting, or this\nchat or a descendant waits for a running command.",
 					"type": "boolean"

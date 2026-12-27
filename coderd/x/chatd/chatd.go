@@ -469,6 +469,8 @@ type CreateOptions struct {
 	// RootAgent, from ResolveRootAgent, is the agent type the chat starts
 	// as. Fork: fork-agent-definitions.
 	RootAgent *RootAgent
+	// ACPLaunch, when set, is the first action of the chat. Fork: #614.
+	ACPLaunch *ACPLaunch
 	// AutomationID is the chat automation whose run creates the chat. Its
 	// initial user message carries it too.
 	AutomationID uuid.NullUUID
@@ -660,6 +662,9 @@ func (p *Server) CreateChat(ctx context.Context, opts CreateOptions) (database.C
 	if err != nil {
 		return database.Chat{}, err
 	}
+	if err := opts.ACPLaunch.validate(opts); err != nil {
+		return database.Chat{}, err
+	}
 	initialStatus := database.ChatStatusWaiting
 	if len(opts.InitialUserContent) > 0 {
 		initialStatus = database.ChatStatusRunning
@@ -725,7 +730,8 @@ func (p *Server) CreateChat(ctx context.Context, opts CreateOptions) (database.C
 	submittedParts := contentParts
 	var loop *forkLoop
 	// A subagent's first message comes from its parent's model, not a user.
-	if !opts.ParentChatID.Valid {
+	// The prompt of an ACP launch goes to the agent as it is.
+	if !opts.ParentChatID.Valid && opts.ACPLaunch == nil {
 		contentParts, loop, err = p.forkLoopCommandFrom(forkCreateOrigin(ctx, opts), contentParts)
 		if err != nil {
 			return database.Chat{}, err
@@ -821,6 +827,10 @@ func (p *Server) CreateChat(ctx context.Context, opts CreateOptions) (database.C
 		initialMessages = append(initialMessages, message)
 	} else {
 		initialMessages[len(initialMessages)-1].ReasoningEffort = opts.RootAgent.idleReasoningEffort(opts.ReasoningEffort)
+	}
+	initialMessages, err = opts.ACPLaunch.withCall(initialMessages, contentParts, opts.ModelConfigID)
+	if err != nil {
+		return database.Chat{}, err
 	}
 
 	result, err := chatstate.CreateChatWithID(ctx, p.db, p.pubsub, chatID, chatstate.CreateChatInput{

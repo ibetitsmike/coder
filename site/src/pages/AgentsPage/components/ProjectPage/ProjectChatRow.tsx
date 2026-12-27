@@ -32,6 +32,7 @@ import { getChatCostTreeID } from "../ChatConversation/chatHelpers";
 import { ChatCostTooltip } from "../ChatCostTooltip";
 import { ChatPRStateIcon } from "../ChatDiffStats";
 import { normalizeLocationSearch } from "../ChatsSidebar/locationSearch";
+import { useForkActivityStatus } from "../ChatsSidebar/tree/forkActivityStatus";
 import { getChatDisplayConfig } from "../ChatsSidebar/tree/statusConfig";
 
 /** The chat actions a project chat row offers from its menu. */
@@ -91,11 +92,12 @@ export const ProjectChatRow: React.FC<ProjectChatRowProps> = ({
 	actionsTriggerRef,
 }) => {
 	const location = useLocation();
+	const activity = useForkActivityStatus(chat);
 	const {
 		icon: StatusIcon,
 		className: statusClassName,
 		label: statusLabel,
-	} = getChatDisplayConfig(chat);
+	} = activity ?? getChatDisplayConfig(chat);
 	const canManage = canManageChat(chat, currentUser.id);
 	const isOwnChat = chat.owner_id === currentUser.id;
 	const ownerName = isOwnChat
@@ -191,6 +193,14 @@ export const ProjectChatRow: React.FC<ProjectChatRowProps> = ({
 					className={cn("size-3.5 shrink-0", statusClassName)}
 				/>
 				<span className="min-w-0 max-w-104 flex-1 truncate">{chat.title}</span>
+				{activity && (
+					<span
+						aria-hidden
+						className="max-w-1/2 truncate text-xs max-sm:hidden"
+					>
+						{activity.label}
+					</span>
+				)}
 			</Link>
 			{/* Outside the link because the cost tooltip trigger is a button. */}
 			<span className="flex shrink-0 items-center gap-3">

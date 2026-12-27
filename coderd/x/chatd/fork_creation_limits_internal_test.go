@@ -6,17 +6,21 @@ package chatd
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	promtest "github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/testutil"
@@ -294,4 +298,37 @@ func TestForkCreationLimitsOff(t *testing.T) {
 		_, err := f.spawn(t, f.root, childSubagentChatOptions{})
 		return err
 	}, nil))
+}
+
+// TestForkRunawaySettingsActor reads the settings on a store that checks
+// permissions, for a chat owner who cannot read them.
+func TestForkRunawaySettingsActor(t *testing.T) {
+	t.Parallel()
+	f := newCreationLimitFixture(t, creationLimits{perRootChat: 1})
+	f.mustSpawn(t, f.root)
+	orgID := f.root.OrganizationID
+	store := dbauthz.New(f.db, rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry()), testutil.Logger(t), nil)
+	//nolint:gocritic // The test needs an actor with only the roles of a chat owner.
+	ctx := dbauthz.As(testutil.Context(t, testutil.WaitLong), rbac.Subject{
+		ID:    f.root.OwnerID.String(),
+		Type:  rbac.SubjectTypeUser,
+		Roles: rbac.RoleIdentifiers{rbac.RoleMember(), rbac.ScopedRoleAgentsAccess(orgID)},
+		Scope: rbac.ScopeAll,
+	})
+	fdb, err := forkdb.From(store)
+	require.NoError(t, err)
+	_, err = fdb.GetChatOrganizationRunawaySettings(ctx, orgID)
+	require.True(t, dbauthz.IsNotAuthorizedError(err), err)
+
+	limited, ok := errors.AsType[*creationLimitError](f.server.creationGuard.checkChat(ctx, store, forkdb.GetChatCreationLimitHitParams{
+		OrganizationID: orgID, OwnerID: f.root.OwnerID, RootChatID: uuid.NullUUID{UUID: f.root.ID, Valid: true},
+	}))
+	require.True(t, ok)
+	require.Equal(t, 1, limited.limit)
+
+	// The fixture stores the mode off. The default is observe.
+	guard := newForkRunawayGuard(testutil.Logger(t), store, codersdk.Experiments{codersdk.ExperimentForkRunawayGuard}, prometheus.NewRegistry())
+	var tracker runawayTracker
+	tracker.observe(ctx, guard, 1, f.root, nil)
+	require.Equal(t, codersdk.ForkRunawayModeOff, tracker.settings.Mode)
 }

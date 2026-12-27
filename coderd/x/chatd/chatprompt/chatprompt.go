@@ -129,8 +129,9 @@ func ConvertMessagesWithFiles(
 		if err != nil {
 			return nil, err
 		}
+		role, parts := forkACPCallText(codersdk.ChatMessageRole(msg.Role), parts)
 		parts = forkModelParts(ctx, parts)
-		parsed[i] = parsedMessage{role: codersdk.ChatMessageRole(msg.Role), parts: parts}
+		parsed[i] = parsedMessage{role: role, parts: parts}
 
 		// Collect file IDs from user messages for resolution.
 		if resolver != nil && msg.Role == database.ChatMessageRoleUser {
