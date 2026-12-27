@@ -48,3 +48,24 @@ func TestForkACPCallText(t *testing.T) {
 		require.Equal(t, tc.parts, parts)
 	}
 }
+
+func TestForkACPCallTextWait(t *testing.T) {
+	t.Parallel()
+	id := ForkACPWaitCallIDPrefix + "1"
+	role, parts := forkACPCallText(codersdk.ChatMessageRoleAssistant, []codersdk.ChatMessagePart{
+		codersdk.ChatMessageToolCall(id, "bash", json.RawMessage(`{"command":"c","description":"Wait for codex"}`)),
+	})
+	require.Equal(t, codersdk.ChatMessageRoleUser, role)
+	require.Len(t, parts, 1)
+	require.Equal(t, "Coder made this call for the user, after the launch: Wait for codex.", parts[0].Text)
+
+	role, parts = forkACPCallText(codersdk.ChatMessageRoleTool, []codersdk.ChatMessagePart{
+		codersdk.ChatMessageToolResult(id, "bash", json.RawMessage(`{"response":"r"}`), false, false),
+	})
+	require.Equal(t, codersdk.ChatMessageRoleUser, role)
+	require.Len(t, parts, 2)
+	require.Equal(t, "Result of that call:\n{\"response\":\"r\"}", parts[0].Text)
+	require.Equal(t, codersdk.ChatPartOriginExternal, parts[0].Origin)
+	require.Equal(t, forkACPWaitHint, parts[1].Text)
+	require.Empty(t, parts[1].Origin, "the server wrote the hint")
+}

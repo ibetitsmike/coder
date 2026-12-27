@@ -332,6 +332,9 @@ export const ChatTopBar: React.FC<ChatTopBarProps> = ({
 					<ForkActivityBadge
 						chat={chat}
 						status={liveChatStatus ?? chat.status}
+						descendants={
+							isEmbedded ? [] : (activeChatChildren ?? chat.children)
+						}
 					/>
 				)}
 				{/* Actions menu sits inline with the title so it tracks the title's right edge. */}

@@ -16,6 +16,7 @@ import (
 
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/agenthooks/dispatch"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatdebug"
 	"github.com/coder/coder/v2/coderd/x/chatd/chaterror"
@@ -1270,6 +1271,7 @@ func (s *taskStarter) executeLocalTools(
 	return s.commitGenerationStep(ctx, machine, input, attempt.number, generationActionExecuteLocalTools, messages, generationCommitHooks{
 		PostCommitError: postCommitErr,
 		AsyncQuestion:   asyncQuestion,
+		RootQuestion:    s.server.forkRootQuestion(prepared.Chat, outcome.Content),
 	})
 }
 
@@ -1599,6 +1601,8 @@ type generationCommitHooks struct {
 	// commits, because the UI cannot offer an uncommitted question. A
 	// fail-closed commit sends only the error push.
 	AsyncQuestion string
+	// RootQuestion is stored in the transaction that commits the step.
+	RootQuestion *forkdb.UpsertChatDescendantQuestionParams
 }
 
 func (s *taskStarter) commitGenerationStep(
@@ -1637,7 +1641,7 @@ func (s *taskStarter) commitGenerationStep(
 		attribute.String(chatloop.AttrGenerationAction, string(kind)),
 		attribute.Int64(chatloop.AttrGenerationAttempt, attempt),
 	)
-	committed, err := machine.Update(commitCtx, func(tx *chatstate.Tx, _ database.Store, snapshot *chatstate.ChatSnapshot) error {
+	committed, err := machine.Update(commitCtx, func(tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
 		if _, err := verifyLockedGenerationFence(snapshot, input, requireGenerationAttempt(attempt)); err != nil {
 			return xerrors.Errorf("verify generation fence: %w", err)
 		}
@@ -1647,6 +1651,9 @@ func (s *taskStarter) commitGenerationStep(
 			ConsumeCompactionRequest: messages.ConsumeCompactionRequest,
 		}); err != nil {
 			return xerrors.Errorf("tx.CommitStep: %w", err)
+		}
+		if err := forkStoreRootQuestion(commitCtx, store, commitHooks.RootQuestion); err != nil {
+			return err
 		}
 		// The fail-closed hook error must commit atomically with the
 		// step; a separate commit races the runner and can be dropped
@@ -1661,6 +1668,9 @@ func (s *taskStarter) commitGenerationStep(
 	commitSpan.End(err)
 	if err != nil {
 		return normalizeTaskTransitionError(err, "commit generation step")
+	}
+	if commitHooks.RootQuestion != nil {
+		s.server.publishForkChange(committed, codersdk.ChatWatchForkFacetQuestions, nil)
 	}
 	if failClosed {
 		input.TurnSpan.Invalidate(input.TurnToken, chatloop.TurnOutcomeError, commitHooks.PostCommitError)

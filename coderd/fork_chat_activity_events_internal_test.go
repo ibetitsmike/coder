@@ -117,11 +117,11 @@ func TestForkChatActivityEvents(t *testing.T) {
 
 	setStatus(grandchild, running)
 	busy := activity{ActiveSubagents: 1, Working: true}
-	require.Equal(t, values{grandchild.ID: {}, child.ID: busy, root.ID: busy}, afterRead(status(grandchild)))
+	require.Equal(t, values{grandchild.ID: {Active: true}, child.ID: busy, root.ID: busy}, afterRead(status(grandchild)))
 
 	// A command of the grandchild exits. This server has no chat daemon.
 	api.forkChatProcessEvents().Poke(grandchild.ID)
-	require.Equal(t, values{grandchild.ID: {}, child.ID: busy, root.ID: busy}, afterRead())
+	require.Equal(t, values{grandchild.ID: {Active: true}, child.ID: busy, root.ID: busy}, afterRead())
 
 	for _, process := range []string{"a", "b"} {
 		exec(`WITH w AS (
@@ -131,7 +131,7 @@ func TestForkChatActivityEvents(t *testing.T) {
 		SELECT gen_random_uuid(), id, $1, $2, 'process', 0, gen_random_uuid(), $4 FROM w`, child.ID, org.ID, owner.ID, process)
 	}
 	require.Equal(t, values{
-		child.ID: {ActiveSubagents: 1, BackgroundCommands: 2, Working: true}, root.ID: {ActiveSubagents: 2, Working: true},
+		child.ID: {ActiveSubagents: 1, BackgroundCommands: 2, Working: true, Active: true}, root.ID: {ActiveSubagents: 2, Working: true},
 	}, afterRead(facet(child, wakeups)))
 
 	// A new turn of the root, while the work above goes on.
@@ -145,14 +145,14 @@ func TestForkChatActivityEvents(t *testing.T) {
 	_, err = fdb.UpsertChatDescendantQuestion(ctx, forkdb.UpsertChatDescendantQuestionParams{ChatID: grandchild.ID, ToolCallID: "c", Questions: json.RawMessage(`[]`)})
 	require.NoError(t, err)
 	require.Equal(t, values{
-		grandchild.ID: {WaitsForAnswer: true}, child.ID: {BackgroundCommands: 2, UnansweredQuestions: 1, Working: true},
+		grandchild.ID: {WaitsForAnswer: true}, child.ID: {BackgroundCommands: 2, UnansweredQuestions: 1, Working: true, Active: true},
 		root.ID: {ActiveSubagents: 1, UnansweredQuestions: 1, Working: true},
 	}, afterRead(facet(grandchild, questions), status(child)))
 
 	// One command was lost, and its wake-up did not deliver that yet.
 	exec(`UPDATE chat_wakeup_watches SET fired_payload = '{"lost":{"reason":"r"}}' WHERE process_id = 'a'`)
 	require.Equal(t, values{
-		child.ID: {BackgroundCommands: 1, UnansweredQuestions: 1, Working: true},
+		child.ID: {BackgroundCommands: 1, UnansweredQuestions: 1, Working: true, Active: true},
 		root.ID:  {ActiveSubagents: 1, UnansweredQuestions: 1, Working: true},
 	}, afterRead(facet(child, wakeups)))
 

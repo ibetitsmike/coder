@@ -49,6 +49,9 @@ func (s *taskStarter) syncForkContext(
 	chat database.Chat,
 	history []database.ChatMessage,
 ) (sessionStartResult, []database.ChatMessage, error) {
+	if synced, err := s.syncACPWait(ctx, machine, input, chat, history); err != nil || synced.Chat.ID != uuid.Nil {
+		return synced, nil, err
+	}
 	synced, err := s.syncMemoryIndex(ctx, machine, input, chat, history)
 	if err != nil || synced.Chat.ID != uuid.Nil {
 		return synced, nil, err

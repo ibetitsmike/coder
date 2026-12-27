@@ -23,10 +23,14 @@ import { ConversationTimeline } from "./ConversationTimeline";
 import { parseMessagesWithMergedTools } from "./messageParsing";
 import {
 	buildLiveStatus,
+	buildQuestionResultMessage,
 	buildQuestionTimelineArgs,
+	MockAsyncQuestionMessages,
+	MockAsyncQuestionResult,
 	MockAsyncQuestionThenUnrelatedMessages,
 	MockEmptyQuestionState,
 	MockQueuedQuestionAnswer,
+	workingStepMessages,
 } from "./storyFixtures";
 import type { ParsedMessageEntry } from "./types";
 
@@ -1920,6 +1924,26 @@ export const AskUserQuestionSubmittedAnswer: Story = {
 				role: "user",
 				content: [{ type: "text", text: askUserQuestionSubmittedResponse }],
 			},
+		]),
+	},
+};
+
+/** A compaction closes a plan mode question, so its form takes no answer. */
+export const AskUserQuestionClosedByCompaction: Story = {
+	args: {
+		...defaultArgs,
+		isChatCompleted: true,
+		onSendAskUserQuestionResponse: fn(),
+		...buildQuestionTimelineArgs([
+			...MockAsyncQuestionMessages.slice(0, 2),
+			buildQuestionResultMessage({
+				questions: MockAsyncQuestionResult.questions,
+			}),
+			...workingStepMessages(6, "compaction", 7, 7, {
+				toolName: "chat_summarized",
+				args: { source: "manual" },
+				result: { source: "manual", summary: "The user wants a plan." },
+			}),
 		]),
 	},
 };
