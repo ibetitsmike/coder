@@ -3,7 +3,7 @@
 
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClientProvider } from "react-query";
+import { type QueryClient, QueryClientProvider } from "react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API } from "#/api/api";
 import * as forkRunawaySettingsApi from "#/api/forkRunawaySettings";
@@ -25,7 +25,7 @@ import {
 	createTestQueryClient,
 	renderComponent,
 } from "#/testHelpers/renderHelpers";
-import { ForkRunawaySettings } from "./ForkRunawaySettings";
+import { ForkOrganizationAgentSettings } from "./ForkOrganizationAgentSettings";
 
 const orgId = MockDefaultOrganization.id;
 
@@ -33,16 +33,18 @@ type RenderOptions = {
 	experiments?: Experiment[];
 	canView?: boolean;
 	canEdit?: boolean;
+	settings?: ForkOrganizationRunawaySettingsResponse;
 };
 
 const renderSettings = ({
 	experiments = ["fork-runaway-guard"],
 	canView = true,
 	canEdit = true,
+	settings = MockForkOrganizationRunawaySettings,
 }: RenderOptions = {}) => {
 	const getSettings = vi
 		.spyOn(forkRunawaySettingsApi, "getOrganizationRunawaySettings")
-		.mockResolvedValue(MockForkOrganizationRunawaySettings);
+		.mockResolvedValue(settings);
 	const updateSettings = vi
 		.spyOn(forkRunawaySettingsApi, "updateOrganizationRunawaySettings")
 		.mockResolvedValue(MockForkOrganizationRunawaySettings);
@@ -68,7 +70,7 @@ const renderSettings = ({
 					canViewOrganizationSettings: false,
 				}}
 			>
-				<ForkRunawaySettings
+				<ForkOrganizationAgentSettings
 					organization={MockDefaultOrganization}
 					canEdit={canEdit}
 				/>
@@ -95,6 +97,18 @@ const refetched: ForkOrganizationRunawaySettingsResponse = {
 		max_chats_per_user: 7,
 	},
 };
+
+/** Replaces the settings in the cache, as a refetch does. */
+const refetch = (
+	queryClient: QueryClient,
+	settings: ForkOrganizationRunawaySettingsResponse,
+) =>
+	act(async () => {
+		queryClient.setQueryData(
+			organizationRunawaySettings(orgId).queryKey,
+			settings,
+		);
+	});
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -127,6 +141,38 @@ describe("ForkRunawaySettings", () => {
 				queryClient.getQueryData(organizationRunawaySettings(orgId).queryKey),
 			).toStrictEqual(refetched),
 		);
+	});
+
+	it("keeps every stored value when only the mode changes", async () => {
+		const numbers = {
+			same_result_hint: 11,
+			same_result_pause: 12,
+			same_failure_hint: 13,
+			same_failure_pause: 14,
+			same_failure_slow_hint: 15,
+			same_failure_slow_pause: 16,
+			no_new_command_hint: 17,
+			no_new_command_pause: 18,
+			max_chats_per_root_chat: 19,
+			max_chats_per_user: 20,
+			max_workspaces_per_root_chat: 21,
+			max_workspaces_per_user: 22,
+		};
+		const { updateSettings } = renderSettings({
+			settings: {
+				organization: { mode: "observe", ...numbers },
+				default: MockForkOrganizationRunawaySettings.default,
+				effective: { mode: "observe", ...numbers },
+			},
+		});
+
+		await userEvent.click(await screen.findByRole("radio", { name: "Pause" }));
+		await save();
+
+		expect(updateSettings.mock.lastCall?.[1]).toStrictEqual({
+			mode: "pause",
+			...numbers,
+		});
 	});
 
 	it("omits a cleared value and an unset mode from the request", async () => {
@@ -204,12 +250,7 @@ describe("ForkRunawaySettings", () => {
 			await screen.findByLabelText("Workspaces per root chat"),
 			"3",
 		);
-		await act(async () => {
-			queryClient.setQueryData(
-				organizationRunawaySettings(orgId).queryKey,
-				refetched,
-			);
-		});
+		await refetch(queryClient, refetched);
 		await userEvent.type(
 			screen.getByLabelText("Workspaces per root chat"),
 			"5{Enter}",
@@ -227,12 +268,50 @@ describe("ForkRunawaySettings", () => {
 		const { updateSettings, queryClient } = renderSettings();
 
 		await screen.findByLabelText("Workspaces per root chat");
-		await act(async () => {
-			queryClient.setQueryData(
-				organizationRunawaySettings(orgId).queryKey,
-				refetched,
-			);
+		await refetch(queryClient, refetched);
+		await userEvent.type(
+			screen.getByLabelText("Workspaces per root chat"),
+			"5{Enter}",
+		);
+
+		expect(updateSettings.mock.lastCall?.[1]).toStrictEqual({
+			max_chats_per_user: 7,
+			max_workspaces_per_root_chat: 5,
 		});
+	});
+
+	it("saves settings that were refetched after a save", async () => {
+		const { updateSettings, queryClient } = renderSettings();
+
+		await userEvent.type(
+			await screen.findByLabelText("Chats per root chat"),
+			"9{Enter}",
+		);
+		await waitFor(() => expect(updateSettings).toHaveBeenCalledOnce());
+		await refetch(queryClient, refetched);
+		await userEvent.type(
+			screen.getByLabelText("Workspaces per root chat"),
+			"5{Enter}",
+		);
+
+		expect(updateSettings.mock.lastCall?.[1]).toStrictEqual({
+			max_chats_per_user: 7,
+			max_workspaces_per_root_chat: 5,
+		});
+	});
+
+	// The save stores 050 as 50. The form must start from 50 then, or an edit
+	// that is taken back leaves a draft that blocks the refetch.
+	it("has no draft after a save and an edit that is taken back", async () => {
+		const { updateSettings, queryClient } = renderSettings();
+
+		const input = await screen.findByLabelText("Workspaces per user");
+		await userEvent.clear(input);
+		await userEvent.type(input, "050{Enter}");
+		await waitFor(() => expect(updateSettings).toHaveBeenCalledOnce());
+		await userEvent.type(screen.getByLabelText("Chats per user"), "5");
+		await userEvent.clear(screen.getByLabelText("Chats per user"));
+		await refetch(queryClient, refetched);
 		await userEvent.type(
 			screen.getByLabelText("Workspaces per root chat"),
 			"5{Enter}",

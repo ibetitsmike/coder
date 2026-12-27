@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -135,8 +136,8 @@ func validateForkOrganizationRunawaySettings(req codersdk.ForkOrganizationRunawa
 			validations = append(validations, codersdk.ValidationError{Field: field, Detail: fmt.Sprintf("Must be between %d and %d.", lowest, highest)})
 		}
 	}
-	if req.Mode != nil && *req.Mode != codersdk.ForkRunawayModeOff && *req.Mode != codersdk.ForkRunawayModeObserve {
-		validations = append(validations, codersdk.ValidationError{Field: "mode", Detail: "Must be off or observe."})
+	if req.Mode != nil && !slices.Contains([]codersdk.ForkRunawayMode{codersdk.ForkRunawayModeOff, codersdk.ForkRunawayModeObserve, codersdk.ForkRunawayModePause}, *req.Mode) {
+		validations = append(validations, codersdk.ValidationError{Field: "mode", Detail: "Must be off, observe or pause."})
 	}
 	for _, rule := range []struct {
 		name        string

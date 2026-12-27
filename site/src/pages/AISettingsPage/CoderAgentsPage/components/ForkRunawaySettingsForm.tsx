@@ -50,6 +50,12 @@ const modeOptions = [
 			"Counts repeated tool calls, and records in the metrics and the log where a hint or a pause would come. Agents and users see nothing.",
 	},
 	{
+		value: "pause",
+		label: "Pause",
+		description:
+			"Also sends the agent a hint, and later pauses the chat until its user sends a message.",
+	},
+	{
 		value: "off",
 		label: "Off",
 		description:
@@ -352,9 +358,10 @@ const RunawayForm: React.FC<RunawayFormProps> = ({
 				/>
 				<div className="flex flex-col gap-6">
 					<p className="m-0 text-xs text-content-secondary">
-						The number of calls at which a hint or a pause would come. The hint
-						must be below the pause. If you set only one of them, your value
-						wins, and the default of the other one moves out of its way.
+						The number of calls at which a hint or a pause comes, or would come
+						in Observe. The hint must be below the pause. If you set only one of
+						them, your value wins, and the default of the other one moves out of
+						its way.
 					</p>
 					{ruleGroups.map(({ legend, description, fields }) => (
 						<Fieldset key={legend} legend={legend} description={description}>

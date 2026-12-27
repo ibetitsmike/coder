@@ -60,7 +60,7 @@ func TestForkOrganizationRunawaySettings(t *testing.T) {
 	require.Equal(t, want, updated)
 
 	for field, invalid := range map[string]codersdk.ForkOrganizationRunawaySettings{
-		"mode":                         {Mode: new(codersdk.ForkRunawayMode("pause"))},
+		"mode":                         {Mode: new(codersdk.ForkRunawayMode("stop"))},
 		"same_result_hint":             {SameResultHint: new(int32(1))},
 		"same_result_pause":            {SameResultPause: new(int32(2))},
 		"same_failure_hint":            {SameFailureHint: new(int32(200))},
@@ -89,11 +89,11 @@ func TestForkOrganizationRunawaySettings(t *testing.T) {
 
 	// A stored hint wins over the default pause. What the request leaves out
 	// uses the default again.
-	hintOnly := codersdk.ForkOrganizationRunawaySettings{SameResultHint: new(int32(40))}
-	updated, err = orgAdmin.UpdateForkOrganizationRunawaySettings(ctx, orgID, hintOnly)
+	partial := codersdk.ForkOrganizationRunawaySettings{Mode: new(codersdk.ForkRunawayModePause), SameResultHint: new(int32(40))}
+	updated, err = orgAdmin.UpdateForkOrganizationRunawaySettings(ctx, orgID, partial)
 	require.NoError(t, err)
-	want = codersdk.ForkOrganizationRunawaySettingsResponse{Organization: hintOnly, Default: unset.Default, Effective: unset.Default}
-	want.Effective.SameResultHint, want.Effective.SameResultPause = 40, 41
+	want = codersdk.ForkOrganizationRunawaySettingsResponse{Organization: partial, Default: unset.Default, Effective: unset.Default}
+	want.Effective.Mode, want.Effective.SameResultHint, want.Effective.SameResultPause = codersdk.ForkRunawayModePause, 40, 41
 	require.Equal(t, want, updated)
 
 	updated, err = orgAdmin.UpdateForkOrganizationRunawaySettings(ctx, orgID, codersdk.ForkOrganizationRunawaySettings{})
@@ -105,6 +105,9 @@ func TestForkOrganizationRunawaySettings(t *testing.T) {
 	require.JSONEq(t, `2`, string(last["same_result_hint"].Old))
 	require.JSONEq(t, `40`, string(last["same_result_hint"].New))
 	require.JSONEq(t, `"off"`, string(last["mode"].Old))
+	require.JSONEq(t, `"pause"`, string(last["mode"].New))
+	last = entries[len(entries)-1].Changes
+	require.JSONEq(t, `"pause"`, string(last["mode"].Old))
 	require.Empty(t, last["mode"].New)
 }
 

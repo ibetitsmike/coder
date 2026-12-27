@@ -193,7 +193,7 @@ func (t *runawayTracker) observe(ctx context.Context, guard *forkRunawayGuard, t
 			guard.logger.Warn(ctx, "use the default runaway settings", slog.F("chat_id", chat.ID), slog.Error(err))
 		}
 		t.token, t.settings, t.limits = token, settings, newRunawayLimits(settings)
-		if settings.Mode != runawayModePause {
+		if settings.Mode != codersdk.ForkRunawayModePause {
 			t.hint, t.pause = nil, nil
 		}
 	}
@@ -247,7 +247,7 @@ func (t *runawayTracker) observe(ctx context.Context, guard *forkRunawayGuard, t
 					level := t.reached(rule, count)
 					switch {
 					case rebuild:
-					case t.settings.Mode == runawayModePause:
+					case t.settings.Mode == codersdk.ForkRunawayModePause:
 						t.act(rule, count, level, call.tool)
 					case level > 0:
 						guard.record(ctx, chat.ID, rule, runawayActions[level], t.limits[rule][level], call.tool, t.turn.originKnown)
@@ -417,6 +417,9 @@ var (
 	runawayVolatile = regexp.MustCompile(`[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?|\b1\d{9}(\d{3})?\b`)
 	// A number, or an ID or a date with one.
 	runawayNumber = regexp.MustCompile(`[0-9a-fA-F-]*\d[0-9a-fA-F-]*`)
+	// The request ID in the output of coder tool --output json, as it stands in
+	// the JSON string of a bash result.
+	runawayRequestID = regexp.MustCompile(`(\\"version\\":\s*\\"coder-tool/v1\\",(\\n|\s)*\\"request_id\\":\s*\\")[0-9a-f-]+`)
 	// The tools that return the fields of a forkCLIBashResult, and the fields
 	// that differ in each run: its duration, process, log and a note on them.
 	runawayShellTools = []string{forkCLIBashToolName, "execute", "process_output"}
@@ -437,7 +440,8 @@ func runawayCommandHash(call codersdk.ChatMessagePart) uint64 {
 
 // runawayResultHash hashes a result and reports whether the call failed. A
 // failure is hashed without its numbers, and the result of a command without
-// the fields that differ in each run.
+// the fields and the request ID of coder tool that differ in each run. Another
+// ID or a time can be progress, so it counts.
 func runawayResultHash(result codersdk.ChatMessagePart) (uint64, bool) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(result.Result, &fields) != nil {
@@ -454,8 +458,11 @@ func runawayResultHash(result codersdk.ChatMessagePart) (uint64, bool) {
 			continue
 		}
 		value := []byte(fields[name])
-		if failed {
+		switch {
+		case failed:
 			value = runawayNumber.ReplaceAll(value, []byte("#"))
+		case name == "output" && (result.ToolName == forkCLIBashToolName || result.ToolName == "execute"):
+			value = runawayRequestID.ReplaceAll(value, []byte("$1"))
 		}
 		_, _ = hash.WriteString(name + "\x00")
 		_, _ = hash.Write(value)

@@ -31,6 +31,9 @@ const (
 	// ForkRunawayModeObserve counts in metrics and the log. Agents and users
 	// see nothing.
 	ForkRunawayModeObserve ForkRunawayMode = "observe"
+	// ForkRunawayModePause also sends the agent a hint, and pauses the chat at
+	// the pause of a rule until its user continues it.
+	ForkRunawayModePause ForkRunawayMode = "pause"
 )
 
 // ForkOrganizationRunawaySettings are the stored settings of an organization.
@@ -43,7 +46,7 @@ const (
 type ForkOrganizationRunawaySettings struct {
 	// Mode is what the detection of repeated tool calls does. The creation
 	// limits apply in every mode.
-	Mode *ForkRunawayMode `json:"mode,omitempty" enums:"off,observe" example:"observe"`
+	Mode *ForkRunawayMode `json:"mode,omitempty" enums:"off,observe,pause" example:"observe"`
 	// SameResultHint and SameResultPause count the same command with the
 	// same result.
 	SameResultHint  *int32 `json:"same_result_hint,omitempty" minimum:"2" maximum:"199" example:"15"`
@@ -77,7 +80,7 @@ type ForkOrganizationRunawaySettings struct {
 // ForkRunawaySettingValues has a value for every setting that
 // ForkOrganizationRunawaySettings describes.
 type ForkRunawaySettingValues struct {
-	Mode                     ForkRunawayMode `json:"mode" enums:"off,observe" example:"observe"`
+	Mode                     ForkRunawayMode `json:"mode" enums:"off,observe,pause" example:"observe"`
 	SameResultHint           int32           `json:"same_result_hint" example:"15"`
 	SameResultPause          int32           `json:"same_result_pause" example:"30"`
 	SameFailureHint          int32           `json:"same_failure_hint" example:"10"`

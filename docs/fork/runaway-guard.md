@@ -35,12 +35,44 @@ A message from a person starts the counts again, and so does a command that the 
 | `same_failure_slow` | The same failure of a call that takes 20 seconds or more | 30   | 60    |
 | `no_new_command`    | Fast calls without a new command                         | 50   | 100   |
 
-The server only observes for now.
-It records where a hint or a pause would come in the metric `coderd_chatd_runaway_total` and in the log, and the agent and the user see nothing.
-Set `mode` to `off` to stop the counting.
-The creation limits apply in both modes.
+The setting `mode` says what the server does with the counts:
+
+| Mode      | What happens                                                                     |
+|-----------|----------------------------------------------------------------------------------|
+| `observe` | The default. Agents and users see nothing.                                       |
+| `pause`   | The agent gets a hint at the hint count, and the chat pauses at the pause count. |
+| `off`     | The server doesn't count.                                                        |
+
+The metric `coderd_chatd_runaway_total` and the log record each hint and pause, and in `observe` where one would come.
+The creation limits apply in every mode.
+
+The failure rules ignore numbers and IDs in a result, but `same_result` compares the whole result.
+A command that succeeds with a new ID or time in each run counts only for `no_new_command`, because the new value can be progress.
+The `request_id` that `coder tool` prints with `--output json` doesn't count as one.
 
 Without the `fork-versioned-parts` experiment, the server doesn't know who sent a message, so every message starts the counts again.
+
+## The hint and the pause
+
+The hint tells the agent how often it repeated a call and when the chat pauses.
+The agent gets it once for each rule until it runs a new command.
+When two rules reach their hint in the same step, the agent gets only one hint.
+
+A paused chat makes no more model calls.
+Its error message says what the agent repeated.
+Send a message to continue the chat, for example "Continue.", and the counts start again.
+An answer to a question of the agent, an edit, "Send now" and `/clear` also end the pause.
+
+Only the user of the chat can continue it, with a login in the browser, with `coder login` or in the mobile app.
+A message from another agent or with an API token waits in the queue.
+A waiting message from another agent has no "Send now" on the page, and goes out with your message.
+Wake-ups wait until the chat continues, and automations skip the chat.
+An agent that waits for a paused subagent hears why it is paused.
+Nothing wakes that agent when the subagent continues, so send it a message after the subagent is done.
+A workflow step that pauses fails.
+
+The pause stops accidents, not an attacker.
+A script that uses the session of `coder login` counts as the user, and so does an OAuth2 app that registers only the redirect URIs of the mobile app.
 
 ## Change the settings of an organization
 
@@ -62,7 +94,7 @@ The request replaces all settings.
 A setting that you leave out uses its default.
 `GET` on the same path returns the stored, default and effective values.
 
-- `mode` is `off` or `observe`.
+- `mode` is `off`, `observe` or `pause`.
 - A hint, such as `same_result_hint`, is from 2 to 199, and a pause, such as `same_result_pause`, is from 3 to 200.
 - A creation limit is from 1 to 10,000.
 

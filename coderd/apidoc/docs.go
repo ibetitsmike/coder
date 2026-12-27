@@ -35089,7 +35089,8 @@ const docTemplate = `{
                     "description": "Mode is what the detection of repeated tool calls does. The creation\nlimits apply in every mode.",
                     "enum": [
                         "off",
-                        "observe"
+                        "observe",
+                        "pause"
                     ],
                     "allOf": [
                         {
@@ -35394,11 +35395,13 @@ const docTemplate = `{
             "type": "string",
             "enum": [
                 "off",
-                "observe"
+                "observe",
+                "pause"
             ],
             "x-enum-varnames": [
                 "ForkRunawayModeOff",
-                "ForkRunawayModeObserve"
+                "ForkRunawayModeObserve",
+                "ForkRunawayModePause"
             ]
         },
         "codersdk.ForkRunawaySettingValues": {
@@ -35423,7 +35426,8 @@ const docTemplate = `{
                 "mode": {
                     "enum": [
                         "off",
-                        "observe"
+                        "observe",
+                        "pause"
                     ],
                     "allOf": [
                         {
