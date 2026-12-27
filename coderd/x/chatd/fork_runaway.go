@@ -1,9 +1,10 @@
 package chatd
 
 // This file holds the loop detection of the fork-runaway-guard experiment. It
-// counts the repeated tool calls of a chat before each model call and records
-// where a hint or a pause would come. It only observes: the model, the chat
-// and the UI see nothing. It never logs a command, a result or a hash.
+// counts the repeated tool calls of a chat before each model call. In mode
+// observe it only records where a hint or a pause would come. In mode pause,
+// fork_runaway_pause.go sends the hint and pauses the chat. It never logs a
+// command, a result or a hash.
 //
 // The last calls of the chat are in memory with its runner. A new runner reads
 // them again from the history, without recording anything twice.
@@ -151,6 +152,9 @@ type runawayTracker struct {
 	// goes down when calls leave the window, and the limits can change between
 	// turns, so a level can be reached more than once.
 	reported [runawayRuleCount]runawayLevel
+	// hint and pause come before the next model call. Only mode pause sets
+	// them.
+	hint, pause *runawayAction
 }
 
 // forkObserveRunaway counts the calls of messages, the whole history of the
@@ -189,6 +193,9 @@ func (t *runawayTracker) observe(ctx context.Context, guard *forkRunawayGuard, t
 			guard.logger.Warn(ctx, "use the default runaway settings", slog.F("chat_id", chat.ID), slog.Error(err))
 		}
 		t.token, t.settings, t.limits = token, settings, newRunawayLimits(settings)
+		if settings.Mode != runawayModePause {
+			t.hint, t.pause = nil, nil
+		}
 	}
 	if t.settings.Mode == codersdk.ForkRunawayModeOff {
 		// A later turn with another mode reads the history again.
@@ -237,8 +244,13 @@ func (t *runawayTracker) observe(ctx context.Context, guard *forkRunawayGuard, t
 				t.add(call, part)
 				for rule, count := range runawayCounts(t.window) {
 					t.turn.highest[rule] = max(t.turn.highest[rule], count)
-					if level := t.reached(rule, count); level > 0 && !rebuild {
-						guard.record(ctx, chat.ID, rule, level, t.limits[rule][level], call.tool, t.turn.originKnown)
+					level := t.reached(rule, count)
+					switch {
+					case rebuild:
+					case t.settings.Mode == runawayModePause:
+						t.act(runawayRule(rule), count, level, call.tool)
+					case level > 0:
+						guard.record(ctx, chat.ID, runawayRule(rule), runawayActions[level], t.limits[rule][level], call.tool, t.turn.originKnown)
 					}
 				}
 			}
@@ -265,11 +277,11 @@ func (t *runawayTracker) reached(rule, count int) runawayLevel {
 	return level
 }
 
-func (g *forkRunawayGuard) record(ctx context.Context, chatID uuid.UUID, rule int, level runawayLevel, limit int, tool string, originKnown bool) {
-	name, action := runawayRuleNames[rule], runawayActions[level]
+func (g *forkRunawayGuard) record(ctx context.Context, chatID uuid.UUID, rule runawayRule, action string, count int, tool string, originKnown bool) {
+	name := runawayRuleNames[rule]
 	g.total.WithLabelValues(name, action, strconv.FormatBool(originKnown)).Inc()
 	g.logger.Info(ctx, "repeated tool calls", slog.F("chat_id", chatID), slog.F("rule", name),
-		slog.F("action", action), slog.F("count", limit), slog.F("tool", tool), slog.F("origin_known", originKnown))
+		slog.F("action", action), slog.F("count", count), slog.F("tool", tool), slog.F("origin_known", originKnown))
 }
 
 // runawayReads reports whether the detection reads msg. It has the rule of
@@ -315,6 +327,7 @@ func runawayRebuildStart(messages []database.ChatMessage) int {
 
 func (t *runawayTracker) reset() {
 	t.window, t.pending, t.reported = nil, map[string]runawayCall{}, [runawayRuleCount]runawayLevel{}
+	t.hint, t.pause = nil, nil
 }
 
 // prompt starts the turn of the user message msg.
@@ -369,6 +382,7 @@ func (t *runawayTracker) add(call runawayCall, result codersdk.ChatMessagePart) 
 	record.isNew = !slices.ContainsFunc(recent, func(r runawayRecord) bool { return r.command == record.command })
 	if record.isNew {
 		t.reported = [runawayRuleCount]runawayLevel{}
+		t.hint, t.pause = nil, nil
 	}
 	if len(t.window) == runawayWindow {
 		t.window = slices.Delete(t.window, 0, 1)
