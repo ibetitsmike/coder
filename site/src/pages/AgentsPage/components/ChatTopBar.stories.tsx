@@ -8,7 +8,11 @@ import { chatProjectsKey } from "#/api/queries/chatProjects";
 import { chatEntityKey } from "#/api/queries/chats";
 import { forkChatFamilyCapacityKey } from "#/api/queries/forkChatFamily";
 import type * as TypesGen from "#/api/typesGenerated";
-import { MockChat, MockChatDiffStatus } from "#/testHelpers/chatEntities";
+import {
+	MockChat,
+	MockChatDiffStatus,
+	MockForkChatActivityNone,
+} from "#/testHelpers/chatEntities";
 import {
 	MockChatProject,
 	MockDefaultOrganization,
@@ -848,4 +852,47 @@ export const ArchivedWithUnarchive: Story = {
 			within(canvasElement).getByRole("button", { name: "Open agent actions" }),
 		);
 	},
+};
+
+const mockWaitingChat: TypesGen.Chat = {
+	...MockChat,
+	title: "Release the server and update every client that depends on it",
+	fork_activity: {
+		active_subagents: 2,
+		background_commands: 1,
+		unanswered_questions: 0,
+		waits_for_answer: false,
+		working: true,
+	},
+};
+
+export const ForkActivityMixed: Story = { args: { chat: mockWaitingChat } };
+
+export const ForkActivityWaitsForAnswer: Story = {
+	args: {
+		chat: {
+			...MockChat,
+			fork_activity: { ...MockForkChatActivityNone, waits_for_answer: true },
+		},
+	},
+};
+
+/** The badge gives up its width before the title does. */
+export const ForkActivityNarrow: Story = {
+	args: { chat: mockWaitingChat },
+	decorators: [(Story) => <div className="w-105">{Story()}</div>],
+};
+
+export const ForkActivityPhone: Story = {
+	args: { chat: mockWaitingChat },
+	decorators: mobileDecorator,
+	parameters: { pixel: { matrix: { viewports: ["phone"] } } },
+};
+
+export const ForkActivityRunning: Story = {
+	args: { chat: mockWaitingChat, liveChatStatus: "running" },
+};
+
+export const ForkActivityNothingLeft: Story = {
+	args: { chat: { ...MockChat, fork_activity: MockForkChatActivityNone } },
 };

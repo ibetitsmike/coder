@@ -46,6 +46,7 @@ export const MockForkChatActivityNone: ForkChatActivity = {
 	active_subagents: 0,
 	background_commands: 0,
 	unanswered_questions: 0,
+	waits_for_answer: false,
 	working: false,
 };
 

@@ -188,6 +188,10 @@ describe("fork chat activity", () => {
 		expect(label()).toBe("Waiting for 1 subagent");
 
 		const getChat = vi.spyOn(API.experimental, "getChat").mockClear();
+		sendEvent({ ...none, waits_for_answer: true });
+		expect(label()).toBe("Waiting for your answer");
+		sendEvent({ ...none, unanswered_questions: 1, waits_for_answer: true });
+		expect(label()).toBe("Waiting for 2 answers from you");
 		sendEvent(none);
 		expect(label()).toBeUndefined();
 		expect(

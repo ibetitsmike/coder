@@ -916,6 +916,29 @@ export const ForkActivityNestedChild: Story = {
 	},
 };
 
+export const ForkActivityOwnRequest = forkActivityStory(
+	{},
+	{ waits_for_answer: true },
+);
+
+export const ForkActivityChildAsks: Story = {
+	...NestedSubagentFamily,
+	args: {
+		chats: NestedSubagentFamily.args?.chats?.map((root) => ({
+			...root,
+			fork_activity: { ...MockForkChatActivityNone, unanswered_questions: 1 },
+			children: root.children?.map((child) => ({
+				...child,
+				status: "waiting",
+				fork_activity:
+					child.id === "nested-grandchild"
+						? { ...MockForkChatActivityNone, waits_for_answer: true }
+						: { ...MockForkChatActivityNone, unanswered_questions: 1 },
+			})),
+		})),
+	},
+};
+
 export const ForkActivityNothingLeft = forkActivityStory({}, {});
 
 export const ForkActivityRunning = forkActivityStory({ status: "running" });

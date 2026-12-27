@@ -130,9 +130,8 @@ func TestForkChatActivityEvents(t *testing.T) {
 		child.ID: {ActiveSubagents: 1, BackgroundCommands: 2, Working: true}, root.ID: {ActiveSubagents: 2, Working: true},
 	}, afterRead(facet(child, wakeups)))
 
-	// A new turn of the root, while the work above goes on, and events that
-	// change no count.
-	notify(status(root), event(codersdk.ChatWatchEventKindTitleChange, child), facet(child, codersdk.ChatWatchForkFacetWorkflows))
+	// Events that change no value.
+	notify(event(codersdk.ChatWatchEventKindCreated, root), event(codersdk.ChatWatchEventKindTitleChange, child), facet(child, codersdk.ChatWatchForkFacetWorkflows))
 	require.Empty(t, api.forkChatActivity.pending)
 
 	// The grandchild asks and stops, and the child changes, in one window.
@@ -140,7 +139,7 @@ func TestForkChatActivityEvents(t *testing.T) {
 	_, err = fdb.UpsertChatDescendantQuestion(ctx, forkdb.UpsertChatDescendantQuestionParams{ChatID: grandchild.ID, ToolCallID: "c", Questions: json.RawMessage(`[]`)})
 	require.NoError(t, err)
 	require.Equal(t, values{
-		grandchild.ID: {}, child.ID: {BackgroundCommands: 2, UnansweredQuestions: 1, Working: true},
+		grandchild.ID: {WaitsForAnswer: true}, child.ID: {BackgroundCommands: 2, UnansweredQuestions: 1, Working: true},
 		root.ID: {ActiveSubagents: 1, UnansweredQuestions: 1, Working: true},
 	}, afterRead(facet(grandchild, questions), status(child)))
 
