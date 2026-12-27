@@ -1,13 +1,16 @@
 package chatstate
 
 // This file is fork code: it stores that a descendant question of the
-// fork-nested-subagents experiment is answered, in the transaction that
-// inserts the user message that answers or retires it. insertMessages calls
-// it.
+// fork-nested-subagents experiment, or a question of a root chat, is
+// answered, in the transaction that inserts the user message that answers or
+// retires it. insertMessages calls it. ClearContext and EditMessage retire
+// the questions that they take out of the history.
 
 import (
+	"database/sql"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"golang.org/x/xerrors"
 
@@ -41,6 +44,19 @@ func (tx *Tx) forkRetireDescendantQuestion(messages []Message) error {
 	if !arg.Compressed && !arg.Visible {
 		return nil
 	}
+	return tx.forkRetireQuestion(arg)
+}
+
+// forkRetireQuestionsSince retires the pending question of the chat when it
+// was asked at or after since, because the caller took the history from then
+// on out of the chat.
+func (tx *Tx) forkRetireQuestionsSince(since time.Time) error {
+	return tx.forkRetireQuestion(forkdb.RetireChatDescendantQuestionParams{
+		ChatID: tx.chatID, RemovedSince: sql.NullTime{Time: since, Valid: true},
+	})
+}
+
+func (tx *Tx) forkRetireQuestion(arg forkdb.RetireChatDescendantQuestionParams) error {
 	fdb, err := forkdb.From(tx.store)
 	if err != nil {
 		return xerrors.Errorf("fork queries: %w", err)
