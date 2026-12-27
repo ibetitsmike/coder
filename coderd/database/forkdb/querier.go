@@ -375,6 +375,9 @@ type Querier interface {
 	// cycle ever appears in the hierarchy.
 	GetSubagentCapacityCounts(ctx context.Context, arg GetSubagentCapacityCountsParams) ([]GetSubagentCapacityCountsRow, error)
 	GetUserAgentDefinitionByName(ctx context.Context, arg GetUserAgentDefinitionByNameParams) (AgentDefinition, error)
+	// Reports whether the user lets chats attach the user's own workspaces without
+	// a question. A user without a row did not choose that.
+	GetUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, userID uuid.UUID) (bool, error)
 	GetUserSavedWorkflowByName(ctx context.Context, arg GetUserSavedWorkflowByNameParams) (SavedWorkflow, error)
 	GetWorkflowRun(ctx context.Context, id uuid.UUID) (WorkflowRun, error)
 	// One row per run and step status of a chat, for the step_counts of the run
@@ -784,6 +787,7 @@ type Querier interface {
 	// Relinking an external identity to another user clears the active chat so
 	// replies never reach a chat the new user does not own.
 	UpsertPluginUserLink(ctx context.Context, arg UpsertPluginUserLinkParams) (PluginUserLink, error)
+	UpsertUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, arg UpsertUserChatWorkspaceReuseSkipConfirmationParams) error
 	// WriteChatNote replaces a note, or with append set adds content as a new
 	// line at its end. It creates a missing note only while the chat has fewer
 	// than max_notes notes, and returns no row when the chat is at the limit. The

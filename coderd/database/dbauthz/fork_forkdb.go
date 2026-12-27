@@ -1957,6 +1957,20 @@ func (f *forkQuerier) DeleteChatUserModelPreference(ctx context.Context, arg for
 	return f.db.DeleteChatUserModelPreference(ctx, arg)
 }
 
+func (f *forkQuerier) GetUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, userID uuid.UUID) (bool, error) {
+	if err := f.authorizeUserID(ctx, policy.ActionReadPersonal, userID); err != nil {
+		return false, err
+	}
+	return f.db.GetUserChatWorkspaceReuseSkipConfirmation(ctx, userID)
+}
+
+func (f *forkQuerier) UpsertUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, arg forkdb.UpsertUserChatWorkspaceReuseSkipConfirmationParams) error {
+	if err := f.authorizeUserID(ctx, policy.ActionUpdatePersonal, arg.UserID); err != nil {
+		return err
+	}
+	return f.db.UpsertUserChatWorkspaceReuseSkipConfirmation(ctx, arg)
+}
+
 // authorizeUserInOrganization authorizes action on a user by ID and read on
 // the organization that the data of that user belongs to.
 func (f *forkQuerier) authorizeUserInOrganization(ctx context.Context, action policy.Action, userID, organizationID uuid.UUID) error {

@@ -4982,6 +4982,106 @@
 				]
 			}
 		},
+		"/api/v2/chats/fork/config/user-workspace-reuse": {
+			"get": {
+				"description": "Returns whether your chats can use a workspace of yours without a question.",
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Get user chat workspace reuse setting",
+				"operationId": "get-user-chat-workspace-reuse-setting",
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"$ref": "#/definitions/codersdk.ChatWorkspaceReuseSettings"
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
+			},
+			"put": {
+				"description": "Sets whether your chats can use a workspace of yours without a question. It has no effect while the deployment requires a confirmation.",
+				"consumes": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Update user chat workspace reuse setting",
+				"operationId": "update-user-chat-workspace-reuse-setting",
+				"parameters": [
+					{
+						"description": "Workspace reuse setting",
+						"name": "request",
+						"in": "body",
+						"required": true,
+						"schema": {
+							"$ref": "#/definitions/codersdk.ChatWorkspaceReuseSettings"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "No Content"
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
+			}
+		},
+		"/api/v2/chats/fork/config/workspace-reuse": {
+			"get": {
+				"description": "Returns whether every chat has to ask before it uses an existing workspace. Any authenticated user can read this setting.",
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Get chat workspace reuse policy",
+				"operationId": "get-chat-workspace-reuse-policy",
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"$ref": "#/definitions/codersdk.ChatWorkspaceReusePolicy"
+						}
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
+			},
+			"put": {
+				"description": "Sets whether every chat has to ask before it uses an existing workspace. Requires permission to update deployment configuration.",
+				"consumes": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Update chat workspace reuse policy",
+				"operationId": "update-chat-workspace-reuse-policy",
+				"parameters": [
+					{
+						"description": "Workspace reuse policy",
+						"name": "request",
+						"in": "body",
+						"required": true,
+						"schema": {
+							"$ref": "#/definitions/codersdk.ChatWorkspaceReusePolicy"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "No Content"
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				]
+			}
+		},
 		"/api/v2/chats/fork/files/{file}/html": {
 			"get": {
 				"description": "Serves a stored .html or .htm chat file as text/html with a\nContent-Security-Policy that sandboxes it and blocks fetches\nand subresource loads. It does not stop WebRTC in browsers\nthat ignore webrtc 'block', such as Chromium, and it does not\nstop the page from navigating itself.",
@@ -28643,6 +28743,24 @@
 				},
 				"tool_call_id": {
 					"type": "string"
+				}
+			}
+		},
+		"codersdk.ChatWorkspaceReusePolicy": {
+			"type": "object",
+			"properties": {
+				"require_confirmation": {
+					"description": "RequireConfirmation makes every chat ask before it uses an existing\nworkspace. The choice of a user then has no effect.",
+					"type": "boolean"
+				}
+			}
+		},
+		"codersdk.ChatWorkspaceReuseSettings": {
+			"type": "object",
+			"properties": {
+				"skip_confirmation": {
+					"description": "SkipConfirmation lets a chat use a workspace of the user without a\nquestion, in a turn that the user started with a message.",
+					"type": "boolean"
 				}
 			}
 		},
