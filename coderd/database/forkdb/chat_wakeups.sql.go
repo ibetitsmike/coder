@@ -460,10 +460,17 @@ due AS (
                         c.status = 'error'
                         AND EXISTS (SELECT 1 FROM chat_queued_messages q WHERE q.chat_id = c.id)
                     )
+                    -- chatSafetyPaused in Go. Nothing holds a workflow step.
+                    OR (
+                        $5::boolean
+                        AND c.status = 'error'
+                        AND c.last_error->>'kind' = 'safety_pause'
+                        AND (c.parent_chat_id IS NULL OR COALESCE(c.labels->>'coder_workflow_run', '') = '')
+                    )
                 )
         )
     ORDER BY cw.next_run_at, cw.id
-    LIMIT $5::int
+    LIMIT $6::int
 ),
 upcoming AS (
     SELECT cw.id
@@ -486,11 +493,12 @@ ORDER BY w.next_run_at, w.id
 `
 
 type ListDueChatWakeupsParams struct {
-	ChatID     uuid.NullUUID `db:"chat_id" json:"chat_id"`
-	Now        time.Time     `db:"now" json:"now"`
-	AfterRunAt time.Time     `db:"after_run_at" json:"after_run_at"`
-	AfterID    uuid.UUID     `db:"after_id" json:"after_id"`
-	LimitCount int32         `db:"limit_count" json:"limit_count"`
+	ChatID           uuid.NullUUID `db:"chat_id" json:"chat_id"`
+	Now              time.Time     `db:"now" json:"now"`
+	AfterRunAt       time.Time     `db:"after_run_at" json:"after_run_at"`
+	AfterID          uuid.UUID     `db:"after_id" json:"after_id"`
+	HoldSafetyPauses bool          `db:"hold_safety_pauses" json:"hold_safety_pauses"`
+	LimitCount       int32         `db:"limit_count" json:"limit_count"`
 }
 
 type ListDueChatWakeupsRow struct {
@@ -510,9 +518,10 @@ type ListDueChatWakeupsRow struct {
 // Output lines of a process watch also wait for the run time while the
 // cool-down after the last message of the wake-up runs.
 // The chats that would queue are the busy and paused chats, and the errored
-// chats with a non-empty queue (chatstate's R, I, A, P and E1 states). The
-// wake-ups of archived chats are always due by their run time, so the waker
-// cancels them. chat_id limits the list to the wake-ups of one chat and to
+// chats with a non-empty queue (chatstate's R, I, A, P and E1 states). With
+// hold_safety_pauses, a chat in the safety pause does not get the message
+// either. The wake-ups of archived chats are always due by their run time, so
+// the waker cancels them. chat_id limits the list to the wake-ups of one chat and to
 // those that watch it as a child. The due rows page by (next_run_at, id)
 // after after_run_at and after_id.
 func (q *Queries) ListDueChatWakeups(ctx context.Context, arg ListDueChatWakeupsParams) ([]ListDueChatWakeupsRow, error) {
@@ -521,6 +530,7 @@ func (q *Queries) ListDueChatWakeups(ctx context.Context, arg ListDueChatWakeups
 		arg.Now,
 		arg.AfterRunAt,
 		arg.AfterID,
+		arg.HoldSafetyPauses,
 		arg.LimitCount,
 	)
 	if err != nil {
