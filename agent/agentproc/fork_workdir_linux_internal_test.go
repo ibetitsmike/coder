@@ -117,46 +117,38 @@ func TestForkWorkDir(t *testing.T) {
 			require.Contains(t, resp.Output, "not a git repository")
 		})
 
-		t.Run(name("NoScratch"), func(t *testing.T) {
-			t.Parallel()
-			f := newTest(t)
-			dir := filepath.Join(t.TempDir(), "worktree")
-			require.NoError(t, os.WriteFile(filepath.Join(f.home, ".coder"), nil, 0o600))
+		for _, tc := range []struct {
+			name string
+			// setup makes dir unusable for a chat in home.
+			setup func(t *testing.T, home, dir string)
+			want  string
+		}{
+			{"NoScratch", func(t *testing.T, home, _ string) {
+				require.NoError(t, os.WriteFile(filepath.Join(home, ".coder"), nil, 0o600))
+			}, "does not exist"},
+			{"NotADirectory", func(t *testing.T, _, dir string) {
+				require.NoError(t, os.WriteFile(dir, nil, 0o600))
+			}, "is not a directory"},
+			{"CannotBeEntered", func(t *testing.T, _, dir string) {
+				if os.Getuid() == 0 {
+					t.Skip("root enters every directory")
+				}
+				require.NoError(t, os.Mkdir(dir, 0o600))
+			}, "cannot be entered: permission denied"},
+		} {
+			t.Run(name(tc.name), func(t *testing.T) {
+				t.Parallel()
+				f := newTest(t)
+				dir := filepath.Join(t.TempDir(), "worktree")
+				tc.setup(t, f.home, dir)
 
-			_, refusal := f.bash(t, dir, "true")
-			require.Contains(t, refusal, "the working directory")
-			require.Contains(t, refusal, dir)
-			require.Contains(t, refusal, "does not exist")
-			require.Empty(t, f.api.manager.list(f.chatID))
-		})
-
-		t.Run(name("NotADirectory"), func(t *testing.T) {
-			t.Parallel()
-			f := newTest(t)
-			file := filepath.Join(t.TempDir(), "file")
-			require.NoError(t, os.WriteFile(file, nil, 0o600))
-
-			_, refusal := f.bash(t, file, "true")
-			require.Contains(t, refusal, file)
-			require.Contains(t, refusal, "is not a directory")
-			require.NoDirExists(t, f.scratch())
-		})
-
-		t.Run(name("CannotBeEntered"), func(t *testing.T) {
-			t.Parallel()
-			if os.Getuid() == 0 {
-				t.Skip("root enters every directory")
-			}
-			f := newTest(t)
-			dir := t.TempDir()
-			require.NoError(t, os.Chmod(dir, 0o600))
-			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-
-			_, refusal := f.bash(t, dir, "true")
-			require.Contains(t, refusal, dir)
-			require.Contains(t, refusal, "cannot be entered: permission denied")
-			require.NoDirExists(t, f.scratch())
-		})
+				_, refusal := f.bash(t, dir, "true")
+				require.Contains(t, refusal, dir)
+				require.Contains(t, refusal, tc.want)
+				require.NoDirExists(t, f.scratch())
+				require.Empty(t, f.api.manager.list(f.chatID))
+			})
+		}
 	}
 
 	// A start without a shell can name a directory of its own, so a wrong
