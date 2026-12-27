@@ -42,6 +42,8 @@ type forkCLIScriptAgent struct {
 	dial func(attempt int) error
 	// hold makes every dial wait for its context to end.
 	hold bool
+	// startErr, when set, answers a plain start, which launches nothing.
+	startErr error
 	// output, when set, answers ProcessOutput.
 	output   func(ctx context.Context, id string, opts *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error)
 	killErr  error
@@ -115,6 +117,9 @@ func (a *forkCLIScriptAgent) StartProcess(ctx context.Context, req workspacesdk.
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.starts = append(a.starts, req)
+	if a.startErr != nil {
+		return workspacesdk.StartProcessResponse{}, a.startErr
+	}
 	a.launched[id.String()]++
 	if !a.legacy {
 		a.shells[id.String()] = req.Shell

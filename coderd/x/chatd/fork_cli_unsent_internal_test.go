@@ -120,6 +120,51 @@ func TestForkCLIScriptUnsent(t *testing.T) {
 	}
 }
 
+// TestForkCLIScriptUnsentPlain runs a bash call twice on an agent without the
+// bridge. A start that worked is not sent again. A start that the agent
+// refused started nothing, so the call fails with that error and without a
+// lookup, and the second attempt starts it.
+func TestForkCLIScriptUnsentPlain(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		refusal error
+		starts  int
+	}{
+		{name: "Started", starts: 1},
+		{name: "Refused", refusal: forkCLIScriptDialStatus(http.StatusInternalServerError), starts: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			h := newForkCLIScriptHarness(t, nil, nil)
+			h.conn = h.agent
+			h.agent.startErr = tc.refusal
+			call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+			id := uuid.New()
+
+			result := forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), id, call))
+
+			require.Equal(t, 1, h.agent.counts().starts)
+			if tc.refusal != nil {
+				require.False(t, result.Success)
+				require.Contains(t, result.Error, tc.refusal.Error())
+				require.Zero(t, h.agent.counts().outputs, "the server looked the process up")
+			} else {
+				require.True(t, result.Success)
+			}
+
+			h.agent.startErr = nil
+			again := h.attempt(ctx, chatWorkerTaskStartInput{GenerationAttempt: 2}, call)
+			require.True(t, forkCLIScriptExecuteResult(t, h.run(again, id, call)).Success)
+
+			counts := h.agent.counts()
+			require.Equal(t, tc.starts, counts.starts)
+			require.Equal(t, map[string]int{id.String(): 1}, counts.launched)
+		})
+	}
+}
+
 // TestForkCLIScriptUnreadStart runs a bash call on an agent that parses no
 // start level and closes the stream. It started nothing, so the call fails
 // with that error and without a lookup, and a later attempt may start it.
