@@ -342,9 +342,6 @@ func (s *taskStarter) StartInterrupt(ctx context.Context, input chatWorkerTaskSt
 		if len(committedCancels) > 0 {
 			messages = append(append([]chatstate.Message{}, partialMessages...), committedCancels...)
 		}
-		if err := forkStoreRootQuestion(ctx, store, s.server.forkPartialRootQuestion(chat, partialMessages)); err != nil {
-			return err
-		}
 		finishResult, err := tx.FinishInterruption(chatstate.FinishInterruptionInput{
 			Snapshot:        snapshot,
 			PartialMessages: messages,
