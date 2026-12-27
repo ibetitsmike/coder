@@ -5292,6 +5292,31 @@ export interface ChatWorkspaceRequestAnswer {
 	readonly approve: boolean;
 }
 
+// From codersdk/fork_chat_workspace_reuse.go
+/**
+ * ChatWorkspaceReusePolicy is the deployment setting for chats that use an
+ * existing workspace.
+ */
+export interface ChatWorkspaceReusePolicy {
+	/**
+	 * RequireConfirmation makes every chat ask before it uses an existing
+	 * workspace. The choice of a user then has no effect.
+	 */
+	readonly require_confirmation: boolean;
+}
+
+// From codersdk/fork_chat_workspace_reuse.go
+/**
+ * ChatWorkspaceReuseSettings is the choice of one user.
+ */
+export interface ChatWorkspaceReuseSettings {
+	/**
+	 * SkipConfirmation lets a chat use a workspace of the user without a
+	 * question, in a turn that the user started with a message.
+	 */
+	readonly skip_confirmation: boolean;
+}
+
 // From codersdk/chats.go
 /**
  * ChatWorkspaceTTLResponse is the response for getting the chat

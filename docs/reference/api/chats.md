@@ -1773,6 +1773,146 @@ Requires permission to update deployment configuration.
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 
+## Get user chat workspace reuse setting
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/config/user-workspace-reuse \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/config/user-workspace-reuse`
+
+Returns whether your chats can use a workspace of yours without a question.
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "skip_confirmation": true
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                               |
+|--------|---------------------------------------------------------|-------------|--------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ChatWorkspaceReuseSettings](schemas.md#codersdkchatworkspacereusesettings) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Update user chat workspace reuse setting
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X PUT http://coder-server:8080/api/v2/chats/fork/config/user-workspace-reuse \
+  -H 'Content-Type: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`PUT /api/v2/chats/fork/config/user-workspace-reuse`
+
+Sets whether your chats can use a workspace of yours without a question. It has no effect while the deployment requires a confirmation.
+
+> Body parameter
+
+```json
+{
+  "skip_confirmation": true
+}
+```
+
+### Parameters
+
+| Name   | In   | Type                                                                                 | Required | Description             |
+|--------|------|--------------------------------------------------------------------------------------|----------|-------------------------|
+| `body` | body | [codersdk.ChatWorkspaceReuseSettings](schemas.md#codersdkchatworkspacereusesettings) | true     | Workspace reuse setting |
+
+### Responses
+
+| Status | Meaning                                                         | Description | Schema |
+|--------|-----------------------------------------------------------------|-------------|--------|
+| 204    | [No Content](https://tools.ietf.org/html/rfc7231#section-6.3.5) | No Content  |        |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Get chat workspace reuse policy
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/config/workspace-reuse \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/config/workspace-reuse`
+
+Returns whether every chat has to ask before it uses an existing workspace. Any authenticated user can read this setting.
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "require_confirmation": true
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                           |
+|--------|---------------------------------------------------------|-------------|----------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ChatWorkspaceReusePolicy](schemas.md#codersdkchatworkspacereusepolicy) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Update chat workspace reuse policy
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X PUT http://coder-server:8080/api/v2/chats/fork/config/workspace-reuse \
+  -H 'Content-Type: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`PUT /api/v2/chats/fork/config/workspace-reuse`
+
+Sets whether every chat has to ask before it uses an existing workspace. Requires permission to update deployment configuration.
+
+> Body parameter
+
+```json
+{
+  "require_confirmation": true
+}
+```
+
+### Parameters
+
+| Name   | In   | Type                                                                             | Required | Description            |
+|--------|------|----------------------------------------------------------------------------------|----------|------------------------|
+| `body` | body | [codersdk.ChatWorkspaceReusePolicy](schemas.md#codersdkchatworkspacereusepolicy) | true     | Workspace reuse policy |
+
+### Responses
+
+| Status | Meaning                                                         | Description | Schema |
+|--------|-----------------------------------------------------------------|-------------|--------|
+| 204    | [No Content](https://tools.ietf.org/html/rfc7231#section-6.3.5) | No Content  |        |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
 ## Get organization chat recall setting
 
 ### Code samples

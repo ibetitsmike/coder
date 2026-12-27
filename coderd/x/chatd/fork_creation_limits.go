@@ -38,8 +38,8 @@ type creationLimits struct {
 // forkCreationGuard checks the creation limits. It is nil when the
 // experiment is off, and a nil guard runs no query.
 type forkCreationGuard struct {
-	chats   creationLimits
-	limited *prometheus.CounterVec
+	chats, workspaces creationLimits
+	limited           *prometheus.CounterVec
 }
 
 func newForkCreationGuard(experiments codersdk.Experiments, registerer prometheus.Registerer) *forkCreationGuard {
@@ -47,7 +47,8 @@ func newForkCreationGuard(experiments codersdk.Experiments, registerer prometheu
 		return nil
 	}
 	g := &forkCreationGuard{
-		chats: creationLimits{perRootChat: 100, perUser: 200},
+		chats:      creationLimits{perRootChat: 100, perUser: 200},
+		workspaces: creationLimits{perRootChat: 10, perUser: 20},
 		limited: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "coderd",
 			Subsystem: "chatd",
@@ -63,21 +64,23 @@ func newForkCreationGuard(experiments codersdk.Experiments, registerer prometheu
 
 // creationLimitError refuses a creation.
 type creationLimitError struct {
-	scope string
-	limit int
-	next  time.Time
+	kind, scope string
+	limit       int
+	next        time.Time
 }
 
 func (e *creationLimitError) Error() string {
-	creator := "This chat and its subagents"
+	creator, instead := "This chat and its subagents", "Continue with the agents that you have (list_agents, message_agent), or do the work in this chat."
 	if e.scope != creationScopeRootChat {
 		creator = "The agents and automations of this user"
 	}
+	if e.kind == creationKindWorkspace {
+		instead = "Use a workspace that exists, or ask the user."
+	}
 	// Round up, so that a retry at the named minute succeeds.
 	next := e.next.UTC().Add(time.Minute - 1).Format("15:04 MST")
-	return fmt.Sprintf("%s created %d chats in the last hour, the most allowed. The next one is possible at %s. "+
-		"Continue with the agents that you have (list_agents, message_agent), or do the work in this chat. Do not retry before then.",
-		creator, e.limit, next)
+	return fmt.Sprintf("%s created %d %ss in the last hour, the most allowed. The next one is possible at %s. %s Do not retry before then.",
+		creator, e.limit, e.kind, next, instead)
 }
 
 // creationLockID is the lock that serializes the creations of one kind for a
@@ -102,19 +105,28 @@ func (g *forkCreationGuard) checkChat(ctx context.Context, tx database.Store, ar
 	}
 	arg.PerRootChat, arg.PerUser = g.chats.perRootChat, g.chats.perUser
 	hit, err := ftx.GetChatCreationLimitHit(ctx, arg)
+	err = g.limitError(creationKindChat, g.chats, hit.Scope, hit.CreatedAt, err)
+	if limited, ok := errors.AsType[*creationLimitError](err); ok {
+		return forkSpawnFailure(spawnCreationLimit, "", &limited.limit, limited)
+	}
+	return err
+}
+
+// limitError returns a creationLimitError for the limit that a query found,
+// and nil when the query returned no row.
+func (g *forkCreationGuard) limitError(kind string, limits creationLimits, scope string, createdAt time.Time, err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
-		return xerrors.Errorf("check chat creation limit: %w", err)
+		return xerrors.Errorf("check %s creation limit: %w", kind, err)
 	}
-	g.limited.WithLabelValues(creationKindChat, hit.Scope).Inc()
-	limit := int(arg.PerUser)
-	if hit.Scope == creationScopeRootChat {
-		limit = int(arg.PerRootChat)
+	g.limited.WithLabelValues(kind, scope).Inc()
+	limit := limits.perUser
+	if scope == creationScopeRootChat {
+		limit = limits.perRootChat
 	}
-	limited := &creationLimitError{scope: hit.Scope, limit: limit, next: hit.CreatedAt.Add(creationWindow)}
-	return forkSpawnFailure(spawnCreationLimit, "", &limited.limit, limited)
+	return &creationLimitError{kind: kind, scope: scope, limit: int(limit), next: createdAt.Add(creationWindow)}
 }
 
 // beforeSubagentInsert returns the check that runs first in the transaction

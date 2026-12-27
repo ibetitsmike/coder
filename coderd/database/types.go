@@ -80,6 +80,8 @@ type ChatOperationalSettings struct {
 	DebugLoggingAllowUsers        string    `db:"debug_logging_allow_users" json:"debug_logging_allow_users"`
 	PersonalModelOverridesEnabled string    `db:"personal_model_overrides_enabled" json:"personal_model_overrides_enabled"`
 	ForkStoredFileMaxBytes        string    `db:"fork_stored_file_max_bytes" json:"fork_stored_file_max_bytes"`
+
+	ForkWorkspaceReuseRequireConfirmation string `db:"fork_workspace_reuse_require_confirmation" json:"fork_workspace_reuse_require_confirmation"`
 }
 
 // ExperimentRule is the audited form of one runtime experiment rule. The

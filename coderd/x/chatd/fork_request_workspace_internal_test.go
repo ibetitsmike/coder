@@ -31,7 +31,7 @@ import (
 func (f listWorkspacesFixture) request(t *testing.T, chat database.Chat, id, name string) fantasy.ToolResponse {
 	input, err := json.Marshal(requestWorkspaceArgs{WorkspaceID: id, Name: name})
 	require.NoError(t, err)
-	resp, err := f.server.requestWorkspaceTool(chat).Run(chatdTestContext(t), fantasy.ToolCall{ID: "call-1", Input: string(input)})
+	resp, err := f.server.requestWorkspaceTool(chat, f.turn).Run(chatdTestContext(t), fantasy.ToolCall{ID: "call-1", Input: string(input)})
 	require.NoError(t, err)
 	return resp
 }
@@ -98,7 +98,7 @@ func TestForkRequestWorkspace(t *testing.T) {
 	bound := f.chat(t, uuid.NullUUID{})
 	_, err = f.db.UpdateChatWorkspaceBinding(chatdTestContext(t), database.UpdateChatWorkspaceBindingParams{ID: bound.ID, WorkspaceID: uuid.NullUUID{UUID: mine.ID, Valid: true}})
 	require.NoError(t, err)
-	require.Equal(t, fantasy.NewTextErrorResponse(forkWorkspaceNextBound), f.request(t, bound, mine.ID.String(), me+"mine"))
+	require.Equal(t, fantasy.NewTextErrorResponse(forkWorkspaceNextBound), f.request(t, bound, f.workspace(t, "other", database.WorkspaceTable{}).ID.String(), me+"other"))
 }
 
 func TestForkAnswerWorkspaceRequest(t *testing.T) {

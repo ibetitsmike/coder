@@ -316,6 +316,8 @@ type Querier interface {
 	// Lists the prompts of every wake-up of a chat. A message that starts with one
 	// was sent by the server, not typed by the user.
 	GetChatWakeupPromptsByChatID(ctx context.Context, chatID uuid.UUID) ([]string, error)
+	// Is GetChatCreationLimitHit for the workspaces that chats create.
+	GetChatWorkspaceCreationLimitHit(ctx context.Context, arg GetChatWorkspaceCreationLimitHitParams) (GetChatWorkspaceCreationLimitHitRow, error)
 	// Returns the descendants of the given chats up to max_depth levels below
 	// them (at most 64) in one statement, with the row
 	// shape of upstream's GetChildChatsByParentIDs, optionally filtered by
@@ -383,6 +385,9 @@ type Querier interface {
 	// cycle ever appears in the hierarchy.
 	GetSubagentCapacityCounts(ctx context.Context, arg GetSubagentCapacityCountsParams) ([]GetSubagentCapacityCountsRow, error)
 	GetUserAgentDefinitionByName(ctx context.Context, arg GetUserAgentDefinitionByNameParams) (AgentDefinition, error)
+	// Reports whether the user lets chats attach the user's own workspaces without
+	// a question. A user without a row did not choose that.
+	GetUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, userID uuid.UUID) (bool, error)
 	GetUserSavedWorkflowByName(ctx context.Context, arg GetUserSavedWorkflowByNameParams) (SavedWorkflow, error)
 	GetWorkflowRun(ctx context.Context, id uuid.UUID) (WorkflowRun, error)
 	// One row per run and step status of a chat, for the step_counts of the run
@@ -453,6 +458,9 @@ type Querier interface {
 	// The chat and organization come from the wake-up. Returns no row when the
 	// wake-up is gone.
 	InsertChatWakeupWatch(ctx context.Context, arg InsertChatWakeupWatchParams) (ChatWakeupWatch, error)
+	// Records a workspace that a chat creates, and deletes the owner's records
+	// that are older than a day.
+	InsertChatWorkspaceCreation(ctx context.Context, arg InsertChatWorkspaceCreationParams) error
 	InsertOrganizationAgentDefinition(ctx context.Context, arg InsertOrganizationAgentDefinitionParams) (AgentDefinition, error)
 	InsertOrganizationSavedWorkflow(ctx context.Context, arg InsertOrganizationSavedWorkflowParams) (SavedWorkflow, error)
 	InsertPlugin(ctx context.Context, arg InsertPluginParams) (Plugin, error)
@@ -792,6 +800,7 @@ type Querier interface {
 	// Relinking an external identity to another user clears the active chat so
 	// replies never reach a chat the new user does not own.
 	UpsertPluginUserLink(ctx context.Context, arg UpsertPluginUserLinkParams) (PluginUserLink, error)
+	UpsertUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, arg UpsertUserChatWorkspaceReuseSkipConfirmationParams) error
 	// WriteChatNote replaces a note, or with append set adds content as a new
 	// line at its end. It creates a missing note only while the chat has fewer
 	// than max_notes notes, and returns no row when the chat is at the limit. The
