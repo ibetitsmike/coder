@@ -207,21 +207,21 @@ func (t *runawayTracker) observe(ctx context.Context, guard *forkRunawayGuard, t
 		}
 	}
 	for _, msg := range messages[start:] {
-		if msg.Compressed {
+		if !runawayReads(msg) {
 			continue
 		}
 		if msg.Role == database.ChatMessageRoleUser {
 			t.prompt(guard, msg)
 			continue
 		}
-		if msg.Role == database.ChatMessageRoleAssistant {
-			clear(t.pending)
-		}
 		parts, err := chatprompt.ParseContent(msg)
 		if err != nil {
 			// The error can hold a part of the message.
 			guard.logger.Warn(ctx, "skip a message that does not parse", slog.F("chat_id", chat.ID), slog.F("message_id", msg.ID))
 			continue
+		}
+		if runawayCalls(msg, parts) {
+			clear(t.pending)
 		}
 		for _, part := range parts {
 			switch part.Type {
@@ -271,6 +271,23 @@ func (g *forkRunawayGuard) record(ctx context.Context, chatID uuid.UUID, rule in
 		slog.F("action", action), slog.F("count", limit), slog.F("tool", tool), slog.F("origin_known", originKnown))
 }
 
+// runawayReads reports whether the detection reads msg. It has the rule of
+// lastUserPromptIndex for every role. The context that a hook adds for the model
+// is a user row, but no prompt. A compaction adds a user row, a call and a
+// result that the model did not make.
+func runawayReads(msg database.ChatMessage) bool {
+	return !msg.Deleted && !msg.Compressed && msg.Visibility != database.ChatMessageVisibilityModel
+}
+
+// runawayCalls reports whether msg with parts starts a step with tool calls. The
+// files that a tool attaches are in an assistant row of their own, between the
+// calls and their results.
+func runawayCalls(msg database.ChatMessage, parts []codersdk.ChatMessagePart) bool {
+	return msg.Role == database.ChatMessageRoleAssistant && slices.ContainsFunc(parts, func(part codersdk.ChatMessagePart) bool {
+		return part.Type == codersdk.ChatMessagePartTypeToolCall
+	})
+}
+
 // runawayRebuildStart returns where a new runner starts to count: at the last
 // message that starts the counts again, or at the step that begins the window.
 // The calls right before the window decide which of its commands are new.
@@ -279,11 +296,14 @@ func runawayRebuildStart(messages []database.ChatMessage) int {
 	for ; start > 0; start-- {
 		msg := messages[start-1]
 		switch {
+		case !runawayReads(msg):
 		case msg.Role == database.ChatMessageRoleTool:
 			results++
 		case msg.Role == database.ChatMessageRoleAssistant && results >= runawayWindow+runawayRecentCalls:
-			return start - 1
-		case msg.Role == database.ChatMessageRoleUser && !msg.Compressed:
+			if parts, err := chatprompt.ParseContent(msg); err == nil && runawayCalls(msg, parts) {
+				return start - 1
+			}
+		case msg.Role == database.ChatMessageRoleUser:
 			if _, resets := runawayPrompt(msg); resets {
 				return start - 1
 			}

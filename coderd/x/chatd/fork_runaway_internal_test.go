@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/fantasy"
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	promtest "github.com/prometheus/client_golang/prometheus/testutil"
@@ -20,8 +21,11 @@ import (
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/testutil"
@@ -52,6 +56,29 @@ func (h *runawayHistory) user(origin codersdk.ChatPartOrigin, text string) {
 // bash adds a call that took took and exited with exit.
 func (h *runawayHistory) bash(command, output string, exit int, took time.Duration) {
 	h.call(command, fmt.Sprintf(`{"success":%t,"exit_code":%d,"output":%q,"wall_duration_ms":%d}`, exit == 0, exit, output, len(*h)), took)
+}
+
+// rows adds the rows that the server writes for a step or a hook.
+func (h *runawayHistory) rows(rows []chatstate.Message, err error) {
+	if err != nil {
+		panic(err)
+	}
+	for _, row := range rows {
+		*h = append(*h, database.ChatMessage{ID: (*h)[len(*h)-1].ID + 1, Role: row.Role, Visibility: row.Visibility, Compressed: row.Compressed, ContentVersion: row.ContentVersion, Content: row.Content})
+	}
+}
+
+// attach adds a bash call whose script attached a file, with the rows of a real
+// step: the call, then the file and the result.
+func (h *runawayHistory) attach(command string) {
+	id := uuid.NewString()
+	step := func(content fantasy.Content) {
+		commit, err := buildCommitStepMessages(buildCommitStepMessagesInput{step: stepData{Content: []fantasy.Content{content}}})
+		h.rows(commit.Messages, err)
+	}
+	step(fantasy.ToolCallContent{ToolCallID: id, ToolName: "bash", Input: fmt.Sprintf(`{"command":%q}`, command)})
+	resp := chattool.WithAttachments(fantasy.NewTextResponse(`{"success":true}`), chattool.AttachmentMetadata{FileID: uuid.New(), MediaType: "image/png", Name: "a.png"})
+	step(fantasy.ToolResultContent{ToolCallID: id, ToolName: "bash", ClientMetadata: resp.Metadata, Result: fantasy.ToolResultOutputContentText{Text: resp.Content}})
 }
 
 // call adds a bash call with result, the JSON that the tool returned.
@@ -196,6 +223,19 @@ func TestForkRunawayRules(t *testing.T) {
 				h.bash("ls", fmt.Sprint(i), 0, fast)
 			}
 		}), map[string]int{"same_result/would_hint": 1, "no_new_command/would_hint": 1, "no_new_command/would_pause": 1}},
+		// A post_tool_use hook adds context for the model and a notice.
+		"HookContextKeeps": {repeat(30, func(h *runawayHistory, i int) {
+			same(h, i)
+			h.rows(chathooks.EventMessages(&chathooks.Result{ModelContext: "be careful", UserMessage: "checked"}, uuid.Nil))
+		}), pause("same_result")},
+		"AttachmentKeepsTheCall": {repeat(30, func(h *runawayHistory, _ int) { h.attach("screenshot") }), pause("same_result")},
+		// The summary is a user row, followed by a call and its result.
+		"CompactionKeeps": {func(h *runawayHistory) {
+			repeat(10, same)(h)
+			compaction, err := buildCompactionMessages(buildCompactionMessagesInput{toolCallID: "summary", compaction: chatloop.CompactionResult{SystemSummary: "summary"}})
+			h.rows(compaction.Messages, err)
+			repeat(10, same)(h)
+		}, hint("same_result")},
 		"NewCommandStartsAgain": {func(h *runawayHistory) {
 			repeat(15, same)(h)
 			h.bash("ls", "a", 0, fast)
@@ -358,6 +398,12 @@ func TestForkRunawayWindow(t *testing.T) {
 	again := newRunawayFixture(t)
 	again.step(t, h)
 	require.Equal(t, state.window, again.turns.runaway.window)
+
+	// A new runner starts at a call, not at the file of its result.
+	for range runawayWindow + runawayRecentCalls {
+		h.attach("screenshot")
+	}
+	require.Equal(t, len(h)-3*(runawayWindow+runawayRecentCalls), runawayRebuildStart(h))
 
 	h.user(codersdk.ChatPartOriginUser, "go on")
 	h.bash("ls", "a", 0, time.Second)
