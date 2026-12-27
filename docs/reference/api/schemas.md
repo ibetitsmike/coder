@@ -2641,6 +2641,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         }
       ],
       "fork_activity": {
+        "active": true,
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
@@ -2795,6 +2796,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     }
   ],
   "fork_activity": {
+    "active": true,
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,
@@ -7431,6 +7433,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       }
     ],
     "fork_activity": {
+      "active": true,
       "active_subagents": 2,
       "background_commands": 1,
       "unanswered_questions": 0,
@@ -7501,6 +7504,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     "activity": [
       {
         "activity": {
+          "active": true,
           "active_subagents": 2,
           "background_commands": 1,
           "unanswered_questions": 0,
@@ -7560,6 +7564,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
   "activity": [
     {
       "activity": {
+        "active": true,
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
@@ -12186,6 +12191,7 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 
 ```json
 {
+  "active": true,
   "active_subagents": 2,
   "background_commands": 1,
   "unanswered_questions": 0,
@@ -12198,6 +12204,7 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 
 | Name                   | Type    | Required | Restrictions | Description                                                                                                                                                                                                  |
 |------------------------|---------|----------|--------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `active`               | boolean | false    |              | Active is true while this chat counts in ActiveSubagents of the chats above it. An idle chat that waits only for a pull request is active, although it has no count of its own.                              |
 | `active_subagents`     | integer | false    |              | Active subagents counts the unarchived descendants, at any depth, that are running, interrupting, requires_action or paused, or idle while they wait for an event, such as the exit of a background command. |
 | `background_commands`  | integer | false    |              | Background commands counts the running commands of this chat that it waits for with wait_for_events.                                                                                                         |
 | `unanswered_questions` | integer | false    |              | Unanswered questions counts the unarchived descendants that wait for the user's answer. An idle one is not an active subagent.                                                                               |
@@ -12209,6 +12216,7 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 ```json
 {
   "activity": {
+    "active": true,
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,
