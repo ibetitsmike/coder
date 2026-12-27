@@ -558,9 +558,10 @@ type Querier interface {
 	// Output lines of a process watch also wait for the run time while the
 	// cool-down after the last message of the wake-up runs.
 	// The chats that would queue are the busy and paused chats, and the errored
-	// chats with a non-empty queue (chatstate's R, I, A, P and E1 states). The
-	// wake-ups of archived chats are always due by their run time, so the waker
-	// cancels them. chat_id limits the list to the wake-ups of one chat and to
+	// chats with a non-empty queue (chatstate's R, I, A, P and E1 states). With
+	// hold_safety_pauses, a chat in the safety pause does not get the message
+	// either. The wake-ups of archived chats are always due by their run time, so
+	// the waker cancels them. chat_id limits the list to the wake-ups of one chat and to
 	// those that watch it as a child. The due rows page by (next_run_at, id)
 	// after after_run_at and after_id.
 	ListDueChatWakeups(ctx context.Context, arg ListDueChatWakeupsParams) ([]ListDueChatWakeupsRow, error)

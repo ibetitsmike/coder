@@ -346,7 +346,7 @@ func (k *forkWaker) nextSkipped() (uuid.UUID, bool) {
 // not due, and false when the list failed.
 func (k *forkWaker) pass(ctx context.Context, fdb forkdb.Store, chatID uuid.NullUUID, served uuid.UUID, now time.Time) (time.Time, bool) {
 	start := k.clock.Now("chatd", "waker")
-	arg := forkdb.ListDueChatWakeupsParams{ChatID: chatID, Now: now, LimitCount: forkWakerBatch}
+	arg := forkdb.ListDueChatWakeupsParams{ChatID: chatID, Now: now, LimitCount: forkWakerBatch, HoldSafetyPauses: k.server.runawayGuard != nil}
 	var upcoming time.Time
 	for {
 		rows, err := fdb.ListDueChatWakeups(ctx, arg)

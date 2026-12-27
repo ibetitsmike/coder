@@ -157,8 +157,9 @@ func TestForkSafetyPauseChildDone(t *testing.T) {
 	}
 }
 
-// TestForkSafetyPauseWakeup tests that a wake-up of a paused chat waits without
-// a message or a hook call, and runs once after the user continued the chat.
+// TestForkSafetyPauseWakeup tests a chat that pauses after its wake-up was
+// listed as due: before the delivery, or while the hook runs. The wake-up sends
+// nothing and stays due, and runs once after the user continued the chat.
 func TestForkSafetyPauseWakeup(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
@@ -168,27 +169,91 @@ func TestForkSafetyPauseWakeup(t *testing.T) {
 	worker := f.newArchiveWorker(t, nil, nil, nil)
 	useRunawayGuard(worker.server)
 	var hooks atomic.Int32
+	var pauseInHook atomic.Bool
 	useUserPromptHook(t, worker, func(rw http.ResponseWriter) {
 		hooks.Add(1)
+		if pauseInHook.Load() {
+			pauseChat(ctx, t, f.db, chat.ID)
+		}
 		_, _ = rw.Write([]byte(`{}`))
 	})
 
-	pauseChat(ctx, t, f.db, chat.ID)
-	for i := range 2 {
-		worker.wakeupOnce(ctx, wakeupTestSlot.Add(time.Duration(i+1)*time.Second))
+	fdb := forkWorkflowDB(t, f.db)
+	for _, inHook := range []bool{false, true} {
+		setChatStatus(ctx, t, f.db, chat.ID, database.ChatStatusWaiting, "")
+		pauseInHook.Store(inHook)
+		if !inHook {
+			pauseChat(ctx, t, f.db, chat.ID)
+		}
+		hooks.Store(0)
+		require.ErrorIs(t, worker.server.deliverWakeup(chatdTestContext(t), fdb, wakeup, wakeupTestSlot.Add(time.Second)), errWakeupChatBusy)
+		require.Equal(t, map[bool]int32{false: 0, true: 1}[inHook], hooks.Load())
+		queued, err := f.db.GetChatQueuedMessages(ctx, chat.ID)
+		require.NoError(t, err)
+		require.Empty(t, queued)
+		require.Zero(t, f.countPromptMessages(t, chat, wakeup.Prompt))
+		require.Empty(t, f.wakeupRunStatuses(t, wakeup.ID))
+		require.True(t, wakeupTestSlot.Equal(f.wakeup(t, wakeup.ID).NextRunAt.Time), "still due")
 	}
-	queued, err := f.db.GetChatQueuedMessages(ctx, chat.ID)
-	require.NoError(t, err)
-	require.Empty(t, queued)
-	require.Zero(t, hooks.Load())
-	require.Zero(t, f.countPromptMessages(t, chat, wakeup.Prompt))
-	require.Empty(t, f.wakeupRunStatuses(t, wakeup.ID))
-	require.True(t, wakeupTestSlot.Equal(f.wakeup(t, wakeup.ID).NextRunAt.Time), "still due")
 
-	forceExecutionState(t, f, chat.ID, database.ChatStatusWaiting, false)
+	pauseInHook.Store(false)
+	setChatStatus(ctx, t, f.db, chat.ID, database.ChatStatusWaiting, "")
 	worker.wakeupOnce(ctx, wakeupTestSlot.Add(20*time.Second))
 	require.Equal(t, 1, f.countPromptMessages(t, chat, wakeup.Prompt))
-	require.EqualValues(t, 1, hooks.Load())
+	require.Equal(t, []string{"delivered"}, f.wakeupRunStatuses(t, wakeup.ID))
+
+	// Without the experiment, a chat in this error is woken as before.
+	worker.server.runawayGuard = nil
+	pauseChat(ctx, t, f.db, chat.ID)
+	worker.wakeupOnce(ctx, wakeupTestSlot.Add(2*time.Minute))
+	require.Equal(t, 2, f.countPromptMessages(t, chat, wakeup.Prompt))
+}
+
+// TestForkSafetyPauseWaker runs the waker over two due wake-ups of a paused chat
+// and one that expired. The waker must leave them alone, and a clear, which
+// starts no turn, must deliver one of the two without a sweep.
+func TestForkSafetyPauseWaker(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	f := newWorkerTestFixture(t)
+	chat := f.createWakeupChat(t)
+	pauseChat(ctx, t, f.db, chat.ID)
+	expired := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindDelay, ExpiresAt: sql.NullTime{Time: wakeupTestSlot, Valid: true}})
+	// The expired one goes first: a delivery starts a turn, which holds the rest.
+	_, err := f.sqlDB.ExecContext(ctx, "UPDATE chat_wakeups SET next_run_at = $2 WHERE id = $1", expired.ID, wakeupTestSlot.Add(-time.Minute))
+	require.NoError(t, err)
+	one := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindDelay})
+	two := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindDelay})
+	var deliveries atomic.Int64
+	h := f.startWaker(t, func(h *wakerHarness) {
+		useRunawayGuard(h.server)
+		h.waker.deliver = func(ctx context.Context, fdb forkdb.Store, wakeup forkdb.ChatWakeup, now time.Time) error {
+			deliveries.Add(1)
+			return h.server.deliverWakeupSafely(ctx, fdb, wakeup, now)
+		}
+	})
+	const pokes = 5
+	for i := range pokes {
+		h.server.ForkPokeChatWakeups(chat.ID)
+		testutil.Eventually(ctx, t, func(context.Context) bool { return h.fdb.lists.Load() >= int64(i+2) }, testutil.IntervalFast)
+	}
+	require.EqualValues(t, 1+pokes, h.fdb.lists.Load(), "each poke lists once")
+	require.Zero(t, deliveries.Load())
+	require.Equal(t, forkdb.ChatWakeupStatusActive, f.wakeup(t, expired.ID).Status)
+
+	key, _ := dbgen.APIKey(t, f.db, database.APIKey{UserID: f.user.ID, LoginType: database.LoginTypePassword})
+	_, err = h.server.ClearChat(ForkWithSenderKey(chatdTestContext(t), key), chat)
+	require.NoError(t, err)
+	delivered := func() int {
+		return f.countPromptMessages(t, chat, one.Prompt) + f.countPromptMessages(t, chat, two.Prompt)
+	}
+	testutil.Eventually(ctx, t, func(context.Context) bool { return delivered() == 1 }, testutil.IntervalFast, "the clear must poke the waker")
+	finishTurnThrough(t, f, h.server.pubsub, chat.ID)
+	testutil.Eventually(ctx, t, func(context.Context) bool {
+		return delivered() == 2 && f.wakeup(t, expired.ID).Status == forkdb.ChatWakeupStatusCompleted
+	}, testutil.IntervalFast)
+	require.Equal(t, "expired", f.wakeup(t, expired.ID).StatusReason.String)
+	require.Zero(t, f.countPromptMessages(t, chat, expired.Prompt))
 }
 
 // TestForkSafetyPauseAutomation tests that an automation finds a paused chat
@@ -212,10 +277,10 @@ func TestForkSafetyPauseAutomation(t *testing.T) {
 		ScheduleCron: sql.NullString{String: "*/5 * * * *", Valid: true}, ScheduleNextRunAt: sql.NullTime{Time: now.Add(-time.Second), Valid: true},
 	})
 	var hooks atomic.Int32
-	pauseInHook := false
+	var pauseInHook atomic.Bool
 	useUserPromptHook(t, &chatWorker{server: server}, func(rw http.ResponseWriter) {
 		hooks.Add(1)
-		if pauseInHook {
+		if pauseInHook.Load() {
 			pauseChat(ctx, t, db, chat.ID)
 		}
 		_, _ = rw.Write([]byte(`{}`))
@@ -238,9 +303,9 @@ func TestForkSafetyPauseAutomation(t *testing.T) {
 	pauseChat(ctx, t, db, chat.ID)
 	run(database.ChatAutomationRunOutcomeSkipped, "chat_busy", 0)
 	setChatStatus(ctx, t, db, chat.ID, database.ChatStatusWaiting, "")
-	pauseInHook = true
+	pauseInHook.Store(true)
 	run(database.ChatAutomationRunOutcomeSkipped, "chat_busy", 1)
-	pauseInHook = false
+	pauseInHook.Store(false)
 	setChatStatus(ctx, t, db, chat.ID, database.ChatStatusWaiting, "")
 	run(database.ChatAutomationRunOutcomeAccepted, "", 1)
 }
