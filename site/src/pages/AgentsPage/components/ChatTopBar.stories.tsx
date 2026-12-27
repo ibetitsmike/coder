@@ -961,3 +961,56 @@ export const ForkActivityRunning: Story = {
 export const ForkActivityNothingLeft: Story = {
 	args: { chat: { ...MockChat, fork_activity: MockForkChatActivityNone } },
 };
+
+/** The chat works itself, and a subagent needs the user. */
+export const ForkSubagentPaused: Story = {
+	args: {
+		chat: {
+			...MockChat,
+			status: "running",
+			children: [
+				{
+					...MockChat,
+					id: "loop",
+					title: "Read the logs",
+					status: "error",
+					last_error: {
+						message:
+							"Paused: the agent repeated the same tool call 30 times with the same result. Send a message to say how to go on.",
+						kind: "safety_pause",
+						retryable: false,
+						detail: "Tool: bash",
+					},
+				},
+			],
+		},
+	},
+};
+
+/** The list has the paused subagent first. */
+export const ForkSubagentPausedAndActive: Story = {
+	args: {
+		chat: {
+			...mockFamilyChat,
+			children: [
+				...mockActiveChildren,
+				{
+					...MockChat,
+					id: "loop",
+					title: "Read the logs",
+					status: "error",
+					last_error: {
+						message:
+							"Paused: the agent repeated the same tool call 30 times with the same result. Send a message to say how to go on.",
+						kind: "safety_pause",
+						retryable: false,
+						detail: "Tool: bash",
+					},
+				},
+			],
+		},
+	},
+	play: async ({ canvas }) => {
+		await userEvent.click(canvas.getByRole("button", { name: /Show agents/ }));
+	},
+};

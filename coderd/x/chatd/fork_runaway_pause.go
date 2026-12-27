@@ -3,7 +3,8 @@ package chatd
 // This file holds what the loop detection of the fork-runaway-guard experiment
 // does in mode pause, right before a model call: it saves a hint for the model,
 // and later it pauses the chat, see fork_safety_pause.go. The texts have only
-// the rule and numbers, never a tool name, a command or a result.
+// the rule and numbers. The detail of a pause names the tool. A command or a
+// result is in neither.
 
 import (
 	"context"
@@ -142,7 +143,7 @@ func (s *taskStarter) pauseRunaway(ctx context.Context, machine *chatstate.ChatM
 			// The user cannot message a step.
 			text = strings.TrimSuffix(text, safetyPauseAdvice)
 		}
-		lastError, err := json.Marshal(codersdk.ChatError{Message: text, Kind: codersdk.ChatErrorKindSafetyPause})
+		lastError, err := json.Marshal(codersdk.ChatError{Message: text, Kind: codersdk.ChatErrorKindSafetyPause, Detail: "Tool: " + pause.tool})
 		if err != nil {
 			return xerrors.Errorf("marshal safety pause: %w", err)
 		}

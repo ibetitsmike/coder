@@ -98,3 +98,54 @@ it("opens by the live status, follows the activity events and links to a chat", 
 		search: "?group=status",
 	});
 });
+
+it.each([
+	{ status: "running", label: "1 subagent is paused" },
+	{
+		status: "waiting",
+		label: "1 subagent is paused. Waiting for 1 subagent",
+	},
+] as const)("links to a paused subagent of a $status chat", async (test) => {
+	const user = userEvent.setup();
+	const router = createMemoryRouter(
+		[
+			{
+				path: "/agents/:agentId",
+				element: (
+					<ForkActivityBadge
+						chat={{ ...MockChat, fork_activity: MockForkChatActivitySubagent }}
+						status={test.status}
+						descendants={[
+							mockWorkingChild,
+							{
+								...MockChat,
+								id: "paused",
+								title: "Read the logs",
+								status: "error",
+								last_error: {
+									message: "Paused",
+									kind: "safety_pause",
+									retryable: false,
+								},
+								fork_activity: MockForkChatActivityActive,
+							},
+						]}
+					/>
+				),
+			},
+		],
+		{ initialEntries: ["/agents/chat-1"] },
+	);
+	render(
+		<QueryClientProvider client={createTestQueryClient()}>
+			<RouterProvider router={router} />
+		</QueryClientProvider>,
+	);
+	await user.click(
+		screen.getByRole("button", { name: `${test.label}. Show agents` }),
+	);
+	await user.click(
+		await screen.findByRole("link", { name: "Read the logs Paused" }),
+	);
+	expect(router.state.location.pathname).toBe("/agents/paused");
+});
