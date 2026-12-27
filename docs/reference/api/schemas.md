@@ -2644,6 +2644,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
+        "waits_for_answer": true,
         "working": true
       },
       "has_unread": true,
@@ -2797,6 +2798,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,
+    "waits_for_answer": true,
     "working": true
   },
   "has_unread": true,
@@ -7432,6 +7434,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "active_subagents": 2,
       "background_commands": 1,
       "unanswered_questions": 0,
+      "waits_for_answer": true,
       "working": true
     },
     "has_unread": true,
@@ -7501,6 +7504,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
           "active_subagents": 2,
           "background_commands": 1,
           "unanswered_questions": 0,
+          "waits_for_answer": true,
           "working": true
         },
         "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86"
@@ -7559,6 +7563,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
+        "waits_for_answer": true,
         "working": true
       },
       "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86"
@@ -12184,6 +12189,7 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
   "active_subagents": 2,
   "background_commands": 1,
   "unanswered_questions": 0,
+  "waits_for_answer": true,
   "working": true
 }
 ```
@@ -12195,6 +12201,7 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `active_subagents`     | integer | false    |              | Active subagents counts the unarchived descendants, at any depth, that are running, interrupting, requires_action or paused, or idle while they wait for an event, such as the exit of a background command. |
 | `background_commands`  | integer | false    |              | Background commands counts the running commands of this chat that it waits for with wait_for_events.                                                                                                         |
 | `unanswered_questions` | integer | false    |              | Unanswered questions counts the unarchived descendants that wait for the user's answer. An idle one is not an active subagent.                                                                               |
+| `waits_for_answer`     | boolean | false    |              | Waits for answer is true while this chat itself waits for the user to answer its question or its request to use a workspace. It changes none of the counts of this chat.                                     |
 | `working`              | boolean | false    |              | Working is true while a descendant is running or interrupting, or this chat or a descendant waits for a running command.                                                                                     |
 
 ## codersdk.ForkChatActivityUpdate
@@ -12205,6 +12212,7 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,
+    "waits_for_answer": true,
     "working": true
   },
   "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86"

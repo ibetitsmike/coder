@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/require"
 
 	agentproto "github.com/coder/coder/v2/agent/proto"
@@ -86,7 +87,7 @@ func TestForkChatActivity(t *testing.T) {
 			newChat(owner.ID, &pausedRoot, &pausedRoot, database.ChatStatusPaused, activity{})
 			newChat(owner.ID, &pausedRoot, &pausedRoot, database.ChatStatusRequiresAction, activity{})
 			// Only a child that is at work.
-			busyRoot := newChat(owner.ID, nil, nil, idle, activity{ActiveSubagents: 1, Working: true})
+			busyRoot := newChat(owner.ID, nil, nil, idle, activity{ActiveSubagents: 1, Working: true, WaitsForAnswer: true})
 			newChat(owner.ID, &busyRoot, &busyRoot, database.ChatStatusInterrupting, activity{})
 			ask(busyRoot) // The pending workspace request of a root changes no count.
 			// Only a command.
@@ -101,7 +102,7 @@ func TestForkChatActivity(t *testing.T) {
 			require.NoError(t, err)
 			// Only a question.
 			askedRoot := newChat(owner.ID, nil, nil, idle, activity{UnansweredQuestions: 1})
-			ask(newChat(owner.ID, &askedRoot, &askedRoot, idle, activity{}))
+			ask(newChat(owner.ID, &askedRoot, &askedRoot, idle, activity{WaitsForAnswer: true}))
 			// Mixed and nested. The idle child waits for its own command, and the
 			// asking child for the user, although it has a command too.
 			mixed := newChat(owner.ID, nil, nil, idle, activity{ActiveSubagents: 2, BackgroundCommands: 1, UnansweredQuestions: 1, Working: true})
@@ -109,7 +110,7 @@ func TestForkChatActivity(t *testing.T) {
 			child := newChat(owner.ID, &mixed, &mixed, idle, activity{ActiveSubagents: 1, BackgroundCommands: 1, Working: true})
 			watch(child)
 			newChat(owner.ID, &mixed, &child, running, activity{})
-			asking := newChat(owner.ID, &mixed, &mixed, idle, activity{BackgroundCommands: 1, Working: true})
+			asking := newChat(owner.ID, &mixed, &mixed, idle, activity{BackgroundCommands: 1, Working: true, WaitsForAnswer: true})
 			watch(asking)
 			ask(asking)
 			newChat(owner.ID, &mixed, &mixed, idle, activity{})
@@ -123,6 +124,7 @@ func TestForkChatActivity(t *testing.T) {
 			// An archived family counts nothing.
 			archived := newChat(owner.ID, nil, nil, idle, activity{})
 			archivedChild := newChat(owner.ID, &archived, &archived, running, activity{})
+			ask(archivedChild)
 			for _, chat := range []database.Chat{archivedChild, archived} {
 				//nolint:gocritic // The test archives chats without a running worker.
 				_, err := db.ArchiveChatByID(dbauthz.AsSystemRestricted(ctx), chat.ID)
@@ -256,5 +258,61 @@ func TestForkChatActivityWatch(t *testing.T) {
 	for _, archived := range []bool{true, false} {
 		require.NoError(t, client.UpdateChat(ctx, chat.ID, codersdk.UpdateChatRequest{Archived: &archived}))
 		requireActivity(codersdk.ForkChatActivity{})
+	}
+}
+
+// TestForkChatActivityOwnQuestion checks that the workspace request of a root
+// chat stops waiting for the user when the user declines it, which starts a
+// turn, and when the user clears the context, which starts none.
+func TestForkChatActivityOwnQuestion(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	db, ps := dbtestutil.NewDB(t)
+	client, _ := newChatClientWithDatabase(t, withChatWorkerDisabled, func(o *coderdtest.Options) {
+		o.Database, o.Pubsub = db, ps
+		o.DeploymentValues.Experiments = append(o.DeploymentValues.Experiments, string(codersdk.ExperimentForkChatActivity), string(codersdk.ExperimentForkWorkspaceReuse))
+	})
+	user := coderdtest.CreateFirstUser(t, client.Client)
+	model := createChatModel(t, client)
+	fdb, err := forkdb.From(db)
+	require.NoError(t, err)
+	events, closer, err := client.WatchChats(ctx)
+	require.NoError(t, err)
+	defer closer.Close()
+
+	for want, end := range map[codersdk.ChatStatus]func(id uuid.UUID) error{
+		codersdk.ChatStatusRunning: func(id uuid.UUID) error {
+			return client.AnswerChatWorkspaceRequest(ctx, id, codersdk.ChatWorkspaceRequestAnswer{ToolCallID: "c"})
+		},
+		codersdk.ChatStatusWaiting: func(id uuid.UUID) error {
+			_, err := client.ClearChat(ctx, id)
+			return err
+		},
+	} {
+		chat := dbgen.Chat(t, db, database.Chat{OrganizationID: user.OrganizationID, OwnerID: user.UserID, LastModelConfigID: model.ID})
+		dbgen.ChatMessage(t, db, database.ChatMessage{
+			ChatID: chat.ID, ModelConfigID: uuid.NullUUID{UUID: model.ID, Valid: true}, Role: database.ChatMessageRoleAssistant,
+			Content: pqtype.NullRawMessage{RawMessage: json.RawMessage(`[{"type":"text","text":"a"}]`), Valid: true},
+		})
+		_, err := fdb.UpsertChatDescendantQuestion(ctx, forkdb.UpsertChatDescendantQuestionParams{
+			ChatID: chat.ID, ToolCallID: "c", Questions: json.RawMessage(`[{"workspace":{"id":"` + uuid.NewString() + `","name":"w","owner":"o"}}]`),
+		})
+		require.NoError(t, err)
+		got, err := client.GetChat(ctx, chat.ID)
+		require.NoError(t, err)
+		require.Equal(t, &codersdk.ForkChatActivity{WaitsForAnswer: true}, got.ForkActivity)
+
+		require.NoError(t, end(chat.ID))
+		for {
+			event := testutil.RequireReceive(ctx, t, events)
+			if event.ForkChange != nil && event.ForkChange.ChatID == chat.ID && event.ForkChange.Activity != nil {
+				require.Equal(t, []codersdk.ForkChatActivityUpdate{{ChatID: chat.ID}}, event.ForkChange.Activity)
+				break
+			}
+		}
+		got, err = client.GetChat(ctx, chat.ID)
+		require.NoError(t, err)
+		require.Equal(t, want, got.Status)
 	}
 }
