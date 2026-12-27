@@ -38,8 +38,8 @@ type forkChatActivityFeed struct {
 }
 
 // watchForkChatActivity starts a read when event, which a watch socket got,
-// can change a count. The status of a root changes none, and its own commands
-// change with its wake-ups.
+// can change a count. Archiving a root ends its wake-ups without a wakeups
+// event, so the events of a root count too.
 func (api *API) watchForkChatActivity(event codersdk.ChatWatchEvent) {
 	switch event.Kind {
 	case codersdk.ChatWatchEventKindForkChange:
@@ -49,7 +49,7 @@ func (api *API) watchForkChatActivity(event codersdk.ChatWatchEvent) {
 		}
 	case codersdk.ChatWatchEventKindStatusChange, codersdk.ChatWatchEventKindActionRequired,
 		codersdk.ChatWatchEventKindCreated, codersdk.ChatWatchEventKindDeleted:
-		if event.Chat.ParentChatID != nil && event.Chat.RootChatID != nil {
+		if event.Chat.RootChatID != nil {
 			api.refreshForkChatActivity(*event.Chat.RootChatID, event.Chat.ID)
 		}
 	}
