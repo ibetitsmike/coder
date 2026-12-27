@@ -10,6 +10,7 @@ import type {
 	ChatFileMetadata,
 	ChatMessage,
 	ChatQueuedMessage,
+	ForkChatActivity,
 	MCPServerConfig,
 } from "#/api/typesGenerated";
 import { MockUserOwner, MockWorkspace, MockWorkspaceAgent } from "./entities";
@@ -39,6 +40,42 @@ export const MockChat: Chat = {
 	has_unread: false,
 	client_type: "ui",
 	children: [],
+};
+
+/** The activity of a chat that waits for nothing. */
+export const MockForkChatActivityNone: ForkChatActivity = {
+	active_subagents: 0,
+	background_commands: 0,
+	unanswered_questions: 0,
+	working: false,
+};
+
+/** The activity of a chat with one subagent at work. */
+export const MockForkChatActivitySubagent: ForkChatActivity = {
+	...MockForkChatActivityNone,
+	active_subagents: 1,
+	working: true,
+};
+
+/** The activity of a chat with one command that still runs. */
+export const MockForkChatActivityCommand: ForkChatActivity = {
+	...MockForkChatActivityNone,
+	background_commands: 1,
+	working: true,
+};
+
+/** The activity of a chat with one subagent that asked the user. */
+export const MockForkChatActivityQuestion: ForkChatActivity = {
+	...MockForkChatActivityNone,
+	unanswered_questions: 1,
+};
+
+/** The activity of a chat that waits for subagents, a command and answers. */
+export const MockForkChatActivityMixed: ForkChatActivity = {
+	active_subagents: 2,
+	background_commands: 1,
+	unanswered_questions: 3,
+	working: true,
 };
 
 export const mockChatCost = (
