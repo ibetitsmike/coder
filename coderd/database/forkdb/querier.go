@@ -273,6 +273,7 @@ type Querier interface {
 	GetChatNestedCallForUpdate(ctx context.Context, arg GetChatNestedCallForUpdateParams) (ChatNestedCall, error)
 	GetChatNote(ctx context.Context, arg GetChatNoteParams) (ChatNote, error)
 	GetChatNoteCall(ctx context.Context, arg GetChatNoteCallParams) (ChatNoteCall, error)
+	GetChatOrganizationRunawaySettings(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationRunawaySetting, error)
 	GetChatOrganizationSubagentLimits(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationSubagentLimit, error)
 	GetChatOrganizationTokenBudget(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationTokenBudget, error)
 	GetChatOrganizationWakeupCaps(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationWakeupCap, error)
@@ -788,6 +789,8 @@ type Querier interface {
 	// A new question of the chat replaces the old one and is pending. The root
 	// comes from chats.root_chat_id; a chat without one names itself.
 	UpsertChatDescendantQuestion(ctx context.Context, arg UpsertChatDescendantQuestionParams) (ChatDescendantQuestion, error)
+	// Replaces the row. A NULL column uses the default.
+	UpsertChatOrganizationRunawaySettings(ctx context.Context, arg UpsertChatOrganizationRunawaySettingsParams) (ChatOrganizationRunawaySetting, error)
 	UpsertChatOrganizationSubagentLimits(ctx context.Context, arg UpsertChatOrganizationSubagentLimitsParams) (ChatOrganizationSubagentLimit, error)
 	UpsertChatOrganizationTokenBudget(ctx context.Context, arg UpsertChatOrganizationTokenBudgetParams) (ChatOrganizationTokenBudget, error)
 	UpsertChatOrganizationWakeupCaps(ctx context.Context, arg UpsertChatOrganizationWakeupCapsParams) (ChatOrganizationWakeupCap, error)

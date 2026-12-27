@@ -11,6 +11,8 @@ import type * as TypesGen from "#/api/typesGenerated";
 import {
 	MockChat,
 	MockChatDiffStatus,
+	MockForkChatActivityActive,
+	MockForkChatActivityCommand,
 	MockForkChatActivityMixed,
 	MockForkChatActivityNone,
 	MockForkChatActivityWaitsForAnswer,
@@ -862,7 +864,74 @@ const mockWaitingChat: TypesGen.Chat = {
 	fork_activity: { ...MockForkChatActivityMixed, unanswered_questions: 0 },
 };
 
+const mockActiveChildren: TypesGen.Chat[] = [
+	{
+		...MockChat,
+		id: "asks",
+		title: "Choose the server",
+		fork_activity: MockForkChatActivityWaitsForAnswer,
+	},
+	{
+		...MockChat,
+		id: "works",
+		title: "Check the logs of every server that got the last release",
+		status: "running",
+		fork_activity: MockForkChatActivityActive,
+	},
+	{
+		...MockChat,
+		id: "command",
+		title: "Run the tests",
+		fork_activity: MockForkChatActivityCommand,
+	},
+	{
+		...MockChat,
+		id: "review",
+		title: "Wait for the review",
+		fork_activity: MockForkChatActivityActive,
+	},
+	{
+		...MockChat,
+		id: "paused",
+		title: "Write the notes",
+		status: "paused",
+		fork_activity: MockForkChatActivityActive,
+	},
+	{
+		...MockChat,
+		id: "done",
+		title: "Not in the list, because it is done",
+		fork_activity: MockForkChatActivityNone,
+	},
+];
+
+const mockFamilyChat: TypesGen.Chat = {
+	...mockWaitingChat,
+	fork_activity: {
+		...MockForkChatActivityMixed,
+		active_subagents: 4,
+		unanswered_questions: 1,
+	},
+	children: mockActiveChildren,
+};
+
 export const ForkActivityMixed: Story = { args: { chat: mockWaitingChat } };
+
+export const ForkActivityOpen: Story = {
+	args: { chat: mockFamilyChat },
+	play: async ({ canvas }) => {
+		await userEvent.click(canvas.getByRole("button", { name: /Show agents/ }));
+	},
+};
+
+export const ForkActivityOpenPhone: Story = {
+	args: { chat: mockFamilyChat },
+	decorators: mobileDecorator,
+	parameters: { pixel: { matrix: { viewports: ["phone"] } } },
+	play: async ({ canvas }) => {
+		await userEvent.click(canvas.getByRole("button", { name: /Show agents/ }));
+	},
+};
 
 export const ForkActivityWaitsForAnswer: Story = {
 	args: {

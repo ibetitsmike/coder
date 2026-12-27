@@ -43,15 +43,20 @@ func (p *Server) ForkRecordWorkspaceCreation(ctx context.Context, tx database.St
 	if err != nil {
 		return xerrors.Errorf("fork queries: %w", err)
 	}
+	settings, err := organizationRunawaySettings(ctx, tx, chat.OrganizationID)
+	if err != nil {
+		return err
+	}
+	limits := creationLimits{perRootChat: settings.MaxWorkspacesPerRootChat, perUser: settings.MaxWorkspacesPerUser}
 	rootChatID := subagentRootChatID(chat)
 	hit, err := ftx.GetChatWorkspaceCreationLimitHit(ctx, forkdb.GetChatWorkspaceCreationLimitHitParams{
 		OrganizationID: chat.OrganizationID,
 		OwnerID:        chat.OwnerID,
 		RootChatID:     rootChatID,
-		PerRootChat:    g.workspaces.perRootChat,
-		PerUser:        g.workspaces.perUser,
+		PerRootChat:    limits.perRootChat,
+		PerUser:        limits.perUser,
 	})
-	if err := g.limitError(creationKindWorkspace, g.workspaces, hit.Scope, hit.CreatedAt, err); err != nil {
+	if err := g.limitError(creationKindWorkspace, limits, hit.Scope, hit.CreatedAt, err); err != nil {
 		return err
 	}
 	if err := ftx.InsertChatWorkspaceCreation(ctx, forkdb.InsertChatWorkspaceCreationParams{

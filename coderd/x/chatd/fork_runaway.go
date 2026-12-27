@@ -35,8 +35,8 @@ const (
 	runawaySlowCall = 20 * time.Second
 	// A command that is not among this many last calls is progress.
 	runawayRecentCalls = 50
-	// The counts cover this many last calls, more than any limit.
-	runawayWindow = 200
+	// The counts cover this many last calls, so no limit can be higher.
+	runawayWindow = codersdk.MaxForkRunawayThreshold
 )
 
 type runawayRule uint8
@@ -50,31 +50,47 @@ const (
 	runawayNoRule // a slow call that succeeded
 )
 
-// runawayRules has the count at which each rule would hint and pause.
-var runawayRules = [runawayRuleCount]struct {
-	name        string
-	hint, pause int
-}{
-	runawaySameResult:      {"same_result", 15, 30},
-	runawaySameFailure:     {"same_failure", 10, 20},
-	runawaySameFailureSlow: {"same_failure_slow", 30, 60},
-	runawayNoNewCommand:    {"no_new_command", 50, 100},
+var runawayRuleNames = [runawayRuleCount]string{"same_result", "same_failure", "same_failure_slow", "no_new_command"}
+
+// runawayLevel is how far a count got.
+type runawayLevel int
+
+const (
+	runawayHint runawayLevel = iota + 1
+	runawayPause
+	runawayLevelCount
+)
+
+var runawayActions = [runawayLevelCount]string{runawayHint: "would_hint", runawayPause: "would_pause"}
+
+// runawayLimits has the count at which each rule reaches each level.
+type runawayLimits [runawayRuleCount][runawayLevelCount]int
+
+func newRunawayLimits(settings codersdk.ForkRunawaySettingValues) runawayLimits {
+	return runawayLimits{
+		runawaySameResult:      {runawayHint: int(settings.SameResultHint), runawayPause: int(settings.SameResultPause)},
+		runawaySameFailure:     {runawayHint: int(settings.SameFailureHint), runawayPause: int(settings.SameFailurePause)},
+		runawaySameFailureSlow: {runawayHint: int(settings.SameFailureSlowHint), runawayPause: int(settings.SameFailureSlowPause)},
+		runawayNoNewCommand:    {runawayHint: int(settings.NoNewCommandHint), runawayPause: int(settings.NoNewCommandPause)},
+	}
 }
 
 // forkRunawayGuard records what the detection finds. It is nil when the
 // experiment is off, and nothing is counted then.
 type forkRunawayGuard struct {
 	logger  slog.Logger
+	db      database.Store
 	total   *prometheus.CounterVec
 	turnMax *prometheus.HistogramVec
 }
 
-func newForkRunawayGuard(logger slog.Logger, experiments codersdk.Experiments, registerer prometheus.Registerer) *forkRunawayGuard {
+func newForkRunawayGuard(logger slog.Logger, db database.Store, experiments codersdk.Experiments, registerer prometheus.Registerer) *forkRunawayGuard {
 	if !experiments.Enabled(codersdk.ExperimentForkRunawayGuard) {
 		return nil
 	}
 	g := &forkRunawayGuard{
 		logger: logger.Named("runaway"),
+		db:     db,
 		total: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "coderd", Subsystem: "chatd", Name: "runaway_total",
 			Help: "Number of times that repeated tool calls reached the count at which a rule would act. origin_known is false when the sender of the last message is not recorded.",
@@ -119,6 +135,10 @@ type runawayRecord struct {
 // size does not grow with the turn.
 type runawayTracker struct {
 	mu sync.Mutex
+	// token is the turn that settings and limits were read for.
+	token    turnToken
+	settings codersdk.ForkRunawaySettingValues
+	limits   runawayLimits
 	// messages is how many messages of the history it read, and lastID the
 	// ID of the last one.
 	messages int
@@ -126,20 +146,21 @@ type runawayTracker struct {
 	turn     runawayTurn
 	pending  map[string]runawayCall
 	window   []runawayRecord
-	// reported is the highest limit of each rule that was reached since the
-	// last new command. Calls of two commands in turn have two counts, and a
-	// count goes down when calls leave the window, so a limit can be reached
-	// more than once.
-	reported [runawayRuleCount]int
+	// reported is the highest level of each rule that was reached since the
+	// last new command. Calls of two commands in turn have two counts, a count
+	// goes down when calls leave the window, and the limits can change between
+	// turns, so a level can be reached more than once.
+	reported [runawayRuleCount]runawayLevel
 }
 
 // forkObserveRunaway counts the calls of messages, the whole history of the
-// chat, that are new since the last step of the turn token.
-func (t *runnerTurnSpan) forkObserveRunaway(ctx context.Context, guard *forkRunawayGuard, token turnToken, chatID uuid.UUID, messages []database.ChatMessage) {
-	if t == nil || guard == nil {
+// chat, that are new since the last step of the turn token. A step without a
+// turn, which has token 0, ends right away. The next turn counts its calls.
+func (t *runnerTurnSpan) forkObserveRunaway(ctx context.Context, guard *forkRunawayGuard, token turnToken, chat database.Chat, messages []database.ChatMessage) {
+	if t == nil || guard == nil || token == 0 {
 		return
 	}
-	turn := t.runaway.observe(ctx, guard, chatID, messages)
+	turn := t.runaway.observe(ctx, guard, token, chat, messages)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if state := t.turns[token]; state != nil {
@@ -155,13 +176,26 @@ func (t *runnerTurnSpan) forkRecordRunaway(turn *turnState, outcome chatloop.Tur
 		return
 	}
 	for rule, highest := range turn.runaway.highest {
-		guard.turnMax.WithLabelValues(runawayRules[rule].name, strconv.FormatBool(turn.runaway.originKnown)).Observe(float64(highest))
+		guard.turnMax.WithLabelValues(runawayRuleNames[rule], strconv.FormatBool(turn.runaway.originKnown)).Observe(float64(highest))
 	}
 }
 
-func (t *runawayTracker) observe(ctx context.Context, guard *forkRunawayGuard, chatID uuid.UUID, messages []database.ChatMessage) runawayTurn {
+func (t *runawayTracker) observe(ctx context.Context, guard *forkRunawayGuard, token turnToken, chat database.Chat, messages []database.ChatMessage) runawayTurn {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.token != token {
+		settings, err := organizationRunawaySettings(ctx, guard.db, chat.OrganizationID)
+		if err != nil {
+			guard.logger.Warn(ctx, "use the default runaway settings", slog.F("chat_id", chat.ID), slog.Error(err))
+		}
+		t.token, t.settings, t.limits = token, settings, newRunawayLimits(settings)
+	}
+	if t.settings.Mode == codersdk.ForkRunawayModeOff {
+		// A later turn with another mode reads the history again.
+		t.reset()
+		t.messages = 0
+		return runawayTurn{}
+	}
 	start := t.messages
 	// An edit removes messages that were counted.
 	rebuild := start == 0 || start > len(messages) || messages[start-1].ID != t.lastID
@@ -184,7 +218,7 @@ func (t *runawayTracker) observe(ctx context.Context, guard *forkRunawayGuard, c
 		parts, err := chatprompt.ParseContent(msg)
 		if err != nil {
 			// The error can hold a part of the message.
-			guard.logger.Warn(ctx, "skip a message that does not parse", slog.F("chat_id", chatID), slog.F("message_id", msg.ID))
+			guard.logger.Warn(ctx, "skip a message that does not parse", slog.F("chat_id", chat.ID), slog.F("message_id", msg.ID))
 			continue
 		}
 		if runawayCalls(msg, parts) {
@@ -203,8 +237,8 @@ func (t *runawayTracker) observe(ctx context.Context, guard *forkRunawayGuard, c
 				t.add(call, part)
 				for rule, count := range runawayCounts(t.window) {
 					t.turn.highest[rule] = max(t.turn.highest[rule], count)
-					if limit := t.reached(rule, count); limit > 0 && !rebuild {
-						guard.record(ctx, chatID, rule, limit, call.tool, t.turn.originKnown)
+					if level := t.reached(rule, count); level > 0 && !rebuild {
+						guard.record(ctx, chat.ID, rule, level, t.limits[rule][level], call.tool, t.turn.originKnown)
 					}
 				}
 			}
@@ -217,29 +251,24 @@ func (t *runawayTracker) observe(ctx context.Context, guard *forkRunawayGuard, c
 	return t.turn
 }
 
-// reached returns the limit of rule that count reaches for the first time
+// reached returns the level of rule that count reaches for the first time
 // since the last new command, or 0.
-func (t *runawayTracker) reached(rule, count int) int {
-	limits, limit := runawayRules[rule], 0
-	if count >= limits.pause {
-		limit = limits.pause
-	} else if count >= limits.hint {
-		limit = limits.hint
+func (t *runawayTracker) reached(rule, count int) runawayLevel {
+	level := runawayPause
+	for level > 0 && count < t.limits[rule][level] {
+		level--
 	}
-	if limit <= t.reported[rule] {
+	if level <= t.reported[rule] {
 		return 0
 	}
-	t.reported[rule] = limit
-	return limit
+	t.reported[rule] = level
+	return level
 }
 
-func (g *forkRunawayGuard) record(ctx context.Context, chatID uuid.UUID, rule, limit int, tool string, originKnown bool) {
-	limits, action := runawayRules[rule], "would_hint"
-	if limit == limits.pause {
-		action = "would_pause"
-	}
-	g.total.WithLabelValues(limits.name, action, strconv.FormatBool(originKnown)).Inc()
-	g.logger.Info(ctx, "repeated tool calls", slog.F("chat_id", chatID), slog.F("rule", limits.name),
+func (g *forkRunawayGuard) record(ctx context.Context, chatID uuid.UUID, rule int, level runawayLevel, limit int, tool string, originKnown bool) {
+	name, action := runawayRuleNames[rule], runawayActions[level]
+	g.total.WithLabelValues(name, action, strconv.FormatBool(originKnown)).Inc()
+	g.logger.Info(ctx, "repeated tool calls", slog.F("chat_id", chatID), slog.F("rule", name),
 		slog.F("action", action), slog.F("count", limit), slog.F("tool", tool), slog.F("origin_known", originKnown))
 }
 
@@ -285,7 +314,7 @@ func runawayRebuildStart(messages []database.ChatMessage) int {
 }
 
 func (t *runawayTracker) reset() {
-	t.window, t.pending, t.reported = nil, map[string]runawayCall{}, [runawayRuleCount]int{}
+	t.window, t.pending, t.reported = nil, map[string]runawayCall{}, [runawayRuleCount]runawayLevel{}
 }
 
 // prompt starts the turn of the user message msg.
@@ -339,7 +368,7 @@ func (t *runawayTracker) add(call runawayCall, result codersdk.ChatMessagePart) 
 	recent := t.window[max(0, len(t.window)-runawayRecentCalls):]
 	record.isNew = !slices.ContainsFunc(recent, func(r runawayRecord) bool { return r.command == record.command })
 	if record.isNew {
-		t.reported = [runawayRuleCount]int{}
+		t.reported = [runawayRuleCount]runawayLevel{}
 	}
 	if len(t.window) == runawayWindow {
 		t.window = slices.Delete(t.window, 0, 1)
