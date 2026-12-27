@@ -416,6 +416,17 @@ Set `organization_id`, which is required, and optionally `workspace_id`, `model_
 
 ```json
 {
+  "acp_launch": {
+    "agent": "codex",
+    "config": {
+      "property1": "string",
+      "property2": "string"
+    },
+    "prompt": "Review the authentication changes.",
+    "version": 1,
+    "wait": "none",
+    "working_directory": "/home/coder/project"
+  },
   "agent_type": "string",
   "client_type": "ui",
   "content": [
@@ -828,11 +839,12 @@ Set `organization_id`, which is required, and optionally `workspace_id`, `model_
 
 ### Responses
 
-| Status | Meaning                                                                 | Description                  | Schema                                           |
-|--------|-------------------------------------------------------------------------|------------------------------|--------------------------------------------------|
-| 201    | [Created](https://tools.ietf.org/html/rfc7231#section-6.3.2)            | Created                      | [codersdk.Chat](schemas.md#codersdkchat)         |
-| 400    | [Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1)        | Bad Request                  | [codersdk.Response](schemas.md#codersdkresponse) |
-| 413    | [Payload Too Large](https://tools.ietf.org/html/rfc7231#section-6.5.11) | Request body exceeds 256 KiB | [codersdk.Response](schemas.md#codersdkresponse) |
+| Status | Meaning                                                                 | Description                                 | Schema                                           |
+|--------|-------------------------------------------------------------------------|---------------------------------------------|--------------------------------------------------|
+| 201    | [Created](https://tools.ietf.org/html/rfc7231#section-6.3.2)            | Created                                     | [codersdk.Chat](schemas.md#codersdkchat)         |
+| 400    | [Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1)        | Bad Request                                 | [codersdk.Response](schemas.md#codersdkresponse) |
+| 409    | [Conflict](https://tools.ietf.org/html/rfc7231#section-6.5.8)           | The workspace is not ready for `acp_launch` | [codersdk.Response](schemas.md#codersdkresponse) |
+| 413    | [Payload Too Large](https://tools.ietf.org/html/rfc7231#section-6.5.11) | Request body exceeds 256 KiB                | [codersdk.Response](schemas.md#codersdkresponse) |
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 

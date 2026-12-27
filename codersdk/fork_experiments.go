@@ -47,6 +47,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkWorkspaceReuse,
 	ExperimentForkRunawayGuard,
 	ExperimentForkChatActivity,
+	ExperimentForkACPLaunch,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -224,6 +225,10 @@ const ExperimentForkRunawayGuard Experiment = "fork-runaway-guard"
 // child agents, background commands and questions of child agents.
 const ExperimentForkChatActivity Experiment = "fork-chat-activity"
 
+// ExperimentForkACPLaunch lets a request that creates a chat start an ACP
+// agent as the first action. It needs chat-acp-subagents too.
+const ExperimentForkACPLaunch Experiment = "fork-acp-launch"
+
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".
 var forkExperimentDisplayNames = map[Experiment]string{
@@ -231,6 +236,7 @@ var forkExperimentDisplayNames = map[Experiment]string{
 	ExperimentForkAPNsPush:        "Fork APNs Push",
 	ExperimentForkMCPSchemaCompat: "Fork MCP Schema Compat",
 	ExperimentForkMCPAvailability: "Fork MCP Availability",
+	ExperimentForkACPLaunch:       "Fork ACP Launch",
 }
 
 // forkExperimentDisplayName returns the display name of a fork experiment
