@@ -507,6 +507,26 @@ export const ChatWithTurnSummaryAndError: Story = {
 	},
 };
 
+/** The runaway guard paused the chat, so it is not shown as an error. */
+export const SafetyPausedChat: Story = {
+	args: {
+		chats: [
+			buildChat({
+				id: "chat-safety-paused",
+				title: "Read the logs",
+				status: "error",
+				last_error: {
+					message:
+						"Paused: the agent repeated the same tool call 30 times with the same result. Send a message to say how to go on.",
+					kind: "safety_pause",
+					retryable: false,
+					detail: "Tool: bash",
+				},
+			}),
+		],
+	},
+};
+
 export const PausedChat: Story = {
 	args: {
 		chats: [

@@ -5,6 +5,7 @@ import type { LiveStatusModel } from "../components/ChatConversation/liveStatusM
 import {
 	getSafetyPause,
 	getSafetyPauseContinuer,
+	getSafetyPausedChats,
 	hasWaitingSteerMessages,
 } from "./forkSafetyPause";
 
@@ -92,4 +93,33 @@ it("tells the messages before the next model call from those after the turn", ()
 			{ busy_behavior: "steer" },
 		]),
 	).toBe(true);
+});
+
+it("counts the paused chats of a family that somebody can continue", () => {
+	const chats: Chat[] = [
+		{ ...mockPausedChat, id: "child" },
+		{ ...mockPausedChat, id: "nested", parent_chat_id: "child" },
+		{ ...mockPausedChat, id: "archived", archived: true },
+		{
+			...mockPausedChat,
+			id: "step",
+			parent_chat_id: "child",
+			labels: { coder_workflow_run: "run" },
+		},
+		{ ...mockPausedChat, id: "continued", status: "running" },
+		{
+			...mockPausedChat,
+			id: "failed",
+			last_error: {
+				message: "Overloaded",
+				kind: "overloaded",
+				retryable: false,
+			},
+		},
+		{ ...MockChat, id: "idle" },
+	];
+	expect(getSafetyPausedChats(chats).map((chat) => chat.id)).toEqual([
+		"child",
+		"nested",
+	]);
 });

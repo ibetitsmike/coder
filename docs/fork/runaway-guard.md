@@ -61,6 +61,7 @@ When two rules reach their hint in the same step, the agent gets only one hint.
 A paused chat makes no more model calls.
 The page says what the agent repeated and with which tool, and has a **Continue** button.
 The button sends the message "Continue.". Another message to the chat does the same, and the counts start again.
+The page of a root chat shows how many of its subagents are paused, with a link to each.
 An answer to a question of the agent, an edit, "Send now" and `/clear` also end the pause.
 
 Only the user of the chat can continue it, with a login in the browser, with `coder login` or in the mobile app.

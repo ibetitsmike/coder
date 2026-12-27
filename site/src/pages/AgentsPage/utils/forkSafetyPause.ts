@@ -1,4 +1,4 @@
-// This file is fork code: it tells which chats the runaway guard paused.
+// This file is fork code: it finds the chats that the runaway guard paused.
 
 import type { Chat, ChatQueuedMessage, ChatStatus } from "#/api/typesGenerated";
 import type { LiveStatusModel } from "../components/ChatConversation/liveStatusModel";
@@ -51,3 +51,10 @@ export const hasWaitingSteerMessages = (
 	queuedMessages: readonly Pick<ChatQueuedMessage, "busy_behavior">[],
 ): boolean =>
 	queuedMessages.some(({ busy_behavior }) => busy_behavior === "steer");
+
+/** Returns the paused chats that somebody can still continue. */
+export const getSafetyPausedChats = (chats: readonly Chat[]): Chat[] =>
+	chats.filter(
+		(chat) =>
+			isSafetyPaused(chat) && getSafetyPauseContinuer(chat, false) !== "nobody",
+	);

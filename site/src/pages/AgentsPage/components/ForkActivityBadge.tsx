@@ -1,8 +1,9 @@
 // This file is fork code: it shows in the chat top bar what an idle chat still
-// waits for. ChatTopBar.tsx renders it as one element.
+// waits for, and which of its subagents are paused. ChatTopBar.tsx renders it
+// as one element.
 
 import { cn } from "cn";
-import { ClockIcon } from "lucide-react";
+import { ClockIcon, PauseIcon } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import type { Chat, ChatStatus } from "#/api/typesGenerated";
 import { Badge } from "#/components/Badge/Badge";
@@ -11,6 +12,7 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 } from "#/components/Popover/Popover";
+import { getSafetyPausedChats } from "../utils/forkSafetyPause";
 import {
 	useForkActiveChats,
 	useForkActivityStatus,
@@ -56,7 +58,7 @@ type ForkActivityBadgeProps = {
 
 /**
  * It shrinks to its icon before the chat title loses any width. It opens a list
- * of the active descendants, if there are any.
+ * of the paused and the active descendants, if there are any.
  */
 export const ForkActivityBadge: React.FC<ForkActivityBadgeProps> = ({
 	chat,
@@ -64,11 +66,27 @@ export const ForkActivityBadge: React.FC<ForkActivityBadgeProps> = ({
 	descendants,
 }) => {
 	const activity = useForkActivityStatus({ ...chat, status });
+	const pausedChats = getSafetyPausedChats(descendants);
 	const activeChats = useForkActiveChats(descendants);
-	if (!activity) {
+	const paused = pausedChats.length > 0 && {
+		icon: PauseIcon,
+		className: "text-content-warning",
+		label: [
+			pausedChats.length === 1
+				? "1 subagent is paused"
+				: `${pausedChats.length} subagents are paused`,
+			activity?.label,
+		]
+			.filter(Boolean)
+			.join(". "),
+	};
+	const shown = paused || activity;
+	if (!shown) {
 		return null;
 	}
-	const { icon: Icon, className, label } = activity;
+	const { icon: Icon, className, label } = shown;
+	// A paused chat can still have active chats below it.
+	const listedChats = [...new Set([...pausedChats, ...activeChats])];
 	const badgeClassName = "min-w-6 shrink-[999] max-sm:shrink-0";
 	const content = (
 		<>
@@ -76,7 +94,7 @@ export const ForkActivityBadge: React.FC<ForkActivityBadgeProps> = ({
 			<span className="truncate max-sm:sr-only">{label}</span>
 		</>
 	);
-	if (activeChats.length === 0) {
+	if (listedChats.length === 0) {
 		return (
 			<Badge size="sm" title={label} className={badgeClassName}>
 				{content}
@@ -91,11 +109,11 @@ export const ForkActivityBadge: React.FC<ForkActivityBadgeProps> = ({
 					{content}
 				</PopoverTrigger>
 			</Badge>
-			<PopoverContent align="start" aria-label="Active agents" className="p-1">
+			<PopoverContent align="start" aria-label="Agents" className="p-1">
 				<ul className="m-0 list-none p-0">
-					{activeChats.map((activeChat) => (
-						<li key={activeChat.id}>
-							<ActiveChatLink chat={activeChat} />
+					{listedChats.map((listedChat) => (
+						<li key={listedChat.id}>
+							<ActiveChatLink chat={listedChat} />
 						</li>
 					))}
 				</ul>
