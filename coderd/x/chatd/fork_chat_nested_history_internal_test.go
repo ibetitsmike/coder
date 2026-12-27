@@ -234,7 +234,10 @@ func TestChatHistoryNestedTranscriptResults(t *testing.T) {
 			require.Len(t, read.Parts, 1)
 			require.JSONEq(t, `"`+nestedHistoryLeftOutNotice+`"`, string(read.Parts[0].Result))
 		}
-		_, read := f.read(bashRead.ID)
+		_, read := f.read(bashReadResult.ID)
+		require.Equal(t, "bash-read", read.Parts[0].ToolCallID)
+		require.Equal(t, forkCLIBashToolName, read.Parts[0].ToolName)
+		_, read = f.read(bashRead.ID)
 		require.Len(t, read.Parts, 2)
 		var args struct {
 			Command string `json:"command"`
@@ -265,6 +268,7 @@ func TestChatHistoryNestedTranscriptResults(t *testing.T) {
 		f.nested(missing, "shared", readChatTranscriptToolName, "completed", "completed")
 		f.bash("shared", "printf later")
 		laterResult := f.result("shared", forkCLIBashToolName, `{"output":"later-visible"}`)
+		f.bash("trailing", "printf trailing")
 
 		raw, _ := f.transcript(readChatTranscriptArgs{}, nil)
 		require.NotContains(t, raw, "first-shared-secret")
