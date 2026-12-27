@@ -46,6 +46,9 @@ The setting `mode` says what the server does with the counts:
 The metric `coderd_chatd_runaway_total` and the log record each hint and pause, and in `observe` where one would come.
 The creation limits apply in every mode.
 
+The failure rules ignore numbers and IDs in a result, but `same_result` compares the whole result.
+A command that succeeds with a new ID or time in each run, such as `coder tool` with `--output json`, counts only for `no_new_command`.
+
 Without the `fork-versioned-parts` experiment, the server doesn't know who sent a message, so every message starts the counts again.
 
 ## The hint and the pause
@@ -58,10 +61,10 @@ A paused chat makes no more model calls.
 Its error message says what the agent repeated.
 Send a message to continue the chat, for example "Continue.", and the counts start again.
 An answer to a question of the agent, an edit, "Send now" and `/clear` also end the pause.
-"Send now" on a message from another agent keeps the counts, so the same call pauses the chat again.
 
 Only the user of the chat can continue it, with a login in the browser, with `coder login` or in the mobile app.
 A message from another agent or with an API token waits in the queue.
+A waiting message from another agent has no "Send now" on the page, and goes out with your message.
 Wake-ups wait until the chat continues, and automations skip the chat.
 An agent that waits for a paused subagent hears why it is paused.
 Nothing wakes that agent when the subagent continues, so send it a message after the subagent is done.
