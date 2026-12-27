@@ -233,7 +233,7 @@ func TestForkRunawayPauseStep(t *testing.T) {
 	step, err = f.db.GetChatByID(chatdTestContext(t), step.ID)
 	require.NoError(t, err)
 	_, text := subagentLastError(step.LastError)
-	require.Equal(t, "Paused: the agent repeated the same tool call 5 times with the same result.", text)
+	require.Equal(t, "Paused: the agent repeated the same tool call 5 times with the same result. (Tool: bash)", text)
 }
 
 // TestForkRunawayHintWaits requires that the hint does not come between a call

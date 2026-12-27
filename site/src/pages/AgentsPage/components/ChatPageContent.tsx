@@ -31,6 +31,7 @@ import {
 	isWorkspaceFileReferencePart,
 } from "../utils/chatAttachments";
 import { resolveChatCompactionThreshold } from "../utils/compactionTriggers";
+import { isSafetyPauseStatus } from "../utils/forkSafetyPause";
 import { storedUpload } from "../utils/forkStoredFiles";
 import {
 	getProviderForModelOption,
@@ -94,6 +95,7 @@ import { ChatMessageScroller } from "./ChatMessageScroller";
 import type { AttachedWorkspaceInfo } from "./ChatToolBadges";
 import { ForkDescendantQuestionDock } from "./ForkDescendantQuestionDock";
 import { ForkNestedCallsAlert } from "./ForkNestedCallsAlert";
+import { ForkSafetyPauseRow } from "./ForkSafetyPauseCard";
 import { ForkWorkspaceRequestDock } from "./ForkWorkspaceRequestDock";
 import { ReadOnlyChatComposer } from "./ReadOnlyChatComposer";
 import { getWorkspaceOptionsWithLinkedWorkspace } from "./workspaceOptions";
@@ -150,8 +152,9 @@ type ChatPageTimelineProps = {
 	urlTransform: UrlTransform;
 	mcpServers: readonly TypesGen.MCPServerConfig[];
 	footer?: React.ReactNode;
-	/** Fork: the chat whose descendant questions ForkDescendantQuestionDock shows. */
-	chat?: Pick<TypesGen.Chat, "id" | "parent_chat_id">;
+	/** Fork: the chat of the fork docks and of the safety pause. */
+	chat?: Pick<TypesGen.Chat, "id" | "parent_chat_id"> &
+		Partial<Pick<TypesGen.Chat, "archived" | "labels" | "last_error">>;
 };
 
 export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
@@ -294,7 +297,25 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 							queuedAnswerText === undefined ? dockedQuestion : undefined
 						}
 					/>
-					<TerminalStatusRow liveStatus={liveStatus} />
+					{!isSafetyPauseStatus(liveStatus) && (
+						<TerminalStatusRow liveStatus={liveStatus} />
+					)}
+					{chat && (
+						<ForkSafetyPauseRow
+							chat={chat}
+							chatStatus={chatStatus}
+							liveStatus={liveStatus}
+							pausedAt={messages.at(-1)?.created_at}
+							queuedMessages={undeliveredQueuedMessages}
+							isReadOnly={isReadOnly}
+							// As for a question, a history edit would delete the message.
+							onSend={
+								typeof editingMessageId === "number"
+									? undefined
+									: onSendAskUserQuestionResponse
+							}
+						/>
+					)}
 				</ChatMessageScroller>
 				{/* The empty state sits outside the scroller content, which holds
 			    transcript rows only. */}

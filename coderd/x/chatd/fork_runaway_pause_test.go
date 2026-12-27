@@ -103,6 +103,7 @@ func (f runawayPauseFixture) requirePaused(ctx context.Context, t *testing.T, ch
 	require.Equal(t, codersdk.ChatError{
 		Kind:    codersdk.ChatErrorKindSafetyPause,
 		Message: fmt.Sprintf("Paused: the agent repeated the same tool call %d times with the same result. Send a message to say how to go on.", count),
+		Detail:  "Tool: list_templates",
 	}, lastError)
 	var rule, tool string
 	var repeats, threshold int
