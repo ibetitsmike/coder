@@ -7,7 +7,9 @@ package forkdb
 
 import (
 	"context"
+	"time"
 
+	"github.com/coder/coder/v2/coderd/database"
 	"github.com/google/uuid"
 	"github.com/lib/pq"
 )
@@ -67,6 +69,93 @@ func (q *Queries) GetChatActivityByChatIDs(ctx context.Context, chatIds []uuid.U
 			&i.BackgroundCommands,
 			&i.WaitsForEvents,
 			&i.AsksQuestion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getChatFamilyActivity = `-- name: GetChatFamilyActivity :many
+WITH RECURSIVE family AS (
+    SELECT c.id, c.parent_chat_id, c.owner_id, c.status, c.archived, 0 AS depth
+    FROM chats c
+    WHERE c.id = (SELECT COALESCE(x.root_chat_id, x.parent_chat_id, x.id) FROM chats x WHERE x.id = $1::uuid)
+    UNION ALL
+    SELECT c.id, c.parent_chat_id, c.owner_id, c.status, c.archived, family.depth + 1
+    FROM family
+    JOIN chats c ON c.parent_chat_id = family.id AND c.owner_id = family.owner_id
+    WHERE NOT family.archived AND family.depth < 64
+)
+SELECT
+    family.id AS chat_id, family.parent_chat_id, family.owner_id, family.status, family.archived,
+    COALESCE(waits.background_commands, 0)::bigint AS background_commands,
+    COALESCE(waits.watches > 0, false)::boolean AS waits_for_events,
+    EXISTS (
+        SELECT 1 FROM chat_descendant_questions q WHERE q.chat_id = family.id AND q.answered_at IS NULL
+    )::boolean AS asks_question,
+    now()::timestamptz AS read_at
+FROM family
+LEFT JOIN LATERAL (
+    SELECT COUNT(*) AS watches,
+        COUNT(DISTINCT x.process_id) FILTER (
+            WHERE x.fired_payload->'exit' IS NULL
+                AND x.fired_payload->'lost' IS NULL
+        ) AS background_commands
+    FROM chat_wakeup_watches x
+    JOIN chat_wakeups w ON w.id = x.wakeup_id
+    WHERE x.chat_id = family.id
+        AND x.delivered_at IS NULL
+        AND w.status = 'active'
+) waits ON true
+ORDER BY family.depth
+`
+
+type GetChatFamilyActivityRow struct {
+	ChatID             uuid.UUID           `db:"chat_id" json:"chat_id"`
+	ParentChatID       uuid.NullUUID       `db:"parent_chat_id" json:"parent_chat_id"`
+	OwnerID            uuid.UUID           `db:"owner_id" json:"owner_id"`
+	Status             database.ChatStatus `db:"status" json:"status"`
+	Archived           bool                `db:"archived" json:"archived"`
+	BackgroundCommands int64               `db:"background_commands" json:"background_commands"`
+	WaitsForEvents     bool                `db:"waits_for_events" json:"waits_for_events"`
+	AsksQuestion       bool                `db:"asks_question" json:"asks_question"`
+	ReadAt             time.Time           `db:"read_at" json:"read_at"`
+}
+
+// Returns the family of @chat_id, its root first, with the columns of
+// GetChatActivityByChatIDs for each chat, in one snapshot. It holds only chats
+// of the root's owner, and a chat of another owner or an archived chat hides
+// the chats below it. read_at is now(), which Postgres sets before it takes
+// the snapshot; statement_timestamp() can come after. So outside a
+// transaction, a read that starts after the commit of a change has a later
+// read_at than every read that missed it.
+func (q *Queries) GetChatFamilyActivity(ctx context.Context, chatID uuid.UUID) ([]GetChatFamilyActivityRow, error) {
+	rows, err := q.db.QueryContext(ctx, getChatFamilyActivity, chatID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetChatFamilyActivityRow
+	for rows.Next() {
+		var i GetChatFamilyActivityRow
+		if err := rows.Scan(
+			&i.ChatID,
+			&i.ParentChatID,
+			&i.OwnerID,
+			&i.Status,
+			&i.Archived,
+			&i.BackgroundCommands,
+			&i.WaitsForEvents,
+			&i.AsksQuestion,
+			&i.ReadAt,
 		); err != nil {
 			return nil, err
 		}

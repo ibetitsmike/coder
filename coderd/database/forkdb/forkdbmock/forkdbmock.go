@@ -996,6 +996,21 @@ func (mr *MockStoreMockRecorder) GetChatClientPendingMarker(ctx, arg any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatClientPendingMarker", reflect.TypeOf((*MockStore)(nil).GetChatClientPendingMarker), ctx, arg)
 }
 
+// GetChatFamilyActivity mocks base method.
+func (m *MockStore) GetChatFamilyActivity(ctx context.Context, chatID uuid.UUID) ([]forkdb.GetChatFamilyActivityRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatFamilyActivity", ctx, chatID)
+	ret0, _ := ret[0].([]forkdb.GetChatFamilyActivityRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatFamilyActivity indicates an expected call of GetChatFamilyActivity.
+func (mr *MockStoreMockRecorder) GetChatFamilyActivity(ctx, chatID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatFamilyActivity", reflect.TypeOf((*MockStore)(nil).GetChatFamilyActivity), ctx, chatID)
+}
+
 // GetChatFamilyMessageRecipient mocks base method.
 func (m *MockStore) GetChatFamilyMessageRecipient(ctx context.Context, arg forkdb.GetChatFamilyMessageRecipientParams) (uuid.UUID, error) {
 	m.ctrl.T.Helper()

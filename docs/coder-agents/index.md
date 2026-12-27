@@ -413,6 +413,8 @@ The counts cover only the chats that you may read.
 A workflow counts only while one of its steps runs as a child agent, so the time between two steps shows nothing.
 A chat that waits only for a pull request or a scheduled wake-up shows no activity.
 After a workspace stops or its agent restarts, a command can count for up to about five minutes more.
+The chat watch stream sends changed values in `fork_change` events with the `activity` facet.
+Keep the value with the latest `activity_read_at`, and keep the last value of a chat when a response has no `fork_activity`.
 
 ## Saved workflow administration
 

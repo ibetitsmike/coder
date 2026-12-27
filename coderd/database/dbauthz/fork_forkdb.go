@@ -359,6 +359,15 @@ func (f *forkQuerier) GetChatActivityByChatIDs(ctx context.Context, chatIDs []uu
 	return f.db.GetChatActivityByChatIDs(ctx, chatIDs)
 }
 
+// GetChatFamilyActivity is system-only: its result goes to the owner of the
+// chat, and it holds only chats of that owner.
+func (f *forkQuerier) GetChatFamilyActivity(ctx context.Context, chatID uuid.UUID) ([]forkdb.GetChatFamilyActivityRow, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceSystem); err != nil {
+		return nil, err
+	}
+	return f.db.GetChatFamilyActivity(ctx, chatID)
+}
+
 // GetChatSubagentsByParentChatID authorizes through the parent chat.
 func (f *forkQuerier) GetChatSubagentsByParentChatID(ctx context.Context, parentChatID uuid.UUID) ([]forkdb.ChatSubagent, error) {
 	if err := f.authorizeChat(ctx, policy.ActionRead, parentChatID); err != nil {
