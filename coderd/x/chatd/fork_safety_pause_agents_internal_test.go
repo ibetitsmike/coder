@@ -219,6 +219,9 @@ func TestForkSafetyPauseWaker(t *testing.T) {
 	chat := f.createWakeupChat(t)
 	pauseChat(ctx, t, f.db, chat.ID)
 	expired := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindDelay, ExpiresAt: sql.NullTime{Time: wakeupTestSlot, Valid: true}})
+	// The expired one goes first: a delivery starts a turn, which holds the rest.
+	_, err := f.sqlDB.ExecContext(ctx, "UPDATE chat_wakeups SET next_run_at = $2 WHERE id = $1", expired.ID, wakeupTestSlot.Add(-time.Minute))
+	require.NoError(t, err)
 	one := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindDelay})
 	two := f.insertWakeup(t, chat, forkdb.InsertChatWakeupParams{Kind: forkdb.ChatWakeupKindDelay})
 	var deliveries atomic.Int64
@@ -239,7 +242,7 @@ func TestForkSafetyPauseWaker(t *testing.T) {
 	require.Equal(t, forkdb.ChatWakeupStatusActive, f.wakeup(t, expired.ID).Status)
 
 	key, _ := dbgen.APIKey(t, f.db, database.APIKey{UserID: f.user.ID, LoginType: database.LoginTypePassword})
-	_, err := h.server.ClearChat(ForkWithSenderKey(chatdTestContext(t), key), chat)
+	_, err = h.server.ClearChat(ForkWithSenderKey(chatdTestContext(t), key), chat)
 	require.NoError(t, err)
 	delivered := func() int {
 		return f.countPromptMessages(t, chat, one.Prompt) + f.countPromptMessages(t, chat, two.Prompt)
