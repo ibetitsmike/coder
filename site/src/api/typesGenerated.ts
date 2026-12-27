@@ -8344,6 +8344,12 @@ export interface ForkChatActivity {
 	 */
 	readonly unanswered_questions: number;
 	/**
+	 * WaitsForAnswer is true while this chat itself waits for the user to
+	 * answer its question or its request to use a workspace. It changes none
+	 * of the counts of this chat.
+	 */
+	readonly waits_for_answer: boolean;
+	/**
 	 * Working is true while a descendant is running or interrupting, or this
 	 * chat or a descendant waits for a running command.
 	 */

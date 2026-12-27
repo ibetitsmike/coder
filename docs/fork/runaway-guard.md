@@ -13,12 +13,12 @@ A fork experiment is not safe for production use and can change or be removed at
 Agents and automations can create only so many chats and workspaces in a rolling hour.
 A chat or workspace that a person creates never counts.
 
-| Setting                        | Default | Counts                                                         |
-|--------------------------------|---------|----------------------------------------------------------------|
-| `max_chats_per_root_chat`      | 100     | Chats that one root chat and its subagents create              |
-| `max_chats_per_user`           | 200     | Chats that the agents and automations of one user create       |
-| `max_workspaces_per_root_chat` | 10      | Workspaces that one root chat and its subagents create         |
-| `max_workspaces_per_user`      | 20      | Workspaces that the agents and automations of one user create  |
+| Setting                        | Default | Counts                                                        |
+|--------------------------------|---------|---------------------------------------------------------------|
+| `max_chats_per_root_chat`      | 100     | Chats that one root chat and its subagents create             |
+| `max_chats_per_user`           | 200     | Chats that the agents and automations of one user create      |
+| `max_workspaces_per_root_chat` | 10      | Workspaces that one root chat and its subagents create        |
+| `max_workspaces_per_user`      | 20      | Workspaces that the agents and automations of one user create |
 
 At a limit, the agent gets an error that says when the next one is possible.
 A workspace that a script creates with `coder create` or the API isn't limited.
@@ -28,12 +28,12 @@ A workspace that a script creates with `coder create` or the API isn't limited.
 The server counts the repeated tool calls of each chat, over its last 200 finished calls.
 A message from a person starts the counts again, and so does a command that the agent didn't run in its last 50 calls.
 
-| Rule                | Counts                                                  | Hint | Pause |
-|---------------------|---------------------------------------------------------|------|-------|
-| `same_result`       | The same command with the same result                   | 15   | 30    |
-| `same_failure`      | The same command with the same failure                  | 10   | 20    |
+| Rule                | Counts                                                   | Hint | Pause |
+|---------------------|----------------------------------------------------------|------|-------|
+| `same_result`       | The same command with the same result                    | 15   | 30    |
+| `same_failure`      | The same command with the same failure                   | 10   | 20    |
 | `same_failure_slow` | The same failure of a call that takes 20 seconds or more | 30   | 60    |
-| `no_new_command`    | Fast calls without a new command                        | 50   | 100   |
+| `no_new_command`    | Fast calls without a new command                         | 50   | 100   |
 
 The server only observes for now.
 It records where a hint or a pause would come in the metric `coderd_chatd_runaway_total` and in the log, and the agent and the user see nothing.
