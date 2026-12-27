@@ -157,16 +157,16 @@ func TestForkACPWait(t *testing.T) {
 	require.Len(t, conn.sessionsWatched(), 1, "a later turn waits for nothing")
 }
 
-// acpWaitClock ends an ACP wait at once and records its limit.
+// acpWaitClock runs the limit of an ACP wait on waits and all other timers
+// on the clock of the server.
 type acpWaitClock struct {
 	quartz.Clock
-	limits chan time.Duration
+	waits *quartz.Mock
 }
 
 func (c acpWaitClock) AfterFunc(d time.Duration, f func(), tags ...string) *quartz.Timer {
 	if slices.Contains(tags, "acp-wait") {
-		c.limits <- d
-		d = time.Millisecond
+		return c.waits.AfterFunc(d, f, tags...)
 	}
 	return c.Clock.AfterFunc(d, f, tags...)
 }
@@ -188,12 +188,20 @@ func TestForkACPWaitUnfinished(t *testing.T) {
 	t.Run("Timeout", func(t *testing.T) {
 		t.Parallel()
 		conn := newACPWaitConn(acpWaitEnds(""))
-		clock := acpWaitClock{Clock: quartz.NewReal(), limits: make(chan time.Duration, 1)}
+		waits := quartz.NewMock(t)
+		limit := waits.Trap().AfterFunc("acp-wait")
+		defer limit.Close()
 		opts := acpWaitOptions(conn)
-		opts.setup = func(server *Server, _ database.Store, _ database.User, _ database.Organization) { server.clock = clock }
+		opts.setup = func(server *Server, _ database.Store, _ database.User, _ database.Organization) {
+			server.clock = acpWaitClock{Clock: server.clock, waits: waits}
+		}
 		f := newForkCLIParkFixture(t, opts)
+		limit.MustWait(f.ctx).MustRelease(f.ctx)
+		testutil.RequireReceive(f.ctx, t, conn.watching)
+		advanced, fired := waits.AdvanceNext()
+		require.Equal(t, 30*time.Minute, advanced)
+		fired.MustWait(f.ctx)
 		f.wait(t, database.ChatStatusWaiting)
-		require.Equal(t, 30*time.Minute, testutil.RequireReceive(f.ctx, t, clock.limits))
 		require.Contains(t, f.requireACPWaitStream(t), `"timed_out": true`)
 	})
 }
@@ -255,6 +263,49 @@ func TestForkACPWaitStopped(t *testing.T) {
 				require.Contains(t, f.requireNoModelToolCall(t), "session-", "the model can wait for the session later")
 			}
 			require.Len(t, conn.sessionsWatched(), 1)
+		})
+	}
+}
+
+// TestForkACPWaitMessage sends a message while the turn waits for the agent.
+// It does not end the wait. A queued message gets its own turn after the
+// answer, and a steering message reaches the model together with the result.
+func TestForkACPWaitMessage(t *testing.T) {
+	t.Parallel()
+	for busy, steps := range map[SendMessageBusyBehavior]int{SendMessageBusyBehaviorQueue: 2, SendMessageBusyBehaviorSteer: 1} {
+		t.Run(string(busy), func(t *testing.T) {
+			t.Parallel()
+			started, release := make(chan struct{}, 8), make(chan struct{})
+			conn := newACPWaitConn(func(int) workspacesdk.ACPSessionStatus {
+				started <- struct{}{}
+				<-release
+				return workspacesdk.ACPSessionStatusIdle
+			})
+			f := newForkCLIParkFixture(t, acpWaitOptions(conn))
+			testutil.RequireReceive(f.ctx, t, started)
+			_, err := f.server.SendMessage(f.ctx, SendMessageOptions{
+				ChatID: f.chat.ID, CreatedBy: f.chat.OwnerID, BusyBehavior: busy,
+				Content: []codersdk.ChatMessagePart{codersdk.ChatMessageText("Check the docs too.")},
+			})
+			require.NoError(t, err)
+			require.Empty(t, f.streams())
+			close(release)
+
+			testutil.Eventually(f.ctx, t, func(context.Context) bool { return len(f.streams()) >= steps }, testutil.IntervalFast)
+			f.wait(t, database.ChatStatusWaiting)
+			streams := f.streams()
+			require.Len(t, streams, steps)
+			require.Equal(t, steps == 1, strings.Contains(promptLoadRequestText(t, streams[0]), "Check the docs too."))
+			last := promptLoadRequestText(t, streams[steps-1])
+			require.Contains(t, last, "All tests pass")
+			require.Contains(t, last, "Check the docs too.")
+			for _, stream := range streams {
+				body, err := json.Marshal(stream.Messages)
+				require.NoError(t, err)
+				require.NotContains(t, string(body), `"tool_`)
+			}
+			require.Len(t, conn.sessionsWatched(), 1)
+			require.Len(t, f.toolParts(t, codersdk.ChatMessagePartTypeToolCall), 2)
 		})
 	}
 }

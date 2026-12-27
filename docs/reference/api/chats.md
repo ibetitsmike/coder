@@ -168,6 +168,7 @@ It returns up to 50 chats unless you set `limit`, and each result is a root chat
       }
     ],
     "fork_activity": {
+      "active": true,
       "active_subagents": 2,
       "background_commands": 1,
       "unanswered_questions": 0,
@@ -329,6 +330,7 @@ Status Code **200**
 | `»» owner_id`              | string(uuid)                                                                       | false    |              |                                                                                                                                                                                                                                                                                                             |
 | `»» size_bytes`            | integer                                                                            | false    |              |                                                                                                                                                                                                                                                                                                             |
 | `» fork_activity`          | [codersdk.ForkChatActivity](schemas.md#codersdkforkchatactivity)                   | false    |              | Fork activity is the work below this chat that is not done. Absent means not known, as after a failed read and in every watch event: it must not clear a value that the client has. Zero counts mean that nothing is left.                                                                                  |
+| `»» active`                | boolean                                                                            | false    |              | Active is true while this chat counts in ActiveSubagents of the chats above it. An idle chat that waits only for a pull request is active, although it has no count of its own.                                                                                                                             |
 | `»» active_subagents`      | integer                                                                            | false    |              | Active subagents counts the unarchived descendants, at any depth, that are running, interrupting, requires_action or paused, or idle while they wait for an event, such as the exit of a background command.                                                                                                |
 | `»» background_commands`   | integer                                                                            | false    |              | Background commands counts the running commands of this chat that it waits for with wait_for_events.                                                                                                                                                                                                        |
 | `»» unanswered_questions`  | integer                                                                            | false    |              | Unanswered questions counts the unarchived descendants that wait for the user's answer. An idle one is not an active subagent.                                                                                                                                                                              |
@@ -611,6 +613,7 @@ Set `organization_id`, which is required, and optionally `workspace_id`, `model_
         }
       ],
       "fork_activity": {
+        "active": true,
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
@@ -765,6 +768,7 @@ Set `organization_id`, which is required, and optionally `workspace_id`, `model_
     }
   ],
   "fork_activity": {
+    "active": true,
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,
@@ -2099,6 +2103,194 @@ Includes the chats that the user took out of the index.
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 
+## Get organization runaway settings
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/runaway-guard \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/organizations/{organization}/runaway-guard`
+
+Returns the settings that detect repeated tool calls and limit how many chats and workspaces agents create.
+
+### Parameters
+
+| Name           | In   | Type         | Required | Description     |
+|----------------|------|--------------|----------|-----------------|
+| `organization` | path | string(uuid) | true     | Organization ID |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "default": {
+    "max_chats_per_root_chat": 100,
+    "max_chats_per_user": 200,
+    "max_workspaces_per_root_chat": 10,
+    "max_workspaces_per_user": 20,
+    "mode": "observe",
+    "no_new_command_hint": 50,
+    "no_new_command_pause": 100,
+    "same_failure_hint": 10,
+    "same_failure_pause": 20,
+    "same_failure_slow_hint": 30,
+    "same_failure_slow_pause": 60,
+    "same_result_hint": 15,
+    "same_result_pause": 30
+  },
+  "effective": {
+    "max_chats_per_root_chat": 100,
+    "max_chats_per_user": 200,
+    "max_workspaces_per_root_chat": 10,
+    "max_workspaces_per_user": 20,
+    "mode": "observe",
+    "no_new_command_hint": 50,
+    "no_new_command_pause": 100,
+    "same_failure_hint": 10,
+    "same_failure_pause": 20,
+    "same_failure_slow_hint": 30,
+    "same_failure_slow_pause": 60,
+    "same_result_hint": 15,
+    "same_result_pause": 30
+  },
+  "organization": {
+    "max_chats_per_root_chat": 100,
+    "max_chats_per_user": 200,
+    "max_workspaces_per_root_chat": 10,
+    "max_workspaces_per_user": 20,
+    "mode": "observe",
+    "no_new_command_hint": 50,
+    "no_new_command_pause": 100,
+    "same_failure_hint": 10,
+    "same_failure_pause": 20,
+    "same_failure_slow_hint": 30,
+    "same_failure_slow_pause": 60,
+    "same_result_hint": 15,
+    "same_result_pause": 30
+  }
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                                                         |
+|--------|---------------------------------------------------------|-------------|----------------------------------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkOrganizationRunawaySettingsResponse](schemas.md#codersdkforkorganizationrunawaysettingsresponse) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Update organization runaway settings
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X PUT http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/runaway-guard \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`PUT /api/v2/chats/fork/organizations/{organization}/runaway-guard`
+
+Replaces the settings. A field that the request leaves out uses the default. A hint must be below the pause of its rule. When only one of them is set, it wins, and the default of the other one moves next to it.
+
+> Body parameter
+
+```json
+{
+  "max_chats_per_root_chat": 100,
+  "max_chats_per_user": 200,
+  "max_workspaces_per_root_chat": 10,
+  "max_workspaces_per_user": 20,
+  "mode": "observe",
+  "no_new_command_hint": 50,
+  "no_new_command_pause": 100,
+  "same_failure_hint": 10,
+  "same_failure_pause": 20,
+  "same_failure_slow_hint": 30,
+  "same_failure_slow_pause": 60,
+  "same_result_hint": 15,
+  "same_result_pause": 30
+}
+```
+
+### Parameters
+
+| Name           | In   | Type                                                                                           | Required | Description     |
+|----------------|------|------------------------------------------------------------------------------------------------|----------|-----------------|
+| `organization` | path | string(uuid)                                                                                   | true     | Organization ID |
+| `body`         | body | [codersdk.ForkOrganizationRunawaySettings](schemas.md#codersdkforkorganizationrunawaysettings) | true     | Request body    |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "default": {
+    "max_chats_per_root_chat": 100,
+    "max_chats_per_user": 200,
+    "max_workspaces_per_root_chat": 10,
+    "max_workspaces_per_user": 20,
+    "mode": "observe",
+    "no_new_command_hint": 50,
+    "no_new_command_pause": 100,
+    "same_failure_hint": 10,
+    "same_failure_pause": 20,
+    "same_failure_slow_hint": 30,
+    "same_failure_slow_pause": 60,
+    "same_result_hint": 15,
+    "same_result_pause": 30
+  },
+  "effective": {
+    "max_chats_per_root_chat": 100,
+    "max_chats_per_user": 200,
+    "max_workspaces_per_root_chat": 10,
+    "max_workspaces_per_user": 20,
+    "mode": "observe",
+    "no_new_command_hint": 50,
+    "no_new_command_pause": 100,
+    "same_failure_hint": 10,
+    "same_failure_pause": 20,
+    "same_failure_slow_hint": 30,
+    "same_failure_slow_pause": 60,
+    "same_result_hint": 15,
+    "same_result_pause": 30
+  },
+  "organization": {
+    "max_chats_per_root_chat": 100,
+    "max_chats_per_user": 200,
+    "max_workspaces_per_root_chat": 10,
+    "max_workspaces_per_user": 20,
+    "mode": "observe",
+    "no_new_command_hint": 50,
+    "no_new_command_pause": 100,
+    "same_failure_hint": 10,
+    "same_failure_pause": 20,
+    "same_failure_slow_hint": 30,
+    "same_failure_slow_pause": 60,
+    "same_result_hint": 15,
+    "same_result_pause": 30
+  }
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                                                         |
+|--------|---------------------------------------------------------|-------------|----------------------------------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkOrganizationRunawaySettingsResponse](schemas.md#codersdkforkorganizationrunawaysettingsresponse) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
 ## Get organization subagent limits
 
 ### Code samples
@@ -2670,6 +2862,7 @@ Upgrades to a WebSocket and sends one event per message. The server closes the c
       }
     ],
     "fork_activity": {
+      "active": true,
       "active_subagents": 2,
       "background_commands": 1,
       "unanswered_questions": 0,
@@ -2740,6 +2933,7 @@ Upgrades to a WebSocket and sends one event per message. The server closes the c
     "activity": [
       {
         "activity": {
+          "active": true,
           "active_subagents": 2,
           "background_commands": 1,
           "unanswered_questions": 0,
@@ -2904,6 +3098,7 @@ Use it to check a chat's status or inspect its pinned workspace context, which `
         }
       ],
       "fork_activity": {
+        "active": true,
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
@@ -3058,6 +3253,7 @@ Use it to check a chat's status or inspect its pinned workspace context, which `
     }
   ],
   "fork_activity": {
+    "active": true,
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,
@@ -3374,6 +3570,7 @@ Use it when `context.dirty` is `true` and you want the chat to pick up changed i
         }
       ],
       "fork_activity": {
+        "active": true,
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
@@ -3528,6 +3725,7 @@ Use it when `context.dirty` is `true` and you want the chat to pick up changed i
     }
   ],
   "fork_activity": {
+    "active": true,
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,
@@ -3833,6 +4031,7 @@ If the chat has nothing to interrupt, for example because its turn already ended
         }
       ],
       "fork_activity": {
+        "active": true,
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
@@ -3987,6 +4186,7 @@ If the chat has nothing to interrupt, for example because its turn already ended
     }
   ],
   "fork_activity": {
+    "active": true,
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,
@@ -5171,6 +5371,7 @@ Queued messages are kept and pending client-executed tool calls are canceled. Th
         }
       ],
       "fork_activity": {
+        "active": true,
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
@@ -5325,6 +5526,7 @@ Queued messages are kept and pending client-executed tool calls are canceled. Th
     }
   ],
   "fork_activity": {
+    "active": true,
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,

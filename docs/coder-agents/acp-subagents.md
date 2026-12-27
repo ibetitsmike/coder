@@ -129,6 +129,7 @@ The request returns when the chat exists, before the agent starts:
   Send a message to ask for the result.
 - With `result`, the chat waits up to 30 minutes for the agent, and then the model answers from the result.
   If the agent fails or the time runs out, the model answers from that.
+  A message that you send during the wait doesn't end it, and the model gets that message after the agent finishes.
 - If the agent doesn't start, the chat ends in an error that says why.
 
 ### When the request is refused

@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chathooks"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
@@ -54,7 +55,7 @@ func (h *runawayHistory) user(origin codersdk.ChatPartOrigin, text string) {
 
 // bash adds a call that took took and exited with exit.
 func (h *runawayHistory) bash(command, output string, exit int, took time.Duration) {
-	h.call(command, fmt.Sprintf(`{"success":%t,"exit_code":%d,"output":%q,"wall_duration_ms":%d}`, exit == 0, exit, output, len(*h)), took)
+	h.call("bash", command, fmt.Sprintf(`{"success":%t,"exit_code":%d,"output":%q,"wall_duration_ms":%d}`, exit == 0, exit, output, len(*h)), took)
 }
 
 // rows adds the rows that the server writes for a step or a hook.
@@ -80,16 +81,39 @@ func (h *runawayHistory) attach(command string) {
 	step(fantasy.ToolResultContent{ToolCallID: id, ToolName: "bash", ClientMetadata: resp.Metadata, Result: fantasy.ToolResultOutputContentText{Text: resp.Content}})
 }
 
-// call adds a bash call with result, the JSON that the tool returned.
-func (h *runawayHistory) call(command, result string, took time.Duration) {
+// call adds a call of tool with result, the JSON that the tool returned.
+func (h *runawayHistory) call(tool, command, result string, took time.Duration) {
 	id, start := uuid.NewString(), time.Unix(int64(len(*h)), 0)
 	end := start.Add(took)
-	call := codersdk.ChatMessageToolCall(id, "bash", json.RawMessage(fmt.Sprintf(`{"command":%q,"description":"try %d"}`, command, len(*h))))
+	call := codersdk.ChatMessageToolCall(id, tool, json.RawMessage(fmt.Sprintf(`{"command":%q,"description":"try %d"}`, command, len(*h))))
 	call.CreatedAt = &start
 	h.add(database.ChatMessageRoleAssistant, call)
-	part := codersdk.ChatMessageToolResult(id, "bash", json.RawMessage(result), false, false)
+	part := codersdk.ChatMessageToolResult(id, tool, json.RawMessage(result), false, false)
 	part.CreatedAt = &end
 	h.add(database.ChatMessageRoleTool, part)
+}
+
+// runawaySettingsStore has the settings of every organization, or err.
+type runawaySettingsStore struct {
+	database.Store
+	row   forkdb.ChatOrganizationRunawaySetting
+	err   error
+	reads int
+}
+
+func (s *runawaySettingsStore) ForkUnwrap() database.Store { return s.Store }
+func (s *runawaySettingsStore) ForkWrap(inner forkdb.Store) forkdb.Store {
+	return runawaySettingsQueries{inner, s}
+}
+
+type runawaySettingsQueries struct {
+	forkdb.Store
+	settings *runawaySettingsStore
+}
+
+func (q runawaySettingsQueries) GetChatOrganizationRunawaySettings(context.Context, uuid.UUID) (forkdb.ChatOrganizationRunawaySetting, error) {
+	q.settings.reads++
+	return q.settings.row, q.settings.err
 }
 
 type runawayFixture struct {
@@ -98,20 +122,26 @@ type runawayFixture struct {
 	sink  *testutil.FakeSink
 	turns *runnerTurnSpan
 	chat  database.Chat
+	store *runawaySettingsStore
 }
 
 func newRunawayFixture(t *testing.T) runawayFixture {
 	sink := testutil.NewFakeSink(t)
 	tracer, _ := newStageTestTracer(t)
 	reg := prometheus.NewRegistry()
-	guard := newForkRunawayGuard(sink.Logger(), codersdk.Experiments{codersdk.ExperimentForkRunawayGuard}, reg)
-	return runawayFixture{guard: guard, reg: reg, sink: sink, turns: newRunnerTurnSpan(tracer, false), chat: database.Chat{ID: uuid.New()}}
+	store := &runawaySettingsStore{Store: database.New(nil)}
+	guard := newForkRunawayGuard(sink.Logger(), store, codersdk.Experiments{codersdk.ExperimentForkRunawayGuard}, reg)
+	return runawayFixture{guard: guard, reg: reg, sink: sink, turns: newRunnerTurnSpan(tracer, false), chat: database.Chat{ID: uuid.New()}, store: store}
 }
 
 // step runs the detection as the generation loop does before each step.
 func (f runawayFixture) step(t *testing.T, h runawayHistory) turnToken {
-	_, token := f.turns.Ensure(t.Context(), uuid.Nil, f.chat, time.Unix(int64(lastUserPromptIndex(h)+1), 0))
-	f.turns.forkObserveRunaway(t.Context(), f.guard, token, f.chat.ID, h)
+	return f.stepContext(t.Context(), h)
+}
+
+func (f runawayFixture) stepContext(ctx context.Context, h runawayHistory) turnToken {
+	_, token := f.turns.Ensure(ctx, uuid.Nil, f.chat, time.Unix(int64(lastUserPromptIndex(h)+1), 0))
+	f.turns.forkObserveRunaway(ctx, f.guard, token, f.chat, h)
 	return token
 }
 
@@ -125,10 +155,10 @@ func (f runawayFixture) replay(t *testing.T, h runawayHistory) {
 // crossings returns the counted crossings as rule/action, with their number.
 func (f runawayFixture) crossings(known string) map[string]int {
 	got := map[string]int{}
-	for _, rule := range runawayRules {
+	for _, rule := range runawayRuleNames {
 		for _, action := range []string{"would_hint", "would_pause"} {
-			if n := promtest.ToFloat64(f.guard.total.WithLabelValues(rule.name, action, known)); n > 0 {
-				got[rule.name+"/"+action] = int(n)
+			if n := promtest.ToFloat64(f.guard.total.WithLabelValues(rule, action, known)); n > 0 {
+				got[rule+"/"+action] = int(n)
 			}
 		}
 	}
@@ -210,6 +240,19 @@ func TestForkRunawayRules(t *testing.T) {
 			h.rows(compaction.Messages, err)
 			repeat(10, same)(h)
 		}, hint("same_result")},
+		"OtherToolIsAnotherCommand": {repeat(10, func(h *runawayHistory, _ int) {
+			h.call("bash", "ls", `{"output":"a"}`, fast)
+			h.call("execute", "ls", `{"output":"a"}`, fast)
+		}), none},
+		"OtherFieldIsAnotherResult": {repeat(10, func(h *runawayHistory, _ int) {
+			h.call("bash", "ls", `{"output":"a"}`, fast)
+			h.call("bash", "ls", `{"command":"a"}`, fast)
+		}), none},
+		"FileFromAPersonStartsAgain": {func(h *runawayHistory) {
+			repeat(10, same)(h)
+			h.add(database.ChatMessageRoleUser, codersdk.ChatMessageFile(uuid.New(), "image/png", "a.png"))
+			repeat(10, same)(h)
+		}, none},
 		"NewCommandStartsAgain": {func(h *runawayHistory) {
 			repeat(15, same)(h)
 			h.bash("ls", "a", 0, fast)
@@ -273,7 +316,7 @@ func TestForkRunawayBashResult(t *testing.T) {
 				var h runawayHistory
 				h.user(codersdk.ChatPartOriginUser, "start")
 				for i := range 16 {
-					h.call("cat big.log", results[i%2], time.Second)
+					h.call("bash", "cat big.log", results[i%2], time.Second)
 				}
 				f := newRunawayFixture(t)
 				f.replay(t, h)
@@ -403,7 +446,9 @@ func TestForkRunawayTurnEnd(t *testing.T) {
 			s.Ensure(context.Background(), uuid.Nil, database.Chat{ID: uuid.New()}, time.Unix(1000, 0))
 		}, 1, 7},
 		"RunnerEnds": {func(s *runnerTurnSpan, _ turnToken) { s.End(nil) }, 0, 7},
-		"NoCalls":    {func(s *runnerTurnSpan, token turnToken) { s.Complete(token); s.Settle(token) }, 0, 0},
+		// The turn finished before the server stopped.
+		"RunnerEndsAfterTurn": {func(s *runnerTurnSpan, token turnToken) { s.Complete(token); s.End(nil) }, 1, 7},
+		"NoCalls":             {func(s *runnerTurnSpan, token turnToken) { s.Complete(token); s.Settle(token) }, 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

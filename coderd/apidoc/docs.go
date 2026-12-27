@@ -7887,6 +7887,88 @@ const docTemplate = `{
                 ]
             }
         },
+        "/api/v2/chats/fork/organizations/{organization}/runaway-guard": {
+            "get": {
+                "description": "Returns the settings that detect repeated tool calls and limit how many chats and workspaces agents create.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Get organization runaway settings",
+                "operationId": "get-organization-runaway-settings",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkOrganizationRunawaySettingsResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            },
+            "put": {
+                "description": "Replaces the settings. A field that the request leaves out uses the default. A hint must be below the pause of its rule. When only one of them is set, it wins, and the default of the other one moves next to it.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Update organization runaway settings",
+                "operationId": "update-organization-runaway-settings",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Request body",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkOrganizationRunawaySettings"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkOrganizationRunawaySettingsResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            }
+        },
         "/api/v2/chats/fork/organizations/{organization}/subagent-limits": {
             "get": {
                 "produces": [
@@ -34698,6 +34780,10 @@ const docTemplate = `{
         "codersdk.ForkChatActivity": {
             "type": "object",
             "properties": {
+                "active": {
+                    "description": "Active is true while this chat counts in ActiveSubagents of the chats\nabove it. An idle chat that waits only for a pull request is active,\nalthough it has no count of its own.",
+                    "type": "boolean"
+                },
                 "active_subagents": {
                     "description": "ActiveSubagents counts the unarchived descendants, at any depth, that\nare running, interrupting, requires_action or paused, or idle while\nthey wait for an event, such as the exit of a background command.",
                     "type": "integer",
@@ -34966,6 +35052,133 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ForkOrganizationRunawaySettings": {
+            "type": "object",
+            "properties": {
+                "max_chats_per_root_chat": {
+                    "description": "MaxChatsPerRootChat is how many chats the agents of one root chat may\ncreate in an hour.",
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "example": 100
+                },
+                "max_chats_per_user": {
+                    "description": "MaxChatsPerUser is how many chats the agents and automations of one user\nmay create in an hour.",
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "example": 200
+                },
+                "max_workspaces_per_root_chat": {
+                    "description": "MaxWorkspacesPerRootChat is how many workspaces the agents of one root\nchat may create in an hour.",
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "example": 10
+                },
+                "max_workspaces_per_user": {
+                    "description": "MaxWorkspacesPerUser is how many workspaces the agents and automations\nof one user may create in an hour.",
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "example": 20
+                },
+                "mode": {
+                    "description": "Mode is what the detection of repeated tool calls does. The creation\nlimits apply in every mode.",
+                    "enum": [
+                        "off",
+                        "observe"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkRunawayMode"
+                        }
+                    ],
+                    "example": "observe"
+                },
+                "no_new_command_hint": {
+                    "description": "NoNewCommandHint and NoNewCommandPause count fast calls without a\nnew command.",
+                    "type": "integer",
+                    "maximum": 199,
+                    "minimum": 2,
+                    "example": 50
+                },
+                "no_new_command_pause": {
+                    "type": "integer",
+                    "maximum": 200,
+                    "minimum": 3,
+                    "example": 100
+                },
+                "same_failure_hint": {
+                    "description": "SameFailureHint and SameFailurePause count the same command with\nthe same failure.",
+                    "type": "integer",
+                    "maximum": 199,
+                    "minimum": 2,
+                    "example": 10
+                },
+                "same_failure_pause": {
+                    "type": "integer",
+                    "maximum": 200,
+                    "minimum": 3,
+                    "example": 20
+                },
+                "same_failure_slow_hint": {
+                    "description": "SameFailureSlowHint and SameFailureSlowPause count the same failure\nof a call of 20 seconds or more.",
+                    "type": "integer",
+                    "maximum": 199,
+                    "minimum": 2,
+                    "example": 30
+                },
+                "same_failure_slow_pause": {
+                    "type": "integer",
+                    "maximum": 200,
+                    "minimum": 3,
+                    "example": 60
+                },
+                "same_result_hint": {
+                    "description": "SameResultHint and SameResultPause count the same command with the\nsame result.",
+                    "type": "integer",
+                    "maximum": 199,
+                    "minimum": 2,
+                    "example": 15
+                },
+                "same_result_pause": {
+                    "type": "integer",
+                    "maximum": 200,
+                    "minimum": 3,
+                    "example": 30
+                }
+            }
+        },
+        "codersdk.ForkOrganizationRunawaySettingsResponse": {
+            "type": "object",
+            "properties": {
+                "default": {
+                    "description": "Default holds the settings of an organization that stored none.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkRunawaySettingValues"
+                        }
+                    ]
+                },
+                "effective": {
+                    "description": "Effective holds the settings in force. A set threshold wins over a\ndefault threshold.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkRunawaySettingValues"
+                        }
+                    ]
+                },
+                "organization": {
+                    "description": "Organization holds the stored settings. A nil field is unset.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkOrganizationRunawaySettings"
+                        }
+                    ]
+                }
+            }
+        },
         "codersdk.ForkOrganizationSubagentLimits": {
             "type": "object",
             "properties": {
@@ -35172,6 +35385,82 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "codersdk.ForkRunawayMode": {
+            "type": "string",
+            "enum": [
+                "off",
+                "observe"
+            ],
+            "x-enum-varnames": [
+                "ForkRunawayModeOff",
+                "ForkRunawayModeObserve"
+            ]
+        },
+        "codersdk.ForkRunawaySettingValues": {
+            "type": "object",
+            "properties": {
+                "max_chats_per_root_chat": {
+                    "type": "integer",
+                    "example": 100
+                },
+                "max_chats_per_user": {
+                    "type": "integer",
+                    "example": 200
+                },
+                "max_workspaces_per_root_chat": {
+                    "type": "integer",
+                    "example": 10
+                },
+                "max_workspaces_per_user": {
+                    "type": "integer",
+                    "example": 20
+                },
+                "mode": {
+                    "enum": [
+                        "off",
+                        "observe"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkRunawayMode"
+                        }
+                    ],
+                    "example": "observe"
+                },
+                "no_new_command_hint": {
+                    "type": "integer",
+                    "example": 50
+                },
+                "no_new_command_pause": {
+                    "type": "integer",
+                    "example": 100
+                },
+                "same_failure_hint": {
+                    "type": "integer",
+                    "example": 10
+                },
+                "same_failure_pause": {
+                    "type": "integer",
+                    "example": 20
+                },
+                "same_failure_slow_hint": {
+                    "type": "integer",
+                    "example": 30
+                },
+                "same_failure_slow_pause": {
+                    "type": "integer",
+                    "example": 60
+                },
+                "same_result_hint": {
+                    "type": "integer",
+                    "example": 15
+                },
+                "same_result_pause": {
+                    "type": "integer",
+                    "example": 30
                 }
             }
         },
