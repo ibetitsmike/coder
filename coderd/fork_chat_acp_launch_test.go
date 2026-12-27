@@ -222,6 +222,7 @@ func TestForkACPLaunchRequest(t *testing.T) {
 		{name: "GoodResult", status: http.StatusCreated, change: func(r *request) { r.ACPLaunch.Wait = codersdk.ForkACPLaunchWaitResult }},
 		{name: "GoodType", status: http.StatusCreated, change: func(r *request) { r.AgentType = "worker" }},
 		{name: "GoodStartError", status: http.StatusCreated, seed: func(w workspace) { w.lifecycle(database.WorkspaceAgentLifecycleStateStartError) }},
+		{name: "GoodStartTimeout", status: http.StatusCreated, seed: func(w workspace) { w.lifecycle(database.WorkspaceAgentLifecycleStateStartTimeout) }},
 	} {
 		w := newACPLaunchWorkspace(t, db, member.ID, first.OrganizationID)
 		if tc.name != "NoContext" {
