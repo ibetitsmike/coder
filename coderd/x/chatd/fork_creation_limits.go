@@ -105,28 +105,28 @@ func (g *forkCreationGuard) checkChat(ctx context.Context, tx database.Store, ar
 	}
 	arg.PerRootChat, arg.PerUser = g.chats.perRootChat, g.chats.perUser
 	hit, err := ftx.GetChatCreationLimitHit(ctx, arg)
-	limited, err := g.limitError(creationKindChat, g.chats, hit.Scope, hit.CreatedAt, err)
-	if limited == nil {
-		return err
+	err = g.limitError(creationKindChat, g.chats, hit.Scope, hit.CreatedAt, err)
+	if limited, ok := errors.AsType[*creationLimitError](err); ok {
+		return forkSpawnFailure(spawnCreationLimit, "", &limited.limit, limited)
 	}
-	return forkSpawnFailure(spawnCreationLimit, "", &limited.limit, limited)
+	return err
 }
 
-// limitError returns the error for the limit that a query found, which is nil
-// when the query returned no row.
-func (g *forkCreationGuard) limitError(kind string, limits creationLimits, scope string, createdAt time.Time, err error) (*creationLimitError, error) {
+// limitError returns a creationLimitError for the limit that a query found,
+// and nil when the query returned no row.
+func (g *forkCreationGuard) limitError(kind string, limits creationLimits, scope string, createdAt time.Time, err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return nil
 	}
 	if err != nil {
-		return nil, xerrors.Errorf("check %s creation limit: %w", kind, err)
+		return xerrors.Errorf("check %s creation limit: %w", kind, err)
 	}
 	g.limited.WithLabelValues(kind, scope).Inc()
 	limit := limits.perUser
 	if scope == creationScopeRootChat {
 		limit = limits.perRootChat
 	}
-	return &creationLimitError{kind: kind, scope: scope, limit: int(limit), next: createdAt.Add(creationWindow)}, nil
+	return &creationLimitError{kind: kind, scope: scope, limit: int(limit), next: createdAt.Add(creationWindow)}
 }
 
 // beforeSubagentInsert returns the check that runs first in the transaction

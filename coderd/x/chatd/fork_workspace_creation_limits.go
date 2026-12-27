@@ -51,10 +51,8 @@ func (p *Server) ForkRecordWorkspaceCreation(ctx context.Context, tx database.St
 		PerRootChat:    g.workspaces.perRootChat,
 		PerUser:        g.workspaces.perUser,
 	})
-	if limited, err := g.limitError(creationKindWorkspace, g.workspaces, hit.Scope, hit.CreatedAt, err); err != nil {
+	if err := g.limitError(creationKindWorkspace, g.workspaces, hit.Scope, hit.CreatedAt, err); err != nil {
 		return err
-	} else if limited != nil {
-		return limited
 	}
 	if err := ftx.InsertChatWorkspaceCreation(ctx, forkdb.InsertChatWorkspaceCreationParams{
 		WorkspaceID:    workspaceID,
