@@ -49,6 +49,7 @@ export const MockForkChatActivityNone: ForkChatActivity = {
 	unanswered_questions: 0,
 	waits_for_answer: false,
 	working: false,
+	active: false,
 };
 
 /** The activity of a chat with one subagent at work. */
@@ -63,6 +64,13 @@ export const MockForkChatActivityCommand: ForkChatActivity = {
 	...MockForkChatActivityNone,
 	background_commands: 1,
 	working: true,
+	active: true,
+};
+
+/** The activity of a chat that runs or waits only for a pull request. */
+export const MockForkChatActivityActive: ForkChatActivity = {
+	...MockForkChatActivityNone,
+	active: true,
 };
 
 /** The activity of a chat with one subagent that asked the user. */
@@ -84,6 +92,7 @@ export const MockForkChatActivityMixed: ForkChatActivity = {
 	unanswered_questions: 3,
 	waits_for_answer: false,
 	working: true,
+	active: true,
 };
 
 export const mockChatCost = (

@@ -24,4 +24,8 @@ type ForkChatActivity struct {
 	// Working is true while a descendant is running or interrupting, or this
 	// chat or a descendant waits for a running command.
 	Working bool `json:"working"`
+	// Active is true while this chat counts in ActiveSubagents of the chats
+	// above it. An idle chat that waits only for a pull request is active,
+	// although it has no count of its own.
+	Active bool `json:"active"`
 }

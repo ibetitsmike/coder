@@ -12,7 +12,7 @@ import { MockInlineComments } from "#/testHelpers/forkVersionedParts";
 import { deriveAskUserQuestionState } from "./askUserQuestionState";
 import { forkAttachNestedTools, getNestedToolsByCall } from "./forkNestedTools";
 import { parseMessagesWithMergedTools } from "./messageParsing";
-import { MockAsyncQuestionResult } from "./storyFixtures";
+import { MockAsyncQuestionResult, workingStepMessages } from "./storyFixtures";
 import type { MergedTool } from "./types";
 
 let nextMessageId = 1;
@@ -66,6 +66,14 @@ const questionStep = (
 		],
 	},
 ];
+
+const boundaryStep = (
+	toolName: "chat_cleared" | "chat_summarized",
+): ChatMessage[] => {
+	const id = nextMessageId;
+	nextMessageId += 2;
+	return workingStepMessages(id, `boundary-${id}`, 1, 1, { toolName });
+};
 
 const answerMessage = (toolCallId: string) =>
 	`Answer to ask_user_question call ${toolCallId}:\nBackend`;
@@ -358,6 +366,68 @@ describe("deriveAskUserQuestionState", () => {
 			expect(state.isLatestAnswered).toBe(false);
 		},
 	);
+
+	it("closes any question when the context is cleared", () => {
+		const cleared = boundaryStep("chat_cleared");
+		const asyncState = derive([
+			...questionStep("async-call", { async: true }),
+			...cleared,
+		]);
+		const blockingState = derive([
+			...questionStep("blocking-call"),
+			...cleared,
+		]);
+
+		expect(asyncState.openAsyncQuestion).toBeUndefined();
+		expect(asyncState.isLatestAnswered).toBe(true);
+		expect(blockingState.isLatestAnswered).toBe(true);
+	});
+
+	it("closes only a blocking question on a compaction", () => {
+		const compacted = boundaryStep("chat_summarized");
+		const asyncState = derive([
+			...questionStep("async-call", { async: true }),
+			...compacted,
+		]);
+		const blockingState = derive([
+			...questionStep("blocking-call"),
+			...compacted,
+		]);
+
+		expect(asyncState.openAsyncQuestion?.id).toBe("async-call");
+		expect(asyncState.isLatestAnswered).toBe(false);
+		expect(blockingState.isLatestAnswered).toBe(true);
+	});
+
+	it("records no answer for a blocking question that a compaction closed", () => {
+		const state = derive([
+			...questionStep("blocking-call"),
+			...boundaryStep("chat_summarized"),
+			userMessage("Go on."),
+		]);
+
+		expect(state.isLatestAnswered).toBe(true);
+		expect(responseTo(state, "blocking-call")).toBeUndefined();
+	});
+
+	it("keeps a question open that the agent asks after a context boundary", () => {
+		const boundaries = [
+			...boundaryStep("chat_cleared"),
+			...boundaryStep("chat_summarized"),
+		];
+		const asyncState = derive([
+			...questionStep("old-call", { async: true }),
+			...boundaries,
+			...questionStep("async-call", { async: true }),
+		]);
+		const blockingState = derive([
+			...boundaries,
+			...questionStep("blocking-call"),
+		]);
+
+		expect(asyncState.openAsyncQuestion?.id).toBe("async-call");
+		expect(blockingState.isLatestAnswered).toBe(false);
+	});
 
 	it("records a queued answer without marking it delivered", () => {
 		const state = derive(questionStep("async-call", { async: true }), {

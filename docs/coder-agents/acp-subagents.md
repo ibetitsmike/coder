@@ -84,6 +84,78 @@ Use the claude ACP subagent to review the authentication changes.
 
 ![Chat showing expanded ACP spawn and wait entries for Claude Code, including the delegated task, subagent messages, and tool activity.](../images/guides/ai-agents/acp-delegation.png)
 
+## Start a chat with an ACP agent
+
+A request that creates a chat can start an ACP agent as the first action.
+The server makes the call, so no model decides whether to use the agent.
+
+Your deployment administrator must turn on the `fork-acp-launch` experiment in addition to `chat-acp-subagents`.
+A fork experiment isn't safe for production use and can change or be removed at any time.
+
+Send `acp_launch` to `POST /api/v2/chats` with the ID of a running workspace:
+
+```sh
+curl -X POST https://coder.example.com/api/v2/chats \
+  -H "Coder-Session-Token: $CODER_SESSION_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "organization_id": "<organization-id>",
+    "workspace_id": "<workspace-id>",
+    "acp_launch": {
+      "version": 1,
+      "agent": "claude",
+      "prompt": "Review the authentication changes.",
+      "wait": "result"
+    }
+  }'
+```
+
+| Field               | Description                                                                                |
+|---------------------|--------------------------------------------------------------------------------------------|
+| `version`           | Required. Must be `1`.                                                                     |
+| `agent`             | Required harness identifier.                                                               |
+| `prompt`            | Required task, up to 32&nbsp;KiB of text. It becomes the first message of the chat.        |
+| `wait`              | Required. `none` or `result`.                                                              |
+| `config`            | Optional harness options, such as `{"model": "<model>"}`.                                  |
+| `working_directory` | Optional absolute path in the workspace. Defaults to the directory of the workspace agent. |
+
+Leave `content` empty.
+The request fails if `content` has text, files, or images.
+
+The request returns when the chat exists, before the agent starts:
+
+- With `none`, the turn ends after the launch and no model runs.
+  Nothing tells you when the agent finishes.
+  Send a message to ask for the result.
+- With `result`, the chat waits up to 30 minutes for the agent, and then the model answers from the result.
+  If the agent fails or the time runs out, the model answers from that.
+  A message that you send during the wait doesn't end it, and the model gets that message after the agent finishes.
+- If the agent doesn't start, the chat ends in an error that says why.
+
+### When the request is refused
+
+A refused request creates no chat and starts no agent.
+
+| Status | Cause                                                                                                                                                   | What to do                                                                     |
+|--------|---------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------|
+| `400`  | A field is wrong, the chat has no workspace that you can use, it is in plan mode, its agent type has no ACP tools, or the harness is unknown or broken. | Correct the request. The error lists the harness identifiers that you can use. |
+| `403`  | One of the two experiments is off.                                                                                                                      | Ask your deployment administrator.                                             |
+| `409`  | The workspace is stopped or building, its agent isn't connected, its startup scripts still run, or it hasn't reported its harnesses yet.                | Start the workspace or wait, then send the request again.                      |
+
+A harness that you turned off with `enabled` looks the same as an unknown one, because the workspace doesn't report it.
+The server doesn't queue the request, and each repeated request creates another chat.
+
+### Limits of a launch
+
+- If you stop the chat, the ACP agent can keep running in the workspace.
+  If you stop it during the launch, the chat doesn't show the session ID.
+- If you edit the first message, the edit removes the launch.
+  The new turn goes to the model and starts no ACP agent.
+- If the server and the workspace agent both restart before the chat stores the result of the launch, a second session can start.
+  The first one ends with its workspace agent.
+- A stop hook that returns context for the model can add a model step, also with `none`.
+- The limits on how many chats and workspaces agents create don't count ACP sessions.
+
 ## ACP subagent tools
 
 The main agent can use these tools when an ACP harness is available in the workspace attached to your chat.
