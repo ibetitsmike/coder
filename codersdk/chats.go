@@ -225,7 +225,8 @@ type Chat struct {
 	// Only set with the fork-agent-definitions experiment.
 	AgentType string `json:"agent_type,omitempty"`
 	// ForkActivity is the work below this chat that is not done. Absent means
-	// not known, as always without the fork-chat-activity experiment.
+	// not known, as after a failed read and in every watch event: it must not
+	// clear a value that the client has. Zero counts mean that nothing is left.
 	ForkActivity *ForkChatActivity `json:"fork_activity,omitempty"`
 }
 

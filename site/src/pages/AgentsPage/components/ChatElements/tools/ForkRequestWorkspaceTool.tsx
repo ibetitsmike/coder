@@ -9,15 +9,18 @@ import { asString, parseArgs } from "./utils";
 export const ForkRequestWorkspaceToolRenderer: React.FC<
 	ForkToolRendererProps
 > = ({ fallback: Fallback, ...props }) => {
-	const workspace = parseArgs(parseArgs(props.result)?.workspace);
+	const result = parseArgs(props.result);
+	const workspace = parseArgs(result?.workspace);
 	if (props.isError || !workspace) {
 		return <Fallback {...props} />;
 	}
+	// The server attaches a workspace without a question when the user chose it.
+	const action = result?.outcome === "attached" ? "Now uses" : "Asked to use";
 	return (
 		<ToolCall.Root className="w-full" status={props.status} hasContent={false}>
 			<ToolCall.Header
 				iconName="create_workspace"
-				label={`Asked to use ${asString(workspace.owner)}/${asString(workspace.name)}`}
+				label={`${action} ${asString(workspace.owner)}/${asString(workspace.name)}`}
 			/>
 		</ToolCall.Root>
 	);

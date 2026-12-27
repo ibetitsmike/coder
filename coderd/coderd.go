@@ -2357,6 +2357,8 @@ type API struct {
 	forkPush *forkPushDispatcher
 	// forkLargeChatUploads counts the large chat file uploads in progress.
 	forkLargeChatUploads atomic.Int32
+	// forkChatActivity collects the chats whose activity may have changed.
+	forkChatActivity forkChatActivityFeed
 	// previewHosts is how this server hosts agent-authored previews. It is
 	// nil when previewsUnavailable says why not.
 	previewHosts        *previewhost.Hosts
