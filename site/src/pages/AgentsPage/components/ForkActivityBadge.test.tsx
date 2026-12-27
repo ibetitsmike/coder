@@ -9,11 +9,7 @@ import { QueryClientProvider } from "react-query";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { expect, it } from "vitest";
 import { createForkChatWatch } from "#/api/queries/forkChatWatch";
-import type {
-	Chat,
-	ChatStatus,
-	ForkChatActivity,
-} from "#/api/typesGenerated";
+import type { Chat, ForkChatActivity } from "#/api/typesGenerated";
 import {
 	MockChat,
 	MockForkChatActivityActive,
@@ -39,7 +35,7 @@ const mockIdleChild: Chat = {
 	fork_activity: MockForkChatActivityNone,
 };
 
-it("follows the activity events while the list is open and links to a chat", async () => {
+it("opens by the live status, follows the activity events and links to a chat", async () => {
 	const user = userEvent.setup();
 	const queryClient = createTestQueryClient();
 	const watch = createForkChatWatch(queryClient);
@@ -63,7 +59,11 @@ it("follows the activity events while the list is open and links to a chat", asy
 				path: "/agents/:agentId",
 				element: (
 					<ForkActivityBadge
-						chat={{ ...MockChat, fork_activity: MockForkChatActivitySubagent }}
+						chat={{
+							...MockChat,
+							status: "running",
+							fork_activity: MockForkChatActivitySubagent,
+						}}
 						status="waiting"
 						descendants={[mockWorkingChild, mockIdleChild]}
 					/>
@@ -97,26 +97,4 @@ it("follows the activity events while the list is open and links to a chat", asy
 		pathname: "/agents/idle",
 		search: "?group=status",
 	});
-});
-
-it("follows the live status of the open chat instead of the cached one", () => {
-	const queryClient = createTestQueryClient();
-	const badge = (status: ChatStatus) => (
-		<QueryClientProvider client={queryClient}>
-			<ForkActivityBadge
-				chat={{
-					...MockChat,
-					status: "waiting",
-					fork_activity: MockForkChatActivitySubagent,
-				}}
-				status={status}
-				descendants={[mockWorkingChild]}
-			/>
-		</QueryClientProvider>
-	);
-	const { rerender } = render(badge("running"));
-	expect(screen.queryByRole("button")).toBeNull();
-
-	rerender(badge("waiting"));
-	screen.getByRole("button", { name: "Waiting for 1 subagent. Show agents" });
 });
