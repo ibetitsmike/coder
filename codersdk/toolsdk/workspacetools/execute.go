@@ -270,7 +270,7 @@ func ProcessOutput(ctx context.Context, conn workspacesdk.AgentConn, req Process
 	}
 	result := ExecuteResult{
 		Success:   !resp.Running && exitCode == 0,
-		Output:    truncateOutput(resp.Output),
+		Output:    forkTruncateOutput(resp),
 		ExitCode:  exitCode,
 		Truncated: resp.Truncated,
 		Command:   resp.Command,
@@ -325,7 +325,7 @@ func ExitedResult(resp workspacesdk.ProcessOutputResponse) ExecuteResult {
 	}
 	return ExecuteResult{
 		Success:   exitCode == 0,
-		Output:    truncateOutput(resp.Output),
+		Output:    forkTruncateOutput(resp),
 		ExitCode:  exitCode,
 		Truncated: resp.Truncated,
 	}
@@ -380,7 +380,7 @@ func waitForProcess(
 		}
 		return ExecuteResult{
 			Success:             false,
-			Output:              truncateOutput(resp.Output),
+			Output:              forkTruncateOutput(resp),
 			ExitCode:            -1,
 			Error:               errMsg,
 			Truncated:           resp.Truncated,
@@ -398,7 +398,7 @@ func waitForProcess(
 		}
 		return ExecuteResult{
 			Success:             false,
-			Output:              truncateOutput(resp.Output),
+			Output:              forkTruncateOutput(resp),
 			ExitCode:            -1,
 			Error:               fmt.Sprintf("command timed out after %s", timeout),
 			Truncated:           resp.Truncated,
