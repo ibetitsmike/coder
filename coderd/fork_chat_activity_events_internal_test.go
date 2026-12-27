@@ -33,7 +33,7 @@ func TestForkChatActivityEvents(t *testing.T) {
 	fdb, err := forkdb.From(db)
 	require.NoError(t, err)
 	clock := quartz.NewMock(t)
-	api := &API{ctx: ctx, Experiments: codersdk.Experiments{codersdk.ExperimentForkChatActivity}, Options: &Options{
+	api := &API{ctx: ctx, Experiments: codersdk.Experiments{codersdk.ExperimentForkChatActivity, codersdk.ExperimentForkChatWakeups}, Options: &Options{
 		Clock: clock, Pubsub: ps.(dbpubsub.ReportingPubsub), Logger: slogtest.Make(t, nil), Database: db,
 	}}
 
@@ -118,6 +118,10 @@ func TestForkChatActivityEvents(t *testing.T) {
 	setStatus(grandchild, running)
 	busy := activity{ActiveSubagents: 1, Working: true}
 	require.Equal(t, values{grandchild.ID: {}, child.ID: busy, root.ID: busy}, afterRead(status(grandchild)))
+
+	// A command of the grandchild exits. This server has no chat daemon.
+	api.forkChatProcessEvents().Poke(grandchild.ID)
+	require.Equal(t, values{grandchild.ID: {}, child.ID: busy, root.ID: busy}, afterRead())
 
 	for _, process := range []string{"a", "b"} {
 		exec(`WITH w AS (
