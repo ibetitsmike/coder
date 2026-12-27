@@ -268,6 +268,49 @@ func TestForkACPWaitStopped(t *testing.T) {
 	}
 }
 
+// TestForkACPWaitMessage sends a message while the turn waits for the agent.
+// It does not end the wait. A queued message gets its own turn after the
+// answer, and a steering message reaches the model together with the result.
+func TestForkACPWaitMessage(t *testing.T) {
+	t.Parallel()
+	for busy, steps := range map[SendMessageBusyBehavior]int{SendMessageBusyBehaviorQueue: 2, SendMessageBusyBehaviorSteer: 1} {
+		t.Run(string(busy), func(t *testing.T) {
+			t.Parallel()
+			started, release := make(chan struct{}, 8), make(chan struct{})
+			conn := newACPWaitConn(func(int) workspacesdk.ACPSessionStatus {
+				started <- struct{}{}
+				<-release
+				return workspacesdk.ACPSessionStatusIdle
+			})
+			f := newForkCLIParkFixture(t, acpWaitOptions(conn))
+			testutil.RequireReceive(f.ctx, t, started)
+			_, err := f.server.SendMessage(f.ctx, SendMessageOptions{
+				ChatID: f.chat.ID, CreatedBy: f.chat.OwnerID, BusyBehavior: busy,
+				Content: []codersdk.ChatMessagePart{codersdk.ChatMessageText("Check the docs too.")},
+			})
+			require.NoError(t, err)
+			require.Empty(t, f.streams())
+			close(release)
+
+			testutil.Eventually(f.ctx, t, func(context.Context) bool { return len(f.streams()) >= steps }, testutil.IntervalFast)
+			f.wait(t, database.ChatStatusWaiting)
+			streams := f.streams()
+			require.Len(t, streams, steps)
+			require.Equal(t, steps == 1, strings.Contains(promptLoadRequestText(t, streams[0]), "Check the docs too."))
+			last := promptLoadRequestText(t, streams[steps-1])
+			require.Contains(t, last, "All tests pass")
+			require.Contains(t, last, "Check the docs too.")
+			for _, stream := range streams {
+				body, err := json.Marshal(stream.Messages)
+				require.NoError(t, err)
+				require.NotContains(t, string(body), `"tool_`)
+			}
+			require.Len(t, conn.sessionsWatched(), 1)
+			require.Len(t, f.toolParts(t, codersdk.ChatMessagePartTypeToolCall), 2)
+		})
+	}
+}
+
 // TestForkACPWaitLaunch covers what the launch leaves for the wait: no wait
 // after a failed launch, and the directory that a hook put in its input.
 func TestForkACPWaitLaunch(t *testing.T) {
