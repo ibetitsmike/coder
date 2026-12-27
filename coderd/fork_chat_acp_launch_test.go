@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -92,19 +93,17 @@ func newACPLaunchWorkspace(t *testing.T, db database.Store, ownerID, organizatio
 		ctx: dbauthz.AsSystemRestricted(testutil.Context(t, testutil.WaitLong)),
 		t:   t,
 	}
-	w.connected(true)
+	w.connection(sql.NullTime{})
 	w.lifecycle(database.WorkspaceAgentLifecycleStateReady)
 	w.directory("/home/coder")
 	return w
 }
 
-func (w acpLaunchWorkspace) connected(connected bool) {
+func (w acpLaunchWorkspace) connection(disconnectedAt sql.NullTime) {
 	now := sql.NullTime{Time: dbtime.Now(), Valid: true}
-	params := database.UpdateWorkspaceAgentConnectionByIDParams{ID: w.Agents[0].ID, UpdatedAt: now.Time, FirstConnectedAt: now, LastConnectedAt: now}
-	if !connected {
-		params.DisconnectedAt = sql.NullTime{Time: now.Time.Add(1), Valid: true}
-	}
-	require.NoError(w.t, w.db.UpdateWorkspaceAgentConnectionByID(w.ctx, params))
+	require.NoError(w.t, w.db.UpdateWorkspaceAgentConnectionByID(w.ctx, database.UpdateWorkspaceAgentConnectionByIDParams{
+		ID: w.Agents[0].ID, UpdatedAt: now.Time, FirstConnectedAt: now, LastConnectedAt: now, DisconnectedAt: disconnectedAt,
+	}))
 }
 
 func (w acpLaunchWorkspace) lifecycle(state database.WorkspaceAgentLifecycleState) {
@@ -213,7 +212,9 @@ func TestForkACPLaunchRequest(t *testing.T) {
 		{name: "Stopped", status: http.StatusConflict, seed: func(w workspace) {
 			w.build(func(b dbfake.WorkspaceBuildBuilder) dbfake.WorkspaceBuildBuilder { return b.Succeeded() }, database.WorkspaceTransitionStop)
 		}, want: "does not run. Start it"},
-		{name: "Disconnected", status: http.StatusConflict, seed: func(w workspace) { w.connected(false) }, want: "not connected (disconnected). Wait until it connects"},
+		{name: "Disconnected", status: http.StatusConflict, seed: func(w workspace) {
+			w.connection(sql.NullTime{Time: dbtime.Now().Add(time.Second), Valid: true})
+		}, want: "not connected (disconnected). Wait until it connects"},
 		{name: "StartupScripts", status: http.StatusConflict, seed: func(w workspace) { w.lifecycle(database.WorkspaceAgentLifecycleStateStarting) }, want: "startup scripts of the workspace still run. Wait"},
 		{name: "ShuttingDown", status: http.StatusConflict, seed: func(w workspace) { w.lifecycle(database.WorkspaceAgentLifecycleStateShuttingDown) }, want: "shutting down. Start it"},
 		{name: "NoContext", status: http.StatusConflict, seed: func(w workspace) {}, want: "not reported its ACP agents yet. Wait"},
@@ -247,6 +248,7 @@ func TestForkACPLaunchRequest(t *testing.T) {
 			if tc.status == 0 {
 				tc.status = http.StatusBadRequest
 			}
+			require.Error(t, err, tc.name)
 			sdkErr := coderdtest.SDKError(t, err)
 			require.Equal(t, tc.status, sdkErr.StatusCode(), tc.name)
 			require.Contains(t, sdkErr.Message+" "+sdkErr.Detail, tc.want, tc.name)
