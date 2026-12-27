@@ -565,6 +565,9 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 			job.DescendantsRunning = false
 		}
 		if job != nil {
+			if job.missingDir != "" {
+				notes = append(notes, scrubSecretAnswers(job.missingDir, secretAnswers))
+			}
 			notes = append(notes, job.notes(result, starter.facts.firstNote, func(name string) string {
 				return forkCLIToolRef(st.prepared, name)
 			})...)
@@ -760,6 +763,9 @@ type forkCLIBashJob struct {
 	// legacy is set when the agent reported no shell: it is from before
 	// #723, ran the command with sh and kept no log.
 	legacy bool
+	// missingDir is the notice of the agent that the chat's directory does
+	// not exist, set only for a call whose result has no output to show it.
+	missingDir string
 }
 
 const (
@@ -1041,15 +1047,16 @@ func (r *forkCLIScriptStarter) result(ctx context.Context, conn workspacesdk.Age
 	if id == "" {
 		return nil
 	}
+	job := &forkCLIBashJob{ProcessID: id, Shell: shell}
 	if observed == nil && shell != "" {
 		readCtx, cancel := context.WithTimeout(ctx, forkCLIScriptJobReadTimeout)
 		resp, err := conn.ProcessOutput(readCtx, id, nil)
 		cancel()
 		if err == nil {
 			observed = &resp.ForkProcessJob
+			job.missingDir = forkclitool.FindMissingDirNotice(resp.Output)
 		}
 	}
-	job := &forkCLIBashJob{ProcessID: id, Shell: shell}
 	if observed != nil {
 		job.observed = true
 		if job.Shell == "" {

@@ -28,7 +28,8 @@ The line leaves out the uncommitted changes when `uncommitted_changes` is 0.
 
 The child works in its worktree.
 A system message before its prompt names the worktree and the branch, and tells the child to make and commit every change there.
-`execute` without a `workdir` runs in the worktree.
+`bash`, and `execute` without a `workdir`, run in the worktree.
+When the worktree doesn't exist any more, `bash` runs in the child's scratch directory and says so, as [Where a script starts](../cli-tools.md#where-a-script-starts) describes, and `execute` fails with an error that names the worktree.
 A relative `workdir` of `execute`, and a relative path of `read_file`, `write_file`, `edit_files`, `attach_file`, or `view_image`, resolves against the worktree.
 A caller-supplied `view_image` is not bound, so a custom agent's tool policy still sees it as one.
 An absolute path or an absolute `workdir` still reaches the rest of the workspace.

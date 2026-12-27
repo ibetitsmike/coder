@@ -164,7 +164,7 @@ func (api *API) forkStartBridged(ctx context.Context, logger slog.Logger, r *htt
 			_ = ln.Close()
 		}
 		claim.Finish(ctx, http.StatusInternalServerError, codersdk.Response{Message: "Failed to start process.", Detail: err.Error()})
-		forkWriteStarted(ctx, logger, ws, forkclitool.BridgedStarted{Error: forkclitool.NewError(forkclitool.ErrorInternal, "failed to start process")})
+		forkWriteStarted(ctx, logger, ws, forkclitool.BridgedStarted{Error: forkclitool.NewError(forkclitool.ErrorInternal, forkStartRefusal(err))})
 		return false
 	}
 	api.forkProcessStarted(proc, chatID)
