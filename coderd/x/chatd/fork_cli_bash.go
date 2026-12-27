@@ -451,15 +451,16 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	if !ok {
 		return fantasy.NewTextErrorResponse("the bash call has no tool call ID")
 	}
+	refuse := st.begin(id)
 	if st.prepared.forkBinding == nil {
-		return fantasy.NewTextErrorResponse("the workspace is not available")
+		return refuse("the workspace is not available")
 	}
 	binding, err := st.prepared.forkBinding(ctx)
 	if err != nil {
-		return fantasy.NewTextErrorResponse(err.Error())
+		return refuse(err.Error())
 	}
 	if binding.conn == nil {
-		return fantasy.NewTextErrorResponse("the workspace is not available")
+		return refuse("the workspace is not available")
 	}
 	if st.fence.Err() != nil {
 		return fantasy.NewTextErrorResponse("the turn moved to another worker")
@@ -467,7 +468,7 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 
 	secrets, secretAnswers, err := st.secretAnswers(ctx)
 	if err != nil {
-		return fantasy.NewTextErrorResponse(err.Error())
+		return refuse(err.Error())
 	}
 	journal, ctx, cancel := st.journal(ctx, binding, id, call.ID)
 	defer cancel()
@@ -481,6 +482,7 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 		dispatcher: st.dispatcher(binding, id, call.ID),
 		ttl:        forkCLIScriptTTL(input),
 		journal:    journal,
+		take:       func() (func(), bool) { return st.s.server.forkCLIUnsent.take(id) },
 	}
 	starter.limits = forkCLIScriptLimits(st.turn.script.Limits, starter.ttl)
 	conn := forkCLIScriptConn{AgentConn: binding.conn, starter: starter}
@@ -492,7 +494,7 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 		ForkModelEnv:        st.s.server.forkCommandModelEnv(st.prepared.StageModel),
 	}))
 	if err != nil {
-		return fantasy.NewTextErrorResponse(err.Error())
+		return refuse(err.Error())
 	}
 	if secrets {
 		// The command gets the values as an execute call does, bridged or
@@ -513,6 +515,9 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	resp, err := execute.Run(withSecretScriptRoute(ctx, nil), fantasy.ToolCall{ID: call.ID, Name: chattool.ExecuteToolName, Input: string(view)})
 	if err != nil {
 		resp = fantasy.NewTextErrorResponse(err.Error())
+	}
+	if starter.unknown != nil {
+		resp = forkCLIUnknownResult(starter.unknown)
 	}
 	bridge, unbridged := starter.bridge, starter.unbridged
 	var report forkCLIBridgeReport
@@ -553,7 +558,7 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 		switch {
 		case unbridged != forkCLIBridged:
 			notes = append(notes, unbridged.note())
-		case bridge != nil && bridge.Replayed():
+		case starter.replayed:
 			notes = append(notes, forkCLIScriptReplayedNote)
 		case bridge != nil && !bridge.Bridged():
 			notes = append(notes, forkCLIScriptNoBridgeNote)
@@ -894,10 +899,18 @@ type forkCLIScriptStarter struct {
 	// journal claims the script's calls. It is nil when the step does not
 	// journal them.
 	journal *forkCLIJournalScope
+	// take is forkCLIUnsentCalls.take of the bash call.
+	take func() (giveBack func(), ok bool)
 
 	mu      sync.Mutex
 	started bool
-	bridge  *forkCLIBridge
+	// sent is set while the agent may have a start of this call.
+	sent   bool
+	bridge *forkCLIBridge
+	// replayed is set when the process came from an earlier start, and
+	// unknown when nobody can say whether an earlier start ran.
+	replayed bool
+	unknown  error
 	// unbridged is why the process started without the bridge.
 	unbridged forkCLIUnbridged
 	// processID and shell are the ID of the started process and the shell
@@ -914,11 +927,12 @@ type forkCLIScriptStarter struct {
 // start starts the process. An agent that cannot bridge gets the process
 // without tool access, but only when that is the answer to the first
 // start, and the step remembers it for the connection, and the server for
-// the agent run when the binding names one. After an error that
-// leaves the start unknown it tries again with the same tool call ID, so
-// the agent either starts the process or reports the earlier start, and it
-// never starts the process another way. A refusal is not tried again: the
-// agent started nothing. A start the agent could not parse is the one
+// the agent run when the binding names one. A dial that fails sent
+// nothing and is tried again. A call that may have been sent before, by an
+// earlier attempt or by a start whose answer was lost, is never sent again:
+// takeOver looks its process up, because an agent that restarted in between
+// forgot the call and would run the command twice. A refusal is not tried
+// again: the agent started nothing. A start the agent could not parse is the one
 // exception: it steps down a start level, as forkCLIStartLevel says. An
 // agent of another bridge version refuses with a typed version_mismatch
 // before it claims the tool call ID, so it counts as an agent that cannot
@@ -932,8 +946,18 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 		return workspacesdk.StartProcessResponse{}, xerrors.New("the bash call already started its process")
 	}
 	r.started = true
-	if u, ok := r.facts.unbridged(); ok {
-		r.unbridged = u
+	u, unbridged := r.facts.unbridged()
+	r.unbridged = u
+	giveBack, ok := r.take()
+	if !ok {
+		return r.takeOver(conn)
+	}
+	defer func() {
+		if !r.sent {
+			giveBack()
+		}
+	}()
+	if unbridged {
 		return r.startPlain(ctx, conn, req)
 	}
 	bridged, ok := conn.(workspacesdk.ForkBridgedConn)
@@ -949,7 +973,7 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 	level := r.facts.level()
 	for attempt := 0; ; {
 		bridge, err := startForkCLIBridge(r.ctx, startCtx, forkCLIBridgeRequest{
-			Conn:       bridged,
+			Conn:       forkCLISendingConn{ForkBridgedConn: bridged, sent: &r.sent},
 			Dispatcher: r.dispatcher,
 			Process:    level.apply(req),
 			TTL:        r.ttl,
@@ -957,13 +981,18 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 			Journal:    r.journal,
 		})
 		if err == nil {
-			r.bridge = bridge
+			r.bridge, r.replayed = bridge, bridge.Replayed()
 			r.processID, r.shell = bridge.ProcessID(), bridge.Shell()
 			return workspacesdk.StartProcessResponse{ID: bridge.ProcessID(), Started: true, Shell: bridge.Shell()}, nil
 		}
 		// An agent that could not parse the start started nothing, so a
 		// start with fewer features is not a second attempt.
 		var unread *forkCLIBridgeUnreadError
+		var refusal *forkclitool.Error
+		refused := errors.Is(err, errForkCLIBridgeUnsupported) || errors.Is(err, errForkCLIBridgeJournal) || errors.As(err, &refusal)
+		if refused {
+			r.sent = false
+		}
 		if errors.As(err, &unread) && level+1 < forkCLIStartLevels && startCtx.Err() == nil {
 			level++
 			r.facts.rememberLevel(level)
@@ -971,14 +1000,15 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 				slog.F("process_id", r.dispatcher.Scope.ProcessID), slog.F("level", int(level)), slog.Error(err))
 			continue
 		}
-		var refusal *forkclitool.Error
 		switch {
 		case errors.Is(err, errForkCLIBridgeUnsupported) && attempt == 0:
 			r.unbridged = forkCLIUnbridgedOf(err)
 			r.facts.rememberUnbridged(r.unbridged)
 			return r.startPlain(ctx, conn, req)
-		case errors.Is(err, errForkCLIBridgeUnsupported), errors.Is(err, errForkCLIBridgeJournal), errors.As(err, &refusal),
-			startCtx.Err() != nil, attempt+1 >= forkCLIScriptStartAttempts:
+		case r.sent:
+			r.dispatcher.Logger.Debug(r.ctx, "lost the answer to a bridged start", slog.F("process_id", r.dispatcher.Scope.ProcessID), slog.Error(err))
+			return r.takeOver(conn)
+		case refused, startCtx.Err() != nil, attempt+1 >= forkCLIScriptStartAttempts:
 			return workspacesdk.StartProcessResponse{}, err
 		}
 		attempt++
@@ -988,13 +1018,21 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 }
 
 // startPlain starts the process without the bridge, with bash as the
-// shell. An agent from before #723 ignores the shell and reports none.
+// shell. An agent from before #723 ignores the shell and reports none. A
+// start that the agent answered with an error started nothing.
 func (r *forkCLIScriptStarter) startPlain(ctx context.Context, conn workspacesdk.AgentConn, req workspacesdk.StartProcessRequest) (workspacesdk.StartProcessResponse, error) {
+	r.sent = true
 	resp, err := conn.StartProcess(ctx, forkCLIStartShell.apply(req))
 	if err == nil {
 		r.processID, r.shell = resp.ID, resp.Shell
+		return resp, nil
 	}
-	return resp, err
+	var sdkErr *codersdk.Error
+	if errors.As(err, &sdkErr) {
+		r.sent = false
+		return resp, err
+	}
+	return r.takeOver(conn)
 }
 
 // observe records the job an output read of process id reported.

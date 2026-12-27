@@ -81,13 +81,13 @@ func TestForkCLIScriptWorktree(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
 		h := harness(t, isolated, f.server.experiments)
-		h.agent.loseFirst = true
+		h.agent.dial = func(attempt int) error { return []error{forkCLIScriptDialStatus(500), nil}[attempt] }
 
 		result := forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), uuid.New(), call))
 
 		require.True(t, result.Success)
 		require.Equal(t, 2, h.agent.counts().dials)
-		require.Equal(t, []string{dir, dir}, bridgedDirs(ctx, t, h, 2))
+		require.Equal(t, []string{dir}, bridgedDirs(ctx, t, h, 1))
 	})
 
 	t.Run("ReplayedCall", func(t *testing.T) {
@@ -97,11 +97,12 @@ func TestForkCLIScriptWorktree(t *testing.T) {
 		id := uuid.New()
 
 		forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), id, call))
-		result := forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), id, call))
+		again := h.attempt(ctx, chatWorkerTaskStartInput{GenerationAttempt: 2}, call)
+		result := forkCLIScriptExecuteResult(t, h.run(again, id, call))
 
 		require.True(t, result.Success)
 		require.Equal(t, map[string]int{id.String(): 1}, h.agent.counts().launched)
-		require.Equal(t, []string{dir, dir}, bridgedDirs(ctx, t, h, 2))
+		require.Equal(t, []string{dir}, bridgedDirs(ctx, t, h, 1))
 	})
 
 	t.Run("AgentWithoutBridge", func(t *testing.T) {

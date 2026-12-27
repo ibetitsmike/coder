@@ -1025,7 +1025,7 @@ func TestForkCLIE2EReplay(t *testing.T) {
 	call := forkCLIBashCall(forkCLIShellJSON(t, command))
 	id := uuid.New()
 	first := forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), id, call))
-	stepCtx := h.step(ctx, call)
+	stepCtx := h.attempt(ctx, chatWorkerTaskStartInput{GenerationAttempt: 2}, call)
 	second := forkCLIScriptExecuteResult(t, h.run(stepCtx, id, call))
 
 	require.True(t, first.Success)
