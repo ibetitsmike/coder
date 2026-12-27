@@ -217,6 +217,30 @@ describe.each([user, admin])("$name", ({ page, label, path, key, off, on }) => {
 	});
 });
 
+it("loads the setting of the administrator again with Retry of the user", async () => {
+	const { get, loads, queryClient } = render(user.page);
+	await screen.findByRole("switch", { name: user.label });
+	const answer = get.getMockImplementation();
+	get.mockImplementation(async (...args) => {
+		if (args[0] === admin.path) {
+			throw new Error("offline");
+		}
+		return answer?.(...args);
+	});
+	await act(() => queryClient.resetQueries({ queryKey: admin.key }));
+	expect(queryClient.getQueryState(admin.key)?.status).toBe("error");
+	expect(queryClient.getQueryData(user.key)).toEqual(user.off);
+	const before = loads(admin.path);
+
+	get.mockImplementation(async (...args) => answer?.(...args));
+	await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+
+	await waitFor(() =>
+		expect(queryClient.getQueryData(admin.key)).toEqual(admin.off),
+	);
+	expect(loads(admin.path)).toBe(before + 1);
+});
+
 it("lets the user turn it off while it has no effect", async () => {
 	const { put } = render(user.page, {
 		experiments: ["fork-workspace-reuse"],
