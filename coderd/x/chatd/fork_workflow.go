@@ -1390,7 +1390,7 @@ func (r *workflowRun) waitStep(ctx context.Context, step *workflowStep) error {
 			continue
 		}
 		if statusErr, ok := errors.AsType[*subagentStatusError](err); ok {
-			r.failStep(ctx, step, "the child chat failed: "+statusErr.reason)
+			r.failStep(ctx, step, "the child chat failed: "+r.p.stepFailureReason(statusErr))
 			return nil
 		}
 		if err != nil {

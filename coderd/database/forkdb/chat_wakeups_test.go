@@ -82,6 +82,41 @@ func TestListDueChatWakeups(t *testing.T) {
 	require.Equal(t, []uuid.UUID{next.ID}, upcoming)
 }
 
+// The wake-ups of a chat in the safety pause are not due while the server holds
+// such pauses. A workflow step and a chat with another error are never held.
+func TestListDueChatWakeupsSafetyPause(t *testing.T) {
+	t.Parallel()
+	db, _, sqlDB := dbtestutil.NewDBWithSQLDB(t)
+	fdb := mustFrom(t, db)
+	ctx := testutil.Context(t, testutil.WaitShort)
+	now := dbtime.Now()
+	names := map[uuid.UUID]string{}
+	add := func(name, kind, labels string, parent, archived bool) {
+		chat := wakeupTestChat(t, db)
+		_, err := sqlDB.ExecContext(ctx, `UPDATE chats SET status = 'error', last_error = jsonb_build_object('kind', $2::text), labels = $3::jsonb,
+			parent_chat_id = CASE WHEN $4 THEN id END, archived = $5 WHERE id = $1`, chat.ID, kind, labels, parent, archived)
+		require.NoError(t, err)
+		names[insertDelayWakeup(ctx, t, fdb, chat, forkdb.ChatWakeupStatusActive, now.Add(-time.Minute)).ID] = name
+	}
+	const step = `{"coder_workflow_run": "run"}`
+	add("root", "safety_pause", "{}", false, false)
+	add("child", "safety_pause", "{}", true, false)
+	add("root with the label", "safety_pause", step, false, false)
+	add("step", "safety_pause", step, true, false)
+	add("archived", "safety_pause", "{}", false, true)
+	add("other error", "generic", "{}", false, false)
+	list := func(hold bool) (due []string) {
+		rows, err := fdb.ListDueChatWakeups(ctx, forkdb.ListDueChatWakeupsParams{Now: now, LimitCount: 10, HoldSafetyPauses: hold})
+		require.NoError(t, err)
+		for _, row := range rows {
+			due = append(due, names[row.ChatWakeup.ID])
+		}
+		return due
+	}
+	require.ElementsMatch(t, []string{"step", "archived", "other error"}, list(true))
+	require.Len(t, list(false), len(names), "without the experiment nothing changes")
+}
+
 // An events wake-up before its expiry is due as soon as a child it watches
 // is done, before its run time.
 func TestListDueChatWakeupsReadyEvents(t *testing.T) {

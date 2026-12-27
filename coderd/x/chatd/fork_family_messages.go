@@ -44,6 +44,7 @@ type messageFamilyChatArgs struct {
 // subagent tool results.
 type familyMessageResult struct {
 	ChatID string `json:"chat_id"`
+	Notice string `json:"notice,omitempty"`
 	Queued bool   `json:"queued,omitempty"`
 	Status string `json:"status"`
 	Title  string `json:"title"`
@@ -77,6 +78,7 @@ func (p *Server) familyMessageTools(chat database.Chat) []fantasy.AgentTool {
 			}
 			return toolJSONResponse(familyMessageResult{
 				ChatID: target.ID.String(),
+				Notice: p.safetyPauseNotice(target),
 				Queued: queued,
 				Status: string(target.Status),
 				Title:  target.Title,

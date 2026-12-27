@@ -556,7 +556,7 @@ func (p *Server) deliverEventsWakeup(ctx context.Context, fdb forkdb.Store, chat
 				if !cutOff {
 					next = &wakeupDelivery{
 						text:  wakeup.Prompt,
-						event: fmt.Sprintf("Child agent %q (%s) is done with status %s.", child.Title, child.ID, child.Status),
+						event: p.childDoneText(child),
 						watch: &watch,
 						done:  true,
 					}
