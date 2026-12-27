@@ -550,6 +550,7 @@ stateDiagram-v2
     W --> W: SetProject
 
     E0 --> R0: SendMessage
+    E0 --> E1: SendMessage / held by the safety pause
     E0 --> R0: EditMessage
     E0 --> R0: RequestCompaction
     E0 --> W: ClearContext
@@ -558,6 +559,7 @@ stateDiagram-v2
     E0 --> E0: SetProject
 
     E1 --> R1: SendMessage(queue)
+    E1 --> E1: SendMessage / held by the safety pause
     E1 --> R0: SendMessage(steer) / promoted last queued
     E1 --> R1: SendMessage(steer) / queue still non-empty
     E1 --> R1P: SendMessage / new head under edit
@@ -577,6 +579,7 @@ stateDiagram-v2
 
     E1P --> E1P: SendMessage(queue)
     E1P --> R1P: SendMessage(steer)
+    E1P --> E1P: SendMessage / held by the safety pause
     E1P --> E1P: SetProject
     E1P --> R0: EditMessage
     E1P --> R1P: RequestCompaction
@@ -1029,7 +1032,7 @@ With fork-chat-wakeups on, a message whose single part is a text part starting w
 For `busy_behavior=queue`, `SendMessage(m, queue)` supports:
 
 - `W -> SendMessage(m, queue) -> R0`
-- `E0 -> SendMessage(m, queue) -> R0`
+- `E0 -> SendMessage(m, queue) -> R0` (or `E1` when the [safety pause](#safety-pause) holds `m`)
 - `E1 -> SendMessage(m, queue) -> R1` (or `R1P` when the message behind the promoted head is under edit): this appends `m` to the end of the queue, promotes every `steer` message, or the current queue head if there are none, and clears the error. The scenario where this happens is:
   - the user queued some messages
   - the chat ran into an error and stopped, for example because of an unretriable problem with the LLM provider
@@ -1047,6 +1050,8 @@ For `busy_behavior=queue`, `SendMessage(m, queue)` supports:
 - `P -> SendMessage(m, queue) -> P`
 
 For `busy_behavior=steer`, `SendMessage(m, steer)` supports the same input states as `queue`, with the same output states except from `E1`, `E1P`, `R1P`, `I1P`, `A1P`, and `P`. From `E1`, it inserts the queued `steer` messages and then `m` into history, keeps `queue` messages queued, and clears the error: `E1 -> SendMessage(m, steer) -> R0` if no queued messages remain, or `R1` if `queue` messages remain (or `R1P` when the first of them is under edit). `E1P` and `P` take the same path and reach `R1P`. From the busy states, it stores `m` in the `steer` lane. From `R1P`, `I1P`, and `A1P`, `m` becomes the queue head, so the chat lands in `R1`, `I1`, and `A1`. When the message under edit is a `steer` message, `m` waits behind it, and the chat keeps its state.
+
+In the [safety pause](#safety-pause), a message that the user did not send is held: with either `busy_behavior`, it goes into its lane, nothing is promoted and `last_error` stays, so `E0` becomes `E1`, and `E1` and `E1P` stay.
 
 Other input states are not supported.
 
@@ -1204,6 +1209,10 @@ This endpoint uses `ClearContext`:
 - `E0 -> ClearContext -> W`
 
 No other input states are supported: generating chats and chats with queued messages get a conflict error, and archived chats are rejected. Unlike `/compact`, there is no worker round-trip and no model call: the endpoint builds the boundary triplet itself and commits it synchronously inside the API transaction. The transcript is preserved; only future prompts stop seeing pre-clear history. Clearing from an error state clears `last_error`, so a context-overflowed chat gets an instant recovery path that discards the oversized history instead of summarizing it. The prompt-assembly query needs no changes because the clear boundary reuses the compressed model-only anchor shape produced by compaction. Boundary detection (`latestContextBoundaryIndex`) recognizes both `chat_summarized` and `chat_cleared` boundaries, so clear and compaction never reach across each other's boundary. If no active model-visible non-system message follows the latest boundary, the transaction rolls back with a "nothing to clear" conflict, so an empty or already-cleared chat never gains a duplicate boundary. The endpoint is owner-only for symmetry with `/compact`. The web UI surfaces it as the `/clear` slash command.
+
+### Safety pause
+
+With fork-runaway-guard on, a chat is paused when its status is `error` and the kind of its `last_error` is `safety_pause` (`fork_safety_pause.go`). Only the user can continue it. The API stamps every request as the user's, so the API key decides who sent it. A key counts as the user's when it is from a login in the browser or with `coder login`, or when it is an OAuth2 key of an app that has only the redirect URIs of our two mobile apps. API tokens, the keys of workspaces and plugins, keys of an unknown type and requests without a key do not count. This stops accidents, not an attacker. A message, an answer to an open question, an edit, "send now" and a clear of the user end the pause. Every other message waits in the queue, and the response has a warning that says why. An edit, "send now" and a clear that the user did not send get 409, and `/compact` gets 409 for everyone. A row in `chatd.chat_safety_pauses` only holds the details of a pause: the rule, the tool name, the counts and how it ended. The status and `last_error` decide. Workflow steps are never held, because the user cannot message them. With the experiment off, a paused chat behaves like after any other error.
 
 ### `POST /api/v2/chats/{chat}/workspace-files`
 
