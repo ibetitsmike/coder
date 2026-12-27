@@ -439,6 +439,7 @@ Removing the held answer brings the panel back.
 While you edit an earlier message, the panel is read-only, and **Submit** is hidden.
 The panel keeps your draft, so you can submit it after the edit if the question is still open.
 A newer question replaces an earlier unanswered one, and the earlier question shows as closed.
+Clearing the context with `/clear` also closes the question. Compacting it with `/compact` doesn't.
 
 The panel shows one question at a time, and each answer has a number.
 While the form has focus, press a number to pick that answer, except in the custom-answer field.
