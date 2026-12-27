@@ -818,6 +818,20 @@ func (mr *MockStoreMockRecorder) DeleteUserSavedWorkflowByName(ctx, arg any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteUserSavedWorkflowByName", reflect.TypeOf((*MockStore)(nil).DeleteUserSavedWorkflowByName), ctx, arg)
 }
 
+// EndChatSafetyPause mocks base method.
+func (m *MockStore) EndChatSafetyPause(ctx context.Context, arg forkdb.EndChatSafetyPauseParams) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EndChatSafetyPause", ctx, arg)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// EndChatSafetyPause indicates an expected call of EndChatSafetyPause.
+func (mr *MockStoreMockRecorder) EndChatSafetyPause(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EndChatSafetyPause", reflect.TypeOf((*MockStore)(nil).EndChatSafetyPause), ctx, arg)
+}
+
 // EnsureChatRecallCursors mocks base method.
 func (m *MockStore) EnsureChatRecallCursors(ctx context.Context, now time.Time) (int64, error) {
 	m.ctrl.T.Helper()
@@ -2191,6 +2205,20 @@ func (m *MockStore) InsertChatRecallChunk(ctx context.Context, arg forkdb.Insert
 func (mr *MockStoreMockRecorder) InsertChatRecallChunk(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertChatRecallChunk", reflect.TypeOf((*MockStore)(nil).InsertChatRecallChunk), ctx, arg)
+}
+
+// InsertChatSafetyPause mocks base method.
+func (m *MockStore) InsertChatSafetyPause(ctx context.Context, arg forkdb.InsertChatSafetyPauseParams) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InsertChatSafetyPause", ctx, arg)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// InsertChatSafetyPause indicates an expected call of InsertChatSafetyPause.
+func (mr *MockStoreMockRecorder) InsertChatSafetyPause(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertChatSafetyPause", reflect.TypeOf((*MockStore)(nil).InsertChatSafetyPause), ctx, arg)
 }
 
 // InsertChatSecretAnswer mocks base method.

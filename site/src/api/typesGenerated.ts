@@ -3211,6 +3211,7 @@ export type ChatErrorKind =
 	| "overloaded"
 	| "provider_disabled"
 	| "rate_limit"
+	| "safety_pause"
 	| "stream_silence_timeout"
 	| "timeout"
 	| "usage_limit";
@@ -3226,6 +3227,7 @@ export const ChatErrorKinds: ChatErrorKind[] = [
 	"overloaded",
 	"provider_disabled",
 	"rate_limit",
+	"safety_pause",
 	"stream_silence_timeout",
 	"timeout",
 	"usage_limit",

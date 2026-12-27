@@ -2325,6 +2325,7 @@ var AllChatErrorKinds = []ChatErrorKind{
 	ChatErrorKindContentFilter,
 	ChatErrorKindHookDispatchFailed,
 	ChatErrorKindHookDenied,
+	ChatErrorKindSafetyPause,
 }
 
 // ChatError represents a terminal chat error in persisted chat state or the

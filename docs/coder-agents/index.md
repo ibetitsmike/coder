@@ -407,7 +407,7 @@ With the `fork-chat-activity` experiment, the chat list and the chat API return 
 - `active_subagents`: the child agents at any depth that are not done. An idle child counts while it waits for an event of its own, such as the end of a background command.
 - `background_commands`: the running commands that the chat waits for with `wait_for_events`, which needs the `fork-chat-wakeups` experiment. A command that no one waits for, such as a dev server, doesn't count.
 - `unanswered_questions`: the child agents that wait for your answer.
-- `waits_for_answer`: whether the chat itself waits for your answer to its question or to its request to use a workspace. A question that a root chat asks without stopping doesn't count.
+- `waits_for_answer`: whether the chat itself waits for your answer to its question or to its request to use a workspace. A question outside plan mode counts until you answer or skip it, clear the context, or edit a message before it. An ordinary message doesn't close it.
 - `working`: whether a child agent or one of these commands runs now.
 - `active`: whether the chat itself counts in `active_subagents` of the chats above it.
 
@@ -439,6 +439,7 @@ Removing the held answer brings the panel back.
 While you edit an earlier message, the panel is read-only, and **Submit** is hidden.
 The panel keeps your draft, so you can submit it after the edit if the question is still open.
 A newer question replaces an earlier unanswered one, and the earlier question shows as closed.
+Clearing the context with `/clear` also closes the question. Compacting it with `/compact` doesn't.
 
 The panel shows one question at a time, and each answer has a number.
 While the form has focus, press a number to pick that answer, except in the custom-answer field.

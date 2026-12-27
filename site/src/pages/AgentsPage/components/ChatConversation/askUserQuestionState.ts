@@ -14,12 +14,15 @@ import type { MergedTool, ParsedMessageEntry } from "./types";
 export type AskUserQuestionState = {
 	/** Compare by identity: a provider can reuse an older call's ID. */
 	latestTool: MergedTool | undefined;
-	/** Set only by delivered messages, never by queued ones. */
+	/**
+	 * Set only by delivered messages, never by queued ones. Also set, without a
+	 * response text, when a context boundary closes the question.
+	 */
 	isLatestAnswered: boolean;
 	/** Values keep the prefix line of answers that name their call. */
 	responseTextByTool: ReadonlyMap<MergedTool, string>;
 	/**
-	 * The latest question while it is async and has no delivered answer. A
+	 * The latest question while it is async and not answered or closed. A
 	 * queued answer leaves it open because the queue can drop the answer
 	 * before delivery.
 	 */
@@ -55,7 +58,9 @@ const isQueuedBeforeCall = (
 /**
  * A blocking question is answered by the next user message that does not
  * answer another call; an async one only by a message whose first line
- * names its call.
+ * names its call. As on the server, clearing the context closes both kinds,
+ * and a compaction closes only a blocking one, because it can run while the
+ * agent works on.
  */
 export const deriveAskUserQuestionState = (
 	parsedMessages: readonly ParsedMessageEntry[],
@@ -85,6 +90,16 @@ export const deriveAskUserQuestionState = (
 			pendingBlockingTool = isAsyncAskUserQuestionResult(tool.result)
 				? undefined
 				: tool;
+		}
+		for (const tool of parsed.tools) {
+			if (
+				tool.status === "completed" &&
+				(tool.name === "chat_cleared" ||
+					(tool.name === "chat_summarized" && pendingBlockingTool))
+			) {
+				isLatestAnswered = true;
+				pendingBlockingTool = undefined;
+			}
 		}
 		if (message.role !== "user") {
 			continue;
@@ -135,7 +150,7 @@ export const deriveAskUserQuestionState = (
 	const openAsyncQuestion =
 		latestTool &&
 		isAsyncAskUserQuestionResult(latestTool.result) &&
-		!responseTextByTool.has(latestTool)
+		!isLatestAnswered
 			? latestTool
 			: undefined;
 

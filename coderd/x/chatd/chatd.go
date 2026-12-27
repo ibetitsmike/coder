@@ -532,6 +532,8 @@ type SendMessageResult struct {
 	// chatprompt.DefaultChatTitle. The send already persisted the
 	// fallback title, so callers only schedule the async title upgrade.
 	FirstUserTurn bool
+	// ForkWarnings says why a paused chat holds the message in its queue.
+	ForkWarnings []string
 }
 
 // EditMessageOptions controls user message edits via soft-delete and re-insert.

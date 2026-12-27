@@ -592,6 +592,8 @@ type SendMessageInput struct {
 
 	Message      Message
 	BusyBehavior BusyBehavior
+	// ForkHold keeps the message in the queue of a chat in error.
+	ForkHold bool
 	// MaxQueueSize is the maximum number of messages that can be queued
 	// in the chat. It must be positive when the send can make the queue
 	// longer.
@@ -649,6 +651,9 @@ func (tx *Tx) SendMessage(input SendMessageInput) (SendMessageResult, error) {
 	}
 	if err := LinkFiles(tx.ctx, tx.store, tx.chatID, input.FileIDs, input.MaxFileLinks); err != nil {
 		return SendMessageResult{}, err
+	}
+	if input.ForkHold {
+		return tx.forkHoldMessage(chat, queuedCount, input)
 	}
 	switch from {
 	case StateW, StateE0:
@@ -922,6 +927,9 @@ func (tx *Tx) EditMessage(input EditMessageInput) (EditMessageResult, error) {
 	if err != nil {
 		return EditMessageResult{}, xerrors.Errorf("insert edit suffix messages: %w", err)
 	}
+	if err := tx.forkRetireQuestionsSince(target.CreatedAt); err != nil {
+		return EditMessageResult{}, err
+	}
 
 	deletedQueuedIDs, err := tx.clearQueue()
 	if err != nil {
@@ -1028,6 +1036,9 @@ func (tx *Tx) ClearContext(input ClearContextInput) (ClearContextResult, error) 
 	inserted, err := tx.insertMessages(input.Messages)
 	if err != nil {
 		return ClearContextResult{}, xerrors.Errorf("insert clear boundary messages: %w", err)
+	}
+	if err := tx.forkRetireQuestionsSince(time.Time{}); err != nil {
+		return ClearContextResult{}, err
 	}
 	updated, err := tx.applyExecutionState(executionStateUpdate{
 		Status:                   database.ChatStatusWaiting,

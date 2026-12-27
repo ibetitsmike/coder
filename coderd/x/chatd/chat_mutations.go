@@ -137,7 +137,8 @@ func (p *Server) SendMessage(
 		result           SendMessageResult
 		promotedQueuedAt time.Time
 	)
-	refreshed, err := p.updateChat(ctx, opts.ChatID, func(tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
+	safety := p.newSafetyGate(ctx)
+	refreshed, err := safety.updateChat(ctx, opts.ChatID, safetySend, func(tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
 		if opts.BeforeSend != nil {
 			if err := opts.BeforeSend(store, snapshot); err != nil {
 				return err
@@ -209,7 +210,8 @@ func (p *Server) SendMessage(
 			// transition reads the chat itself.
 			Snapshot:     nil,
 			Message:      message,
-			BusyBehavior: busyBehaviorToChatState(busyBehavior),
+			BusyBehavior: safety.busyBehavior(busyBehaviorToChatState(busyBehavior)),
+			ForkHold:     safety.hold(),
 			MaxQueueSize: p.chatLimits.MaxQueuedMessagesPerChat,
 			FileIDs:      chatprompt.FileIDs(contentParts),
 			MaxFileLinks: p.chatLimits.MaxAttachmentsPerChat,
@@ -267,6 +269,7 @@ func (p *Server) SendMessage(
 	}
 
 	result.Chat = refreshed
+	result.ForkWarnings = safety.warnings()
 	if result.FirstUserTurn && result.Chat.Title != chatprompt.DefaultChatTitle {
 		p.publishChatPubsubEvent(result.Chat, codersdk.ChatWatchEventKindTitleChange, nil)
 	}
@@ -379,7 +382,7 @@ func (p *Server) EditMessage(
 		result    EditMessageResult
 		editedMsg database.ChatMessage
 	)
-	refreshed, err := p.updateChat(ctx, opts.ChatID, func(tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
+	refreshed, err := p.newSafetyGate(ctx).updateChat(ctx, opts.ChatID, safetyEdit, func(tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
 		lockedChat := snapshot.Chat
 		if lockedChat.Archived {
 			return ErrChatArchived
@@ -744,7 +747,7 @@ func (p *Server) PromoteQueued(
 	}
 
 	var promotedQueuedAt time.Time
-	refreshed, err := p.updateChat(ctx, opts.ChatID, func(tx *chatstate.Tx, _ database.Store, snapshot *chatstate.ChatSnapshot) error {
+	refreshed, err := p.newSafetyGate(ctx).updateChat(ctx, opts.ChatID, safetyPromote, func(tx *chatstate.Tx, _ database.Store, snapshot *chatstate.ChatSnapshot) error {
 		if snapshot.Chat.Archived {
 			return ErrChatArchived
 		}
@@ -953,7 +956,7 @@ func (p *Server) CompactChat(
 		return chat, xerrors.New("chat_id is required")
 	}
 
-	refreshed, err := p.updateChat(ctx, chat.ID, func(tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
+	refreshed, err := p.newSafetyGate(ctx).updateChat(ctx, chat.ID, safetyCompact, func(tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
 		if snapshot.Chat.Archived {
 			return ErrChatArchived
 		}
@@ -1000,7 +1003,7 @@ func (p *Server) ClearChat(
 		return chat, xerrors.New("chat_id is required")
 	}
 
-	refreshed, err := p.updateChat(ctx, chat.ID, func(tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
+	refreshed, err := p.newSafetyGate(ctx).updateChat(ctx, chat.ID, safetyClear, func(tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
 		if snapshot.Chat.Archived {
 			return ErrChatArchived
 		}
