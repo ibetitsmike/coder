@@ -15,12 +15,14 @@ import type {
 	ChatWorkspaceReuseSettings,
 } from "#/api/typesGenerated";
 
+/** Query key for the setting of the deployment. */
 export const chatWorkspaceReusePolicyKey = [
 	"chats",
 	"fork-workspace-reuse",
 	"policy",
 ] as const;
 
+/** Query key for the choice of the signed-in user. */
 export const chatWorkspaceReuseSettingsKey = [
 	"chats",
 	"fork-workspace-reuse",
@@ -41,8 +43,7 @@ export const chatWorkspaceReuseSettings = () =>
 		queryFn: ({ signal }) => getChatWorkspaceReuseSettings(signal),
 	});
 
-// The server returns no body, so the request is the confirmed value. It stays
-// when a later refetch fails.
+// The confirmed value stays when a later refetch fails.
 const storeConfirmed = async <T>(
 	queryClient: QueryClient,
 	queryKey: QueryKey,
@@ -53,6 +54,10 @@ const storeConfirmed = async <T>(
 	queryClient.setQueryData<T>(queryKey, confirmed);
 };
 
+/**
+ * Replaces the setting of the deployment. The server returns no body, so the
+ * cache takes the value that was sent once the server confirms it.
+ */
 export const updateChatWorkspaceReusePolicy = (queryClient: QueryClient) =>
 	mutationOptions({
 		mutationFn: putPolicy,
@@ -60,6 +65,10 @@ export const updateChatWorkspaceReusePolicy = (queryClient: QueryClient) =>
 			storeConfirmed(queryClient, chatWorkspaceReusePolicyKey, req),
 	});
 
+/**
+ * Replaces the choice of the signed-in user. The server returns no body, so the
+ * cache takes the value that was sent once the server confirms it.
+ */
 export const updateChatWorkspaceReuseSettings = (queryClient: QueryClient) =>
 	mutationOptions({
 		mutationFn: putSettings,

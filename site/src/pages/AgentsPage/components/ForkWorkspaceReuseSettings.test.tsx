@@ -22,6 +22,12 @@ import {
 	MockEntitlements,
 } from "#/testHelpers/entities";
 import {
+	MockWorkspaceReuseOff,
+	MockWorkspaceReuseOn,
+	MockWorkspaceReusePolicyOff,
+	MockWorkspaceReusePolicyOn,
+} from "#/testHelpers/forkWorkspaceReuse";
+import {
 	createPreferenceSeededQueryClient,
 	renderComponent,
 } from "#/testHelpers/renderHelpers";
@@ -46,7 +52,8 @@ const user = {
 	label: "Use my workspaces without asking",
 	path: "/api/v2/chats/fork/config/user-workspace-reuse",
 	key: chatWorkspaceReuseSettingsKey,
-	value: (on: boolean) => ({ skip_confirmation: on }),
+	off: MockWorkspaceReuseOff,
+	on: MockWorkspaceReuseOn,
 };
 
 const admin = {
@@ -74,7 +81,8 @@ const admin = {
 	label: "Always ask before a chat uses an existing workspace",
 	path: "/api/v2/chats/fork/config/workspace-reuse",
 	key: chatWorkspaceReusePolicyKey,
-	value: (on: boolean) => ({ require_confirmation: on }),
+	off: MockWorkspaceReusePolicyOff,
+	on: MockWorkspaceReusePolicyOn,
 };
 
 const render = (
@@ -85,8 +93,8 @@ const render = (
 	}: { experiments?: Experiment[]; saved?: Record<string, unknown> } = {},
 ) => {
 	const values: Record<string, unknown> = {
-		[user.path]: user.value(false),
-		[admin.path]: admin.value(false),
+		[user.path]: user.off,
+		[admin.path]: admin.off,
 		...saved,
 	};
 	const get = vi
@@ -126,26 +134,24 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-describe.each([user, admin])("$name", ({ page, label, path, key, value }) => {
+describe.each([user, admin])("$name", ({ page, label, path, key, off, on }) => {
 	it("shows the confirmed value, also when the next refresh fails", async () => {
 		const { get, put, queryClient } = render(page);
 		await click(label);
-		await waitFor(() =>
-			expect(queryClient.getQueryData(key)).toEqual(value(true)),
-		);
+		await waitFor(() => expect(queryClient.getQueryData(key)).toEqual(on));
 
 		get.mockRejectedValue(new Error("offline"));
 		await act(() => queryClient.invalidateQueries({ queryKey: key }));
 		expect(queryClient.getQueryState(key)).toMatchObject({
 			status: "error",
-			data: value(true),
+			data: on,
 		});
 
 		// The switch is on, so a click turns it off.
 		await click(label);
 		expect(put.mock.calls).toEqual([
-			[path, value(true)],
-			[path, value(false)],
+			[path, on],
+			[path, off],
 		]);
 	});
 
@@ -157,12 +163,10 @@ describe.each([user, admin])("$name", ({ page, label, path, key, value }) => {
 		void queryClient.invalidateQueries({ queryKey: key });
 
 		await click(label);
-		await waitFor(() =>
-			expect(queryClient.getQueryData(key)).toEqual(value(true)),
-		);
-		await act(async () => older.resolve({ data: value(false) }));
+		await waitFor(() => expect(queryClient.getQueryData(key)).toEqual(on));
+		await act(async () => older.resolve({ data: off }));
 
-		expect(queryClient.getQueryData(key)).toEqual(value(true));
+		expect(queryClient.getQueryData(key)).toEqual(on);
 	});
 
 	it("keeps the old value when a save fails", async () => {
@@ -173,10 +177,10 @@ describe.each([user, admin])("$name", ({ page, label, path, key, value }) => {
 		await waitFor(() => expect(queryClient.isMutating()).toBe(0));
 		await click(label);
 
-		expect(queryClient.getQueryData(key)).toEqual(value(false));
+		expect(queryClient.getQueryData(key)).toEqual(off);
 		expect(put.mock.calls).toEqual([
-			[path, value(true)],
-			[path, value(true)],
+			[path, on],
+			[path, on],
 		]);
 	});
 
@@ -201,9 +205,7 @@ describe.each([user, admin])("$name", ({ page, label, path, key, value }) => {
 		get.mockImplementation(async (...args) => answer?.(...args));
 		await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
 
-		await waitFor(() =>
-			expect(queryClient.getQueryData(key)).toEqual(value(false)),
-		);
+		await waitFor(() => expect(queryClient.getQueryData(key)).toEqual(off));
 		expect(loads(path)).toBe(before + 1);
 	});
 
@@ -219,14 +221,14 @@ it("lets the user turn it off while it has no effect", async () => {
 	const { put } = render(user.page, {
 		experiments: ["fork-workspace-reuse"],
 		saved: {
-			[user.path]: user.value(true),
-			[admin.path]: admin.value(true),
+			[user.path]: user.on,
+			[admin.path]: admin.on,
 		},
 	});
 
 	await click(user.label);
 
-	expect(put.mock.calls).toEqual([[user.path, user.value(false)]]);
+	expect(put.mock.calls).toEqual([[user.path, user.off]]);
 });
 
 it("shares the setting of the administrator with the switch of the user", async () => {
@@ -244,15 +246,15 @@ it("shares the setting of the administrator with the switch of the user", async 
 
 	await click(admin.label);
 	await waitFor(() =>
-		expect(queryClient.getQueryData(admin.key)).toEqual(admin.value(true)),
+		expect(queryClient.getQueryData(admin.key)).toEqual(admin.on),
 	);
 	await click(user.label);
 	await waitFor(() =>
-		expect(queryClient.getQueryData(user.key)).toEqual(user.value(true)),
+		expect(queryClient.getQueryData(user.key)).toEqual(user.on),
 	);
 
 	// Both switches read one cached setting, so neither needs a page reload.
 	expect(policyReaders()).toBe(2);
 	expect(loads(admin.path)).toBe(1);
-	expect(queryClient.getQueryData(admin.key)).toEqual(admin.value(true));
+	expect(queryClient.getQueryData(admin.key)).toEqual(admin.on);
 });
