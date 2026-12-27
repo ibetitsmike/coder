@@ -186,8 +186,8 @@ func TestForkChatActivity(t *testing.T) {
 }
 
 // TestForkChatActivityWatch checks that every watch socket of the owner gets
-// the new values when a command of a busy chat exits and when its wake-up is
-// canceled.
+// the new values when a command of a busy chat exits, when its wake-up is
+// canceled, and when the chat is archived, which ends its other wake-up.
 func TestForkChatActivityWatch(t *testing.T) {
 	t.Parallel()
 
@@ -203,15 +203,16 @@ func TestForkChatActivityWatch(t *testing.T) {
 		OrganizationID: user.OrganizationID, OwnerID: user.UserID,
 		LastModelConfigID: createChatModel(t, client).ID, Status: database.ChatStatusRunning,
 	})
-	wakeup := insertForkChatWakeup(t, db, chat, func(p *forkdb.InsertChatWakeupParams) {
-		p.Kind, p.IntervalSeconds, p.ExpiresAt = forkdb.ChatWakeupKindEvents, sql.NullInt32{}, p.NextRunAt
-	})
 	fdb, err := forkdb.From(db)
 	require.NoError(t, err)
-	for i, process := range map[int32]string{0: "exits", 1: "runs"} {
+	var wakeup forkdb.ChatWakeup
+	for _, process := range []string{"exits", "stays", "runs"} {
+		wakeup = insertForkChatWakeup(t, db, chat, func(p *forkdb.InsertChatWakeupParams) {
+			p.Kind, p.IntervalSeconds, p.ExpiresAt = forkdb.ChatWakeupKindEvents, sql.NullInt32{}, p.NextRunAt
+		})
 		_, err := fdb.InsertChatWakeupWatch(ctx, forkdb.InsertChatWakeupWatchParams{
 			ID: uuid.New(), WakeupID: wakeup.ID, Kind: forkdb.ChatWakeupWatchKindProcess, Spec: json.RawMessage(`{}`), CreatedAt: dbtime.Now(),
-			Ordinal: i, AgentID: uuid.NullUUID{UUID: workspace.Agents[0].ID, Valid: true}, ProcessID: sql.NullString{String: process, Valid: true},
+			AgentID: uuid.NullUUID{UUID: workspace.Agents[0].ID, Valid: true}, ProcessID: sql.NullString{String: process, Valid: true},
 		})
 		require.NoError(t, err)
 	}
@@ -245,11 +246,19 @@ func TestForkChatActivityWatch(t *testing.T) {
 		}},
 	})
 	require.NoError(t, err)
-	requireActivity(codersdk.ForkChatActivity{BackgroundCommands: 1, Working: true})
+	requireActivity(codersdk.ForkChatActivity{BackgroundCommands: 2, Working: true})
 
 	_, err = client.UpdateChatWakeup(ctx, chat.ID, wakeup.ID, codersdk.UpdateChatWakeupRequest{Status: codersdk.ChatWakeupStatusCanceled})
 	require.NoError(t, err)
-	requireActivity(codersdk.ForkChatActivity{})
+	requireActivity(codersdk.ForkChatActivity{BackgroundCommands: 1, Working: true})
+
+	//nolint:gocritic // Only an idle chat can be archived.
+	_, err = db.UpdateChatStatus(dbauthz.AsSystemRestricted(ctx), database.UpdateChatStatusParams{ID: chat.ID, Status: database.ChatStatusWaiting})
+	require.NoError(t, err)
+	for _, archived := range []bool{true, false} {
+		require.NoError(t, client.UpdateChat(ctx, chat.ID, codersdk.UpdateChatRequest{Archived: &archived}))
+		requireActivity(codersdk.ForkChatActivity{})
+	}
 }
 
 // TestForkChatActivityOwnQuestion checks that the workspace request of a root

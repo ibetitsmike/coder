@@ -14,10 +14,13 @@ type ActivityEntry = {
 	/** The server's read time of the last event. */
 	readAt?: string;
 };
+/** The last known activity of each chat, by chat ID. */
 export type ActivityEntries = Readonly<Record<string, ActivityEntry>>;
 
+/** The key of the cache entry that holds the ActivityEntries. */
 export const forkChatActivitiesKey = ["chats", "fork-activity"] as const;
 
+/** Reads the last known activity of a chat from the cache, without a request. */
 export const forkChatActivity = (chatId: string) =>
 	queryOptions<ActivityEntries, Error, ForkChatActivity | undefined>({
 		queryKey: forkChatActivitiesKey,
@@ -26,10 +29,12 @@ export const forkChatActivity = (chatId: string) =>
 		select: (entries) => entries[chatId]?.activity,
 	});
 
+/** Returns the root chats, each followed by its descendants. */
 export const withDescendants = (roots: readonly Chat[]) =>
 	roots.flatMap((root) => [root, ...(root.children ?? [])]);
 
 let lastOrder = 0;
+/** Returns the next number in the order of events and request starts. */
 export const nextForkChatActivityOrder = () => ++lastOrder;
 
 /** Stores the values, except where isOutdated says that the entry is newer. */

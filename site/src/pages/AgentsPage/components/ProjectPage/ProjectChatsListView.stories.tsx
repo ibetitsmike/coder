@@ -5,7 +5,7 @@ import { chatCostTreeKey } from "#/api/queries/chats";
 import type { Chat } from "#/api/typesGenerated";
 import {
 	MockChat,
-	MockForkChatActivityNone,
+	MockForkChatActivityMixed,
 	mockChatCost,
 } from "#/testHelpers/chatEntities";
 import {
@@ -114,11 +114,7 @@ export const ForkActivity: Story = {
 	args: {
 		chats: chats.map((chat) => ({
 			...chat,
-			fork_activity: {
-				...MockForkChatActivityNone,
-				active_subagents: 2,
-				waits_for_answer: true,
-			},
+			fork_activity: MockForkChatActivityMixed,
 		})),
 	},
 };

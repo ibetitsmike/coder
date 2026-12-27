@@ -4,7 +4,10 @@ import { reactRouterParameters } from "storybook-addon-remix-react-router";
 import { API } from "#/api/api";
 import { CHAT_SEARCH_LIMIT } from "#/api/queries/chats";
 import type { Chat } from "#/api/typesGenerated";
-import { MockChat, MockForkChatActivityNone } from "#/testHelpers/chatEntities";
+import {
+	MockChat,
+	MockForkChatActivityCommand,
+} from "#/testHelpers/chatEntities";
 import { ChatSearchDialog } from "./ChatSearchDialog";
 
 const mockDiffStatus: NonNullable<Chat["diff_status"]> = {
@@ -135,7 +138,7 @@ export const ForkActivity: Story = {
 	args: {
 		recentChats: mockChats.map((chat) => ({
 			...chat,
-			fork_activity: { ...MockForkChatActivityNone, background_commands: 1 },
+			fork_activity: MockForkChatActivityCommand,
 		})),
 	},
 };

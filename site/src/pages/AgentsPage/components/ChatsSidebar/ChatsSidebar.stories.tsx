@@ -32,7 +32,12 @@ import type { Chat } from "#/api/typesGenerated";
 import {
 	MockChat,
 	MockChatDiffStatus,
+	MockForkChatActivityCommand,
+	MockForkChatActivityMixed,
 	MockForkChatActivityNone,
+	MockForkChatActivityQuestion,
+	MockForkChatActivitySubagent,
+	MockForkChatActivityWaitsForAnswer,
 } from "#/testHelpers/chatEntities";
 import {
 	MockChatProject,
@@ -862,104 +867,149 @@ export const NestedSubagentFamilyAtCapacity: Story = {
 	},
 };
 
-const forkActivityStory = (
-	overrides: Partial<Chat>,
-	activity: Partial<TypesGen.ForkChatActivity> = {
-		active_subagents: 2,
-		background_commands: 1,
-		unanswered_questions: 3,
-		working: true,
-	},
-): Story => ({
+const mockForkActivityChat: Chat = {
+	...MockChat,
+	id: "fork-activity",
+	title: "Release the server",
+	last_turn_summary: "Started the release checks",
+	last_model_config_id: defaultModelConfigs[0].id,
+	created_at: oneWeekAgo,
+	updated_at: oneWeekAgo,
+	fork_activity: MockForkChatActivityMixed,
+};
+
+const mockForkActivityChild: Chat = {
+	...mockForkActivityChat,
+	id: "nested-child",
+	title: "Coordinator agent",
+	parent_chat_id: "nested-root",
+	root_chat_id: "nested-root",
+	fork_activity: MockForkChatActivitySubagent,
+};
+
+const mockForkActivityGrandchild: Chat = {
+	...mockForkActivityChild,
+	id: "nested-grandchild",
+	title: "Worker agent",
+	parent_chat_id: "nested-child",
+	fork_activity: MockForkChatActivityCommand,
+};
+
+export const ForkActivityWorkingSubagent: Story = {
 	args: {
 		chats: [
-			buildChat({
-				id: "fork-activity",
-				title: "Release the server",
-				last_turn_summary: "Started the release checks",
-				fork_activity: { ...MockForkChatActivityNone, ...activity },
-				...overrides,
-			}),
+			{ ...mockForkActivityChat, fork_activity: MockForkChatActivitySubagent },
 		],
 	},
-});
+};
 
-export const ForkActivityWorkingSubagent = forkActivityStory(
-	{},
-	{ active_subagents: 1, working: true },
-);
+export const ForkActivityOnlyUserAnswer: Story = {
+	args: {
+		chats: [
+			{ ...mockForkActivityChat, fork_activity: MockForkChatActivityQuestion },
+		],
+	},
+};
 
-export const ForkActivityOnlyUserAnswer = forkActivityStory(
-	{},
-	{ unanswered_questions: 1 },
-);
+export const ForkActivityOnlyCommand: Story = {
+	args: {
+		chats: [
+			{ ...mockForkActivityChat, fork_activity: MockForkChatActivityCommand },
+		],
+	},
+};
 
-export const ForkActivityOnlyCommand = forkActivityStory(
-	{},
-	{ background_commands: 1, working: true },
-);
-
-export const ForkActivityMixed = forkActivityStory({});
+export const ForkActivityMixed: Story = {
+	args: { chats: [mockForkActivityChat] },
+};
 
 export const ForkActivityNestedChild: Story = {
-	...NestedSubagentFamily,
 	args: {
-		chats: NestedSubagentFamily.args?.chats?.map((root) => ({
-			...root,
-			fork_activity: { ...MockForkChatActivityNone, active_subagents: 2 },
-			children: root.children?.map((child) => ({
-				...child,
-				status: "waiting",
-				fork_activity: { ...MockForkChatActivityNone, background_commands: 2 },
-			})),
-		})),
+		chats: [
+			{
+				...mockForkActivityChat,
+				id: "nested-root",
+				fork_activity: MockForkChatActivitySubagent,
+				children: [mockForkActivityGrandchild, mockForkActivityChild],
+			},
+		],
 	},
+	parameters: NestedSubagentFamily.parameters,
 };
 
-export const ForkActivityOwnRequest = forkActivityStory(
-	{},
-	{ waits_for_answer: true },
-);
+export const ForkActivityOwnRequest: Story = {
+	args: {
+		chats: [
+			{
+				...mockForkActivityChat,
+				fork_activity: MockForkChatActivityWaitsForAnswer,
+			},
+		],
+	},
+};
 
 export const ForkActivityChildAsks: Story = {
-	...NestedSubagentFamily,
 	args: {
-		chats: NestedSubagentFamily.args?.chats?.map((root) => ({
-			...root,
-			fork_activity: { ...MockForkChatActivityNone, unanswered_questions: 1 },
-			children: root.children?.map((child) => ({
-				...child,
-				status: "waiting",
-				fork_activity:
-					child.id === "nested-grandchild"
-						? { ...MockForkChatActivityNone, waits_for_answer: true }
-						: { ...MockForkChatActivityNone, unanswered_questions: 1 },
-			})),
-		})),
+		chats: [
+			{
+				...mockForkActivityChat,
+				id: "nested-root",
+				fork_activity: MockForkChatActivityQuestion,
+				children: [
+					{
+						...mockForkActivityGrandchild,
+						fork_activity: MockForkChatActivityWaitsForAnswer,
+					},
+					{
+						...mockForkActivityChild,
+						fork_activity: MockForkChatActivityQuestion,
+					},
+				],
+			},
+		],
+	},
+	parameters: NestedSubagentFamily.parameters,
+};
+
+export const ForkActivityNothingLeft: Story = {
+	args: {
+		chats: [
+			{ ...mockForkActivityChat, fork_activity: MockForkChatActivityNone },
+		],
 	},
 };
 
-export const ForkActivityNothingLeft = forkActivityStory({}, {});
-
-export const ForkActivityRunning = forkActivityStory({ status: "running" });
-
-export const ForkActivityError = forkActivityStory({
-	status: "error",
-	last_error: { message: "The model is overloaded", retryable: false },
-});
-
-export const ForkActivityUnread = forkActivityStory({ has_unread: true });
-
-export const ForkActivityNarrow: Story = {
-	...forkActivityStory({
-		title: "Release the server and update every client that depends on it",
-	}),
-	decorators: [(Story) => <div className="h-screen w-60">{Story()}</div>],
+export const ForkActivityRunning: Story = {
+	args: { chats: [{ ...mockForkActivityChat, status: "running" }] },
 };
 
-export const ForkActivityExperimentOff = forkActivityStory({
-	fork_activity: undefined,
-});
+export const ForkActivityError: Story = {
+	args: {
+		chats: [
+			{
+				...mockForkActivityChat,
+				status: "error",
+				last_error: { message: "The model is overloaded", retryable: false },
+			},
+		],
+	},
+};
+
+export const ForkActivityUnread: Story = {
+	args: { chats: [{ ...mockForkActivityChat, has_unread: true }] },
+};
+
+export const ForkActivityNarrow: Story = {
+	args: {
+		chats: [
+			{
+				...mockForkActivityChat,
+				title: "Release the server and update every client that depends on it",
+			},
+		],
+	},
+	decorators: [(Story) => <div className="h-screen w-60">{Story()}</div>],
+};
 
 // Use a fixed offset so the value always falls in the "Today" bucket
 // without embedding a literal date that drifts across calendar days.

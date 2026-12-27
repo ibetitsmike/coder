@@ -11,7 +11,9 @@ import type * as TypesGen from "#/api/typesGenerated";
 import {
 	MockChat,
 	MockChatDiffStatus,
+	MockForkChatActivityMixed,
 	MockForkChatActivityNone,
+	MockForkChatActivityWaitsForAnswer,
 } from "#/testHelpers/chatEntities";
 import {
 	MockChatProject,
@@ -857,13 +859,7 @@ export const ArchivedWithUnarchive: Story = {
 const mockWaitingChat: TypesGen.Chat = {
 	...MockChat,
 	title: "Release the server and update every client that depends on it",
-	fork_activity: {
-		active_subagents: 2,
-		background_commands: 1,
-		unanswered_questions: 0,
-		waits_for_answer: false,
-		working: true,
-	},
+	fork_activity: { ...MockForkChatActivityMixed, unanswered_questions: 0 },
 };
 
 export const ForkActivityMixed: Story = { args: { chat: mockWaitingChat } };
@@ -872,7 +868,7 @@ export const ForkActivityWaitsForAnswer: Story = {
 	args: {
 		chat: {
 			...MockChat,
-			fork_activity: { ...MockForkChatActivityNone, waits_for_answer: true },
+			fork_activity: MockForkChatActivityWaitsForAnswer,
 		},
 	},
 };
