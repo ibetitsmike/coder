@@ -34626,6 +34626,10 @@ const docTemplate = `{
         "codersdk.ForkChatActivity": {
             "type": "object",
             "properties": {
+                "active": {
+                    "description": "Active is true while this chat counts in ActiveSubagents of the chats\nabove it. An idle chat that waits only for a pull request is active,\nalthough it has no count of its own.",
+                    "type": "boolean"
+                },
                 "active_subagents": {
                     "description": "ActiveSubagents counts the unarchived descendants, at any depth, that\nare running, interrupting, requires_action or paused, or idle while\nthey wait for an event, such as the exit of a background command.",
                     "type": "integer",
