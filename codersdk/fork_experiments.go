@@ -216,7 +216,7 @@ const ExperimentForkChatStoredFiles Experiment = "fork-chat-stored-files"
 const ExperimentForkWorkspaceReuse Experiment = "fork-workspace-reuse"
 
 // ExperimentForkRunawayGuard limits how many chats agents and automations
-// create in an hour.
+// create in an hour, and counts repeated tool calls.
 const ExperimentForkRunawayGuard Experiment = "fork-runaway-guard"
 
 // forkExperimentDisplayNames names the fork experiments whose title-cased

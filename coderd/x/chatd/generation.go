@@ -555,6 +555,7 @@ func (s *taskStarter) StartGeneration(ctx context.Context, input chatWorkerTaskS
 		}
 		var turnCtx context.Context
 		turnCtx, input.TurnToken = input.TurnSpan.Ensure(ctx, input.TaskID, chat, turnTriggerTime(chat, messages))
+		input.TurnSpan.forkObserveRunaway(turnCtx, s.server.runawayGuard, input.TurnToken, chat.ID, messages)
 		var again bool
 		input, again, err = s.runGenerationStep(turnCtx, machine, input, chat, messages)
 		if again {
