@@ -38,6 +38,9 @@ func TestForkChatWorkspaceReuseSettings(t *testing.T) {
 	check(admin, true, false)
 	require.NoError(t, member.UpdateChatWorkspaceReuseSettings(ctx, codersdk.ChatWorkspaceReuseSettings{}))
 	check(member, true, false)
+	// Turning it off again writes the default, which must replace the stored value.
+	require.NoError(t, admin.UpdateChatWorkspaceReusePolicy(ctx, codersdk.ChatWorkspaceReusePolicy{}))
+	check(member, false, false)
 
 	off := coderdtest.New(t, nil)
 	coderdtest.CreateFirstUser(t, off)
