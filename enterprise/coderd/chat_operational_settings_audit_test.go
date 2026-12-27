@@ -44,7 +44,7 @@ func newChatOperationalSettingsAuditFixture(t *testing.T) chatOperationalSetting
 	t.Helper()
 
 	values := coderdtest.DeploymentValues(t)
-	values.Experiments = []string{string(codersdk.ExperimentForkChatStoredFiles)}
+	values.Experiments = []string{string(codersdk.ExperimentForkChatStoredFiles), string(codersdk.ExperimentForkWorkspaceReuse)}
 	db, ps := dbtestutil.NewDB(t)
 	auditor := entaudit.NewAuditor(db, entaudit.DefaultFilter, backends.NewPostgres(db, true))
 	ownerClient, _ := coderdenttest.New(t, &coderdenttest.Options{
@@ -215,6 +215,17 @@ func TestChatOperationalSettingsAudit(t *testing.T) {
 					return err
 				}
 				return client.UpdateForkChatStoredFilesConfig(ctx, codersdk.ForkChatStoredFilesConfig{MaxBytes: maxBytes})
+			},
+		},
+		{
+			name:             "ForkWorkspaceReuse",
+			key:              "agents_workspace_reuse_require_confirmation",
+			diffField:        "fork_workspace_reuse_require_confirmation",
+			oldValue:         "false",
+			newValue:         "true",
+			effectiveDefault: "false",
+			write: func(ctx context.Context, client *codersdk.ExperimentalClient, value string) error {
+				return client.UpdateChatWorkspaceReusePolicy(ctx, codersdk.ChatWorkspaceReusePolicy{RequireConfirmation: value == "true"})
 			},
 		},
 	}

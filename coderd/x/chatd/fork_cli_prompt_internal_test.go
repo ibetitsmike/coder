@@ -47,7 +47,7 @@ var forkCLIGuidanceCommand = regexp.MustCompile("`(coder tool [^`]*)`")
 func TestForkCLIPromptGuidance(t *testing.T) {
 	t.Parallel()
 	f := newAgentDefinitionsFixture(t,
-		codersdk.Experiments{codersdk.ExperimentForkAgentDefinitions, codersdk.ExperimentForkWorkflows},
+		codersdk.Experiments{codersdk.ExperimentForkAgentDefinitions, codersdk.ExperimentForkWorkflows, codersdk.ExperimentForkWorkspaceReuse},
 		func(database.ChatModelConfig) map[string]string { return nil },
 		withInternalTestServerTransportFactory(&aibridgeTestFactory{}))
 	ctx := chatdTestContext(t)

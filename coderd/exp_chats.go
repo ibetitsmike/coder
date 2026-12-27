@@ -632,6 +632,7 @@ func (api *API) listChats(rw http.ResponseWriter, r *http.Request) {
 	sdkChats := db2sdk.ChatRowsWithChildren(chatRows, childRows, diffStatusesByChatID)
 	api.enrichChatsWithMissingAgentIDs(ctx, sdkChats)
 	api.fillForkChatAgentTypes(ctx, sdkChats)
+	api.fillForkChatActivity(ctx, sdkChats)
 	httpapi.Write(ctx, rw, http.StatusOK, sdkChats)
 }
 
@@ -1936,6 +1937,7 @@ func (api *API) getChat(rw http.ResponseWriter, r *http.Request) {
 	enriched := []codersdk.Chat{sdkChat}
 	api.repairChatAgentIDs(ctx, enriched)
 	api.fillForkChatAgentTypes(ctx, enriched)
+	api.fillForkChatActivity(ctx, enriched)
 	sdkChat = enriched[0]
 
 	httpapi.Write(ctx, rw, http.StatusOK, sdkChat)
@@ -6049,7 +6051,8 @@ func (s chatOperationalSetting) defaultValue() string {
 	case chatOperationalSettingWorkspaceTTL:
 		return "0s"
 	case chatOperationalSettingDebugLoggingAllowUsers,
-		chatOperationalSettingPersonalModelOverridesEnabled:
+		chatOperationalSettingPersonalModelOverridesEnabled,
+		forkChatOperationalSettingWorkspaceReuseRequireConfirmation:
 		return "false"
 	case forkChatOperationalSettingStoredFileMaxBytes:
 		return strconv.Itoa(codersdk.DefaultForkChatStoredFileMaxBytes)
@@ -6075,6 +6078,8 @@ func (s chatOperationalSetting) auditValue(value string, id uuid.UUID) database.
 		settings.PersonalModelOverridesEnabled = value
 	case forkChatOperationalSettingStoredFileMaxBytes:
 		settings.ForkStoredFileMaxBytes = value
+	case forkChatOperationalSettingWorkspaceReuseRequireConfirmation:
+		settings.ForkWorkspaceReuseRequireConfirmation = value
 	default:
 		panic(fmt.Sprintf("unknown chat operational setting %q", s))
 	}

@@ -452,6 +452,11 @@ func (f forkQueryMetricsStore) DeleteChatSubagentMessagesBefore(ctx context.Cont
 	return f.s.DeleteChatSubagentMessagesBefore(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetChatActivityByChatIDs(ctx context.Context, chatIDs []uuid.UUID) ([]forkdb.GetChatActivityByChatIDsRow, error) {
+	defer f.observe(ctx, "GetChatActivityByChatIDs", time.Now())
+	return f.s.GetChatActivityByChatIDs(ctx, chatIDs)
+}
+
 func (f forkQueryMetricsStore) GetChatSubagentTypesByChatIDs(ctx context.Context, chatIDs []uuid.UUID) ([]forkdb.GetChatSubagentTypesByChatIDsRow, error) {
 	defer f.observe(ctx, "GetChatSubagentTypesByChatIDs", time.Now())
 	return f.s.GetChatSubagentTypesByChatIDs(ctx, chatIDs)
@@ -1145,6 +1150,16 @@ func (f forkQueryMetricsStore) UpsertChatUserModelPreference(ctx context.Context
 func (f forkQueryMetricsStore) DeleteChatUserModelPreference(ctx context.Context, arg forkdb.DeleteChatUserModelPreferenceParams) error {
 	defer f.observe(ctx, "DeleteChatUserModelPreference", time.Now())
 	return f.s.DeleteChatUserModelPreference(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, userID uuid.UUID) (bool, error) {
+	defer f.observe(ctx, "GetUserChatWorkspaceReuseSkipConfirmation", time.Now())
+	return f.s.GetUserChatWorkspaceReuseSkipConfirmation(ctx, userID)
+}
+
+func (f forkQueryMetricsStore) UpsertUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, arg forkdb.UpsertUserChatWorkspaceReuseSkipConfirmationParams) error {
+	defer f.observe(ctx, "UpsertUserChatWorkspaceReuseSkipConfirmation", time.Now())
+	return f.s.UpsertUserChatWorkspaceReuseSkipConfirmation(ctx, arg)
 }
 
 func (f forkQueryMetricsStore) InsertSandboxOperation(ctx context.Context, arg forkdb.InsertSandboxOperationParams) (forkdb.SandboxOperation, error) {

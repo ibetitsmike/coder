@@ -150,6 +150,12 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().GetChatSubagentTypesByChatIDs(gomock.Any(), ids).Return(rows, nil).AnyTimes()
 			check.Args(ids).Asserts(rbac.ResourceSystem, policy.ActionRead).Returns(rows)
 		},
+		"GetChatActivityByChatIDs": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			rows := []forkdb.GetChatActivityByChatIDsRow{testutil.Fake(t, faker, forkdb.GetChatActivityByChatIDsRow{})}
+			ids := []uuid.UUID{rows[0].ChatID}
+			fdb.EXPECT().GetChatActivityByChatIDs(gomock.Any(), ids).Return(rows, nil).AnyTimes()
+			check.Args(ids).Asserts(rbac.ResourceSystem, policy.ActionRead).Returns(rows)
+		},
 		"GetChatSubagentsByParentChatID": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			subs := []forkdb.ChatSubagent{testutil.Fake(t, faker, forkdb.ChatSubagent{})}
@@ -942,6 +948,19 @@ func TestForkQuerier(t *testing.T) {
 			db.EXPECT().GetUserByID(gomock.Any(), u.ID).Return(u, nil).AnyTimes()
 			fdb.EXPECT().DeleteChatUserModelPreference(gomock.Any(), arg).Return(nil).AnyTimes()
 			check.Args(arg).Asserts(u, policy.ActionUpdatePersonal, org, policy.ActionRead).Returns()
+		},
+		"GetUserChatWorkspaceReuseSkipConfirmation": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			u := testutil.Fake(t, faker, database.User{})
+			db.EXPECT().GetUserByID(gomock.Any(), u.ID).Return(u, nil).AnyTimes()
+			fdb.EXPECT().GetUserChatWorkspaceReuseSkipConfirmation(gomock.Any(), u.ID).Return(true, nil).AnyTimes()
+			check.Args(u.ID).Asserts(u, policy.ActionReadPersonal).Returns(true)
+		},
+		"UpsertUserChatWorkspaceReuseSkipConfirmation": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			u := testutil.Fake(t, faker, database.User{})
+			arg := forkdb.UpsertUserChatWorkspaceReuseSkipConfirmationParams{UserID: u.ID, SkipConfirmation: true}
+			db.EXPECT().GetUserByID(gomock.Any(), u.ID).Return(u, nil).AnyTimes()
+			fdb.EXPECT().UpsertUserChatWorkspaceReuseSkipConfirmation(gomock.Any(), arg).Return(nil).AnyTimes()
+			check.Args(arg).Asserts(u, policy.ActionUpdatePersonal).Returns()
 		},
 		"InsertSandboxOperation": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			ws := testutil.Fake(t, faker, database.Workspace{})

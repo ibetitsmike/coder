@@ -223,6 +223,12 @@ type Querier interface {
 	GetChatAPNsDevice(ctx context.Context, arg GetChatAPNsDeviceParams) (ChatApnsDevice, error)
 	// Lists the devices of a user, for a push.
 	GetChatAPNsDevicesByUserID(ctx context.Context, userID uuid.UUID) ([]ChatApnsDevice, error)
+	// Returns what each chat in @chat_ids waits for. A chat that waits for nothing
+	// has no row. background_commands counts the processes that an active wake-up
+	// of the chat watches and that did not end. waits_for_events is true with any
+	// undelivered watch of an active wake-up, as in chat_wakeup_ready_watches.
+	// asks_question is true while the user did not answer the chat's question.
+	GetChatActivityByChatIDs(ctx context.Context, chatIds []uuid.UUID) ([]GetChatActivityByChatIDsRow, error)
 	// GetChatClientPendingCall returns the pending row of an assistant message
 	// of the chat, and no row once the message is deleted.
 	GetChatClientPendingCall(ctx context.Context, arg GetChatClientPendingCallParams) (ChatClientPendingCall, error)
@@ -371,6 +377,9 @@ type Querier interface {
 	// cycle ever appears in the hierarchy.
 	GetSubagentCapacityCounts(ctx context.Context, arg GetSubagentCapacityCountsParams) ([]GetSubagentCapacityCountsRow, error)
 	GetUserAgentDefinitionByName(ctx context.Context, arg GetUserAgentDefinitionByNameParams) (AgentDefinition, error)
+	// Reports whether the user lets chats attach the user's own workspaces without
+	// a question. A user without a row did not choose that.
+	GetUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, userID uuid.UUID) (bool, error)
 	GetUserSavedWorkflowByName(ctx context.Context, arg GetUserSavedWorkflowByNameParams) (SavedWorkflow, error)
 	GetWorkflowRun(ctx context.Context, id uuid.UUID) (WorkflowRun, error)
 	// One row per run and step status of a chat, for the step_counts of the run
@@ -783,6 +792,7 @@ type Querier interface {
 	// Relinking an external identity to another user clears the active chat so
 	// replies never reach a chat the new user does not own.
 	UpsertPluginUserLink(ctx context.Context, arg UpsertPluginUserLinkParams) (PluginUserLink, error)
+	UpsertUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, arg UpsertUserChatWorkspaceReuseSkipConfirmationParams) error
 	// WriteChatNote replaces a note, or with append set adds content as a new
 	// line at its end. It creates a missing note only while the chat has fewer
 	// than max_notes notes, and returns no row when the chat is at the limit. The
