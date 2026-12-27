@@ -773,7 +773,7 @@ func historyHasStopAfterToolResult(messages []database.ChatMessage, stopAfterToo
 			if part.Type != codersdk.ChatMessagePartTypeToolResult || part.IsError {
 				continue
 			}
-			if _, ok := stopAfterTools[part.ToolName]; ok {
+			if _, ok := stopAfterTools[part.ToolName]; ok && !forkWorkspaceAttached(part.ToolName, part.Result) {
 				return true, nil
 			}
 		}
