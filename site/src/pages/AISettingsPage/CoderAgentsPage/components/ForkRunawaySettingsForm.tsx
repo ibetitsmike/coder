@@ -359,8 +359,9 @@ const RunawayForm: React.FC<RunawayFormProps> = ({
 				<div className="flex flex-col gap-6">
 					<p className="m-0 text-xs text-content-secondary">
 						The number of calls at which a hint or a pause comes, or would come
-						in Observe. The hint must be below the pause. If you set only one of them, your value
-						wins, and the default of the other one moves out of its way.
+						in Observe. The hint must be below the pause. If you set only one of
+						them, your value wins, and the default of the other one moves out of
+						its way.
 					</p>
 					{ruleGroups.map(({ legend, description, fields }) => (
 						<Fieldset key={legend} legend={legend} description={description}>
