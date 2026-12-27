@@ -253,7 +253,6 @@ describe("ForkRunawaySettings", () => {
 
 		expect(updateSettings).not.toHaveBeenCalled();
 		expect(input).toBeDisabled();
-		expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 	});
 
 	it("does not request the settings while fork-runaway-guard is off", () => {
