@@ -28173,7 +28173,7 @@ const docTemplate = `{
                     }
                 },
                 "fork_activity": {
-                    "description": "ForkActivity is the work below this chat that is not done. Absent means\nnot known, as always without the fork-chat-activity experiment.",
+                    "description": "ForkActivity is the work below this chat that is not done. Absent means\nnot known, as after a failed read and in every watch event: it must not\nclear a value that the client has. Zero counts mean that nothing is left.",
                     "allOf": [
                         {
                             "$ref": "#/definitions/codersdk.ForkChatActivity"
@@ -31588,6 +31588,18 @@ const docTemplate = `{
         "codersdk.ChatWatchForkChange": {
             "type": "object",
             "properties": {
+                "activity": {
+                    "description": "Activity is set for the activity facet: the values of the chats that\nchanged and of their ancestors. A chat that it does not name keeps the\nvalue that the client has.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/codersdk.ForkChatActivityUpdate"
+                    }
+                },
+                "activity_read_at": {
+                    "description": "ActivityReadAt is when the values of Activity were read. Events can\narrive out of order, so keep for each chat the value with the latest\ntime and drop an older one.",
+                    "type": "string",
+                    "format": "date-time"
+                },
                 "chat_id": {
                     "description": "ChatID is the chat whose state changed: the chat that asked the\nquestion, owns the wake-up or ran the workflow.",
                     "type": "string",
@@ -31617,13 +31629,15 @@ const docTemplate = `{
                 "questions",
                 "wakeups",
                 "workflows",
-                "workflow_logs"
+                "workflow_logs",
+                "activity"
             ],
             "x-enum-varnames": [
                 "ChatWatchForkFacetQuestions",
                 "ChatWatchForkFacetWakeups",
                 "ChatWatchForkFacetWorkflows",
-                "ChatWatchForkFacetWorkflowLogs"
+                "ChatWatchForkFacetWorkflowLogs",
+                "ChatWatchForkFacetActivity"
             ]
         },
         "codersdk.ChatWorkspaceChoice": {
@@ -34712,6 +34726,18 @@ const docTemplate = `{
                 "working": {
                     "description": "Working is true while a descendant is running or interrupting, or this\nchat or a descendant waits for a running command.",
                     "type": "boolean"
+                }
+            }
+        },
+        "codersdk.ForkChatActivityUpdate": {
+            "type": "object",
+            "properties": {
+                "activity": {
+                    "$ref": "#/definitions/codersdk.ForkChatActivity"
+                },
+                "chat_id": {
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         },

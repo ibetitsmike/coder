@@ -11,14 +11,17 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	agentproto "github.com/coder/coder/v2/agent/proto"
 	"github.com/coder/coder/v2/coderd/coderdtest"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
+	"github.com/coder/coder/v2/coderd/database/dbfake"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/agentsdk"
 	"github.com/coder/coder/v2/testutil"
 )
 
@@ -28,7 +31,7 @@ func TestForkChatActivity(t *testing.T) {
 	for name, enabled := range map[string]bool{"Enabled": true, "Disabled": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.Context(t, testutil.WaitLong)
+			ctx := testutil.Context(t, testutil.WaitSuperLong)
 			db, ps := dbtestutil.NewDB(t)
 			var children, descendants, queries atomic.Int64
 			admin, _ := newChatClientWithDatabase(t, withChatWorkerDisabled, func(o *coderdtest.Options) {
@@ -57,13 +60,14 @@ func TestForkChatActivity(t *testing.T) {
 				return chat
 			}
 			agentID := uuid.New()
-			watch := func(chat database.Chat) {
-				wakeup := insertForkChatWakeup(t, db, chat, func(p *forkdb.InsertChatWakeupParams) {
-					p.Kind, p.IntervalSeconds = forkdb.ChatWakeupKindEvents, sql.NullInt32{}
-					p.ExpiresAt = p.NextRunAt
+			eventsWakeup := func(chat database.Chat) forkdb.ChatWakeup {
+				return insertForkChatWakeup(t, db, chat, func(p *forkdb.InsertChatWakeupParams) {
+					p.Kind, p.IntervalSeconds, p.ExpiresAt = forkdb.ChatWakeupKindEvents, sql.NullInt32{}, p.NextRunAt
 				})
+			}
+			watch := func(chat database.Chat) {
 				_, err := fdb.InsertChatWakeupWatch(ctx, forkdb.InsertChatWakeupWatchParams{
-					ID: uuid.New(), WakeupID: wakeup.ID, Kind: forkdb.ChatWakeupWatchKindProcess, Spec: json.RawMessage(`{}`), CreatedAt: dbtime.Now(),
+					ID: uuid.New(), WakeupID: eventsWakeup(chat).ID, Kind: forkdb.ChatWakeupWatchKindProcess, Spec: json.RawMessage(`{}`), CreatedAt: dbtime.Now(),
 					AgentID: uuid.NullUUID{UUID: agentID, Valid: true}, ProcessID: sql.NullString{String: "p", Valid: true},
 				})
 				require.NoError(t, err)
@@ -87,6 +91,14 @@ func TestForkChatActivity(t *testing.T) {
 			ask(busyRoot) // The pending workspace request of a root changes no count.
 			// Only a command.
 			watch(newChat(owner.ID, nil, nil, idle, activity{BackgroundCommands: 1, Working: true}))
+			// Only a child that waits for a pull request, which is no work.
+			reviewRoot := newChat(owner.ID, nil, nil, idle, activity{ActiveSubagents: 1})
+			review := newChat(owner.ID, &reviewRoot, &reviewRoot, idle, activity{})
+			_, err = fdb.InsertChatWakeupWatch(ctx, forkdb.InsertChatWakeupWatchParams{
+				ID: uuid.New(), WakeupID: eventsWakeup(review).ID, Kind: forkdb.ChatWakeupWatchKindPullRequest, Spec: json.RawMessage(`{}`), CreatedAt: dbtime.Now(),
+				PullRequestUrl: sql.NullString{String: "https://github.com/o/r/pull/1", Valid: true},
+			})
+			require.NoError(t, err)
 			// Only a question.
 			askedRoot := newChat(owner.ID, nil, nil, idle, activity{UnansweredQuestions: 1})
 			ask(newChat(owner.ID, &askedRoot, &askedRoot, idle, activity{}))
@@ -152,7 +164,7 @@ func TestForkChatActivity(t *testing.T) {
 
 			var chats []codersdk.Chat
 			get(ownerClient, "/api/v2/chats", &chats)
-			require.Equal(t, 16, check(chats))
+			require.Equal(t, 18, check(chats))
 			for id := range want {
 				var chat codersdk.Chat
 				get(ownerClient, "/api/v2/chats/"+id.String(), &chat)
@@ -168,5 +180,81 @@ func TestForkChatActivity(t *testing.T) {
 			require.Len(t, chats, 1)
 			require.Equal(t, 5, check(chats))
 		})
+	}
+}
+
+// TestForkChatActivityWatch checks that every watch socket of the owner gets
+// the new values when a command of a busy chat exits, when its wake-up is
+// canceled, and when the chat is archived, which ends its other wake-up.
+func TestForkChatActivityWatch(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	db, ps := dbtestutil.NewDB(t)
+	client, _ := newChatClientWithDatabase(t, withChatWorkerDisabled, func(o *coderdtest.Options) {
+		o.Database, o.Pubsub = db, ps
+		o.DeploymentValues.Experiments = append(o.DeploymentValues.Experiments, string(codersdk.ExperimentForkChatActivity), string(codersdk.ExperimentForkChatWakeups))
+	})
+	user := coderdtest.CreateFirstUser(t, client.Client)
+	workspace := dbfake.WorkspaceBuild(t, db, database.WorkspaceTable{OrganizationID: user.OrganizationID, OwnerID: user.UserID}).WithAgent().Do()
+	chat := dbgen.Chat(t, db, database.Chat{
+		OrganizationID: user.OrganizationID, OwnerID: user.UserID,
+		LastModelConfigID: createChatModel(t, client).ID, Status: database.ChatStatusRunning,
+	})
+	fdb, err := forkdb.From(db)
+	require.NoError(t, err)
+	var wakeup forkdb.ChatWakeup
+	for _, process := range []string{"exits", "stays", "runs"} {
+		wakeup = insertForkChatWakeup(t, db, chat, func(p *forkdb.InsertChatWakeupParams) {
+			p.Kind, p.IntervalSeconds, p.ExpiresAt = forkdb.ChatWakeupKindEvents, sql.NullInt32{}, p.NextRunAt
+		})
+		_, err := fdb.InsertChatWakeupWatch(ctx, forkdb.InsertChatWakeupWatchParams{
+			ID: uuid.New(), WakeupID: wakeup.ID, Kind: forkdb.ChatWakeupWatchKindProcess, Spec: json.RawMessage(`{}`), CreatedAt: dbtime.Now(),
+			AgentID: uuid.NullUUID{UUID: workspace.Agents[0].ID, Valid: true}, ProcessID: sql.NullString{String: process, Valid: true},
+		})
+		require.NoError(t, err)
+	}
+	var sockets []<-chan codersdk.ChatWatchEvent
+	for range 3 {
+		events, closer, err := client.WatchChats(ctx)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = closer.Close() })
+		sockets = append(sockets, events)
+	}
+	requireActivity := func(want codersdk.ForkChatActivity) {
+		t.Helper()
+		for _, events := range sockets {
+			for {
+				event := testutil.RequireReceive(ctx, t, events)
+				if event.ForkChange != nil && event.ForkChange.Activity != nil {
+					require.Equal(t, []codersdk.ForkChatActivityUpdate{{ChatID: chat.ID, Activity: want}}, event.ForkChange.Activity)
+					break
+				}
+			}
+		}
+	}
+
+	agent, _, err := agentsdk.New(client.URL, agentsdk.WithFixedToken(workspace.AgentToken)).ConnectRPC210(ctx)
+	require.NoError(t, err)
+	defer agent.DRPCConn().Close()
+	_, err = agent.(agentproto.DRPCForkChatProcessEventsClient).ReportChatProcessEvents(ctx, &agentproto.ReportChatProcessEventsRequest{
+		Events: []*agentproto.ReportChatProcessEventsRequest_Event{{
+			ChatId: chat.ID.String(), ProcessId: "exits",
+			Kind: &agentproto.ReportChatProcessEventsRequest_Event_Exit_{Exit: &agentproto.ReportChatProcessEventsRequest_Event_Exit{}},
+		}},
+	})
+	require.NoError(t, err)
+	requireActivity(codersdk.ForkChatActivity{BackgroundCommands: 2, Working: true})
+
+	_, err = client.UpdateChatWakeup(ctx, chat.ID, wakeup.ID, codersdk.UpdateChatWakeupRequest{Status: codersdk.ChatWakeupStatusCanceled})
+	require.NoError(t, err)
+	requireActivity(codersdk.ForkChatActivity{BackgroundCommands: 1, Working: true})
+
+	//nolint:gocritic // Only an idle chat can be archived.
+	_, err = db.UpdateChatStatus(dbauthz.AsSystemRestricted(ctx), database.UpdateChatStatusParams{ID: chat.ID, Status: database.ChatStatusWaiting})
+	require.NoError(t, err)
+	for _, archived := range []bool{true, false} {
+		require.NoError(t, client.UpdateChat(ctx, chat.ID, codersdk.UpdateChatRequest{Archived: &archived}))
+		requireActivity(codersdk.ForkChatActivity{})
 	}
 }

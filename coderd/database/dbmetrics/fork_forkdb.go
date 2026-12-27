@@ -462,6 +462,11 @@ func (f forkQueryMetricsStore) GetChatActivityByChatIDs(ctx context.Context, cha
 	return f.s.GetChatActivityByChatIDs(ctx, chatIDs)
 }
 
+func (f forkQueryMetricsStore) GetChatFamilyActivity(ctx context.Context, chatID uuid.UUID) ([]forkdb.GetChatFamilyActivityRow, error) {
+	defer f.observe(ctx, "GetChatFamilyActivity", time.Now())
+	return f.s.GetChatFamilyActivity(ctx, chatID)
+}
+
 func (f forkQueryMetricsStore) GetChatSubagentTypesByChatIDs(ctx context.Context, chatIDs []uuid.UUID) ([]forkdb.GetChatSubagentTypesByChatIDsRow, error) {
 	defer f.observe(ctx, "GetChatSubagentTypesByChatIDs", time.Now())
 	return f.s.GetChatSubagentTypesByChatIDs(ctx, chatIDs)
