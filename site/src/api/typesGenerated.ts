@@ -2461,7 +2461,8 @@ export interface Chat {
 	readonly agent_type?: string;
 	/**
 	 * ForkActivity is the work below this chat that is not done. Absent means
-	 * not known, as always without the fork-chat-activity experiment.
+	 * not known, as after a failed read and in every watch event: it must not
+	 * clear a value that the client has. Zero counts mean that nothing is left.
 	 */
 	readonly fork_activity?: ForkChatActivity;
 }
@@ -5199,16 +5200,30 @@ export interface ChatWatchForkChange {
 	 * WorkflowRunID is set for the workflow facets.
 	 */
 	readonly workflow_run_id?: string;
+	/**
+	 * Activity is set for the activity facet: the values of the chats that
+	 * changed and of their ancestors. A chat that it does not name keeps the
+	 * value that the client has.
+	 */
+	readonly activity?: readonly ForkChatActivityUpdate[];
+	/**
+	 * ActivityReadAt is when the values of Activity were read. Events can
+	 * arrive out of order, so keep for each chat the value with the latest
+	 * time and drop an older one.
+	 */
+	readonly activity_read_at?: string;
 }
 
 // From codersdk/fork_chat_watch.go
 export type ChatWatchForkFacet =
+	| "activity"
 	| "questions"
 	| "wakeups"
 	| "workflow_logs"
 	| "workflows";
 
 export const ChatWatchForkFacets: ChatWatchForkFacet[] = [
+	"activity",
 	"questions",
 	"wakeups",
 	"workflow_logs",
@@ -8333,6 +8348,15 @@ export interface ForkChatActivity {
 	 * chat or a descendant waits for a running command.
 	 */
 	readonly working: boolean;
+}
+
+// From codersdk/fork_chat_watch.go
+/**
+ * ForkChatActivityUpdate is the new activity of one chat.
+ */
+export interface ForkChatActivityUpdate {
+	readonly chat_id: string;
+	readonly activity: ForkChatActivity;
 }
 
 // From codersdk/fork_chat_config.go
