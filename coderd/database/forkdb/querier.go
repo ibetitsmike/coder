@@ -677,7 +677,9 @@ type Querier interface {
 	// ChatDescendantQuestion.Secret. @answers holds the text of the visible
 	// messages' text parts after chatstate.QuestionAnswerPrefix. Only an answer
 	// that names the question's tool call answers a secret or an async question,
-	// and answered_by is secret_answer only for a secret question. @removed_since
+	// and answered_by is secret_answer only for a secret question. @unaddressed is
+	// true when a visible message answers no call. A question with "async": false,
+	// which only a root chat asks, needs that or its own answer. @removed_since
 	// is set when the history since that time left the chat, by a clear or an
 	// edit, which retires any question asked since.
 	RetireChatDescendantQuestion(ctx context.Context, arg RetireChatDescendantQuestionParams) (int64, error)

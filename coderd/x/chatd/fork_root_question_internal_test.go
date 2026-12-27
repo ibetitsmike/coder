@@ -73,7 +73,7 @@ func TestForkRootQuestion(t *testing.T) {
 			}, testutil.RequireReceive(f.ctx, t, events))
 
 			result := f.toolParts(t, codersdk.ChatMessagePartTypeToolResult)[0]
-			callID, items := result.ToolCallID, `[{"header":"h","question":"q?","options":[{"label":"a"},{"label":"b"}]}]`
+			callID, items := result.ToolCallID, `[{"header":"h","question":"q?","options":[{"label":"a"},{"label":"b"}],"async":false}]`
 			if tc.bash {
 				callID = f.controlRows(t)[0].RequestID.String()
 			}

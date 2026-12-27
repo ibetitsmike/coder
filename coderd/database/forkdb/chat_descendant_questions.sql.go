@@ -110,7 +110,8 @@ WHERE q.chat_id = $3::uuid
             AND NOT jsonb_path_exists(q.questions, '$[*] ? (@.async == true)'))
         OR ($1::boolean
             AND jsonb_typeof(q.questions) = 'array'
-            AND NOT jsonb_path_exists(q.questions, '$[*] ? (@.secret == true || @.async == true)'))
+            AND NOT jsonb_path_exists(q.questions, '$[*] ? (@.secret == true || @.async == true)')
+            AND ($6::boolean OR NOT jsonb_path_exists(q.questions, '$[*] ? (@.async == false)')))
         OR EXISTS (SELECT 1 FROM unnest($2::text[]) AS a WHERE starts_with(a, q.tool_call_id || ':'))
     )
 `
@@ -121,6 +122,7 @@ type RetireChatDescendantQuestionParams struct {
 	ChatID       uuid.UUID    `db:"chat_id" json:"chat_id"`
 	RemovedSince sql.NullTime `db:"removed_since" json:"removed_since"`
 	Compressed   bool         `db:"compressed" json:"compressed"`
+	Unaddressed  bool         `db:"unaddressed" json:"unaddressed"`
 }
 
 // Marks the pending question of @chat_id answered by the user messages that
@@ -132,7 +134,9 @@ type RetireChatDescendantQuestionParams struct {
 // ChatDescendantQuestion.Secret. @answers holds the text of the visible
 // messages' text parts after chatstate.QuestionAnswerPrefix. Only an answer
 // that names the question's tool call answers a secret or an async question,
-// and answered_by is secret_answer only for a secret question. @removed_since
+// and answered_by is secret_answer only for a secret question. @unaddressed is
+// true when a visible message answers no call. A question with "async": false,
+// which only a root chat asks, needs that or its own answer. @removed_since
 // is set when the history since that time left the chat, by a clear or an
 // edit, which retires any question asked since.
 func (q *Queries) RetireChatDescendantQuestion(ctx context.Context, arg RetireChatDescendantQuestionParams) (int64, error) {
@@ -142,6 +146,7 @@ func (q *Queries) RetireChatDescendantQuestion(ctx context.Context, arg RetireCh
 		arg.ChatID,
 		arg.RemovedSince,
 		arg.Compressed,
+		arg.Unaddressed,
 	)
 	if err != nil {
 		return 0, err

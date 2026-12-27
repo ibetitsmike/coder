@@ -39,7 +39,9 @@ func (tx *Tx) forkRetireDescendantQuestion(messages []Message) error {
 			continue
 		}
 		arg.Visible = true
-		arg.Answers = append(arg.Answers, questionAnswers(m)...)
+		answers := questionAnswers(m)
+		arg.Unaddressed = arg.Unaddressed || len(answers) == 0
+		arg.Answers = append(arg.Answers, answers...)
 	}
 	if !arg.Compressed && !arg.Visible {
 		return nil

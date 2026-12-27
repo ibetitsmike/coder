@@ -19,9 +19,9 @@ import (
 
 // forkRootQuestion returns the row for the last question that content asks,
 // the one that the UI offers. It returns nil when content asks none, for a
-// descendant, and without the fork-chat-activity experiment. Each item of an
-// async question gets "async": true, which keeps the question pending until
-// an answer names its call.
+// descendant, and without the fork-chat-activity experiment. Each item gets
+// "async". True keeps the question pending until an answer names its call, and
+// false until a message that does not answer another call.
 func (p *Server) forkRootQuestion(chat database.Chat, content []fantasy.Content) *forkdb.UpsertChatDescendantQuestionParams {
 	if chat.ParentChatID.Valid || !p.experiments.Enabled(codersdk.ExperimentForkChatActivity) {
 		return nil
@@ -44,10 +44,8 @@ func (p *Server) forkRootQuestion(chat database.Chat, content []fantasy.Content)
 		if json.Unmarshal([]byte(output.Text), &asked) != nil || len(asked.Questions) == 0 {
 			continue
 		}
-		if asked.Async {
-			for _, item := range asked.Questions {
-				item["async"] = true
-			}
+		for _, item := range asked.Questions {
+			item["async"] = asked.Async
 		}
 		questions, err := json.Marshal(asked.Questions)
 		if err != nil {

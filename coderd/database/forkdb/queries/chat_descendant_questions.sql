@@ -30,7 +30,9 @@ WHERE chat_id = @chat_id::uuid
 -- ChatDescendantQuestion.Secret. @answers holds the text of the visible
 -- messages' text parts after chatstate.QuestionAnswerPrefix. Only an answer
 -- that names the question's tool call answers a secret or an async question,
--- and answered_by is secret_answer only for a secret question. @removed_since
+-- and answered_by is secret_answer only for a secret question. @unaddressed is
+-- true when a visible message answers no call. A question with "async": false,
+-- which only a root chat asks, needs that or its own answer. @removed_since
 -- is set when the history since that time left the chat, by a clear or an
 -- edit, which retires any question asked since.
 UPDATE chat_descendant_questions q
@@ -52,7 +54,8 @@ WHERE q.chat_id = @chat_id::uuid
             AND NOT jsonb_path_exists(q.questions, '$[*] ? (@.async == true)'))
         OR (@visible::boolean
             AND jsonb_typeof(q.questions) = 'array'
-            AND NOT jsonb_path_exists(q.questions, '$[*] ? (@.secret == true || @.async == true)'))
+            AND NOT jsonb_path_exists(q.questions, '$[*] ? (@.secret == true || @.async == true)')
+            AND (@unaddressed::boolean OR NOT jsonb_path_exists(q.questions, '$[*] ? (@.async == false)')))
         OR EXISTS (SELECT 1 FROM unnest(@answers::text[]) AS a WHERE starts_with(a, q.tool_call_id || ':'))
     );
 

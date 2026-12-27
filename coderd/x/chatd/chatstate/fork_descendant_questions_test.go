@@ -29,6 +29,7 @@ func TestRetireDescendantQuestion(t *testing.T) {
 		plain  = `[{"header": "DB"}]`
 		hidden = `[{"header": "Token", "secret": true}]`
 		async  = `[{"header": "DB", "async": true}]`
+		plan   = `[{"header": "DB", "async": false}]`
 	)
 	answer := func(callID string) string {
 		return chatstate.QuestionAnswerPrefix + callID + ":\nThe user gave a secret answer."
@@ -359,6 +360,35 @@ func TestRetireDescendantQuestion(t *testing.T) {
 				},
 			},
 			pending:    1,
+			answeredBy: "message",
+		},
+		{
+			// A late answer to an earlier async question leaves the plan mode
+			// question of a root chat open.
+			name:      "PlanModeOtherAnswer",
+			state:     chatstate.StateW,
+			questions: plan,
+			steps: []func(*testing.T, *testFixture, uuid.UUID){
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					send(t, f, chatID, answer("call-other"), chatstate.BusyBehaviorQueue)
+					finishTurn(t, f, chatID)
+				},
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					send(t, f, chatID, "use postgres", chatstate.BusyBehaviorQueue)
+				},
+			},
+			pending:    1,
+			answeredBy: "message",
+		},
+		{
+			name:      "DescendantOtherAnswer",
+			state:     chatstate.StateW,
+			questions: plain,
+			steps: []func(*testing.T, *testFixture, uuid.UUID){
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					send(t, f, chatID, answer("call-other"), chatstate.BusyBehaviorQueue)
+				},
+			},
 			answeredBy: "message",
 		},
 		{
