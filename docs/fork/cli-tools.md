@@ -98,8 +98,7 @@ Coder Agents doesn't create the worktree again.
 Each call checks the directory, so once it exists again, the next script starts there.
 
 A worktree path that exists but isn't a directory, or that the workspace user can't enter, fails the call with an error that names it.
-This needs a workspace agent from a build with this change.
-An older agent fails the call without the directory in the error, and a restart of the workspace updates it.
+An older workspace agent fails both calls without naming the directory, and a restart of the workspace updates it.
 
 ## Files and images
 
