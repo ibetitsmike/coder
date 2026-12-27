@@ -48,6 +48,7 @@ func TestForkWorkspaceReuseOptOut(t *testing.T) {
 		bound    bool                // The chat already has the workspace.
 		replies  int                 // Follow the message that started the turn.
 		send     *SendMessageOptions // Starts the turn instead of the user.
+		fileOnly bool                // send has a file and no text.
 	}{
 		{name: "Own"},
 		{name: "PolicyOff", policy: "false"},
@@ -62,6 +63,7 @@ func TestForkWorkspaceReuseOptOut(t *testing.T) {
 		{name: "LoopWakeup", send: &SendMessageOptions{forkOrigin: codersdk.ChatPartOriginAutomation}, asks: true},
 		{name: "ModelWakeup", send: &SendMessageOptions{forkOrigin: codersdk.ChatPartOriginAgent}, asks: true},
 		{name: "NextUserMessage", send: &SendMessageOptions{}},
+		{name: "FileOnly", send: &SendMessageOptions{}, fileOnly: true, asks: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -81,6 +83,11 @@ func TestForkWorkspaceReuseOptOut(t *testing.T) {
 				setChatStatus(ctx, t, f.db, chat.ID, database.ChatStatusWaiting, "")
 				tc.send.ChatID, tc.send.CreatedBy = chat.ID, chat.OwnerID
 				tc.send.Content = []codersdk.ChatMessagePart{codersdk.ChatMessageText("Use my workspace.")}
+				if tc.fileOnly {
+					file, err := f.db.InsertChatFile(ctx, database.InsertChatFileParams{OwnerID: chat.OwnerID, OrganizationID: chat.OrganizationID, Name: "a.png", Mimetype: "image/png", Data: []byte("png")})
+					require.NoError(t, err)
+					tc.send.Content = []codersdk.ChatMessagePart{codersdk.ChatMessageFile(file.ID, "image/png", "a.png")}
+				}
 				_, err := f.server.SendMessage(ctx, *tc.send)
 				require.NoError(t, err)
 			}
