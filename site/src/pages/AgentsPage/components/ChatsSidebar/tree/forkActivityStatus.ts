@@ -2,7 +2,10 @@
 
 import { ClockIcon, MessageCircleQuestionIcon } from "lucide-react";
 import { useQuery } from "react-query";
-import { forkChatActivity } from "#/api/queries/forkChatActivity";
+import {
+	forkChatActivities,
+	forkChatActivity,
+} from "#/api/queries/forkChatActivity";
 import type { Chat } from "#/api/typesGenerated";
 
 /**
@@ -32,7 +35,19 @@ export const useForkActivityStatus = (chat: Chat) => {
 	}
 	return {
 		icon: answers > 0 ? MessageCircleQuestionIcon : ClockIcon,
-		className: "text-content-secondary",
+		className:
+			answers === 0 && activity.working
+				? "text-content-secondary animate-pulse motion-reduce:animate-none"
+				: "text-content-secondary",
 		label: `Waiting for ${new Intl.ListFormat("en-US").format(parts)}`,
 	};
+};
+
+/** Returns the chats that are active or wait for the user's answer. */
+export const useForkActiveChats = (chats: readonly Chat[]) => {
+	const { data: entries } = useQuery(forkChatActivities());
+	return chats.filter((chat) => {
+		const activity = entries?.[chat.id]?.activity ?? chat.fork_activity;
+		return activity?.active || activity?.waits_for_answer;
+	});
 };

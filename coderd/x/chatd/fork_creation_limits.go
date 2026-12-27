@@ -38,8 +38,7 @@ type creationLimits struct {
 // forkCreationGuard checks the creation limits. It is nil when the
 // experiment is off, and a nil guard runs no query.
 type forkCreationGuard struct {
-	chats, workspaces creationLimits
-	limited           *prometheus.CounterVec
+	limited *prometheus.CounterVec
 }
 
 func newForkCreationGuard(experiments codersdk.Experiments, registerer prometheus.Registerer) *forkCreationGuard {
@@ -47,8 +46,6 @@ func newForkCreationGuard(experiments codersdk.Experiments, registerer prometheu
 		return nil
 	}
 	g := &forkCreationGuard{
-		chats:      creationLimits{perRootChat: 100, perUser: 200},
-		workspaces: creationLimits{perRootChat: 10, perUser: 20},
 		limited: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "coderd",
 			Subsystem: "chatd",
@@ -103,9 +100,13 @@ func (g *forkCreationGuard) checkChat(ctx context.Context, tx database.Store, ar
 	if err != nil {
 		return xerrors.Errorf("fork queries: %w", err)
 	}
-	arg.PerRootChat, arg.PerUser = g.chats.perRootChat, g.chats.perUser
+	settings, err := organizationRunawaySettings(ctx, tx, arg.OrganizationID)
+	if err != nil {
+		return err
+	}
+	arg.PerRootChat, arg.PerUser = settings.MaxChatsPerRootChat, settings.MaxChatsPerUser
 	hit, err := ftx.GetChatCreationLimitHit(ctx, arg)
-	err = g.limitError(creationKindChat, g.chats, hit.Scope, hit.CreatedAt, err)
+	err = g.limitError(creationKindChat, creationLimits{arg.PerRootChat, arg.PerUser}, hit.Scope, hit.CreatedAt, err)
 	if limited, ok := errors.AsType[*creationLimitError](err); ok {
 		return forkSpawnFailure(spawnCreationLimit, "", &limited.limit, limited)
 	}

@@ -6,7 +6,9 @@ package chatd
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	promtest "github.com/prometheus/client_golang/prometheus/testutil"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -24,7 +27,7 @@ func TestForkWorkspaceCreationLimits(t *testing.T) {
 
 	setup := func(t *testing.T, limits creationLimits) (creationLimitFixture, func(database.Chat, error) error) {
 		f := newCreationLimitFixture(t, creationLimits{perRootChat: 100, perUser: 100})
-		f.server.creationGuard.workspaces = limits
+		setCreationLimits(t, f.fdb, f.root.OrganizationID, creationLimits{perRootChat: 100, perUser: 100}, limits)
 		current, err := f.db.GetWorkspaceByID(chatdTestContext(t), f.root.WorkspaceID.UUID)
 		require.NoError(t, err)
 		// create creates a workspace of chat in a transaction that ends with
@@ -86,6 +89,27 @@ func TestForkWorkspaceCreationLimits(t *testing.T) {
 		require.NoError(t, f.server.ForkRecordWorkspaceCreation(chatdTestContext(t), f.db, elsewhere, f.root.WorkspaceID.UUID))
 	})
 
+	t.Run("NamesTheLimitThatBlocksLonger", func(t *testing.T) {
+		t.Parallel()
+		f, create := setup(t, creationLimits{perRootChat: 1, perUser: 2})
+		require.NoError(t, create(f.root, nil))
+		f.exec(t, `UPDATE chatd.chat_workspace_creations SET created_at = NOW() - INTERVAL '50 minutes'`)
+		require.NoError(t, create(f.otherRoot(t, f.root.OwnerID), nil))
+		setCreationLimits(t, f.fdb, f.root.OrganizationID, creationLimits{}, creationLimits{perRootChat: 1, perUser: 1})
+		err := create(f.root, nil)
+		requireRefused(t, err, "user", "The next one is possible at ")
+		limited, _ := errors.AsType[*creationLimitError](err)
+		require.Greater(t, time.Until(limited.next), 50*time.Minute, "not when the limit per root chat has room")
+	})
+
+	t.Run("FailedRead", func(t *testing.T) {
+		t.Parallel()
+		f, _ := setup(t, creationLimits{perRootChat: 2, perUser: 2})
+		store := &runawaySettingsStore{Store: f.db, err: xerrors.New("no settings")}
+		require.ErrorIs(t, f.server.ForkRecordWorkspaceCreation(chatdTestContext(t), store, f.root, f.root.WorkspaceID.UUID), store.err)
+		require.ErrorIs(t, f.server.creationGuard.checkChat(chatdTestContext(t), store, forkdb.GetChatCreationLimitHitParams{OrganizationID: f.root.OrganizationID, OwnerID: f.root.OwnerID}), store.err)
+	})
+
 	t.Run("Concurrent", func(t *testing.T) {
 		t.Parallel()
 		const creations = 4
@@ -135,9 +159,11 @@ func TestForkSpawnWorkspaceCreationLimit(t *testing.T) {
 	f := newIsolationFixture(t, codersdk.Experiments{
 		codersdk.ExperimentForkSubagentIsolation, codersdk.ExperimentForkSpawnFailures, codersdk.ExperimentForkRunawayGuard,
 	})
-	f.server.creationGuard.workspaces = creationLimits{perRootChat: 1, perUser: 100}
 	workspaces := &fakeWorkspaces{t: t, db: f.db}
 	root, _ := f.workspaceRoot(t, workspaces)
+	fdb, err := forkdb.From(f.db)
+	require.NoError(t, err)
+	setCreationLimits(t, fdb, root.OrganizationID, creationLimits{}, creationLimits{perRootChat: 1, perUser: 100})
 	f.server.createWorkspaceFn = func(ctx context.Context, ownerID, chatID uuid.UUID, req codersdk.CreateWorkspaceRequest) (codersdk.Workspace, database.Chat, error) {
 		workspace, chat, err := workspaces.create(ctx, ownerID, chatID, req)
 		if err == nil {

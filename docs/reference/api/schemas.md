@@ -2641,6 +2641,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         }
       ],
       "fork_activity": {
+        "active": true,
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
@@ -2795,6 +2796,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     }
   ],
   "fork_activity": {
+    "active": true,
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,
@@ -7431,6 +7433,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       }
     ],
     "fork_activity": {
+      "active": true,
       "active_subagents": 2,
       "background_commands": 1,
       "unanswered_questions": 0,
@@ -7501,6 +7504,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     "activity": [
       {
         "activity": {
+          "active": true,
           "active_subagents": 2,
           "background_commands": 1,
           "unanswered_questions": 0,
@@ -7560,6 +7564,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
   "activity": [
     {
       "activity": {
+        "active": true,
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
@@ -12246,6 +12251,7 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 
 ```json
 {
+  "active": true,
   "active_subagents": 2,
   "background_commands": 1,
   "unanswered_questions": 0,
@@ -12258,6 +12264,7 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 
 | Name                   | Type    | Required | Restrictions | Description                                                                                                                                                                                                  |
 |------------------------|---------|----------|--------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `active`               | boolean | false    |              | Active is true while this chat counts in ActiveSubagents of the chats above it. An idle chat that waits only for a pull request is active, although it has no count of its own.                              |
 | `active_subagents`     | integer | false    |              | Active subagents counts the unarchived descendants, at any depth, that are running, interrupting, requires_action or paused, or idle while they wait for an event, such as the exit of a background command. |
 | `background_commands`  | integer | false    |              | Background commands counts the running commands of this chat that it waits for with wait_for_events.                                                                                                         |
 | `unanswered_questions` | integer | false    |              | Unanswered questions counts the unarchived descendants that wait for the user's answer. An idle one is not an active subagent.                                                                               |
@@ -12269,6 +12276,7 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 ```json
 {
   "activity": {
+    "active": true,
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,
@@ -12531,6 +12539,110 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `id`         | string | false    |              |             |
 | `name`       | string | false    |              |             |
 
+## codersdk.ForkOrganizationRunawaySettings
+
+```json
+{
+  "max_chats_per_root_chat": 100,
+  "max_chats_per_user": 200,
+  "max_workspaces_per_root_chat": 10,
+  "max_workspaces_per_user": 20,
+  "mode": "observe",
+  "no_new_command_hint": 50,
+  "no_new_command_pause": 100,
+  "same_failure_hint": 10,
+  "same_failure_pause": 20,
+  "same_failure_slow_hint": 30,
+  "same_failure_slow_pause": 60,
+  "same_result_hint": 15,
+  "same_result_pause": 30
+}
+```
+
+### Properties
+
+| Name                           | Type                                                 | Required | Restrictions | Description                                                                                                  |
+|--------------------------------|------------------------------------------------------|----------|--------------|--------------------------------------------------------------------------------------------------------------|
+| `max_chats_per_root_chat`      | integer                                              | false    |              | Max chats per root chat is how many chats the agents of one root chat may create in an hour.                 |
+| `max_chats_per_user`           | integer                                              | false    |              | Max chats per user is how many chats the agents and automations of one user may create in an hour.           |
+| `max_workspaces_per_root_chat` | integer                                              | false    |              | Max workspaces per root chat is how many workspaces the agents of one root chat may create in an hour.       |
+| `max_workspaces_per_user`      | integer                                              | false    |              | Max workspaces per user is how many workspaces the agents and automations of one user may create in an hour. |
+| `mode`                         | [codersdk.ForkRunawayMode](#codersdkforkrunawaymode) | false    |              | Mode is what the detection of repeated tool calls does. The creation limits apply in every mode.             |
+| `no_new_command_hint`          | integer                                              | false    |              | No new command hint and NoNewCommandPause count fast calls without a new command.                            |
+| `no_new_command_pause`         | integer                                              | false    |              |                                                                                                              |
+| `same_failure_hint`            | integer                                              | false    |              | Same failure hint and SameFailurePause count the same command with the same failure.                         |
+| `same_failure_pause`           | integer                                              | false    |              |                                                                                                              |
+| `same_failure_slow_hint`       | integer                                              | false    |              | Same failure slow hint and SameFailureSlowPause count the same failure of a call of 20 seconds or more.      |
+| `same_failure_slow_pause`      | integer                                              | false    |              |                                                                                                              |
+| `same_result_hint`             | integer                                              | false    |              | Same result hint and SameResultPause count the same command with the same result.                            |
+| `same_result_pause`            | integer                                              | false    |              |                                                                                                              |
+
+#### Enumerated Values
+
+| Property | Value(s)         |
+|----------|------------------|
+| `mode`   | `observe`, `off` |
+
+## codersdk.ForkOrganizationRunawaySettingsResponse
+
+```json
+{
+  "default": {
+    "max_chats_per_root_chat": 100,
+    "max_chats_per_user": 200,
+    "max_workspaces_per_root_chat": 10,
+    "max_workspaces_per_user": 20,
+    "mode": "observe",
+    "no_new_command_hint": 50,
+    "no_new_command_pause": 100,
+    "same_failure_hint": 10,
+    "same_failure_pause": 20,
+    "same_failure_slow_hint": 30,
+    "same_failure_slow_pause": 60,
+    "same_result_hint": 15,
+    "same_result_pause": 30
+  },
+  "effective": {
+    "max_chats_per_root_chat": 100,
+    "max_chats_per_user": 200,
+    "max_workspaces_per_root_chat": 10,
+    "max_workspaces_per_user": 20,
+    "mode": "observe",
+    "no_new_command_hint": 50,
+    "no_new_command_pause": 100,
+    "same_failure_hint": 10,
+    "same_failure_pause": 20,
+    "same_failure_slow_hint": 30,
+    "same_failure_slow_pause": 60,
+    "same_result_hint": 15,
+    "same_result_pause": 30
+  },
+  "organization": {
+    "max_chats_per_root_chat": 100,
+    "max_chats_per_user": 200,
+    "max_workspaces_per_root_chat": 10,
+    "max_workspaces_per_user": 20,
+    "mode": "observe",
+    "no_new_command_hint": 50,
+    "no_new_command_pause": 100,
+    "same_failure_hint": 10,
+    "same_failure_pause": 20,
+    "same_failure_slow_hint": 30,
+    "same_failure_slow_pause": 60,
+    "same_result_hint": 15,
+    "same_result_pause": 30
+  }
+}
+```
+
+### Properties
+
+| Name           | Type                                                                                 | Required | Restrictions | Description                                                                           |
+|----------------|--------------------------------------------------------------------------------------|----------|--------------|---------------------------------------------------------------------------------------|
+| `default`      | [codersdk.ForkRunawaySettingValues](#codersdkforkrunawaysettingvalues)               | false    |              | Default holds the settings of an organization that stored none.                       |
+| `effective`    | [codersdk.ForkRunawaySettingValues](#codersdkforkrunawaysettingvalues)               | false    |              | Effective holds the settings in force. A set threshold wins over a default threshold. |
+| `organization` | [codersdk.ForkOrganizationRunawaySettings](#codersdkforkorganizationrunawaysettings) | false    |              | Organization holds the stored settings. A nil field is unset.                         |
+
 ## codersdk.ForkOrganizationSubagentLimits
 
 ```json
@@ -12733,6 +12845,64 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | Name    | Type            | Required | Restrictions | Description |
 |---------|-----------------|----------|--------------|-------------|
 | `hosts` | array of string | false    |              |             |
+
+## codersdk.ForkRunawayMode
+
+```json
+"off"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)         |
+|------------------|
+| `observe`, `off` |
+
+## codersdk.ForkRunawaySettingValues
+
+```json
+{
+  "max_chats_per_root_chat": 100,
+  "max_chats_per_user": 200,
+  "max_workspaces_per_root_chat": 10,
+  "max_workspaces_per_user": 20,
+  "mode": "observe",
+  "no_new_command_hint": 50,
+  "no_new_command_pause": 100,
+  "same_failure_hint": 10,
+  "same_failure_pause": 20,
+  "same_failure_slow_hint": 30,
+  "same_failure_slow_pause": 60,
+  "same_result_hint": 15,
+  "same_result_pause": 30
+}
+```
+
+### Properties
+
+| Name                           | Type                                                 | Required | Restrictions | Description |
+|--------------------------------|------------------------------------------------------|----------|--------------|-------------|
+| `max_chats_per_root_chat`      | integer                                              | false    |              |             |
+| `max_chats_per_user`           | integer                                              | false    |              |             |
+| `max_workspaces_per_root_chat` | integer                                              | false    |              |             |
+| `max_workspaces_per_user`      | integer                                              | false    |              |             |
+| `mode`                         | [codersdk.ForkRunawayMode](#codersdkforkrunawaymode) | false    |              |             |
+| `no_new_command_hint`          | integer                                              | false    |              |             |
+| `no_new_command_pause`         | integer                                              | false    |              |             |
+| `same_failure_hint`            | integer                                              | false    |              |             |
+| `same_failure_pause`           | integer                                              | false    |              |             |
+| `same_failure_slow_hint`       | integer                                              | false    |              |             |
+| `same_failure_slow_pause`      | integer                                              | false    |              |             |
+| `same_result_hint`             | integer                                              | false    |              |             |
+| `same_result_pause`            | integer                                              | false    |              |             |
+
+#### Enumerated Values
+
+| Property | Value(s)         |
+|----------|------------------|
+| `mode`   | `observe`, `off` |
 
 ## codersdk.ForkSandboxConfig
 

@@ -20,6 +20,14 @@ export type ActivityEntries = Readonly<Record<string, ActivityEntry>>;
 /** The key of the cache entry that holds the ActivityEntries. */
 export const forkChatActivitiesKey = ["chats", "fork-activity"] as const;
 
+/** Reads the last known activity of every chat from the cache, without a request. */
+export const forkChatActivities = () =>
+	queryOptions<ActivityEntries>({
+		queryKey: forkChatActivitiesKey,
+		queryFn: skipToken,
+		gcTime: Number.POSITIVE_INFINITY,
+	});
+
 /** Reads the last known activity of a chat from the cache, without a request. */
 export const forkChatActivity = (chatId: string) =>
 	queryOptions<ActivityEntries, Error, ForkChatActivity | undefined>({
