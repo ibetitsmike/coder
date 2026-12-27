@@ -223,6 +223,12 @@ type Querier interface {
 	GetChatAPNsDevice(ctx context.Context, arg GetChatAPNsDeviceParams) (ChatApnsDevice, error)
 	// Lists the devices of a user, for a push.
 	GetChatAPNsDevicesByUserID(ctx context.Context, userID uuid.UUID) ([]ChatApnsDevice, error)
+	// Returns what each chat in @chat_ids waits for. A chat that waits for nothing
+	// has no row. background_commands counts the processes that an active wake-up
+	// of the chat watches and that did not end. waits_for_events is true with any
+	// undelivered watch of an active wake-up, as in chat_wakeup_ready_watches.
+	// asks_question is true while the user did not answer the chat's question.
+	GetChatActivityByChatIDs(ctx context.Context, chatIds []uuid.UUID) ([]GetChatActivityByChatIDsRow, error)
 	// GetChatClientPendingCall returns the pending row of an assistant message
 	// of the chat, and no row once the message is deleted.
 	GetChatClientPendingCall(ctx context.Context, arg GetChatClientPendingCallParams) (ChatClientPendingCall, error)

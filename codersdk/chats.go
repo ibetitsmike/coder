@@ -224,6 +224,9 @@ type Chat struct {
 	// custom agent definition name, or the type a root chat started as.
 	// Only set with the fork-agent-definitions experiment.
 	AgentType string `json:"agent_type,omitempty"`
+	// ForkActivity is the work below this chat that is not done. Absent means
+	// not known, as always without the fork-chat-activity experiment.
+	ForkActivity *ForkChatActivity `json:"fork_activity,omitempty"`
 }
 
 // ChatProject groups related chats in an organization.

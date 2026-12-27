@@ -2640,6 +2640,12 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
           "size_bytes": 0
         }
       ],
+      "fork_activity": {
+        "active_subagents": 2,
+        "background_commands": 1,
+        "unanswered_questions": 0,
+        "working": true
+      },
       "has_unread": true,
       "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
       "inline_mcp_servers": [
@@ -2787,6 +2793,12 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
       "size_bytes": 0
     }
   ],
+  "fork_activity": {
+    "active_subagents": 2,
+    "background_commands": 1,
+    "unanswered_questions": 0,
+    "working": true
+  },
   "has_unread": true,
   "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
   "inline_mcp_servers": [
@@ -2865,6 +2877,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 | `diff_status`           | [codersdk.ChatDiffStatus](#codersdkchatdiffstatus)              | false    |              | The primary pull request. It is the ref with the most recent git report.                                                                                                                                                                                                                                    |
 | `diff_statuses`         | array of [codersdk.ChatDiffStatus](#codersdkchatdiffstatus)     | false    |              | Lists every ref the chat tracks. The order is stable and follows the first report of each ref. `diff_status` marks the primary.                                                                                                                                                                             |
 | `files`                 | array of [codersdk.ChatFileMetadata](#codersdkchatfilemetadata) | false    |              |                                                                                                                                                                                                                                                                                                             |
+| `fork_activity`         | [codersdk.ForkChatActivity](#codersdkforkchatactivity)          | false    |              | Fork activity is the work below this chat that is not done. Absent means not known, as always without the fork-chat-activity experiment.                                                                                                                                                                    |
 | `has_unread`            | boolean                                                         | false    |              | True when assistant messages exist beyond the owner's read cursor, which updates on stream connect and disconnect and via UpdateChatRequest.Read.                                                                                                                                                           |
 | `id`                    | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
 | `inline_mcp_servers`    | array of [codersdk.InlineMCPServer](#codersdkinlinemcpserver)   | false    |              | Lists the inline MCP servers declared on the chat, without headers. Only the single-chat GET sets it. Experimental.                                                                                                                                                                                         |
@@ -7415,6 +7428,12 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
         "size_bytes": 0
       }
     ],
+    "fork_activity": {
+      "active_subagents": 2,
+      "background_commands": 1,
+      "unanswered_questions": 0,
+      "working": true
+    },
     "has_unread": true,
     "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
     "inline_mcp_servers": [
@@ -11693,9 +11712,9 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
 
 #### Enumerated Values
 
-| Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `agent-lifecycle-hooks`, `agent-plugins`, `ai-gateway-reverse-proxy`, `ai-gateway-seat-exclusion`, `chat-acp-subagents`, `chat-automations`, `chat-inline-mcp-servers`, `chat-project-sharing`, `chat-stage-metrics`, `chat-virtual-desktop`, `enable-ai-workspace-debug`, `example`, `fork-agent-definitions`, `fork-apns-push`, `fork-chat-recall`, `fork-chat-scratch`, `fork-chat-stored-files`, `fork-chat-todos`, `fork-chat-wakeups`, `fork-child-defaults`, `fork-child-memory`, `fork-command-model-env`, `fork-compaction-recovery`, `fork-context-cache`, `fork-context-hash-rows`, `fork-cursor-skills`, `fork-dashboard-guide`, `fork-family-messages`, `fork-html-attachments`, `fork-mcp-availability`, `fork-mcp-schema-compat`, `fork-model-preferences`, `fork-nested-subagents`, `fork-pinned-skills`, `fork-plugin-packs`, `fork-project-templates`, `fork-runaway-guard`, `fork-sandbox-provisioner`, `fork-secret-warnings`, `fork-spawn-failures`, `fork-subagent-isolation`, `fork-task-tool`, `fork-token-budget`, `fork-tool-ordering`, `fork-versioned-parts`, `fork-view-image`, `fork-workflows`, `fork-workspace-reuse`, `mcp-server-http`, `no_nats_pubsub`, `notifications`, `open-preview`, `plugins`, `workspace-build-updates`, `workspace-capable-licensing`, `workspace-usage` |
+| Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `agent-lifecycle-hooks`, `agent-plugins`, `ai-gateway-reverse-proxy`, `ai-gateway-seat-exclusion`, `chat-acp-subagents`, `chat-automations`, `chat-inline-mcp-servers`, `chat-project-sharing`, `chat-stage-metrics`, `chat-virtual-desktop`, `enable-ai-workspace-debug`, `example`, `fork-agent-definitions`, `fork-apns-push`, `fork-chat-activity`, `fork-chat-recall`, `fork-chat-scratch`, `fork-chat-stored-files`, `fork-chat-todos`, `fork-chat-wakeups`, `fork-child-defaults`, `fork-child-memory`, `fork-command-model-env`, `fork-compaction-recovery`, `fork-context-cache`, `fork-context-hash-rows`, `fork-cursor-skills`, `fork-dashboard-guide`, `fork-family-messages`, `fork-html-attachments`, `fork-mcp-availability`, `fork-mcp-schema-compat`, `fork-model-preferences`, `fork-nested-subagents`, `fork-pinned-skills`, `fork-plugin-packs`, `fork-project-templates`, `fork-runaway-guard`, `fork-sandbox-provisioner`, `fork-secret-warnings`, `fork-spawn-failures`, `fork-subagent-isolation`, `fork-task-tool`, `fork-token-budget`, `fork-tool-ordering`, `fork-versioned-parts`, `fork-view-image`, `fork-workflows`, `fork-workspace-reuse`, `mcp-server-http`, `no_nats_pubsub`, `notifications`, `open-preview`, `plugins`, `workspace-build-updates`, `workspace-capable-licensing`, `workspace-usage` |
 
 ## codersdk.ExperimentRule
 
@@ -12103,6 +12122,26 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `root_available`          | boolean | false    |              | Root available reports whether a new root chat can start as the type.                                                                                                                   |
 | `root_unavailable_reason` | string  | false    |              | Root unavailable reason says why a new root chat cannot start as the type.                                                                                                              |
 | `source`                  | string  | false    |              | Source is builtin, personal, org, project or workspace.                                                                                                                                 |
+
+## codersdk.ForkChatActivity
+
+```json
+{
+  "active_subagents": 2,
+  "background_commands": 1,
+  "unanswered_questions": 0,
+  "working": true
+}
+```
+
+### Properties
+
+| Name                   | Type    | Required | Restrictions | Description                                                                                                                                                                                                  |
+|------------------------|---------|----------|--------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `active_subagents`     | integer | false    |              | Active subagents counts the unarchived descendants, at any depth, that are running, interrupting, requires_action or paused, or idle while they wait for an event, such as the exit of a background command. |
+| `background_commands`  | integer | false    |              | Background commands counts the running commands of this chat that it waits for with wait_for_events.                                                                                                         |
+| `unanswered_questions` | integer | false    |              | Unanswered questions counts the unarchived descendants that wait for the user's answer. An idle one is not an active subagent.                                                                               |
+| `working`              | boolean | false    |              | Working is true while a descendant is running or interrupting, or this chat or a descendant waits for a running command.                                                                                     |
 
 ## codersdk.ForkChatConfig
 

@@ -442,6 +442,11 @@ func (f forkQueryMetricsStore) DeleteChatSubagentMessagesBefore(ctx context.Cont
 	return f.s.DeleteChatSubagentMessagesBefore(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetChatActivityByChatIDs(ctx context.Context, chatIDs []uuid.UUID) ([]forkdb.GetChatActivityByChatIDsRow, error) {
+	defer f.observe(ctx, "GetChatActivityByChatIDs", time.Now())
+	return f.s.GetChatActivityByChatIDs(ctx, chatIDs)
+}
+
 func (f forkQueryMetricsStore) GetChatSubagentTypesByChatIDs(ctx context.Context, chatIDs []uuid.UUID) ([]forkdb.GetChatSubagentTypesByChatIDsRow, error) {
 	defer f.observe(ctx, "GetChatSubagentTypesByChatIDs", time.Now())
 	return f.s.GetChatSubagentTypesByChatIDs(ctx, chatIDs)
