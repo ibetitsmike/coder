@@ -14,6 +14,8 @@ const ForkACPLaunchCallIDPrefix = "coder-acp-launch-"
 
 // ForkACPWaitCallIDPrefix starts the ID of the call that the server writes
 // after such a launch to wait for the agent.
+//
+//nolint:gosec // An ID prefix, not a credential.
 const ForkACPWaitCallIDPrefix = "coder-acp-wait-"
 
 // forkACPWaitHint follows the result of a wait. The server wrote it, so it is
