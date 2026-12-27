@@ -281,6 +281,9 @@ func forkCLIGuidance(snap *forkCLISnapshot, shell forkCLIShellState, agentOS str
 		default:
 			addendum += " " + strings.Join(templates[:len(templates)-1], ", ") + " and " + templates[len(templates)-1] + " work without a workspace."
 		}
+		if shell == forkCLIShellDetached && listed[listWorkspacesToolName] && listed[requestWorkspaceToolName] {
+			addendum += " " + forkWorkspaceReuseNote
+		}
 	}
 	return b.String(), addendum
 }

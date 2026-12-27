@@ -60,13 +60,14 @@ func TestForkChatActivity(t *testing.T) {
 				return chat
 			}
 			agentID := uuid.New()
-			watch := func(chat database.Chat) {
-				wakeup := insertForkChatWakeup(t, db, chat, func(p *forkdb.InsertChatWakeupParams) {
-					p.Kind, p.IntervalSeconds = forkdb.ChatWakeupKindEvents, sql.NullInt32{}
-					p.ExpiresAt = p.NextRunAt
+			eventsWakeup := func(chat database.Chat) forkdb.ChatWakeup {
+				return insertForkChatWakeup(t, db, chat, func(p *forkdb.InsertChatWakeupParams) {
+					p.Kind, p.IntervalSeconds, p.ExpiresAt = forkdb.ChatWakeupKindEvents, sql.NullInt32{}, p.NextRunAt
 				})
+			}
+			watch := func(chat database.Chat) {
 				_, err := fdb.InsertChatWakeupWatch(ctx, forkdb.InsertChatWakeupWatchParams{
-					ID: uuid.New(), WakeupID: wakeup.ID, Kind: forkdb.ChatWakeupWatchKindProcess, Spec: json.RawMessage(`{}`), CreatedAt: dbtime.Now(),
+					ID: uuid.New(), WakeupID: eventsWakeup(chat).ID, Kind: forkdb.ChatWakeupWatchKindProcess, Spec: json.RawMessage(`{}`), CreatedAt: dbtime.Now(),
 					AgentID: uuid.NullUUID{UUID: agentID, Valid: true}, ProcessID: sql.NullString{String: "p", Valid: true},
 				})
 				require.NoError(t, err)
@@ -87,8 +88,17 @@ func TestForkChatActivity(t *testing.T) {
 			// Only a child that is at work.
 			busyRoot := newChat(owner.ID, nil, nil, idle, activity{ActiveSubagents: 1, Working: true})
 			newChat(owner.ID, &busyRoot, &busyRoot, database.ChatStatusInterrupting, activity{})
+			ask(busyRoot) // The pending workspace request of a root changes no count.
 			// Only a command.
 			watch(newChat(owner.ID, nil, nil, idle, activity{BackgroundCommands: 1, Working: true}))
+			// Only a child that waits for a pull request, which is no work.
+			reviewRoot := newChat(owner.ID, nil, nil, idle, activity{ActiveSubagents: 1})
+			review := newChat(owner.ID, &reviewRoot, &reviewRoot, idle, activity{})
+			_, err = fdb.InsertChatWakeupWatch(ctx, forkdb.InsertChatWakeupWatchParams{
+				ID: uuid.New(), WakeupID: eventsWakeup(review).ID, Kind: forkdb.ChatWakeupWatchKindPullRequest, Spec: json.RawMessage(`{}`), CreatedAt: dbtime.Now(),
+				PullRequestUrl: sql.NullString{String: "https://github.com/o/r/pull/1", Valid: true},
+			})
+			require.NoError(t, err)
 			// Only a question.
 			askedRoot := newChat(owner.ID, nil, nil, idle, activity{UnansweredQuestions: 1})
 			ask(newChat(owner.ID, &askedRoot, &askedRoot, idle, activity{}))
@@ -154,7 +164,7 @@ func TestForkChatActivity(t *testing.T) {
 
 			var chats []codersdk.Chat
 			get(ownerClient, "/api/v2/chats", &chats)
-			require.Equal(t, 16, check(chats))
+			require.Equal(t, 18, check(chats))
 			for id := range want {
 				var chat codersdk.Chat
 				get(ownerClient, "/api/v2/chats/"+id.String(), &chat)

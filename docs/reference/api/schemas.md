@@ -7599,6 +7599,69 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 |------------------------------------------------------------------|
 | `activity`, `questions`, `wakeups`, `workflow_logs`, `workflows` |
 
+## codersdk.ChatWorkspaceChoice
+
+```json
+{
+  "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+  "name": "string",
+  "owner": "string",
+  "shared": true,
+  "status": "pending",
+  "template": "string"
+}
+```
+
+### Properties
+
+| Name       | Type                                                 | Required | Restrictions | Description                                                |
+|------------|------------------------------------------------------|----------|--------------|------------------------------------------------------------|
+| `id`       | string                                               | false    |              |                                                            |
+| `name`     | string                                               | false    |              |                                                            |
+| `owner`    | string                                               | false    |              |                                                            |
+| `shared`   | boolean                                              | false    |              | Shared is true when the workspace is not the chat owner's. |
+| `status`   | [codersdk.WorkspaceStatus](#codersdkworkspacestatus) | false    |              |                                                            |
+| `template` | string                                               | false    |              |                                                            |
+
+## codersdk.ChatWorkspaceRequest
+
+```json
+{
+  "tool_call_id": "string",
+  "workspace": {
+    "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+    "name": "string",
+    "owner": "string",
+    "shared": true,
+    "status": "pending",
+    "template": "string"
+  }
+}
+```
+
+### Properties
+
+| Name           | Type                                                         | Required | Restrictions | Description |
+|----------------|--------------------------------------------------------------|----------|--------------|-------------|
+| `tool_call_id` | string                                                       | false    |              |             |
+| `workspace`    | [codersdk.ChatWorkspaceChoice](#codersdkchatworkspacechoice) | false    |              |             |
+
+## codersdk.ChatWorkspaceRequestAnswer
+
+```json
+{
+  "approve": true,
+  "tool_call_id": "string"
+}
+```
+
+### Properties
+
+| Name           | Type    | Required | Restrictions | Description |
+|----------------|---------|----------|--------------|-------------|
+| `approve`      | boolean | false    |              |             |
+| `tool_call_id` | string  | true     |              |             |
+
 ## codersdk.ChatWorkspaceTTLResponse
 
 ```json
@@ -11675,9 +11738,9 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
 
 #### Enumerated Values
 
-| Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `agent-lifecycle-hooks`, `agent-plugins`, `ai-gateway-reverse-proxy`, `ai-gateway-seat-exclusion`, `chat-acp-subagents`, `chat-automations`, `chat-inline-mcp-servers`, `chat-project-sharing`, `chat-stage-metrics`, `chat-virtual-desktop`, `enable-ai-workspace-debug`, `example`, `fork-agent-definitions`, `fork-apns-push`, `fork-chat-activity`, `fork-chat-recall`, `fork-chat-scratch`, `fork-chat-stored-files`, `fork-chat-todos`, `fork-chat-wakeups`, `fork-child-defaults`, `fork-child-memory`, `fork-command-model-env`, `fork-compaction-recovery`, `fork-context-cache`, `fork-context-hash-rows`, `fork-cursor-skills`, `fork-dashboard-guide`, `fork-family-messages`, `fork-html-attachments`, `fork-mcp-availability`, `fork-mcp-schema-compat`, `fork-model-preferences`, `fork-nested-subagents`, `fork-pinned-skills`, `fork-plugin-packs`, `fork-project-templates`, `fork-sandbox-provisioner`, `fork-secret-warnings`, `fork-spawn-failures`, `fork-subagent-isolation`, `fork-task-tool`, `fork-token-budget`, `fork-tool-ordering`, `fork-versioned-parts`, `fork-view-image`, `fork-workflows`, `fork-workspace-reuse`, `mcp-server-http`, `no_nats_pubsub`, `notifications`, `open-preview`, `plugins`, `workspace-build-updates`, `workspace-capable-licensing`, `workspace-usage` |
+| Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `agent-lifecycle-hooks`, `agent-plugins`, `ai-gateway-reverse-proxy`, `ai-gateway-seat-exclusion`, `chat-acp-subagents`, `chat-automations`, `chat-inline-mcp-servers`, `chat-project-sharing`, `chat-stage-metrics`, `chat-virtual-desktop`, `enable-ai-workspace-debug`, `example`, `fork-agent-definitions`, `fork-apns-push`, `fork-chat-activity`, `fork-chat-recall`, `fork-chat-scratch`, `fork-chat-stored-files`, `fork-chat-todos`, `fork-chat-wakeups`, `fork-child-defaults`, `fork-child-memory`, `fork-command-model-env`, `fork-compaction-recovery`, `fork-context-cache`, `fork-context-hash-rows`, `fork-cursor-skills`, `fork-dashboard-guide`, `fork-family-messages`, `fork-html-attachments`, `fork-mcp-availability`, `fork-mcp-schema-compat`, `fork-model-preferences`, `fork-nested-subagents`, `fork-pinned-skills`, `fork-plugin-packs`, `fork-project-templates`, `fork-runaway-guard`, `fork-sandbox-provisioner`, `fork-secret-warnings`, `fork-spawn-failures`, `fork-subagent-isolation`, `fork-task-tool`, `fork-token-budget`, `fork-tool-ordering`, `fork-versioned-parts`, `fork-view-image`, `fork-workflows`, `fork-workspace-reuse`, `mcp-server-http`, `no_nats_pubsub`, `notifications`, `open-preview`, `plugins`, `workspace-build-updates`, `workspace-capable-licensing`, `workspace-usage` |
 
 ## codersdk.ExperimentRule
 

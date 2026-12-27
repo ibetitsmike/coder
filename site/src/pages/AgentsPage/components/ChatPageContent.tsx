@@ -94,6 +94,7 @@ import { ChatMessageScroller } from "./ChatMessageScroller";
 import type { AttachedWorkspaceInfo } from "./ChatToolBadges";
 import { ForkDescendantQuestionDock } from "./ForkDescendantQuestionDock";
 import { ForkNestedCallsAlert } from "./ForkNestedCallsAlert";
+import { ForkWorkspaceRequestDock } from "./ForkWorkspaceRequestDock";
 import { ReadOnlyChatComposer } from "./ReadOnlyChatComposer";
 import { getWorkspaceOptionsWithLinkedWorkspace } from "./workspaceOptions";
 
@@ -313,6 +314,19 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 						error={forkNestedCalls.error}
 						isRetrying={forkNestedCalls.isRetrying}
 						onRetry={forkNestedCalls.onRetry}
+					/>
+				)}
+				{chat && (
+					<ForkWorkspaceRequestDock
+						chat={chat}
+						chatStatus={chatStatus}
+						isReadOnly={isReadOnly}
+						// As for the question below, a history edit would delete the
+						// answer, and an approval would keep its workspace.
+						canAnswer={
+							onSendAskUserQuestionResponse !== undefined &&
+							typeof editingMessageId !== "number"
+						}
 					/>
 				)}
 				{dockedQuestion && (
