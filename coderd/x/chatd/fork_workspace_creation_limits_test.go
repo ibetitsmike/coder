@@ -14,13 +14,15 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
 )
 
 // TestForkCreateWorkspaceLimit runs create_workspace of a chat into the
-// default workspace limit of its owner, then again when the limit has room.
+// default workspace limit of its owner, then again when the limit has room. The
+// owner is a member, who cannot read the settings of the organization.
 func TestForkCreateWorkspaceLimit(t *testing.T) {
 	t.Parallel()
 
@@ -28,22 +30,23 @@ func TestForkCreateWorkspaceLimit(t *testing.T) {
 	db, ps, sqlDB := dbtestutil.NewDBWithSQLDB(t)
 	values := coderdtest.DeploymentValues(t)
 	values.Experiments = []string{string(codersdk.ExperimentForkRunawayGuard)}
-	client, _, api := coderdtest.NewWithAPI(t, &coderdtest.Options{Database: db, Pubsub: ps, DeploymentValues: values, IncludeProvisionerDaemon: true})
+	admin, _, api := coderdtest.NewWithAPI(t, &coderdtest.Options{Database: db, Pubsub: ps, DeploymentValues: values, IncludeProvisionerDaemon: true})
 	aibridgedtest.StartTestAIBridgeDaemon(t.Context(), t, api, nil)
-	user := coderdtest.CreateFirstUser(t, client)
+	first := coderdtest.CreateFirstUser(t, admin)
+	client, user := coderdtest.CreateAnotherUser(t, admin, first.OrganizationID, rbac.ScopedRoleAgentsAccess(first.OrganizationID))
 	expClient := codersdk.NewExperimentalClient(client)
-	version := coderdtest.CreateTemplateVersion(t, client, user.OrganizationID, nil)
-	coderdtest.AwaitTemplateVersionJobCompleted(t, client, version.ID)
-	template := coderdtest.CreateTemplate(t, client, user.OrganizationID, version.ID)
+	version := coderdtest.CreateTemplateVersion(t, admin, first.OrganizationID, nil)
+	coderdtest.AwaitTemplateVersionJobCompleted(t, admin, version.ID)
+	template := coderdtest.CreateTemplate(t, admin, first.OrganizationID, version.ID)
 	for range 20 {
-		workspace := dbgen.Workspace(t, db, database.WorkspaceTable{OwnerID: user.UserID, OrganizationID: user.OrganizationID, TemplateID: template.ID})
+		workspace := dbgen.Workspace(t, db, database.WorkspaceTable{OwnerID: user.ID, OrganizationID: first.OrganizationID, TemplateID: template.ID})
 		_, err := sqlDB.ExecContext(ctx, `INSERT INTO chatd.chat_workspace_creations (workspace_id, organization_id, owner_id, root_chat_id) VALUES ($1, $2, $3, $4)`,
-			workspace.ID, user.OrganizationID, user.UserID, uuid.New())
+			workspace.ID, first.OrganizationID, user.ID, uuid.New())
 		require.NoError(t, err)
 	}
 
 	var steps atomic.Int32
-	coderdtest.CreateOpenAICompatChatModel(t, expClient, chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
+	coderdtest.CreateOpenAICompatChatModel(t, codersdk.NewExperimentalClient(admin), chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
 		if !req.Stream {
 			return chattest.OpenAINonStreamingResponse("Workspaces")
 		}
@@ -55,7 +58,7 @@ func TestForkCreateWorkspaceLimit(t *testing.T) {
 		return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks("Done.")...)
 	}))
 	content := []codersdk.ChatInputPart{{Type: codersdk.ChatInputPartTypeText, Text: "Create a workspace."}}
-	chat, err := expClient.CreateChat(ctx, codersdk.CreateChatRequest{OrganizationID: user.OrganizationID, Content: content})
+	chat, err := expClient.CreateChat(ctx, codersdk.CreateChatRequest{OrganizationID: first.OrganizationID, Content: content})
 	require.NoError(t, err)
 	turnEnds := func(turns int32) {
 		require.Eventually(t, func() bool {
