@@ -157,16 +157,16 @@ func TestForkACPWait(t *testing.T) {
 	require.Len(t, conn.sessionsWatched(), 1, "a later turn waits for nothing")
 }
 
-// acpWaitClock ends an ACP wait at once and records its limit.
+// acpWaitClock runs the limit of an ACP wait on waits and all other timers
+// on the clock of the server.
 type acpWaitClock struct {
 	quartz.Clock
-	limits chan time.Duration
+	waits *quartz.Mock
 }
 
 func (c acpWaitClock) AfterFunc(d time.Duration, f func(), tags ...string) *quartz.Timer {
 	if slices.Contains(tags, "acp-wait") {
-		c.limits <- d
-		d = time.Millisecond
+		return c.waits.AfterFunc(d, f, tags...)
 	}
 	return c.Clock.AfterFunc(d, f, tags...)
 }
@@ -188,12 +188,20 @@ func TestForkACPWaitUnfinished(t *testing.T) {
 	t.Run("Timeout", func(t *testing.T) {
 		t.Parallel()
 		conn := newACPWaitConn(acpWaitEnds(""))
-		clock := acpWaitClock{Clock: quartz.NewReal(), limits: make(chan time.Duration, 1)}
+		waits := quartz.NewMock(t)
+		limit := waits.Trap().AfterFunc("acp-wait")
+		defer limit.Close()
 		opts := acpWaitOptions(conn)
-		opts.setup = func(server *Server, _ database.Store, _ database.User, _ database.Organization) { server.clock = clock }
+		opts.setup = func(server *Server, _ database.Store, _ database.User, _ database.Organization) {
+			server.clock = acpWaitClock{Clock: server.clock, waits: waits}
+		}
 		f := newForkCLIParkFixture(t, opts)
+		limit.MustWait(f.ctx).MustRelease(f.ctx)
+		testutil.RequireReceive(f.ctx, t, conn.watching)
+		advanced, fired := waits.AdvanceNext()
+		require.Equal(t, 30*time.Minute, advanced)
+		fired.MustWait(f.ctx)
 		f.wait(t, database.ChatStatusWaiting)
-		require.Equal(t, 30*time.Minute, testutil.RequireReceive(f.ctx, t, clock.limits))
 		require.Contains(t, f.requireACPWaitStream(t), `"timed_out": true`)
 	})
 }
