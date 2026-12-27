@@ -37,11 +37,11 @@ A message from a person starts the counts again, and so does a command that the 
 
 The setting `mode` says what the server does with the counts:
 
-| Mode      | What happens                                                                         |
-|-----------|--------------------------------------------------------------------------------------|
-| `observe` | The default. Agents and users see nothing.                                           |
-| `pause`   | The agent gets a hint at the hint count, and the chat pauses at the pause count.     |
-| `off`     | The server doesn't count.                                                            |
+| Mode      | What happens                                                                     |
+|-----------|----------------------------------------------------------------------------------|
+| `observe` | The default. Agents and users see nothing.                                       |
+| `pause`   | The agent gets a hint at the hint count, and the chat pauses at the pause count. |
+| `off`     | The server doesn't count.                                                        |
 
 The metric `coderd_chatd_runaway_total` and the log record each hint and pause, and in `observe` where one would come.
 The creation limits apply in every mode.
