@@ -212,6 +212,30 @@ func TestForkRunawayPauseTask(t *testing.T) {
 	require.EqualValues(t, 1, histogramTurns(t, l.runawayFixture))
 }
 
+// TestForkRunawayPauseStep requires that the last error of a workflow step does
+// not ask for a message, because the user cannot send one.
+func TestForkRunawayPauseStep(t *testing.T) {
+	t.Parallel()
+	f := newCreationLimitFixture(t, creationLimits{})
+	step := f.otherRoot(t, f.root.OwnerID)
+	worker, runner := uuid.New(), uuid.New()
+	f.exec(t, `UPDATE chats SET status = 'running', worker_id = $2, runner_id = $3, parent_chat_id = $4, root_chat_id = $4, labels = '{"`+workflowRunLabel+`": "run"}' WHERE id = $1`, step.ID, worker, runner, f.root.ID)
+	l := newRunawayLoop(t)
+	for range 5 {
+		l.h.bash("ls", "clean", 0, time.Second)
+		l.due()
+	}
+	s := &taskStarter{server: f.server, opts: chatWorkerOptions{Pubsub: f.server.pubsub}, routeStateHint: func(context.Context, runnerStateUpdate) {}}
+	paused, err := s.pauseRunaway(chatdTestContext(t), chatstate.NewChatMachine(f.db, f.server.pubsub, step.ID),
+		chatWorkerTaskStartInput{ChatID: step.ID, WorkerID: worker, RunnerID: runner, HistoryVersion: step.HistoryVersion, TurnSpan: l.turns, TurnToken: l.token})
+	require.NoError(t, err)
+	require.True(t, paused)
+	step, err = f.db.GetChatByID(chatdTestContext(t), step.ID)
+	require.NoError(t, err)
+	_, text := subagentLastError(step.LastError)
+	require.Equal(t, "Paused: the agent repeated the same tool call 5 times with the same result.", text)
+}
+
 // TestForkRunawayHintWaits requires that the hint does not come between a call
 // and its result. The starter has no server, so saving the hint would panic.
 func TestForkRunawayHintWaits(t *testing.T) {
