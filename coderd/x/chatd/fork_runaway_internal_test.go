@@ -108,6 +108,7 @@ func (f runawayFixture) crossings(known string) map[string]int {
 	return got
 }
 
+// TestForkRunawayRules replays histories and names the limits that each reaches.
 func TestForkRunawayRules(t *testing.T) {
 	t.Parallel()
 	const fast, slow = time.Second, 20 * time.Second
