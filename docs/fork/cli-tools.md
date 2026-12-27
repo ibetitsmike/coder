@@ -200,8 +200,11 @@ When the server loses a call while it runs, for example in a restart, and the CL
 - A workspace lifecycle call says it is safe to run again: it reads the chat's workspace first and redoes nothing that is done.
 - Any other call ends uncertain.
   Its message says the command might have taken effect and that running it again repeats it.
-- A script is never run again.
-  A bash result can say that the server lost its first connection to the command, so its `coder tool` calls failed.
+- A script is never started twice.
+  The next server takes the process over and returns its output and exit code.
+  The bash result can say that the server lost its first connection to the command, so its later `coder tool` calls failed.
+  When the workspace agent doesn't know the process, for example because the agent restarted too, or can't be reached, the result says the outcome is unknown, with exit code -1.
+  The command might have run, so the model checks what it did before it runs it again.
 
 The server keeps a lost replay safe call for 15&nbsp;minutes after its lease ends, while the chat runs the same turn, so a retry after a restart still finds it.
 

@@ -48,6 +48,8 @@ func newForkCLIScriptJournalHarness(t *testing.T) *forkCLIScriptJournalHarness {
 		RunnerID: uuid.NullUUID{UUID: runner, Valid: true},
 	})
 	require.NoError(t, err)
+	_, err = db.IncrementChatGenerationAttempt(ctx, chat.ID)
+	require.NoError(t, err)
 	chat, err = db.GetChatByID(ctx, chat.ID)
 	require.NoError(t, err)
 
@@ -58,6 +60,7 @@ func newForkCLIScriptJournalHarness(t *testing.T) *forkCLIScriptJournalHarness {
 	})
 	h.chat = chat
 	h.prepared.Chat = chat
+	h.prepared.Messages = []database.ChatMessage{msg}
 	h.agent.bridge.chatID = chat.ID
 	h.prepared.forkCLI.script.Journal = &forkCLIJournalScope{Store: db}
 	return &forkCLIScriptJournalHarness{
@@ -120,6 +123,7 @@ func TestForkCLIScriptJournalReplay(t *testing.T) {
 	h.agent.mu.Lock()
 	delete(h.agent.launched, id.String())
 	h.agent.mu.Unlock()
+	// The server starts no such call again, so this is a first attempt too.
 	secondCtx := h.step(ctx, call)
 	require.True(t, forkCLIScriptExecuteResult(t, h.run(secondCtx, id, call)).Success)
 	second := testutil.RequireReceive(ctx, t, results)
