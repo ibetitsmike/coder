@@ -354,6 +354,10 @@ var (
 	runawayVolatile = regexp.MustCompile(`[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?|\b1\d{9}(\d{3})?\b`)
 	// A number, or an ID or a date with one.
 	runawayNumber = regexp.MustCompile(`[0-9a-fA-F-]*\d[0-9a-fA-F-]*`)
+	// The tools that return the fields of a forkCLIBashResult, and the fields
+	// that differ in each run: its duration, process, log and a note on them.
+	runawayShellTools = []string{forkCLIBashToolName, "execute", "process_output"}
+	runawayRunFields  = []string{"wall_duration_ms", "background_process_id", "job", "note"}
 )
 
 // runawayCommandHash hashes a call. bash and execute count only the command,
@@ -368,8 +372,9 @@ func runawayCommandHash(call codersdk.ChatMessagePart) uint64 {
 	return maphash.String(runawaySeed, call.ToolName+"\x00"+runawayVolatile.ReplaceAllString(command, "#"))
 }
 
-// runawayResultHash hashes a result without its duration and process ID, and
-// reports whether the call failed. A failure is hashed without its numbers.
+// runawayResultHash hashes a result and reports whether the call failed. A
+// failure is hashed without its numbers, and the result of a command without
+// the fields that differ in each run.
 func runawayResultHash(result codersdk.ChatMessagePart) (uint64, bool) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(result.Result, &fields) != nil {
@@ -382,7 +387,7 @@ func runawayResultHash(result codersdk.ChatMessagePart) (uint64, bool) {
 	var hash maphash.Hash
 	hash.SetSeed(runawaySeed)
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
-		if name == "wall_duration_ms" || name == "background_process_id" {
+		if slices.Contains(runawayShellTools, result.ToolName) && slices.Contains(runawayRunFields, name) {
 			continue
 		}
 		value := []byte(fields[name])

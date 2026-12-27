@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/testutil"
 )
 
@@ -48,15 +50,19 @@ func (h *runawayHistory) user(origin codersdk.ChatPartOrigin, text string) {
 
 // bash adds a call that took took and exited with exit.
 func (h *runawayHistory) bash(command, output string, exit int, took time.Duration) {
+	h.call(command, fmt.Sprintf(`{"success":%t,"exit_code":%d,"output":%q,"wall_duration_ms":%d}`, exit == 0, exit, output, len(*h)), took)
+}
+
+// call adds a bash call with result, the JSON that the tool returned.
+func (h *runawayHistory) call(command, result string, took time.Duration) {
 	id, start := uuid.NewString(), time.Unix(int64(len(*h)), 0)
 	end := start.Add(took)
 	call := codersdk.ChatMessageToolCall(id, "bash", json.RawMessage(fmt.Sprintf(`{"command":%q,"description":"try %d"}`, command, len(*h))))
 	call.CreatedAt = &start
 	h.add(database.ChatMessageRoleAssistant, call)
-	result := codersdk.ChatMessageToolResult(id, "bash", json.RawMessage(fmt.Sprintf(`{"success":%t,"exit_code":%d,"output":%q,"wall_duration_ms":%d,"background_process_id":%q}`,
-		exit == 0, exit, output, len(*h), id)), false, false)
-	result.CreatedAt = &end
-	h.add(database.ChatMessageRoleTool, result)
+	part := codersdk.ChatMessageToolResult(id, "bash", json.RawMessage(result), false, false)
+	part.CreatedAt = &end
+	h.add(database.ChatMessageRoleTool, part)
 }
 
 type runawayFixture struct {
@@ -115,7 +121,7 @@ func TestForkRunawayRules(t *testing.T) {
 	same := func(h *runawayHistory, _ int) { h.bash("git status", "clean", 0, fast) }
 	fail := func(took time.Duration) func(*runawayHistory, int) {
 		return func(h *runawayHistory, i int) {
-			h.bash("make", fmt.Sprintf("failed after %d ms, %s", i, uuid.NewString()), 1, took)
+			h.bash("make", fmt.Sprintf("failed after %d ms, see /tmp/job%sx.log", i, uuid.NewString()), 1, took)
 		}
 	}
 	message := func(origin codersdk.ChatPartOrigin, text string) func(*runawayHistory) {
@@ -196,6 +202,70 @@ func TestForkRunawayRules(t *testing.T) {
 			require.Equal(t, f.turns.runaway.turn.highest, again.turns.runaway.turn.highest)
 		})
 	}
+}
+
+// TestForkRunawayBashResult runs the bash tool twice for each output. The two
+// results name another process, log and duration, and count as the same.
+func TestForkRunawayBashResult(t *testing.T) {
+	t.Parallel()
+	for name, response := range map[string]workspacesdk.ProcessOutputResponse{
+		"Truncated":  {ExitCode: forkCLIScriptExit(0), Truncated: &workspacesdk.ProcessTruncation{OriginalBytes: 9, RetainedBytes: 2, OmittedBytes: 7, Strategy: "head_tail"}},
+		"Background": {Running: true, TimedOut: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
+			harness := newForkCLIScriptHarness(t, nil, nil)
+			run := func(output string) string {
+				harness.agent.output = func(context.Context, string, *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
+					answer := response
+					answer.Output = output
+					return answer, nil
+				}
+				call := forkCLIBashCall(forkCLIShellJSON(t, "cat big.log"))
+				id := uuid.New()
+				resp := harness.run(harness.step(ctx, call), id, call)
+				require.Contains(t, resp.Content, "/logs/"+id.String()+".log")
+				return resp.Content
+			}
+			crossings := func(results ...string) map[string]int {
+				var h runawayHistory
+				h.user(codersdk.ChatPartOriginUser, "start")
+				for i := range 16 {
+					h.call("cat big.log", results[i%2], time.Second)
+				}
+				f := newRunawayFixture(t)
+				f.replay(t, h)
+				return f.crossings("true")
+			}
+			first := run("a")
+			require.Len(t, crossings(first, run("a")), 1)
+			require.Empty(t, crossings(first, run("b")))
+		})
+	}
+}
+
+// TestForkRunawayBashFields lists every field of a bash result and whether it
+// counts. For a new field, decide whether it differs in each run.
+func TestForkRunawayBashFields(t *testing.T) {
+	t.Parallel()
+	hash := func(tool, result string) uint64 {
+		sum, _ := runawayResultHash(codersdk.ChatMessageToolResult("id", tool, json.RawMessage(result), false, false))
+		return sum
+	}
+	counts := map[string]bool{}
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[forkCLIBashResult]()) {
+		if name, _, _ := strings.Cut(field.Tag.Get("json"), ","); name != "" {
+			result := fmt.Sprintf(`{%q:7}`, name)
+			counts[name] = hash("bash", result) != hash("bash", `{}`)
+			require.NotEqual(t, hash("mcp_tool", result), hash("mcp_tool", `{}`), "another tool can mean something else with %s", name)
+		}
+	}
+	require.Equal(t, map[string]bool{
+		"success": true, "output": true, "exit_code": true, "error": true, "truncated": true, "command": true,
+		"running": true, "backgrounded": true, "canceled": true, "attachments": true,
+		"wall_duration_ms": false, "background_process_id": false, "job": false, "note": false,
+	}, counts)
 }
 
 // TestForkRunawayCounts tests the counts of the last call of a window.
