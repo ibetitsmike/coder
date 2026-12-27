@@ -4703,7 +4703,7 @@ func (api *API) chatCreateWorkspace(
 				return xerrors.Errorf("bind chat to workspace: %w", err)
 			}
 			chat = bound
-			return nil
+			return api.chatDaemon.ForkRecordWorkspaceCreation(ctx, tx, bound, workspace.ID)
 		},
 	})
 	if err != nil {

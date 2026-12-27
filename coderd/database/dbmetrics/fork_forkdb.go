@@ -52,6 +52,16 @@ func (f forkQueryMetricsStore) GetChatCreationLimitHit(ctx context.Context, arg 
 	return f.s.GetChatCreationLimitHit(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetChatWorkspaceCreationLimitHit(ctx context.Context, arg forkdb.GetChatWorkspaceCreationLimitHitParams) (forkdb.GetChatWorkspaceCreationLimitHitRow, error) {
+	defer f.observe(ctx, "GetChatWorkspaceCreationLimitHit", time.Now())
+	return f.s.GetChatWorkspaceCreationLimitHit(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) InsertChatWorkspaceCreation(ctx context.Context, arg forkdb.InsertChatWorkspaceCreationParams) error {
+	defer f.observe(ctx, "InsertChatWorkspaceCreation", time.Now())
+	return f.s.InsertChatWorkspaceCreation(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) DeleteChatPinnedSkills(ctx context.Context, chatID uuid.UUID) error {
 	defer f.observe(ctx, "DeleteChatPinnedSkills", time.Now())
 	return f.s.DeleteChatPinnedSkills(ctx, chatID)
