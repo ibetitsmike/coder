@@ -47,17 +47,23 @@ func (p *Server) descendantQuestionsEnabled(chat database.Chat) bool {
 }
 
 // forkStopAfterTools returns stop plus ask_user_question when chat asks
-// descendant questions, so the call ends the turn.
+// descendant questions, or request_workspace when chat has it, so the call
+// ends the turn.
 func (p *Server) forkStopAfterTools(stop map[string]struct{}, chat database.Chat) map[string]struct{} {
 	stop = forkStopAfterWorkflowReport(stop, chat)
-	if !p.descendantQuestionsEnabled(chat) {
+	name := askUserQuestionToolName
+	switch {
+	case p.descendantQuestionsEnabled(chat):
+	case p.workspaceReuseEnabled(chat):
+		name = requestWorkspaceToolName
+	default:
 		return stop
 	}
 	stop = maps.Clone(stop)
 	if stop == nil {
 		stop = map[string]struct{}{}
 	}
-	stop[askUserQuestionToolName] = struct{}{}
+	stop[name] = struct{}{}
 	return stop
 }
 
