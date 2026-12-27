@@ -32,11 +32,14 @@ const (
 	acpLaunchPrompt = "Review '$HOME' & \"auth\"\n\\n `id` <b> 雪"
 )
 
-// seedACPHarness makes agent report the ACP harness slug.
+// seedACPHarness makes agent report the ACP harness slug, with the option
+// model and its value fast.
 func seedACPHarness(t *testing.T, db database.Store, agent database.WorkspaceAgent, slug string) {
 	t.Helper()
 	ctx := chatdTestContext(t)
-	body, err := protojson.Marshal(&agentproto.ACPHarnessBody{Slug: slug, DisplayName: "Test Agent"})
+	body, err := protojson.Marshal(&agentproto.ACPHarnessBody{Slug: slug, DisplayName: "Test Agent", ConfigOptions: []*agentproto.ACPConfigOption{
+		{Id: "model", Name: "Model", Values: []*agentproto.ACPConfigValue{{Id: "fast", Name: "Fast"}}},
+	}})
 	require.NoError(t, err)
 	now := dbtime.Now()
 	_, err = db.UpsertWorkspaceAgentContextSnapshot(ctx, database.UpsertWorkspaceAgentContextSnapshotParams{
@@ -133,7 +136,7 @@ func acpLaunchOptions(conn *acpLaunchConn) forkCLIParkOptions {
 		experiments: codersdk.Experiments{codersdk.ExperimentChatACPSubagents},
 		create: func(opts *CreateOptions) {
 			opts.InitialUserContent = []codersdk.ChatMessagePart{codersdk.ChatMessageText(acpLaunchPrompt)}
-			opts.ACPLaunch = &ACPLaunch{HarnessID: "codex", WorkingDirectory: acpLaunchDir}
+			opts.ACPLaunch = &ACPLaunch{HarnessID: "codex", WorkingDirectory: acpLaunchDir, Config: map[string]string{"model": "fast"}}
 		},
 	}
 }
@@ -174,10 +177,14 @@ func TestForkACPLaunch(t *testing.T) {
 	require.Empty(t, f.streams(), "no model step")
 
 	sessions, prompts, requests := conn.taken()
-	require.Equal(t, []workspacesdk.ACPCreateSessionRequest{{HarnessSlug: "codex", WorkingDirectory: acpLaunchDir}}, sessions)
+	require.Equal(t, []workspacesdk.ACPCreateSessionRequest{{HarnessSlug: "codex", WorkingDirectory: acpLaunchDir, Config: map[string]string{"model": "fast"}}}, sessions)
 	require.Equal(t, []string{acpLaunchPrompt}, prompts)
 	require.Equal(t, 1, requests)
 
+	messages := f.store.allMessages(t, f.chat.ID)
+	stored := slices.IndexFunc(messages, func(message database.ChatMessage) bool { return message.Role == database.ChatMessageRoleAssistant })
+	require.GreaterOrEqual(t, stored, 0)
+	require.Equal(t, uuid.NullUUID{UUID: chat.LastModelConfigID, Valid: true}, messages[stored].ModelConfigID)
 	calls := f.toolParts(t, codersdk.ChatMessagePartTypeToolCall)
 	require.Len(t, calls, 1)
 	require.Equal(t, forkCLIBashToolName, calls[0].ToolName)
@@ -305,13 +312,18 @@ func TestForkACPLaunchStopped(t *testing.T) {
 }
 
 // TestForkACPLaunchPrompt sends the agent the text that the user prompt hook
-// left, without the context that the hook adds for the model, and does not
-// read a /loop command in it.
+// left, with an empty line between its parts and without the context that
+// the hook adds for the model, and does not read a /loop command in it.
 func TestForkACPLaunchPrompt(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ name, prompt, hook, want string }{
-		{name: "Rewrite", prompt: "hunter2", want: "redacted", hook: `{"permission":{"decision":"allow","input_override":{"prompt":"redacted"}},"model_context":"for the model"}`},
-		{name: "Loop", prompt: "/loop 5m check the build", want: "/loop 5m check the build", hook: "{}"},
+	for _, tc := range []struct {
+		name       string
+		prompt     []string
+		hook, want string
+	}{
+		{name: "Parts", prompt: []string{"first", "second"}, want: "first\n\nsecond", hook: "{}"},
+		{name: "Rewrite", prompt: []string{"hunter2"}, want: "redacted", hook: `{"permission":{"decision":"allow","input_override":{"prompt":"redacted"}},"model_context":"for the model"}`},
+		{name: "Loop", prompt: []string{"/loop 5m check the build"}, want: "/loop 5m check the build", hook: "{}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -327,7 +339,10 @@ func TestForkACPLaunchPrompt(t *testing.T) {
 			create := opts.create
 			opts.create = func(opts *CreateOptions) {
 				create(opts)
-				opts.InitialUserContent = []codersdk.ChatMessagePart{codersdk.ChatMessageText(tc.prompt)}
+				opts.InitialUserContent = nil
+				for _, text := range tc.prompt {
+					opts.InitialUserContent = append(opts.InitialUserContent, codersdk.ChatMessageText(text))
+				}
 			}
 			f := newForkCLIParkFixture(t, opts)
 			f.wait(t, database.ChatStatusWaiting)

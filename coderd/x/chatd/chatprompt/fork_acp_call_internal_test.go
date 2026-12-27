@@ -32,15 +32,20 @@ func TestForkACPCallText(t *testing.T) {
 		require.Equal(t, codersdk.ChatPartOriginExternal, parts[0].Origin)
 	}
 
-	// A model's call and a user text that names the ID stay as they are.
+	// A model's call, a user text that names the ID and a message with more
+	// than the launch call stay as they are.
 	other := codersdk.ChatMessageToolCall("toolu_1", "bash", json.RawMessage(`{}`))
-	for role, part := range map[codersdk.ChatMessageRole]codersdk.ChatMessagePart{
-		codersdk.ChatMessageRoleAssistant: other,
-		codersdk.ChatMessageRoleUser:      codersdk.ChatMessageText(id),
+	for _, tc := range []struct {
+		role  codersdk.ChatMessageRole
+		parts []codersdk.ChatMessagePart
+	}{
+		{codersdk.ChatMessageRoleAssistant, []codersdk.ChatMessagePart{other}},
+		{codersdk.ChatMessageRoleUser, []codersdk.ChatMessagePart{codersdk.ChatMessageText(id)}},
+		{codersdk.ChatMessageRoleAssistant, []codersdk.ChatMessagePart{call, codersdk.ChatMessageText("more")}},
 	} {
-		gotRole, parts := forkACPCallText(role, []codersdk.ChatMessagePart{part})
-		require.Equal(t, role, gotRole)
-		require.Equal(t, []codersdk.ChatMessagePart{part}, parts)
+		role, parts := forkACPCallText(tc.role, tc.parts)
+		require.Equal(t, tc.role, role)
+		require.Equal(t, tc.parts, parts)
 	}
 }
 

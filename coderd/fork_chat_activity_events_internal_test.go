@@ -145,9 +145,16 @@ func TestForkChatActivityEvents(t *testing.T) {
 	_, err = fdb.UpsertChatDescendantQuestion(ctx, forkdb.UpsertChatDescendantQuestionParams{ChatID: grandchild.ID, ToolCallID: "c", Questions: json.RawMessage(`[]`)})
 	require.NoError(t, err)
 	require.Equal(t, values{
-		grandchild.ID: {}, child.ID: {BackgroundCommands: 2, UnansweredQuestions: 1, Working: true},
+		grandchild.ID: {WaitsForAnswer: true}, child.ID: {BackgroundCommands: 2, UnansweredQuestions: 1, Working: true},
 		root.ID: {ActiveSubagents: 1, UnansweredQuestions: 1, Working: true},
 	}, afterRead(facet(grandchild, questions), status(child)))
+
+	// One command was lost, and its wake-up did not deliver that yet.
+	exec(`UPDATE chat_wakeup_watches SET fired_payload = '{"lost":{"reason":"r"}}' WHERE process_id = 'a'`)
+	require.Equal(t, values{
+		child.ID: {BackgroundCommands: 1, UnansweredQuestions: 1, Working: true},
+		root.ID:  {ActiveSubagents: 1, UnansweredQuestions: 1, Working: true},
+	}, afterRead(facet(child, wakeups)))
 
 	// The user answers, and both commands were lost. A failed read sends
 	// nothing, so the next event is the one that clears the counts.

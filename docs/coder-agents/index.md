@@ -407,6 +407,7 @@ With the `fork-chat-activity` experiment, the chat list and the chat API return 
 - `active_subagents`: the child agents at any depth that are not done. An idle child counts while it waits for an event of its own, such as the end of a background command.
 - `background_commands`: the running commands that the chat waits for with `wait_for_events`, which needs the `fork-chat-wakeups` experiment. A command that no one waits for, such as a dev server, doesn't count.
 - `unanswered_questions`: the child agents that wait for your answer.
+- `waits_for_answer`: whether the chat itself waits for your answer to its question or to its request to use a workspace. A question that a root chat asks without stopping doesn't count.
 - `working`: whether a child agent or one of these commands runs now.
 
 The counts cover only the chats that you may read.

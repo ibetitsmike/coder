@@ -171,6 +171,7 @@ It returns up to 50 chats unless you set `limit`, and each result is a root chat
       "active_subagents": 2,
       "background_commands": 1,
       "unanswered_questions": 0,
+      "waits_for_answer": true,
       "working": true
     },
     "has_unread": true,
@@ -331,6 +332,7 @@ Status Code **200**
 | `»» active_subagents`      | integer                                                                            | false    |              | Active subagents counts the unarchived descendants, at any depth, that are running, interrupting, requires_action or paused, or idle while they wait for an event, such as the exit of a background command.                                                                                                |
 | `»» background_commands`   | integer                                                                            | false    |              | Background commands counts the running commands of this chat that it waits for with wait_for_events.                                                                                                                                                                                                        |
 | `»» unanswered_questions`  | integer                                                                            | false    |              | Unanswered questions counts the unarchived descendants that wait for the user's answer. An idle one is not an active subagent.                                                                                                                                                                              |
+| `»» waits_for_answer`      | boolean                                                                            | false    |              | Waits for answer is true while this chat itself waits for the user to answer its question or its request to use a workspace. It changes none of the counts of this chat.                                                                                                                                    |
 | `»» working`               | boolean                                                                            | false    |              | Working is true while a descendant is running or interrupting, or this chat or a descendant waits for a running command.                                                                                                                                                                                    |
 | `» has_unread`             | boolean                                                                            | false    |              | True when assistant messages exist beyond the owner's read cursor, which updates on stream connect and disconnect and via UpdateChatRequest.Read.                                                                                                                                                           |
 | `» id`                     | string(uuid)                                                                       | false    |              |                                                                                                                                                                                                                                                                                                             |
@@ -601,6 +603,7 @@ Set `organization_id`, which is required, and optionally `workspace_id`, `model_
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
+        "waits_for_answer": true,
         "working": true
       },
       "has_unread": true,
@@ -754,6 +757,7 @@ Set `organization_id`, which is required, and optionally `workspace_id`, `model_
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,
+    "waits_for_answer": true,
     "working": true
   },
   "has_unread": true,
@@ -2657,6 +2661,7 @@ Upgrades to a WebSocket and sends one event per message. The server closes the c
       "active_subagents": 2,
       "background_commands": 1,
       "unanswered_questions": 0,
+      "waits_for_answer": true,
       "working": true
     },
     "has_unread": true,
@@ -2726,6 +2731,7 @@ Upgrades to a WebSocket and sends one event per message. The server closes the c
           "active_subagents": 2,
           "background_commands": 1,
           "unanswered_questions": 0,
+          "waits_for_answer": true,
           "working": true
         },
         "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86"
@@ -2889,6 +2895,7 @@ Use it to check a chat's status or inspect its pinned workspace context, which `
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
+        "waits_for_answer": true,
         "working": true
       },
       "has_unread": true,
@@ -3042,6 +3049,7 @@ Use it to check a chat's status or inspect its pinned workspace context, which `
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,
+    "waits_for_answer": true,
     "working": true
   },
   "has_unread": true,
@@ -3357,6 +3365,7 @@ Use it when `context.dirty` is `true` and you want the chat to pick up changed i
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
+        "waits_for_answer": true,
         "working": true
       },
       "has_unread": true,
@@ -3510,6 +3519,7 @@ Use it when `context.dirty` is `true` and you want the chat to pick up changed i
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,
+    "waits_for_answer": true,
     "working": true
   },
   "has_unread": true,
@@ -3814,6 +3824,7 @@ If the chat has nothing to interrupt, for example because its turn already ended
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
+        "waits_for_answer": true,
         "working": true
       },
       "has_unread": true,
@@ -3967,6 +3978,7 @@ If the chat has nothing to interrupt, for example because its turn already ended
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,
+    "waits_for_answer": true,
     "working": true
   },
   "has_unread": true,
@@ -5150,6 +5162,7 @@ Queued messages are kept and pending client-executed tool calls are canceled. Th
         "active_subagents": 2,
         "background_commands": 1,
         "unanswered_questions": 0,
+        "waits_for_answer": true,
         "working": true
       },
       "has_unread": true,
@@ -5303,6 +5316,7 @@ Queued messages are kept and pending client-executed tool calls are canceled. Th
     "active_subagents": 2,
     "background_commands": 1,
     "unanswered_questions": 0,
+    "waits_for_answer": true,
     "working": true
   },
   "has_unread": true,
