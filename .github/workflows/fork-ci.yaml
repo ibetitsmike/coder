@@ -78,15 +78,16 @@ jobs:
       - name: Start Postgres
         run: ./.github/fork/start-postgres.sh
       # The upstream test is flaky under fork-ci timing (#61); upstream CI covers it.
+      # The 20m Go timeout avoids the default 10m limit on slow runner groups.
       - name: Chat and database packages
-        run: go test -count=1 -skip '^TestRunnerManager_HeartbeatDoesNotReviveStaleLease$' ./coderd/x/... ./coderd/database/... ./enterprise/dbcrypt/...
+        run: go test -count=1 -timeout 20m -skip '^TestRunnerManager_HeartbeatDoesNotReviveStaleLease$' ./coderd/x/... ./coderd/database/... ./enterprise/dbcrypt/...
       # go test splits -run on top-level |, so the alternatives are grouped
       # for (?i) to apply to all of them (#286). The fork's own tests in these
       # packages run whatever they are named (#168).
       - name: Chat API tests
         run: |
           fork_tests=$(./.github/fork/fork-tests.sh go-pattern coderd enterprise/coderd)
-          go test -count=1 -run "(?i)(chat|skill|mcp|plugin)|${fork_tests}" ./coderd ./enterprise/coderd
+          go test -count=1 -timeout 20m -run "(?i)(chat|skill|mcp|plugin)|${fork_tests}" ./coderd ./enterprise/coderd
       - name: Swagger annotation tests
         run: go test -count=1 -run 'EndpointsDocumented|TestSwagger' ./coderd/coderdtest ./enterprise/coderd/coderdenttest
       - name: Check API docs for drift
