@@ -188,8 +188,8 @@ func (s *taskStarter) forkExecuteCLIControl(
 	result := forkCLIReplayedToolResult(call, forkCLIControlStatus(forkCLIUncertainHint(out.Result)))
 	hookResults := out.HookResults
 	postErr := out.Err
-	// No bash pre hook saw a server-made launch, so no post hook does.
-	if out.claimed && !isACPLaunchCall(call.ToolCallID) {
+	// No bash pre hook saw a server-made ACP call, so no post hook does.
+	if out.claimed && !isServerACPCall(call.ToolCallID) {
 		post, err := hooks.Post(ctx, result)
 		hookResults = append(hookResults, post...)
 		switch {

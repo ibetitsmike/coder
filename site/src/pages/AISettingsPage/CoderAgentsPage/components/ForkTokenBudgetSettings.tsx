@@ -192,7 +192,8 @@ type OptionGroupProps<T extends string> = {
 	disabled: boolean;
 };
 
-const OptionGroup = <T extends string>({
+/** A labeled radio group in which every option has a description. */
+export const OptionGroup = <T extends string>({
 	name,
 	legend,
 	hint,
