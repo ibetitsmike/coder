@@ -358,6 +358,15 @@ func (f *forkQuerier) GetChatSubagentTypesByChatIDs(ctx context.Context, chatIDs
 	return f.db.GetChatSubagentTypesByChatIDs(ctx, chatIDs)
 }
 
+// GetChatActivityByChatIDs is system-only, like GetChatSubagentTypesByChatIDs:
+// callers must already have read the chats they pass.
+func (f *forkQuerier) GetChatActivityByChatIDs(ctx context.Context, chatIDs []uuid.UUID) ([]forkdb.GetChatActivityByChatIDsRow, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceSystem); err != nil {
+		return nil, err
+	}
+	return f.db.GetChatActivityByChatIDs(ctx, chatIDs)
+}
+
 // GetChatSubagentsByParentChatID authorizes through the parent chat.
 func (f *forkQuerier) GetChatSubagentsByParentChatID(ctx context.Context, parentChatID uuid.UUID) ([]forkdb.ChatSubagent, error) {
 	if err := f.authorizeChat(ctx, policy.ActionRead, parentChatID); err != nil {

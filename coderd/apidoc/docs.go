@@ -28090,6 +28090,14 @@ const docTemplate = `{
                         "$ref": "#/definitions/codersdk.ChatFileMetadata"
                     }
                 },
+                "fork_activity": {
+                    "description": "ForkActivity is the work below this chat that is not done. Absent means\nnot known, as always without the fork-chat-activity experiment.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkChatActivity"
+                        }
+                    ]
+                },
                 "has_unread": {
                     "description": "True when assistant messages exist beyond the owner's read cursor, which\nupdates on stream connect and disconnect and via UpdateChatRequest.Read.",
                     "type": "boolean"
@@ -34021,7 +34029,8 @@ const docTemplate = `{
                 "fork-command-model-env",
                 "fork-chat-stored-files",
                 "fork-workspace-reuse",
-                "fork-runaway-guard"
+                "fork-runaway-guard",
+                "fork-chat-activity"
             ],
             "x-enum-comments": {
                 "ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
@@ -34066,6 +34075,7 @@ const docTemplate = `{
                 "Enables webhook and scheduled automations that deliver prompts to agent chats.",
                 "Enables skills and MCP servers from Agent Plugins (agent-plugins.org) in workspaces.",
                 "Enables workspace previews in Coder Agents.",
+                "",
                 "",
                 "",
                 "",
@@ -34159,7 +34169,8 @@ const docTemplate = `{
                 "ExperimentForkCommandModelEnv",
                 "ExperimentForkChatStoredFiles",
                 "ExperimentForkWorkspaceReuse",
-                "ExperimentForkRunawayGuard"
+                "ExperimentForkRunawayGuard",
+                "ExperimentForkChatActivity"
             ]
         },
         "codersdk.ExperimentRule": {
@@ -34595,6 +34606,30 @@ const docTemplate = `{
                 "source": {
                     "description": "Source is builtin, personal, org, project or workspace.",
                     "type": "string"
+                }
+            }
+        },
+        "codersdk.ForkChatActivity": {
+            "type": "object",
+            "properties": {
+                "active_subagents": {
+                    "description": "ActiveSubagents counts the unarchived descendants, at any depth, that\nare running, interrupting, requires_action or paused, or idle while\nthey wait for an event, such as the exit of a background command.",
+                    "type": "integer",
+                    "example": 2
+                },
+                "background_commands": {
+                    "description": "BackgroundCommands counts the running commands of this chat that it\nwaits for with wait_for_events.",
+                    "type": "integer",
+                    "example": 1
+                },
+                "unanswered_questions": {
+                    "description": "UnansweredQuestions counts the unarchived descendants that wait for\nthe user's answer. An idle one is not an active subagent.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "working": {
+                    "description": "Working is true while a descendant is running or interrupting, or this\nchat or a descendant waits for a running command.",
+                    "type": "boolean"
                 }
             }
         },
