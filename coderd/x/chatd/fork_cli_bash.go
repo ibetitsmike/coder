@@ -451,7 +451,7 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 	if !ok {
 		return fantasy.NewTextErrorResponse("the bash call has no tool call ID")
 	}
-	refuse := st.begin(id)
+	refuse := st.begin(ctx, id)
 	if st.prepared.forkBinding == nil {
 		return refuse("the workspace is not available")
 	}
@@ -517,7 +517,7 @@ func (st *forkCLIScriptStep) run(ctx context.Context, call fantasy.ToolCall) fan
 		resp = fantasy.NewTextErrorResponse(err.Error())
 	}
 	if starter.unknown != nil {
-		resp = forkCLIUnknownResult(starter.unknown)
+		resp = st.unknownResult(ctx, id, starter.unknown, starter.unknownCause)
 	}
 	bridge, unbridged := starter.bridge, starter.unbridged
 	var report forkCLIBridgeReport
@@ -908,9 +908,10 @@ type forkCLIScriptStarter struct {
 	sent   bool
 	bridge *forkCLIBridge
 	// replayed is set when the process came from an earlier start, and
-	// unknown when nobody can say whether an earlier start ran.
-	replayed bool
-	unknown  error
+	// unknown when nobody can say whether an earlier start ran, with the
+	// error of the lookup as its cause.
+	replayed              bool
+	unknown, unknownCause error
 	// unbridged is why the process started without the bridge.
 	unbridged forkCLIUnbridged
 	// processID and shell are the ID of the started process and the shell
@@ -986,7 +987,8 @@ func (r *forkCLIScriptStarter) start(ctx context.Context, conn workspacesdk.Agen
 			return workspacesdk.StartProcessResponse{ID: bridge.ProcessID(), Started: true, Shell: bridge.Shell()}, nil
 		}
 		// An agent that could not parse the start started nothing, so a
-		// start with fewer features is not a second attempt.
+		// start with fewer features is not a second attempt. The error of
+		// such a close unwraps to a refusal.
 		var unread *forkCLIBridgeUnreadError
 		var refusal *forkclitool.Error
 		refused := errors.Is(err, errForkCLIBridgeUnsupported) || errors.Is(err, errForkCLIBridgeJournal) || errors.As(err, &refusal)

@@ -88,7 +88,7 @@ func (m *forkCLIUnsentCalls) take(id uuid.UUID) (giveBack func(), ok bool) {
 // every call has its result. refuse answers a call that the server cannot
 // send: with the reason, or, when an earlier attempt may have sent it, as a
 // call whose outcome is unknown.
-func (st *forkCLIScriptStep) begin(id uuid.UUID) (refuse func(reason string) fantasy.ToolResponse) {
+func (st *forkCLIScriptStep) begin(ctx context.Context, id uuid.UUID) (refuse func(reason string) fantasy.ToolResponse) {
 	first := false
 	for _, msg := range st.prepared.Messages {
 		if msg.ID == st.messageID {
@@ -98,7 +98,9 @@ func (st *forkCLIScriptStep) begin(id uuid.UUID) (refuse func(reason string) fan
 	if st.s.server.forkCLIUnsent.begin(id, st.input.HistoryVersion, st.attempt.number, first) {
 		return fantasy.NewTextErrorResponse
 	}
-	return func(string) fantasy.ToolResponse { return forkCLIUnknownResult(errForkCLIScriptUnknown) }
+	return func(reason string) fantasy.ToolResponse {
+		return st.unknownResult(ctx, id, errForkCLIScriptUnknown, xerrors.New(reason))
+	}
 }
 
 // forkCLISendingConn records that a bridged dial succeeded. The start goes
@@ -129,8 +131,7 @@ func (r *forkCLIScriptStarter) takeOver(conn workspacesdk.AgentConn) (workspaces
 		r.replayed, r.processID, r.shell = true, id, resp.Shell
 		return workspacesdk.StartProcessResponse{ID: id, Shell: resp.Shell}, nil
 	}
-	r.dispatcher.Logger.Debug(ctx, "look up the process of a bash call", slog.F("process_id", id), slog.Error(err))
-	r.unknown = errForkCLIScriptUnknown
+	r.unknown, r.unknownCause = errForkCLIScriptUnknown, err
 	var sdkErr *codersdk.Error
 	if errors.As(err, &sdkErr) && sdkErr.StatusCode() == http.StatusNotFound {
 		r.unknown = errForkCLIScriptGone
@@ -138,8 +139,15 @@ func (r *forkCLIScriptStarter) takeOver(conn workspacesdk.AgentConn) (workspaces
 	return workspacesdk.StartProcessResponse{}, r.unknown
 }
 
-// forkCLIUnknownResult is the result of a bash call whose outcome is unknown.
-func forkCLIUnknownResult(unknown error) fantasy.ToolResponse {
+// unknownResult is the result of a bash call whose outcome is unknown. It
+// logs the outcome, unless ctx ended and the step commits no result.
+func (st *forkCLIScriptStep) unknownResult(ctx context.Context, id uuid.UUID, unknown, cause error) fantasy.ToolResponse {
+	if ctx.Err() == nil {
+		st.s.opts.Logger.Info(ctx, "the outcome of a bash call is unknown",
+			slog.F("chat_id", st.prepared.Chat.ID), slog.F("process_id", id),
+			slog.F("process_not_found", errors.Is(unknown, errForkCLIScriptGone)),
+			slog.F("generation_attempt", st.attempt.number), slog.Error(cause))
+	}
 	data, err := json.Marshal(chattool.ExecuteResult{ExitCode: -1, Error: unknown.Error()})
 	if err != nil {
 		return fantasy.NewTextErrorResponse(unknown.Error())

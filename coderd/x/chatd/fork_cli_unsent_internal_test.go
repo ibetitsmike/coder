@@ -2,6 +2,7 @@ package chatd
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/xerrors"
 
+	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/testutil"
@@ -46,6 +48,8 @@ func TestForkCLIScriptUnknown(t *testing.T) {
 				}
 			}
 			h.agent.loseFirst = tc.lostStart
+			logs := testutil.NewFakeSink(t)
+			h.s.opts.Logger = logs.Logger()
 			h.agent.output = func(context.Context, string, *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error) {
 				return workspacesdk.ProcessOutputResponse{}, tc.read
 			}
@@ -54,8 +58,9 @@ func TestForkCLIScriptUnknown(t *testing.T) {
 				input.GenerationAttempt, dials = 1, 1
 			}
 			call := forkCLIBashCall(forkCLIShellJSON(t, "coder tool read_file --path x | head"))
+			id := uuid.New()
 
-			result := forkCLIScriptExecuteResult(t, h.run(h.attempt(ctx, input, call), uuid.New(), call))
+			result := forkCLIScriptExecuteResult(t, h.run(h.attempt(ctx, input, call), id, call))
 
 			require.False(t, result.Success)
 			require.Equal(t, -1, result.ExitCode)
@@ -66,6 +71,11 @@ func TestForkCLIScriptUnknown(t *testing.T) {
 			require.Zero(t, counts.starts)
 			require.Equal(t, dials, counts.dials)
 			require.Len(t, counts.launched, dials)
+			entries := logs.Entries(func(e slog.SinkEntry) bool { return e.Message == "the outcome of a bash call is unknown" })
+			require.Len(t, entries, 1)
+			require.Equal(t, slog.LevelInfo, entries[0].Level)
+			require.Subset(t, entries[0].Fields, slog.M(slog.F("chat_id", h.chat.ID), slog.F("process_id", id),
+				slog.F("process_not_found", errors.Is(tc.want, errForkCLIScriptGone)), slog.F("generation_attempt", input.GenerationAttempt)))
 		})
 	}
 }
@@ -108,4 +118,30 @@ func TestForkCLIScriptUnsent(t *testing.T) {
 			require.Equal(t, dials, h.agent.counts().dials)
 		})
 	}
+}
+
+// TestForkCLIScriptUnreadStart runs a bash call on an agent that parses no
+// start level and closes the stream. It started nothing, so the call fails
+// with that error and without a lookup, and a later attempt may start it.
+func TestForkCLIScriptUnreadStart(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitLong)
+	h := newForkCLIScriptHarness(t, nil, nil)
+	h.agent.bridge.refuse = true
+	call := forkCLIBashCall(forkCLIShellJSON(t, forkCLIScriptCommand))
+	id := uuid.New()
+
+	result := forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), id, call))
+
+	require.False(t, result.Success)
+	require.Contains(t, result.Error, "it closed the stream: invalid start")
+	counts := h.agent.counts()
+	require.Equal(t, int(forkCLIStartLevels), counts.dials)
+	require.Zero(t, counts.outputs)
+	require.Empty(t, counts.launched)
+
+	h.agent.bridge.refuse = false
+	again := h.attempt(ctx, chatWorkerTaskStartInput{GenerationAttempt: 2}, call)
+	require.True(t, forkCLIScriptExecuteResult(t, h.run(again, id, call)).Success)
+	require.Equal(t, map[string]int{id.String(): 1}, h.agent.counts().launched)
 }
