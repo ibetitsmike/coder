@@ -45,6 +45,7 @@ var ForkExperiments = Experiments{
 	ExperimentForkCommandModelEnv,
 	ExperimentForkChatStoredFiles,
 	ExperimentForkWorkspaceReuse,
+	ExperimentForkRunawayGuard,
 	ExperimentForkChatActivity,
 }
 
@@ -214,6 +215,10 @@ const ExperimentForkChatStoredFiles Experiment = "fork-chat-stored-files"
 // ExperimentForkWorkspaceReuse lets a chat find the existing workspaces that
 // it can use instead of a new one.
 const ExperimentForkWorkspaceReuse Experiment = "fork-workspace-reuse"
+
+// ExperimentForkRunawayGuard limits how many chats agents and automations
+// create in an hour.
+const ExperimentForkRunawayGuard Experiment = "fork-runaway-guard"
 
 // ExperimentForkChatActivity reports what an idle chat still waits for: active
 // child agents, background commands and questions of child agents.

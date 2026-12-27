@@ -5215,6 +5215,23 @@ export const ChatWatchForkFacets: ChatWatchForkFacet[] = [
 	"workflows",
 ];
 
+// From codersdk/fork_chat_workspace_request.go
+/**
+ * ChatWorkspaceChoice is an existing workspace that a chat can use, as the
+ * server read it for the chat.
+ */
+export interface ChatWorkspaceChoice {
+	readonly id: string;
+	readonly name: string;
+	readonly owner: string;
+	/**
+	 * Shared is true when the workspace is not the chat owner's.
+	 */
+	readonly shared?: boolean;
+	readonly template: string;
+	readonly status: WorkspaceStatus;
+}
+
 // From codersdk/chats.go
 export interface ChatWorkspaceFileReferencePart {
 	readonly type: "workspace-file-reference";
@@ -5240,6 +5257,24 @@ export interface ChatWorkspaceFileReferencePart {
 	 * The best-effort declared MIME type.
 	 */
 	readonly workspace_file_media_type?: string;
+}
+
+// From codersdk/fork_chat_workspace_request.go
+/**
+ * ChatWorkspaceRequest is the request_workspace call that waits for the user.
+ */
+export interface ChatWorkspaceRequest {
+	readonly tool_call_id: string;
+	readonly workspace: ChatWorkspaceChoice;
+}
+
+// From codersdk/fork_chat_workspace_request.go
+/**
+ * ChatWorkspaceRequestAnswer answers the request_workspace call ToolCallID.
+ */
+export interface ChatWorkspaceRequestAnswer {
+	readonly tool_call_id: string;
+	readonly approve: boolean;
 }
 
 // From codersdk/chats.go
@@ -7058,6 +7093,7 @@ export type Experiment =
 	| "fork-pinned-skills"
 	| "fork-plugin-packs"
 	| "fork-project-templates"
+	| "fork-runaway-guard"
 	| "fork-sandbox-provisioner"
 	| "fork-secret-warnings"
 	| "fork-spawn-failures"
@@ -7176,6 +7212,7 @@ export const Experiments: Experiment[] = [
 	"fork-pinned-skills",
 	"fork-plugin-packs",
 	"fork-project-templates",
+	"fork-runaway-guard",
 	"fork-sandbox-provisioner",
 	"fork-secret-warnings",
 	"fork-spawn-failures",

@@ -30,6 +30,7 @@ var forkCLIControlPauseNames = map[string]struct{}{
 	"propose_plan":          {},
 	newContextToolName:      {},
 	workflowReportToolName:  {},
+	"request_workspace":     {},
 }
 
 // forkCLIControlPauseToolID is the journal's tool ID of the builtin name.

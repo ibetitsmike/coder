@@ -10,6 +10,7 @@ import {
 	ForkMessageFamilyChatToolRenderer,
 } from "./ForkFamilyMessageTool";
 import { ForkNotifyUserToolRenderer } from "./ForkNotifyUserTool";
+import { ForkRequestWorkspaceToolRenderer } from "./ForkRequestWorkspaceTool";
 import { ForkScheduleWakeupToolRenderer } from "./ForkScheduleWakeupTool";
 import { ForkSearchChatsToolRenderer } from "./ForkSearchChatsTool";
 import { ForkTodoToolRenderer } from "./ForkTodoTool";
@@ -82,6 +83,11 @@ export const createForkToolRenderers = (
 		notify_user: gate(
 			"fork-chat-wakeups",
 			ForkNotifyUserToolRenderer,
+			fallback,
+		),
+		request_workspace: gate(
+			"fork-workspace-reuse",
+			ForkRequestWorkspaceToolRenderer,
 			fallback,
 		),
 		run_workflow: workflowRenderer,

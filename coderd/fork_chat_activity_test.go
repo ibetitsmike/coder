@@ -84,6 +84,7 @@ func TestForkChatActivity(t *testing.T) {
 			// Only a child that is at work.
 			busyRoot := newChat(owner.ID, nil, nil, idle, activity{ActiveSubagents: 1, Working: true})
 			newChat(owner.ID, &busyRoot, &busyRoot, database.ChatStatusInterrupting, activity{})
+			ask(busyRoot) // The pending workspace request of a root changes no count.
 			// Only a command.
 			watch(newChat(owner.ID, nil, nil, idle, activity{BackgroundCommands: 1, Working: true}))
 			// Only a question.

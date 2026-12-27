@@ -63,6 +63,12 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().AcquireSharedLock(gomock.Any(), int64(database.LockIDChatCapacityAdmission)).Return(nil).AnyTimes()
 			check.Args(int64(database.LockIDChatCapacityAdmission)).Asserts(rbac.ResourceChat, policy.ActionRead).Returns()
 		},
+		"GetChatCreationLimitHit": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			arg := testutil.Fake(t, faker, forkdb.GetChatCreationLimitHitParams{})
+			row := testutil.Fake(t, faker, forkdb.GetChatCreationLimitHitRow{})
+			fdb.EXPECT().GetChatCreationLimitHit(gomock.Any(), arg).Return(row, nil).AnyTimes()
+			check.Args(arg).Asserts(rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID), policy.ActionRead).Returns(row)
+		},
 		"CountLiveSubagentsInFamily": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()

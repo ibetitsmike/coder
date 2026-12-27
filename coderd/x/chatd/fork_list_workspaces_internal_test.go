@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,6 +220,12 @@ func TestForkListWorkspacesMatch(t *testing.T) {
 		require.Equal(t, strings.Contains(strings.Join(tc.want, " "), me), strings.Contains(raw, f.user.Username), tc.query)
 		require.Equal(t, []string{tc.match, tc.next}, []string{result.Match, result.NextStep}, tc.query)
 		require.True(t, result.Complete, tc.query)
+		// The workspace picker of a chat has no shared workspaces, so no text
+		// sends the user there.
+		require.NotContains(t, strings.ToLower(raw), "attach workspace", tc.query)
+		if tc.match == forkWorkspaceMatchUnique || tc.match == forkWorkspaceMatchAmbiguous {
+			require.Contains(t, result.NextStep, requestWorkspaceToolName, tc.query)
+		}
 	}
 }
 
@@ -245,13 +250,26 @@ func TestForkListWorkspacesLimits(t *testing.T) {
 	check("mine-last", 1, true, forkWorkspaceMatchUnique, forkWorkspaceNextUnique)
 
 	// The server reads 100. More than that never counts as none.
-	readOnly := database.WorkspaceACL{f.user.ID.String(): {Permissions: []policy.Action{policy.ActionRead}}}
+	admin := f.member(t, database.User{RBACRoles: []string{rbac.RoleOwner().String()}})
+	read := database.WorkspaceACLEntry{Permissions: []policy.Action{policy.ActionRead}}
+	readOnly := database.WorkspaceACL{f.user.ID.String(): read, admin.ID.String(): read}
 	for i := range 100 {
-		f.workspace(t, fmt.Sprintf("theirs-%d", i), database.WorkspaceTable{OwnerID: f.sharer.ID, UserACL: readOnly})
+		f.workspace(t, fmt.Sprintf("a-theirs-%d", i), database.WorkspaceTable{OwnerID: f.sharer.ID, UserACL: readOnly})
 	}
 	check("theirs", 0, true, forkWorkspaceMatchNone, forkWorkspaceNextNone)
-	f.workspace(t, "theirs-last", database.WorkspaceTable{OwnerID: f.sharer.ID, UserACL: readOnly})
+	f.workspace(t, "a-theirs-last", database.WorkspaceTable{OwnerID: f.sharer.ID, UserACL: readOnly})
 	check("theirs", 0, false, forkWorkspaceMatchIncomplete, forkWorkspaceNextNarrow)
+
+	// The exact owner/name is found behind more than 100 matches, and only
+	// when the owner was given it.
+	f.workspace(t, "theirs", database.WorkspaceTable{OwnerID: f.sharer.ID, UserACL: database.WorkspaceACL{f.user.ID.String(): {Permissions: []policy.Action{policy.ActionRead, policy.ActionSSH}}}})
+	f.workspace(t, "e", database.WorkspaceTable{OwnerID: f.sharer.ID})
+	check("theirs", 0, false, forkWorkspaceMatchIncomplete, forkWorkspaceNextNarrow)
+	check("sharer/Theirs", 1, true, forkWorkspaceMatchUnique, forkWorkspaceNextUnique)
+	check("sharer/e", 0, false, forkWorkspaceMatchIncomplete, forkWorkspaceNextNarrow)
+	check("sharer/a-theirs-last", 0, true, forkWorkspaceMatchUnavailable, forkWorkspaceNextUnavailable)
+	chat = dbgen.Chat(t, f.db, database.Chat{OrganizationID: f.org.ID, OwnerID: admin.ID, LastModelConfigID: f.model.ID})
+	check("sharer/e", 25, false, forkWorkspaceMatchIncomplete, forkWorkspaceNextNarrow) // The admin has SSH access, but was not given it.
 }
 
 // TestForkListWorkspacesChanges reads everything again on every call.
@@ -302,19 +320,26 @@ func TestForkListWorkspacesTool(t *testing.T) {
 	child, explore := root, root
 	child.ParentChatID = uuid.NullUUID{UUID: root.ID, Valid: true}
 	explore.Mode = database.NullChatMode{ChatMode: database.ChatModeExplore, Valid: true}
-	has := func(chat database.Chat) bool {
+	names := func(tools []fantasy.AgentTool) (names []string) {
+		for _, tool := range tools {
+			if name := tool.Info().Name; name == listWorkspacesToolName || name == requestWorkspaceToolName {
+				names = append(names, name)
+			}
+		}
+		return names
+	}
+	offered := func(chat database.Chat) []string {
 		tools, err := f.server.appendForkTools(chatdTestContext(t), nil, chat, chat.LastModelConfigID)
 		require.NoError(t, err)
-		named := func(tool fantasy.AgentTool) bool { return tool.Info().Name == listWorkspacesToolName }
 		plan := database.NullChatPlanMode{ChatPlanMode: database.ChatPlanModePlan, Valid: true}
-		require.Equal(t, slices.ContainsFunc(tools, named), slices.ContainsFunc(filterToolsForTurn(tools, plan, chat.ParentChatID, nil), named), "plan mode has it too")
-		return slices.ContainsFunc(tools, named)
+		require.Equal(t, names(tools), names(filterToolsForTurn(tools, plan, chat.ParentChatID, nil)), "plan mode has them too")
+		return names(tools)
 	}
-	require.True(t, has(root))
-	require.False(t, has(child))
-	require.False(t, has(explore))
+	require.Equal(t, []string{listWorkspacesToolName, requestWorkspaceToolName}, offered(root))
+	require.Empty(t, offered(child))
+	require.Empty(t, offered(explore))
 	f.server.experiments = codersdk.Experiments{codersdk.ExperimentForkProjectTemplates}
-	require.False(t, has(root))
+	require.Empty(t, offered(root))
 }
 
 // TestForkListWorkspacesNoWorkspace runs the command in a chat without a

@@ -8706,6 +8706,85 @@
 				}
 			}
 		},
+		"/api/v2/chats/fork/{chat}/workspace-request": {
+			"get": {
+				"description": "Returns the request of the chat to use an existing workspace\nwhile it waits for an answer, or 204. Only the chat owner can\nread it.",
+				"produces": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Get chat workspace request",
+				"operationId": "get-chat-workspace-request",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Chat ID",
+						"name": "chat",
+						"in": "path",
+						"required": true
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"schema": {
+							"$ref": "#/definitions/codersdk.ChatWorkspaceRequest"
+						}
+					},
+					"204": {
+						"description": "No Content"
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				],
+				"x-apidocgen": {
+					"skip": true
+				}
+			}
+		},
+		"/api/v2/chats/fork/{chat}/workspace-request/answer": {
+			"post": {
+				"description": "Approves or declines the pending request of the chat to use\nan existing workspace. Only the chat owner can answer. An\napproval checks the workspace again and makes it the workspace\nof the chat. When a check fails, nothing changes.",
+				"consumes": ["application/json"],
+				"tags": ["Chats"],
+				"summary": "Answer chat workspace request",
+				"operationId": "answer-chat-workspace-request",
+				"parameters": [
+					{
+						"type": "string",
+						"format": "uuid",
+						"description": "Chat ID",
+						"name": "chat",
+						"in": "path",
+						"required": true
+					},
+					{
+						"description": "Answer",
+						"name": "request",
+						"in": "body",
+						"required": true,
+						"schema": {
+							"$ref": "#/definitions/codersdk.ChatWorkspaceRequestAnswer"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "No Content"
+					}
+				},
+				"security": [
+					{
+						"CoderSessionToken": []
+					}
+				],
+				"x-apidocgen": {
+					"skip": true
+				}
+			}
+		},
 		"/api/v2/chats/watch": {
 			"get": {
 				"description": "Upgrades to a WebSocket and sends one event per message. The server closes the connection if you send a message.",
@@ -28519,6 +28598,54 @@
 				"ChatWatchForkFacetWorkflowLogs"
 			]
 		},
+		"codersdk.ChatWorkspaceChoice": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"name": {
+					"type": "string"
+				},
+				"owner": {
+					"type": "string"
+				},
+				"shared": {
+					"description": "Shared is true when the workspace is not the chat owner's.",
+					"type": "boolean"
+				},
+				"status": {
+					"$ref": "#/definitions/codersdk.WorkspaceStatus"
+				},
+				"template": {
+					"type": "string"
+				}
+			}
+		},
+		"codersdk.ChatWorkspaceRequest": {
+			"type": "object",
+			"properties": {
+				"tool_call_id": {
+					"type": "string"
+				},
+				"workspace": {
+					"$ref": "#/definitions/codersdk.ChatWorkspaceChoice"
+				}
+			}
+		},
+		"codersdk.ChatWorkspaceRequestAnswer": {
+			"type": "object",
+			"required": ["tool_call_id"],
+			"properties": {
+				"approve": {
+					"type": "boolean"
+				},
+				"tool_call_id": {
+					"type": "string"
+				}
+			}
+		},
 		"codersdk.ChatWorkspaceTTLResponse": {
 			"type": "object",
 			"properties": {
@@ -30860,6 +30987,7 @@
 				"fork-command-model-env",
 				"fork-chat-stored-files",
 				"fork-workspace-reuse",
+				"fork-runaway-guard",
 				"fork-chat-activity"
 			],
 			"x-enum-comments": {
@@ -30905,6 +31033,7 @@
 				"Enables webhook and scheduled automations that deliver prompts to agent chats.",
 				"Enables skills and MCP servers from Agent Plugins (agent-plugins.org) in workspaces.",
 				"Enables workspace previews in Coder Agents.",
+				"",
 				"",
 				"",
 				"",
@@ -30998,6 +31127,7 @@
 				"ExperimentForkCommandModelEnv",
 				"ExperimentForkChatStoredFiles",
 				"ExperimentForkWorkspaceReuse",
+				"ExperimentForkRunawayGuard",
 				"ExperimentForkChatActivity"
 			]
 		},

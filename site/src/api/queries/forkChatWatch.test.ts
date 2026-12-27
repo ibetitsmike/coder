@@ -30,6 +30,7 @@ import {
 	chatWorkflowRuns,
 	chatWorkflowRunsKey,
 } from "./forkWorkflows";
+import { chatWorkspaceRequestKey } from "./forkWorkspaceRequest";
 
 // The panel queries are inactive in these tests, so they must outlive the
 // default gcTime of the shared test client.
@@ -81,6 +82,9 @@ const panelKeys: Record<string, QueryKey> = {
 	"child-1 run-1": chatWorkflowRunKey("child-1", "run-1"),
 	"child-1 run-2": chatWorkflowRunKey("child-1", "run-2"),
 	"child-2 runs": chatWorkflowRunsKey("child-2"),
+	"child-1 request": chatWorkspaceRequestKey("child-1"),
+	"root-1 request": chatWorkspaceRequestKey("root-1"),
+	"root-2 request": chatWorkspaceRequestKey("root-2"),
 };
 
 const seedPanels = (queryClient: QueryClient) => {
@@ -106,9 +110,9 @@ describe("createForkChatWatch", () => {
 
 	it.each<{ name: string; event: ChatWatchEvent; expected: string[] }>([
 		{
-			name: "a questions change refetches only its root's questions",
+			name: "a questions change refetches its root's questions and its request",
 			event: childForkChange({ facets: ["questions"] }),
-			expected: ["root-1 questions"],
+			expected: ["child-1 request", "root-1 questions"],
 		},
 		{
 			name: "a wakeups change refetches only that chat's wake-ups",
@@ -152,9 +156,9 @@ describe("createForkChatWatch", () => {
 			expected: ["child-1 wakeups", "root-1 family", "root-1 questions"],
 		},
 		{
-			name: "a root's status change touches no fork panel",
+			name: "a root's status change refetches only its workspace request",
 			event: { kind: "status_change", chat: mockRootChat },
-			expected: [],
+			expected: ["root-1 request"],
 		},
 		{
 			name: "a descendant title change touches no fork panel",
