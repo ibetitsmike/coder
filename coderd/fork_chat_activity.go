@@ -79,6 +79,7 @@ func setForkChatActivity(family []*codersdk.Chat, rows []forkdb.GetChatActivityB
 		}
 		wait := waits[chat.ID]
 		chat.ForkActivity.BackgroundCommands = wait.BackgroundCommands
+		chat.ForkActivity.WaitsForAnswer = wait.AsksQuestion
 		working := wait.BackgroundCommands > 0
 		chat.ForkActivity.Working = chat.ForkActivity.Working || working
 

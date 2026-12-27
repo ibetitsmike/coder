@@ -17,6 +17,10 @@ type ForkChatActivity struct {
 	// UnansweredQuestions counts the unarchived descendants that wait for
 	// the user's answer. An idle one is not an active subagent.
 	UnansweredQuestions int64 `json:"unanswered_questions" example:"0"`
+	// WaitsForAnswer is true while this chat itself waits for the user to
+	// answer its question or its request to use a workspace. It changes none
+	// of the counts of this chat.
+	WaitsForAnswer bool `json:"waits_for_answer"`
 	// Working is true while a descendant is running or interrupting, or this
 	// chat or a descendant waits for a running command.
 	Working bool `json:"working"`

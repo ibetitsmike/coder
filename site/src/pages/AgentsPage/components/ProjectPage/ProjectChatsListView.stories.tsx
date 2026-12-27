@@ -3,7 +3,11 @@ import { fn, screen, userEvent, within } from "storybook/test";
 import { chatProjectsKey } from "#/api/queries/chatProjects";
 import { chatCostTreeKey } from "#/api/queries/chats";
 import type { Chat } from "#/api/typesGenerated";
-import { MockChat, mockChatCost } from "#/testHelpers/chatEntities";
+import {
+	MockChat,
+	MockForkChatActivityMixed,
+	mockChatCost,
+} from "#/testHelpers/chatEntities";
 import {
 	MockChatProject,
 	MockUserMember,
@@ -105,6 +109,15 @@ export default meta;
 type Story = StoryObj<typeof ProjectChatsListView>;
 
 export const Populated: Story = {};
+
+export const ForkActivity: Story = {
+	args: {
+		chats: chats.map((chat) => ({
+			...chat,
+			fork_activity: MockForkChatActivityMixed,
+		})),
+	},
+};
 
 const mockPinnedRunningChat: Chat = { ...chats[0], pin_order: 2 };
 const mockPinnedMergedChat: Chat = { ...chats[1], pin_order: 1 };
