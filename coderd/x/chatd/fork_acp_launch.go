@@ -37,6 +37,7 @@ type ACPLaunch struct {
 	// HarnessID names the harness as acp_spawn_agent does.
 	HarnessID string
 	// WorkingDirectory is an absolute directory in the workspace.
+	// PrepareACPLaunch replaces an empty one with the agent's directory.
 	WorkingDirectory string
 	// Config is the session configuration of the harness, by option ID.
 	Config map[string]string
@@ -49,6 +50,9 @@ type ACPLaunch struct {
 type ACPLaunchError struct {
 	// Reason is a sentence for the caller.
 	Reason string
+	// NotReady tells that the same launch can work later, when the
+	// workspace is ready.
+	NotReady bool
 }
 
 // Error returns the reason.
@@ -62,14 +66,14 @@ func (l *ACPLaunch) validate(opts CreateOptions) error {
 		return nil
 	case strings.TrimSpace(l.HarnessID) == "":
 		return &ACPLaunchError{Reason: "The ACP launch names no agent."}
-	case strings.TrimSpace(l.WorkingDirectory) == "":
-		return &ACPLaunchError{Reason: "The ACP launch names no working directory."}
 	case !opts.WorkspaceID.Valid:
 		return &ACPLaunchError{Reason: "An ACP launch needs a workspace."}
 	case opts.ParentChatID.Valid:
 		return &ACPLaunchError{Reason: "A subagent chat cannot launch an ACP agent."}
 	case opts.PlanMode.Valid && opts.PlanMode.ChatPlanMode == database.ChatPlanModePlan:
 		return &ACPLaunchError{Reason: "A chat in plan mode cannot launch an ACP agent."}
+	case !opts.RootAgent.keepsACPTools():
+		return &ACPLaunchError{Reason: fmt.Sprintf("The agent type %q has no ACP tools.", opts.RootAgent.Name)}
 	}
 	return nil
 }
@@ -90,6 +94,8 @@ func (l *ACPLaunch) withCall(messages []chatstate.Message, content []codersdk.Ch
 	args := acpSpawnArgs{Prompt: strings.Join(texts, "\n\n"), WorkingDirectory: l.WorkingDirectory}
 	args.Agent.HarnessID, args.Agent.Config = l.HarnessID, l.Config
 	switch {
+	case strings.TrimSpace(args.WorkingDirectory) == "":
+		return nil, &ACPLaunchError{Reason: "The ACP launch names no working directory."}
 	case strings.TrimSpace(args.Prompt) == "":
 		return nil, &ACPLaunchError{Reason: "The ACP launch has no prompt."}
 	case len(args.Prompt) > MaxACPLaunchPromptBytes:

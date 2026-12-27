@@ -4485,6 +4485,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/codersdk.Response"
                         }
                     },
+                    "409": {
+                        "description": "The workspace is not ready for ` + "`" + `acp_launch` + "`" + `",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.Response"
+                        }
+                    },
                     "413": {
                         "description": "Request body exceeds 256 KiB",
                         "schema": {
@@ -32117,6 +32123,14 @@ const docTemplate = `{
         "codersdk.CreateChatRequest": {
             "type": "object",
             "properties": {
+                "acp_launch": {
+                    "description": "Starts an ACP agent as the first action of the chat. It replaces\n` + "`" + `content` + "`" + `, needs a running workspace in ` + "`" + `workspace_id` + "`" + `, and requires\nthe fork-acp-launch and chat-acp-subagents experiments.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkACPLaunch"
+                        }
+                    ]
+                },
                 "agent_type": {
                     "description": "AgentType starts the chat as an agent type, like spawn_agent's\ntype: general, explore, or a personal, organization or project\nagent definition. It requires the fork-agent-definitions\nexperiment.",
                     "type": "string"
@@ -34044,7 +34058,8 @@ const docTemplate = `{
                 "fork-chat-stored-files",
                 "fork-workspace-reuse",
                 "fork-runaway-guard",
-                "fork-chat-activity"
+                "fork-chat-activity",
+                "fork-acp-launch"
             ],
             "x-enum-comments": {
                 "ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
@@ -34089,6 +34104,7 @@ const docTemplate = `{
                 "Enables webhook and scheduled automations that deliver prompts to agent chats.",
                 "Enables skills and MCP servers from Agent Plugins (agent-plugins.org) in workspaces.",
                 "Enables workspace previews in Coder Agents.",
+                "",
                 "",
                 "",
                 "",
@@ -34184,7 +34200,8 @@ const docTemplate = `{
                 "ExperimentForkChatStoredFiles",
                 "ExperimentForkWorkspaceReuse",
                 "ExperimentForkRunawayGuard",
-                "ExperimentForkChatActivity"
+                "ExperimentForkChatActivity",
+                "ExperimentForkACPLaunch"
             ]
         },
         "codersdk.ExperimentRule": {
@@ -34523,6 +34540,61 @@ const docTemplate = `{
                     ]
                 }
             }
+        },
+        "codersdk.ForkACPLaunch": {
+            "type": "object",
+            "properties": {
+                "agent": {
+                    "description": "Agent is the ID of an ACP agent that is configured in the workspace.",
+                    "type": "string",
+                    "example": "codex"
+                },
+                "config": {
+                    "description": "Config sets options that the agent offers, such as its model.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "prompt": {
+                    "description": "Prompt is the task of the agent, up to 32 KiB. It becomes the first\nuser message of the chat, so ` + "`" + `content` + "`" + ` must be empty.",
+                    "type": "string",
+                    "example": "Review the authentication changes."
+                },
+                "version": {
+                    "description": "Version is the version of this object. It must be 1.",
+                    "type": "integer",
+                    "example": 1
+                },
+                "wait": {
+                    "description": "Wait is ` + "`" + `none` + "`" + ` to end the turn after the launch, or ` + "`" + `result` + "`" + ` to wait\nfor the agent and let the model answer from its result.",
+                    "enum": [
+                        "none",
+                        "result"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkACPLaunchWait"
+                        }
+                    ]
+                },
+                "working_directory": {
+                    "description": "WorkingDirectory is an absolute directory in the workspace. It defaults\nto the directory of the workspace agent.",
+                    "type": "string",
+                    "example": "/home/coder/project"
+                }
+            }
+        },
+        "codersdk.ForkACPLaunchWait": {
+            "type": "string",
+            "enum": [
+                "none",
+                "result"
+            ],
+            "x-enum-varnames": [
+                "ForkACPLaunchWaitNone",
+                "ForkACPLaunchWaitResult"
+            ]
         },
         "codersdk.ForkAgentDefinition": {
             "type": "object",

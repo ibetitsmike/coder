@@ -8661,6 +8661,17 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 ```json
 {
+  "acp_launch": {
+    "agent": "codex",
+    "config": {
+      "property1": "string",
+      "property2": "string"
+    },
+    "prompt": "Review the authentication changes.",
+    "version": 1,
+    "wait": "none",
+    "working_directory": "/home/coder/project"
+  },
   "agent_type": "string",
   "client_type": "ui",
   "content": [
@@ -8739,6 +8750,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 | Name                       | Type                                                                        | Required | Restrictions | Description                                                                                                                                                                                                                                                                                                                              |
 |----------------------------|-----------------------------------------------------------------------------|----------|--------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `acp_launch`               | [codersdk.ForkACPLaunch](#codersdkforkacplaunch)                            | false    |              | Starts an ACP agent as the first action of the chat. It replaces `content`, needs a running workspace in `workspace_id`, and requires the fork-acp-launch and chat-acp-subagents experiments.                                                                                                                                            |
 | `agent_type`               | string                                                                      | false    |              | Agent type starts the chat as an agent type, like spawn_agent's type: general, explore, or a personal, organization or project agent definition. It requires the fork-agent-definitions experiment.                                                                                                                                      |
 | `client_type`              | [codersdk.ChatClientType](#codersdkchatclienttype)                          | false    |              |                                                                                                                                                                                                                                                                                                                                          |
 | `content`                  | array of [codersdk.ChatInputPart](#codersdkchatinputpart)                   | false    |              | The initial user message. It is optional: when empty, the chat is created idle with no initial user message and generation starts with the first message POSTed to `/chats/{chat}/messages`.                                                                                                                                             |
@@ -11771,9 +11783,9 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
 
 #### Enumerated Values
 
-| Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `agent-lifecycle-hooks`, `agent-plugins`, `ai-gateway-reverse-proxy`, `ai-gateway-seat-exclusion`, `chat-acp-subagents`, `chat-automations`, `chat-inline-mcp-servers`, `chat-project-sharing`, `chat-stage-metrics`, `chat-virtual-desktop`, `enable-ai-workspace-debug`, `example`, `fork-agent-definitions`, `fork-apns-push`, `fork-chat-activity`, `fork-chat-recall`, `fork-chat-scratch`, `fork-chat-stored-files`, `fork-chat-todos`, `fork-chat-wakeups`, `fork-child-defaults`, `fork-child-memory`, `fork-command-model-env`, `fork-compaction-recovery`, `fork-context-cache`, `fork-context-hash-rows`, `fork-cursor-skills`, `fork-dashboard-guide`, `fork-family-messages`, `fork-html-attachments`, `fork-mcp-availability`, `fork-mcp-schema-compat`, `fork-model-preferences`, `fork-nested-subagents`, `fork-pinned-skills`, `fork-plugin-packs`, `fork-project-templates`, `fork-runaway-guard`, `fork-sandbox-provisioner`, `fork-secret-warnings`, `fork-spawn-failures`, `fork-subagent-isolation`, `fork-task-tool`, `fork-token-budget`, `fork-tool-ordering`, `fork-versioned-parts`, `fork-view-image`, `fork-workflows`, `fork-workspace-reuse`, `mcp-server-http`, `no_nats_pubsub`, `notifications`, `open-preview`, `plugins`, `workspace-build-updates`, `workspace-capable-licensing`, `workspace-usage` |
+| Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `agent-lifecycle-hooks`, `agent-plugins`, `ai-gateway-reverse-proxy`, `ai-gateway-seat-exclusion`, `chat-acp-subagents`, `chat-automations`, `chat-inline-mcp-servers`, `chat-project-sharing`, `chat-stage-metrics`, `chat-virtual-desktop`, `enable-ai-workspace-debug`, `example`, `fork-acp-launch`, `fork-agent-definitions`, `fork-apns-push`, `fork-chat-activity`, `fork-chat-recall`, `fork-chat-scratch`, `fork-chat-stored-files`, `fork-chat-todos`, `fork-chat-wakeups`, `fork-child-defaults`, `fork-child-memory`, `fork-command-model-env`, `fork-compaction-recovery`, `fork-context-cache`, `fork-context-hash-rows`, `fork-cursor-skills`, `fork-dashboard-guide`, `fork-family-messages`, `fork-html-attachments`, `fork-mcp-availability`, `fork-mcp-schema-compat`, `fork-model-preferences`, `fork-nested-subagents`, `fork-pinned-skills`, `fork-plugin-packs`, `fork-project-templates`, `fork-runaway-guard`, `fork-sandbox-provisioner`, `fork-secret-warnings`, `fork-spawn-failures`, `fork-subagent-isolation`, `fork-task-tool`, `fork-token-budget`, `fork-tool-ordering`, `fork-versioned-parts`, `fork-view-image`, `fork-workflows`, `fork-workspace-reuse`, `mcp-server-http`, `no_nats_pubsub`, `notifications`, `open-preview`, `plugins`, `workspace-build-updates`, `workspace-capable-licensing`, `workspace-usage` |
 
 ## codersdk.ExperimentRule
 
@@ -12101,6 +12113,54 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `limit`        | integer                                      | false    |              | The maximum value the license grants for the feature, in the feature's own unit. For FeatureAgentRuntimeHours, an enabled feature with `limit` omitted means the license grants unlimited runtime hours.                                                                                                                                                                                                                                                                          |
 | `soft_limit`   | integer                                      | false    |              | The advisory warning threshold that accompanies `limit` for features whose license carries it. For these features, `limit` carries the purchased allocation. An unlimited allocation has no thresholds, so this field is omitted alongside the omitted `limit`. Only FeatureAgentRuntimeHours sets this field.                                                                                                                                                                    |
 | `usage_period` | [codersdk.UsagePeriod](#codersdkusageperiod) | false    |              | Denotes that the usage is a counter that accumulates over this period (and most likely resets with the issuance of the next license). These dates are determined from the license that this entitlement comes from, see enterprise/coderd/license/license.go. Only FeatureManagedAgentLimit and FeatureAgentRuntimeHours set this field.                                                                                                                                          |
+
+## codersdk.ForkACPLaunch
+
+```json
+{
+  "agent": "codex",
+  "config": {
+    "property1": "string",
+    "property2": "string"
+  },
+  "prompt": "Review the authentication changes.",
+  "version": 1,
+  "wait": "none",
+  "working_directory": "/home/coder/project"
+}
+```
+
+### Properties
+
+| Name                | Type                                                     | Required | Restrictions | Description                                                                                                                  |
+|---------------------|----------------------------------------------------------|----------|--------------|------------------------------------------------------------------------------------------------------------------------------|
+| `agent`             | string                                                   | false    |              | Agent is the ID of an ACP agent that is configured in the workspace.                                                         |
+| `config`            | object                                                   | false    |              | Config sets options that the agent offers, such as its model.                                                                |
+| » `[any property]`  | string                                                   | false    |              |                                                                                                                              |
+| `prompt`            | string                                                   | false    |              | Prompt is the task of the agent, up to 32 KiB. It becomes the first user message of the chat, so `content` must be empty.    |
+| `version`           | integer                                                  | false    |              | Version is the version of this object. It must be 1.                                                                         |
+| `wait`              | [codersdk.ForkACPLaunchWait](#codersdkforkacplaunchwait) | false    |              | Wait is `none` to end the turn after the launch, or `result` to wait for the agent and let the model answer from its result. |
+| `working_directory` | string                                                   | false    |              | Working directory is an absolute directory in the workspace. It defaults to the directory of the workspace agent.            |
+
+#### Enumerated Values
+
+| Property | Value(s)         |
+|----------|------------------|
+| `wait`   | `none`, `result` |
+
+## codersdk.ForkACPLaunchWait
+
+```json
+"none"
+```
+
+### Properties
+
+#### Enumerated Values
+
+| Value(s)         |
+|------------------|
+| `none`, `result` |
 
 ## codersdk.ForkAgentDefinition
 

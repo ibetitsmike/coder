@@ -5752,6 +5752,12 @@ export interface CreateChatRequest {
 	 * the turn that this message starts. The chat keeps its selection.
 	 */
 	readonly fork_skip_mcp_server_ids?: readonly string[];
+	/**
+	 * Starts an ACP agent as the first action of the chat. It replaces
+	 * `content`, needs a running workspace in `workspace_id`, and requires
+	 * the fork-acp-launch and chat-acp-subagents experiments.
+	 */
+	readonly acp_launch?: ForkACPLaunch;
 }
 
 // From codersdk/users.go
@@ -7108,6 +7114,7 @@ export type Experiment =
 	| "chat-virtual-desktop"
 	| "enable-ai-workspace-debug"
 	| "example"
+	| "fork-acp-launch"
 	| "fork-apns-push"
 	| "fork-agent-definitions"
 	| "fork-chat-activity"
@@ -7227,6 +7234,7 @@ export const Experiments: Experiment[] = [
 	"chat-virtual-desktop",
 	"enable-ai-workspace-debug",
 	"example",
+	"fork-acp-launch",
 	"fork-apns-push",
 	"fork-agent-definitions",
 	"fork-chat-activity",
@@ -7563,6 +7571,53 @@ export const FeatureNames: FeatureName[] = [
 export type FeatureSet = "enterprise" | "" | "premium";
 
 export const FeatureSets: FeatureSet[] = ["enterprise", "", "premium"];
+
+// From codersdk/fork_chat_acp_launch.go
+/**
+ * ForkACPLaunch starts an ACP agent as the first action of a new chat,
+ * without a model that chooses it.
+ */
+export interface ForkACPLaunch {
+	/**
+	 * Version is the version of this object. It must be 1.
+	 */
+	readonly version: number;
+	/**
+	 * Agent is the ID of an ACP agent that is configured in the workspace.
+	 */
+	readonly agent: string;
+	/**
+	 * Prompt is the task of the agent, up to 32 KiB. It becomes the first
+	 * user message of the chat, so `content` must be empty.
+	 */
+	readonly prompt: string;
+	/**
+	 * Wait is `none` to end the turn after the launch, or `result` to wait
+	 * for the agent and let the model answer from its result.
+	 */
+	readonly wait: ForkACPLaunchWait;
+	/**
+	 * Config sets options that the agent offers, such as its model.
+	 */
+	readonly config?: Record<string, string>;
+	/**
+	 * WorkingDirectory is an absolute directory in the workspace. It defaults
+	 * to the directory of the workspace agent.
+	 */
+	readonly working_directory?: string;
+}
+
+// From codersdk/fork_chat_acp_launch.go
+/**
+ * ForkACPLaunchVersion is the value of ForkACPLaunch.Version that the server
+ * accepts.
+ */
+export const ForkACPLaunchVersion = 1;
+
+// From codersdk/fork_chat_acp_launch.go
+export type ForkACPLaunchWait = "none" | "result";
+
+export const ForkACPLaunchWaits: ForkACPLaunchWait[] = ["none", "result"];
 
 // From codersdk/fork_agent_definitions.go
 /**

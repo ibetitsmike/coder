@@ -1280,6 +1280,7 @@ func invalidChatMCPServerIDsResponse(ids []uuid.UUID) codersdk.Response {
 // @Param request body codersdk.CreateChatRequest true "Chat to create. `organization_id` is required."
 // @Success 201 {object} codersdk.Chat
 // @Failure 400 {object} codersdk.Response
+// @Failure 409 {object} codersdk.Response "The workspace is not ready for `acp_launch`"
 // @Failure 413 {object} codersdk.Response "Request body exceeds 256 KiB"
 // @Router /api/v2/chats [post]
 func (api *API) postChats(rw http.ResponseWriter, r *http.Request) {
@@ -1429,6 +1430,10 @@ func (api *API) createChat(
 		}
 	}
 
+	req, acpLaunch, err := api.forkACPLaunch(req)
+	if err != nil {
+		return database.Chat{}, codersdk.Chat{}, err
+	}
 	contentBlocks, titleText, inputError := createChatInputFromRequest(ctx, api.Database, req)
 	if inputError != nil {
 		return database.Chat{}, codersdk.Chat{}, httperror.NewResponseError(http.StatusBadRequest, *inputError)
@@ -1571,7 +1576,7 @@ func (api *API) createChat(
 	}
 
 	ownerCtx = api.chatDaemon.ForkWithSkippedMCPServers(ownerCtx, req.ForkSkipMCPServerIDs)
-	chat, err := api.chatDaemon.CreateChat(ownerCtx, chatd.CreateOptions{
+	chat, err := api.forkCreateChat(ownerCtx, chatd.CreateOptions{
 		OrganizationID:     req.OrganizationID,
 		OwnerID:            ownerID,
 		CreatedBy:          callerID,
@@ -1590,6 +1595,7 @@ func (api *API) createChat(
 		Labels:             labels,
 		DynamicTools:       dynamicToolsJSON,
 		RootAgent:          rootAgent,
+		ACPLaunch:          acpLaunch,
 		// IMPORTANT: users can only create root chats at the time of writing.
 		ParentChatID: uuid.NullUUID{},
 	})
@@ -1802,6 +1808,9 @@ func (api *API) createChatError(err error) error {
 	}
 	if loopErr := forkChatLoopError(err); loopErr != nil {
 		return loopErr
+	}
+	if launchErr := forkACPLaunchError(err); launchErr != nil {
+		return launchErr
 	}
 	if xerrors.Is(err, chatd.ErrInvalidModelConfigID) || database.IsForeignKeyViolation(
 		err,

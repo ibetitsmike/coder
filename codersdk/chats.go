@@ -1035,6 +1035,10 @@ type CreateChatRequest struct {
 	// With fork-mcp-availability, leaves these optional MCP servers out of
 	// the turn that this message starts. The chat keeps its selection.
 	ForkSkipMCPServerIDs []uuid.UUID `json:"fork_skip_mcp_server_ids,omitempty" format:"uuid"`
+	// Starts an ACP agent as the first action of the chat. It replaces
+	// `content`, needs a running workspace in `workspace_id`, and requires
+	// the fork-acp-launch and chat-acp-subagents experiments.
+	ACPLaunch *ForkACPLaunch `json:"acp_launch,omitempty"`
 }
 
 // InlineMCPServerRequest declares a streamable HTTP MCP server by value on
