@@ -21,13 +21,14 @@ func (api *API) forkChatProcessEvents() *agentapi.ForkChatProcessEvents {
 	if !api.Experiments.Enabled(codersdk.ExperimentForkChatWakeups) {
 		return nil
 	}
-	events := &agentapi.ForkChatProcessEvents{Scrub: chatd.ForkSecretAnswerScrubber(api.Database)}
-	if api.chatDaemon != nil {
-		events.Poke = func(chatID uuid.UUID) {
-			api.chatDaemon.ForkPokeChatWakeups(chatID)
+	return &agentapi.ForkChatProcessEvents{
+		Scrub: chatd.ForkSecretAnswerScrubber(api.Database),
+		Poke: func(chatID uuid.UUID) {
+			if api.chatDaemon != nil {
+				api.chatDaemon.ForkPokeChatWakeups(chatID)
+			}
 			// A busy chat gets no wake-up yet, but its count changed.
 			api.refreshForkChatActivity(chatID, chatID)
-		}
+		},
 	}
-	return events
 }
