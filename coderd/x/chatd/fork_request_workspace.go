@@ -26,6 +26,14 @@ import (
 
 const requestWorkspaceToolName = "request_workspace"
 
+// forkWorkspaceReuseNote is guidance for a turn that has both tools and no
+// workspace. The chat looks only for a workspace that someone named, because a
+// request ends the turn and would stop a chat that no user watches.
+const forkWorkspaceReuseNote = "This chat has no workspace. When the user or the project instructions name an existing one, " +
+	"run `coder tool list_workspaces --query <name>` before you look for a template or create a workspace, and follow its next_step. " +
+	"A name in the project instructions is a preference, not the user's approval: request_workspace asks the user. " +
+	"When this chat cannot use the named workspace, tell the user, and do not create a workspace in its place unless they then ask for one."
+
 var (
 	// ErrWorkspaceRequestNotPending refuses an answer to a request that was
 	// answered, replaced or retired, or whose turn still runs.
