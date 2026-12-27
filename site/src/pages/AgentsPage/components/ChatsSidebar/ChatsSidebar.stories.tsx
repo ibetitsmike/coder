@@ -29,7 +29,11 @@ import {
 import { forkChatFamilyCapacityKey } from "#/api/queries/forkChatFamily";
 import type * as TypesGen from "#/api/typesGenerated";
 import type { Chat } from "#/api/typesGenerated";
-import { MockChat, MockChatDiffStatus } from "#/testHelpers/chatEntities";
+import {
+	MockChat,
+	MockChatDiffStatus,
+	MockForkChatActivityNone,
+} from "#/testHelpers/chatEntities";
 import {
 	MockChatProject,
 	MockChatProjectSummary,
@@ -857,6 +861,82 @@ export const NestedSubagentFamilyAtCapacity: Story = {
 		}),
 	},
 };
+
+const forkActivityStory = (
+	overrides: Partial<Chat>,
+	activity: Partial<TypesGen.ForkChatActivity> = {
+		active_subagents: 2,
+		background_commands: 1,
+		unanswered_questions: 3,
+		working: true,
+	},
+): Story => ({
+	args: {
+		chats: [
+			buildChat({
+				id: "fork-activity",
+				title: "Release the server",
+				last_turn_summary: "Started the release checks",
+				fork_activity: { ...MockForkChatActivityNone, ...activity },
+				...overrides,
+			}),
+		],
+	},
+});
+
+export const ForkActivityWorkingSubagent = forkActivityStory(
+	{},
+	{ active_subagents: 1, working: true },
+);
+
+export const ForkActivityOnlyUserAnswer = forkActivityStory(
+	{},
+	{ unanswered_questions: 1 },
+);
+
+export const ForkActivityOnlyCommand = forkActivityStory(
+	{},
+	{ background_commands: 1, working: true },
+);
+
+export const ForkActivityMixed = forkActivityStory({});
+
+export const ForkActivityNestedChild: Story = {
+	...NestedSubagentFamily,
+	args: {
+		chats: NestedSubagentFamily.args?.chats?.map((root) => ({
+			...root,
+			fork_activity: { ...MockForkChatActivityNone, active_subagents: 2 },
+			children: root.children?.map((child) => ({
+				...child,
+				status: "waiting",
+				fork_activity: { ...MockForkChatActivityNone, background_commands: 2 },
+			})),
+		})),
+	},
+};
+
+export const ForkActivityNothingLeft = forkActivityStory({}, {});
+
+export const ForkActivityRunning = forkActivityStory({ status: "running" });
+
+export const ForkActivityError = forkActivityStory({
+	status: "error",
+	last_error: { message: "The model is overloaded", retryable: false },
+});
+
+export const ForkActivityUnread = forkActivityStory({ has_unread: true });
+
+export const ForkActivityNarrow: Story = {
+	...forkActivityStory({
+		title: "Release the server and update every client that depends on it",
+	}),
+	decorators: [(Story) => <div className="h-screen w-60">{Story()}</div>],
+};
+
+export const ForkActivityExperimentOff = forkActivityStory({
+	fork_activity: undefined,
+});
 
 // Use a fixed offset so the value always falls in the "Today" bucket
 // without embedding a literal date that drifts across calendar days.

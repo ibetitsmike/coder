@@ -10,6 +10,7 @@ import type {
 	ChatFileMetadata,
 	ChatMessage,
 	ChatQueuedMessage,
+	ForkChatActivity,
 	MCPServerConfig,
 } from "#/api/typesGenerated";
 import { MockUserOwner, MockWorkspace, MockWorkspaceAgent } from "./entities";
@@ -39,6 +40,13 @@ export const MockChat: Chat = {
 	has_unread: false,
 	client_type: "ui",
 	children: [],
+};
+
+export const MockForkChatActivityNone: ForkChatActivity = {
+	active_subagents: 0,
+	background_commands: 0,
+	unanswered_questions: 0,
+	working: false,
 };
 
 export const mockChatCost = (

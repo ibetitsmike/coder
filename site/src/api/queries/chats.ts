@@ -15,11 +15,12 @@ import { getErrorStatus, isWorkspaceNotFound } from "#/api/errors";
 import type * as TypesGen from "#/api/typesGenerated";
 import { ChatListSources } from "#/api/typesGenerated";
 import { authorizationKey } from "./authCheck";
+import { withForkChatActivity } from "./forkChatActivity";
 import { organizationsPermissions } from "./organizations";
 import { workspaceQuotaKey } from "./workspaceQuota";
 import { invalidateWorkspaceListQueries } from "./workspaces";
 
-const chatCollectionsKey = ["chats", "collections"] as const;
+export const chatCollectionsKey = ["chats", "collections"] as const;
 
 export const chatListFamilyKey = [...chatCollectionsKey, "list"] as const;
 
@@ -1356,7 +1357,7 @@ const sidebarChatListOptions = <TQueryKey extends QueryKey>(
 			return pages.length + 1;
 		},
 		initialPageParam: 0,
-		queryFn: ({ pageParam, signal }) =>
+		queryFn: withForkChatActivity(({ pageParam, signal }) =>
 			API.experimental.getChats(
 				{
 					limit,
@@ -1372,6 +1373,7 @@ const sidebarChatListOptions = <TQueryKey extends QueryKey>(
 				},
 				signal,
 			),
+		),
 		// Keep optimistic read-state changes in cache so rollback preserves
 		// ordering and cannot resurrect rows removed by a newer response.
 		select: (data: InfiniteChatsCacheData): InfiniteChatsCacheData =>
@@ -1437,7 +1439,7 @@ export const projectChats = (projectId: string) => {
 			return pages.length + 1;
 		},
 		initialPageParam: 0,
-		queryFn: ({ pageParam, signal }) =>
+		queryFn: withForkChatActivity(({ pageParam, signal }) =>
 			API.experimental.getChats(
 				{
 					limit,
@@ -1447,6 +1449,7 @@ export const projectChats = (projectId: string) => {
 				},
 				signal,
 			),
+		),
 		refetchOnWindowFocus: true,
 	});
 };
@@ -1457,17 +1460,20 @@ const chatSearchKey = (params: ChatSearchParams) =>
 export const chatSearch = (params: ChatSearchParams) =>
 	queryOptions({
 		queryKey: chatSearchKey(params),
-		queryFn: ({ signal }) =>
+		queryFn: withForkChatActivity(({ signal }) =>
 			API.experimental.getChats(
 				{ limit: CHAT_SEARCH_LIMIT, q: params.q },
 				signal,
 			),
+		),
 	});
 
 export const chat = (chatId: string) =>
 	queryOptions({
 		queryKey: chatEntityKey(chatId),
-		queryFn: ({ signal }) => API.experimental.getChat(chatId, signal),
+		queryFn: withForkChatActivity(({ signal }) =>
+			API.experimental.getChat(chatId, signal),
+		),
 	});
 
 /**
