@@ -20,3 +20,12 @@ export default meta;
 type Story = StoryObj<typeof Tool>;
 
 export const Asked: Story = {};
+
+export const Attached: Story = {
+	args: {
+		result: {
+			workspace: MockChatWorkspaceRequest.workspace,
+			outcome: "attached",
+		},
+	},
+};

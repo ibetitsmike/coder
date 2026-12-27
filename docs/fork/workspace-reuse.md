@@ -39,14 +39,8 @@ You can let your chats use your own workspaces without a card.
 This also needs the `fork-versioned-parts` experiment, because only then does the server record who wrote a message.
 With that experiment off, every request shows the card.
 
-There is no switch in the settings yet, so set it with the API:
-
-```sh
-curl -X PUT "$CODER_URL/api/v2/chats/fork/config/user-workspace-reuse" \
-  -H "Coder-Session-Token: $CODER_SESSION_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"skip_confirmation": true}'
-```
+To turn it on, go to **Agents** > **Settings** > **General** and select **Use my workspaces without asking**.
+The switch says when your choice has no effect.
 
 The agent then attaches the workspace itself and continues to work in it.
 You still see the card in these cases:
@@ -54,9 +48,11 @@ You still see the card in these cases:
 - The workspace belongs to someone else.
 - The newest message in the turn isn't yours.
   An automation, a wake-up, another chat or a plugin sent it, also in the middle of a turn that you started.
+- Your newest message has only a file and no text.
 - An administrator requires the card for everyone.
 
-An administrator who can change the deployment settings requires it with `{"require_confirmation": true}` on `/api/v2/chats/fork/config/workspace-reuse`.
+An administrator requires it in **AI Settings** > **Coder Agents** > **Deployment settings** with **Always ask before a chat uses an existing workspace**.
+This requires permission to change the deployment settings.
 Your choice is kept, but has no effect while the card is required.
 By default, every request shows the card.
 
