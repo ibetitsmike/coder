@@ -8862,9 +8862,9 @@ export interface ForkPluginPackSources {
 }
 
 // From codersdk/fork_runaway_settings.go
-export type ForkRunawayMode = "observe" | "off";
+export type ForkRunawayMode = "observe" | "off" | "pause";
 
-export const ForkRunawayModes: ForkRunawayMode[] = ["observe", "off"];
+export const ForkRunawayModes: ForkRunawayMode[] = ["observe", "off", "pause"];
 
 // From codersdk/fork_runaway_settings.go
 /**

@@ -70,6 +70,16 @@ export const OnlyPause: Story = {
 	},
 };
 
+export const DetectionPauses: Story = {
+	args: {
+		settings: {
+			organization: { mode: "pause" },
+			default: MockForkRunawayDefaults,
+			effective: { ...MockForkRunawayDefaults, mode: "pause" },
+		},
+	},
+};
+
 export const DetectionOff: Story = {
 	args: {
 		settings: {

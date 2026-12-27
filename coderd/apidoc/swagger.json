@@ -32073,7 +32073,7 @@
 				},
 				"mode": {
 					"description": "Mode is what the detection of repeated tool calls does. The creation\nlimits apply in every mode.",
-					"enum": ["off", "observe"],
+					"enum": ["off", "observe", "pause"],
 					"allOf": [
 						{
 							"$ref": "#/definitions/codersdk.ForkRunawayMode"
@@ -32369,8 +32369,12 @@
 		},
 		"codersdk.ForkRunawayMode": {
 			"type": "string",
-			"enum": ["off", "observe"],
-			"x-enum-varnames": ["ForkRunawayModeOff", "ForkRunawayModeObserve"]
+			"enum": ["off", "observe", "pause"],
+			"x-enum-varnames": [
+				"ForkRunawayModeOff",
+				"ForkRunawayModeObserve",
+				"ForkRunawayModePause"
+			]
 		},
 		"codersdk.ForkRunawaySettingValues": {
 			"type": "object",
@@ -32392,7 +32396,7 @@
 					"example": 20
 				},
 				"mode": {
-					"enum": ["off", "observe"],
+					"enum": ["off", "observe", "pause"],
 					"allOf": [
 						{
 							"$ref": "#/definitions/codersdk.ForkRunawayMode"

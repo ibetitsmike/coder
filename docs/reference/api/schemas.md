@@ -12511,9 +12511,9 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 
 #### Enumerated Values
 
-| Property | Value(s)         |
-|----------|------------------|
-| `mode`   | `observe`, `off` |
+| Property | Value(s)                  |
+|----------|---------------------------|
+| `mode`   | `observe`, `off`, `pause` |
 
 ## codersdk.ForkOrganizationRunawaySettingsResponse
 
@@ -12788,9 +12788,9 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 
 #### Enumerated Values
 
-| Value(s)         |
-|------------------|
-| `observe`, `off` |
+| Value(s)                  |
+|---------------------------|
+| `observe`, `off`, `pause` |
 
 ## codersdk.ForkRunawaySettingValues
 
@@ -12832,9 +12832,9 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 
 #### Enumerated Values
 
-| Property | Value(s)         |
-|----------|------------------|
-| `mode`   | `observe`, `off` |
+| Property | Value(s)                  |
+|----------|---------------------------|
+| `mode`   | `observe`, `off`, `pause` |
 
 ## codersdk.ForkSandboxConfig
 
