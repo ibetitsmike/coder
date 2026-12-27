@@ -360,6 +360,8 @@ type forkCLIE2EOptions struct {
 	// chatOrg puts the workspace in the organization of the chat, as the
 	// API requires. Otherwise the workspace has an organization of its own.
 	chatOrg bool
+	// detached creates the chat without the workspace.
+	detached bool
 	// control runs literal server calls on the server, as the park fixture
 	// does. Otherwise such a call is refused.
 	control bool
@@ -512,9 +514,9 @@ func newForkCLIE2E(t *testing.T, opts forkCLIE2EOptions) *forkCLIE2E {
 	chat, err := server.CreateChat(ctx, CreateOptions{
 		OrganizationID:     org.ID,
 		OwnerID:            user.ID,
-		WorkspaceID:        uuid.NullUUID{UUID: workspace.ID, Valid: true},
-		BuildID:            uuid.NullUUID{UUID: build.ID, Valid: true},
-		AgentID:            uuid.NullUUID{UUID: dbAgent.ID, Valid: true},
+		WorkspaceID:        uuid.NullUUID{UUID: workspace.ID, Valid: !opts.detached},
+		BuildID:            uuid.NullUUID{UUID: build.ID, Valid: !opts.detached},
+		AgentID:            uuid.NullUUID{UUID: dbAgent.ID, Valid: !opts.detached},
 		Title:              "e2e",
 		ModelConfigID:      model.ID,
 		InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("hi")},

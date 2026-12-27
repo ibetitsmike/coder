@@ -4704,7 +4704,7 @@ func (api *API) chatCreateWorkspace(
 				return xerrors.Errorf("bind chat to workspace: %w", err)
 			}
 			chat = bound
-			return nil
+			return api.chatDaemon.ForkRecordWorkspaceCreation(ctx, tx, bound, workspace.ID)
 		},
 	})
 	if err != nil {
@@ -6052,7 +6052,8 @@ func (s chatOperationalSetting) defaultValue() string {
 	case chatOperationalSettingWorkspaceTTL:
 		return "0s"
 	case chatOperationalSettingDebugLoggingAllowUsers,
-		chatOperationalSettingPersonalModelOverridesEnabled:
+		chatOperationalSettingPersonalModelOverridesEnabled,
+		forkChatOperationalSettingWorkspaceReuseRequireConfirmation:
 		return "false"
 	case forkChatOperationalSettingStoredFileMaxBytes:
 		return strconv.Itoa(codersdk.DefaultForkChatStoredFileMaxBytes)
@@ -6078,6 +6079,8 @@ func (s chatOperationalSetting) auditValue(value string, id uuid.UUID) database.
 		settings.PersonalModelOverridesEnabled = value
 	case forkChatOperationalSettingStoredFileMaxBytes:
 		settings.ForkStoredFileMaxBytes = value
+	case forkChatOperationalSettingWorkspaceReuseRequireConfirmation:
+		settings.ForkWorkspaceReuseRequireConfirmation = value
 	default:
 		panic(fmt.Sprintf("unknown chat operational setting %q", s))
 	}

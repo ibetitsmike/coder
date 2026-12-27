@@ -61,6 +61,24 @@ func (f *forkQuerier) GetChatCreationLimitHit(ctx context.Context, arg forkdb.Ge
 	return f.db.GetChatCreationLimitHit(ctx, arg)
 }
 
+// GetChatWorkspaceCreationLimitHit reads when the owner's chats created
+// workspaces.
+func (f *forkQuerier) GetChatWorkspaceCreationLimitHit(ctx context.Context, arg forkdb.GetChatWorkspaceCreationLimitHitParams) (forkdb.GetChatWorkspaceCreationLimitHitRow, error) {
+	if err := f.q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID)); err != nil {
+		return forkdb.GetChatWorkspaceCreationLimitHitRow{}, err
+	}
+	return f.db.GetChatWorkspaceCreationLimitHit(ctx, arg)
+}
+
+// InsertChatWorkspaceCreation records what a chat of the owner did, like the
+// workspace binding of the chat.
+func (f *forkQuerier) InsertChatWorkspaceCreation(ctx context.Context, arg forkdb.InsertChatWorkspaceCreationParams) error {
+	if err := f.q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceChat.WithOwner(arg.OwnerID.String()).InOrg(arg.OrganizationID)); err != nil {
+		return err
+	}
+	return f.db.InsertChatWorkspaceCreation(ctx, arg)
+}
+
 func (f *forkQuerier) CancelChatWakeupsByChatID(ctx context.Context, arg forkdb.CancelChatWakeupsByChatIDParams) ([]forkdb.ChatWakeup, error) {
 	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
 		return nil, err
@@ -1964,6 +1982,20 @@ func (f *forkQuerier) DeleteChatUserModelPreference(ctx context.Context, arg for
 		return err
 	}
 	return f.db.DeleteChatUserModelPreference(ctx, arg)
+}
+
+func (f *forkQuerier) GetUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, userID uuid.UUID) (bool, error) {
+	if err := f.authorizeUserID(ctx, policy.ActionReadPersonal, userID); err != nil {
+		return false, err
+	}
+	return f.db.GetUserChatWorkspaceReuseSkipConfirmation(ctx, userID)
+}
+
+func (f *forkQuerier) UpsertUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, arg forkdb.UpsertUserChatWorkspaceReuseSkipConfirmationParams) error {
+	if err := f.authorizeUserID(ctx, policy.ActionUpdatePersonal, arg.UserID); err != nil {
+		return err
+	}
+	return f.db.UpsertUserChatWorkspaceReuseSkipConfirmation(ctx, arg)
 }
 
 // authorizeUserInOrganization authorizes action on a user by ID and read on

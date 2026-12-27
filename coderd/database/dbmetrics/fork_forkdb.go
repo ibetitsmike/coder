@@ -52,6 +52,16 @@ func (f forkQueryMetricsStore) GetChatCreationLimitHit(ctx context.Context, arg 
 	return f.s.GetChatCreationLimitHit(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetChatWorkspaceCreationLimitHit(ctx context.Context, arg forkdb.GetChatWorkspaceCreationLimitHitParams) (forkdb.GetChatWorkspaceCreationLimitHitRow, error) {
+	defer f.observe(ctx, "GetChatWorkspaceCreationLimitHit", time.Now())
+	return f.s.GetChatWorkspaceCreationLimitHit(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) InsertChatWorkspaceCreation(ctx context.Context, arg forkdb.InsertChatWorkspaceCreationParams) error {
+	defer f.observe(ctx, "InsertChatWorkspaceCreation", time.Now())
+	return f.s.InsertChatWorkspaceCreation(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) DeleteChatPinnedSkills(ctx context.Context, chatID uuid.UUID) error {
 	defer f.observe(ctx, "DeleteChatPinnedSkills", time.Now())
 	return f.s.DeleteChatPinnedSkills(ctx, chatID)
@@ -1145,6 +1155,16 @@ func (f forkQueryMetricsStore) UpsertChatUserModelPreference(ctx context.Context
 func (f forkQueryMetricsStore) DeleteChatUserModelPreference(ctx context.Context, arg forkdb.DeleteChatUserModelPreferenceParams) error {
 	defer f.observe(ctx, "DeleteChatUserModelPreference", time.Now())
 	return f.s.DeleteChatUserModelPreference(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, userID uuid.UUID) (bool, error) {
+	defer f.observe(ctx, "GetUserChatWorkspaceReuseSkipConfirmation", time.Now())
+	return f.s.GetUserChatWorkspaceReuseSkipConfirmation(ctx, userID)
+}
+
+func (f forkQueryMetricsStore) UpsertUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, arg forkdb.UpsertUserChatWorkspaceReuseSkipConfirmationParams) error {
+	defer f.observe(ctx, "UpsertUserChatWorkspaceReuseSkipConfirmation", time.Now())
+	return f.s.UpsertUserChatWorkspaceReuseSkipConfirmation(ctx, arg)
 }
 
 func (f forkQueryMetricsStore) InsertSandboxOperation(ctx context.Context, arg forkdb.InsertSandboxOperationParams) (forkdb.SandboxOperation, error) {
