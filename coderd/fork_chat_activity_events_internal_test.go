@@ -134,9 +134,10 @@ func TestForkChatActivityEvents(t *testing.T) {
 		child.ID: {ActiveSubagents: 1, BackgroundCommands: 2, Working: true}, root.ID: {ActiveSubagents: 2, Working: true},
 	}, afterRead(facet(child, wakeups)))
 
-	// A new turn of the root, while the work above goes on, and events that
-	// change no count.
-	notify(status(root), event(codersdk.ChatWatchEventKindTitleChange, child), facet(child, codersdk.ChatWatchForkFacetWorkflows))
+	// A new turn of the root, while the work above goes on.
+	require.Equal(t, values{root.ID: {ActiveSubagents: 2, Working: true}}, afterRead(status(root)))
+	// Events that change no count.
+	notify(event(codersdk.ChatWatchEventKindTitleChange, child), facet(child, codersdk.ChatWatchForkFacetWorkflows))
 	require.Empty(t, api.forkChatActivity.pending)
 
 	// The grandchild asks and stops, and the child changes, in one window.
@@ -181,6 +182,11 @@ func TestForkChatActivityEvents(t *testing.T) {
 		}
 	}
 	require.Equal(t, activity{ActiveSubagents: 70, Working: true}, got[root.ID])
+
+	exec("UPDATE chats SET archived = true WHERE id = $1", root.ID)
+	require.Equal(t, values{root.ID: {}}, afterRead(event(codersdk.ChatWatchEventKindDeleted, root)))
+	exec("UPDATE chats SET archived = false WHERE id = $1", root.ID)
+	require.Equal(t, values{root.ID: got[root.ID]}, afterRead(event(codersdk.ChatWatchEventKindCreated, root)))
 
 	api.Experiments = nil
 	notify(status(grandchild), facet(child, wakeups))
