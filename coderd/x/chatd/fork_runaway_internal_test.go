@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/codersdk"
@@ -65,26 +66,51 @@ func (h *runawayHistory) call(command, result string, took time.Duration) {
 	h.add(database.ChatMessageRoleTool, part)
 }
 
+// runawaySettingsStore has the settings of every organization, or err.
+type runawaySettingsStore struct {
+	database.Store
+	row   forkdb.ChatOrganizationRunawaySetting
+	err   error
+	reads int
+}
+
+func (s *runawaySettingsStore) ForkUnwrap() database.Store { return s.Store }
+func (s *runawaySettingsStore) ForkWrap(inner forkdb.Store) forkdb.Store {
+	return runawaySettingsQueries{inner, s}
+}
+
+type runawaySettingsQueries struct {
+	forkdb.Store
+	settings *runawaySettingsStore
+}
+
+func (q runawaySettingsQueries) GetChatOrganizationRunawaySettings(context.Context, uuid.UUID) (forkdb.ChatOrganizationRunawaySetting, error) {
+	q.settings.reads++
+	return q.settings.row, q.settings.err
+}
+
 type runawayFixture struct {
 	guard *forkRunawayGuard
 	reg   *prometheus.Registry
 	sink  *testutil.FakeSink
 	turns *runnerTurnSpan
 	chat  database.Chat
+	store *runawaySettingsStore
 }
 
 func newRunawayFixture(t *testing.T) runawayFixture {
 	sink := testutil.NewFakeSink(t)
 	tracer, _ := newStageTestTracer(t)
 	reg := prometheus.NewRegistry()
-	guard := newForkRunawayGuard(sink.Logger(), codersdk.Experiments{codersdk.ExperimentForkRunawayGuard}, reg)
-	return runawayFixture{guard: guard, reg: reg, sink: sink, turns: newRunnerTurnSpan(tracer, false), chat: database.Chat{ID: uuid.New()}}
+	store := &runawaySettingsStore{Store: database.New(nil)}
+	guard := newForkRunawayGuard(sink.Logger(), store, codersdk.Experiments{codersdk.ExperimentForkRunawayGuard}, reg)
+	return runawayFixture{guard: guard, reg: reg, sink: sink, turns: newRunnerTurnSpan(tracer, false), chat: database.Chat{ID: uuid.New()}, store: store}
 }
 
 // step runs the detection as the generation loop does before each step.
 func (f runawayFixture) step(t *testing.T, h runawayHistory) turnToken {
 	_, token := f.turns.Ensure(t.Context(), uuid.Nil, f.chat, time.Unix(int64(lastUserPromptIndex(h)+1), 0))
-	f.turns.forkObserveRunaway(t.Context(), f.guard, token, f.chat.ID, h)
+	f.turns.forkObserveRunaway(t.Context(), f.guard, token, f.chat, h)
 	return token
 }
 
@@ -98,10 +124,10 @@ func (f runawayFixture) replay(t *testing.T, h runawayHistory) {
 // crossings returns the counted crossings as rule/action, with their number.
 func (f runawayFixture) crossings(known string) map[string]int {
 	got := map[string]int{}
-	for _, rule := range runawayRules {
+	for _, rule := range runawayRuleNames {
 		for _, action := range []string{"would_hint", "would_pause"} {
-			if n := promtest.ToFloat64(f.guard.total.WithLabelValues(rule.name, action, known)); n > 0 {
-				got[rule.name+"/"+action] = int(n)
+			if n := promtest.ToFloat64(f.guard.total.WithLabelValues(rule, action, known)); n > 0 {
+				got[rule+"/"+action] = int(n)
 			}
 		}
 	}

@@ -92,6 +92,21 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().GetSubagentCapacityCounts(gomock.Any(), arg).Return(rows, nil).AnyTimes()
 			check.Args(arg).Asserts(rbac.ResourceChat, policy.ActionRead).Returns(rows)
 		},
+		"GetChatOrganizationRunawaySettings": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			settings := testutil.Fake(t, faker, forkdb.ChatOrganizationRunawaySetting{})
+			fdb.EXPECT().GetChatOrganizationRunawaySettings(gomock.Any(), settings.OrganizationID).Return(settings, nil).AnyTimes()
+			check.Args(settings.OrganizationID).
+				Asserts(rbac.ResourceChatModelConfig.InOrg(settings.OrganizationID), policy.ActionRead).
+				Returns(settings)
+		},
+		"UpsertChatOrganizationRunawaySettings": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			settings := testutil.Fake(t, faker, forkdb.ChatOrganizationRunawaySetting{})
+			arg := forkdb.UpsertChatOrganizationRunawaySettingsParams{OrganizationID: settings.OrganizationID, Mode: settings.Mode}
+			fdb.EXPECT().UpsertChatOrganizationRunawaySettings(gomock.Any(), arg).Return(settings, nil).AnyTimes()
+			check.Args(arg).
+				Asserts(rbac.ResourceChatModelConfig.InOrg(settings.OrganizationID), policy.ActionUpdate).
+				Returns(settings)
+		},
 		"GetChatOrganizationSubagentLimits": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			limits := testutil.Fake(t, faker, forkdb.ChatOrganizationSubagentLimit{})
 			fdb.EXPECT().GetChatOrganizationSubagentLimits(gomock.Any(), limits.OrganizationID).Return(limits, nil).AnyTimes()

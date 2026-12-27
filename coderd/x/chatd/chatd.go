@@ -1482,7 +1482,7 @@ func New(ps pubsub.Pubsub, cfg Config) (*Server, error) {
 		aibridgeTransportFactory: cfg.AIBridgeTransportFactory,
 		experiments:              cfg.Experiments,
 		creationGuard:            newForkCreationGuard(cfg.Experiments, cfg.PrometheusRegistry),
-		runawayGuard:             newForkRunawayGuard(cfg.Logger, cfg.Experiments, cfg.PrometheusRegistry),
+		runawayGuard:             newForkRunawayGuard(cfg.Logger, cfg.Database, cfg.Experiments, cfg.PrometheusRegistry),
 		automationsEnabled:       cfg.AutomationsEnabled,
 		accessURL:                cfg.AccessURL,
 		inFlightChatStaleAfter:   inFlightChatStaleAfter,

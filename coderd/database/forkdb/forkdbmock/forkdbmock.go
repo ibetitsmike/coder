@@ -1161,6 +1161,21 @@ func (mr *MockStoreMockRecorder) GetChatNoteCall(ctx, arg any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatNoteCall", reflect.TypeOf((*MockStore)(nil).GetChatNoteCall), ctx, arg)
 }
 
+// GetChatOrganizationRunawaySettings mocks base method.
+func (m *MockStore) GetChatOrganizationRunawaySettings(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatOrganizationRunawaySetting, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChatOrganizationRunawaySettings", ctx, organizationID)
+	ret0, _ := ret[0].(forkdb.ChatOrganizationRunawaySetting)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChatOrganizationRunawaySettings indicates an expected call of GetChatOrganizationRunawaySettings.
+func (mr *MockStoreMockRecorder) GetChatOrganizationRunawaySettings(ctx, organizationID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChatOrganizationRunawaySettings", reflect.TypeOf((*MockStore)(nil).GetChatOrganizationRunawaySettings), ctx, organizationID)
+}
+
 // GetChatOrganizationSubagentLimits mocks base method.
 func (m *MockStore) GetChatOrganizationSubagentLimits(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatOrganizationSubagentLimit, error) {
 	m.ctrl.T.Helper()
@@ -3608,6 +3623,21 @@ func (m *MockStore) UpsertChatDescendantQuestion(ctx context.Context, arg forkdb
 func (mr *MockStoreMockRecorder) UpsertChatDescendantQuestion(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertChatDescendantQuestion", reflect.TypeOf((*MockStore)(nil).UpsertChatDescendantQuestion), ctx, arg)
+}
+
+// UpsertChatOrganizationRunawaySettings mocks base method.
+func (m *MockStore) UpsertChatOrganizationRunawaySettings(ctx context.Context, arg forkdb.UpsertChatOrganizationRunawaySettingsParams) (forkdb.ChatOrganizationRunawaySetting, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpsertChatOrganizationRunawaySettings", ctx, arg)
+	ret0, _ := ret[0].(forkdb.ChatOrganizationRunawaySetting)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpsertChatOrganizationRunawaySettings indicates an expected call of UpsertChatOrganizationRunawaySettings.
+func (mr *MockStoreMockRecorder) UpsertChatOrganizationRunawaySettings(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertChatOrganizationRunawaySettings", reflect.TypeOf((*MockStore)(nil).UpsertChatOrganizationRunawaySettings), ctx, arg)
 }
 
 // UpsertChatOrganizationSubagentLimits mocks base method.

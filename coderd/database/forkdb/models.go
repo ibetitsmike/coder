@@ -428,6 +428,25 @@ type ChatNoteCall struct {
 	CreatedAt time.Time `db:"created_at" json:"created_at"`
 }
 
+// Settings of the fork-runaway-guard experiment for an organization. A NULL column uses the default.
+type ChatOrganizationRunawaySetting struct {
+	OrganizationID           uuid.UUID      `db:"organization_id" json:"organization_id"`
+	Mode                     sql.NullString `db:"mode" json:"mode"`
+	SameResultHint           sql.NullInt32  `db:"same_result_hint" json:"same_result_hint"`
+	SameResultPause          sql.NullInt32  `db:"same_result_pause" json:"same_result_pause"`
+	SameFailureHint          sql.NullInt32  `db:"same_failure_hint" json:"same_failure_hint"`
+	SameFailurePause         sql.NullInt32  `db:"same_failure_pause" json:"same_failure_pause"`
+	SameFailureSlowHint      sql.NullInt32  `db:"same_failure_slow_hint" json:"same_failure_slow_hint"`
+	SameFailureSlowPause     sql.NullInt32  `db:"same_failure_slow_pause" json:"same_failure_slow_pause"`
+	NoNewCommandHint         sql.NullInt32  `db:"no_new_command_hint" json:"no_new_command_hint"`
+	NoNewCommandPause        sql.NullInt32  `db:"no_new_command_pause" json:"no_new_command_pause"`
+	MaxChatsPerRootChat      sql.NullInt32  `db:"max_chats_per_root_chat" json:"max_chats_per_root_chat"`
+	MaxChatsPerUser          sql.NullInt32  `db:"max_chats_per_user" json:"max_chats_per_user"`
+	MaxWorkspacesPerRootChat sql.NullInt32  `db:"max_workspaces_per_root_chat" json:"max_workspaces_per_root_chat"`
+	MaxWorkspacesPerUser     sql.NullInt32  `db:"max_workspaces_per_user" json:"max_workspaces_per_user"`
+	UpdatedAt                time.Time      `db:"updated_at" json:"updated_at"`
+}
+
 // Subagent limits of an organization. A NULL limit uses the deployment value, and a set limit cannot raise it.
 type ChatOrganizationSubagentLimit struct {
 	OrganizationID         uuid.UUID     `db:"organization_id" json:"organization_id"`

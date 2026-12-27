@@ -427,6 +427,11 @@ func (f forkQueryMetricsStore) GetChatOrganizationTokenBudget(ctx context.Contex
 	return f.s.GetChatOrganizationTokenBudget(ctx, organizationID)
 }
 
+func (f forkQueryMetricsStore) GetChatOrganizationRunawaySettings(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatOrganizationRunawaySetting, error) {
+	defer f.observe(ctx, "GetChatOrganizationRunawaySettings", time.Now())
+	return f.s.GetChatOrganizationRunawaySettings(ctx, organizationID)
+}
+
 func (f forkQueryMetricsStore) GetChatOrganizationSubagentLimits(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatOrganizationSubagentLimit, error) {
 	defer f.observe(ctx, "GetChatOrganizationSubagentLimits", time.Now())
 	return f.s.GetChatOrganizationSubagentLimits(ctx, organizationID)
@@ -1020,6 +1025,11 @@ func (f forkQueryMetricsStore) UpsertChatDescendantQuestion(ctx context.Context,
 func (f forkQueryMetricsStore) UpsertChatOrganizationTokenBudget(ctx context.Context, arg forkdb.UpsertChatOrganizationTokenBudgetParams) (forkdb.ChatOrganizationTokenBudget, error) {
 	defer f.observe(ctx, "UpsertChatOrganizationTokenBudget", time.Now())
 	return f.s.UpsertChatOrganizationTokenBudget(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) UpsertChatOrganizationRunawaySettings(ctx context.Context, arg forkdb.UpsertChatOrganizationRunawaySettingsParams) (forkdb.ChatOrganizationRunawaySetting, error) {
+	defer f.observe(ctx, "UpsertChatOrganizationRunawaySettings", time.Now())
+	return f.s.UpsertChatOrganizationRunawaySettings(ctx, arg)
 }
 
 func (f forkQueryMetricsStore) UpsertChatOrganizationSubagentLimits(ctx context.Context, arg forkdb.UpsertChatOrganizationSubagentLimitsParams) (forkdb.ChatOrganizationSubagentLimit, error) {

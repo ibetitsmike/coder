@@ -127,6 +127,12 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 		)
 		orgSubagents.Get("/organizations/{organization}/subagent-limits", api.forkOrganizationSubagentLimits)
 		orgSubagents.Put("/organizations/{organization}/subagent-limits", api.updateForkOrganizationSubagentLimits)
+		orgRunaway := r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkRunawayGuard),
+			httpmw.ExtractOrganizationParam(api.Database),
+		)
+		orgRunaway.Get("/organizations/{organization}/runaway-guard", api.forkOrganizationRunawaySettings)
+		orgRunaway.Put("/organizations/{organization}/runaway-guard", api.updateForkOrganizationRunawaySettings)
 		orgTokenBudget := r.With(
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkTokenBudget),
 			httpmw.ExtractOrganizationParam(api.Database),

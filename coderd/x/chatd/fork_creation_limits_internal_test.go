@@ -5,6 +5,7 @@ package chatd
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -33,8 +34,24 @@ func newCreationLimitFixture(t *testing.T, chats creationLimits, experiments ...
 	t.Helper()
 	experiments = append(experiments, codersdk.ExperimentForkRunawayGuard, codersdk.ExperimentForkSpawnFailures)
 	f := creationLimitFixture{newNestedSubagentsFixture(t, experiments, Limits{})}
-	f.server.creationGuard.chats = chats
+	setCreationLimits(t, f.fdb, f.root.OrganizationID, chats, creationLimits{})
 	return f
+}
+
+// setCreationLimits stores the limits of an organization. A zero limit keeps
+// the default. The limits apply with the detection off.
+func setCreationLimits(t *testing.T, fdb forkdb.Store, organizationID uuid.UUID, chats, workspaces creationLimits) {
+	t.Helper()
+	stored := func(limit int32) sql.NullInt32 { return sql.NullInt32{Int32: limit, Valid: limit > 0} }
+	_, err := fdb.UpsertChatOrganizationRunawaySettings(chatdTestContext(t), forkdb.UpsertChatOrganizationRunawaySettingsParams{
+		OrganizationID:           organizationID,
+		Mode:                     sql.NullString{String: string(codersdk.ForkRunawayModeOff), Valid: true},
+		MaxChatsPerRootChat:      stored(chats.perRootChat),
+		MaxChatsPerUser:          stored(chats.perUser),
+		MaxWorkspacesPerRootChat: stored(workspaces.perRootChat),
+		MaxWorkspacesPerUser:     stored(workspaces.perUser),
+	})
+	require.NoError(t, err)
 }
 
 // otherRoot returns another root chat that ownerID started.
@@ -124,7 +141,7 @@ func TestForkChatCreationLimits(t *testing.T) {
 		f := newCreationLimitFixture(t, creationLimits{perRootChat: 1, perUser: 2})
 		f.exec(t, setAge, f.mustSpawn(t, f.root).ID, "50 minutes")
 		f.mustSpawn(t, f.otherRoot(t, f.root.OwnerID))
-		f.server.creationGuard.chats.perUser = 1
+		setCreationLimits(t, f.fdb, f.root.OrganizationID, creationLimits{perRootChat: 1, perUser: 1}, creationLimits{})
 		f.requireRefused(t, f.root, "user", 1)
 	})
 
@@ -179,7 +196,9 @@ func TestForkChatCreationLimits(t *testing.T) {
 		ctx := chatdTestContext(t)
 		parent := f.parentStatus(ctx, t, database.ChatStatusRunning)
 		f.server.creationGuard = newForkCreationGuard(codersdk.Experiments{codersdk.ExperimentForkRunawayGuard}, nil)
-		f.server.creationGuard.chats = creationLimits{perRootChat: 2, perUser: 100}
+		fdb, err := forkdb.From(f.db)
+		require.NoError(t, err)
+		setCreationLimits(t, fdb, parent.OrganizationID, creationLimits{perRootChat: 2, perUser: 100}, creationLimits{})
 		run := f.start(ctx, t, parent, runWorkflowArgs{Script: `
 def main(args):
     agent("One.")
