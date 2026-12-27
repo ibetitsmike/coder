@@ -30,6 +30,13 @@ type Querier interface {
 	// same order and cannot deadlock.
 	AppendChatNestedCallEvent(ctx context.Context, arg AppendChatNestedCallEventParams) (ChatNestedCallEvent, error)
 	CancelChatWakeupsByChatID(ctx context.Context, arg CancelChatWakeupsByChatIDParams) ([]ChatWakeup, error)
+	// ChatHistoryResultRowsToOmit returns the result rows of nested calls that
+	// printed an earlier transcript. Each stored tool row holds exactly one
+	// result, and a second visibility row exists only for a secret result that
+	// these readers do not use, so whole row IDs are sufficient. A call without
+	// a result must stop at the next assistant row rather than take the result
+	// of a later call that reused its provider call ID.
+	ChatHistoryResultRowsToOmit(ctx context.Context, arg ChatHistoryResultRowsToOmitParams) ([]int64, error)
 	// Reports whether an open process watch of an active or paused wake-up on
 	// process @process_id of chat @chat_id on agent @agent_id still takes output
 	// lines, as FireChatProcessWatches fires them, without the output_at check.
@@ -689,7 +696,8 @@ type Querier interface {
 	// SearchChatHistory returns the newest messages between after_id and
 	// before_id, with before_id 0 for no upper bound, whose content holds
 	// needle. The caller lowercases needle and escapes it as JSON string text,
-	// since the match runs on the stored JSON.
+	// since the match runs on the stored JSON. left_out_ids excludes the
+	// outer results of nested transcript calls before the limit and cursor.
 	SearchChatHistory(ctx context.Context, arg SearchChatHistoryParams) ([]SearchChatHistoryRow, error)
 	// Takes a chat out of the index or puts it back. A pass that is running loses
 	// its lease and stores nothing more. To take a chat out, delete its excerpts in

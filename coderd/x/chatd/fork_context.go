@@ -272,7 +272,9 @@ func forkContextPartsMessage(chat database.Chat, parts []codersdk.ChatMessagePar
 // todo_read result, whose JSON holds it. Rows compaction replaced and rows an
 // edit deleted are absent from messages, so scanning from the end stops at what
 // the model can still see. An error result shows nothing, since the model never
-// got a list from it.
+// got a list from it. A nested todo_write or todo_read does not prove the
+// model saw the list: a script can redirect output to a file or pipe it
+// through jq. The snapshot is the safe carrier and emits once per version.
 func promptTodoVersion(messages []database.ChatMessage) (int64, bool, error) {
 	for i := len(messages) - 1; i >= 0; i-- {
 		msg := messages[i]

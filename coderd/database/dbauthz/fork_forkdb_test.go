@@ -417,6 +417,14 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().PurgeChatNestedCallPayloads(gomock.Any(), arg).Return(int64(5), nil).AnyTimes()
 			check.Args(arg).Asserts(rbac.ResourceSystem, policy.ActionDelete).Returns(int64(5))
 		},
+		"ChatHistoryResultRowsToOmit": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			chat := testutil.Fake(t, faker, database.Chat{})
+			arg := forkdb.ChatHistoryResultRowsToOmitParams{ChatID: chat.ID, ToolIds: []string{"builtin:read_chat_transcript"}}
+			ids := []int64{1}
+			db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+			fdb.EXPECT().ChatHistoryResultRowsToOmit(gomock.Any(), arg).Return(ids, nil).AnyTimes()
+			check.Args(arg).Asserts(chat, policy.ActionRead).Returns(ids)
+		},
 		"ListChatHistoryRows": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			rows := []forkdb.ListChatHistoryRowsRow{{ID: 1, Role: "user", Visibility: "both", CreatedAt: dbtime.Now()}}

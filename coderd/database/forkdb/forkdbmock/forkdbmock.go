@@ -102,6 +102,21 @@ func (mr *MockStoreMockRecorder) CancelChatWakeupsByChatID(ctx, arg any) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CancelChatWakeupsByChatID", reflect.TypeOf((*MockStore)(nil).CancelChatWakeupsByChatID), ctx, arg)
 }
 
+// ChatHistoryResultRowsToOmit mocks base method.
+func (m *MockStore) ChatHistoryResultRowsToOmit(ctx context.Context, arg forkdb.ChatHistoryResultRowsToOmitParams) ([]int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ChatHistoryResultRowsToOmit", ctx, arg)
+	ret0, _ := ret[0].([]int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ChatHistoryResultRowsToOmit indicates an expected call of ChatHistoryResultRowsToOmit.
+func (mr *MockStoreMockRecorder) ChatHistoryResultRowsToOmit(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ChatHistoryResultRowsToOmit", reflect.TypeOf((*MockStore)(nil).ChatHistoryResultRowsToOmit), ctx, arg)
+}
+
 // ChatProcessWatchTakesLines mocks base method.
 func (m *MockStore) ChatProcessWatchTakesLines(ctx context.Context, arg forkdb.ChatProcessWatchTakesLinesParams) (bool, error) {
 	m.ctrl.T.Helper()
