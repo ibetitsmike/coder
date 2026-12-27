@@ -12491,7 +12491,7 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `max_chats_per_user`           | integer                                              | false    |              | Max chats per user is how many chats the agents and automations of one user may create in an hour.           |
 | `max_workspaces_per_root_chat` | integer                                              | false    |              | Max workspaces per root chat is how many workspaces the agents of one root chat may create in an hour.       |
 | `max_workspaces_per_user`      | integer                                              | false    |              | Max workspaces per user is how many workspaces the agents and automations of one user may create in an hour. |
-| `mode`                         | [codersdk.ForkRunawayMode](#codersdkforkrunawaymode) | false    |              |                                                                                                              |
+| `mode`                         | [codersdk.ForkRunawayMode](#codersdkforkrunawaymode) | false    |              | Mode is what the detection of repeated tool calls does. The creation limits apply in every mode.             |
 | `no_new_command_hint`          | integer                                              | false    |              | No new command hint and NoNewCommandPause count fast calls without a new command.                            |
 | `no_new_command_pause`         | integer                                              | false    |              |                                                                                                              |
 | `same_failure_hint`            | integer                                              | false    |              | Same failure hint and SameFailurePause count the same command with the same failure.                         |
@@ -12563,7 +12563,7 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 
 | Name           | Type                                                                                 | Required | Restrictions | Description                                                                           |
 |----------------|--------------------------------------------------------------------------------------|----------|--------------|---------------------------------------------------------------------------------------|
-| `default`      | [codersdk.ForkRunawaySettingValues](#codersdkforkrunawaysettingvalues)               | false    |              |                                                                                       |
+| `default`      | [codersdk.ForkRunawaySettingValues](#codersdkforkrunawaysettingvalues)               | false    |              | Default holds the settings of an organization that stored none.                       |
 | `effective`    | [codersdk.ForkRunawaySettingValues](#codersdkforkrunawaysettingvalues)               | false    |              | Effective holds the settings in force. A set threshold wins over a default threshold. |
 | `organization` | [codersdk.ForkOrganizationRunawaySettings](#codersdkforkorganizationrunawaysettings) | false    |              | Organization holds the stored settings. A nil field is unset.                         |
 

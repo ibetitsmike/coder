@@ -35004,6 +35004,7 @@ const docTemplate = `{
                     "example": 20
                 },
                 "mode": {
+                    "description": "Mode is what the detection of repeated tool calls does. The creation\nlimits apply in every mode.",
                     "enum": [
                         "off",
                         "observe"
@@ -35073,7 +35074,12 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "default": {
-                    "$ref": "#/definitions/codersdk.ForkRunawaySettingValues"
+                    "description": "Default holds the settings of an organization that stored none.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkRunawaySettingValues"
+                        }
+                    ]
                 },
                 "effective": {
                     "description": "Effective holds the settings in force. A set threshold wins over a\ndefault threshold.",

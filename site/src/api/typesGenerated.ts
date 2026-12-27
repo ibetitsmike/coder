@@ -8618,6 +8618,10 @@ export interface ForkEnabledPluginPack {
  * the hint, or the hint down to one below the pause.
  */
 export interface ForkOrganizationRunawaySettings {
+	/**
+	 * Mode is what the detection of repeated tool calls does. The creation
+	 * limits apply in every mode.
+	 */
 	readonly mode?: ForkRunawayMode;
 	/**
 	 * SameResultHint and SameResultPause count the same command with the
@@ -8675,6 +8679,9 @@ export interface ForkOrganizationRunawaySettingsResponse {
 	 * Organization holds the stored settings. A nil field is unset.
 	 */
 	readonly organization: ForkOrganizationRunawaySettings;
+	/**
+	 * Default holds the settings of an organization that stored none.
+	 */
 	readonly default: ForkRunawaySettingValues;
 	/**
 	 * Effective holds the settings in force. A set threshold wins over a
@@ -8853,7 +8860,8 @@ export const ForkRunawayModes: ForkRunawayMode[] = ["observe", "off"];
 
 // From codersdk/fork_runaway_settings.go
 /**
- * ForkRunawaySettingValues are the settings in force.
+ * ForkRunawaySettingValues has a value for every setting that
+ * ForkOrganizationRunawaySettings describes.
  */
 export interface ForkRunawaySettingValues {
 	readonly mode: ForkRunawayMode;

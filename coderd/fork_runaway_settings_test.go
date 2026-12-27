@@ -13,6 +13,8 @@ import (
 	"github.com/coder/coder/v2/testutil"
 )
 
+// TestForkOrganizationRunawaySettings stores and replaces every setting, and
+// tests the validation, the permissions and the audit log.
 func TestForkOrganizationRunawaySettings(t *testing.T) {
 	t.Parallel()
 
@@ -106,6 +108,8 @@ func TestForkOrganizationRunawaySettings(t *testing.T) {
 	require.Empty(t, last["mode"].New)
 }
 
+// TestForkOrganizationRunawaySettingsOff requires that the API needs the
+// experiment.
 func TestForkOrganizationRunawaySettingsOff(t *testing.T) {
 	t.Parallel()
 

@@ -41,6 +41,8 @@ const (
 // it wins, and the default of the other one moves: the pause up to one above
 // the hint, or the hint down to one below the pause.
 type ForkOrganizationRunawaySettings struct {
+	// Mode is what the detection of repeated tool calls does. The creation
+	// limits apply in every mode.
 	Mode *ForkRunawayMode `json:"mode,omitempty" enums:"off,observe" example:"observe"`
 	// SameResultHint and SameResultPause count the same command with the
 	// same result.
@@ -72,7 +74,8 @@ type ForkOrganizationRunawaySettings struct {
 	MaxWorkspacesPerUser *int32 `json:"max_workspaces_per_user,omitempty" minimum:"1" maximum:"10000" example:"20"`
 }
 
-// ForkRunawaySettingValues are the settings in force.
+// ForkRunawaySettingValues has a value for every setting that
+// ForkOrganizationRunawaySettings describes.
 type ForkRunawaySettingValues struct {
 	Mode                     ForkRunawayMode `json:"mode" enums:"off,observe" example:"observe"`
 	SameResultHint           int32           `json:"same_result_hint" example:"15"`
@@ -94,7 +97,8 @@ type ForkRunawaySettingValues struct {
 type ForkOrganizationRunawaySettingsResponse struct {
 	// Organization holds the stored settings. A nil field is unset.
 	Organization ForkOrganizationRunawaySettings `json:"organization"`
-	Default      ForkRunawaySettingValues        `json:"default"`
+	// Default holds the settings of an organization that stored none.
+	Default ForkRunawaySettingValues `json:"default"`
 	// Effective holds the settings in force. A set threshold wins over a
 	// default threshold.
 	Effective ForkRunawaySettingValues `json:"effective"`

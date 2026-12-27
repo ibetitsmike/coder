@@ -16,6 +16,8 @@ import (
 
 func storedInt32(value int32) sql.NullInt32 { return sql.NullInt32{Int32: value, Valid: true} }
 
+// TestForkEffectiveRunawaySettings sets one part of the row at a time. A stored
+// threshold wins, and the default of the other one moves.
 func TestForkEffectiveRunawaySettings(t *testing.T) {
 	t.Parallel()
 	type row = forkdb.ChatOrganizationRunawaySetting
