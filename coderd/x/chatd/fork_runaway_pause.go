@@ -24,10 +24,6 @@ import (
 	"github.com/coder/coder/v2/codersdk"
 )
 
-// runawayModePause sends a hint and then pauses the chat. The API does not
-// accept it yet.
-const runawayModePause codersdk.ForkRunawayMode = "pause"
-
 var (
 	runawayRepeats = [runawayRuleCount]string{
 		runawaySameResult:      "repeated the same tool call %d times with the same result",

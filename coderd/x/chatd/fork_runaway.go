@@ -193,7 +193,7 @@ func (t *runawayTracker) observe(ctx context.Context, guard *forkRunawayGuard, t
 			guard.logger.Warn(ctx, "use the default runaway settings", slog.F("chat_id", chat.ID), slog.Error(err))
 		}
 		t.token, t.settings, t.limits = token, settings, newRunawayLimits(settings)
-		if settings.Mode != runawayModePause {
+		if settings.Mode != codersdk.ForkRunawayModePause {
 			t.hint, t.pause = nil, nil
 		}
 	}
@@ -247,7 +247,7 @@ func (t *runawayTracker) observe(ctx context.Context, guard *forkRunawayGuard, t
 					level := t.reached(rule, count)
 					switch {
 					case rebuild:
-					case t.settings.Mode == runawayModePause:
+					case t.settings.Mode == codersdk.ForkRunawayModePause:
 						t.act(rule, count, level, call.tool)
 					case level > 0:
 						guard.record(ctx, chat.ID, rule, runawayActions[level], t.limits[rule][level], call.tool, t.turn.originKnown)

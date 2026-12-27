@@ -29,7 +29,7 @@ func EffectiveRunawaySettings(row forkdb.ChatOrganizationRunawaySetting) codersd
 		MaxWorkspacesPerUser:     20,
 	}
 	switch mode := codersdk.ForkRunawayMode(row.Mode.String); mode {
-	case codersdk.ForkRunawayModeOff, runawayModePause:
+	case codersdk.ForkRunawayModeOff, codersdk.ForkRunawayModePause:
 		settings.Mode = mode
 	}
 	settings.SameResultHint, settings.SameResultPause = runawayThreshold(row.SameResultHint, row.SameResultPause, 15, 30)

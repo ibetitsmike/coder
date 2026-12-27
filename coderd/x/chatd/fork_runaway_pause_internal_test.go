@@ -42,7 +42,7 @@ func newRunawayLoop(t *testing.T) *runawayLoop {
 
 func (l *runawayLoop) newRunner() {
 	l.runawayFixture = newRunawayFixture(l.T)
-	l.store.row = runawayMode(runawayModePause)
+	l.store.row = runawayMode(codersdk.ForkRunawayModePause)
 }
 
 // due loads the history like the generation loop and returns what comes next.
@@ -101,7 +101,7 @@ func TestForkRunawayPauseDue(t *testing.T) {
 			return append(append(l.run("ls", 3), l.run("pwd", 1)...), l.run("ls", 3)...)
 		}, []string{"hint 3", "hint 3"}},
 		"TwoRulesOneHint": {0, func(l *runawayLoop) []string {
-			l.nextTurn(runawayModePause)
+			l.nextTurn(codersdk.ForkRunawayModePause)
 			l.store.row.NoNewCommandHint = storedInt32(2) // The first call is new.
 			return l.run("ls", 4)
 		}, []string{"hint 3"}},
@@ -115,7 +115,7 @@ func TestForkRunawayPauseDue(t *testing.T) {
 		"AfterModeOff": {0, func(l *runawayLoop) []string {
 			l.nextTurn(codersdk.ForkRunawayModeOff)
 			require.Empty(l, l.run("ls", 9))
-			l.nextTurn(runawayModePause)
+			l.nextTurn(codersdk.ForkRunawayModePause)
 			require.Empty(l, l.due())
 			return l.run("ls", 1)
 		}, []string{"pause 10"}},
@@ -123,7 +123,7 @@ func TestForkRunawayPauseDue(t *testing.T) {
 			l.nextTurn(codersdk.ForkRunawayModeObserve)
 			require.Empty(l, l.run("ls", 9))
 			require.Equal(l, map[string]int{"same_result/would_hint": 1, "same_result/would_pause": 1}, l.crossings("true"))
-			l.nextTurn(runawayModePause)
+			l.nextTurn(codersdk.ForkRunawayModePause)
 			return l.run("ls", 1)
 		}, []string{"pause 10"}},
 		"ModeObserveDropsThePause": {4, func(l *runawayLoop) []string {
