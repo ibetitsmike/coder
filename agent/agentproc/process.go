@@ -152,7 +152,7 @@ func (m *manager) start(req workspacesdk.StartProcessRequest, chatID uuid.UUID, 
 	// the process is not tied to any HTTP request.
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := m.forkCommand(ctx, req, chatID, id, &fork)
-	cmd.Dir = m.resolveWorkingDirectory(req.WorkDir)
+	cmd.Dir = m.forkWorkDir(m.resolveWorkingDirectory(req.WorkDir), chatID, &fork)
 	cmd.Stdin = nil
 	cmd.SysProcAttr = procSysProcAttr()
 

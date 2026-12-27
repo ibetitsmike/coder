@@ -82,6 +82,25 @@ To start several children at once, the model sends several bash calls in one ste
 A script that runs such a tool fails with `standalone_required`.
 A tool the parser can't see in the script, such as one in a variable, fails when it runs, with a message that it must be called on its own.
 
+## Where a script starts
+
+A script starts in the directory of the chat: its git worktree when it has one, else the directory of the workspace agent, or the home directory when the agent has none or it doesn't exist.
+
+When the worktree doesn't exist any more, the script starts in the chat's [scratch directory](./chat-scratch.md) instead, so that a relative path or a `git` command can't reach another checkout.
+The first line of the output names both directories:
+
+```text
+[coder] The working directory "<worktree>" does not exist, so this command ran in "<scratch directory>".
+```
+
+For a command that starts in the background, the same line is in the `note` of the bash result.
+Coder Agents doesn't create the worktree again.
+Each call checks the directory, so once it exists again, the next script starts there.
+
+A worktree path that exists but isn't a directory, or that the workspace user can't enter, fails the call with an error that names it.
+This needs a workspace agent from a build with this change.
+An older agent fails the call without the directory in the error, and a restart of the workspace updates it.
+
 ## Files and images
 
 `attach_file` stays a tool of its own, and in a script `coder tool attach_file --path <file>` does the same.
