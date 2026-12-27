@@ -19,7 +19,9 @@ import {
 	MockChat,
 	MockForkChatActivityCommand,
 	MockForkChatActivityNone,
+	MockForkChatActivityQuestion,
 	MockForkChatActivitySubagent,
+	MockForkChatActivityWaitsForAnswer,
 } from "#/testHelpers/chatEntities";
 import { useForkActivityStatus } from "./forkActivityStatus";
 
@@ -198,6 +200,14 @@ describe("fork chat activity", () => {
 		}
 		applyChatArchiveStateToCaches(queryClient, "chat-1", true);
 		expect(label()).toBeUndefined();
+	});
+
+	it("counts the question of the chat itself among the answers", () => {
+		const { sendEvent, label } = setup();
+		sendEvent(MockForkChatActivityWaitsForAnswer);
+		expect(label()).toBe("Waiting for your answer");
+		sendEvent({ ...MockForkChatActivityQuestion, waits_for_answer: true });
+		expect(label()).toBe("Waiting for 2 answers from you");
 	});
 
 	it("stores nothing when the server sends no activity", async () => {

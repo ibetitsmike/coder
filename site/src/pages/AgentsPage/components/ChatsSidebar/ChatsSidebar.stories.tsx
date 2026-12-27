@@ -37,6 +37,7 @@ import {
 	MockForkChatActivityNone,
 	MockForkChatActivityQuestion,
 	MockForkChatActivitySubagent,
+	MockForkChatActivityWaitsForAnswer,
 } from "#/testHelpers/chatEntities";
 import {
 	MockChatProject,
@@ -930,6 +931,40 @@ export const ForkActivityNestedChild: Story = {
 				id: "nested-root",
 				fork_activity: MockForkChatActivitySubagent,
 				children: [mockForkActivityGrandchild, mockForkActivityChild],
+			},
+		],
+	},
+	parameters: NestedSubagentFamily.parameters,
+};
+
+export const ForkActivityOwnRequest: Story = {
+	args: {
+		chats: [
+			{
+				...mockForkActivityChat,
+				fork_activity: MockForkChatActivityWaitsForAnswer,
+			},
+		],
+	},
+};
+
+export const ForkActivityChildAsks: Story = {
+	args: {
+		chats: [
+			{
+				...mockForkActivityChat,
+				id: "nested-root",
+				fork_activity: MockForkChatActivityQuestion,
+				children: [
+					{
+						...mockForkActivityGrandchild,
+						fork_activity: MockForkChatActivityWaitsForAnswer,
+					},
+					{
+						...mockForkActivityChild,
+						fork_activity: MockForkChatActivityQuestion,
+					},
+				],
 			},
 		],
 	},

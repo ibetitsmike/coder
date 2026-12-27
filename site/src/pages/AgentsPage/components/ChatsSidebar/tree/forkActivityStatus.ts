@@ -16,9 +16,11 @@ export const useForkActivityStatus = (chat: Chat) => {
 		return undefined;
 	}
 	// The user's part comes first, so that a narrow row does not cut it off.
+	const answers =
+		activity.unanswered_questions + Number(activity.waits_for_answer);
 	const parts = (
 		[
-			[activity.unanswered_questions, "your answer", "answers from you"],
+			[answers, "your answer", "answers from you"],
 			[activity.active_subagents, "1 subagent", "subagents"],
 			[activity.background_commands, "1 command", "commands"],
 		] as const
@@ -29,8 +31,7 @@ export const useForkActivityStatus = (chat: Chat) => {
 		return undefined;
 	}
 	return {
-		icon:
-			activity.unanswered_questions > 0 ? MessageCircleQuestionIcon : ClockIcon,
+		icon: answers > 0 ? MessageCircleQuestionIcon : ClockIcon,
 		className: "text-content-secondary",
 		label: `Waiting for ${new Intl.ListFormat("en-US").format(parts)}`,
 	};

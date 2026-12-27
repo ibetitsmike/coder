@@ -9,6 +9,7 @@ import { Skeleton } from "#/components/Skeleton/Skeleton";
 import { Spinner } from "#/components/Spinner/Spinner";
 import { shortRelativeTime } from "#/utils/time";
 import { ChatNodePRIcon } from "../tree/ChatNodePRIcon";
+import { useForkActivityStatus } from "../tree/forkActivityStatus";
 import { getChatDisplayConfig } from "../tree/statusConfig";
 
 type ChatSearchResultsProps = {
@@ -253,12 +254,13 @@ const ChatSearchResultRow: React.FC<ChatSearchResultRowProps> = ({
 	onSelect,
 }) => {
 	const rowRef = useRef<HTMLAnchorElement | null>(null);
+	const activity = useForkActivityStatus(chat);
 	const {
 		icon: StatusIcon,
 		className: statusClassName,
 		label: statusLabel,
 		prStatuses,
-	} = getChatDisplayConfig(chat);
+	} = { ...getChatDisplayConfig(chat), ...activity };
 	// Line stats only make sense for one PR; several PRs have no
 	// single set of counts, and the icon shows the count instead.
 	const solePR = prStatuses.length === 1 ? prStatuses[0] : undefined;
@@ -269,7 +271,8 @@ const ChatSearchResultRow: React.FC<ChatSearchResultRowProps> = ({
 	const hasLineStats =
 		Boolean(solePR?.url) &&
 		(additions > 0 || deletions > 0 || changedFiles > 0);
-	const subtitle = chat.last_turn_summary?.trim() || "No summary available";
+	const subtitle =
+		activity?.label || chat.last_turn_summary?.trim() || "No summary available";
 
 	useEffect(() => {
 		if (isSelected) {
@@ -311,7 +314,11 @@ const ChatSearchResultRow: React.FC<ChatSearchResultRowProps> = ({
 							</span>
 						</span>
 					)}
-					<span className="min-w-0 flex-1 truncate text-content-secondary">
+					<span
+						// The status icon already has the activity as its name.
+						aria-hidden={activity !== undefined}
+						className="min-w-0 flex-1 truncate text-content-secondary"
+					>
 						{subtitle}
 					</span>
 				</div>
