@@ -409,6 +409,7 @@ With the `fork-chat-activity` experiment, the chat list and the chat API return 
 - `unanswered_questions`: the child agents that wait for your answer.
 - `waits_for_answer`: whether the chat itself waits for your answer to its question or to its request to use a workspace. A question that a root chat asks without stopping doesn't count.
 - `working`: whether a child agent or one of these commands runs now.
+- `active`: whether the chat itself counts in `active_subagents` of the chats above it.
 
 The counts cover only the chats that you may read.
 A workflow counts only while one of its steps runs as a child agent, so the time between two steps shows nothing.

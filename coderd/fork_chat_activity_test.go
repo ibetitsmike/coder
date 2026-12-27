@@ -1,10 +1,12 @@
 package coderd_test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	agentproto "github.com/coder/coder/v2/agent/proto"
+	"github.com/coder/coder/v2/coderd/aibridgedtest"
 	"github.com/coder/coder/v2/coderd/coderdtest"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
@@ -21,6 +24,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/agentsdk"
 	"github.com/coder/coder/v2/testutil"
@@ -84,17 +88,17 @@ func TestForkChatActivity(t *testing.T) {
 			newChat(owner.ID, nil, nil, idle, activity{})
 			// Only children, which are not at work.
 			pausedRoot := newChat(owner.ID, nil, nil, idle, activity{ActiveSubagents: 2})
-			newChat(owner.ID, &pausedRoot, &pausedRoot, database.ChatStatusPaused, activity{})
-			newChat(owner.ID, &pausedRoot, &pausedRoot, database.ChatStatusRequiresAction, activity{})
+			newChat(owner.ID, &pausedRoot, &pausedRoot, database.ChatStatusPaused, activity{Active: true})
+			newChat(owner.ID, &pausedRoot, &pausedRoot, database.ChatStatusRequiresAction, activity{Active: true})
 			// Only a child that is at work.
 			busyRoot := newChat(owner.ID, nil, nil, idle, activity{ActiveSubagents: 1, Working: true, WaitsForAnswer: true})
-			newChat(owner.ID, &busyRoot, &busyRoot, database.ChatStatusInterrupting, activity{})
+			newChat(owner.ID, &busyRoot, &busyRoot, database.ChatStatusInterrupting, activity{Active: true})
 			ask(busyRoot) // The pending workspace request of a root changes no count.
 			// Only a command.
-			watch(newChat(owner.ID, nil, nil, idle, activity{BackgroundCommands: 1, Working: true}))
+			watch(newChat(owner.ID, nil, nil, idle, activity{BackgroundCommands: 1, Working: true, Active: true}))
 			// Only a child that waits for a pull request, which is no work.
 			reviewRoot := newChat(owner.ID, nil, nil, idle, activity{ActiveSubagents: 1})
-			review := newChat(owner.ID, &reviewRoot, &reviewRoot, idle, activity{})
+			review := newChat(owner.ID, &reviewRoot, &reviewRoot, idle, activity{Active: true})
 			_, err = fdb.InsertChatWakeupWatch(ctx, forkdb.InsertChatWakeupWatchParams{
 				ID: uuid.New(), WakeupID: eventsWakeup(review).ID, Kind: forkdb.ChatWakeupWatchKindPullRequest, Spec: json.RawMessage(`{}`), CreatedAt: dbtime.Now(),
 				PullRequestUrl: sql.NullString{String: "https://github.com/o/r/pull/1", Valid: true},
@@ -105,11 +109,11 @@ func TestForkChatActivity(t *testing.T) {
 			ask(newChat(owner.ID, &askedRoot, &askedRoot, idle, activity{WaitsForAnswer: true}))
 			// Mixed and nested. The idle child waits for its own command, and the
 			// asking child for the user, although it has a command too.
-			mixed := newChat(owner.ID, nil, nil, idle, activity{ActiveSubagents: 2, BackgroundCommands: 1, UnansweredQuestions: 1, Working: true})
+			mixed := newChat(owner.ID, nil, nil, idle, activity{ActiveSubagents: 2, BackgroundCommands: 1, UnansweredQuestions: 1, Working: true, Active: true})
 			watch(mixed)
-			child := newChat(owner.ID, &mixed, &mixed, idle, activity{ActiveSubagents: 1, BackgroundCommands: 1, Working: true})
+			child := newChat(owner.ID, &mixed, &mixed, idle, activity{ActiveSubagents: 1, BackgroundCommands: 1, Working: true, Active: true})
 			watch(child)
-			newChat(owner.ID, &mixed, &child, running, activity{})
+			newChat(owner.ID, &mixed, &child, running, activity{Active: true})
 			asking := newChat(owner.ID, &mixed, &mixed, idle, activity{BackgroundCommands: 1, Working: true, WaitsForAnswer: true})
 			watch(asking)
 			ask(asking)
@@ -119,7 +123,7 @@ func TestForkChatActivity(t *testing.T) {
 			hidden := newChat(owner.ID, nil, nil, idle, activity{})
 			hiddenChild := newChat(owner.ID, &hidden, &hidden, idle, activity{})
 			foreign := newChat(first.UserID, &hidden, &hiddenChild, running, activity{})
-			newChat(owner.ID, &hidden, &foreign, running, activity{})
+			newChat(owner.ID, &hidden, &foreign, running, activity{Active: true})
 			delete(want, foreign.ID)
 			// An archived family counts nothing.
 			archived := newChat(owner.ID, nil, nil, idle, activity{})
@@ -185,9 +189,27 @@ func TestForkChatActivity(t *testing.T) {
 	}
 }
 
+// insertForkProcessWatch adds an active wake-up of chat that waits for process
+// and returns its ID.
+func insertForkProcessWatch(ctx context.Context, t *testing.T, db database.Store, chat database.Chat, agentID uuid.UUID, process string) uuid.UUID {
+	t.Helper()
+	wakeup := insertForkChatWakeup(t, db, chat, func(p *forkdb.InsertChatWakeupParams) {
+		p.Kind, p.IntervalSeconds, p.ExpiresAt = forkdb.ChatWakeupKindEvents, sql.NullInt32{}, p.NextRunAt
+	})
+	fdb, err := forkdb.From(db)
+	require.NoError(t, err)
+	_, err = fdb.InsertChatWakeupWatch(ctx, forkdb.InsertChatWakeupWatchParams{
+		ID: uuid.New(), WakeupID: wakeup.ID, Kind: forkdb.ChatWakeupWatchKindProcess, Spec: json.RawMessage(`{}`), CreatedAt: dbtime.Now(),
+		AgentID: uuid.NullUUID{UUID: agentID, Valid: true}, ProcessID: sql.NullString{String: process, Valid: true},
+	})
+	require.NoError(t, err)
+	return wakeup.ID
+}
+
 // TestForkChatActivityWatch checks that every watch socket of the owner gets
-// the new values when a command of a busy chat exits, when its wake-up is
-// canceled, and when the chat is archived, which ends its other wake-up.
+// the new values when the newest command of a busy chat exits first, when the
+// wake-up of the oldest is canceled, and when the chat is archived, which ends
+// its last wake-up.
 func TestForkChatActivityWatch(t *testing.T) {
 	t.Parallel()
 
@@ -203,18 +225,9 @@ func TestForkChatActivityWatch(t *testing.T) {
 		OrganizationID: user.OrganizationID, OwnerID: user.UserID,
 		LastModelConfigID: createChatModel(t, client).ID, Status: database.ChatStatusRunning,
 	})
-	fdb, err := forkdb.From(db)
-	require.NoError(t, err)
-	var wakeup forkdb.ChatWakeup
-	for _, process := range []string{"exits", "stays", "runs"} {
-		wakeup = insertForkChatWakeup(t, db, chat, func(p *forkdb.InsertChatWakeupParams) {
-			p.Kind, p.IntervalSeconds, p.ExpiresAt = forkdb.ChatWakeupKindEvents, sql.NullInt32{}, p.NextRunAt
-		})
-		_, err := fdb.InsertChatWakeupWatch(ctx, forkdb.InsertChatWakeupWatchParams{
-			ID: uuid.New(), WakeupID: wakeup.ID, Kind: forkdb.ChatWakeupWatchKindProcess, Spec: json.RawMessage(`{}`), CreatedAt: dbtime.Now(),
-			AgentID: uuid.NullUUID{UUID: workspace.Agents[0].ID, Valid: true}, ProcessID: sql.NullString{String: process, Valid: true},
-		})
-		require.NoError(t, err)
+	wakeups := map[string]uuid.UUID{}
+	for _, process := range []string{"runs", "stays", "exits"} {
+		wakeups[process] = insertForkProcessWatch(ctx, t, db, chat, workspace.Agents[0].ID, process)
 	}
 	var sockets []<-chan codersdk.ChatWatchEvent
 	for range 3 {
@@ -246,11 +259,11 @@ func TestForkChatActivityWatch(t *testing.T) {
 		}},
 	})
 	require.NoError(t, err)
-	requireActivity(codersdk.ForkChatActivity{BackgroundCommands: 2, Working: true})
+	requireActivity(codersdk.ForkChatActivity{BackgroundCommands: 2, Working: true, Active: true})
 
-	_, err = client.UpdateChatWakeup(ctx, chat.ID, wakeup.ID, codersdk.UpdateChatWakeupRequest{Status: codersdk.ChatWakeupStatusCanceled})
+	_, err = client.UpdateChatWakeup(ctx, chat.ID, wakeups["runs"], codersdk.UpdateChatWakeupRequest{Status: codersdk.ChatWakeupStatusCanceled})
 	require.NoError(t, err)
-	requireActivity(codersdk.ForkChatActivity{BackgroundCommands: 1, Working: true})
+	requireActivity(codersdk.ForkChatActivity{BackgroundCommands: 1, Working: true, Active: true})
 
 	//nolint:gocritic // Only an idle chat can be archived.
 	_, err = db.UpdateChatStatus(dbauthz.AsSystemRestricted(ctx), database.UpdateChatStatusParams{ID: chat.ID, Status: database.ChatStatusWaiting})
@@ -258,6 +271,106 @@ func TestForkChatActivityWatch(t *testing.T) {
 	for _, archived := range []bool{true, false} {
 		require.NoError(t, client.UpdateChat(ctx, chat.ID, codersdk.UpdateChatRequest{Archived: &archived}))
 		requireActivity(codersdk.ForkChatActivity{})
+	}
+}
+
+// TestForkChatActivityTurn checks that a new turn of a root, from its start to
+// its end, changes no value while a subagent and a command go on.
+func TestForkChatActivityTurn(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	done, endTurn := make(chan struct{}), make(chan struct{})
+	baseURL := chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
+		if !req.Stream {
+			return chattest.OpenAINonStreamingResponse("title")
+		}
+		var users []string
+		spawned := false
+		for _, message := range req.Messages {
+			if message.Role == "user" {
+				users = append(users, message.Content)
+			}
+			spawned = spawned || message.Role == "tool"
+		}
+		wait := done // The subagent works until the test ends.
+		if slices.Contains(users, "release") {
+			if !spawned {
+				return chattest.OpenAIStreamingResponse(chattest.OpenAIToolCallChunk("bash",
+					`{"command":"coder tool spawn_agent --type general --title logs --prompt logs","description":"Spawn"}`))
+			}
+			wait = nil
+			if slices.Contains(users, "how far?") {
+				wait = endTurn
+			}
+		}
+		if wait != nil {
+			select {
+			case <-wait:
+			case <-done:
+			}
+		}
+		return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks("ok")...)
+	})
+	db, ps := dbtestutil.NewDB(t)
+	client, _, api := newChatClientWithoutAIBridge(t, func(o *coderdtest.Options) {
+		o.Database, o.Pubsub = db, ps
+		o.DeploymentValues.Experiments = append(o.DeploymentValues.Experiments, string(codersdk.ExperimentForkChatActivity), string(codersdk.ExperimentForkChatWakeups))
+	})
+	user := coderdtest.CreateFirstUser(t, client.Client)
+	createChatModelWithBaseURL(t, client, baseURL)
+	aibridgedtest.StartTestAIBridgeDaemon(t.Context(), t, api, nil)
+	t.Cleanup(func() { close(done) })
+	text := func(text string) []codersdk.ChatInputPart {
+		return []codersdk.ChatInputPart{{Type: codersdk.ChatInputPartTypeText, Text: text}}
+	}
+
+	root, err := client.CreateChat(ctx, codersdk.CreateChatRequest{OrganizationID: user.OrganizationID, Content: text("release")})
+	require.NoError(t, err)
+	waitForChatStatus(ctx, t, client, root.ID, codersdk.ChatStatusWaiting)
+	row, err := db.GetChatByID(ctx, root.ID)
+	require.NoError(t, err)
+	insertForkProcessWatch(ctx, t, db, row, uuid.New(), "runs")
+	want := codersdk.ForkChatActivity{ActiveSubagents: 1, BackgroundCommands: 1, Working: true, Active: true}
+	requireValue := func(status codersdk.ChatStatus) {
+		t.Helper()
+		got, err := client.GetChat(ctx, root.ID)
+		require.NoError(t, err)
+		require.Equal(t, status, got.Status)
+		require.Equal(t, &want, got.ForkActivity)
+	}
+	requireValue(codersdk.ChatStatusWaiting)
+
+	events, closer, err := client.WatchChats(ctx)
+	require.NoError(t, err)
+	defer closer.Close()
+	requireEvent := func(match func(codersdk.ChatWatchEvent) bool) {
+		t.Helper()
+		for {
+			event := testutil.RequireReceive(ctx, t, events)
+			if event.ForkChange != nil {
+				for _, update := range event.ForkChange.Activity {
+					require.Equal(t, want, update.Activity)
+				}
+			}
+			if match(event) {
+				return
+			}
+		}
+	}
+	_, err = client.CreateChatMessage(ctx, root.ID, codersdk.CreateChatMessageRequest{Content: text("how far?")})
+	require.NoError(t, err)
+	for _, status := range []codersdk.ChatStatus{codersdk.ChatStatusRunning, codersdk.ChatStatusWaiting} {
+		requireEvent(func(event codersdk.ChatWatchEvent) bool {
+			return event.Kind == codersdk.ChatWatchEventKindStatusChange && event.Chat.ID == root.ID && event.Chat.Status == status
+		})
+		requireEvent(func(event codersdk.ChatWatchEvent) bool {
+			return event.ForkChange != nil && event.ForkChange.Activity != nil
+		})
+		requireValue(status)
+		if status == codersdk.ChatStatusRunning {
+			close(endTurn)
+		}
 	}
 }
 
@@ -307,7 +420,7 @@ func TestForkChatActivityOwnQuestion(t *testing.T) {
 		for {
 			event := testutil.RequireReceive(ctx, t, events)
 			if event.ForkChange != nil && event.ForkChange.ChatID == chat.ID && event.ForkChange.Activity != nil {
-				require.Equal(t, []codersdk.ForkChatActivityUpdate{{ChatID: chat.ID}}, event.ForkChange.Activity)
+				require.Equal(t, []codersdk.ForkChatActivityUpdate{{ChatID: chat.ID, Activity: codersdk.ForkChatActivity{Active: want == codersdk.ChatStatusRunning}}}, event.ForkChange.Activity)
 				break
 			}
 		}

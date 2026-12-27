@@ -91,6 +91,7 @@ func setForkChatActivity(family []*codersdk.Chat, rows []forkdb.GetChatActivityB
 		case codersdk.ChatStatusRequiresAction, codersdk.ChatStatusPaused:
 			active = true
 		}
+		chat.ForkActivity.Active = active
 		// The depth limit ends the walk if the hierarchy has a cycle.
 		ancestor := chat
 		for range forkMaxEmbeddedChatDepth {
