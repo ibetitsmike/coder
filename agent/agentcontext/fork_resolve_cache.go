@@ -1124,6 +1124,15 @@ func (q *relayQueue) pop() {
 	}
 }
 
+// startRun starts the relay of fsw and the event loop on it. The relay does
+// not wait for the event loop to run or to take w.mu: a Sync that starts
+// first holds w.mu while it waits for fsnotify's lock, and fsnotify can hold
+// that lock until the relay takes a send.
+func (w *Watcher) startRun(fsw *fsnotify.Watcher) {
+	events, errs := w.relayFsnotify(fsw)
+	go w.run(events, errs)
+}
+
 // relayFsnotify returns channels that carry the events and errors of fsw, in
 // the order fsnotify sent them, through a queue that takes every send at
 // once. fsnotify can wait on a send while it holds the lock that Add and
