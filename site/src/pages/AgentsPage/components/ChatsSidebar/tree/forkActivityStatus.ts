@@ -5,6 +5,10 @@ import { useQuery } from "react-query";
 import { forkChatActivity } from "#/api/queries/forkChatActivity";
 import type { Chat } from "#/api/typesGenerated";
 
+/**
+ * Returns the icon and label of what an idle chat waits for, or undefined when
+ * the chat waits for nothing, is not idle or is archived.
+ */
 export const useForkActivityStatus = (chat: Chat) => {
 	const { data } = useQuery(forkChatActivity(chat.id));
 	const activity = data ?? chat.fork_activity;

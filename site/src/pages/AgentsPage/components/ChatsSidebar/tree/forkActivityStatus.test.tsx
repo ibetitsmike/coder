@@ -17,21 +17,25 @@ import { createForkChatWatch } from "#/api/queries/forkChatWatch";
 import type { Chat, ForkChatActivity } from "#/api/typesGenerated";
 import {
 	MockChat,
-	MockForkChatActivityNone as none,
+	MockForkChatActivityCommand,
+	MockForkChatActivityNone,
+	MockForkChatActivitySubagent,
 } from "#/testHelpers/chatEntities";
 import { useForkActivityStatus } from "./forkActivityStatus";
 
-const evented = { ...none, active_subagents: 1 };
-const eventedBefore = { ...none, active_subagents: 2 };
-const fetched = { ...none, background_commands: 1 };
-const fetchedBefore = { ...none, background_commands: 2 };
-
-const buildChat = (id: string, fork_activity?: ForkChatActivity): Chat => ({
+const mockTwoSubagents = {
+	...MockForkChatActivitySubagent,
+	active_subagents: 2,
+};
+const mockTwoCommands = {
+	...MockForkChatActivityCommand,
+	background_commands: 2,
+};
+const mockIdleChat: Chat = {
 	...MockChat,
-	id,
 	last_turn_summary: "Fixed the tests",
-	fork_activity,
-});
+	fork_activity: MockForkChatActivityCommand,
+};
 
 const setup = () => {
 	const queryClient = new QueryClient({
@@ -77,7 +81,7 @@ const setup = () => {
 			vi.spyOn(API.experimental, "getChat").mockReturnValueOnce(promise);
 			const request = queryClient.fetchQuery(chat("chat-1"));
 			return (activity?: ForkChatActivity) => {
-				resolve(buildChat("chat-1", activity));
+				resolve({ ...mockIdleChat, fork_activity: activity });
 				return request;
 			};
 		},
@@ -86,18 +90,30 @@ const setup = () => {
 
 describe("fork chat activity", () => {
 	it.each([
-		{ name: "before", steps: ["event", "start", "respond"], want: fetched },
-		{ name: "during", steps: ["start", "event", "respond"], want: evented },
-		{ name: "after", steps: ["start", "respond", "event"], want: evented },
+		{
+			name: "before",
+			steps: ["event", "start", "respond"],
+			want: MockForkChatActivityCommand,
+		},
+		{
+			name: "during",
+			steps: ["start", "event", "respond"],
+			want: MockForkChatActivitySubagent,
+		},
+		{
+			name: "after",
+			steps: ["start", "respond", "event"],
+			want: MockForkChatActivitySubagent,
+		},
 	])(
 		"orders an event that arrives $name a request",
 		async ({ steps, want }) => {
 			const { sendEvent, startGet, shown } = setup();
 			let respond: ReturnType<typeof startGet> | undefined;
 			for (const step of steps) {
-				if (step === "event") sendEvent(evented);
+				if (step === "event") sendEvent(MockForkChatActivitySubagent);
 				if (step === "start") respond = startGet();
-				if (step === "respond") await respond?.(fetched);
+				if (step === "respond") await respond?.(MockForkChatActivityCommand);
 			}
 			expect(shown()).toEqual(want);
 		},
@@ -105,12 +121,12 @@ describe("fork chat activity", () => {
 
 	it("drops an event that was read before the last one", async () => {
 		const { sendEvent, startGet, shown } = setup();
-		sendEvent(evented, "05.1234");
-		sendEvent(eventedBefore, "05.12");
-		expect(shown()).toEqual(evented);
-		await startGet()(fetched);
-		sendEvent(eventedBefore, "05.12");
-		expect(shown()).toEqual(fetched);
+		sendEvent(MockForkChatActivitySubagent, "05.1234");
+		sendEvent(mockTwoSubagents, "05.12");
+		expect(shown()).toEqual(MockForkChatActivitySubagent);
+		await startGet()(MockForkChatActivityCommand);
+		sendEvent(mockTwoSubagents, "05.12");
+		expect(shown()).toEqual(MockForkChatActivityCommand);
 	});
 
 	it("keeps the response of the request that started last", async () => {
@@ -118,42 +134,43 @@ describe("fork chat activity", () => {
 		const { promise, resolve } = Promise.withResolvers<Chat[]>();
 		vi.spyOn(API.experimental, "getChats").mockReturnValueOnce(promise);
 		const listRequest = queryClient.fetchInfiniteQuery(infiniteChats());
-		await startGet()(fetched);
-		resolve([buildChat("chat-1", fetchedBefore)]);
+		await startGet()(MockForkChatActivityCommand);
+		resolve([{ ...mockIdleChat, fork_activity: mockTwoCommands }]);
 		await listRequest;
-		expect(shown()).toEqual(fetched);
+		expect(shown()).toEqual(MockForkChatActivityCommand);
 	});
 
 	it("keeps the value on a reconnect and without the field until a response has zero counts", async () => {
 		const { watch, sendEvent, startGet, shown } = setup();
-		await startGet()(fetched);
+		await startGet()(MockForkChatActivityCommand);
 		const respondLate = startGet();
-		sendEvent(evented);
+		sendEvent(MockForkChatActivitySubagent);
 		watch.onOpen();
-		await respondLate(fetchedBefore);
-		expect(shown()).toEqual(evented);
+		await respondLate(mockTwoCommands);
+		expect(shown()).toEqual(MockForkChatActivitySubagent);
 		await startGet()(undefined);
-		expect(shown()).toEqual(evented);
-		await startGet()(none);
-		expect(shown()).toEqual(none);
+		expect(shown()).toEqual(MockForkChatActivitySubagent);
+		await startGet()(MockForkChatActivityNone);
+		expect(shown()).toEqual(MockForkChatActivityNone);
 		// The new stream orders its events anew.
-		sendEvent(eventedBefore, "01");
-		expect(shown()).toEqual(eventedBefore);
+		sendEvent(mockTwoSubagents, "01");
+		expect(shown()).toEqual(mockTwoSubagents);
 	});
 
 	it("covers every page, child rows and shared chats, and drops chats that left the cache", async () => {
 		const { queryClient, watch, sendEvent, startGet, shown } = setup();
-		const fullPage = Array.from({ length: 50 }, (_, i) =>
-			buildChat(`first-${i}`, fetched),
-		);
-		const child = buildChat("chat-1", fetchedBefore);
+		const fullPage = Array.from({ length: 50 }, (_, i) => ({
+			...mockIdleChat,
+			id: `first-${i}`,
+		}));
+		const child = { ...mockIdleChat, fork_activity: mockTwoCommands };
 		const getChats = vi.spyOn(API.experimental, "getChats").mockReset();
 		for (const page of [
 			fullPage,
-			[{ ...buildChat("root", fetched), children: [child] }],
-			[buildChat("shared", fetched)],
-			[buildChat("in-project", fetched)],
-			[buildChat("found", fetched)],
+			[{ ...mockIdleChat, id: "root", children: [child] }],
+			[{ ...mockIdleChat, id: "shared" }],
+			[{ ...mockIdleChat, id: "in-project" }],
+			[{ ...mockIdleChat, id: "found" }],
 		]) {
 			getChats.mockResolvedValueOnce(page);
 		}
@@ -163,20 +180,20 @@ describe("fork chat activity", () => {
 		);
 		await queryClient.fetchInfiniteQuery(projectChats("project-1"));
 		await queryClient.fetchQuery(chatSearch({ q: "found" }));
-		expect(shown()).toEqual(fetchedBefore);
-		await startGet()(fetched);
-		sendEvent(evented, "05", "gone");
+		expect(shown()).toEqual(mockTwoCommands);
+		await startGet()(MockForkChatActivityCommand);
+		sendEvent(MockForkChatActivitySubagent, "05", "gone");
 
 		watch.onOpen();
 		const ids = ["first-49", "root", "chat-1", "shared", "in-project", "found"];
-		expect(ids.map(shown)).toEqual(ids.map(() => fetched));
+		expect(ids.map(shown)).toEqual(ids.map(() => MockForkChatActivityCommand));
 		expect(shown("gone")).toBeUndefined();
 		expect(getChats).toHaveBeenCalledTimes(5);
 	});
 
 	it("labels only an idle chat and gives way to its summary without a request", async () => {
 		const { queryClient, sendEvent, startGet, label } = setup();
-		await startGet()(fetched);
+		await startGet()(MockForkChatActivityCommand);
 		expect(label()).toBe("Waiting for 1 command");
 		for (const status of ["running", "paused", "error"] as const) {
 			expect(label({ status })).toBeUndefined();
@@ -184,11 +201,11 @@ describe("fork chat activity", () => {
 		applyChatArchiveStateToCaches(queryClient, "chat-1", true);
 		expect(label()).toBeUndefined();
 		applyChatArchiveStateToCaches(queryClient, "chat-1", false);
-		await startGet()(evented);
+		await startGet()(MockForkChatActivitySubagent);
 		expect(label()).toBe("Waiting for 1 subagent");
 
 		const getChat = vi.spyOn(API.experimental, "getChat").mockClear();
-		sendEvent(none);
+		sendEvent(MockForkChatActivityNone);
 		expect(label()).toBeUndefined();
 		expect(
 			queryClient.getQueryData(chat("chat-1").queryKey)?.last_turn_summary,
