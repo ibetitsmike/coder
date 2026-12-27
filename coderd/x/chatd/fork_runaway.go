@@ -154,9 +154,10 @@ type runawayTracker struct {
 }
 
 // forkObserveRunaway counts the calls of messages, the whole history of the
-// chat, that are new since the last step of the turn token.
+// chat, that are new since the last step of the turn token. A step without a
+// turn, which has token 0, ends right away. The next turn counts its calls.
 func (t *runnerTurnSpan) forkObserveRunaway(ctx context.Context, guard *forkRunawayGuard, token turnToken, chat database.Chat, messages []database.ChatMessage) {
-	if t == nil || guard == nil {
+	if t == nil || guard == nil || token == 0 {
 		return
 	}
 	turn := t.runaway.observe(ctx, guard, token, chat, messages)

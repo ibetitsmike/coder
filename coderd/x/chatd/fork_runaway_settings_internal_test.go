@@ -1,6 +1,7 @@
 package chatd
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"testing"
@@ -172,4 +173,28 @@ func TestForkRunawaySettingsFailedRead(t *testing.T) {
 	entries := f.sink.Entries()
 	require.Len(t, entries, 2, "one warning and one hint")
 	require.Equal(t, slog.LevelWarn, entries[0].Level)
+}
+
+// TestForkRunawayStepWithoutTurn runs steps whose context is done, before and
+// after steps of a turn. They have no turn, so they read no settings.
+func TestForkRunawayStepWithoutTurn(t *testing.T) {
+	t.Parallel()
+	done, cancel := context.WithCancel(t.Context())
+	cancel()
+	f := newRunawayFixture(t)
+	var h runawayHistory
+	h.user(codersdk.ChatPartOriginUser, "start")
+	h.bash("git status", "clean", 0, time.Second)
+	require.Zero(t, f.stepContext(done, h))
+	require.Zero(t, f.store.reads)
+	for range 14 {
+		h.bash("git status", "clean", 0, time.Second)
+		f.step(t, h)
+	}
+	require.Equal(t, map[string]int{"same_result/would_hint": 1}, f.crossings("true"), "the first step hides no hint")
+
+	f.store.err = xerrors.New("context canceled")
+	require.Zero(t, f.stepContext(done, h))
+	require.Equal(t, 1, f.store.reads)
+	require.Len(t, f.sink.Entries(), 1, "the hint and no warning")
 }

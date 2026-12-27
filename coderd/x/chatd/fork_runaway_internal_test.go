@@ -136,8 +136,12 @@ func newRunawayFixture(t *testing.T) runawayFixture {
 
 // step runs the detection as the generation loop does before each step.
 func (f runawayFixture) step(t *testing.T, h runawayHistory) turnToken {
-	_, token := f.turns.Ensure(t.Context(), uuid.Nil, f.chat, time.Unix(int64(lastUserPromptIndex(h)+1), 0))
-	f.turns.forkObserveRunaway(t.Context(), f.guard, token, f.chat, h)
+	return f.stepContext(t.Context(), h)
+}
+
+func (f runawayFixture) stepContext(ctx context.Context, h runawayHistory) turnToken {
+	_, token := f.turns.Ensure(ctx, uuid.Nil, f.chat, time.Unix(int64(lastUserPromptIndex(h)+1), 0))
+	f.turns.forkObserveRunaway(ctx, f.guard, token, f.chat, h)
 	return token
 }
 
