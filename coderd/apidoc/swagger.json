@@ -26352,7 +26352,8 @@
 				"provider_disabled",
 				"content_filter",
 				"hook_dispatch_failed",
-				"hook_denied"
+				"hook_denied",
+				"safety_pause"
 			],
 			"x-enum-varnames": [
 				"ChatErrorKindGeneric",
@@ -26367,7 +26368,8 @@
 				"ChatErrorKindProviderDisabled",
 				"ChatErrorKindContentFilter",
 				"ChatErrorKindHookDispatchFailed",
-				"ChatErrorKindHookDenied"
+				"ChatErrorKindHookDenied",
+				"ChatErrorKindSafetyPause"
 			]
 		},
 		"codersdk.ChatFileDownloadURLResponse": {

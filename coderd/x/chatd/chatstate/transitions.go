@@ -592,6 +592,8 @@ type SendMessageInput struct {
 
 	Message      Message
 	BusyBehavior BusyBehavior
+	// ForkHold keeps the message in the queue of a chat in error.
+	ForkHold bool
 	// MaxQueueSize is the maximum number of messages that can be queued
 	// in the chat. It must be positive when the send can make the queue
 	// longer.
@@ -649,6 +651,9 @@ func (tx *Tx) SendMessage(input SendMessageInput) (SendMessageResult, error) {
 	}
 	if err := LinkFiles(tx.ctx, tx.store, tx.chatID, input.FileIDs, input.MaxFileLinks); err != nil {
 		return SendMessageResult{}, err
+	}
+	if input.ForkHold {
+		return tx.forkHoldMessage(chat, queuedCount, input)
 	}
 	switch from {
 	case StateW, StateE0:

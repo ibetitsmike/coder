@@ -62,6 +62,16 @@ func (f forkQueryMetricsStore) InsertChatWorkspaceCreation(ctx context.Context, 
 	return f.s.InsertChatWorkspaceCreation(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) InsertChatSafetyPause(ctx context.Context, arg forkdb.InsertChatSafetyPauseParams) error {
+	defer f.observe(ctx, "InsertChatSafetyPause", time.Now())
+	return f.s.InsertChatSafetyPause(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) EndChatSafetyPause(ctx context.Context, arg forkdb.EndChatSafetyPauseParams) error {
+	defer f.observe(ctx, "EndChatSafetyPause", time.Now())
+	return f.s.EndChatSafetyPause(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) DeleteChatPinnedSkills(ctx context.Context, chatID uuid.UUID) error {
 	defer f.observe(ctx, "DeleteChatPinnedSkills", time.Now())
 	return f.s.DeleteChatPinnedSkills(ctx, chatID)

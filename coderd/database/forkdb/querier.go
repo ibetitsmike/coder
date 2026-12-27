@@ -181,6 +181,7 @@ type Querier interface {
 	DeleteStaleChatRecallChunks(ctx context.Context, arg DeleteStaleChatRecallChunksParams) (int64, error)
 	DeleteUserAgentDefinitionByName(ctx context.Context, arg DeleteUserAgentDefinitionByNameParams) (AgentDefinition, error)
 	DeleteUserSavedWorkflowByName(ctx context.Context, arg DeleteUserSavedWorkflowByNameParams) (SavedWorkflow, error)
+	EndChatSafetyPause(ctx context.Context, arg EndChatSafetyPauseParams) error
 	// Adds a cursor for each top-level chat that lacks one in the organizations
 	// with a recall setting. Subagent chats are not indexed.
 	EnsureChatRecallCursors(ctx context.Context, now time.Time) (int64, error)
@@ -441,6 +442,7 @@ type Querier interface {
 	// for a pack that does not exist or is in another organization.
 	InsertChatPluginPack(ctx context.Context, arg InsertChatPluginPackParams) (ChatPluginPack, error)
 	InsertChatRecallChunk(ctx context.Context, arg InsertChatRecallChunkParams) error
+	InsertChatSafetyPause(ctx context.Context, arg InsertChatSafetyPauseParams) error
 	InsertChatSecretAnswer(ctx context.Context, arg InsertChatSecretAnswerParams) error
 	InsertChatSubagent(ctx context.Context, arg InsertChatSubagentParams) (ChatSubagent, error)
 	InsertChatSubagentMessage(ctx context.Context, arg InsertChatSubagentMessageParams) error
