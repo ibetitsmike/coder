@@ -38,6 +38,7 @@ import {
 	MockChatDiffStatus,
 	MockForkChatActivityCommand,
 	MockForkChatActivityNone,
+	MockForkChatActivitySubagent,
 } from "#/testHelpers/chatEntities";
 import { MockChatModel } from "#/testHelpers/chatModels";
 import { mockDragLayout, stubDragDom } from "#/testHelpers/dragDrop";
@@ -3466,6 +3467,8 @@ describe("ChatsSidebar chat activity", () => {
 							id: "chat-1",
 							title: "Chat One",
 							last_turn_summary: "Fixed the tests",
+							// An event wins over the value in the list.
+							fork_activity: MockForkChatActivitySubagent,
 						}),
 					]}
 				/>
