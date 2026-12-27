@@ -120,7 +120,7 @@ func TestForkACPWait(t *testing.T) {
 	t.Parallel()
 	conn := newACPWaitConn(acpWaitEnds(workspacesdk.ACPSessionStatusIdle))
 	f := newForkCLIParkFixture(t, acpWaitOptions(conn))
-	f.wait(t, database.ChatStatusWaiting)
+	chat := f.wait(t, database.ChatStatusWaiting)
 
 	text := f.requireACPWaitStream(t)
 	require.Contains(t, text, "after the launch: Wait for the ACP agent codex.")
@@ -138,6 +138,11 @@ func TestForkACPWait(t *testing.T) {
 	calls := f.toolParts(t, codersdk.ChatMessagePartTypeToolCall)
 	require.Len(t, calls, 2)
 	require.Contains(t, string(calls[1].Args), "acp_wait_agent")
+	for _, message := range f.store.allMessages(t, f.chat.ID) {
+		if message.Role == database.ChatMessageRoleAssistant {
+			require.Equal(t, uuid.NullUUID{UUID: chat.LastModelConfigID, Valid: true}, message.ModelConfigID)
+		}
+	}
 	results := f.toolParts(t, codersdk.ChatMessagePartTypeToolResult)
 	require.Len(t, results, 2)
 	require.False(t, results[1].IsError)
