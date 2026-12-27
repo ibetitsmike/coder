@@ -28,6 +28,7 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
+	"github.com/coder/coder/v2/codersdk/x/forkclitool"
 	"github.com/coder/coder/v2/testutil"
 )
 
@@ -350,6 +351,30 @@ func TestForkRunawayBashFields(t *testing.T) {
 		"running": true, "backgrounded": true, "canceled": true, "attachments": true,
 		"wall_duration_ms": false, "background_process_id": false, "job": false, "note": false,
 	}, counts)
+}
+
+// TestForkRunawayRequestID tests that two outputs of coder tool --output json
+// are the same with another request ID, and not with another ID or time.
+func TestForkRunawayRequestID(t *testing.T) {
+	t.Parallel()
+	hash := func(tool, output string) uint64 {
+		result, err := json.Marshal(map[string]any{"success": true, "output": output})
+		require.NoError(t, err)
+		sum, _ := runawayResultHash(codersdk.ChatMessageToolResult("id", tool, result, false, false))
+		return sum
+	}
+	output := func(text string) string {
+		out, err := json.MarshalIndent(forkclitool.CallResult{Version: forkclitool.Version, RequestID: uuid.New(), Content: []forkclitool.Content{{Text: text}}}, "", "  ")
+		require.NoError(t, err)
+		return string(out)
+	}
+	require.Equal(t, hash("bash", output("a")), hash("bash", output("a")))
+	require.NotEqual(t, hash("mcp_tool", output("a")), hash("mcp_tool", output("a")))
+	for _, format := range []string{"run %s", `{"request_id": %q}`} {
+		require.NotEqual(t, hash("bash", output(fmt.Sprintf(format, uuid.New()))), hash("bash", output(fmt.Sprintf(format, uuid.New()))))
+		require.NotEqual(t, hash("bash", fmt.Sprintf(format, uuid.New())), hash("bash", fmt.Sprintf(format, uuid.New())))
+	}
+	require.NotEqual(t, hash("bash", output("2026-12-27T15:00:00Z")), hash("bash", output("2026-12-27T15:00:01Z")))
 }
 
 // TestForkRunawayCounts tests the counts of the last call of a window.

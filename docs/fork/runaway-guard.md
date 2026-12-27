@@ -47,7 +47,8 @@ The metric `coderd_chatd_runaway_total` and the log record each hint and pause, 
 The creation limits apply in every mode.
 
 The failure rules ignore numbers and IDs in a result, but `same_result` compares the whole result.
-A command that succeeds with a new ID or time in each run, such as `coder tool` with `--output json`, counts only for `no_new_command`.
+A command that succeeds with a new ID or time in each run counts only for `no_new_command`, because the new value can be progress.
+The `request_id` that `coder tool` prints with `--output json` doesn't count as one.
 
 Without the `fork-versioned-parts` experiment, the server doesn't know who sent a message, so every message starts the counts again.
 

@@ -33,16 +33,18 @@ type RenderOptions = {
 	experiments?: Experiment[];
 	canView?: boolean;
 	canEdit?: boolean;
+	settings?: ForkOrganizationRunawaySettingsResponse;
 };
 
 const renderSettings = ({
 	experiments = ["fork-runaway-guard"],
 	canView = true,
 	canEdit = true,
+	settings = MockForkOrganizationRunawaySettings,
 }: RenderOptions = {}) => {
 	const getSettings = vi
 		.spyOn(forkRunawaySettingsApi, "getOrganizationRunawaySettings")
-		.mockResolvedValue(MockForkOrganizationRunawaySettings);
+		.mockResolvedValue(settings);
 	const updateSettings = vi
 		.spyOn(forkRunawaySettingsApi, "updateOrganizationRunawaySettings")
 		.mockResolvedValue(MockForkOrganizationRunawaySettings);
@@ -142,7 +144,6 @@ describe("ForkRunawaySettings", () => {
 	});
 
 	it("keeps every stored value when only the mode changes", async () => {
-		const { getSettings, updateSettings } = renderSettings();
 		const numbers = {
 			same_result_hint: 11,
 			same_result_pause: 12,
@@ -157,10 +158,12 @@ describe("ForkRunawaySettings", () => {
 			max_workspaces_per_root_chat: 21,
 			max_workspaces_per_user: 22,
 		};
-		getSettings.mockResolvedValue({
-			organization: { mode: "observe", ...numbers },
-			default: MockForkOrganizationRunawaySettings.default,
-			effective: { mode: "observe", ...numbers },
+		const { updateSettings } = renderSettings({
+			settings: {
+				organization: { mode: "observe", ...numbers },
+				default: MockForkOrganizationRunawaySettings.default,
+				effective: { mode: "observe", ...numbers },
+			},
 		});
 
 		await userEvent.click(await screen.findByRole("radio", { name: "Pause" }));
