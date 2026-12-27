@@ -67,12 +67,8 @@ func TestForkWorkDir(t *testing.T) {
 		newTest := func(t *testing.T) forkWorkDirTest {
 			t.Helper()
 			api, handler := forkBridgedTestAPI(t, quartz.NewReal())
-			home, err := api.manager.envInfo.HomeDir()
-			require.NoError(t, err)
-			return forkWorkDirTest{
-				forkJobTest: forkJobTest{api: api, handler: handler, chatID: uuid.New()},
-				bridged:     bridged, home: home,
-			}
+			f := forkJobTest{api: api, handler: handler, chatID: uuid.New()}
+			return forkWorkDirTest{forkJobTest: f, bridged: bridged, home: api.manager.envInfo.(forkHomeEnvInfo).home}
 		}
 		name := func(s string) string { return fmt.Sprintf("%s/Bridged=%t", s, bridged) }
 

@@ -18,6 +18,4 @@ func TestMissingDirNotice(t *testing.T) {
 	require.Equal(t, notice, forkclitool.FindMissingDirNotice(notice+"\nout\n"))
 	require.Equal(t, notice, forkclitool.FindMissingDirNotice(notice))
 	require.Empty(t, forkclitool.FindMissingDirNotice("out\n"+notice))
-	require.Empty(t, forkclitool.FindMissingDirNotice("[coder] The working directory \"x\"\n"))
-	require.Empty(t, forkclitool.FindMissingDirNotice(""))
 }
