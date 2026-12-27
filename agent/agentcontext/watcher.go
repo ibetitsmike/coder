@@ -104,7 +104,7 @@ func NewWatcher(opts WatcherOptions) (*Watcher, error) {
 		closedCh:  make(chan struct{}),
 		runDoneCh: make(chan struct{}),
 	}
-	go cw.run()
+	cw.startRun(w) // fork: fork_resolve_cache.go
 	return cw, nil
 }
 
@@ -245,18 +245,8 @@ func (w *Watcher) Close() error {
 
 // run forwards fsnotify events into the debounce timer. It exits
 // when Close is called or the underlying watcher is closed.
-func (w *Watcher) run() {
+func (w *Watcher) run(events <-chan fsnotify.Event, errs <-chan error) { // fork: relayed
 	defer close(w.runDoneCh)
-	// Capture the watcher reference once. Close may set the
-	// field to nil concurrently; reading the captured local
-	// keeps the event loop safe through the race window.
-	w.mu.Lock()
-	fsw := w.watcher
-	w.mu.Unlock()
-	if fsw == nil {
-		return
-	}
-	events, errs := w.relayFsnotify(fsw) // fork: fork_resolve_cache.go
 	for {
 		select {
 		case <-w.closedCh:

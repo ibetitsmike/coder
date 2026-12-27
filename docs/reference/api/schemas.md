@@ -7662,6 +7662,34 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 | `approve`      | boolean | false    |              |             |
 | `tool_call_id` | string  | true     |              |             |
 
+## codersdk.ChatWorkspaceReusePolicy
+
+```json
+{
+  "require_confirmation": true
+}
+```
+
+### Properties
+
+| Name                   | Type    | Required | Restrictions | Description                                                                                                              |
+|------------------------|---------|----------|--------------|--------------------------------------------------------------------------------------------------------------------------|
+| `require_confirmation` | boolean | false    |              | Require confirmation makes every chat ask before it uses an existing workspace. The choice of a user then has no effect. |
+
+## codersdk.ChatWorkspaceReuseSettings
+
+```json
+{
+  "skip_confirmation": true
+}
+```
+
+### Properties
+
+| Name                | Type    | Required | Restrictions | Description                                                                                                                   |
+|---------------------|---------|----------|--------------|-------------------------------------------------------------------------------------------------------------------------------|
+| `skip_confirmation` | boolean | false    |              | Skip confirmation lets a chat use a workspace of the user without a question, in a turn that the user started with a message. |
+
 ## codersdk.ChatWorkspaceTTLResponse
 
 ```json
