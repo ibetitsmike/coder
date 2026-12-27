@@ -94,7 +94,7 @@ func newForkRunawayGuard(logger slog.Logger, db database.Store, experiments code
 		db:     db,
 		total: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "coderd", Subsystem: "chatd", Name: "runaway_total",
-			Help: "Number of times that repeated tool calls reached the count at which a rule would act. origin_known is false when the sender of the last message is not recorded.",
+			Help: "Number of times that repeated tool calls reached the count at which a rule acts, or would act in mode observe. origin_known is false when the sender of the last message is not recorded.",
 		}, []string{"rule", "action", "origin_known"}),
 		turnMax: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: "coderd", Subsystem: "chatd", Name: "runaway_turn_max_repeats",
@@ -248,9 +248,9 @@ func (t *runawayTracker) observe(ctx context.Context, guard *forkRunawayGuard, t
 					switch {
 					case rebuild:
 					case t.settings.Mode == runawayModePause:
-						t.act(runawayRule(rule), count, level, call.tool)
+						t.act(rule, count, level, call.tool)
 					case level > 0:
-						guard.record(ctx, chat.ID, runawayRule(rule), runawayActions[level], t.limits[rule][level], call.tool, t.turn.originKnown)
+						guard.record(ctx, chat.ID, rule, runawayActions[level], t.limits[rule][level], call.tool, t.turn.originKnown)
 					}
 				}
 			}
@@ -277,7 +277,7 @@ func (t *runawayTracker) reached(rule, count int) runawayLevel {
 	return level
 }
 
-func (g *forkRunawayGuard) record(ctx context.Context, chatID uuid.UUID, rule runawayRule, action string, count int, tool string, originKnown bool) {
+func (g *forkRunawayGuard) record(ctx context.Context, chatID uuid.UUID, rule int, action string, count int, tool string, originKnown bool) {
 	name := runawayRuleNames[rule]
 	g.total.WithLabelValues(name, action, strconv.FormatBool(originKnown)).Inc()
 	g.logger.Info(ctx, "repeated tool calls", slog.F("chat_id", chatID), slog.F("rule", name),

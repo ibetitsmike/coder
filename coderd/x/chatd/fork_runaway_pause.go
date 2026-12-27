@@ -39,11 +39,11 @@ var (
 
 // runawayAction is a hint or a pause for a count.
 type runawayAction struct {
-	rule runawayRule
-	// pauseAt is the count at which the rule pauses the chat.
-	count, pauseAt int
-	tool           string
-	originKnown    bool
+	// rule is an index of runawayRuleNames, and pauseAt the count at which it
+	// pauses the chat.
+	rule, count, pauseAt int
+	tool                 string
+	originKnown          bool
 }
 
 func (a *runawayAction) hintText() string {
@@ -59,7 +59,7 @@ func (a *runawayAction) pauseText() string {
 // act keeps what to do about the count of a finished call. A pause does not
 // depend on the levels that were reported before, so a call that repeats after
 // a rebuild, a "send now" or a change of the mode still pauses.
-func (t *runawayTracker) act(rule runawayRule, count int, level runawayLevel, tool string) {
+func (t *runawayTracker) act(rule, count int, level runawayLevel, tool string) {
 	action := &runawayAction{rule: rule, count: count, pauseAt: t.limits[rule][runawayPause], tool: tool, originKnown: t.turn.originKnown}
 	switch {
 	case count >= action.pauseAt:

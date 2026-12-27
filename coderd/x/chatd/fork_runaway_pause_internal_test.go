@@ -243,7 +243,7 @@ func TestForkRunawayPauseTexts(t *testing.T) {
 		runawaySameFailureSlow: "repeated the same tool call 15 times and it failed in the same way.",
 		runawayNoNewCommand:    "made 15 tool calls without a new one.",
 	} {
-		action := &runawayAction{rule: rule, count: 15, pauseAt: 30, tool: "a tool name"}
+		action := &runawayAction{rule: int(rule), count: 15, pauseAt: 30, tool: "a tool name"}
 		require.Equal(t, "You "+did+advice, action.hintText())
 		require.Equal(t, "Paused: the agent "+did+" Send a message to say how to go on.", action.pauseText())
 	}
