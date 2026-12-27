@@ -90,6 +90,11 @@ func TestForkRootQuestion(t *testing.T) {
 				ToolName: askUserQuestionToolName, Result: fantasy.ToolResultOutputContentText{Text: forkRootAsk},
 			}}
 			require.NotNil(t, f.server.forkRootQuestion(f.chat, asked))
+			// The UI offers the last question of a step.
+			last := f.server.forkRootQuestion(f.chat, append(asked, fantasy.ToolResultContent{
+				ToolCallID: "last", ToolName: askUserQuestionToolName, Result: fantasy.ToolResultOutputContentText{Text: forkRootAsk},
+			}))
+			require.Equal(t, "last", last.ToolCallID)
 			child := f.chat
 			child.ParentChatID = uuid.NullUUID{UUID: f.chat.ID, Valid: true}
 			require.Nil(t, f.server.forkRootQuestion(child, asked))
