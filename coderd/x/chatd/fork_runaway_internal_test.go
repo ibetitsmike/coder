@@ -55,7 +55,7 @@ func (h *runawayHistory) user(origin codersdk.ChatPartOrigin, text string) {
 
 // bash adds a call that took took and exited with exit.
 func (h *runawayHistory) bash(command, output string, exit int, took time.Duration) {
-	h.call(command, fmt.Sprintf(`{"success":%t,"exit_code":%d,"output":%q,"wall_duration_ms":%d}`, exit == 0, exit, output, len(*h)), took)
+	h.call("bash", command, fmt.Sprintf(`{"success":%t,"exit_code":%d,"output":%q,"wall_duration_ms":%d}`, exit == 0, exit, output, len(*h)), took)
 }
 
 // rows adds the rows that the server writes for a step or a hook.
@@ -81,14 +81,14 @@ func (h *runawayHistory) attach(command string) {
 	step(fantasy.ToolResultContent{ToolCallID: id, ToolName: "bash", ClientMetadata: resp.Metadata, Result: fantasy.ToolResultOutputContentText{Text: resp.Content}})
 }
 
-// call adds a bash call with result, the JSON that the tool returned.
-func (h *runawayHistory) call(command, result string, took time.Duration) {
+// call adds a call of tool with result, the JSON that the tool returned.
+func (h *runawayHistory) call(tool, command, result string, took time.Duration) {
 	id, start := uuid.NewString(), time.Unix(int64(len(*h)), 0)
 	end := start.Add(took)
-	call := codersdk.ChatMessageToolCall(id, "bash", json.RawMessage(fmt.Sprintf(`{"command":%q,"description":"try %d"}`, command, len(*h))))
+	call := codersdk.ChatMessageToolCall(id, tool, json.RawMessage(fmt.Sprintf(`{"command":%q,"description":"try %d"}`, command, len(*h))))
 	call.CreatedAt = &start
 	h.add(database.ChatMessageRoleAssistant, call)
-	part := codersdk.ChatMessageToolResult(id, "bash", json.RawMessage(result), false, false)
+	part := codersdk.ChatMessageToolResult(id, tool, json.RawMessage(result), false, false)
 	part.CreatedAt = &end
 	h.add(database.ChatMessageRoleTool, part)
 }
@@ -236,6 +236,19 @@ func TestForkRunawayRules(t *testing.T) {
 			h.rows(compaction.Messages, err)
 			repeat(10, same)(h)
 		}, hint("same_result")},
+		"OtherToolIsAnotherCommand": {repeat(10, func(h *runawayHistory, _ int) {
+			h.call("bash", "ls", `{"output":"a"}`, fast)
+			h.call("execute", "ls", `{"output":"a"}`, fast)
+		}), none},
+		"OtherFieldIsAnotherResult": {repeat(10, func(h *runawayHistory, _ int) {
+			h.call("bash", "ls", `{"output":"a"}`, fast)
+			h.call("bash", "ls", `{"command":"a"}`, fast)
+		}), none},
+		"FileFromAPersonStartsAgain": {func(h *runawayHistory) {
+			repeat(10, same)(h)
+			h.add(database.ChatMessageRoleUser, codersdk.ChatMessageFile(uuid.New(), "image/png", "a.png"))
+			repeat(10, same)(h)
+		}, none},
 		"NewCommandStartsAgain": {func(h *runawayHistory) {
 			repeat(15, same)(h)
 			h.bash("ls", "a", 0, fast)
@@ -299,7 +312,7 @@ func TestForkRunawayBashResult(t *testing.T) {
 				var h runawayHistory
 				h.user(codersdk.ChatPartOriginUser, "start")
 				for i := range 16 {
-					h.call("cat big.log", results[i%2], time.Second)
+					h.call("bash", "cat big.log", results[i%2], time.Second)
 				}
 				f := newRunawayFixture(t)
 				f.replay(t, h)
@@ -429,7 +442,9 @@ func TestForkRunawayTurnEnd(t *testing.T) {
 			s.Ensure(context.Background(), uuid.Nil, database.Chat{ID: uuid.New()}, time.Unix(1000, 0))
 		}, 1, 7},
 		"RunnerEnds": {func(s *runnerTurnSpan, _ turnToken) { s.End(nil) }, 0, 7},
-		"NoCalls":    {func(s *runnerTurnSpan, token turnToken) { s.Complete(token); s.Settle(token) }, 0, 0},
+		// The turn finished before the server stopped.
+		"RunnerEndsAfterTurn": {func(s *runnerTurnSpan, token turnToken) { s.Complete(token); s.End(nil) }, 1, 7},
+		"NoCalls":             {func(s *runnerTurnSpan, token turnToken) { s.Complete(token); s.Settle(token) }, 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
