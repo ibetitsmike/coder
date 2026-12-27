@@ -31,6 +31,12 @@ A command that sets `TMPDIR` itself keeps its own value.
 When the agent can't create the directory, the command runs with the workspace's usual `TMPDIR`, and the agent logs a warning.
 An agent built without this fork ignores the experiment, so commands on it run with the workspace's usual `TMPDIR`.
 
+## When the worktree of a chat is missing
+
+A `bash` script of a chat whose git worktree doesn't exist any more runs in the chat's scratch directory, as [Where a script starts](./cli-tools.md#where-a-script-starts) describes.
+The agent creates the directory for that even when the experiment is off, but it then doesn't set `TMPDIR`.
+For such a script, the agent sets `GIT_CEILING_DIRECTORIES`, so `git` doesn't use a repository in the home directory.
+
 ## What the model is told
 
 Before a step, Coder Agents adds a message that only the model sees.

@@ -4,7 +4,10 @@ package agentproc
 // CLI (#717) add environment to a process and start it in its own session,
 // and the Bash executor of #723 run a job. Upstream does not have it.
 
-import "os/exec"
+import (
+	"io"
+	"os/exec"
+)
 
 // forkLaunch holds what a fork route adds to a process start. Its zero value
 // changes nothing.
@@ -18,6 +21,12 @@ type forkLaunch struct {
 	setsid bool
 	// job is set by forkCommand when the start names a shell.
 	job *forkJob
+	// dirErr is why the process cannot start in its directory, set by
+	// forkWorkDir. It replaces the error of a failed start, which blames
+	// the shell.
+	dirErr *forkWorkDirError
+	// notice is a line that starts the output and the log of job.
+	notice string
 }
 
 func (f forkLaunch) apply(cmd *exec.Cmd) {
@@ -28,6 +37,13 @@ func (f forkLaunch) apply(cmd *exec.Cmd) {
 	if f.job != nil {
 		f.job.attach(cmd)
 		f.job.attachLog(cmd)
+		if f.notice != "" {
+			out := cmd.Stdout
+			if f.job.tracked {
+				out = f.job.out
+			}
+			_, _ = io.WriteString(out, f.notice+"\n")
+		}
 	}
 }
 
@@ -40,6 +56,9 @@ func (f forkLaunch) start(cmd *exec.Cmd) error {
 		if err != nil {
 			f.job.log.remove()
 		}
+	}
+	if err != nil && f.dirErr != nil {
+		return f.dirErr
 	}
 	return err
 }
