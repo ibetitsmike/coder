@@ -31,7 +31,7 @@ import {
 	isWorkspaceFileReferencePart,
 } from "../utils/chatAttachments";
 import { resolveChatCompactionThreshold } from "../utils/compactionTriggers";
-import { isSafetyPauseStatus } from "../utils/forkSafetyPause";
+import { getSafetyPause } from "../utils/forkSafetyPause";
 import { storedUpload } from "../utils/forkStoredFiles";
 import {
 	getProviderForModelOption,
@@ -212,6 +212,8 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 		isAwaitingFirstStreamChunk,
 		chatStatus,
 	});
+	const safetyPause =
+		chat && getSafetyPause(liveStatus, chatStatus, chat.last_error);
 	const streamTools = buildStreamTools(
 		liveStreamState?.toolCalls,
 		liveStreamState?.toolResults,
@@ -297,14 +299,13 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 							queuedAnswerText === undefined ? dockedQuestion : undefined
 						}
 					/>
-					{!isSafetyPauseStatus(liveStatus) && (
+					{safetyPause !== liveStatus && (
 						<TerminalStatusRow liveStatus={liveStatus} />
 					)}
-					{chat && (
+					{chat && safetyPause && (
 						<ForkSafetyPauseRow
 							chat={chat}
-							chatStatus={chatStatus}
-							liveStatus={liveStatus}
+							pause={safetyPause}
 							pausedAt={messages.at(-1)?.created_at}
 							queuedMessages={undeliveredQueuedMessages}
 							isReadOnly={isReadOnly}

@@ -1912,3 +1912,105 @@ describe("AgentChatPage", () => {
 		});
 	});
 });
+
+describe("a chat that the runaway guard paused", () => {
+	const mockPausedChat: Chat = {
+		...MockChat,
+		status: "error",
+		last_error: {
+			message:
+				"Paused: the agent repeated the same tool call 30 times with the same result. Send a message to say how to go on.",
+			kind: "safety_pause",
+			retryable: false,
+			detail: "Tool: bash",
+		},
+	};
+	const continueButton = () =>
+		screen.findByRole("button", { name: "Continue" });
+	const sentTexts = () =>
+		vi
+			.mocked(API.experimental.createChatMessage)
+			.mock.calls.map(([, req]) => req.content.map((part) => part.text));
+
+	it.each([
+		{
+			name: "sends one message on a double click",
+			current: mockPausedChat,
+			sent: [["Continue."], ["my draft"]],
+		},
+		{
+			name: "sends nothing into a chat that somebody continued",
+			current: { ...MockChat, status: "running" },
+			sent: [["my draft"]],
+		},
+		{
+			name: "sends nothing into a chat that failed in the meantime",
+			current: {
+				...mockPausedChat,
+				last_error: {
+					message: "Overloaded",
+					kind: "overloaded",
+					retryable: false,
+				},
+			},
+			sent: [["my draft"]],
+		},
+	] satisfies { name: string; current: Chat; sent: string[][] }[])(
+		"$name and keeps the draft",
+		async ({ current, sent }) => {
+			vi.spyOn(API.experimental, "createChatMessage").mockResolvedValue({
+				queued: false,
+			});
+			const page = renderQueuedChat({
+				queuedMessages: [],
+				chat: mockPausedChat,
+			});
+			await page.type("my draft");
+			const button = await continueButton();
+			const read = createDeferred<Chat>();
+			vi.spyOn(API.experimental, "getChat").mockReturnValue(read.promise);
+
+			await page.user.dblClick(button);
+			await act(async () => read.resolve(current));
+			await page.user.click(
+				await screen.findByRole("button", { name: /^Send/ }),
+			);
+
+			await waitFor(() => expect(sentTexts()).toEqual(sent));
+		},
+	);
+
+	it("can send again after a send failed", async () => {
+		const createChatMessage = vi
+			.spyOn(API.experimental, "createChatMessage")
+			.mockRejectedValue(mockApiError({ message: "The send failed." }));
+		const page = renderQueuedChat({ queuedMessages: [], chat: mockPausedChat });
+
+		await page.user.click(await continueButton());
+		await waitFor(() => expect(createChatMessage).toHaveBeenCalledTimes(1));
+		await page.user.click(await continueButton());
+
+		await waitFor(() => expect(createChatMessage).toHaveBeenCalledTimes(2));
+	});
+
+	it("sends nothing during an edit of an earlier message, which deletes later ones", async () => {
+		const getChat = vi.spyOn(API.experimental, "getChat");
+		mockChatPageApi(mockPausedChat);
+		vi.spyOn(API.experimental, "getChatMessages").mockResolvedValue({
+			messages: [MockChatMessage],
+			queued_messages: [],
+			has_more: false,
+			snapshot_version: 1,
+		});
+		const user = userEvent.setup();
+		renderChatPage(mockPausedChat);
+		await user.click(
+			await screen.findByRole("button", { name: "Edit message" }),
+		);
+		getChat.mockClear();
+
+		await user.click(await continueButton());
+
+		expect(getChat).not.toHaveBeenCalled();
+	});
+});

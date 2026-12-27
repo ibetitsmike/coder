@@ -1,6 +1,6 @@
-// This file is fork code: it finds the chats that the runaway guard paused.
+// This file is fork code: it tells which chats the runaway guard paused.
 
-import type { Chat, ChatStatus } from "#/api/typesGenerated";
+import type { Chat, ChatQueuedMessage, ChatStatus } from "#/api/typesGenerated";
 import type { LiveStatusModel } from "../components/ChatConversation/liveStatusModel";
 
 /** Reports whether the runaway guard paused the chat, as the server decides it. */
@@ -9,31 +9,45 @@ export const isSafetyPaused = (
 ): boolean =>
 	chat.status === "error" && chat.last_error?.kind === "safety_pause";
 
-/** Reports whether the live status of a chat is a safety pause. */
-export const isSafetyPauseStatus = (
-	liveStatus: LiveStatusModel,
-): liveStatus is Extract<LiveStatusModel, { phase: "failed" }> =>
-	liveStatus.phase === "failed" && liveStatus.kind === "safety_pause";
-
 /**
- * Returns the text of the pause that the page shows, or undefined. A failed
- * send shows its own error, and the chat below it is still paused.
+ * Returns the pause that the page shows, or undefined. It is liveStatus itself,
+ * or lastError when liveStatus is the error of a failed send: the chat is still
+ * paused then.
  */
 export const getSafetyPause = (
 	liveStatus: LiveStatusModel,
 	chatStatus: ChatStatus | null,
 	lastError: Chat["last_error"],
 ): { message: string; detail?: string } | undefined => {
-	if (isSafetyPauseStatus(liveStatus)) {
+	if (liveStatus.phase !== "failed" || !chatStatus) {
+		return undefined;
+	}
+	if (liveStatus.kind === "safety_pause") {
 		return liveStatus;
 	}
-	return liveStatus.phase === "failed" &&
-		chatStatus &&
-		isSafetyPaused({ status: chatStatus, last_error: lastError })
+	return isSafetyPaused({ status: chatStatus, last_error: lastError })
 		? lastError
 		: undefined;
 };
 
-/** Returns the paused chats that somebody can still continue. */
-export const getSafetyPausedChats = (chats: readonly Chat[]): Chat[] =>
-	chats.filter((chat) => !chat.archived && isSafetyPaused(chat));
+/** Who can continue a paused chat. */
+export type SafetyPauseContinuer = "viewer" | "owner" | "nobody";
+
+/** Returns who can continue the chat. Nobody can message a workflow step. */
+export const getSafetyPauseContinuer = (
+	chat: Pick<Chat, "parent_chat_id"> &
+		Partial<Pick<Chat, "archived" | "labels">>,
+	isReadOnly: boolean,
+): SafetyPauseContinuer => {
+	const isWorkflowStep = chat.parent_chat_id && chat.labels?.coder_workflow_run;
+	if (chat.archived || isWorkflowStep) {
+		return "nobody";
+	}
+	return isReadOnly ? "owner" : "viewer";
+};
+
+/** Reports whether messages wait that the next message of the user releases. */
+export const hasWaitingSteerMessages = (
+	queuedMessages: readonly Pick<ChatQueuedMessage, "busy_behavior">[],
+): boolean =>
+	queuedMessages.some(({ busy_behavior }) => busy_behavior === "steer");

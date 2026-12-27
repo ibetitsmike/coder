@@ -5,19 +5,19 @@ import { useState } from "react";
 import { useQueryClient } from "react-query";
 import { getErrorMessage } from "#/api/errors";
 import { chat as chatQuery } from "#/api/queries/chats";
-import type {
-	Chat,
-	ChatQueuedMessage,
-	ChatStatus,
-} from "#/api/typesGenerated";
+import type { Chat, ChatQueuedMessage } from "#/api/typesGenerated";
 import { Alert, AlertDescription, AlertTitle } from "#/components/Alert/Alert";
 import { Button } from "#/components/Button/Button";
 import { Spinner } from "#/components/Spinner/Spinner";
 import { toast } from "#/components/Toaster/toast";
 import { formatDateTime } from "#/utils/time";
 import { MessageScroller } from "#/vendor/message-scroller";
-import { getSafetyPause, isSafetyPaused } from "../utils/forkSafetyPause";
-import type { LiveStatusModel } from "./ChatConversation/liveStatusModel";
+import {
+	getSafetyPauseContinuer,
+	hasWaitingSteerMessages,
+	isSafetyPaused,
+	type SafetyPauseContinuer,
+} from "../utils/forkSafetyPause";
 
 /** The server ends the reason with it for clients without this card. */
 const advice = " Send a message to say how to go on.";
@@ -27,8 +27,7 @@ type ForkSafetyPauseCardProps = {
 	/** The tool that the agent repeated. Older pauses have none. */
 	readonly detail?: string;
 	readonly pausedAt?: string;
-	/** Who can continue the chat. Nobody can continue an archived chat or a workflow step. */
-	readonly continuedBy: "viewer" | "owner" | "nobody";
+	readonly continuedBy: SafetyPauseContinuer;
 	/** Messages of other agents wait for the user. */
 	readonly hasWaitingMessages: boolean;
 	readonly isSending: boolean;
@@ -78,7 +77,9 @@ export const ForkSafetyPauseCard: React.FC<ForkSafetyPauseCardProps> = ({
 				</span>
 			)}
 			{continuedBy === "owner" && (
-				<span className="block">Only the owner of the chat can continue it.</span>
+				<span className="block">
+					Only the owner of the chat can continue it.
+				</span>
 			)}
 		</AlertDescription>
 	</Alert>
@@ -86,9 +87,8 @@ export const ForkSafetyPauseCard: React.FC<ForkSafetyPauseCardProps> = ({
 
 type ForkSafetyPauseRowProps = {
 	readonly chat: Pick<Chat, "id" | "parent_chat_id"> &
-		Partial<Pick<Chat, "archived" | "labels" | "last_error">>;
-	readonly chatStatus: ChatStatus | null;
-	readonly liveStatus: LiveStatusModel;
+		Partial<Pick<Chat, "archived" | "labels">>;
+	readonly pause: { readonly message: string; readonly detail?: string };
 	readonly pausedAt?: string;
 	readonly queuedMessages: readonly ChatQueuedMessage[];
 	readonly isReadOnly: boolean;
@@ -96,11 +96,10 @@ type ForkSafetyPauseRowProps = {
 	readonly onSend?: (message: string) => Promise<void> | void;
 };
 
-/** The transcript row of a paused chat. Other chats get no row. */
+/** The transcript row of a paused chat. */
 export const ForkSafetyPauseRow: React.FC<ForkSafetyPauseRowProps> = ({
 	chat,
-	chatStatus,
-	liveStatus,
+	pause,
 	pausedAt,
 	queuedMessages,
 	isReadOnly,
@@ -108,10 +107,6 @@ export const ForkSafetyPauseRow: React.FC<ForkSafetyPauseRowProps> = ({
 }) => {
 	const queryClient = useQueryClient();
 	const [isSending, setIsSending] = useState(false);
-	const pause = getSafetyPause(liveStatus, chatStatus, chat.last_error);
-	if (!pause) {
-		return null;
-	}
 
 	const handleContinue = async (send: (message: string) => unknown) => {
 		setIsSending(true);
@@ -132,9 +127,6 @@ export const ForkSafetyPauseRow: React.FC<ForkSafetyPauseRowProps> = ({
 			setIsSending(false);
 		}
 	};
-	const isWorkflowStep =
-		chat.parent_chat_id !== undefined &&
-		Boolean(chat.labels?.coder_workflow_run);
 
 	return (
 		<MessageScroller.Item messageId="safety-pause">
@@ -142,16 +134,8 @@ export const ForkSafetyPauseRow: React.FC<ForkSafetyPauseRowProps> = ({
 				message={pause.message}
 				detail={pause.detail}
 				pausedAt={pausedAt}
-				continuedBy={
-					chat.archived || isWorkflowStep
-						? "nobody"
-						: isReadOnly
-							? "owner"
-							: "viewer"
-				}
-				hasWaitingMessages={queuedMessages.some(
-					(message) => message.busy_behavior === "steer",
-				)}
+				continuedBy={getSafetyPauseContinuer(chat, isReadOnly)}
+				hasWaitingMessages={hasWaitingSteerMessages(queuedMessages)}
 				isSending={isSending}
 				onContinue={onSend && (() => void handleContinue(onSend))}
 			/>

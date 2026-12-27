@@ -10,7 +10,6 @@ import {
 	PauseIcon,
 } from "lucide-react";
 import type { Chat, ChatDiffStatus, ChatStatus } from "#/api/typesGenerated";
-import { isSafetyPaused } from "../../../utils/forkSafetyPause";
 
 type ChatIconConfig = {
 	icon: LucideIcon;
@@ -106,9 +105,7 @@ export const getChatDisplayConfig = (
 	const prStatuses = (chat.diff_statuses ?? []).filter(
 		(status) => status.pull_request_state,
 	);
-	const config = getChatStatusDisplay(
-		isSafetyPaused(chat) ? "paused" : chat.status,
-	);
+	const config = getChatStatusDisplay(chat.status);
 	return {
 		icon: config.icon,
 		className: config.className,
