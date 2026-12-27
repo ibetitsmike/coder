@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/sqlc-dev/pqtype"
 	"golang.org/x/xerrors"
@@ -51,9 +52,10 @@ func (a *runawayAction) hintText() string {
 }
 
 // pauseText is the last error of the chat. Clients that do not know the pause
-// show it like any other error, so it says what to do.
+// show it like any other error, so it says what to do. safetyPauseReason cuts
+// that off for other agents.
 func (a *runawayAction) pauseText() string {
-	return fmt.Sprintf("Paused: the agent "+runawayRepeats[a.rule]+". Send a message to say how to go on.", a.count)
+	return fmt.Sprintf("Paused: the agent "+runawayRepeats[a.rule]+"."+safetyPauseAdvice, a.count)
 }
 
 // act keeps what to do about the count of a finished call. A pause does not
@@ -129,10 +131,6 @@ func (s *taskStarter) pauseRunaway(ctx context.Context, machine *chatstate.ChatM
 		return false, nil
 	}
 	text := pause.pauseText()
-	lastError, err := json.Marshal(codersdk.ChatError{Message: text, Kind: codersdk.ChatErrorKindSafetyPause})
-	if err != nil {
-		return false, xerrors.Errorf("marshal safety pause: %w", err)
-	}
 	committed, err := machine.Update(ctx, func(tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
 		if _, err := verifyLockedGenerationFence(snapshot, input, generationAttemptNotRequired); err != nil {
 			return xerrors.Errorf("verify generation fence: %w", err)
@@ -143,6 +141,14 @@ func (s *taskStarter) pauseRunaway(ctx context.Context, machine *chatstate.ChatM
 		}
 		if len(steer.DeliveredMessages) > 0 {
 			return errRunawaySteerFirst // Rolls the delivery back.
+		}
+		if IsWorkflowStepChat(snapshot.Chat) {
+			// The user cannot message a step.
+			text = strings.TrimSuffix(text, safetyPauseAdvice)
+		}
+		lastError, err := json.Marshal(codersdk.ChatError{Message: text, Kind: codersdk.ChatErrorKindSafetyPause})
+		if err != nil {
+			return xerrors.Errorf("marshal safety pause: %w", err)
 		}
 		if _, err := tx.FinishError(chatstate.FinishErrorInput{Snapshot: snapshot, LastError: pqtype.NullRawMessage{RawMessage: lastError, Valid: true}}); err != nil {
 			return xerrors.Errorf("tx.FinishError: %w", err)

@@ -502,7 +502,7 @@ func (p *Server) subagentTools(
 				targetChatInfo := p.subagentTargetChatInfo(ctx, targetChatID, "wait")
 				outcome, err := p.awaitSubagent(ctx, currentChat(), targetChatID, timeout)
 				if statusErr, ok := errors.AsType[*subagentStatusError](err); ok {
-					return toolJSONResponse(subagentAwaitStatusErrorResult(statusErr)), nil
+					return toolJSONResponse(p.forkAwaitErrorResult(statusErr)), nil
 				}
 				if err != nil {
 					return subagentErrorResponse(err, targetChatInfo), nil
@@ -533,7 +533,7 @@ func (p *Server) subagentTools(
 				if err != nil {
 					return subagentErrorResponse(err, targetChatInfo), nil
 				}
-				return toolJSONResponse(subagentChatResult(chat)), nil
+				return toolJSONResponse(p.forkMessageAgentResult(chat)), nil
 			},
 		),
 		fantasy.NewAgentTool(

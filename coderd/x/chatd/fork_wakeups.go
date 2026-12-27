@@ -97,7 +97,8 @@ func (p *Server) deliverWakeup(ctx context.Context, fdb forkdb.Store, wakeup for
 		return p.finishWakeup(ctx, chat, wakeup, now, wakeupFinish{status: forkdb.ChatWakeupStatusCompleted, reason: "expired"})
 	case chat.Status == database.ChatStatusRunning,
 		chat.Status == database.ChatStatusInterrupting,
-		chat.Status == database.ChatStatusRequiresAction:
+		chat.Status == database.ChatStatusRequiresAction,
+		p.safetyPaused(chat):
 		p.logger.Debug(ctx, "chat wake-up waits for a busy chat",
 			slog.F("wakeup_id", wakeup.ID),
 			slog.F("chat_id", chat.ID),

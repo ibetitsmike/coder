@@ -131,12 +131,17 @@ func chatSafetyPaused(chat database.Chat) bool {
 		json.Unmarshal(chat.LastError.RawMessage, &lastError) == nil && lastError.Kind == codersdk.ChatErrorKindSafetyPause
 }
 
+// safetyPaused is chatSafetyPaused, and false with the experiment off.
+func (p *Server) safetyPaused(chat database.Chat) bool {
+	return p.runawayGuard != nil && chatSafetyPaused(chat)
+}
+
 // updateChat is Server.updateChat for a request that does action. It refuses
 // what a paused chat does not allow, and closes the row of a pause that ended.
 // A send that only waits passes, see hold.
 func (g *safetyGate) updateChat(ctx context.Context, chatID uuid.UUID, action safetyAction, transition func(*chatstate.Tx, database.Store, *chatstate.ChatSnapshot) error) (database.Chat, error) {
 	return g.server.updateChat(ctx, chatID, func(tx *chatstate.Tx, store database.Store, snapshot *chatstate.ChatSnapshot) error {
-		g.paused = g.server.runawayGuard != nil && chatSafetyPaused(snapshot.Chat)
+		g.paused = g.server.safetyPaused(snapshot.Chat)
 		if g.paused && !g.byUser && action != safetySend {
 			return ErrChatSafetyPaused
 		}

@@ -250,7 +250,7 @@ func (p *Server) deliverToChat(ctx, ownerCtx context.Context, automation databas
 		return xerrors.Errorf("load queue state: %w", err)
 	}
 	// Checking before the hooks keeps a busy chat from dispatching them.
-	if !automationCanSend(chatstate.ClassifyExecutionState(chat, queue, true)) {
+	if !automationCanSend(chatstate.ClassifyExecutionState(chat, queue, true)) || p.safetyPaused(chat) {
 		return runRefusedError(runReasonChatBusy)
 	}
 
@@ -264,7 +264,7 @@ func (p *Server) deliverToChat(ctx, ownerCtx context.Context, automation databas
 			if err := lockAutomationForRun(ctx, store, automation); err != nil {
 				return err
 			}
-			if !automationCanSend(snapshot.State()) {
+			if !automationCanSend(snapshot.State()) || p.safetyPaused(snapshot.Chat) {
 				return runRefusedError(runReasonChatBusy)
 			}
 			return markInboxDelivered(ctx, store, automation.ID, inbox, p.clock.Now("chatd", "automation-run"))
