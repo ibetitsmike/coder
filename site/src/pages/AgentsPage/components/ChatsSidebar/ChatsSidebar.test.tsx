@@ -25,6 +25,7 @@ import {
 } from "vitest";
 import { API } from "#/api/api";
 import { chatEntityKey, projectChatsKey } from "#/api/queries/chats";
+import { createForkChatWatch } from "#/api/queries/forkChatWatch";
 import type * as TypesGen from "#/api/typesGenerated";
 import type { Chat } from "#/api/typesGenerated";
 import { toast } from "#/components/Toaster/toast";
@@ -32,7 +33,13 @@ import { TooltipProvider } from "#/components/Tooltip/Tooltip";
 import { ThemeOverride } from "#/contexts/ThemeProvider";
 import { COPY_FAILED_MESSAGE } from "#/hooks/useClipboard";
 import { DashboardContext } from "#/modules/dashboard/DashboardProvider";
-import { MockChat, MockChatDiffStatus } from "#/testHelpers/chatEntities";
+import {
+	MockChat,
+	MockChatDiffStatus,
+	MockForkChatActivityCommand,
+	MockForkChatActivityNone,
+	MockForkChatActivitySubagent,
+} from "#/testHelpers/chatEntities";
 import { MockChatModel } from "#/testHelpers/chatModels";
 import { mockDragLayout, stubDragDom } from "#/testHelpers/dragDrop";
 import {
@@ -3426,5 +3433,55 @@ describe("ChatsSidebar copy actions", () => {
 		});
 		expect(writeText).toHaveBeenCalledWith("failed-copy-chat");
 		expect(successToast).not.toHaveBeenCalled();
+	});
+});
+
+describe("ChatsSidebar chat activity", () => {
+	it("follows the activity events of a mounted row without a request", async () => {
+		const getChat = vi.spyOn(API.experimental, "getChat");
+		const queryClient = createTestQueryClient();
+		const watch = createForkChatWatch(queryClient);
+		const sendEvent = (
+			activity: TypesGen.ForkChatActivity,
+			activity_read_at: string,
+		) =>
+			act(() => {
+				watch.onEvent({
+					kind: "fork_change",
+					chat: MockChat,
+					fork_change: {
+						chat_id: "chat-1",
+						root_chat_id: "chat-1",
+						facets: ["activity"],
+						activity: [{ chat_id: "chat-1", activity }],
+						activity_read_at,
+					},
+				});
+			});
+		render(
+			<Wrapper queryClient={queryClient}>
+				<ChatsSidebar
+					{...defaultProps}
+					chats={[
+						buildChat({
+							id: "chat-1",
+							title: "Chat One",
+							last_turn_summary: "Fixed the tests",
+							// An event wins over the value in the list.
+							fork_activity: MockForkChatActivitySubagent,
+						}),
+					]}
+				/>
+			</Wrapper>,
+		);
+		// A query that ends later renders the row again, with or without an event.
+		await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+		sendEvent(MockForkChatActivityCommand, "2026-01-01T00:00:01Z");
+		await screen.findByRole("link", { name: "Chat One Waiting for 1 command" });
+
+		sendEvent(MockForkChatActivityNone, "2026-01-01T00:00:02Z");
+		await screen.findByRole("link", { name: "Chat One Fixed the tests" });
+		expect(getChat).not.toHaveBeenCalled();
 	});
 });

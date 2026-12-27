@@ -7,6 +7,7 @@ import {
 	SettingsHeaderTitle,
 } from "#/components/SettingsHeader/SettingsHeader";
 import { AdvisorSettings } from "#/pages/AgentsPage/components/AdvisorSettings";
+import { ForkWorkspaceReusePolicySettings } from "#/pages/AgentsPage/components/ForkWorkspaceReuseSettings";
 import { OrganizationSettingsSection } from "#/pages/AISettingsPage/components/OrganizationSettingsSection";
 import { SettingsSection } from "#/pages/AISettingsPage/components/SettingsSection";
 import {
@@ -131,6 +132,7 @@ export const CoderAgentsPageView: React.FC<CoderAgentsPageViewProps> = ({
 							saveAdvisorConfigError={saveAdvisorConfigError}
 						/>
 						<ForkStoredFiles />
+						<ForkWorkspaceReusePolicySettings />
 					</div>
 				</SettingsSection>
 			)}

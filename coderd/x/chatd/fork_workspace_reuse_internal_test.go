@@ -19,6 +19,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	coderdpubsub "github.com/coder/coder/v2/coderd/pubsub"
 	"github.com/coder/coder/v2/coderd/rbac/policy"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/codersdk"
@@ -112,6 +113,22 @@ func TestForkWorkspaceReuseOptOut(t *testing.T) {
 			}}
 			fdb, err := forkdb.From(f.db)
 			require.NoError(t, err)
+			// The page of the owner learns of the workspace from a status event.
+			var events []string
+			last := make(chan struct{})
+			cancel, err := f.server.pubsub.Subscribe(coderdpubsub.ChatWatchEventChannel(f.user.ID), func(_ context.Context, payload []byte) {
+				var event codersdk.ChatWatchEvent
+				_ = json.Unmarshal(payload, &event)
+				switch event.Kind {
+				case codersdk.ChatWatchEventKindStatusChange:
+					events = append(events, fmt.Sprint(event.Chat.Status, event.Chat.WorkspaceID))
+				case codersdk.ChatWatchEventKindDeleted:
+					close(last)
+				}
+			})
+			require.NoError(t, err)
+			defer cancel()
+
 			// The second call is the first one again after a restart.
 			for range 2 {
 				resp := f.request(t, chat, workspace.ID.String(), owner+"/box")
@@ -130,6 +147,13 @@ func TestForkWorkspaceReuseOptOut(t *testing.T) {
 				require.Equal(t, !tc.asks && !tc.bound, selected == workspace.ID)
 				require.False(t, forkWorkspaceAttached("propose_plan", json.RawMessage(resp.Content)), "only this tool")
 			}
+			f.server.publishChatPubsubEvent(chat, codersdk.ChatWatchEventKindDeleted, nil)
+			testutil.TryReceive(ctx, t, last)
+			var want []string
+			if !tc.asks && !tc.bound {
+				want = []string{fmt.Sprint(codersdk.ChatStatusRunning, &workspace.ID)}
+			}
+			require.Equal(t, want, events)
 		})
 	}
 }
