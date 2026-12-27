@@ -8613,6 +8613,89 @@ export interface ForkEnabledPluginPack {
 	readonly commit_sha: string;
 }
 
+// From codersdk/fork_runaway_settings.go
+/**
+ * ForkOrganizationRunawaySettings are the stored settings of an organization.
+ * A nil field, which is omitted from JSON, uses the default. A set field can be
+ * higher or lower than the default.
+ *
+ * The hint of a rule is always below its pause. When only one of them is set,
+ * it wins, and the default of the other one moves: the pause up to one above
+ * the hint, or the hint down to one below the pause.
+ */
+export interface ForkOrganizationRunawaySettings {
+	/**
+	 * Mode is what the detection of repeated tool calls does. The creation
+	 * limits apply in every mode.
+	 */
+	readonly mode?: ForkRunawayMode;
+	/**
+	 * SameResultHint and SameResultPause count the same command with the
+	 * same result.
+	 */
+	readonly same_result_hint?: number;
+	readonly same_result_pause?: number;
+	/**
+	 * SameFailureHint and SameFailurePause count the same command with
+	 * the same failure.
+	 */
+	readonly same_failure_hint?: number;
+	readonly same_failure_pause?: number;
+	/**
+	 * SameFailureSlowHint and SameFailureSlowPause count the same failure
+	 * of a call of 20 seconds or more.
+	 */
+	readonly same_failure_slow_hint?: number;
+	readonly same_failure_slow_pause?: number;
+	/**
+	 * NoNewCommandHint and NoNewCommandPause count fast calls without a
+	 * new command.
+	 */
+	readonly no_new_command_hint?: number;
+	readonly no_new_command_pause?: number;
+	/**
+	 * MaxChatsPerRootChat is how many chats the agents of one root chat may
+	 * create in an hour.
+	 */
+	readonly max_chats_per_root_chat?: number;
+	/**
+	 * MaxChatsPerUser is how many chats the agents and automations of one user
+	 * may create in an hour.
+	 */
+	readonly max_chats_per_user?: number;
+	/**
+	 * MaxWorkspacesPerRootChat is how many workspaces the agents of one root
+	 * chat may create in an hour.
+	 */
+	readonly max_workspaces_per_root_chat?: number;
+	/**
+	 * MaxWorkspacesPerUser is how many workspaces the agents and automations
+	 * of one user may create in an hour.
+	 */
+	readonly max_workspaces_per_user?: number;
+}
+
+// From codersdk/fork_runaway_settings.go
+/**
+ * ForkOrganizationRunawaySettingsResponse holds the settings of an
+ * organization with the defaults and the settings in force.
+ */
+export interface ForkOrganizationRunawaySettingsResponse {
+	/**
+	 * Organization holds the stored settings. A nil field is unset.
+	 */
+	readonly organization: ForkOrganizationRunawaySettings;
+	/**
+	 * Default holds the settings of an organization that stored none.
+	 */
+	readonly default: ForkRunawaySettingValues;
+	/**
+	 * Effective holds the settings in force. A set threshold wins over a
+	 * default threshold.
+	 */
+	readonly effective: ForkRunawaySettingValues;
+}
+
 // From codersdk/fork_subagent_limits.go
 /**
  * ForkOrganizationSubagentLimits are the subagent limits of an organization.
@@ -8774,6 +8857,32 @@ export interface ForkPluginPackFile {
  */
 export interface ForkPluginPackSources {
 	readonly hosts: readonly string[];
+}
+
+// From codersdk/fork_runaway_settings.go
+export type ForkRunawayMode = "observe" | "off";
+
+export const ForkRunawayModes: ForkRunawayMode[] = ["observe", "off"];
+
+// From codersdk/fork_runaway_settings.go
+/**
+ * ForkRunawaySettingValues has a value for every setting that
+ * ForkOrganizationRunawaySettings describes.
+ */
+export interface ForkRunawaySettingValues {
+	readonly mode: ForkRunawayMode;
+	readonly same_result_hint: number;
+	readonly same_result_pause: number;
+	readonly same_failure_hint: number;
+	readonly same_failure_pause: number;
+	readonly same_failure_slow_hint: number;
+	readonly same_failure_slow_pause: number;
+	readonly no_new_command_hint: number;
+	readonly no_new_command_pause: number;
+	readonly max_chats_per_root_chat: number;
+	readonly max_chats_per_user: number;
+	readonly max_workspaces_per_root_chat: number;
+	readonly max_workspaces_per_user: number;
 }
 
 // From codersdk/fork_sandbox_config.go
@@ -9839,6 +9948,19 @@ export const MaxChatMaxSubagentDepth = 16;
  */
 export const MaxChatTitleRunes = 200;
 
+// From codersdk/fork_runaway_settings.go
+/**
+ * MaxForkRunawayCreationLimit is the highest number of chats or workspaces
+ * per hour.
+ */
+export const MaxForkRunawayCreationLimit = 10000;
+
+// From codersdk/fork_runaway_settings.go
+/**
+ * MaxForkRunawayThreshold is how many last tool calls the detection sees.
+ */
+export const MaxForkRunawayThreshold = 200;
+
 // From codersdk/chats.go
 /**
  * Inline MCP server declaration caps. Clients can validate before sending.
@@ -10012,6 +10134,13 @@ export const MaxUserSecretsPerUserCount = 50;
  * math behind all three caps.
  */
 export const MaxUserSecretsTotalValueBytes = 204800; // 200 KiB
+
+// From codersdk/fork_runaway_settings.go
+/**
+ * MinForkRunawayThreshold is the lowest count of repeated tool calls. One
+ * call repeats nothing.
+ */
+export const MinForkRunawayThreshold = 2;
 
 // From codersdk/organizations.go
 export interface MinimalOrganization {

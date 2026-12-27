@@ -2087,6 +2087,194 @@ Includes the chats that the user took out of the index.
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 
+## Get organization runaway settings
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X GET http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/runaway-guard \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`GET /api/v2/chats/fork/organizations/{organization}/runaway-guard`
+
+Returns the settings that detect repeated tool calls and limit how many chats and workspaces agents create.
+
+### Parameters
+
+| Name           | In   | Type         | Required | Description     |
+|----------------|------|--------------|----------|-----------------|
+| `organization` | path | string(uuid) | true     | Organization ID |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "default": {
+    "max_chats_per_root_chat": 100,
+    "max_chats_per_user": 200,
+    "max_workspaces_per_root_chat": 10,
+    "max_workspaces_per_user": 20,
+    "mode": "observe",
+    "no_new_command_hint": 50,
+    "no_new_command_pause": 100,
+    "same_failure_hint": 10,
+    "same_failure_pause": 20,
+    "same_failure_slow_hint": 30,
+    "same_failure_slow_pause": 60,
+    "same_result_hint": 15,
+    "same_result_pause": 30
+  },
+  "effective": {
+    "max_chats_per_root_chat": 100,
+    "max_chats_per_user": 200,
+    "max_workspaces_per_root_chat": 10,
+    "max_workspaces_per_user": 20,
+    "mode": "observe",
+    "no_new_command_hint": 50,
+    "no_new_command_pause": 100,
+    "same_failure_hint": 10,
+    "same_failure_pause": 20,
+    "same_failure_slow_hint": 30,
+    "same_failure_slow_pause": 60,
+    "same_result_hint": 15,
+    "same_result_pause": 30
+  },
+  "organization": {
+    "max_chats_per_root_chat": 100,
+    "max_chats_per_user": 200,
+    "max_workspaces_per_root_chat": 10,
+    "max_workspaces_per_user": 20,
+    "mode": "observe",
+    "no_new_command_hint": 50,
+    "no_new_command_pause": 100,
+    "same_failure_hint": 10,
+    "same_failure_pause": 20,
+    "same_failure_slow_hint": 30,
+    "same_failure_slow_pause": 60,
+    "same_result_hint": 15,
+    "same_result_pause": 30
+  }
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                                                         |
+|--------|---------------------------------------------------------|-------------|----------------------------------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkOrganizationRunawaySettingsResponse](schemas.md#codersdkforkorganizationrunawaysettingsresponse) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
+## Update organization runaway settings
+
+### Code samples
+
+```sh
+# Example request using curl
+curl -X PUT http://coder-server:8080/api/v2/chats/fork/organizations/{organization}/runaway-guard \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json' \
+  -H 'Coder-Session-Token: API_KEY'
+```
+
+`PUT /api/v2/chats/fork/organizations/{organization}/runaway-guard`
+
+Replaces the settings. A field that the request leaves out uses the default. A hint must be below the pause of its rule. When only one of them is set, it wins, and the default of the other one moves next to it.
+
+> Body parameter
+
+```json
+{
+  "max_chats_per_root_chat": 100,
+  "max_chats_per_user": 200,
+  "max_workspaces_per_root_chat": 10,
+  "max_workspaces_per_user": 20,
+  "mode": "observe",
+  "no_new_command_hint": 50,
+  "no_new_command_pause": 100,
+  "same_failure_hint": 10,
+  "same_failure_pause": 20,
+  "same_failure_slow_hint": 30,
+  "same_failure_slow_pause": 60,
+  "same_result_hint": 15,
+  "same_result_pause": 30
+}
+```
+
+### Parameters
+
+| Name           | In   | Type                                                                                           | Required | Description     |
+|----------------|------|------------------------------------------------------------------------------------------------|----------|-----------------|
+| `organization` | path | string(uuid)                                                                                   | true     | Organization ID |
+| `body`         | body | [codersdk.ForkOrganizationRunawaySettings](schemas.md#codersdkforkorganizationrunawaysettings) | true     | Request body    |
+
+### Example responses
+
+> 200 Response
+
+```json
+{
+  "default": {
+    "max_chats_per_root_chat": 100,
+    "max_chats_per_user": 200,
+    "max_workspaces_per_root_chat": 10,
+    "max_workspaces_per_user": 20,
+    "mode": "observe",
+    "no_new_command_hint": 50,
+    "no_new_command_pause": 100,
+    "same_failure_hint": 10,
+    "same_failure_pause": 20,
+    "same_failure_slow_hint": 30,
+    "same_failure_slow_pause": 60,
+    "same_result_hint": 15,
+    "same_result_pause": 30
+  },
+  "effective": {
+    "max_chats_per_root_chat": 100,
+    "max_chats_per_user": 200,
+    "max_workspaces_per_root_chat": 10,
+    "max_workspaces_per_user": 20,
+    "mode": "observe",
+    "no_new_command_hint": 50,
+    "no_new_command_pause": 100,
+    "same_failure_hint": 10,
+    "same_failure_pause": 20,
+    "same_failure_slow_hint": 30,
+    "same_failure_slow_pause": 60,
+    "same_result_hint": 15,
+    "same_result_pause": 30
+  },
+  "organization": {
+    "max_chats_per_root_chat": 100,
+    "max_chats_per_user": 200,
+    "max_workspaces_per_root_chat": 10,
+    "max_workspaces_per_user": 20,
+    "mode": "observe",
+    "no_new_command_hint": 50,
+    "no_new_command_pause": 100,
+    "same_failure_hint": 10,
+    "same_failure_pause": 20,
+    "same_failure_slow_hint": 30,
+    "same_failure_slow_pause": 60,
+    "same_result_hint": 15,
+    "same_result_pause": 30
+  }
+}
+```
+
+### Responses
+
+| Status | Meaning                                                 | Description | Schema                                                                                                         |
+|--------|---------------------------------------------------------|-------------|----------------------------------------------------------------------------------------------------------------|
+| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | [codersdk.ForkOrganizationRunawaySettingsResponse](schemas.md#codersdkforkorganizationrunawaysettingsresponse) |
+
+To perform this operation, you must be authenticated. [Learn more](authentication.md).
+
 ## Get organization subagent limits
 
 ### Code samples
