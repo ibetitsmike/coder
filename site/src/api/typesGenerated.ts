@@ -8356,6 +8356,12 @@ export interface ForkChatActivity {
 	 * chat or a descendant waits for a running command.
 	 */
 	readonly working: boolean;
+	/**
+	 * Active is true while this chat counts in ActiveSubagents of the chats
+	 * above it. An idle chat that waits only for a pull request is active,
+	 * although it has no count of its own.
+	 */
+	readonly active: boolean;
 }
 
 // From codersdk/fork_chat_watch.go
