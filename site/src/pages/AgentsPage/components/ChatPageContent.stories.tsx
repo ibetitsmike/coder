@@ -48,6 +48,7 @@ import {
 	MockQueuedQuestionAnswer,
 	MockTwoAsyncQuestionsMessages,
 	MockWorkingMessages,
+	workingStepMessages,
 } from "./ChatConversation/storyFixtures";
 import { ChatPageInput, ChatPageTimeline } from "./ChatPageContent";
 
@@ -775,6 +776,23 @@ export const AsyncQuestionDockedAboveInput: Story = {
 			/>
 		);
 	},
+};
+
+/** Clearing the context closes the question, so only its card remains. */
+export const AsyncQuestionClosedByClear: Story = {
+	render: () => (
+		<AsyncQuestionChatPage
+			store={buildAsyncQuestionStore([
+				...MockAsyncQuestionMessages,
+				...workingStepMessages(6, "clear", 7, 7, {
+					toolName: "chat_cleared",
+					args: { source: "manual" },
+					result: { source: "manual" },
+				}),
+			])}
+			onSendAskUserQuestionResponse={fn()}
+		/>
+	),
 };
 
 // The dock's region takes focus when a newer question replaces the form that

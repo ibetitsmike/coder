@@ -24,6 +24,8 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
+	"github.com/coder/coder/v2/coderd/util/ptr"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/agentsdk"
@@ -374,9 +376,9 @@ func TestForkChatActivityTurn(t *testing.T) {
 	}
 }
 
-// TestForkChatActivityOwnQuestion checks that the workspace request of a root
-// chat stops waiting for the user when the user declines it, which starts a
-// turn, and when the user clears the context, which starts none.
+// TestForkChatActivityOwnQuestion checks that a workspace request and an async
+// question of a root chat stop waiting for the user when the user answers,
+// which starts a turn, and when the user clears the context, which starts none.
 func TestForkChatActivityOwnQuestion(t *testing.T) {
 	t.Parallel()
 
@@ -394,14 +396,28 @@ func TestForkChatActivityOwnQuestion(t *testing.T) {
 	require.NoError(t, err)
 	defer closer.Close()
 
-	for want, end := range map[codersdk.ChatStatus]func(id uuid.UUID) error{
-		codersdk.ChatStatusRunning: func(id uuid.UUID) error {
+	request := `[{"workspace":{"id":"` + uuid.NewString() + `","name":"w","owner":"o"}}]`
+	question := `[{"header":"h","question":"q?","async":true}]`
+	clearChat := func(id uuid.UUID) error {
+		_, err := client.ClearChat(ctx, id)
+		return err
+	}
+	for _, tc := range []struct {
+		questions string
+		end       func(id uuid.UUID) error
+		want      codersdk.ChatStatus
+	}{
+		{request, func(id uuid.UUID) error {
 			return client.AnswerChatWorkspaceRequest(ctx, id, codersdk.ChatWorkspaceRequestAnswer{ToolCallID: "c"})
-		},
-		codersdk.ChatStatusWaiting: func(id uuid.UUID) error {
-			_, err := client.ClearChat(ctx, id)
+		}, codersdk.ChatStatusRunning},
+		{request, clearChat, codersdk.ChatStatusWaiting},
+		{question, func(id uuid.UUID) error {
+			_, err := client.CreateChatMessage(ctx, id, codersdk.CreateChatMessageRequest{Content: []codersdk.ChatInputPart{
+				{Type: codersdk.ChatInputPartTypeText, Text: chatstate.QuestionAnswerPrefix + "c:\nYes."},
+			}})
 			return err
-		},
+		}, codersdk.ChatStatusRunning},
+		{question, clearChat, codersdk.ChatStatusWaiting},
 	} {
 		chat := dbgen.Chat(t, db, database.Chat{OrganizationID: user.OrganizationID, OwnerID: user.UserID, LastModelConfigID: model.ID})
 		dbgen.ChatMessage(t, db, database.ChatMessage{
@@ -409,23 +425,35 @@ func TestForkChatActivityOwnQuestion(t *testing.T) {
 			Content: pqtype.NullRawMessage{RawMessage: json.RawMessage(`[{"type":"text","text":"a"}]`), Valid: true},
 		})
 		_, err := fdb.UpsertChatDescendantQuestion(ctx, forkdb.UpsertChatDescendantQuestionParams{
-			ChatID: chat.ID, ToolCallID: "c", Questions: json.RawMessage(`[{"workspace":{"id":"` + uuid.NewString() + `","name":"w","owner":"o"}}]`),
+			ChatID: chat.ID, ToolCallID: "c", Questions: json.RawMessage(tc.questions),
 		})
 		require.NoError(t, err)
 		got, err := client.GetChat(ctx, chat.ID)
 		require.NoError(t, err)
 		require.Equal(t, &codersdk.ForkChatActivity{WaitsForAnswer: true}, got.ForkActivity)
 
-		require.NoError(t, end(chat.ID))
+		require.NoError(t, tc.end(chat.ID))
 		for {
 			event := testutil.RequireReceive(ctx, t, events)
 			if event.ForkChange != nil && event.ForkChange.ChatID == chat.ID && event.ForkChange.Activity != nil {
-				require.Equal(t, []codersdk.ForkChatActivityUpdate{{ChatID: chat.ID, Activity: codersdk.ForkChatActivity{Active: want == codersdk.ChatStatusRunning}}}, event.ForkChange.Activity)
+				require.Equal(t, []codersdk.ForkChatActivityUpdate{{ChatID: chat.ID, Activity: codersdk.ForkChatActivity{Active: tc.want == codersdk.ChatStatusRunning}}}, event.ForkChange.Activity)
 				break
 			}
 		}
 		got, err = client.GetChat(ctx, chat.ID)
 		require.NoError(t, err)
-		require.Equal(t, want, got.Status)
+		require.Equal(t, tc.want, got.Status)
+	}
+
+	// An archived chat waits for nothing. Its question is open again after it
+	// is unarchived.
+	chat := dbgen.Chat(t, db, database.Chat{OrganizationID: user.OrganizationID, OwnerID: user.UserID, LastModelConfigID: model.ID})
+	_, err = fdb.UpsertChatDescendantQuestion(ctx, forkdb.UpsertChatDescendantQuestionParams{ChatID: chat.ID, ToolCallID: "c", Questions: json.RawMessage(question)})
+	require.NoError(t, err)
+	for _, archived := range []bool{true, false} {
+		require.NoError(t, client.UpdateChat(ctx, chat.ID, codersdk.UpdateChatRequest{Archived: ptr.Ref(archived)}))
+		got, err := client.GetChat(ctx, chat.ID)
+		require.NoError(t, err)
+		require.Equal(t, &codersdk.ForkChatActivity{WaitsForAnswer: !archived}, got.ForkActivity)
 	}
 }

@@ -671,12 +671,17 @@ type Querier interface {
 	// Marks the pending question of @chat_id answered by the user messages that
 	// the transaction inserts into the chat's history. @compressed is true when
 	// one of them is a context boundary, a clear or a compaction, which retires
-	// any question. @visible is true when one is user-visible, which answers a
-	// question that is not secret; it fails closed like
+	// any question except an async one, because a compaction can run while the
+	// agent works on. @visible is true when one is user-visible, which answers a
+	// question that is neither secret nor async; it fails closed like
 	// ChatDescendantQuestion.Secret. @answers holds the text of the visible
 	// messages' text parts after chatstate.QuestionAnswerPrefix. Only an answer
-	// that names the question's tool call answers a secret question, and
-	// answered_by is secret_answer only for a secret question.
+	// that names the question's tool call answers a secret or an async question,
+	// and answered_by is secret_answer only for a secret question. @unaddressed is
+	// true when a visible message answers no call. A question with "async": false,
+	// which only a root chat asks, needs that or its own answer. @removed_since
+	// is set when the history since that time left the chat, by a clear or an
+	// edit, which retires any question asked since.
 	RetireChatDescendantQuestion(ctx context.Context, arg RetireChatDescendantQuestionParams) (int64, error)
 	// SearchChatHistory returns the newest messages between after_id and
 	// before_id, with before_id 0 for no upper bound, whose content holds

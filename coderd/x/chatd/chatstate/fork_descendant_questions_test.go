@@ -28,6 +28,8 @@ func TestRetireDescendantQuestion(t *testing.T) {
 	const (
 		plain  = `[{"header": "DB"}]`
 		hidden = `[{"header": "Token", "secret": true}]`
+		async  = `[{"header": "DB", "async": true}]`
+		plan   = `[{"header": "DB", "async": false}]`
 	)
 	answer := func(callID string) string {
 		return chatstate.QuestionAnswerPrefix + callID + ":\nThe user gave a secret answer."
@@ -85,6 +87,45 @@ func TestRetireDescendantQuestion(t *testing.T) {
 	sendPart := func(t *testing.T, f *testFixture, chatID uuid.UUID, payloadCallID string, version int, text string) {
 		t.Helper()
 		sendParts(t, f, chatID, answerPart(t, codersdk.ChatPartOriginUser, payloadCallID, version, text))
+	}
+
+	finishTurn := func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+		t.Helper()
+		update(t, f, chatID, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
+			_, err := tx.FinishTurn(chatstate.FinishTurnInput{})
+			return err
+		})
+	}
+	compact := func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+		t.Helper()
+		summary := userTextMessage("summary", f.User.ID, f.Model.ID)
+		summary.Visibility = database.ChatMessageVisibilityModel
+		summary.Compressed = true
+		update(t, f, chatID, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
+			_, err := tx.CommitStep(chatstate.CommitStepInput{Messages: []chatstate.Message{summary}})
+			return err
+		})
+	}
+	clearContext := func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+		t.Helper()
+		update(t, f, chatID, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
+			_, err := tx.ClearContext(chatstate.ClearContextInput{Messages: clearBoundaryMessages(t)})
+			return err
+		})
+	}
+	// editLast edits the newest user message.
+	editLast := func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+		t.Helper()
+		update(t, f, chatID, func(tx *chatstate.Tx, store database.Store, _ *chatstate.ChatSnapshot) error {
+			last, err := store.GetLastChatMessageByRole(context.Background(), database.GetLastChatMessageByRoleParams{ChatID: chatID, Role: database.ChatMessageRoleUser})
+			if err != nil {
+				return err
+			}
+			_, err = tx.EditMessage(chatstate.EditMessageInput{
+				MessageID: last.ID, CreatedBy: f.User.ID, Content: userTextMessage("edited", f.User.ID, f.Model.ID).Content,
+			})
+			return err
+		})
 	}
 
 	for _, tc := range []struct {
@@ -276,12 +317,7 @@ func TestRetireDescendantQuestion(t *testing.T) {
 			state:     chatstate.StateW,
 			questions: hidden,
 			steps: []func(*testing.T, *testFixture, uuid.UUID){
-				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
-					update(t, f, chatID, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
-						_, err := tx.ClearContext(chatstate.ClearContextInput{Messages: clearBoundaryMessages(t)})
-						return err
-					})
-				},
+				clearContext,
 			},
 			answeredBy: "context_boundary",
 		},
@@ -290,17 +326,98 @@ func TestRetireDescendantQuestion(t *testing.T) {
 			state:     chatstate.StateR0,
 			questions: hidden,
 			steps: []func(*testing.T, *testFixture, uuid.UUID){
-				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
-					summary := userTextMessage("summary", f.User.ID, f.Model.ID)
-					summary.Visibility = database.ChatMessageVisibilityModel
-					summary.Compressed = true
-					update(t, f, chatID, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
-						_, err := tx.CommitStep(chatstate.CommitStepInput{Messages: []chatstate.Message{summary}})
-						return err
-					})
-				},
+				compact,
 			},
 			answeredBy: "context_boundary",
+		},
+		{
+			// Only an answer from the user that names the call closes an
+			// async question. A wake-up and a child agent send as an agent or
+			// as an automation.
+			name:      "AsyncOtherMessages",
+			state:     chatstate.StateW,
+			questions: async,
+			steps: []func(*testing.T, *testFixture, uuid.UUID){
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					for _, message := range []struct {
+						origin codersdk.ChatPartOrigin
+						text   string
+					}{
+						{codersdk.ChatPartOriginUser, "use postgres"},
+						{codersdk.ChatPartOriginUser, answer("call-other")},
+						{codersdk.ChatPartOriginAgent, "The child agent is done."},
+						{codersdk.ChatPartOriginAgent, answer("call-1")},
+						{codersdk.ChatPartOriginAutomation, "The loop runs again."},
+						{codersdk.ChatPartOriginExternal, "The process exited."},
+					} {
+						sendFrom(t, f, chatID, message.origin, message.text)
+						compact(t, f, chatID)
+						finishTurn(t, f, chatID)
+					}
+				},
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					sendFrom(t, f, chatID, codersdk.ChatPartOriginUser, answer("call-1"))
+				},
+			},
+			pending:    1,
+			answeredBy: "message",
+		},
+		{
+			// A late answer to an earlier async question leaves the plan mode
+			// question of a root chat open.
+			name:      "PlanModeOtherAnswer",
+			state:     chatstate.StateW,
+			questions: plan,
+			steps: []func(*testing.T, *testFixture, uuid.UUID){
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					send(t, f, chatID, answer("call-other"), chatstate.BusyBehaviorQueue)
+					finishTurn(t, f, chatID)
+				},
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					send(t, f, chatID, "use postgres", chatstate.BusyBehaviorQueue)
+				},
+			},
+			pending:    1,
+			answeredBy: "message",
+		},
+		{
+			name:      "DescendantOtherAnswer",
+			state:     chatstate.StateW,
+			questions: plain,
+			steps: []func(*testing.T, *testFixture, uuid.UUID){
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					send(t, f, chatID, answer("call-other"), chatstate.BusyBehaviorQueue)
+				},
+			},
+			answeredBy: "message",
+		},
+		{
+			name:       "AsyncClearContext",
+			state:      chatstate.StateW,
+			questions:  async,
+			steps:      []func(*testing.T, *testFixture, uuid.UUID){clearContext},
+			answeredBy: "context_boundary",
+		},
+		{
+			// The edit takes the question out of the history.
+			name:       "AsyncEditBeforeQuestion",
+			state:      chatstate.StateW,
+			questions:  async,
+			steps:      []func(*testing.T, *testFixture, uuid.UUID){editLast},
+			answeredBy: "context_boundary",
+		},
+		{
+			name:      "AsyncEditAfterQuestion",
+			state:     chatstate.StateW,
+			questions: async,
+			steps: []func(*testing.T, *testFixture, uuid.UUID){
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					send(t, f, chatID, "go on", chatstate.BusyBehaviorQueue)
+					finishTurn(t, f, chatID)
+					editLast(t, f, chatID)
+				},
+			},
+			pending: 1,
 		},
 		{
 			name:      "ModelOnlyMessage",
