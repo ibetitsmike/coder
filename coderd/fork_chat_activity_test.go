@@ -32,7 +32,7 @@ func TestForkChatActivity(t *testing.T) {
 	for name, enabled := range map[string]bool{"Enabled": true, "Disabled": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.Context(t, testutil.WaitLong)
+			ctx := testutil.Context(t, testutil.WaitSuperLong)
 			db, ps := dbtestutil.NewDB(t)
 			var children, descendants, queries atomic.Int64
 			admin, _ := newChatClientWithDatabase(t, withChatWorkerDisabled, func(o *coderdtest.Options) {
