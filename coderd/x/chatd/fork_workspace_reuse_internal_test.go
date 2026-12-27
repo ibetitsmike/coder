@@ -110,6 +110,8 @@ func TestForkWorkspaceReuseOptOut(t *testing.T) {
 				require.False(t, mu.TryLock(), "create_workspace waits")
 				selected = chat.WorkspaceID.UUID
 			}}
+			fdb, err := forkdb.From(f.db)
+			require.NoError(t, err)
 			// The second call is the first one again after a restart.
 			for range 2 {
 				resp := f.request(t, chat, workspace.ID.String(), owner+"/box")
@@ -118,6 +120,13 @@ func TestForkWorkspaceReuseOptOut(t *testing.T) {
 				bound, waits, _ := f.state(t, chat)
 				require.Equal(t, !tc.asks, bound.UUID == workspace.ID)
 				require.Equal(t, tc.asks, waits)
+				family, err := fdb.GetChatFamilyActivity(ctx, chat.ID)
+				require.NoError(t, err)
+				require.Len(t, family, 1)
+				require.Equal(t, tc.asks, family[0].AsksQuestion, "a chat that got its workspace waits for no answer")
+				listed, err := fdb.GetChatActivityByChatIDs(ctx, []uuid.UUID{chat.ID})
+				require.NoError(t, err)
+				require.Equal(t, tc.asks, len(listed) == 1 && listed[0].AsksQuestion)
 				require.Equal(t, !tc.asks && !tc.bound, selected == workspace.ID)
 				require.False(t, forkWorkspaceAttached("propose_plan", json.RawMessage(resp.Content)), "only this tool")
 			}
