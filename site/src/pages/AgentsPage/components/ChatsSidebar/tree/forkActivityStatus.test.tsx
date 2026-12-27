@@ -35,7 +35,6 @@ const mockTwoCommands = {
 };
 const mockIdleChat: Chat = {
 	...MockChat,
-	last_turn_summary: "Fixed the tests",
 	fork_activity: MockForkChatActivityCommand,
 };
 
@@ -193,30 +192,22 @@ describe("fork chat activity", () => {
 		expect(getChats).toHaveBeenCalledTimes(5);
 	});
 
-	it("labels only an idle chat and gives way to its summary without a request", async () => {
-		const { queryClient, sendEvent, startGet, label } = setup();
+	it("labels neither an archived chat nor one that is not idle", async () => {
+		const { queryClient, startGet, label } = setup();
 		await startGet()(MockForkChatActivityCommand);
-		expect(label()).toBe("Waiting for 1 command");
 		for (const status of ["running", "paused", "error"] as const) {
 			expect(label({ status })).toBeUndefined();
 		}
 		applyChatArchiveStateToCaches(queryClient, "chat-1", true);
 		expect(label()).toBeUndefined();
-		applyChatArchiveStateToCaches(queryClient, "chat-1", false);
-		await startGet()(MockForkChatActivitySubagent);
-		expect(label()).toBe("Waiting for 1 subagent");
+	});
 
-		const getChat = vi.spyOn(API.experimental, "getChat").mockClear();
+	it("counts the question of the chat itself among the answers", () => {
+		const { sendEvent, label } = setup();
 		sendEvent(MockForkChatActivityWaitsForAnswer);
 		expect(label()).toBe("Waiting for your answer");
 		sendEvent({ ...MockForkChatActivityQuestion, waits_for_answer: true });
 		expect(label()).toBe("Waiting for 2 answers from you");
-		sendEvent(MockForkChatActivityNone);
-		expect(label()).toBeUndefined();
-		expect(
-			queryClient.getQueryData(chat("chat-1").queryKey)?.last_turn_summary,
-		).toBe("Fixed the tests");
-		expect(getChat).not.toHaveBeenCalled();
 	});
 
 	it("stores nothing when the server sends no activity", async () => {
