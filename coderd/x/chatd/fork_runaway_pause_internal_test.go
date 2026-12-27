@@ -171,9 +171,10 @@ func TestForkRunawayPauseDue(t *testing.T) {
 	}
 }
 
-// TestForkRunawayPauseFence requires that a task that lost the chat, or whose
-// history is old, does not pause it. A message that came first goes on.
-func TestForkRunawayPauseFence(t *testing.T) {
+// TestForkRunawayPauseTask requires that a task that lost the chat, or whose
+// history is old, does not pause it. A message that came first goes on. The
+// task that has the chat pauses it once, tells the clients and ends the turn.
+func TestForkRunawayPauseTask(t *testing.T) {
 	t.Parallel()
 	f := newCreationLimitFixture(t, creationLimits{})
 	worker, runner := uuid.New(), uuid.New()
@@ -183,9 +184,10 @@ func TestForkRunawayPauseFence(t *testing.T) {
 		l.h.bash("ls", "clean", 0, time.Second)
 		l.due()
 	}
-	s := &taskStarter{server: f.server}
+	events := newRecordingPubsub(f.server.pubsub)
+	s := &taskStarter{server: f.server, opts: chatWorkerOptions{Pubsub: events}, routeStateHint: func(context.Context, runnerStateUpdate) {}}
 	machine := chatstate.NewChatMachine(f.db, f.server.pubsub, f.root.ID)
-	current := chatWorkerTaskStartInput{ChatID: f.root.ID, WorkerID: worker, RunnerID: runner, HistoryVersion: f.root.HistoryVersion, TurnSpan: l.turns}
+	current := chatWorkerTaskStartInput{ChatID: f.root.ID, WorkerID: worker, RunnerID: runner, HistoryVersion: f.root.HistoryVersion, TurnSpan: l.turns, TurnToken: l.token}
 	oldHistory, otherRunner := current, current
 	oldHistory.HistoryVersion--
 	otherRunner.RunnerID = uuid.New()
@@ -198,6 +200,16 @@ func TestForkRunawayPauseFence(t *testing.T) {
 		require.Equal(t, database.ChatStatusRunning, chat.Status)
 	}
 	require.Equal(t, "pause 5", l.due(), "the pause is still due")
+
+	paused, err := s.pauseRunaway(chatdTestContext(t), machine, current)
+	require.NoError(t, err)
+	require.True(t, paused, "no model call follows")
+	require.Empty(t, l.due(), "only another call pauses again")
+	watched := events.watchEvents(t)
+	require.Len(t, watched, 1)
+	require.Equal(t, codersdk.ChatErrorKindSafetyPause, watched[0].Chat.LastError.Kind)
+	l.turns.Settle(l.token)
+	require.EqualValues(t, 1, histogramTurns(t, l.runawayFixture))
 }
 
 // TestForkRunawayHintWaits requires that the hint does not come between a call
