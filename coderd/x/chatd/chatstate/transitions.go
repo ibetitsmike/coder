@@ -927,6 +927,9 @@ func (tx *Tx) EditMessage(input EditMessageInput) (EditMessageResult, error) {
 	if err != nil {
 		return EditMessageResult{}, xerrors.Errorf("insert edit suffix messages: %w", err)
 	}
+	if err := tx.forkRetireQuestionsSince(target.CreatedAt); err != nil {
+		return EditMessageResult{}, err
+	}
 
 	deletedQueuedIDs, err := tx.clearQueue()
 	if err != nil {
@@ -1033,6 +1036,9 @@ func (tx *Tx) ClearContext(input ClearContextInput) (ClearContextResult, error) 
 	inserted, err := tx.insertMessages(input.Messages)
 	if err != nil {
 		return ClearContextResult{}, xerrors.Errorf("insert clear boundary messages: %w", err)
+	}
+	if err := tx.forkRetireQuestionsSince(time.Time{}); err != nil {
+		return ClearContextResult{}, err
 	}
 	updated, err := tx.applyExecutionState(executionStateUpdate{
 		Status:                   database.ChatStatusWaiting,

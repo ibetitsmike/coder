@@ -115,9 +115,9 @@ func TestForkSafetyPauseUserEnds(t *testing.T) {
 	f := newSafetyPauseFixture(ctx, t, codersdk.ExperimentForkRunawayGuard, codersdk.ExperimentForkNestedSubagents)
 	fdb, err := forkdb.From(f.db)
 	require.NoError(t, err)
-	type action func(c *codersdk.ExperimentalClient, chatID uuid.UUID, message int64) error
+	type action func(ctx context.Context, c *codersdk.ExperimentalClient, chatID uuid.UUID, message int64) error
 	send := func(text string) action {
-		return func(c *codersdk.ExperimentalClient, chatID uuid.UUID, _ int64) error {
+		return func(ctx context.Context, c *codersdk.ExperimentalClient, chatID uuid.UUID, _ int64) error {
 			_, err := c.CreateChatMessage(ctx, chatID, textMessage(text))
 			return err
 		}
@@ -136,14 +136,14 @@ func TestForkSafetyPauseUserEnds(t *testing.T) {
 			waits:    true, endReason: "continued",
 		},
 		"SecretAnswer": {
-			do: func(c *codersdk.ExperimentalClient, chatID uuid.UUID, _ int64) error {
+			do: func(ctx context.Context, c *codersdk.ExperimentalClient, chatID uuid.UUID, _ int64) error {
 				return c.AnswerChatSecretQuestion(ctx, chatID, codersdk.ChatSecretAnswerRequest{ToolCallID: "call-1", Value: "secret-value-1"})
 			},
 			question: `[{"header": "Token", "question": "Paste it.", "secret": true}]`,
 			waits:    true, endReason: "continued",
 		},
 		"SendNow": {
-			do: func(c *codersdk.ExperimentalClient, chatID uuid.UUID, _ int64) error {
+			do: func(ctx context.Context, c *codersdk.ExperimentalClient, chatID uuid.UUID, _ int64) error {
 				queued, err := f.db.GetChatQueuedMessages(ctx, chatID)
 				if err != nil {
 					return err
@@ -161,14 +161,14 @@ func TestForkSafetyPauseUserEnds(t *testing.T) {
 			queued: 1, endReason: "continued",
 		},
 		"Edit": {
-			do: func(c *codersdk.ExperimentalClient, chatID uuid.UUID, message int64) error {
+			do: func(ctx context.Context, c *codersdk.ExperimentalClient, chatID uuid.UUID, message int64) error {
 				_, err := c.EditChatMessage(ctx, chatID, message, codersdk.EditChatMessageRequest{Content: textMessage("Do it another way.").Content})
 				return err
 			},
 			endReason: "edited",
 		},
 		"Clear": {
-			do: func(c *codersdk.ExperimentalClient, chatID uuid.UUID, _ int64) error {
+			do: func(ctx context.Context, c *codersdk.ExperimentalClient, chatID uuid.UUID, _ int64) error {
 				_, err := c.ClearChat(ctx, chatID)
 				return err
 			},
@@ -177,6 +177,8 @@ func TestForkSafetyPauseUserEnds(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			// The context of the parent can end while this test waits for its turn.
+			ctx := testutil.Context(t, testutil.WaitLong)
 			for _, byUser := range []bool{false, true} {
 				chat, message := f.chat(ctx, t, codersdk.ChatErrorKindSafetyPause)
 				for range tc.queued {
@@ -192,13 +194,13 @@ func TestForkSafetyPauseUserEnds(t *testing.T) {
 					if name == "Clear" {
 						status = database.ChatStatusWaiting
 					}
-					require.NoError(t, tc.do(f.owner, chat.ID, message))
+					require.NoError(t, tc.do(ctx, f.owner, chat.ID, message))
 					f.requireState(ctx, t, chat.ID, status, 0, tc.endReason)
 				case tc.waits:
-					require.NoError(t, tc.do(f.script, chat.ID, message))
+					require.NoError(t, tc.do(ctx, f.script, chat.ID, message))
 					f.requireState(ctx, t, chat.ID, database.ChatStatusError, 1, "")
 				default:
-					err := requireSDKError(t, tc.do(f.script, chat.ID, message), http.StatusConflict)
+					err := requireSDKError(t, tc.do(ctx, f.script, chat.ID, message), http.StatusConflict)
 					require.Contains(t, err.Message, "is paused because it repeated the same tool calls")
 					f.requireState(ctx, t, chat.ID, database.ChatStatusError, tc.queued, "")
 				}

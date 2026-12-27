@@ -88,7 +88,7 @@ func (s *taskStarter) forkExecuteCLIControl(
 		Chat:  chathooks.ChatFor(prepared.Chat, input.hookTurnID()),
 		Admit: turn.admit,
 	}
-	commit := func(result fantasy.ToolResultContent, hookResults []*chathooks.Result, billed *chatloop.BilledInterval, postErr error, asyncQuestion string) error {
+	commit := func(result fantasy.ToolResultContent, hookResults []*chathooks.Result, billed *chatloop.BilledInterval, postErr error, asked []fantasy.Content) error {
 		step := chatloop.PersistedStep{
 			Content:             []fantasy.Content{result},
 			ToolResultCreatedAt: map[string]time.Time{call.ToolCallID: s.opts.Clock.Now()},
@@ -113,7 +113,8 @@ func (s *taskStarter) forkExecuteCLIControl(
 		}
 		return s.commitGenerationStep(ctx, machine, input, attempt.number, generationActionExecuteLocalTools, messages, generationCommitHooks{
 			PostCommitError: postErr,
-			AsyncQuestion:   asyncQuestion,
+			AsyncQuestion:   s.lastAsyncQuestion(ctx, input, asked),
+			RootQuestion:    s.server.forkRootQuestion(prepared.Chat, asked),
 		})
 	}
 
@@ -127,7 +128,7 @@ func (s *taskStarter) forkExecuteCLIControl(
 		refusal = forkCLIControlUnsupported(prepared, d.Entry.Name)
 	}
 	if refusal != "" {
-		return true, commit(*forkCLIShellRefusal(call, refusal), nil, nil, nil, "")
+		return true, commit(*forkCLIShellRefusal(call, refusal), nil, nil, nil, nil)
 	}
 
 	dispatcher := turn.control.Dispatcher
@@ -187,8 +188,8 @@ func (s *taskStarter) forkExecuteCLIControl(
 	result := forkCLIReplayedToolResult(call, forkCLIControlStatus(forkCLIUncertainHint(out.Result)))
 	hookResults := out.HookResults
 	postErr := out.Err
-	// No bash pre hook saw a server-made launch, so no post hook does.
-	if out.claimed && !isACPLaunchCall(call.ToolCallID) {
+	// No bash pre hook saw a server-made ACP call, so no post hook does.
+	if out.claimed && !isServerACPCall(call.ToolCallID) {
 		post, err := hooks.Post(ctx, result)
 		hookResults = append(hookResults, post...)
 		switch {
@@ -199,15 +200,16 @@ func (s *taskStarter) forkExecuteCLIControl(
 				slog.F("chat_id", input.ChatID), slog.Error(err))
 		}
 	}
-	// The push offers the question that an async ask_user_question asked,
-	// as its own result would.
-	asyncQuestion := ""
+	// The commit offers and stores the question that ask_user_question
+	// asked, as its own result would. The answer names the request ID.
+	var asked []fantasy.Content
 	if out.Result.Status == forkclitool.CallCompleted && out.Result.ToolID == forkCLIControlPauseToolID(askUserQuestionToolName) {
-		asked := result
-		asked.ToolName = askUserQuestionToolName
-		asyncQuestion = s.lastAsyncQuestion(ctx, input, []fantasy.Content{asked})
+		question := result
+		question.ToolName = askUserQuestionToolName
+		question.ToolCallID = out.Result.RequestID.String()
+		asked = []fantasy.Content{question}
 	}
-	return true, commit(result, hookResults, out.Billed, postErr, asyncQuestion)
+	return true, commit(result, hookResults, out.Billed, postErr, asked)
 }
 
 // forkCLILifecycleTools are the workspace lifecycle tools. Each reads the
