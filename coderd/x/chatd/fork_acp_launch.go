@@ -3,8 +3,9 @@ package chatd
 // This file launches an ACP agent as the first action of a new chat (#614).
 // CreateChat stores a server-made bash call of acp_spawn_agent behind the
 // user message, and the worker runs it like any call without a result, before
-// a model step. The model reads the call and its result as text, see
-// forkACPCallText in chatprompt.
+// a model step. With WaitForResult, fork_acp_wait.go adds a call that waits.
+// The model reads the calls and their results as text, see forkACPCallText in
+// chatprompt.
 
 import (
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"charm.land/fantasy"
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
 
@@ -30,7 +32,7 @@ const generationFinishReasonACPLaunched generationFinishReason = "acp_launched"
 
 // ACPLaunch is the ACP agent that a new root chat starts as its first action,
 // with the initial user message as its prompt. The turn ends after the
-// launch, without a model step.
+// launch, without a model step, unless WaitForResult is set.
 type ACPLaunch struct {
 	// HarnessID names the harness as acp_spawn_agent does.
 	HarnessID string
@@ -38,6 +40,9 @@ type ACPLaunch struct {
 	WorkingDirectory string
 	// Config is the session configuration of the harness, by option ID.
 	Config map[string]string
+	// WaitForResult makes the turn wait for the agent, and then the model
+	// answers from the result.
+	WaitForResult bool
 }
 
 // ACPLaunchError refuses an ACP launch before the chat exists.
@@ -101,19 +106,32 @@ func (l *ACPLaunch) withCall(messages []chatstate.Message, content []codersdk.Ch
 	if err != nil {
 		return nil, xerrors.Errorf("marshal ACP launch call: %w", err)
 	}
+	prefix := chatprompt.ForkACPLaunchCallIDPrefix
+	if l.WaitForResult {
+		prefix = acpLaunchWaitCallIDPrefix
+	}
+	message, err := acpCallMessage(prefix, call, modelConfigID)
+	if err != nil {
+		return nil, err
+	}
+	return append(messages, message), nil
+}
+
+// acpCallMessage is the assistant message of one server-made bash call.
+func acpCallMessage(idPrefix string, call json.RawMessage, modelConfigID uuid.UUID) (chatstate.Message, error) {
 	raw, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{
-		codersdk.ChatMessageToolCall(chatprompt.ForkACPLaunchCallIDPrefix+uuid.NewString(), forkCLIBashToolName, call),
+		codersdk.ChatMessageToolCall(idPrefix+uuid.NewString(), forkCLIBashToolName, call),
 	})
 	if err != nil {
-		return nil, xerrors.Errorf("marshal ACP launch message: %w", err)
+		return chatstate.Message{}, xerrors.Errorf("marshal ACP call message: %w", err)
 	}
-	return append(messages, chatstate.Message{
+	return chatstate.Message{
 		Role:           database.ChatMessageRoleAssistant,
 		Content:        raw,
 		Visibility:     database.ChatMessageVisibilityBoth,
 		ModelConfigID:  uuid.NullUUID{UUID: modelConfigID, Valid: modelConfigID != uuid.Nil},
 		ContentVersion: chatprompt.CurrentContentVersion,
-	}), nil
+	}, nil
 }
 
 // isACPLaunchCall reports whether toolCallID is the ID of a launch call.
@@ -121,34 +139,59 @@ func isACPLaunchCall(toolCallID string) bool {
 	return strings.HasPrefix(toolCallID, chatprompt.ForkACPLaunchCallIDPrefix)
 }
 
-// forkACPLaunchDecision ends the turn once its launch call has a result, so
-// no model step follows. A failed launch fails the turn. ok is false while the call has no result and on every other turn.
-func forkACPLaunchDecision(messages []database.ChatMessage) (decision generationDecision, ok bool, err error) {
+// acpLaunchOutcome is a launch call that has its result.
+type acpLaunchOutcome struct {
+	call      fantasy.ToolCallContent
+	messageID int64
+	result    codersdk.ChatMessagePart
+}
+
+// acpLaunched returns the launch when it is the last step of the current
+// turn and has its result, and ok is false otherwise.
+func acpLaunched(messages []database.ChatMessage) (launch acpLaunchOutcome, ok bool, err error) {
 	turn := messages[currentTurnStartIndex(messages):]
 	calls, answered, messageID, err := lastStepToolCalls(turn)
 	if err != nil {
-		return generationDecision{}, false, err
+		return acpLaunchOutcome{}, false, err
 	}
 	if len(calls) != 1 || !isACPLaunchCall(calls[0].ToolCallID) || !answered[calls[0].ToolCallID] {
-		return generationDecision{}, false, nil
+		return acpLaunchOutcome{}, false, nil
 	}
+	launch = acpLaunchOutcome{call: calls[0], messageID: messageID}
 	for _, message := range turn {
 		if message.ID <= messageID || message.Role != database.ChatMessageRoleTool {
 			continue
 		}
 		parts, err := chatprompt.ParseContent(message)
 		if err != nil {
-			return generationDecision{}, false, xerrors.Errorf("parse ACP launch result: %w", err)
+			return acpLaunchOutcome{}, false, xerrors.Errorf("parse ACP launch result: %w", err)
 		}
 		i := slices.IndexFunc(parts, func(part codersdk.ChatMessagePart) bool {
-			return part.Type == codersdk.ChatMessagePartTypeToolResult && part.ToolCallID == calls[0].ToolCallID
+			return part.Type == codersdk.ChatMessagePartTypeToolResult && part.ToolCallID == launch.call.ToolCallID
 		})
-		if i < 0 {
-			continue
+		if i >= 0 {
+			launch.result = parts[i]
+			return launch, true, nil
 		}
-		if err := acpLaunchFailure(parts[i]); err != nil {
-			return generationDecision{}, false, terminalGeneration(err)
-		}
+	}
+	return acpLaunchOutcome{}, false, nil
+}
+
+// forkACPLaunchDecision ends the turn once its launch call has a result, so
+// no model step follows. A failed launch fails the turn. ok is false while
+// the call has no result and on every other turn. A launch that waits has its
+// next call by now, from syncACPWait, so it gets here only when it failed or
+// when that call could not be made.
+func forkACPLaunchDecision(messages []database.ChatMessage) (decision generationDecision, ok bool, err error) {
+	launch, ok, err := acpLaunched(messages)
+	if err != nil || !ok {
+		return generationDecision{}, false, err
+	}
+	if err := acpLaunchFailure(launch.result); err != nil {
+		return generationDecision{}, false, terminalGeneration(err)
+	}
+	if strings.HasPrefix(launch.call.ToolCallID, acpLaunchWaitCallIDPrefix) {
+		return generationDecision{}, false, terminalGeneration(acpLaunchError("The ACP agent runs, but the server could not wait for it."))
 	}
 	return generationDecision{kind: generationActionFinishTurn, finishReason: generationFinishReasonACPLaunched}, true, nil
 }
@@ -166,7 +209,10 @@ func acpLaunchFailure(result codersdk.ChatMessagePart) error {
 	if json.Unmarshal([]byte(failed.Error), &inner) == nil && inner.Error != "" {
 		failed.Error = inner.Error
 	}
-	message := "The ACP agent did not start: " + failed.Error
+	return acpLaunchError("The ACP agent did not start: " + failed.Error)
+}
+
+func acpLaunchError(message string) error {
 	return chaterror.WithClassification(xerrors.New(message), chaterror.ClassifiedError{
 		Message: message,
 		Kind:    codersdk.ChatErrorKindGeneric,
