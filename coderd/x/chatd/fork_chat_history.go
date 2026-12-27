@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"charm.land/fantasy"
+	"github.com/google/uuid"
 	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
@@ -42,6 +43,7 @@ const (
 	// read_item returns without a part. historyMessageResult then fits the
 	// whole result in maxChatHistoryBytes.
 	historyMessageBytes = maxChatHistoryBytes - 1024
+	leftOutToolResult   = "Left out: this output can hold an earlier transcript."
 )
 
 const chatHistoryToolDescription = "Find and read messages of this chat that are no longer in your " +
@@ -157,6 +159,40 @@ func (p *Server) chatHistoryTool(chat database.Chat) fantasy.AgentTool {
 	)
 }
 
+// chatHistoryResultRows identifies outer Bash result rows whose nested
+// calls successfully printed an earlier transcript.
+type chatHistoryResultRows struct {
+	ids       []int64
+	set       map[int64]struct{}
+	toolNames []string
+}
+
+func (p *Server) chatHistoryResultRows(ctx context.Context, chatID uuid.UUID, toolNames []string) (chatHistoryResultRows, error) {
+	toolIDs := make([]string, 0, len(toolNames))
+	for _, toolName := range toolNames {
+		toolIDs = append(toolIDs, forkCLIControlPauseToolID(toolName))
+	}
+	fdb, err := forkdb.From(p.db)
+	if err != nil {
+		return chatHistoryResultRows{}, xerrors.Errorf("fork queries: %w", err)
+	}
+	ids, err := fdb.ChatHistoryResultRowsToOmit(ctx, forkdb.ChatHistoryResultRowsToOmitParams{
+		ChatID:  chatID,
+		ToolIds: toolIDs,
+	})
+	if err != nil {
+		return chatHistoryResultRows{}, xerrors.Errorf("find nested transcript results: %w", err)
+	}
+	if ids == nil {
+		ids = []int64{}
+	}
+	set := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		set[id] = struct{}{}
+	}
+	return chatHistoryResultRows{ids: ids, set: set, toolNames: toolNames}, nil
+}
+
 // runChatHistory runs one chat_history action on chat. The returned error is
 // the text the model sees.
 func (p *Server) runChatHistory(ctx context.Context, chat database.Chat, args chatHistoryArgs) (any, error) {
@@ -169,6 +205,11 @@ func (p *Server) runChatHistory(ctx context.Context, chat database.Chat, args ch
 	default:
 		return nil, xerrors.Errorf("unknown action %q: use list_windows, list_items, search or read_item", historyEcho(args.Action))
 	}
+	readerToolNames := []string{readChatTranscriptToolName, chatHistoryToolName}
+	leftOut, err := p.chatHistoryResultRows(ctx, chat.ID, readerToolNames)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := fdb.ListChatHistoryRows(ctx, chat.ID)
 	if err != nil {
 		return nil, xerrors.Errorf("read chat history: %w", err)
@@ -178,11 +219,11 @@ func (p *Server) runChatHistory(ctx context.Context, chat database.Chat, args ch
 	case "list_windows":
 		return fitHistoryWindows(windows)
 	case "list_items":
-		return p.listHistoryItems(ctx, chat, windows, args)
+		return p.listHistoryItems(ctx, chat, windows, args, leftOut)
 	case "search":
-		return searchChatHistory(ctx, fdb, chat, windows, args)
+		return searchChatHistory(ctx, fdb, chat, windows, args, leftOut)
 	default:
-		return p.readHistoryItem(ctx, chat, windows, args)
+		return p.readHistoryItem(ctx, chat, windows, args, leftOut)
 	}
 }
 
@@ -286,7 +327,7 @@ func historyWindowOf(windows []chatHistoryWindow, id int64) string {
 	return ""
 }
 
-func (p *Server) listHistoryItems(ctx context.Context, chat database.Chat, windows []chatHistoryWindow, args chatHistoryArgs) (chatHistoryItemsResult, error) {
+func (p *Server) listHistoryItems(ctx context.Context, chat database.Chat, windows []chatHistoryWindow, args chatHistoryArgs, leftOut chatHistoryResultRows) (chatHistoryItemsResult, error) {
 	if args.Window == "" {
 		return chatHistoryItemsResult{}, xerrors.New("list_items needs a window, such as w:1")
 	}
@@ -321,7 +362,7 @@ func (p *Server) listHistoryItems(ctx context.Context, chat database.Chat, windo
 				return result, nil
 			}
 			scanned++
-			if message, ok := historyMessage(row); ok {
+			if message, ok := historyMessage(row, leftOut.toolNames, leftOut.set); ok {
 				item := chatHistoryItem{
 					ID:        message.ID,
 					Role:      message.Role,
@@ -356,11 +397,11 @@ func (p *Server) listHistoryItems(ctx context.Context, chat database.Chat, windo
 
 // historyMessage converts row with the transcript rules, and skips the
 // compressed rows of a boundary.
-func historyMessage(row database.ChatMessage) (chatTranscriptMessage, bool) {
+func historyMessage(row database.ChatMessage, skippedToolNames []string, leftOut map[int64]struct{}) (chatTranscriptMessage, bool) {
 	if row.Compressed {
 		return chatTranscriptMessage{}, false
 	}
-	return transcriptMessage(row, nil, nil, 0, true)
+	return transcriptMessage(row, nil, nil, 0, skippedToolNames, leftOut)
 }
 
 // historyPreview describes parts in one line of at most
@@ -391,7 +432,7 @@ func historyPreview(parts []codersdk.ChatMessagePart) string {
 	return strings.ToValidUTF8(preview[:historyPreviewBytes-3], "") + "..."
 }
 
-func searchChatHistory(ctx context.Context, fdb forkdb.Store, chat database.Chat, windows []chatHistoryWindow, args chatHistoryArgs) (chatHistorySearchResult, error) {
+func searchChatHistory(ctx context.Context, fdb forkdb.Store, chat database.Chat, windows []chatHistoryWindow, args chatHistoryArgs, leftOut chatHistoryResultRows) (chatHistorySearchResult, error) {
 	if len(args.Query) < minHistoryQueryBytes || len(args.Query) > maxHistoryQueryBytes {
 		return chatHistorySearchResult{}, xerrors.Errorf("query must be %d to %d bytes", minHistoryQueryBytes, maxHistoryQueryBytes)
 	}
@@ -418,6 +459,7 @@ func searchChatHistory(ctx context.Context, fdb forkdb.Store, chat database.Chat
 		ChatID:     chat.ID,
 		AfterID:    after,
 		BeforeID:   before,
+		LeftOutIds: leftOut.ids,
 		Needle:     jsonQuery,
 		LimitCount: maxHistoryMatches,
 	})
@@ -435,7 +477,7 @@ func searchChatHistory(ctx context.Context, fdb forkdb.Store, chat database.Chat
 			Content:        row.Content,
 			ContentVersion: row.ContentVersion,
 			Visibility:     database.ChatMessageVisibilityBoth,
-		}, nil, nil, 0, true)
+		}, nil, nil, 0, leftOut.toolNames, leftOut.set)
 		// The SQL match also hits JSON keys and parts the transcript
 		// drops, so a row counts only when a part it shows matches.
 		if ok {
@@ -529,7 +571,7 @@ func historySnippet(text string, index, length int) string {
 	return snippet
 }
 
-func (p *Server) readHistoryItem(ctx context.Context, chat database.Chat, windows []chatHistoryWindow, args chatHistoryArgs) (any, error) {
+func (p *Server) readHistoryItem(ctx context.Context, chat database.Chat, windows []chatHistoryWindow, args chatHistoryArgs, leftOut chatHistoryResultRows) (any, error) {
 	if args.ID <= 0 {
 		return nil, xerrors.New("read_item needs the id of a message")
 	}
@@ -543,7 +585,7 @@ func (p *Server) readHistoryItem(ctx context.Context, chat database.Chat, window
 	if err != nil {
 		return nil, xerrors.Errorf("read chat message: %w", err)
 	}
-	message, ok := historyMessage(row)
+	message, ok := historyMessage(row, leftOut.toolNames, leftOut.set)
 	if !ok {
 		return nil, xerrors.Errorf("message %d has no readable content", args.ID)
 	}

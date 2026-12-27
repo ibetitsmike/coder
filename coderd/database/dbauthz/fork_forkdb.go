@@ -1125,6 +1125,14 @@ func (f *forkQuerier) ListChatFamilyMembers(ctx context.Context, arg forkdb.List
 	return f.db.ListChatFamilyMembers(ctx, arg)
 }
 
+// ChatHistoryResultRowsToOmit authorizes through the owning chat.
+func (f *forkQuerier) ChatHistoryResultRowsToOmit(ctx context.Context, arg forkdb.ChatHistoryResultRowsToOmitParams) ([]int64, error) {
+	if err := f.authorizeChat(ctx, policy.ActionRead, arg.ChatID); err != nil {
+		return nil, err
+	}
+	return f.db.ChatHistoryResultRowsToOmit(ctx, arg)
+}
+
 // ListChatHistoryRows authorizes through the chat, like
 // GetChatMessagesByChatID.
 func (f *forkQuerier) ListChatHistoryRows(ctx context.Context, chatID uuid.UUID) ([]forkdb.ListChatHistoryRowsRow, error) {

@@ -637,6 +637,11 @@ func (f forkQueryMetricsStore) PurgeChatNestedCallPayloads(ctx context.Context, 
 	return f.s.PurgeChatNestedCallPayloads(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) ChatHistoryResultRowsToOmit(ctx context.Context, arg forkdb.ChatHistoryResultRowsToOmitParams) ([]int64, error) {
+	defer f.observe(ctx, "ChatHistoryResultRowsToOmit", time.Now())
+	return f.s.ChatHistoryResultRowsToOmit(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) ListChatHistoryRows(ctx context.Context, chatID uuid.UUID) ([]forkdb.ListChatHistoryRowsRow, error) {
 	defer f.observe(ctx, "ListChatHistoryRows", time.Now())
 	return f.s.ListChatHistoryRows(ctx, chatID)
