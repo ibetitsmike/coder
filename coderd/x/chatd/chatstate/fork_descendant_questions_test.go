@@ -381,6 +381,25 @@ func TestRetireDescendantQuestion(t *testing.T) {
 			answeredBy: "message",
 		},
 		{
+			// One insert holds both messages. The first one closes the
+			// question, although the last one answers another call.
+			name:      "PlanModeMessageBeforeOtherAnswer",
+			state:     chatstate.StateR0,
+			questions: plan,
+			steps: []func(*testing.T, *testFixture, uuid.UUID){
+				func(t *testing.T, f *testFixture, chatID uuid.UUID) {
+					update(t, f, chatID, func(tx *chatstate.Tx, _ database.Store, _ *chatstate.ChatSnapshot) error {
+						_, err := tx.CommitStep(chatstate.CommitStepInput{Messages: []chatstate.Message{
+							userTextMessage("use postgres", f.User.ID, f.Model.ID),
+							userTextMessage(answer("call-other"), f.User.ID, f.Model.ID),
+						}})
+						return err
+					})
+				},
+			},
+			answeredBy: "message",
+		},
+		{
 			name:      "DescendantOtherAnswer",
 			state:     chatstate.StateW,
 			questions: plain,

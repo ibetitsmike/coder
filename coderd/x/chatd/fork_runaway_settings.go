@@ -28,8 +28,9 @@ func EffectiveRunawaySettings(row forkdb.ChatOrganizationRunawaySetting) codersd
 		MaxWorkspacesPerRootChat: 10,
 		MaxWorkspacesPerUser:     20,
 	}
-	if row.Mode.String == string(codersdk.ForkRunawayModeOff) {
-		settings.Mode = codersdk.ForkRunawayModeOff
+	switch mode := codersdk.ForkRunawayMode(row.Mode.String); mode {
+	case codersdk.ForkRunawayModeOff, runawayModePause:
+		settings.Mode = mode
 	}
 	settings.SameResultHint, settings.SameResultPause = runawayThreshold(row.SameResultHint, row.SameResultPause, 15, 30)
 	settings.SameFailureHint, settings.SameFailurePause = runawayThreshold(row.SameFailureHint, row.SameFailurePause, 10, 20)

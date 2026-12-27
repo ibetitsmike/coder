@@ -56,6 +56,10 @@ func (s *taskStarter) syncForkContext(
 	if err != nil || synced.Chat.ID != uuid.Nil {
 		return synced, nil, err
 	}
+	synced, err = s.syncRunawayHint(ctx, machine, input, chat, history)
+	if err != nil || synced.Chat.ID != uuid.Nil {
+		return synced, nil, err
+	}
 	// One load feeds the todo snapshot, the pinned skills, the chat scratch,
 	// the recall and the token budget checks, and the turn environment that
 	// builds this step's prompt.

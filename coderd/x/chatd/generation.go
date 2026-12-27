@@ -725,6 +725,10 @@ func (s *taskStarter) runGenerationStep(
 		cleanup()
 		return input, false, s.finishGenerationTurn(ctx, machine, input, generationAttemptNotRequired)
 	case generationActionGenerateAssistant:
+		if paused, err := s.pauseRunaway(ctx, machine, input); paused || err != nil {
+			cleanup()
+			return input, false, err
+		}
 		ctx = s.server.forkWithPendingSchemaNotice(ctx, prepared)
 		actionErr = s.generateAssistant(ctx, machine, input, prepared)
 	case generationActionExecuteLocalTools:

@@ -399,6 +399,17 @@ describe("deriveAskUserQuestionState", () => {
 		expect(blockingState.isLatestAnswered).toBe(true);
 	});
 
+	it("records no answer for a blocking question that a compaction closed", () => {
+		const state = derive([
+			...questionStep("blocking-call"),
+			...boundaryStep("chat_summarized"),
+			userMessage("Go on."),
+		]);
+
+		expect(state.isLatestAnswered).toBe(true);
+		expect(responseTo(state, "blocking-call")).toBeUndefined();
+	});
+
 	it("keeps a question open that the agent asks after a context boundary", () => {
 		const boundaries = [
 			...boundaryStep("chat_cleared"),
