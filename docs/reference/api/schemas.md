@@ -2877,7 +2877,7 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 | `diff_status`           | [codersdk.ChatDiffStatus](#codersdkchatdiffstatus)              | false    |              | The primary pull request. It is the ref with the most recent git report.                                                                                                                                                                                                                                    |
 | `diff_statuses`         | array of [codersdk.ChatDiffStatus](#codersdkchatdiffstatus)     | false    |              | Lists every ref the chat tracks. The order is stable and follows the first report of each ref. `diff_status` marks the primary.                                                                                                                                                                             |
 | `files`                 | array of [codersdk.ChatFileMetadata](#codersdkchatfilemetadata) | false    |              |                                                                                                                                                                                                                                                                                                             |
-| `fork_activity`         | [codersdk.ForkChatActivity](#codersdkforkchatactivity)          | false    |              | Fork activity is the work below this chat that is not done. Absent means not known, as always without the fork-chat-activity experiment.                                                                                                                                                                    |
+| `fork_activity`         | [codersdk.ForkChatActivity](#codersdkforkchatactivity)          | false    |              | Fork activity is the work below this chat that is not done. Absent means not known, as after a failed read and in every watch event: it must not clear a value that the client has. Zero counts mean that nothing is left.                                                                                  |
 | `has_unread`            | boolean                                                         | false    |              | True when assistant messages exist beyond the owner's read cursor, which updates on stream connect and disconnect and via UpdateChatRequest.Read.                                                                                                                                                           |
 | `id`                    | string                                                          | false    |              |                                                                                                                                                                                                                                                                                                             |
 | `inline_mcp_servers`    | array of [codersdk.InlineMCPServer](#codersdkinlinemcpserver)   | false    |              | Lists the inline MCP servers declared on the chat, without headers. Only the single-chat GET sets it. Experimental.                                                                                                                                                                                         |
@@ -7495,6 +7495,18 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
     "workspace_id": "0967198e-ec7b-4c6b-b4d3-f71244cadbe9"
   },
   "fork_change": {
+    "activity": [
+      {
+        "activity": {
+          "active_subagents": 2,
+          "background_commands": 1,
+          "unanswered_questions": 0,
+          "working": true
+        },
+        "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86"
+      }
+    ],
+    "activity_read_at": "2019-08-24T14:15:22Z",
     "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86",
     "facets": [
       "questions"
@@ -7541,6 +7553,18 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 ```json
 {
+  "activity": [
+    {
+      "activity": {
+        "active_subagents": 2,
+        "background_commands": 1,
+        "unanswered_questions": 0,
+        "working": true
+      },
+      "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86"
+    }
+  ],
+  "activity_read_at": "2019-08-24T14:15:22Z",
   "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86",
   "facets": [
     "questions"
@@ -7552,12 +7576,14 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 ### Properties
 
-| Name              | Type                                                                | Required | Restrictions | Description                                                                                                      |
-|-------------------|---------------------------------------------------------------------|----------|--------------|------------------------------------------------------------------------------------------------------------------|
-| `chat_id`         | string                                                              | false    |              | Chat ID is the chat whose state changed: the chat that asked the question, owns the wake-up or ran the workflow. |
-| `facets`          | array of [codersdk.ChatWatchForkFacet](#codersdkchatwatchforkfacet) | false    |              |                                                                                                                  |
-| `root_chat_id`    | string                                                              | false    |              | Root chat ID is the root of ChatID's family, ChatID itself for a root.                                           |
-| `workflow_run_id` | string                                                              | false    |              | Workflow run ID is set for the workflow facets.                                                                  |
+| Name               | Type                                                                        | Required | Restrictions | Description                                                                                                                                                            |
+|--------------------|-----------------------------------------------------------------------------|----------|--------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `activity`         | array of [codersdk.ForkChatActivityUpdate](#codersdkforkchatactivityupdate) | false    |              | Activity is set for the activity facet: the values of the chats that changed and of their ancestors. A chat that it does not name keeps the value that the client has. |
+| `activity_read_at` | string                                                                      | false    |              | Activity read at is when the values of Activity were read. Events can arrive out of order, so keep for each chat the value with the latest time and drop an older one. |
+| `chat_id`          | string                                                                      | false    |              | Chat ID is the chat whose state changed: the chat that asked the question, owns the wake-up or ran the workflow.                                                       |
+| `facets`           | array of [codersdk.ChatWatchForkFacet](#codersdkchatwatchforkfacet)         | false    |              |                                                                                                                                                                        |
+| `root_chat_id`     | string                                                                      | false    |              | Root chat ID is the root of ChatID's family, ChatID itself for a root.                                                                                                 |
+| `workflow_run_id`  | string                                                                      | false    |              | Workflow run ID is set for the workflow facets.                                                                                                                        |
 
 ## codersdk.ChatWatchForkFacet
 
@@ -7569,9 +7595,9 @@ AuthorizationObject can represent a "set" of objects, such as: all workspaces in
 
 #### Enumerated Values
 
-| Value(s)                                             |
-|------------------------------------------------------|
-| `questions`, `wakeups`, `workflow_logs`, `workflows` |
+| Value(s)                                                         |
+|------------------------------------------------------------------|
+| `activity`, `questions`, `wakeups`, `workflow_logs`, `workflows` |
 
 ## codersdk.ChatWorkspaceChoice
 
@@ -12170,6 +12196,27 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 | `background_commands`  | integer | false    |              | Background commands counts the running commands of this chat that it waits for with wait_for_events.                                                                                                         |
 | `unanswered_questions` | integer | false    |              | Unanswered questions counts the unarchived descendants that wait for the user's answer. An idle one is not an active subagent.                                                                               |
 | `working`              | boolean | false    |              | Working is true while a descendant is running or interrupting, or this chat or a descendant waits for a running command.                                                                                     |
+
+## codersdk.ForkChatActivityUpdate
+
+```json
+{
+  "activity": {
+    "active_subagents": 2,
+    "background_commands": 1,
+    "unanswered_questions": 0,
+    "working": true
+  },
+  "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86"
+}
+```
+
+### Properties
+
+| Name       | Type                                                   | Required | Restrictions | Description |
+|------------|--------------------------------------------------------|----------|--------------|-------------|
+| `activity` | [codersdk.ForkChatActivity](#codersdkforkchatactivity) | false    |              |             |
+| `chat_id`  | string                                                 | false    |              |             |
 
 ## codersdk.ForkChatConfig
 

@@ -244,6 +244,14 @@ type Querier interface {
 	// that was archived before its own workspace was ready: its spawn failed. A
 	// chat that exists is not refused. Another run of its call created it.
 	GetChatCreationLimitHit(ctx context.Context, arg GetChatCreationLimitHitParams) (GetChatCreationLimitHitRow, error)
+	// Returns the family of @chat_id, its root first, with the columns of
+	// GetChatActivityByChatIDs for each chat, in one snapshot. It holds only chats
+	// of the root's owner, and a chat of another owner or an archived chat hides
+	// the chats below it. read_at is now(), which Postgres sets before it takes
+	// the snapshot; statement_timestamp() can come after. So outside a
+	// transaction, a read that starts after the commit of a change has a later
+	// read_at than every read that missed it.
+	GetChatFamilyActivity(ctx context.Context, chatID uuid.UUID) ([]GetChatFamilyActivityRow, error)
 	GetChatFamilyMessageRecipient(ctx context.Context, arg GetChatFamilyMessageRecipientParams) (uuid.UUID, error)
 	// Returns what describes a chat file. octet_length reads the stored length,
 	// not the content.

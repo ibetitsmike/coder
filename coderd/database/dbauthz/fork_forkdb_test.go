@@ -156,6 +156,11 @@ func TestForkQuerier(t *testing.T) {
 			fdb.EXPECT().GetChatActivityByChatIDs(gomock.Any(), ids).Return(rows, nil).AnyTimes()
 			check.Args(ids).Asserts(rbac.ResourceSystem, policy.ActionRead).Returns(rows)
 		},
+		"GetChatFamilyActivity": func(t *testing.T, _ *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+			rows := []forkdb.GetChatFamilyActivityRow{testutil.Fake(t, faker, forkdb.GetChatFamilyActivityRow{})}
+			fdb.EXPECT().GetChatFamilyActivity(gomock.Any(), rows[0].ChatID).Return(rows, nil).AnyTimes()
+			check.Args(rows[0].ChatID).Asserts(rbac.ResourceSystem, policy.ActionRead).Returns(rows)
+		},
 		"GetChatSubagentsByParentChatID": func(t *testing.T, db *dbmock.MockStore, fdb *forkdbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 			chat := testutil.Fake(t, faker, database.Chat{})
 			subs := []forkdb.ChatSubagent{testutil.Fake(t, faker, forkdb.ChatSubagent{})}

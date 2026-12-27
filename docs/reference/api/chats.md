@@ -327,7 +327,7 @@ Status Code **200**
 | `»» organization_id`       | string(uuid)                                                                       | false    |              |                                                                                                                                                                                                                                                                                                             |
 | `»» owner_id`              | string(uuid)                                                                       | false    |              |                                                                                                                                                                                                                                                                                                             |
 | `»» size_bytes`            | integer                                                                            | false    |              |                                                                                                                                                                                                                                                                                                             |
-| `» fork_activity`          | [codersdk.ForkChatActivity](schemas.md#codersdkforkchatactivity)                   | false    |              | Fork activity is the work below this chat that is not done. Absent means not known, as always without the fork-chat-activity experiment.                                                                                                                                                                    |
+| `» fork_activity`          | [codersdk.ForkChatActivity](schemas.md#codersdkforkchatactivity)                   | false    |              | Fork activity is the work below this chat that is not done. Absent means not known, as after a failed read and in every watch event: it must not clear a value that the client has. Zero counts mean that nothing is left.                                                                                  |
 | `»» active_subagents`      | integer                                                                            | false    |              | Active subagents counts the unarchived descendants, at any depth, that are running, interrupting, requires_action or paused, or idle while they wait for an event, such as the exit of a background command.                                                                                                |
 | `»» background_commands`   | integer                                                                            | false    |              | Background commands counts the running commands of this chat that it waits for with wait_for_events.                                                                                                                                                                                                        |
 | `»» unanswered_questions`  | integer                                                                            | false    |              | Unanswered questions counts the unarchived descendants that wait for the user's answer. An idle one is not an active subagent.                                                                                                                                                                              |
@@ -2720,6 +2720,18 @@ Upgrades to a WebSocket and sends one event per message. The server closes the c
     "workspace_id": "0967198e-ec7b-4c6b-b4d3-f71244cadbe9"
   },
   "fork_change": {
+    "activity": [
+      {
+        "activity": {
+          "active_subagents": 2,
+          "background_commands": 1,
+          "unanswered_questions": 0,
+          "working": true
+        },
+        "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86"
+      }
+    ],
+    "activity_read_at": "2019-08-24T14:15:22Z",
     "chat_id": "efc9fe20-a1e5-4a8c-9c48-f1b30c1e4f86",
     "facets": [
       "questions"
