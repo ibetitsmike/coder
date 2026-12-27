@@ -79,6 +79,20 @@ func (f *forkQuerier) InsertChatWorkspaceCreation(ctx context.Context, arg forkd
 	return f.db.InsertChatWorkspaceCreation(ctx, arg)
 }
 
+func (f *forkQuerier) InsertChatSafetyPause(ctx context.Context, arg forkdb.InsertChatSafetyPauseParams) error {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return err
+	}
+	return f.db.InsertChatSafetyPause(ctx, arg)
+}
+
+func (f *forkQuerier) EndChatSafetyPause(ctx context.Context, arg forkdb.EndChatSafetyPauseParams) error {
+	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
+		return err
+	}
+	return f.db.EndChatSafetyPause(ctx, arg)
+}
+
 func (f *forkQuerier) CancelChatWakeupsByChatID(ctx context.Context, arg forkdb.CancelChatWakeupsByChatIDParams) ([]forkdb.ChatWakeup, error) {
 	if err := f.authorizeChat(ctx, policy.ActionUpdate, arg.ChatID); err != nil {
 		return nil, err

@@ -3127,6 +3127,9 @@ func chatUpdateError(err error, message string) error {
 }
 
 func chatInvalidStateError(err error) error {
+	if pausedErr := forkSafetyPauseError(err); pausedErr != nil {
+		return pausedErr
+	}
 	if !errors.Is(err, chatstate.ErrInvalidState) {
 		return nil
 	}
@@ -3197,6 +3200,7 @@ func writeCommonChatMutationError(ctx context.Context, rw http.ResponseWriter, e
 func (api *API) postChatMessages(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	apiKey := httpmw.APIKey(r)
+	ctx = chatd.ForkWithSenderKey(ctx, apiKey)
 	chat := httpmw.ChatParam(r)
 
 	if maybeWriteChatError(ctx, rw, api.checkSendChatMessage(ctx, apiKey.UserID, chat)) {
@@ -3402,7 +3406,7 @@ func (api *API) sendChatMessage(
 		)
 	}
 
-	response := codersdk.CreateChatMessageResponse{Queued: sendResult.Queued}
+	response := codersdk.CreateChatMessageResponse{Queued: sendResult.Queued, Warnings: sendResult.ForkWarnings}
 	if sendResult.Queued {
 		if sendResult.QueuedMessage != nil {
 			response.QueuedMessage = new(db2sdk.ChatQueuedMessage(*sendResult.QueuedMessage))
@@ -3496,6 +3500,7 @@ func (api *API) sendChatMessageError(err error) error {
 func (api *API) patchChatMessage(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	apiKey := httpmw.APIKey(r)
+	ctx = chatd.ForkWithSenderKey(ctx, apiKey)
 	chat := httpmw.ChatParam(r)
 
 	if !api.requireChatDaemon(ctx, rw) {
@@ -3749,6 +3754,7 @@ func (api *API) deleteChatQueuedMessage(rw http.ResponseWriter, r *http.Request)
 func (api *API) promoteChatQueuedMessage(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	apiKey := httpmw.APIKey(r)
+	ctx = chatd.ForkWithSenderKey(ctx, apiKey)
 	chat := httpmw.ChatParam(r)
 	chatID := chat.ID
 
@@ -4383,6 +4389,7 @@ func (api *API) compactChat(rw http.ResponseWriter, r *http.Request) {
 func (api *API) clearChat(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	apiKey := httpmw.APIKey(r)
+	ctx = chatd.ForkWithSenderKey(ctx, apiKey)
 	chat := httpmw.ChatParam(r)
 	chatID := chat.ID
 	logger := api.Logger.Named("chat_clear").With(slog.F("chat_id", chatID))

@@ -119,6 +119,7 @@ func (api *API) getChatDescendantQuestions(rw http.ResponseWriter, r *http.Reque
 func (api *API) postChatSecretAnswer(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	apiKey := httpmw.APIKey(r)
+	ctx = chatd.ForkWithSenderKey(ctx, apiKey)
 	chat := httpmw.ChatParam(r)
 
 	if maybeWriteChatError(ctx, rw, api.checkSendChatMessage(ctx, apiKey.UserID, chat)) {
