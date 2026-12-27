@@ -8596,43 +8596,47 @@ export interface ForkEnabledPluginPack {
 export interface ForkOrganizationRunawaySettings {
 	readonly mode?: ForkRunawayMode;
 	/**
-	 * SameResultHint and SameResultPause count the same command with the same result.
+	 * SameResultHint and SameResultPause count the same command with the
+	 * same result.
 	 */
 	readonly same_result_hint?: number;
 	readonly same_result_pause?: number;
 	/**
-	 * SameFailureHint and SameFailurePause count the same command with the same failure.
+	 * SameFailureHint and SameFailurePause count the same command with
+	 * the same failure.
 	 */
 	readonly same_failure_hint?: number;
 	readonly same_failure_pause?: number;
 	/**
-	 * SameFailureSlowHint and SameFailureSlowPause count the same failure of a call of 20 seconds or more.
+	 * SameFailureSlowHint and SameFailureSlowPause count the same failure
+	 * of a call of 20 seconds or more.
 	 */
 	readonly same_failure_slow_hint?: number;
 	readonly same_failure_slow_pause?: number;
 	/**
-	 * NoNewCommandHint and NoNewCommandPause count fast calls without a new command.
+	 * NoNewCommandHint and NoNewCommandPause count fast calls without a
+	 * new command.
 	 */
 	readonly no_new_command_hint?: number;
 	readonly no_new_command_pause?: number;
 	/**
-	 * MaxChatsPerRootChat is how many chats that the agents of one
-	 * root chat may create in an hour.
+	 * MaxChatsPerRootChat is how many chats the agents of one root chat may
+	 * create in an hour.
 	 */
 	readonly max_chats_per_root_chat?: number;
 	/**
-	 * MaxChatsPerUser is how many chats that the agents and
-	 * automations of one user may create in an hour.
+	 * MaxChatsPerUser is how many chats the agents and automations of one user
+	 * may create in an hour.
 	 */
 	readonly max_chats_per_user?: number;
 	/**
-	 * MaxWorkspacesPerRootChat is how many workspaces that the
-	 * agents of one root chat may create in an hour.
+	 * MaxWorkspacesPerRootChat is how many workspaces the agents of one root
+	 * chat may create in an hour.
 	 */
 	readonly max_workspaces_per_root_chat?: number;
 	/**
-	 * MaxWorkspacesPerUser is how many workspaces that the agents
-	 * and automations of one user may create in an hour.
+	 * MaxWorkspacesPerUser is how many workspaces the agents and automations
+	 * of one user may create in an hour.
 	 */
 	readonly max_workspaces_per_user?: number;
 }

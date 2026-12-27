@@ -34950,28 +34950,28 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "max_chats_per_root_chat": {
-                    "description": "MaxChatsPerRootChat is how many chats that the agents of one\nroot chat may create in an hour.",
+                    "description": "MaxChatsPerRootChat is how many chats the agents of one root chat may\ncreate in an hour.",
                     "type": "integer",
                     "maximum": 10000,
                     "minimum": 1,
                     "example": 100
                 },
                 "max_chats_per_user": {
-                    "description": "MaxChatsPerUser is how many chats that the agents and\nautomations of one user may create in an hour.",
+                    "description": "MaxChatsPerUser is how many chats the agents and automations of one user\nmay create in an hour.",
                     "type": "integer",
                     "maximum": 10000,
                     "minimum": 1,
                     "example": 200
                 },
                 "max_workspaces_per_root_chat": {
-                    "description": "MaxWorkspacesPerRootChat is how many workspaces that the\nagents of one root chat may create in an hour.",
+                    "description": "MaxWorkspacesPerRootChat is how many workspaces the agents of one root\nchat may create in an hour.",
                     "type": "integer",
                     "maximum": 10000,
                     "minimum": 1,
                     "example": 10
                 },
                 "max_workspaces_per_user": {
-                    "description": "MaxWorkspacesPerUser is how many workspaces that the agents\nand automations of one user may create in an hour.",
+                    "description": "MaxWorkspacesPerUser is how many workspaces the agents and automations\nof one user may create in an hour.",
                     "type": "integer",
                     "maximum": 10000,
                     "minimum": 1,
@@ -34990,7 +34990,7 @@ const docTemplate = `{
                     "example": "observe"
                 },
                 "no_new_command_hint": {
-                    "description": "NoNewCommandHint and NoNewCommandPause count fast calls without a new command.",
+                    "description": "NoNewCommandHint and NoNewCommandPause count fast calls without a\nnew command.",
                     "type": "integer",
                     "maximum": 199,
                     "minimum": 2,
@@ -35003,7 +35003,7 @@ const docTemplate = `{
                     "example": 100
                 },
                 "same_failure_hint": {
-                    "description": "SameFailureHint and SameFailurePause count the same command with the same failure.",
+                    "description": "SameFailureHint and SameFailurePause count the same command with\nthe same failure.",
                     "type": "integer",
                     "maximum": 199,
                     "minimum": 2,
@@ -35016,7 +35016,7 @@ const docTemplate = `{
                     "example": 20
                 },
                 "same_failure_slow_hint": {
-                    "description": "SameFailureSlowHint and SameFailureSlowPause count the same failure of a call of 20 seconds or more.",
+                    "description": "SameFailureSlowHint and SameFailureSlowPause count the same failure\nof a call of 20 seconds or more.",
                     "type": "integer",
                     "maximum": 199,
                     "minimum": 2,
@@ -35029,7 +35029,7 @@ const docTemplate = `{
                     "example": 60
                 },
                 "same_result_hint": {
-                    "description": "SameResultHint and SameResultPause count the same command with the same result.",
+                    "description": "SameResultHint and SameResultPause count the same command with the\nsame result.",
                     "type": "integer",
                     "maximum": 199,
                     "minimum": 2,

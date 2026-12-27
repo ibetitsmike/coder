@@ -42,29 +42,33 @@ const (
 // the hint, or the hint down to one below the pause.
 type ForkOrganizationRunawaySettings struct {
 	Mode *ForkRunawayMode `json:"mode,omitempty" enums:"off,observe" example:"observe"`
-	// SameResultHint and SameResultPause count the same command with the same result.
+	// SameResultHint and SameResultPause count the same command with the
+	// same result.
 	SameResultHint  *int32 `json:"same_result_hint,omitempty" minimum:"2" maximum:"199" example:"15"`
 	SameResultPause *int32 `json:"same_result_pause,omitempty" minimum:"3" maximum:"200" example:"30"`
-	// SameFailureHint and SameFailurePause count the same command with the same failure.
+	// SameFailureHint and SameFailurePause count the same command with
+	// the same failure.
 	SameFailureHint  *int32 `json:"same_failure_hint,omitempty" minimum:"2" maximum:"199" example:"10"`
 	SameFailurePause *int32 `json:"same_failure_pause,omitempty" minimum:"3" maximum:"200" example:"20"`
-	// SameFailureSlowHint and SameFailureSlowPause count the same failure of a call of 20 seconds or more.
+	// SameFailureSlowHint and SameFailureSlowPause count the same failure
+	// of a call of 20 seconds or more.
 	SameFailureSlowHint  *int32 `json:"same_failure_slow_hint,omitempty" minimum:"2" maximum:"199" example:"30"`
 	SameFailureSlowPause *int32 `json:"same_failure_slow_pause,omitempty" minimum:"3" maximum:"200" example:"60"`
-	// NoNewCommandHint and NoNewCommandPause count fast calls without a new command.
+	// NoNewCommandHint and NoNewCommandPause count fast calls without a
+	// new command.
 	NoNewCommandHint  *int32 `json:"no_new_command_hint,omitempty" minimum:"2" maximum:"199" example:"50"`
 	NoNewCommandPause *int32 `json:"no_new_command_pause,omitempty" minimum:"3" maximum:"200" example:"100"`
-	// MaxChatsPerRootChat is how many chats that the agents of one
-	// root chat may create in an hour.
+	// MaxChatsPerRootChat is how many chats the agents of one root chat may
+	// create in an hour.
 	MaxChatsPerRootChat *int32 `json:"max_chats_per_root_chat,omitempty" minimum:"1" maximum:"10000" example:"100"`
-	// MaxChatsPerUser is how many chats that the agents and
-	// automations of one user may create in an hour.
+	// MaxChatsPerUser is how many chats the agents and automations of one user
+	// may create in an hour.
 	MaxChatsPerUser *int32 `json:"max_chats_per_user,omitempty" minimum:"1" maximum:"10000" example:"200"`
-	// MaxWorkspacesPerRootChat is how many workspaces that the
-	// agents of one root chat may create in an hour.
+	// MaxWorkspacesPerRootChat is how many workspaces the agents of one root
+	// chat may create in an hour.
 	MaxWorkspacesPerRootChat *int32 `json:"max_workspaces_per_root_chat,omitempty" minimum:"1" maximum:"10000" example:"10"`
-	// MaxWorkspacesPerUser is how many workspaces that the agents
-	// and automations of one user may create in an hour.
+	// MaxWorkspacesPerUser is how many workspaces the agents and automations
+	// of one user may create in an hour.
 	MaxWorkspacesPerUser *int32 `json:"max_workspaces_per_user,omitempty" minimum:"1" maximum:"10000" example:"20"`
 }
 

@@ -12438,21 +12438,21 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 
 ### Properties
 
-| Name                           | Type                                                 | Required | Restrictions | Description                                                                                                       |
-|--------------------------------|------------------------------------------------------|----------|--------------|-------------------------------------------------------------------------------------------------------------------|
-| `max_chats_per_root_chat`      | integer                                              | false    |              | Max chats per root chat is how many chats that the agents of one root chat may create in an hour.                 |
-| `max_chats_per_user`           | integer                                              | false    |              | Max chats per user is how many chats that the agents and automations of one user may create in an hour.           |
-| `max_workspaces_per_root_chat` | integer                                              | false    |              | Max workspaces per root chat is how many workspaces that the agents of one root chat may create in an hour.       |
-| `max_workspaces_per_user`      | integer                                              | false    |              | Max workspaces per user is how many workspaces that the agents and automations of one user may create in an hour. |
-| `mode`                         | [codersdk.ForkRunawayMode](#codersdkforkrunawaymode) | false    |              |                                                                                                                   |
-| `no_new_command_hint`          | integer                                              | false    |              | No new command hint and NoNewCommandPause count fast calls without a new command.                                 |
-| `no_new_command_pause`         | integer                                              | false    |              |                                                                                                                   |
-| `same_failure_hint`            | integer                                              | false    |              | Same failure hint and SameFailurePause count the same command with the same failure.                              |
-| `same_failure_pause`           | integer                                              | false    |              |                                                                                                                   |
-| `same_failure_slow_hint`       | integer                                              | false    |              | Same failure slow hint and SameFailureSlowPause count the same failure of a call of 20 seconds or more.           |
-| `same_failure_slow_pause`      | integer                                              | false    |              |                                                                                                                   |
-| `same_result_hint`             | integer                                              | false    |              | Same result hint and SameResultPause count the same command with the same result.                                 |
-| `same_result_pause`            | integer                                              | false    |              |                                                                                                                   |
+| Name                           | Type                                                 | Required | Restrictions | Description                                                                                                  |
+|--------------------------------|------------------------------------------------------|----------|--------------|--------------------------------------------------------------------------------------------------------------|
+| `max_chats_per_root_chat`      | integer                                              | false    |              | Max chats per root chat is how many chats the agents of one root chat may create in an hour.                 |
+| `max_chats_per_user`           | integer                                              | false    |              | Max chats per user is how many chats the agents and automations of one user may create in an hour.           |
+| `max_workspaces_per_root_chat` | integer                                              | false    |              | Max workspaces per root chat is how many workspaces the agents of one root chat may create in an hour.       |
+| `max_workspaces_per_user`      | integer                                              | false    |              | Max workspaces per user is how many workspaces the agents and automations of one user may create in an hour. |
+| `mode`                         | [codersdk.ForkRunawayMode](#codersdkforkrunawaymode) | false    |              |                                                                                                              |
+| `no_new_command_hint`          | integer                                              | false    |              | No new command hint and NoNewCommandPause count fast calls without a new command.                            |
+| `no_new_command_pause`         | integer                                              | false    |              |                                                                                                              |
+| `same_failure_hint`            | integer                                              | false    |              | Same failure hint and SameFailurePause count the same command with the same failure.                         |
+| `same_failure_pause`           | integer                                              | false    |              |                                                                                                              |
+| `same_failure_slow_hint`       | integer                                              | false    |              | Same failure slow hint and SameFailureSlowPause count the same failure of a call of 20 seconds or more.      |
+| `same_failure_slow_pause`      | integer                                              | false    |              |                                                                                                              |
+| `same_result_hint`             | integer                                              | false    |              | Same result hint and SameResultPause count the same command with the same result.                            |
+| `same_result_pause`            | integer                                              | false    |              |                                                                                                              |
 
 #### Enumerated Values
 

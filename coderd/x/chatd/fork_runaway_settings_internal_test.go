@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/xerrors"
 
+	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/codersdk"
 )
@@ -166,5 +167,7 @@ func TestForkRunawaySettingsFailedRead(t *testing.T) {
 		f.step(t, h)
 	}
 	require.Equal(t, map[string]int{"same_result/would_hint": 1}, f.crossings("true"))
-	require.Len(t, f.sink.Entries(), 2, "one warning and one hint")
+	entries := f.sink.Entries()
+	require.Len(t, entries, 2, "one warning and one hint")
+	require.Equal(t, slog.LevelWarn, entries[0].Level)
 }

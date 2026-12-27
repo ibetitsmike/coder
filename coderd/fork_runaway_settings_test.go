@@ -94,8 +94,12 @@ func TestForkOrganizationRunawaySettings(t *testing.T) {
 	want.Effective.SameResultHint, want.Effective.SameResultPause = 40, 41
 	require.Equal(t, want, updated)
 
+	updated, err = orgAdmin.UpdateForkOrganizationRunawaySettings(ctx, orgID, codersdk.ForkOrganizationRunawaySettings{})
+	require.NoError(t, err)
+	require.Equal(t, unset, updated)
+
 	entries := forkAuditEntries(t, auditLog, orgID, "runaway_settings")
-	last := entries[len(entries)-1].Changes
+	last := entries[len(entries)-2].Changes
 	require.JSONEq(t, `2`, string(last["same_result_hint"].Old))
 	require.JSONEq(t, `40`, string(last["same_result_hint"].New))
 	require.JSONEq(t, `"off"`, string(last["mode"].Old))

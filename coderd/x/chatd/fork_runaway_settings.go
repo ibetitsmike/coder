@@ -55,16 +55,16 @@ func EffectiveRunawaySettings(row forkdb.ChatOrganizationRunawaySetting) codersd
 // wins over a default one, so when only one is stored, the default of the
 // other one moves to keep the hint below the pause. Defaults can change after
 // an organization stored its value.
-func runawayThreshold(storedHint, storedPause sql.NullInt32, hint, pause int32) (int32, int32) {
+func runawayThreshold(storedHint, storedPause sql.NullInt32, defaultHint, defaultPause int32) (hint, pause int32) {
 	switch {
 	case storedHint.Valid && storedPause.Valid:
 		return storedHint.Int32, storedPause.Int32
 	case storedHint.Valid:
-		return storedHint.Int32, max(pause, storedHint.Int32+1)
+		return storedHint.Int32, max(defaultPause, storedHint.Int32+1)
 	case storedPause.Valid:
-		return min(hint, storedPause.Int32-1), storedPause.Int32
+		return min(defaultHint, storedPause.Int32-1), storedPause.Int32
 	}
-	return hint, pause
+	return defaultHint, defaultPause
 }
 
 // organizationRunawaySettings returns the settings in force in the
