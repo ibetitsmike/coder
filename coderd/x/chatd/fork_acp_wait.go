@@ -89,7 +89,9 @@ func (p *Server) acpWaitMessage(ctx context.Context, chat database.Chat, launch 
 
 // acpLaunchDirectory is the directory that the session of launch runs in,
 // which the result does not name. A pre tool use hook can have changed it, so
-// the journal's record of the input goes before the stored call.
+// the stored call counts only when the journal knows that no hook rewrote it.
+// A rewritten input that the journal does not hold is an error, because a wait
+// on another directory looks for another session.
 func (p *Server) acpLaunchDirectory(ctx context.Context, chatID uuid.UUID, launch acpLaunchOutcome) (string, error) {
 	effective, err := forkclijournal.New(p.db, nil, 0).EffectiveInput(ctx, forkclitool.JournalKey{
 		RequestID: forkCLIControlRequestID(chatID, launch.messageID, launch.call.ToolCallID), ChatID: chatID,
@@ -97,8 +99,11 @@ func (p *Server) acpLaunchDirectory(ctx context.Context, chatID uuid.UUID, launc
 	if err != nil {
 		return "", xerrors.Errorf("read the input of the launch: %w", err)
 	}
-	input := effective.Input
-	if effective.State != forkclijournal.InputStored {
+	var input json.RawMessage
+	switch effective.State {
+	case forkclijournal.InputStored:
+		input = effective.Input
+	case forkclijournal.InputOriginal:
 		shell, err := forkCLIDecodeShellInput([]byte(launch.call.Input))
 		if err != nil {
 			return "", xerrors.Errorf("read the launch call: %w", err)
@@ -109,6 +114,10 @@ func (p *Server) acpLaunchDirectory(ctx context.Context, chatID uuid.UUID, launc
 			return "", xerrors.Errorf("read the launch command of %d words: %w", len(words), err)
 		}
 		input = json.RawMessage(words[2])
+	case forkclijournal.InputOversized:
+		return "", terminalGeneration(xerrors.Errorf("hook %q rewrote the input of the launch to %d bytes, which the journal does not hold", effective.RewrittenBy, effective.Bytes))
+	default:
+		return "", terminalGeneration(xerrors.Errorf("the journal no longer holds the input of the launch that hook %q rewrote", effective.RewrittenBy))
 	}
 	var args acpSpawnArgs
 	if err := json.Unmarshal(input, &args); err != nil {

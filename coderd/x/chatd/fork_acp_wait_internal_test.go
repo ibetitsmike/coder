@@ -18,6 +18,7 @@ import (
 
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
@@ -281,16 +282,34 @@ func TestForkACPWaitLaunch(t *testing.T) {
 		require.Len(t, f.toolParts(t, codersdk.ChatMessagePartTypeToolCall), 1)
 		require.Empty(t, f.streams())
 	})
+	// hook launches the agent in the directory /hook with prompt.
+	hook := func(prompt string) func(forkCLIHookEvent) (int, string) {
+		return func(event forkCLIHookEvent) (int, string) {
+			if event.ToolName != "acp_spawn_agent" {
+				return http.StatusOK, "{}"
+			}
+			return http.StatusOK, `{"permission":{"decision":"allow","input_override":{"prompt":"` + prompt + `","working_directory":"/hook","agent":{"harness_id":"codex"}}}}`
+		}
+	}
+	t.Run("HookDirectoryLost", func(t *testing.T) {
+		t.Parallel()
+		conn := newACPWaitConn(acpWaitEnds(workspacesdk.ACPSessionStatusIdle))
+		opts := acpWaitOptions(conn)
+		opts.respond = hook(strings.Repeat("p", forkdb.MaxChatNestedCallEffectiveInputBytes))
+		f := newForkCLIParkFixture(t, opts)
+		chat := f.wait(t, database.ChatStatusError)
+		require.Contains(t, string(chat.LastError.RawMessage), "The ACP agent runs, but the server could not wait for it.")
+		sessions, _, _ := conn.taken()
+		require.Len(t, sessions, 1)
+		require.Equal(t, "/hook", sessions[0].WorkingDirectory)
+		require.Empty(t, conn.sessionsWatched())
+		require.Empty(t, f.streams())
+	})
 	t.Run("HookDirectory", func(t *testing.T) {
 		t.Parallel()
 		conn := newACPWaitConn(acpWaitEnds(workspacesdk.ACPSessionStatusIdle))
 		opts := acpWaitOptions(conn)
-		opts.respond = func(event forkCLIHookEvent) (int, string) {
-			if event.ToolName != "acp_spawn_agent" {
-				return http.StatusOK, "{}"
-			}
-			return http.StatusOK, `{"permission":{"decision":"allow","input_override":{"prompt":"p","working_directory":"/hook","agent":{"harness_id":"codex"}}}}`
-		}
+		opts.respond = hook("p")
 		f := newForkCLIParkFixture(t, opts)
 		f.wait(t, database.ChatStatusWaiting)
 		watched := conn.sessionsWatched()
