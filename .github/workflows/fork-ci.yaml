@@ -77,10 +77,13 @@ jobs:
       # dbtestutil uses postgres:postgres@127.0.0.1:5432 when it answers.
       - name: Start Postgres
         run: ./.github/fork/start-postgres.sh
-      # The upstream test is flaky under fork-ci timing (#61); upstream CI covers it.
       # The 20m Go timeout avoids the default 10m limit on slow runner groups.
       - name: Chat and database packages
-        run: go test -count=1 -timeout 20m -skip '^TestRunnerManager_HeartbeatDoesNotReviveStaleLease$' ./coderd/x/... ./coderd/database/... ./enterprise/dbcrypt/...
+        run: |
+          set -euo pipefail
+          packages=$(go list ./coderd/x/... | grep -v -E '^github\.com/coder/coder/v2/coderd/x/chatd(/|$)')
+          mapfile -t packages <<<"$packages"
+          go test -count=1 -timeout 20m "${packages[@]}" ./coderd/database/... ./enterprise/dbcrypt/...
       # go test splits -run on top-level |, so the alternatives are grouped
       # for (?i) to apply to all of them (#286). The fork's own tests in these
       # packages run whatever they are named (#168).
@@ -92,6 +95,28 @@ jobs:
         run: go test -count=1 -run 'EndpointsDocumented|TestSwagger' ./coderd/coderdtest ./enterprise/coderd/coderdenttest
       - name: Check API docs for drift
         run: ./.github/fork/check-apidoc.sh
+
+  chatd-tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      # dbtestutil uses postgres:postgres@127.0.0.1:5432 when it answers.
+      - name: Start Postgres
+        run: ./.github/fork/start-postgres.sh
+      # The upstream test is flaky under fork-ci timing (#61); upstream CI covers it.
+      # The 20m Go timeout avoids the default 10m limit on slow runner groups.
+      - name: Chatd packages
+        run: go test -count=1 -timeout 20m -skip '^TestRunnerManager_HeartbeatDoesNotReviveStaleLease$' ./coderd/x/chatd/...
 
   agent-sdk:
     runs-on: ubuntu-latest

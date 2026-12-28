@@ -369,7 +369,8 @@ schedule registers stays active until the next hourly pass.
 |--------------|----------------------------------------------------------------------------------------------------------|
 | `graph`      | `chatdmig check`, the unit tests of this package and `scripts/check-scopes`.                             |
 | `schema`     | Upstream's migrations and the routed graph give the same schema, apart from the schema name. An upgrade from 634 (the first deployed version), from the split, or from a database without one fork node equals a fresh database. Fork nodes only add chatd objects and enum values. Lock timeouts, retries and the node options work on a real database. |
-| `chat-tests` | `./coderd/x/...`, `./coderd/database/...`, `./enterprise/dbcrypt/...`, the chat, skill, MCP, plugin and fork tests of `./coderd` and `./enterprise/coderd`, and the swagger annotation tests of `./coderd/coderdtest` and `./enterprise/coderd/coderdenttest`. |
+| `chat-tests` | `./coderd/x/...` apart from `./coderd/x/chatd/...`, `./coderd/database/...`, `./enterprise/dbcrypt/...`, the chat, skill, MCP, plugin and fork tests of `./coderd` and `./enterprise/coderd`, and the swagger annotation tests of `./coderd/coderdtest` and `./enterprise/coderd/coderdenttest`. |
+| `chatd-tests` | `./coderd/x/chatd/...`. |
 | `agent-sdk`  | `./agent/agentcontext/...`, `./agent/agentgit/...`, `./agent/x/agentmcp/...` and `./codersdk/`.          |
 | `fork-tests` | The fork tests of every other Go package.                                                                |
 | `site`       | `tsc`, `lint:oxlint` and `lint:design-system` of `site`, the unit tests of `site/src/pages/AgentsPage` and the fork's other unit test files. |
