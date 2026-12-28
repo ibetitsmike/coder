@@ -24,7 +24,7 @@ runs:
         set -euo pipefail
         go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
         sum_hash=$(sha256sum go.sum | awk '{ print $1 }')
-        prefix="go-${RUNNER_OS}-${RUNNER_ARCH}-${INPUT_JOB}-${go_version}"
+        prefix="go-${RUNNER_OS}-${RUNNER_ARCH}-${INPUT_JOB}-${go_version}-warm-measurement"
         {
           echo "key=${prefix}-${sum_hash}"
           echo "restore-key=${prefix}-"

@@ -2100,3 +2100,5 @@ func providerToolResultError(metadata fantasy.ProviderMetadata) error {
 	}
 	return nil
 }
+
+// Temporary cache measurement marker.
