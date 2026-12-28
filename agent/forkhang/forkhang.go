@@ -71,9 +71,9 @@ func Do[T any](ctx context.Context, clock quartz.Clock, s *Slot, fn func(context
 // next pass with the callers after it, and the newest of them says what that
 // pass does. The zero value is ready to use.
 type Passes struct {
-	mu      sync.Mutex
-	running bool
-	next    *pass
+	mu sync.Mutex
+	// cur runs, and next runs after it.
+	cur, next *pass
 	// overdue is set while callers do not wait: a caller gave up after
 	// PassWait and the pass that ran then has not returned.
 	overdue bool
@@ -82,6 +82,8 @@ type Passes struct {
 type pass struct {
 	fn   func()
 	done chan struct{}
+	// left is set when a caller returned before the pass did.
+	left bool
 }
 
 // Run runs fn as a pass and waits for it, until ctx ends or PassWait went
@@ -91,9 +93,9 @@ func (p *Passes) Run(ctx context.Context, clock quartz.Clock, fn, onLate func())
 	p.mu.Lock()
 	mine := p.next
 	switch {
-	case !p.running:
-		p.running = true
+	case p.cur == nil:
 		mine = &pass{fn: fn, done: make(chan struct{})}
+		p.cur = mine
 		go p.loop(mine, onLate)
 	case mine == nil:
 		mine = &pass{fn: fn, done: make(chan struct{})}
@@ -102,24 +104,37 @@ func (p *Passes) Run(ctx context.Context, clock quartz.Clock, fn, onLate func())
 		mine.fn = fn
 	}
 	overdue := p.overdue
+	mine.left = mine.left || overdue
 	p.mu.Unlock()
 	if overdue {
 		return
 	}
 	timer := clock.NewTimer(PassWait, "forkhang", "pass")
 	defer timer.Stop()
+	timedOut := false
 	select {
 	case <-mine.done:
+		return
 	case <-ctx.Done():
 	case <-timer.C:
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		select {
-		case <-mine.done:
-		default:
-			p.overdue = true
-		}
+		timedOut = true
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	select {
+	case <-mine.done:
+	default:
+		mine.left = true
+		p.overdue = p.overdue || timedOut
+	}
+}
+
+// Left reports whether a caller of Run returned, for whatever reason, before
+// its pass did, and that pass still runs or waits.
+func (p *Passes) Left() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return (p.cur != nil && p.cur.left) || (p.next != nil && p.next.left)
 }
 
 // Overdue reports whether a pass runs that callers do not wait for.
@@ -137,7 +152,7 @@ func (p *Passes) loop(cur *pass, onLate func()) {
 		p.overdue = false
 		close(cur.done)
 		cur, p.next = p.next, nil
-		p.running = cur != nil
+		p.cur = cur
 		p.mu.Unlock()
 		if late && onLate != nil {
 			onLate()

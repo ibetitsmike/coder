@@ -16,8 +16,9 @@ package agentcontext
 //     hangs, so only the passes of Watcher.cover.hang.passes call into it.
 //     They never overlap.
 //   - Sync waits for its pass for at most forkhang.PassWait, and not at all
-//     while an earlier pass is overdue. The watcher is uncovered then, so no
-//     resolve result is cached or taken from the cache. When
+//     while an earlier pass is overdue. The watcher is uncovered until the
+//     pass of a Sync that returned early ends, so no resolve result is
+//     cached or taken from the cache. When
 //     the call returns after all, the pass completes, the newest skipped
 //     Sync runs, and a re-resolve picks up what changed in between.
 //   - Close leaves the close of fsnotify to the pass that hangs, so nothing
@@ -73,6 +74,8 @@ func (w *Watcher) runSync(ctx context.Context, pass func()) {
 	}
 	was := w.cover.hang.passes.Overdue()
 	w.cover.hang.passes.Run(ctx, w.clock, func() {
+		// A Sync that raced with Close can replace the queued pass that
+		// closes fsnotify, so every pass ends with the close.
 		defer w.finishClose()
 		pass()
 	}, w.lateSync)

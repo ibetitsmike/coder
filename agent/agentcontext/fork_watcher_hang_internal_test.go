@@ -155,6 +155,124 @@ func TestWatcher_HungAdd(t *testing.T) {
 	}, testutil.IntervalFast, "the late watch reports events")
 }
 
+// scanWatcher returns a watcher with a complete Sync of root a, and a second
+// root b.
+func scanWatcher(ctx context.Context, t *testing.T) (w *Watcher, clock *quartz.Mock, a, b string) {
+	t.Helper()
+	base := t.TempDir()
+	a, b = filepath.Join(base, "a"), filepath.Join(base, "b")
+	require.NoError(t, os.Mkdir(a, 0o755))
+	require.NoError(t, os.Mkdir(b, 0o755))
+	clock = quartz.NewMock(t)
+	w, err := NewWatcher(WatcherOptions{Logger: testutil.Logger(t), Clock: clock, OnChange: func() {}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = w.Close() })
+	w.Sync(ctx, []ScanRoot{{Path: a}})
+	_, covered := w.coverage()
+	require.True(t, covered)
+	return w, clock, a, b
+}
+
+// A Sync of a new root that hangs in the directory scan leaves the watcher
+// uncovered, whether its caller left after the bounded wait or because its
+// context ended. The new root has no watch yet.
+func TestWatcher_HungScan(t *testing.T) {
+	t.Parallel()
+	for name, leave := range map[string]func(ctx context.Context, t *testing.T, clock *quartz.Mock, cancel func(), synced <-chan struct{}){
+		"Overdue": func(ctx context.Context, t *testing.T, clock *quartz.Mock, _ func(), synced <-chan struct{}) {
+			advanceUntil(ctx, t, clock, synced)
+		},
+		"ContextEnded": func(ctx context.Context, t *testing.T, _ *quartz.Mock, cancel func(), synced <-chan struct{}) {
+			cancel()
+			testutil.TryReceive(ctx, t, synced)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitShort)
+			w, clock, a, b := scanWatcher(ctx, t)
+			stall := stallCall(t, "stat", b)
+			syncCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			synced := async(func() { w.Sync(syncCtx, []ScanRoot{{Path: a}, {Path: b}}) })
+			testutil.TryReceive(ctx, t, stall.entered)
+			leave(ctx, t, clock, cancel, synced)
+			_, covered := w.coverage()
+			require.False(t, covered, "root b has no watch")
+
+			stall.release()
+			// The debounce timer of the late change may have to fire first.
+			advanceWhile(ctx, t, clock, func() bool {
+				_, covered := w.coverage()
+				return !covered
+			})
+			require.True(t, isWatched(w, b))
+		})
+	}
+}
+
+// A skipped Sync whose own pass hangs in the scan, after the pass before it
+// returned, leaves the watcher uncovered too. Its caller never waited.
+func TestWatcher_HungScanOfSkippedSync(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	base := t.TempDir()
+	a, b := filepath.Join(base, "a"), filepath.Join(base, "b")
+	require.NoError(t, os.Mkdir(a, 0o755))
+	require.NoError(t, os.Mkdir(b, 0o755))
+	w, first, clock, changes := hungWatcher(ctx, t, a, []ScanRoot{{Path: a}})
+	second := stallCall(t, "stat", b)
+	w.Sync(ctx, []ScanRoot{{Path: a}, {Path: b}})
+
+	first.release()
+	testutil.TryReceive(ctx, t, second.entered)
+	clock.Advance(w.debounce).MustWait(ctx)
+	testutil.TryReceive(ctx, t, changes)
+	_, covered := w.coverage()
+	require.False(t, covered)
+}
+
+// A second hang after the first one returned is bounded again, and the
+// watcher still recovers.
+func TestWatcher_TwoHungAdds(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitMedium)
+	base := t.TempDir()
+	a, b := filepath.Join(base, "a"), filepath.Join(base, "b")
+	require.NoError(t, os.Mkdir(a, 0o755))
+	require.NoError(t, os.Mkdir(b, 0o755))
+	w, first, clock, _ := hungWatcher(ctx, t, a, []ScanRoot{{Path: a}})
+	second := stallCall(t, "add", b)
+	w.Sync(ctx, []ScanRoot{{Path: a}, {Path: b}})
+	first.release()
+	testutil.TryReceive(ctx, t, second.entered)
+	// Callers wait for b once, then not at all.
+	advanceUntil(ctx, t, clock, async(func() { w.Sync(ctx, []ScanRoot{{Path: b}}) }))
+	testutil.TryReceive(ctx, t, async(func() { w.Sync(ctx, []ScanRoot{{Path: b}}); _ = w.Degraded() }))
+	require.EqualValues(t, 1, second.hung.Load())
+
+	second.release()
+	testutil.Eventually(ctx, t, func(context.Context) bool { return isWatched(w, b) && !isWatched(w, a) }, testutil.IntervalFast)
+	require.Equal(t, []string{b}, fsnotifyOf(w).WatchList())
+}
+
+// After an overflow, the next Sync removes every old watch from fsnotify and
+// only then adds the wanted ones. A watch it left behind would stay for a
+// root that is gone, and kqueue reuses the descriptor of a path it still has,
+// so a dead watch would stay dead.
+func TestWatcher_OverflowRemovesOldWatches(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	w, _, a, b := scanWatcher(ctx, t)
+	w.Sync(ctx, []ScanRoot{{Path: a}, {Path: b}})
+	require.ElementsMatch(t, []string{a, b}, fsnotifyOf(w).WatchList())
+
+	w.dropWatchesAfterOverflow()
+	w.Sync(ctx, []ScanRoot{{Path: a}})
+	require.Equal(t, []string{a}, fsnotifyOf(w).WatchList())
+	require.True(t, isWatched(w, a))
+}
+
 // An event or an overflow that arrives while the Add of a directory hangs
 // can mean that its watch is dead, so the watch is not recorded, and the
 // next Sync adds it again.
@@ -351,6 +469,32 @@ func testHungResolve(t *testing.T, m *Manager, clock *quartz.Mock, dir string, s
 	hangUp()
 	advanceUntil(ctx, t, clock, async(func() { _ = m.Close() }))
 	testutil.TryReceive(ctx, t, run)
+}
+
+// hungAfterPush does not implement the push, and makes every resolve after it
+// hang.
+type hungAfterPush struct{ hang func() }
+
+func (p hungAfterPush) PushContextState(context.Context, *PushRequest) (*PushResponse, error) {
+	p.hang()
+	return nil, ErrPushUnimplemented
+}
+
+// The push loop also ends with its connection when the peer does not
+// implement the push and the resolve after that hangs.
+func TestRunPush_HungResolveAfterUnimplemented(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	m, clock, dir := hangManager(t)
+	m.SetReady()
+	stalled := make(chan *testStall, 1)
+	p := hungAfterPush{hang: func() { stalled <- stallCall(t, "stat", dir) }}
+	pushCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := async(func() { _ = m.RunPush(pushCtx, p, PushOptions{Logger: testutil.Logger(t)}) })
+	testutil.TryReceive(ctx, t, testutil.TryReceive(ctx, t, stalled).entered)
+	cancel()
+	advanceUntil(ctx, t, clock, done)
 }
 
 // Close of the Manager does not wait for a resolve that hangs.

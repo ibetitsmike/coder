@@ -775,14 +775,17 @@ func sameDirs(a, b []os.FileInfo) bool {
 
 // coverage reports the watch generation and whether the watcher is running
 // with every watch in place and no debounced event pending, so every change
-// to a resolved file has reached the Manager as a signal.
+// to a resolved file has reached the Manager as a signal. A Sync that
+// returned before its pass did leaves the watcher uncovered until the pass
+// ends, because its roots may have no watch yet. Passes never holds its lock
+// while it calls into the watcher, so asking it with w.mu held is safe.
 func (w *Watcher) coverage() (gen uint64, ok bool) {
 	if w == nil {
 		return 0, false
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.cover.gen, !w.closed && !w.cover.hang.unlocked && w.watcher != nil && w.degraded == "" && w.timer == nil && !w.cover.addFailed && w.cover.relayDropped.Load() == 0
+	return w.cover.gen, !w.closed && !w.cover.hang.unlocked && !w.cover.hang.passes.Left() && w.watcher != nil && w.degraded == "" && w.timer == nil && !w.cover.addFailed && w.cover.relayDropped.Load() == 0
 }
 
 // reportsWritesTo reports whether the watcher reports a write to the

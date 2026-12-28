@@ -99,6 +99,7 @@ func TestPasses_Overdue(t *testing.T) {
 	clock.Advance(forkhang.PassWait).MustWait(ctx)
 	testutil.TryReceive(ctx, t, returned)
 	require.True(t, passes.Overdue())
+	require.True(t, passes.Left())
 	wait.Close()
 
 	var skipped atomic.Bool
@@ -114,5 +115,29 @@ func TestPasses_Overdue(t *testing.T) {
 	done := false
 	passes.Run(ctx, clock, func() { done = true }, onLate)
 	require.True(t, done, "callers wait again")
+	require.False(t, passes.Left())
 	require.Empty(t, late)
+}
+
+// A caller whose context ends leaves its pass behind, also while that pass
+// still waits for the one of another caller.
+func TestPasses_LeftWaiting(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	clock := quartz.NewMock(t)
+	var passes forkhang.Passes
+	begun, hang := make(chan struct{}), make(chan struct{})
+	go passes.Run(ctx, clock, func() { close(begun); <-hang }, nil)
+	testutil.TryReceive(ctx, t, begun)
+	require.False(t, passes.Left())
+
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	passes.Run(ended, clock, func() {}, nil)
+	require.True(t, passes.Left())
+	require.False(t, passes.Overdue())
+
+	close(hang)
+	passes.Run(ctx, clock, func() {}, nil)
+	require.False(t, passes.Left())
 }
