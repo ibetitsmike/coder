@@ -283,11 +283,13 @@ func TestForkArchiveStopsSubagentWorkspaces(t *testing.T) {
 // cleanupChatReadErrorStore fails reads of one chat during archive cleanup.
 type cleanupChatReadErrorStore struct {
 	database.Store
-	chatID uuid.UUID
+	chatID   uuid.UUID
+	failures int
 }
 
-func (s cleanupChatReadErrorStore) GetChatByID(ctx context.Context, id uuid.UUID) (database.Chat, error) {
-	if id == s.chatID {
+func (s *cleanupChatReadErrorStore) GetChatByID(ctx context.Context, id uuid.UUID) (database.Chat, error) {
+	if id == s.chatID && s.failures > 0 {
+		s.failures--
 		return database.Chat{}, xerrors.New("injected archived state read error")
 	}
 	return s.Store.GetChatByID(ctx, id)
@@ -404,7 +406,7 @@ func TestForkArchiveCleanupRechecksArchivedState(t *testing.T) {
 		f, conn, root, child := newFixture(t)
 		root = setCleanupArchiveState(t, f.db, root, true)
 		archived := setCleanupArchiveState(t, f.db, child, true)
-		f.server.db = cleanupChatReadErrorStore{Store: f.db, chatID: child.ID}
+		f.server.db = &cleanupChatReadErrorStore{Store: f.db, chatID: child.ID, failures: 1}
 		sink := testutil.NewFakeSink(t)
 		f.server.logger = sink.Logger()
 
@@ -418,4 +420,56 @@ func TestForkArchiveCleanupRechecksArchivedState(t *testing.T) {
 		require.Contains(t, notices[0], "/wt/"+child.ID.String())
 		require.Contains(t, notices[0], "archived state unavailable")
 	})
+
+	t.Run("ReadErrorKeepsWorkspace", func(t *testing.T) {
+		t.Parallel()
+		f := newIsolationFixture(t, codersdk.Experiments{codersdk.ExperimentForkSubagentIsolation}, withInternalTestServerClock(quartz.NewMock(t)))
+		workspaces := &fakeWorkspaces{t: t, db: f.db}
+		root, _ := f.workspaceRoot(t, workspaces)
+		child := f.spawnChild(t, root, map[string]any{"isolation": "workspace"})
+		archived := setCleanupArchiveState(t, f.db, child, true)
+		f.server.db = &cleanupChatReadErrorStore{Store: f.db, chatID: child.ID, failures: 1}
+
+		_, pending := f.server.removeArchivedSubagentWorktrees(chatdTestContext(t), testutil.Logger(t), []database.Chat{root, archived})
+		require.Len(t, pending, 1)
+		sink := testutil.NewFakeSink(t)
+		f.server.logger = sink.Logger()
+		f.server.stopArchivedSubagentWorkspaces(chatdTestContext(t), sink.Logger(), pending)
+		require.Len(t, sink.Entries(func(e slog.SinkEntry) bool {
+			return e.Level == slog.LevelError && e.Message == "subagent cleanup: get archived state"
+		}), 1)
+		workspaces.mu.Lock()
+		require.Empty(t, workspaces.stops)
+		workspaces.mu.Unlock()
+	})
+
+	for _, tc := range []struct {
+		name         string
+		withoutAgent bool
+	}{
+		{name: "UnreachableAgentSkipsUnarchived"},
+		{name: "MissingAgentSkipsUnarchived", withoutAgent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f, conn, root, child := newFixture(t)
+			if tc.withoutAgent {
+				var err error
+				child, err = f.db.UpdateChatBuildAgentBinding(chatdTestContext(t), database.UpdateChatBuildAgentBindingParams{
+					ID: child.ID, BuildID: child.BuildID, AgentID: uuid.NullUUID{},
+				})
+				require.NoError(t, err)
+				require.False(t, child.AgentID.Valid)
+			} else {
+				f.conns.Delete(root.AgentID.UUID)
+			}
+			root = setCleanupArchiveState(t, f.db, root, true)
+			archived := setCleanupArchiveState(t, f.db, child, true)
+			setCleanupArchiveState(t, f.db, child, false)
+
+			f.server.cleanupArchivedSubagents(chatdTestContext(t), root.ID, []database.Chat{root, archived})
+			require.Empty(t, conn.deleted())
+			require.Empty(t, f.systemNotices(t, root))
+		})
+	}
 }
