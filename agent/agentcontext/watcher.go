@@ -137,8 +137,13 @@ func (w *Watcher) Degraded() string {
 // Sync is idempotent and safe to call repeatedly. The lock is
 // released around the directory scan so concurrent Close,
 // schedule, and the run goroutine are not blocked by a slow
-// filesystem.
+// filesystem. Sync waits for its pass only for a bounded time.
 func (w *Watcher) Sync(ctx context.Context, roots []ScanRoot) {
+	w.runSync(ctx, func() { w.syncPass(ctx, roots) }) // fork: fork_watcher_hang.go
+}
+
+// syncPass is one Sync. Passes never overlap. fork: Sync was one function.
+func (w *Watcher) syncPass(ctx context.Context, roots []ScanRoot) {
 	defer w.revalidateSync(roots, w.watchAdds()) // fork: fork_resolve_cache.go
 	w.mu.Lock()
 	if w.closed {
@@ -173,20 +178,24 @@ func (w *Watcher) Sync(ctx context.Context, roots []ScanRoot) {
 		return
 	}
 	w.pack = pack
+	w.removeStaleWatches() // fork: fork_watcher_hang.go
 
 	// Remove directories no longer wanted.
 	for path := range w.watched {
 		if _, ok := desired[path]; ok {
 			continue
 		}
-		_ = w.watcher.Remove(path)
+		w.removeWatch(path) // fork: fork_watcher_hang.go
 		delete(w.watched, path)
 	}
 	// Track whether every Add in this pass succeeded so a
 	// recovered ENOSPC clears the degraded marker.
 	addedAll := w.beginSync(current) // fork: fork_resolve_cache.go
 	// Add directories that are new.
-	for path := range desired {
+	for _, path := range deepestFirst(desired) { // fork: fork_watcher_hang.go
+		if w.closed { // fork: addWatch releases w.mu
+			return
+		}
 		if _, ok := w.watched[path]; ok {
 			continue
 		}
@@ -237,7 +246,7 @@ func (w *Watcher) Close() error {
 		timer.Stop()
 	}
 	if watcher != nil {
-		_ = watcher.Close()
+		w.closeFsnotify(watcher) // fork: fork_watcher_hang.go
 	}
 	<-w.runDoneCh
 	return nil

@@ -17,6 +17,11 @@
 //     the tree downward or up to a parent directory.
 //   - A fixed-location fsnotify watcher that signals a re-resolve
 //     when any recognized file changes.
+//   - A bound on file system calls that never return, such as an open
+//     that waits for a macOS privacy prompt or a stat on a dead network
+//     mount. The watcher and the resolves then leave one goroutine each
+//     in the call, the push loop still ends with its connection, and
+//     the watcher continues when the call returns (fork_watcher_hang.go).
 //   - A readiness gate (Manager.SetReady). The Manager starts gated,
 //     publishing only an empty version-0 snapshot until the agent calls
 //     SetReady from the workspace lifecycle transition once startup
