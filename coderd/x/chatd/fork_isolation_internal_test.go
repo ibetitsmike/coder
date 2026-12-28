@@ -92,10 +92,11 @@ type isolationFixture struct {
 
 // newIsolationFixture returns a server whose agent connections are the ones
 // rootChat registers for each workspace agent.
-func newIsolationFixture(t *testing.T, experiments codersdk.Experiments) *isolationFixture {
+func newIsolationFixture(t *testing.T, experiments codersdk.Experiments, opts ...internalTestServerOpt) *isolationFixture {
 	t.Helper()
 	db, ps := dbtestutil.NewDB(t)
-	server := newInternalTestServer(t, db, ps, withInternalTestServerExperiments(experiments))
+	opts = append([]internalTestServerOpt{withInternalTestServerExperiments(experiments)}, opts...)
+	server := newInternalTestServer(t, db, ps, opts...)
 	fdb, err := forkdb.From(db)
 	require.NoError(t, err)
 	user, org, model := seedInternalChatDeps(t, db)
