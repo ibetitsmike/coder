@@ -206,13 +206,6 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          cache: false
-      - name: Restore Go build cache
-        id: go-cache
-        uses: ./.github/actions/go-test-cache
-        with:
-          job: fork-tests
-          phase: restore
       - name: Start Postgres
         run: ./.github/fork/start-postgres.sh
       - name: Fork tests in other packages
@@ -233,13 +226,6 @@ jobs:
         run: |
           go test ./cli -run '^TestSandboxAgentConnects$' -count=1 -v | tee "$RUNNER_TEMP/sandbox.log"
           grep -q -- '^--- PASS: TestSandboxAgentConnects ' "$RUNNER_TEMP/sandbox.log"
-      # Only pushes to main save; pull requests must never populate caches.
-      - name: Save Go build cache
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true' }}
-        uses: ./.github/actions/go-test-cache
-        with:
-          job: fork-tests
-          phase: save
 
   site:
     runs-on: ubuntu-latest
