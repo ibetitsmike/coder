@@ -23,6 +23,7 @@ So after a failed spawn, check the **Workspaces** page and delete any workspace 
 When the spawn succeeds, Coder Agents doesn't stop the child's workspace until you archive the root chat, the deployment archives it as inactive, or, with `fork-nested-subagents`, `archive_agent` archives the child or one of its ancestors.
 The workspace can still stop earlier on its own schedule, such as the deployment's chat workspace TTL or the template's default autostop.
 If the experiment is still on at the archive, Coder Agents then stops each archived child's workspace in the background, after it tries to remove the archived worktrees, but it never deletes the workspace.
+If you unarchive the family before that cleanup runs, Coder Agents does not stop the workspace.
 A worktree that it keeps doesn't prevent the stop, even when the worktree is in that workspace.
 It doesn't retry a failed stop, and it skips a child that is bound to another workspace by then.
 Delete the workspace on the **Workspaces** page or with `coder delete <workspace_name>` when you no longer need it.

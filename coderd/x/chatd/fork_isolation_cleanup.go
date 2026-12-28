@@ -26,7 +26,10 @@ import (
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 )
 
-const worktreeKeptAgentUnreachable = "agent unreachable"
+const (
+	worktreeKeptAgentUnreachable         = "agent unreachable"
+	worktreeKeptArchivedStateUnavailable = "archived state unavailable"
+)
 
 // archivedSubagentWorkspace is the workspace that a workspace subagent was
 // spawned into.
@@ -114,7 +117,15 @@ func (p *Server) removeArchivedSubagentWorktrees(ctx context.Context, logger slo
 			continue
 		}
 		if !chat.AgentID.Valid || p.agentConnFn == nil {
-			kept = append(kept, keptWorktree{path: row.WorktreePath, branch: row.Branch, reason: worktreeKeptAgentUnreachable})
+			archived, err := p.chatArchivedForCleanup(ctx, logger, chat.ID)
+			if err == nil && !archived {
+				continue
+			}
+			reason := worktreeKeptAgentUnreachable
+			if err != nil {
+				reason = worktreeKeptArchivedStateUnavailable
+			}
+			kept = append(kept, keptWorktree{path: row.WorktreePath, branch: row.Branch, reason: reason})
 			continue
 		}
 		if _, ok := byAgent[chat.AgentID.UUID]; !ok {
@@ -149,11 +160,28 @@ func (p *Server) stopArchivedSubagentWorkspaces(ctx context.Context, logger slog
 				slog.F("subagent_id", ws.chat.ID), slog.F("workspace_id", ws.workspaceID))
 			continue
 		}
+		if archived, _ := p.chatArchivedForCleanup(ctx, logger, ws.chat.ID); !archived {
+			continue
+		}
 		if err := p.stopSubagentWorkspace(ctx, ws.chat); err != nil {
 			logger.Warn(ctx, "stop workspace of archived subagent",
 				slog.F("subagent_id", ws.chat.ID), slog.F("workspace_id", ws.workspaceID), slog.Error(err))
 		}
 	}
+}
+
+// chatArchivedForCleanup reports whether cleanup may remove chat's resources.
+// A missing chat counts as archived, while a read error keeps its resources.
+func (p *Server) chatArchivedForCleanup(ctx context.Context, logger slog.Logger, chatID uuid.UUID) (bool, error) {
+	chat, err := p.db.GetChatByID(ctx, chatID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		logger.Error(ctx, "subagent cleanup: get archived state", slog.F("chat_id", chatID), slog.Error(err))
+		return false, err
+	}
+	return chat.Archived, nil
 }
 
 // removeAgentWorktrees removes rows' worktrees through agentID and returns
@@ -162,7 +190,14 @@ func (p *Server) removeAgentWorktrees(ctx context.Context, agentID uuid.UUID, ro
 	keepAll := func(reason string) []keptWorktree {
 		kept := make([]keptWorktree, 0, len(rows))
 		for _, row := range rows {
-			kept = append(kept, keptWorktree{path: row.WorktreePath, branch: row.Branch, reason: reason})
+			rowReason := reason
+			archived, err := p.chatArchivedForCleanup(ctx, p.logger, row.ChatID)
+			if err != nil {
+				rowReason = worktreeKeptArchivedStateUnavailable
+			} else if !archived {
+				continue
+			}
+			kept = append(kept, keptWorktree{path: row.WorktreePath, branch: row.Branch, reason: rowReason})
 		}
 		return kept
 	}
@@ -182,7 +217,16 @@ func (p *Server) removeAgentWorktrees(ctx context.Context, agentID uuid.UUID, ro
 	}
 	var kept []keptWorktree
 	for _, row := range rows {
-		err := worktrees.ForkDeleteWorktree(ctx, workspacesdk.ForkDeleteWorktreeRequest{Path: row.WorktreePath, Branch: row.Branch})
+		archived, err := p.chatArchivedForCleanup(ctx, p.logger, row.ChatID)
+		if err != nil {
+			kept = append(kept, keptWorktree{path: row.WorktreePath, branch: row.Branch, reason: worktreeKeptArchivedStateUnavailable})
+			continue
+		}
+		if !archived {
+			continue
+		}
+		// A concurrent unarchive can still happen after this check.
+		err = worktrees.ForkDeleteWorktree(ctx, workspacesdk.ForkDeleteWorktreeRequest{Path: row.WorktreePath, Branch: row.Branch})
 		if reason := worktreeKeptReason(err); reason != "" {
 			kept = append(kept, keptWorktree{path: row.WorktreePath, branch: row.Branch, reason: reason})
 			continue
