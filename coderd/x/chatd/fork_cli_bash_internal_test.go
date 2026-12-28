@@ -42,6 +42,8 @@ type forkCLIScriptAgent struct {
 	dial func(attempt int) error
 	// hold makes every dial wait for its context to end.
 	hold bool
+	// startErr, when set, answers a plain start, which launches nothing.
+	startErr error
 	// output, when set, answers ProcessOutput.
 	output   func(ctx context.Context, id string, opts *workspacesdk.ProcessOutputOptions) (workspacesdk.ProcessOutputResponse, error)
 	killErr  error
@@ -115,6 +117,9 @@ func (a *forkCLIScriptAgent) StartProcess(ctx context.Context, req workspacesdk.
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.starts = append(a.starts, req)
+	if a.startErr != nil {
+		return workspacesdk.StartProcessResponse{}, a.startErr
+	}
 	a.launched[id.String()]++
 	if !a.legacy {
 		a.shells[id.String()] = req.Shell
@@ -272,8 +277,10 @@ func newForkCLIScriptHarness(
 	workspaceID := uuid.New()
 	h.row = database.WorkspaceAgent{ID: uuid.New()}
 	h.prepared = turnEnvironment{
-		Chat:  chat,
-		Tools: []fantasy.AgentTool{&forkCLIBashTool{}},
+		Chat: chat,
+		// The assistant message of the step, with ID and revision zero.
+		Messages: []database.ChatMessage{{}},
+		Tools:    []fantasy.AgentTool{&forkCLIBashTool{}},
 		forkCLI: &forkCLITurn{
 			snap:   snap,
 			shell:  forkCLIShellReady,
@@ -287,8 +294,15 @@ func newForkCLIScriptHarness(
 	return h
 }
 
+// step is the first attempt of a step.
 func (h *forkCLIScriptHarness) step(ctx context.Context, calls ...fantasy.ToolCallContent) context.Context {
-	stepCtx, end := h.s.forkCLIScriptContext(ctx, nil, chatWorkerTaskStartInput{ChatID: h.chat.ID}, h.prepared, generationDecision{localToolCalls: calls}, generationAttempt{}, calls)
+	return h.attempt(ctx, chatWorkerTaskStartInput{GenerationAttempt: 1}, calls...)
+}
+
+// attempt is the attempt of a step that input names.
+func (h *forkCLIScriptHarness) attempt(ctx context.Context, input chatWorkerTaskStartInput, calls ...fantasy.ToolCallContent) context.Context {
+	input.ChatID = h.chat.ID
+	stepCtx, end := h.s.forkCLIScriptContext(ctx, nil, input, h.prepared, generationDecision{localToolCalls: calls}, generationAttempt{number: input.GenerationAttempt}, calls)
 	h.t.Cleanup(end)
 	return stepCtx
 }
@@ -643,7 +657,7 @@ func TestForkCLIScriptReplay(t *testing.T) {
 	id := uuid.New()
 
 	first := forkCLIScriptExecuteResult(t, h.run(h.step(ctx, call), id, call))
-	stepCtx := h.step(ctx, call)
+	stepCtx := h.attempt(ctx, chatWorkerTaskStartInput{GenerationAttempt: 2}, call)
 	second := forkCLIScriptExecuteResult(t, h.run(stepCtx, id, call))
 
 	require.True(t, first.Success)
@@ -654,13 +668,13 @@ func TestForkCLIScriptReplay(t *testing.T) {
 	require.Empty(t, report.hookResults)
 	counts := h.agent.counts()
 	require.Equal(t, map[string]int{id.String(): 1}, counts.launched)
-	require.Equal(t, 2, counts.dials)
+	require.Equal(t, 1, counts.dials, "the repeat sends no start")
 	require.Zero(t, counts.starts)
 	require.Empty(t, counts.signals)
 }
 
 // TestForkCLIScriptLostStart loses the answer to the first start. The
-// retry carries the same tool call ID, so it finds the first launch.
+// server sends no second one and takes the process over by its ID.
 func TestForkCLIScriptLostStart(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
@@ -674,7 +688,7 @@ func TestForkCLIScriptLostStart(t *testing.T) {
 	require.True(t, result.Success)
 	require.Empty(t, result.Note)
 	counts := h.agent.counts()
-	require.Equal(t, 2, counts.dials)
+	require.Equal(t, 1, counts.dials)
 	require.Equal(t, map[string]int{id.String(): 1}, counts.launched)
 	require.Zero(t, counts.starts)
 }

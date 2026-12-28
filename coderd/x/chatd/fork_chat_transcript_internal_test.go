@@ -294,7 +294,7 @@ func TestTranscriptMessageVersionedParts(t *testing.T) {
 		Visibility:     database.ChatMessageVisibilityBoth,
 		Content:        content,
 		ContentVersion: chatprompt.CurrentContentVersion,
-	}, nil, nil, maxTranscriptPartBytes, false)
+	}, nil, nil, maxTranscriptPartBytes, []string{readChatTranscriptToolName}, nil)
 	require.True(t, ok)
 	texts := make([]string, 0, len(message.Parts))
 	for _, part := range message.Parts {
@@ -322,7 +322,7 @@ func TestTranscriptMessageBashArgs(t *testing.T) {
 		Visibility:     database.ChatMessageVisibilityBoth,
 		Content:        content,
 		ContentVersion: chatprompt.CurrentContentVersion,
-	}, nil, nil, maxTranscriptPartBytes, false)
+	}, nil, nil, maxTranscriptPartBytes, []string{readChatTranscriptToolName}, nil)
 	require.True(t, ok)
 	require.Len(t, message.Parts, 1)
 	require.JSONEq(t, args, string(message.Parts[0].Args))
