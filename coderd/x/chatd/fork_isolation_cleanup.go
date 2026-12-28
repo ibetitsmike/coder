@@ -171,7 +171,8 @@ func (p *Server) stopArchivedSubagentWorkspaces(ctx context.Context, logger slog
 }
 
 // chatArchivedForCleanup reports whether cleanup may remove chat's resources.
-// A missing chat counts as archived, while a read error keeps its resources.
+// A chat that no longer exists does not stop the cleanup, as before.
+// A read error keeps the resources.
 func (p *Server) chatArchivedForCleanup(ctx context.Context, logger slog.Logger, chatID uuid.UUID) (bool, error) {
 	chat, err := p.db.GetChatByID(ctx, chatID)
 	if errors.Is(err, sql.ErrNoRows) {
