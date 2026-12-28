@@ -88,9 +88,9 @@ jobs:
           packages=$(go list ./coderd/x/... | grep -v -E '^github\.com/coder/coder/v2/coderd/x/chatd(/|$)')
           mapfile -t packages <<<"$packages"
           go test -count=1 -timeout 20m "${packages[@]}" ./coderd/database/... ./enterprise/dbcrypt/...
-      # Temporary measurement: allow pull request cache saves.
+      # Only pushes to main save; pull requests must never populate caches.
       - name: Save Go build cache
-        if: ${{ success() && github.job == 'chatd-tests' && steps.go-cache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/go-test-cache
         with:
           job: chat-tests
@@ -132,9 +132,9 @@ jobs:
         run: go test -count=1 -run 'EndpointsDocumented|TestSwagger' ./coderd/coderdtest ./enterprise/coderd/coderdenttest
       - name: Check API docs for drift
         run: ./.github/fork/check-apidoc.sh
-      # Temporary measurement: allow pull request cache saves.
+      # Only pushes to main save; pull requests must never populate caches.
       - name: Save Go build cache
-        if: ${{ success() && github.job == 'chatd-tests' && steps.go-cache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/go-test-cache
         with:
           job: chat-api-tests
@@ -166,9 +166,9 @@ jobs:
       # The 20m Go timeout avoids the default 10m limit on slow runner groups.
       - name: Chatd packages
         run: go test -count=1 -timeout 20m -skip '^TestRunnerManager_HeartbeatDoesNotReviveStaleLease$' ./coderd/x/chatd/...
-      # Temporary measurement: allow pull request cache saves.
+      # Only pushes to main save; pull requests must never populate caches.
       - name: Save Go build cache
-        if: ${{ success() && github.job == 'chatd-tests' && steps.go-cache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/go-test-cache
         with:
           job: chatd-tests
@@ -233,9 +233,9 @@ jobs:
         run: |
           go test ./cli -run '^TestSandboxAgentConnects$' -count=1 -v | tee "$RUNNER_TEMP/sandbox.log"
           grep -q -- '^--- PASS: TestSandboxAgentConnects ' "$RUNNER_TEMP/sandbox.log"
-      # Temporary measurement: allow pull request cache saves.
+      # Only pushes to main save; pull requests must never populate caches.
       - name: Save Go build cache
-        if: ${{ success() && github.job == 'chatd-tests' && steps.go-cache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/go-test-cache
         with:
           job: fork-tests
