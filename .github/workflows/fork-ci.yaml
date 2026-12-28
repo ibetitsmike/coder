@@ -90,7 +90,7 @@ jobs:
           go test -count=1 -timeout 20m "${packages[@]}" ./coderd/database/... ./enterprise/dbcrypt/...
       # Temporary measurement: allow pull request cache saves.
       - name: Save Go build cache
-        if: ${{ success() && github.event_name == 'never' }}
+        if: ${{ success() && github.job == 'chatd-tests' && steps.go-cache.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/go-test-cache
         with:
           job: chat-tests
@@ -134,7 +134,7 @@ jobs:
         run: ./.github/fork/check-apidoc.sh
       # Temporary measurement: allow pull request cache saves.
       - name: Save Go build cache
-        if: ${{ success() && github.event_name == 'never' }}
+        if: ${{ success() && github.job == 'chatd-tests' && steps.go-cache.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/go-test-cache
         with:
           job: chat-api-tests
@@ -168,7 +168,7 @@ jobs:
         run: go test -count=1 -timeout 20m -skip '^TestRunnerManager_HeartbeatDoesNotReviveStaleLease$' ./coderd/x/chatd/...
       # Temporary measurement: allow pull request cache saves.
       - name: Save Go build cache
-        if: ${{ success() && github.event_name == 'never' }}
+        if: ${{ success() && github.job == 'chatd-tests' && steps.go-cache.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/go-test-cache
         with:
           job: chatd-tests
@@ -235,7 +235,7 @@ jobs:
           grep -q -- '^--- PASS: TestSandboxAgentConnects ' "$RUNNER_TEMP/sandbox.log"
       # Temporary measurement: allow pull request cache saves.
       - name: Save Go build cache
-        if: ${{ success() && github.event_name == 'never' }}
+        if: ${{ success() && github.job == 'chatd-tests' && steps.go-cache.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/go-test-cache
         with:
           job: fork-tests

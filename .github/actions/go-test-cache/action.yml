@@ -16,7 +16,9 @@ runs:
   steps:
     - name: Set Go build cache path
       shell: bash
-      run: echo "GOCACHE=${RUNNER_TEMP}/go-build" >> "$GITHUB_ENV"
+      run: |
+        echo "GOCACHE=${RUNNER_TEMP}/go-build" >> "$GITHUB_ENV"
+        echo "GOMODCACHE=${RUNNER_TEMP}/go-mod" >> "$GITHUB_ENV"
     - name: Compute Go cache key
       id: key
       shell: bash
@@ -26,7 +28,7 @@ runs:
         sum_hash=$(sha256sum go.sum | awk '{ print $1 }')
         prefix="go-${RUNNER_OS}-${RUNNER_ARCH}-${INPUT_JOB}-${go_version}"
         {
-          echo "key=${prefix}-${sum_hash}-warm-measurement"
+          echo "key=${prefix}-${sum_hash}-with-modcache-measurement"
           echo "restore-key=${prefix}-"
         } >> "$GITHUB_OUTPUT"
       env:
@@ -37,7 +39,9 @@ runs:
       continue-on-error: true
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/go-build
+        path: |
+          ${{ runner.temp }}/go-build
+          ${{ runner.temp }}/go-mod
         key: ${{ steps.key.outputs.key }}
         restore-keys: ${{ steps.key.outputs.restore-key }}
     - name: Save Go build cache
@@ -45,5 +49,7 @@ runs:
       continue-on-error: true
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/go-build
+        path: |
+          ${{ runner.temp }}/go-build
+          ${{ runner.temp }}/go-mod
         key: ${{ steps.key.outputs.key }}
