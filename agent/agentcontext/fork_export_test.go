@@ -23,12 +23,19 @@ func HoldResolveMemo(tb testing.TB) {
 
 // ManagerWatching reports whether Run installed a watcher that reports
 // every change, so resolve results are cached. A watcher that degraded
-// (for example on inotify ENOSPC) counts as not watching.
+// (for example on inotify ENOSPC), or whose first Sync has not added its
+// watches yet, counts as not watching.
 func ManagerWatching(m *Manager) bool {
 	m.mu.Lock()
 	w := m.watcher
 	m.mu.Unlock()
-	return w != nil && w.Degraded() == ""
+	if w == nil {
+		return false
+	}
+	_, covered := w.coverage()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return covered && len(w.watched) > 0
 }
 
 // ResetResolveMemo empties the file memo, so the next pass reads every body.// ResetResolveMemo empties the file memo, so the next pass reads every body.
