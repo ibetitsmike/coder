@@ -10,6 +10,7 @@ import (
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/agent/forkhang"
 	"github.com/coder/quartz"
 )
 
@@ -157,6 +158,9 @@ type Manager struct {
 	packMCP packMCPPublisher
 
 	resolveCache resolveCache // fork: fork_resolve_cache.go
+	// pushWork and runWork hold the resolve work of the push loop and of
+	// Run, which may hang (fork_watcher_hang.go).
+	pushWork, runWork forkhang.Slot
 }
 
 // NewManager validates options and canonicalizes initial sources. The
@@ -282,9 +286,8 @@ func (m *Manager) Run(ctx context.Context) error {
 	}
 	m.mu.Lock()
 	m.watcher = watcher
-	roots := m.scanRootsLocked()
 	m.mu.Unlock()
-	watcher.Sync(ctx, roots)
+	m.runDetached(ctx, func(ctx context.Context) { watcher.Sync(ctx, m.scanRoots()) }) // fork: fork_watcher_hang.go
 
 	defer watcher.Close()
 
@@ -295,11 +298,10 @@ func (m *Manager) Run(ctx context.Context) error {
 		case <-m.closedCh:
 			return nil
 		case <-m.trigger:
-			m.mu.Lock()
-			roots := m.scanRootsLocked()
-			m.mu.Unlock()
-			watcher.Sync(ctx, roots)
-			m.resolveAndBroadcast(ctx)
+			m.runDetached(ctx, func(ctx context.Context) { // fork: fork_watcher_hang.go
+				watcher.Sync(ctx, m.scanRoots())
+				m.resolveAndBroadcast(ctx)
+			})
 		}
 	}
 }
@@ -517,6 +519,7 @@ func (m *Manager) Resync(ctx context.Context) (Snapshot, error) {
 		}
 	}
 
+	builtin := m.builtinScanRoots() // fork: fork_watcher_hang.go
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -528,7 +531,7 @@ func (m *Manager) Resync(ctx context.Context) (Snapshot, error) {
 		m.mu.Unlock()
 		return snap, nil
 	}
-	roots := m.scanRootsLocked()
+	roots := m.scanRootsLocked(builtin)
 	resolver := m.resolver
 	watcher := m.watcher
 	negotiating := m.negotiating.Load()
@@ -690,27 +693,14 @@ func (m *Manager) SetReady() {
 // scanRootsLocked returns the list of ScanRoots to feed the
 // resolver and watcher. Roots are ordered by descending skill priority so
 // duplicate skill names honor user-declared source order before built-in and
-// working-directory discovery. The Manager's mutex must be held.
-func (m *Manager) scanRootsLocked() []ScanRoot {
-	builtinRoots := defaultBuiltinRoots()
-	// The user-level Cursor skills root joins the built-ins only while the
-	// server advertises fork-cursor-skills (fork_cursor_skills.go), so the
-	// resolver's first-valid-wins deduplication sees it before the working
-	// directory, like every other built-in root.
-	builtinRoots = append(builtinRoots, cursorSkillsBuiltinRoots(func() bool { // fork: cursor skills
-		return m.cursorSkillsAdvertised.Load()
-	})...)
-	out := make([]ScanRoot, 0, 1+len(builtinRoots)+len(m.sources))
+// working-directory discovery. The Manager's mutex must be held. builtin is
+// builtinScanRoots, which makes file system calls and so runs without it.
+func (m *Manager) scanRootsLocked(builtin []ScanRoot) []ScanRoot {
+	out := make([]ScanRoot, 0, 1+len(builtin)+len(m.sources))
 	for _, s := range m.sources {
 		out = append(out, ScanRoot{Path: s.Path, UserSource: s.Path})
 	}
-	for _, r := range builtinRoots {
-		canonical, err := CanonicalizePath(r)
-		if err != nil {
-			continue
-		}
-		out = append(out, ScanRoot{Path: canonical})
-	}
+	out = append(out, builtin...) // fork: fork_watcher_hang.go
 	if m.workingDir != nil {
 		if wd := strings.TrimSpace(m.workingDir()); wd != "" {
 			// The working directory is a single scan root. The
@@ -759,13 +749,14 @@ func (m *Manager) resolveAndBroadcast(ctx context.Context) {
 	// m.mu across that would block Sources, AddSource,
 	// RemoveSource, Snapshot, and SubscribeChanges for the
 	// duration of the pass.
+	builtin := m.builtinScanRoots() // fork: fork_watcher_hang.go
 	m.mu.Lock()
 	if !m.ready {
 		// Gated until SetReady: no scan, no broadcast.
 		m.mu.Unlock()
 		return
 	}
-	roots := m.scanRootsLocked()
+	roots := m.scanRootsLocked(builtin)
 	resolver := m.resolver
 	watcher := m.watcher
 	negotiating := m.negotiating.Load()

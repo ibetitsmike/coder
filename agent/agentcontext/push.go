@@ -284,7 +284,7 @@ func (m *Manager) RunPush(ctx context.Context, p Pusher, opts PushOptions) error
 			// window so the local snapshot stops carrying probe markers.
 			m.setContextCache(nil) // fork: fork_resolve_cache.go
 			m.negotiating.Store(false)
-			if _, err := m.Resync(ctx); err != nil {
+			if _, err := m.resyncDetached(ctx); err != nil { // fork: fork_watcher_hang.go
 				logger.Warn(ctx, "resync after unimplemented push failed", slog.Error(err))
 			}
 			return nil

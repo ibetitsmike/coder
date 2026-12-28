@@ -66,6 +66,7 @@ import (
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/agent/forkhang"
 )
 
 // maxResolveCacheEntries bounds the cached results. A connection needs two:
@@ -352,6 +353,10 @@ func hasUnreadableFile(snap Snapshot) bool {
 // reconnects a second time, which is cheap: the reconnect only connects
 // servers that are not connected.
 func (m *Manager) resyncCached(ctx context.Context) (Snapshot, error) {
+	return forkhang.Do(ctx, m.clock, &m.pushWork, m.resyncCachedPass)
+}
+
+func (m *Manager) resyncCachedPass(ctx context.Context) (Snapshot, error) {
 	if !m.hasCached() {
 		return m.Resync(ctx)
 	}
@@ -368,10 +373,11 @@ func (m *Manager) resyncCached(ctx context.Context) (Snapshot, error) {
 
 // hasCached reports whether publishCached would find a result right now.
 func (m *Manager) hasCached() bool {
+	builtin := m.builtinScanRoots()
 	m.mu.Lock()
 	watcher := m.watcher
 	usable := m.ready && !m.closed
-	roots := m.scanRootsLocked()
+	roots := m.scanRootsLocked(builtin)
 	m.mu.Unlock()
 	if !usable {
 		return false
@@ -394,9 +400,10 @@ func (m *Manager) publishCached(ctx context.Context) (Snapshot, bool) {
 	if ctx.Err() != nil {
 		return Snapshot{}, false
 	}
+	builtin := m.builtinScanRoots()
 	m.mu.Lock()
 	watcher := m.watcher
-	roots := m.scanRootsLocked()
+	roots := m.scanRootsLocked(builtin)
 	m.mu.Unlock()
 	watchGen, covered := watcher.coverage()
 	if !covered || !watcher.watchedDirsUnchanged() {
@@ -410,8 +417,9 @@ func (m *Manager) publishCached(ctx context.Context) (Snapshot, bool) {
 		return Snapshot{}, false
 	}
 
+	builtin = m.builtinScanRoots()
 	m.mu.Lock()
-	if m.closed || !m.ready || m.watcher != watcher || !slices.Equal(roots, m.scanRootsLocked()) ||
+	if m.closed || !m.ready || m.watcher != watcher || !slices.Equal(roots, m.scanRootsLocked(builtin)) ||
 		m.packMCP.freshEpoch() != m.resolveEpoch {
 		m.mu.Unlock()
 		return Snapshot{}, false
@@ -484,6 +492,7 @@ type watchCoverage struct {
 	// a Sync tried one. An Add that failed because the directory vanished
 	// counts: the directory can come back before the next pass.
 	adds uint64
+	hang watcherHang // fork: fork_watcher_hang.go
 	// afterCollect, when set by a test, runs in collectSyncDirs after the
 	// discovery.
 	afterCollect func()
@@ -521,7 +530,7 @@ func (w *Watcher) collectSyncDirs(roots []ScanRoot) (map[string]struct{}, packWa
 	w.mu.Unlock()
 	current := make(map[string]os.FileInfo, len(paths))
 	for _, path := range paths {
-		info, err := os.Stat(path)
+		info, err := statDir(path)
 		if err != nil {
 			info = nil
 		}
@@ -556,7 +565,7 @@ func (w *Watcher) beginSync(found syncDirs) bool {
 			continue
 		}
 		if now == nil || was == nil || !os.SameFile(was, now) {
-			_ = w.watcher.Remove(path)
+			w.removeWatch(path)
 			delete(w.watched, path)
 			delete(w.cover.dirs, path)
 			changed = true
@@ -573,18 +582,33 @@ func (w *Watcher) beginSync(found syncDirs) bool {
 	return true
 }
 
-// addWatch adds one directory watch for Sync, with w.mu held.
+// addWatch adds one directory watch for Sync. It is called and returns with
+// w.mu held, but releases it for the file system calls, which may hang. A
+// watch that the event loop dropped in the meantime, or that a Close made
+// useless, is an error.
 func (w *Watcher) addWatch(path string) error {
 	w.cover.adds++
-	before, beforeErr := os.Stat(path)
-	err := w.watcher.Add(path)
+	fsw := w.watcher
+	var before, info os.FileInfo
+	var beforeErr, statErr, err error
+	gone := w.adding(path, func() {
+		before, beforeErr = statDir(path)
+		stallForTest("add", path)
+		if err = fsw.Add(path); err == nil {
+			info, statErr = statDir(path)
+		}
+	})
 	switch {
+	case w.closed:
+		return fsnotify.ErrClosed
+	case err == nil && gone:
+		w.cover.addFailed = true
+		return errWatchGone
 	case err == nil:
 		w.cover.gen++
 		// A path replaced between the stats and the Add would record
 		// the identity of a directory the watch is not on. With no
 		// identity, the next Sync replaces the watch.
-		info, statErr := os.Stat(path)
 		if statErr != nil || beforeErr != nil || !sameDir(before, info) {
 			info = nil
 		}
@@ -677,6 +701,7 @@ func (w *Watcher) forgetRemovedWatch(ev fsnotify.Event) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.noteGone(ev.Name) // fork: fork_watcher_hang.go
 	if _, ok := w.watched[ev.Name]; !ok || w.closed {
 		return
 	}
@@ -711,7 +736,7 @@ func (w *Watcher) watchedDirsUnchanged() bool {
 	}
 	w.mu.Unlock()
 	for path, was := range dirs {
-		now, err := os.Stat(path)
+		now, err := statDir(path)
 		if err != nil || !sameDir(was, now) {
 			return false
 		}
@@ -730,7 +755,7 @@ func sameDir(was, now os.FileInfo) bool {
 func statRootDirs(roots []ScanRoot) []os.FileInfo {
 	out := make([]os.FileInfo, len(roots))
 	for i, root := range roots {
-		if info, err := os.Stat(root.Path); err == nil {
+		if info, err := statDir(root.Path); err == nil {
 			out[i] = info
 		}
 	}
@@ -750,14 +775,17 @@ func sameDirs(a, b []os.FileInfo) bool {
 
 // coverage reports the watch generation and whether the watcher is running
 // with every watch in place and no debounced event pending, so every change
-// to a resolved file has reached the Manager as a signal.
+// to a resolved file has reached the Manager as a signal. A Sync that
+// returned before its pass did leaves the watcher uncovered until the pass
+// ends, because its roots may have no watch yet. Passes never holds its lock
+// while it calls into the watcher, so asking it with w.mu held is safe.
 func (w *Watcher) coverage() (gen uint64, ok bool) {
 	if w == nil {
 		return 0, false
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.cover.gen, !w.closed && w.watcher != nil && w.degraded == "" && w.timer == nil && !w.cover.addFailed && w.cover.relayDropped.Load() == 0
+	return w.cover.gen, !w.closed && !w.cover.hang.unlocked && !w.cover.hang.passes.Left() && w.watcher != nil && w.degraded == "" && w.timer == nil && !w.cover.addFailed && w.cover.relayDropped.Load() == 0
 }
 
 // reportsWritesTo reports whether the watcher reports a write to the
@@ -874,6 +902,7 @@ func readDirNoted(dir string) ([]os.DirEntry, error) {
 // metadata calls of a resolve pass, noted as readDirNoted is. The resolver
 // skips a path whose metadata it cannot read, the same way.
 func statNoted(path string) (fs.FileInfo, error) {
+	stallForTest("stat", path)
 	info, err := os.Stat(path)
 	if err = noted(path, err); err != nil {
 		return nil, err
@@ -1049,15 +1078,20 @@ func (w *Watcher) scheduleOnOverflow(err error) {
 // dropped event can be the removal of a watched directory, whose watch the
 // kernel then dropped, and a directory created in its place can reuse the
 // inode, so beginSync would keep the dead watch. The Sync after the
-// re-resolve adds every watch again.
+// re-resolve adds every watch again. It also calls the Removes, because
+// fsnotify can hold the lock they take for as long as an Add hangs.
 func (w *Watcher) dropWatchesAfterOverflow() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.closed || w.watcher == nil || len(w.watched) == 0 {
+	if w.closed || w.watcher == nil {
+		return
+	}
+	w.noteAllGone()
+	if len(w.watched) == 0 {
 		return
 	}
 	for path := range w.watched {
-		_ = w.watcher.Remove(path)
+		w.markStale(path)
 		delete(w.watched, path)
 		delete(w.cover.dirs, path)
 	}

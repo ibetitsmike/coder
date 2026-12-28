@@ -172,10 +172,11 @@ func readyCacheManager(t *testing.T, dir string, opts ManagerOptions) (*Manager,
 	t.Helper()
 	opts.WorkingDir = func() string { return dir }
 	m, w := advertisedCacheManager(t, opts, []ScanRoot{{Path: dir}})
+	builtin := m.builtinScanRoots()
 	m.mu.Lock()
 	m.watcher = w
 	m.ready = true
-	scanRoots := m.scanRootsLocked()
+	scanRoots := m.scanRootsLocked(builtin)
 	m.mu.Unlock()
 	w.Sync(context.Background(), scanRoots)
 	ctx := testutil.Context(t, testutil.WaitShort)
