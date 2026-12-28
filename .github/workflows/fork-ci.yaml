@@ -74,6 +74,8 @@ jobs:
           cache: false
       - name: Restore Go build cache
         id: go-cache
+        timeout-minutes: 2
+        continue-on-error: true
         uses: ./.github/actions/go-test-cache
         with:
           job: chat-tests
@@ -91,6 +93,8 @@ jobs:
       # Only pushes to main save; pull requests must never populate caches.
       - name: Save Go build cache
         if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true' }}
+        timeout-minutes: 2
+        continue-on-error: true
         uses: ./.github/actions/go-test-cache
         with:
           job: chat-tests
@@ -114,6 +118,8 @@ jobs:
           cache: false
       - name: Restore Go build cache
         id: go-cache
+        timeout-minutes: 2
+        continue-on-error: true
         uses: ./.github/actions/go-test-cache
         with:
           job: chat-api-tests
@@ -135,6 +141,8 @@ jobs:
       # Only pushes to main save; pull requests must never populate caches.
       - name: Save Go build cache
         if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true' }}
+        timeout-minutes: 2
+        continue-on-error: true
         uses: ./.github/actions/go-test-cache
         with:
           job: chat-api-tests
@@ -155,6 +163,8 @@ jobs:
           cache: false
       - name: Restore Go build cache
         id: go-cache
+        timeout-minutes: 2
+        continue-on-error: true
         uses: ./.github/actions/go-test-cache
         with:
           job: chatd-tests
@@ -169,6 +179,8 @@ jobs:
       # Only pushes to main save; pull requests must never populate caches.
       - name: Save Go build cache
         if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true' }}
+        timeout-minutes: 2
+        continue-on-error: true
         uses: ./.github/actions/go-test-cache
         with:
           job: chatd-tests
