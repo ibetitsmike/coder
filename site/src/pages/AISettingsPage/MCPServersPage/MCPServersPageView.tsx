@@ -86,6 +86,7 @@ const MCPServersPageView: React.FC<MCPServersPageViewProps> = ({
 				actions={
 					addOrganization && (
 						<Button
+							data-fork-dashboard-guide="add-mcp-server"
 							variant="outline"
 							onClick={goToAddServer}
 							aria-label={addButtonLabel}

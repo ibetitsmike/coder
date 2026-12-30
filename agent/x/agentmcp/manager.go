@@ -25,6 +25,7 @@ import (
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/agent/agentchat"
 	"github.com/coder/coder/v2/agent/agentexec"
+	"github.com/coder/coder/v2/agent/forkhang"
 	"github.com/coder/coder/v2/agent/usershell"
 	"github.com/coder/coder/v2/buildinfo"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
@@ -109,6 +110,9 @@ type Manager struct {
 	// caller and may outlive Close).
 	closedCh  chan struct{}
 	closeOnce sync.Once
+
+	// watcherSyncs runs the Syncs of watcher (fork_watcher_hang.go).
+	watcherSyncs forkhang.Passes
 
 	// lastPaths records the most recent config paths passed to
 	// Reload/Tools. The fsnotify-backed watcher uses these to
@@ -325,7 +329,7 @@ func (m *Manager) armWatcher(paths []string) {
 	if w == nil || closed {
 		return
 	}
-	w.Sync(m.withPackFiles(paths))
+	m.syncWatcher(w, paths) // fork: fork_watcher_hang.go
 }
 
 // handleWatchedConfigChange is invoked by the watcher on a
@@ -798,6 +802,7 @@ func (m *Manager) refreshCatalog(ctx context.Context, wanted map[string]ServerCo
 		mu      sync.Mutex
 		results = make(map[string]listResult, len(servers))
 	)
+	var forkListed forkListedTools // fork: fork_schema.go
 	var eg errgroup.Group
 	for name, entry := range servers {
 		eg.Go(func() error {
@@ -822,6 +827,7 @@ func (m *Manager) refreshCatalog(ctx context.Context, wanted map[string]ServerCo
 					InputSchema: toolInputSchemaMap(tool.InputSchema),
 				})
 			}
+			forkListed.record(name, result.Tools)
 			mu.Lock()
 			results[name] = listResult{tools: tools}
 			mu.Unlock()
@@ -849,6 +855,7 @@ func (m *Manager) refreshCatalog(ctx context.Context, wanted map[string]ServerCo
 	slices.SortFunc(catalog, func(a, b ServerStatus) int {
 		return strings.Compare(a.Name, b.Name)
 	})
+	forkListed.keep(catalog)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -887,7 +894,7 @@ func (m *Manager) Close() error {
 	// holding m.mu while waiting for the watcher to drain would
 	// deadlock. Close on a nil watcher is a no-op.
 	if w != nil {
-		_ = w.Close()
+		m.closeWatcher(w) // fork: fork_watcher_hang.go
 	}
 
 	m.mu.Lock()

@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "properties": {
+    "target": {
+      "oneOf": [
+        {"type": "object", "properties": {"kind": {"const": "file"}, "path": {"type": "string"}}, "required": ["kind", "path"]},
+        {"type": "object", "properties": {"kind": {"const": "url"}, "url": {"type": "string", "format": "uri"}}, "required": ["kind", "url"]}
+      ]
+    },
+    "id": {"anyOf": [{"type": "string", "maxLength": 8}, {"type": "integer"}, {"type": "null"}]},
+    "tags": {"type": ["array", "null"], "items": {"type": "string"}, "uniqueItems": true}
+  },
+  "required": ["target"]
+}

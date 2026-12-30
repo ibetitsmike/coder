@@ -29,6 +29,25 @@ var ForkExperiments = Experiments{
 	ExperimentForkSandboxProvisioner,
 	ExperimentForkCompactionRecovery,
 	ExperimentForkTaskTool,
+	ExperimentForkToolOrdering,
+	ExperimentForkMCPSchemaCompat,
+	ExperimentForkChatScratch,
+	ExperimentForkSecretWarnings,
+	ExperimentForkVersionedParts,
+	ExperimentForkModelPreferences,
+	ExperimentForkDashboardGuide,
+	ExperimentForkChatRecall,
+	ExperimentForkChildDefaults,
+	ExperimentForkSpawnFailures,
+	ExperimentForkMCPAvailability,
+	ExperimentForkChildMemory,
+	ExperimentForkProjectTemplates,
+	ExperimentForkCommandModelEnv,
+	ExperimentForkChatStoredFiles,
+	ExperimentForkWorkspaceReuse,
+	ExperimentForkRunawayGuard,
+	ExperimentForkChatActivity,
+	ExperimentForkACPLaunch,
 }
 
 // ExperimentForkChatTodos enables the todo_write and todo_read chat tools and
@@ -117,11 +136,107 @@ const ExperimentForkCompactionRecovery Experiment = "fork-compaction-recovery"
 // spawn_agent.
 const ExperimentForkTaskTool Experiment = "fork-task-tool"
 
+// ExperimentForkToolOrdering runs the subagent tool calls of one step that
+// name the same child in call order, so wait_agent after message_agent waits
+// for the reply to that message, and a failed message is reported as a
+// failure.
+const ExperimentForkToolOrdering Experiment = "fork-tool-ordering"
+
+// ExperimentForkMCPSchemaCompat sends each MCP tool to the model with an
+// input schema the provider accepts, with local $ref pointers inlined. A tool
+// whose schema cannot be converted is left out of the step, and the user sees
+// a notice that names it.
+const ExperimentForkMCPSchemaCompat Experiment = "fork-mcp-schema-compat"
+
+// ExperimentForkChatScratch gives each chat its own scratch directory in the
+// workspace and points TMPDIR of the commands that the chat runs at it, so
+// chats that share a workspace do not overwrite each other's temporary files.
+const ExperimentForkChatScratch Experiment = "fork-chat-scratch"
+
+// ExperimentForkSecretWarnings scans chat text in the browser for values that
+// look like credentials, such as cloud keys, tokens and private keys. A match
+// is highlighted, the draft is not saved, a large paste stays inline instead
+// of becoming an attachment, and sending asks for Edit or Send anyway.
+const ExperimentForkSecretWarnings Experiment = "fork-secret-warnings"
+
+// ExperimentForkVersionedParts makes the server record the origin of every
+// chat message part it inserts, such as the user, an automation or another
+// chat, so the model prompt marks content that isn't the user's.
+const ExperimentForkVersionedParts Experiment = "fork-versioned-parts"
+
+// ExperimentForkModelPreferences lets a user favorite or hide models in the
+// model picker, stored per user so the choice follows them across devices.
+// It changes only what the picker shows, never which models a user may use
+// or which model a chat runs on.
+const ExperimentForkModelPreferences Experiment = "fork-model-preferences"
+
+// ExperimentForkDashboardGuide adds the dashboard guide: a panel that answers
+// how-to questions about the dashboard with a configured chat model, points
+// at the real controls, and runs a flow only after the user confirms it.
+const ExperimentForkDashboardGuide Experiment = "fork-dashboard-guide"
+
+// ExperimentForkChatRecall indexes excerpts of each user's own chats with an
+// embedding model, in the organizations that chose one, so that later chats
+// can find them.
+const ExperimentForkChatRecall Experiment = "fork-chat-recall"
+
+// ExperimentForkChildDefaults runs a general or explore child that no
+// explicit model and no model override sets on the parent turn's model and
+// reasoning effort, so the child keeps an effort the user picked for the
+// parent instead of falling back to the model's default effort.
+const ExperimentForkChildDefaults Experiment = "fork-child-defaults"
+
+// ExperimentForkSpawnFailures makes a failed spawn_agent call return JSON with
+// a code, whether a retry can succeed and the next step, instead of a text.
+const ExperimentForkSpawnFailures Experiment = "fork-spawn-failures"
+
+// ExperimentForkMCPAvailability tells the user and the model which selected
+// or required MCP servers did not connect for a turn, and why, while the
+// tools of the healthy servers stay usable.
+const ExperimentForkMCPAvailability Experiment = "fork-mcp-availability"
+
+// ExperimentForkChildMemory lets a child agent read the memory of its root
+// chat's project, unless the spawn or the agent definition opts out.
+const ExperimentForkChildMemory Experiment = "fork-child-memory"
+
+// ExperimentForkProjectTemplates applies the template limit and the default
+// template of a chat project to the workspaces that its chats create.
+const ExperimentForkProjectTemplates Experiment = "fork-project-templates"
+
+// ExperimentForkCommandModelEnv puts the model, the provider type and the
+// reasoning effort of a chat step in the environment of its commands.
+const ExperimentForkCommandModelEnv Experiment = "fork-command-model-env"
+
+// ExperimentForkChatStoredFiles lets the chat file upload accept files that
+// the model cannot read: other media types, and files over 10 MiB up to a
+// maximum that an admin sets. An agent can save such a file from a message into
+// the workspace.
+const ExperimentForkChatStoredFiles Experiment = "fork-chat-stored-files"
+
+// ExperimentForkWorkspaceReuse lets a chat find the existing workspaces that
+// it can use instead of a new one.
+const ExperimentForkWorkspaceReuse Experiment = "fork-workspace-reuse"
+
+// ExperimentForkRunawayGuard limits how many chats and workspaces agents and
+// automations create in an hour, and counts repeated tool calls.
+const ExperimentForkRunawayGuard Experiment = "fork-runaway-guard"
+
+// ExperimentForkChatActivity reports what an idle chat still waits for: active
+// child agents, background commands and questions of child agents.
+const ExperimentForkChatActivity Experiment = "fork-chat-activity"
+
+// ExperimentForkACPLaunch lets a request that creates a chat start an ACP
+// agent as the first action. It needs chat-acp-subagents too.
+const ExperimentForkACPLaunch Experiment = "fork-acp-launch"
+
 // forkExperimentDisplayNames names the fork experiments whose title-cased
 // names read wrong, such as "Html".
 var forkExperimentDisplayNames = map[Experiment]string{
 	ExperimentForkHTMLAttachments: "Fork HTML Attachments",
 	ExperimentForkAPNsPush:        "Fork APNs Push",
+	ExperimentForkMCPSchemaCompat: "Fork MCP Schema Compat",
+	ExperimentForkMCPAvailability: "Fork MCP Availability",
+	ExperimentForkACPLaunch:       "Fork ACP Launch",
 }
 
 // forkExperimentDisplayName returns the display name of a fork experiment

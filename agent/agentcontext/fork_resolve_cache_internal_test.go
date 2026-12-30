@@ -172,10 +172,11 @@ func readyCacheManager(t *testing.T, dir string, opts ManagerOptions) (*Manager,
 	t.Helper()
 	opts.WorkingDir = func() string { return dir }
 	m, w := advertisedCacheManager(t, opts, []ScanRoot{{Path: dir}})
+	builtin := m.builtinScanRoots()
 	m.mu.Lock()
 	m.watcher = w
 	m.ready = true
-	scanRoots := m.scanRootsLocked()
+	scanRoots := m.scanRootsLocked(builtin)
 	m.mu.Unlock()
 	w.Sync(context.Background(), scanRoots)
 	ctx := testutil.Context(t, testutil.WaitShort)
@@ -588,6 +589,26 @@ func TestWatcher_RelayOverflowUncoversUntilHandled(t *testing.T) {
 	scheduled := w.timer != nil
 	w.mu.Unlock()
 	require.True(t, scheduled, "the overflow schedules a re-resolve")
+}
+
+// The relay takes sends from the start, also while a Sync that got w.mu
+// before the event loop first ran holds it. fsnotify would otherwise wait on
+// the send with the lock that this Sync needs.
+func TestWatcher_RelayStartsWithoutLock(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	fsw := fakeFsnotify(t)
+	w := &Watcher{watcher: fsw, closedCh: make(chan struct{}), runDoneCh: make(chan struct{})}
+	w.mu.Lock()
+	w.startRun(fsw)
+	select {
+	case fsw.Errors <- syscall.EINVAL:
+	case <-ctx.Done():
+		t.Error("the relay waits for w.mu")
+	}
+	w.mu.Unlock()
+	close(w.closedCh)
+	testutil.TryReceive(testutil.Context(t, testutil.WaitShort), t, w.runDoneCh)
 }
 
 // After Close, the relay keeps taking what fsnotify sends until fsnotify

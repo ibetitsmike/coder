@@ -1,0 +1,43 @@
+{
+  "request": {
+    "version": "coder-tool/v1",
+    "request_id": "77777777-7777-4777-8777-77777777777b",
+    "reason": "signal"
+  },
+  "result": {
+    "version": "coder-tool/v1",
+    "request_id": "77777777-7777-4777-8777-77777777777b",
+    "status": "canceled"
+  },
+  "events": [
+    {
+      "version": "coder-tool/v1",
+      "key": {
+        "organization_id": "11111111-1111-4111-8111-111111111111",
+        "chat_id": "22222222-2222-4222-8222-222222222222",
+        "assistant_message_id": 43,
+        "provider_call_id": "call_bash_3",
+        "request_id": "77777777-7777-4777-8777-77777777777b"
+      },
+      "seq": 1,
+      "state": "started",
+      "at": "2026-01-02T03:06:00Z",
+      "tool_id": "builtin:wait_agent"
+    },
+    {
+      "version": "coder-tool/v1",
+      "key": {
+        "organization_id": "11111111-1111-4111-8111-111111111111",
+        "chat_id": "22222222-2222-4222-8222-222222222222",
+        "assistant_message_id": 43,
+        "provider_call_id": "call_bash_3",
+        "request_id": "77777777-7777-4777-8777-77777777777b"
+      },
+      "seq": 2,
+      "state": "canceled",
+      "at": "2026-01-02T03:06:10Z",
+      "tool_id": "builtin:wait_agent",
+      "error": {"code": "canceled", "message": "the call was canceled", "exit_code": 1, "retryable": false}
+    }
+  ]
+}

@@ -698,7 +698,8 @@ func forkStopAfterWorkflowReport(stop map[string]struct{}, chat database.Chat) m
 }
 
 // workflowStepReport reads a step child's history. value is the input of
-// the last workflow_report call with a successful result. reminded is true
+// the last workflow_report call with a successful result, called directly
+// or by a bash call that ran it as a control action. reminded is true
 // when the child already got the reminder. The initial user message (the
 // step prompt) is excluded from the reminder scan: an author could write
 // or a hook could rewrite it to the reminder text, and that must not
@@ -714,12 +715,15 @@ func workflowStepReport(
 	}
 	calls := map[string][]json.RawMessage{}
 	firstUser := true
-	for _, msg := range msgs {
+	// valueRow and valuePart place the result of value, so a bash call
+	// that ran a later report wins.
+	valueRow, valuePart := -1, -1
+	for i, msg := range msgs {
 		parts, err := chatprompt.ParseContent(msg)
 		if err != nil {
 			continue
 		}
-		for _, part := range parts {
+		for j, part := range parts {
 			switch {
 			case msg.Role == database.ChatMessageRoleUser &&
 				part.Type == codersdk.ChatMessagePartTypeText &&
@@ -752,6 +756,7 @@ func workflowStepReport(
 				}
 				if !part.IsError {
 					value = queue[0] // a later accepted call wins
+					valueRow, valuePart = i, j
 				}
 				if len(queue) > 1 {
 					calls[part.ToolCallID] = queue[1:]
@@ -763,6 +768,13 @@ func workflowStepReport(
 		if msg.Role == database.ChatMessageRoleUser {
 			firstUser = false
 		}
+	}
+	ran, err := forkCLIWorkflowReport(ctx, db, chatID, msgs, valueRow, valuePart)
+	if err != nil {
+		return nil, false, err
+	}
+	if ran != nil {
+		value = ran
 	}
 	return value, reminded, nil
 }

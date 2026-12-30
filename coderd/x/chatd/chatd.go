@@ -205,6 +205,8 @@ type Server struct {
 
 	aibridgeTransportFactory *atomic.Pointer[aibridge.TransportFactory]
 	experiments              codersdk.Experiments
+	creationGuard            *forkCreationGuard
+	runawayGuard             *forkRunawayGuard
 	// automationsEnabled reports whether chat automations run for an
 	// owner. Nil means that no automation runs.
 	automationsEnabled func(ctx context.Context, ownerID uuid.UUID) bool
@@ -223,8 +225,14 @@ type Server struct {
 	chatLimits             Limits
 
 	forkPullRequestActivity ForkPullRequestActivityFunc
+	forkMayUpload           func(context.Context, database.Workspace) bool
 	forkPacks               forkPackState
 	forkWakeupSpend         wakeupSpendCache
+	forkCLIAgents           forkCLIAgentMemory
+	forkCLIUnsent           forkCLIUnsentCalls
+	// forkCLITurnSource sets the CLI runtime of a step. A nil source runs
+	// every step flat.
+	forkCLITurnSource func(context.Context, *turnEnvironment) (*forkCLITurn, error)
 
 	// workflows holds the workflow runs that this replica runs (fork-workflows).
 	// forkInitWorkflowJournal journals their state, so a restart resumes a run.
@@ -398,7 +406,7 @@ func (p *Server) pinnedWorkspaceMCPTools(
 	}
 	resources = p.filterPackResources(ctx, chat, resources)
 	infos := workspaceMCPToolInfosFromResources(resources)
-	return chattool.NewWorkspaceMCPTools(infos, getConn), nil
+	return forkWithWorkspaceMCPInputSchemas(chattool.NewWorkspaceMCPTools(infos, getConn), resources), nil
 }
 
 // AgentConnFunc provides access to workspace agent connections.
@@ -462,6 +470,8 @@ type CreateOptions struct {
 	// RootAgent, from ResolveRootAgent, is the agent type the chat starts
 	// as. Fork: fork-agent-definitions.
 	RootAgent *RootAgent
+	// ACPLaunch, when set, is the first action of the chat. Fork: #614.
+	ACPLaunch *ACPLaunch
 	// AutomationID is the chat automation whose run creates the chat. Its
 	// initial user message carries it too.
 	AutomationID uuid.NullUUID
@@ -498,6 +508,7 @@ type SendMessageOptions struct {
 	forkAdmit func(ctx context.Context, store database.Store, sent chatstate.SendMessageResult) error
 	// AutomationID is the chat automation whose run sends the message.
 	AutomationID uuid.NullUUID
+	forkOrigin   codersdk.ChatPartOrigin // fork: the server path's part origin
 	// BeforeSend, when set, runs first in the transaction that sends the
 	// message, under the chat row lock and after the prompt-submit hooks,
 	// with the locked chat. Its error is returned as is and sends nothing.
@@ -522,6 +533,8 @@ type SendMessageResult struct {
 	// chatprompt.DefaultChatTitle. The send already persisted the
 	// fallback title, so callers only schedule the async title upgrade.
 	FirstUserTurn bool
+	// ForkWarnings says why a paused chat holds the message in its queue.
+	ForkWarnings []string
 }
 
 // EditMessageOptions controls user message edits via soft-delete and re-insert.
@@ -650,6 +663,9 @@ func (p *Server) CreateChat(ctx context.Context, opts CreateOptions) (database.C
 	if err != nil {
 		return database.Chat{}, err
 	}
+	if err := opts.ACPLaunch.validate(opts); err != nil {
+		return database.Chat{}, err
+	}
 	initialStatus := database.ChatStatusWaiting
 	if len(opts.InitialUserContent) > 0 {
 		initialStatus = database.ChatStatusRunning
@@ -715,8 +731,9 @@ func (p *Server) CreateChat(ctx context.Context, opts CreateOptions) (database.C
 	submittedParts := contentParts
 	var loop *forkLoop
 	// A subagent's first message comes from its parent's model, not a user.
-	if !opts.ParentChatID.Valid {
-		contentParts, loop, err = p.forkLoopCommand(contentParts)
+	// The prompt of an ACP launch goes to the agent as it is.
+	if !opts.ParentChatID.Valid && opts.ACPLaunch == nil {
+		contentParts, loop, err = p.forkLoopCommandFrom(forkCreateOrigin(ctx, opts), contentParts)
 		if err != nil {
 			return database.Chat{}, err
 		}
@@ -801,6 +818,7 @@ func (p *Server) CreateChat(ctx context.Context, opts CreateOptions) (database.C
 	}
 	initialMessages = append(initialMessages, systemMessage(workspaceAwarenessContent, opts.ModelConfigID))
 	if len(contentParts) > 0 {
+		contentParts = p.forkStampCreateOrigins(ctx, opts, submittedParts, contentParts)
 		userContent, marshalErr := chatprompt.MarshalParts(contentParts)
 		if marshalErr != nil {
 			return database.Chat{}, xerrors.Errorf("marshal initial user content: %w", marshalErr)
@@ -810,6 +828,10 @@ func (p *Server) CreateChat(ctx context.Context, opts CreateOptions) (database.C
 		initialMessages = append(initialMessages, message)
 	} else {
 		initialMessages[len(initialMessages)-1].ReasoningEffort = opts.RootAgent.idleReasoningEffort(opts.ReasoningEffort)
+	}
+	initialMessages, err = opts.ACPLaunch.withCall(initialMessages, contentParts, opts.ModelConfigID)
+	if err != nil {
+		return database.Chat{}, err
 	}
 
 	result, err := chatstate.CreateChatWithID(ctx, p.db, p.pubsub, chatID, chatstate.CreateChatInput{
@@ -1059,6 +1081,8 @@ type SubmitToolResultsOptions struct {
 	UserID        uuid.UUID
 	ModelConfigID uuid.UUID
 	Results       []codersdk.ToolResult
+	// Fork: see [chatstate.ForkCheckToolResultsMessage].
+	AssistantMessageID *int64
 }
 
 // ToolResultValidationError indicates the submitted tool results
@@ -1361,6 +1385,11 @@ type Config struct {
 	Limits Limits
 	// ForkPullRequestActivity reads pull request activity as a chat owner for wait_for_events.
 	ForkPullRequestActivity ForkPullRequestActivityFunc
+	// ForkAuthorizeWorkspaceUpload is the SSH check of save_chat_file and list_workspaces, for the actor of the context.
+	ForkAuthorizeWorkspaceUpload func(context.Context, database.Workspace) bool
+	// ForkCLITools gives ordinary chats bash and attach_file and runs other tools as coder tool commands (fork #729).
+	// Production always sets it. The chatd unit tests of the flat handlers leave it off. The removal PR of #729 deletes it.
+	ForkCLITools bool
 }
 
 // New creates a new chat processor with the required pubsub dependency.
@@ -1465,6 +1494,8 @@ func New(ps pubsub.Pubsub, cfg Config) (*Server, error) {
 		},
 		aibridgeTransportFactory: cfg.AIBridgeTransportFactory,
 		experiments:              cfg.Experiments,
+		creationGuard:            newForkCreationGuard(cfg.Experiments, cfg.PrometheusRegistry),
+		runawayGuard:             newForkRunawayGuard(cfg.Logger, cfg.Database, cfg.Experiments, cfg.PrometheusRegistry),
 		automationsEnabled:       cfg.AutomationsEnabled,
 		accessURL:                cfg.AccessURL,
 		inFlightChatStaleAfter:   inFlightChatStaleAfter,
@@ -1474,6 +1505,7 @@ func New(ps pubsub.Pubsub, cfg Config) (*Server, error) {
 		recordingSem:             make(chan struct{}, limits.MaxConcurrentRecordingUploads),
 		chatLimits:               limits,
 		forkPullRequestActivity:  cfg.ForkPullRequestActivity,
+		forkMayUpload:            cfg.ForkAuthorizeWorkspaceUpload,
 	}
 	var chatAutoArchiveRecords prometheus.Counter
 	if cfg.PrometheusRegistry != nil {
@@ -1559,6 +1591,7 @@ func New(ps pubsub.Pubsub, cfg Config) (*Server, error) {
 
 	// The workflow journal owns its runs as workerID and interrupts the runs of dead processes (fork-workflows).
 	p.forkInitWorkflowJournal(workerID)
+	p.forkInitCLITools(cfg.ForkCLITools) // fork #729: bash and attach_file on ordinary chats
 
 	// Spawn background goroutines that all servers need.
 

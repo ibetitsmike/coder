@@ -65,6 +65,9 @@ func (p *Server) stopAndStoreRecording(
 		return result
 	}
 	defer resp.Body.Close()
+	if forkSecretRecordingWithheld(ctx) {
+		return result
+	}
 
 	boundary, ok := recordingBoundary(ctx, logger, resp.ContentType)
 	if !ok {

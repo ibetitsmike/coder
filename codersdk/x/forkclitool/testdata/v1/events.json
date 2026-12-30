@@ -1,0 +1,135 @@
+[
+  {
+    "version": "coder-tool/v1",
+    "key": {
+      "organization_id": "11111111-1111-4111-8111-111111111111",
+      "chat_id": "22222222-2222-4222-8222-222222222222",
+      "assistant_message_id": 42,
+      "provider_call_id": "call_bash_1",
+      "request_id": "77777777-7777-4777-8777-777777777777"
+    },
+    "seq": 1,
+    "state": "started",
+    "at": "2026-01-02T03:04:05Z",
+    "tool_id": "builtin:spawn_agent",
+    "rewritten_by": "pre_tool_use"
+  },
+  {
+    "version": "coder-tool/v1",
+    "key": {
+      "organization_id": "11111111-1111-4111-8111-111111111111",
+      "chat_id": "22222222-2222-4222-8222-222222222222",
+      "assistant_message_id": 42,
+      "provider_call_id": "call_bash_1",
+      "request_id": "77777777-7777-4777-8777-777777777777"
+    },
+    "seq": 2,
+    "state": "associated",
+    "at": "2026-01-02T03:04:06Z",
+    "tool_id": "builtin:spawn_agent",
+    "association": {"kind": "child_chat", "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}
+  },
+  {
+    "version": "coder-tool/v1",
+    "key": {
+      "organization_id": "11111111-1111-4111-8111-111111111111",
+      "chat_id": "22222222-2222-4222-8222-222222222222",
+      "assistant_message_id": 42,
+      "provider_call_id": "call_bash_1",
+      "request_id": "77777777-7777-4777-8777-777777777777"
+    },
+    "seq": 3,
+    "state": "completed",
+    "at": "2026-01-02T03:04:07Z",
+    "tool_id": "builtin:spawn_agent"
+  },
+  {
+    "version": "coder-tool/v1",
+    "key": {
+      "organization_id": "11111111-1111-4111-8111-111111111111",
+      "chat_id": "22222222-2222-4222-8222-222222222222",
+      "assistant_message_id": 42,
+      "provider_call_id": "call_bash_1",
+      "request_id": "77777777-7777-4777-8777-777777777777"
+    },
+    "seq": 4,
+    "state": "delivery",
+    "at": "2026-01-02T03:04:07Z",
+    "tool_id": "builtin:spawn_agent",
+    "attempt": 1
+  },
+  {
+    "version": "coder-tool/v1",
+    "key": {
+      "organization_id": "11111111-1111-4111-8111-111111111111",
+      "chat_id": "22222222-2222-4222-8222-222222222222",
+      "assistant_message_id": 42,
+      "provider_call_id": "call_bash_1",
+      "request_id": "77777777-7777-4777-8777-777777777777"
+    },
+    "seq": 5,
+    "state": "delivery",
+    "at": "2026-01-02T03:04:09Z",
+    "tool_id": "builtin:spawn_agent",
+    "attempt": 2
+  },
+  {
+    "version": "coder-tool/v1",
+    "key": {
+      "organization_id": "11111111-1111-4111-8111-111111111111",
+      "chat_id": "22222222-2222-4222-8222-222222222222",
+      "assistant_message_id": 42,
+      "provider_call_id": "call_bash_1",
+      "request_id": "77777777-7777-4777-8777-777777777779"
+    },
+    "seq": 1,
+    "state": "denied",
+    "at": "2026-01-02T03:04:08Z",
+    "tool_id": "builtin:write_file",
+    "error": {"code": "denied", "message": "this chat's policy does not allow write_file", "exit_code": 1, "retryable": false}
+  },
+  {
+    "version": "coder-tool/v1",
+    "key": {
+      "organization_id": "11111111-1111-4111-8111-111111111111",
+      "chat_id": "22222222-2222-4222-8222-222222222222",
+      "assistant_message_id": 42,
+      "provider_call_id": "call_bash_1",
+      "request_id": "77777777-7777-4777-8777-777777777779"
+    },
+    "seq": 2,
+    "state": "delivery",
+    "at": "2026-01-02T03:04:08Z",
+    "tool_id": "builtin:write_file",
+    "attempt": 1
+  },
+  {
+    "version": "coder-tool/v1",
+    "key": {
+      "organization_id": "11111111-1111-4111-8111-111111111111",
+      "chat_id": "22222222-2222-4222-8222-222222222222",
+      "assistant_message_id": 42,
+      "provider_call_id": "call_bash_2",
+      "request_id": "77777777-7777-4777-8777-77777777777a"
+    },
+    "seq": 1,
+    "state": "started",
+    "at": "2026-01-02T03:05:00Z",
+    "tool_id": "mcp:66666666-6666-4666-8666-666666666666/docs__publish"
+  },
+  {
+    "version": "coder-tool/v1",
+    "key": {
+      "organization_id": "11111111-1111-4111-8111-111111111111",
+      "chat_id": "22222222-2222-4222-8222-222222222222",
+      "assistant_message_id": 42,
+      "provider_call_id": "call_bash_2",
+      "request_id": "77777777-7777-4777-8777-77777777777a"
+    },
+    "seq": 2,
+    "state": "uncertain",
+    "at": "2026-01-02T03:05:30Z",
+    "tool_id": "mcp:66666666-6666-4666-8666-666666666666/docs__publish",
+    "error": {"code": "uncertain", "message": "the call may have run; it is not retried", "exit_code": 1, "retryable": false}
+  }
+]

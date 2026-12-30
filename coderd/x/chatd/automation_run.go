@@ -15,6 +15,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	"github.com/coder/coder/v2/coderd/httpmw"
 	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/coderd/x/agenthooks/dispatch"
@@ -49,6 +50,7 @@ const (
 	runReasonChatBusy           runReason = "chat_busy"
 	runReasonMissed             runReason = "missed"
 	runReasonOverlap            runReason = "overlap"
+	runReasonCreationLimit      runReason = "creation_limit"
 	runReasonOwnerInactive      runReason = "owner_inactive"
 	runReasonExperimentDisabled runReason = "experiment_disabled"
 	runReasonTargetUnavailable  runReason = "target_unavailable"
@@ -79,6 +81,8 @@ var runReasonOutcome = map[runReason]database.ChatAutomationRunOutcome{
 	runReasonTargetForbidden:    database.ChatAutomationRunOutcomeRefused,
 	runReasonModelUnavailable:   database.ChatAutomationRunOutcomeRefused,
 	runReasonPromptHookDenied:   database.ChatAutomationRunOutcomeRefused,
+	// Refused, so that events wait out the longer retry of a refused run.
+	runReasonCreationLimit: database.ChatAutomationRunOutcomeRefused,
 	// A terminated subscription needs a new one, and expired credentials a
 	// new login.
 	runReasonMCPForbidden:         database.ChatAutomationRunOutcomeRefused,
@@ -215,6 +219,7 @@ func (p *Server) deliverAutomation(ctx context.Context, automation database.Chat
 	if err != nil {
 		return uuid.NullUUID{}, err
 	}
+	content = forkStampAutomationContent(content)
 	if automation.TargetMode == database.ChatAutomationTargetModeNewChat {
 		return p.deliverToNewChat(ctx, ownerCtx, automation, run.trigger, content)
 	}
@@ -245,7 +250,7 @@ func (p *Server) deliverToChat(ctx, ownerCtx context.Context, automation databas
 		return xerrors.Errorf("load queue state: %w", err)
 	}
 	// Checking before the hooks keeps a busy chat from dispatching them.
-	if !automationCanSend(chatstate.ClassifyExecutionState(chat, queue, true)) {
+	if !automationCanSend(chatstate.ClassifyExecutionState(chat, queue, true)) || p.safetyPaused(chat) {
 		return runRefusedError(runReasonChatBusy)
 	}
 
@@ -259,7 +264,7 @@ func (p *Server) deliverToChat(ctx, ownerCtx context.Context, automation databas
 			if err := lockAutomationForRun(ctx, store, automation); err != nil {
 				return err
 			}
-			if !automationCanSend(snapshot.State()) {
+			if !automationCanSend(snapshot.State()) || p.safetyPaused(snapshot.Chat) {
 				return runRefusedError(runReasonChatBusy)
 			}
 			return markInboxDelivered(ctx, store, automation.ID, inbox, p.clock.Now("chatd", "automation-run"))
@@ -317,7 +322,10 @@ func (p *Server) deliverToNewChat(ctx, ownerCtx context.Context, automation data
 			if err := lockAutomationForRun(ctx, store, automation); err != nil {
 				return err
 			}
-			return checkOverlap(store)
+			if err := checkOverlap(store); err != nil {
+				return err
+			}
+			return p.creationGuard.checkChat(ctx, store, forkdb.GetChatCreationLimitHitParams{OrganizationID: automation.OrganizationID, OwnerID: automation.OwnerID})
 		},
 	})
 	// The automation lock does not hold the project, so a project deleted
@@ -392,10 +400,13 @@ func runReasonForError(err error) (reason runReason, ok bool) {
 		refused     runRefusedError
 		denied      *chathooks.UserPromptDeniedError
 		dispatchErr *dispatch.Error
+		limited     *creationLimitError
 	)
 	switch {
 	case errors.As(err, &refused):
 		return runReason(refused), true
+	case errors.As(err, &limited):
+		return runReasonCreationLimit, true
 	case errors.Is(err, chatstate.ErrMessageQueueFull):
 		return runReasonChatBusy, true
 	case errors.Is(err, chatstate.ErrChatNotFound), errors.Is(err, ErrChatArchived):

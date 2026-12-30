@@ -29,7 +29,16 @@ import {
 import { forkChatFamilyCapacityKey } from "#/api/queries/forkChatFamily";
 import type * as TypesGen from "#/api/typesGenerated";
 import type { Chat } from "#/api/typesGenerated";
-import { MockChat, MockChatDiffStatus } from "#/testHelpers/chatEntities";
+import {
+	MockChat,
+	MockChatDiffStatus,
+	MockForkChatActivityCommand,
+	MockForkChatActivityMixed,
+	MockForkChatActivityNone,
+	MockForkChatActivityQuestion,
+	MockForkChatActivitySubagent,
+	MockForkChatActivityWaitsForAnswer,
+} from "#/testHelpers/chatEntities";
 import {
 	MockChatProject,
 	MockChatProjectSummary,
@@ -498,6 +507,26 @@ export const ChatWithTurnSummaryAndError: Story = {
 	},
 };
 
+/** The runaway guard paused the chat, so it is not shown as an error. */
+export const SafetyPausedChat: Story = {
+	args: {
+		chats: [
+			buildChat({
+				id: "chat-safety-paused",
+				title: "Read the logs",
+				status: "error",
+				last_error: {
+					message:
+						"Paused: the agent repeated the same tool call 30 times with the same result. Send a message to say how to go on.",
+					kind: "safety_pause",
+					retryable: false,
+					detail: "Tool: bash",
+				},
+			}),
+		],
+	},
+};
+
 export const PausedChat: Story = {
 	args: {
 		chats: [
@@ -856,6 +885,150 @@ export const NestedSubagentFamilyAtCapacity: Story = {
 			routing: agentsRouting,
 		}),
 	},
+};
+
+const mockForkActivityChat: Chat = {
+	...MockChat,
+	id: "fork-activity",
+	title: "Release the server",
+	last_turn_summary: "Started the release checks",
+	last_model_config_id: defaultModelConfigs[0].id,
+	created_at: oneWeekAgo,
+	updated_at: oneWeekAgo,
+	fork_activity: MockForkChatActivityMixed,
+};
+
+const mockForkActivityChild: Chat = {
+	...mockForkActivityChat,
+	id: "nested-child",
+	title: "Coordinator agent",
+	parent_chat_id: "nested-root",
+	root_chat_id: "nested-root",
+	fork_activity: MockForkChatActivitySubagent,
+};
+
+const mockForkActivityGrandchild: Chat = {
+	...mockForkActivityChild,
+	id: "nested-grandchild",
+	title: "Worker agent",
+	parent_chat_id: "nested-child",
+	fork_activity: MockForkChatActivityCommand,
+};
+
+export const ForkActivityWorkingSubagent: Story = {
+	args: {
+		chats: [
+			{ ...mockForkActivityChat, fork_activity: MockForkChatActivitySubagent },
+		],
+	},
+};
+
+export const ForkActivityOnlyUserAnswer: Story = {
+	args: {
+		chats: [
+			{ ...mockForkActivityChat, fork_activity: MockForkChatActivityQuestion },
+		],
+	},
+};
+
+export const ForkActivityOnlyCommand: Story = {
+	args: {
+		chats: [
+			{ ...mockForkActivityChat, fork_activity: MockForkChatActivityCommand },
+		],
+	},
+};
+
+export const ForkActivityMixed: Story = {
+	args: { chats: [mockForkActivityChat] },
+};
+
+export const ForkActivityNestedChild: Story = {
+	args: {
+		chats: [
+			{
+				...mockForkActivityChat,
+				id: "nested-root",
+				fork_activity: MockForkChatActivitySubagent,
+				children: [mockForkActivityGrandchild, mockForkActivityChild],
+			},
+		],
+	},
+	parameters: NestedSubagentFamily.parameters,
+};
+
+export const ForkActivityOwnRequest: Story = {
+	args: {
+		chats: [
+			{
+				...mockForkActivityChat,
+				fork_activity: MockForkChatActivityWaitsForAnswer,
+			},
+		],
+	},
+};
+
+export const ForkActivityChildAsks: Story = {
+	args: {
+		chats: [
+			{
+				...mockForkActivityChat,
+				id: "nested-root",
+				fork_activity: MockForkChatActivityQuestion,
+				children: [
+					{
+						...mockForkActivityGrandchild,
+						fork_activity: MockForkChatActivityWaitsForAnswer,
+					},
+					{
+						...mockForkActivityChild,
+						fork_activity: MockForkChatActivityQuestion,
+					},
+				],
+			},
+		],
+	},
+	parameters: NestedSubagentFamily.parameters,
+};
+
+export const ForkActivityNothingLeft: Story = {
+	args: {
+		chats: [
+			{ ...mockForkActivityChat, fork_activity: MockForkChatActivityNone },
+		],
+	},
+};
+
+export const ForkActivityRunning: Story = {
+	args: { chats: [{ ...mockForkActivityChat, status: "running" }] },
+};
+
+export const ForkActivityError: Story = {
+	args: {
+		chats: [
+			{
+				...mockForkActivityChat,
+				status: "error",
+				last_error: { message: "The model is overloaded", retryable: false },
+			},
+		],
+	},
+};
+
+export const ForkActivityUnread: Story = {
+	args: { chats: [{ ...mockForkActivityChat, has_unread: true }] },
+};
+
+export const ForkActivityNarrow: Story = {
+	args: {
+		chats: [
+			{
+				...mockForkActivityChat,
+				title: "Release the server and update every client that depends on it",
+			},
+		],
+	},
+	decorators: [(Story) => <div className="h-screen w-60">{Story()}</div>],
 };
 
 // Use a fixed offset so the value always falls in the "Today" bucket

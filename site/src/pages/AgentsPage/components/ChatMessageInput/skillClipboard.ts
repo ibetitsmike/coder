@@ -9,6 +9,7 @@ import {
 	type SerializedLexicalNode,
 } from "lexical";
 import { getSkillAlias, type SkillSource } from "../../utils/skillAliases";
+import { forkInlineCommentClipboardText } from "./ForkInlineCommentNode";
 import {
 	$getSkillInvocationNodes,
 	$hasSkillInvocationNode,
@@ -99,7 +100,15 @@ export const $insertClipboardNodes = (
 	return true;
 };
 
-const getSerializedNodeText = (node: SerializedLexicalNode): string => {
+const getSerializedNodeText = (
+	node: SerializedLexicalNode,
+	index = 0,
+	siblings: readonly SerializedLexicalNode[] = [],
+): string => {
+	const forkText = forkInlineCommentClipboardText(node, siblings[index + 1]);
+	if (forkText !== undefined) {
+		return forkText;
+	}
 	if (isSerializedSkillInvocationNode(node)) {
 		return getSkillAlias(node.source, node.name);
 	}

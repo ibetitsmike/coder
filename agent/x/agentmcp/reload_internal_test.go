@@ -22,6 +22,7 @@ import (
 	"github.com/coder/coder/v2/agent/agentexec"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/testutil"
+	"github.com/coder/quartz"
 )
 
 // catalogTool is a flattened (server, tool) pair taken from the
@@ -95,6 +96,16 @@ func fakeMCPServerConfig(t *testing.T, name string) (ServerConfig, mcpServerEntr
 	return cfg, entry
 }
 
+// holdWatcherReloads gives m a mock clock so the config watcher's
+// debounce timer never fires during the test. Without it, a watcher
+// reload that finishes between a config rewrite and a direct
+// SnapshotChanged call installs the new snapshot first, and the call
+// reports no change. Must be called before the first Reload.
+func holdWatcherReloads(t *testing.T, m *Manager) {
+	t.Helper()
+	m.clock = quartz.NewMock(t)
+}
+
 func TestSnapshotChanged(t *testing.T) {
 	t.Parallel()
 
@@ -104,6 +115,9 @@ func TestSnapshotChanged(t *testing.T) {
 		mutate     func(t *testing.T, dir string)
 		checkPaths func(t *testing.T, dir string, initialPaths []string) []string
 		want       bool
+		// wantTools is the connected tool set after a Reload with
+		// the checked paths.
+		wantTools []catalogTool
 	}
 
 	cases := []testCase{
@@ -115,7 +129,8 @@ func TestSnapshotChanged(t *testing.T) {
 				configPath := writeMCPConfig(t, dir, map[string]mcpServerEntry{"srv": entry})
 				return []string{configPath}
 			},
-			want: false,
+			want:      false,
+			wantTools: []catalogTool{{server: "srv", tool: "echo"}},
 		},
 		{
 			name: "ContentChange",
@@ -130,7 +145,8 @@ func TestSnapshotChanged(t *testing.T) {
 				_, entry2 := fakeMCPServerConfig(t, "srv2")
 				writeMCPConfig(t, dir, map[string]mcpServerEntry{"srv2": entry2})
 			},
-			want: true,
+			want:      true,
+			wantTools: []catalogTool{{server: "srv2", tool: "echo"}},
 		},
 		{
 			name: "FileBecomesMissing",
@@ -144,7 +160,8 @@ func TestSnapshotChanged(t *testing.T) {
 				t.Helper()
 				require.NoError(t, os.Remove(filepath.Join(dir, ".mcp.json")))
 			},
-			want: true,
+			want:      true,
+			wantTools: nil,
 		},
 		{
 			name: "FileAppears",
@@ -157,7 +174,8 @@ func TestSnapshotChanged(t *testing.T) {
 				_, entry := fakeMCPServerConfig(t, "srv")
 				writeMCPConfig(t, dir, map[string]mcpServerEntry{"srv": entry})
 			},
-			want: true,
+			want:      true,
+			wantTools: []catalogTool{{server: "srv", tool: "echo"}},
 		},
 		{
 			name: "BothAbsentUnchanged",
@@ -165,7 +183,8 @@ func TestSnapshotChanged(t *testing.T) {
 				t.Helper()
 				return []string{filepath.Join(dir, ".mcp.json")}
 			},
-			want: false,
+			want:      false,
+			wantTools: nil,
 		},
 		{
 			name: "PathSetDiffers",
@@ -180,7 +199,8 @@ func TestSnapshotChanged(t *testing.T) {
 				extraPath := filepath.Join(dir, "extra.mcp.json")
 				return append(initialPaths, extraPath)
 			},
-			want: true,
+			want:      true,
+			wantTools: []catalogTool{{server: "srv", tool: "echo"}},
 		},
 	}
 
@@ -194,6 +214,7 @@ func TestSnapshotChanged(t *testing.T) {
 			paths := tc.setup(t, dir)
 
 			m := NewManager(ctx, logger, agentexec.DefaultExecer, nil, nil, nil, nil)
+			holdWatcherReloads(t, m)
 			t.Cleanup(func() { _ = m.Close() })
 
 			err := m.Reload(ctx, paths)
@@ -210,6 +231,11 @@ func TestSnapshotChanged(t *testing.T) {
 
 			changed := m.SnapshotChanged(checkPaths)
 			assert.Equal(t, tc.want, changed)
+
+			require.NoError(t, m.Reload(ctx, checkPaths))
+			assert.Equal(t, tc.wantTools, m.connectedTools())
+			assert.False(t, m.SnapshotChanged(checkPaths),
+				"snapshot should be current after reload")
 		})
 	}
 }
@@ -235,6 +261,7 @@ func TestSnapshotChanged_MultipleConfigFiles(t *testing.T) {
 	paths := []string{path1, path2}
 
 	m := NewManager(ctx, logger, agentexec.DefaultExecer, nil, nil, nil, nil)
+	holdWatcherReloads(t, m)
 	t.Cleanup(func() { _ = m.Close() })
 
 	// Initial reload with both config files.
@@ -263,6 +290,8 @@ func TestSnapshotChanged_MultipleConfigFiles(t *testing.T) {
 		"first tool should be from first config")
 	assert.Equal(t, "srv2b", tools[1].server,
 		"second tool should be from second config")
+	assert.False(t, m.SnapshotChanged(paths),
+		"snapshot should be current after reload")
 }
 
 func TestReload(t *testing.T) {
@@ -372,6 +401,7 @@ func TestReload(t *testing.T) {
 		configPath := writeMCPConfig(t, dir, map[string]mcpServerEntry{"srv1": entry1})
 
 		m := NewManager(ctx, logger, agentexec.DefaultExecer, nil, nil, nil, nil)
+		holdWatcherReloads(t, m)
 		t.Cleanup(func() { _ = m.Close() })
 
 		// First reload.

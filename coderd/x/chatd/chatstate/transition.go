@@ -71,7 +71,7 @@ var transitionMatrix = map[ExecutionState]map[Transition][]ExecutionState{
 	StateE0: {
 		TransitionSetArchived:       {StateXE0},
 		TransitionSetProject:        {StateE0},
-		TransitionSendMessage:       {StateR0},
+		TransitionSendMessage:       {StateR0, StateE1},
 		TransitionEditMessage:       {StateR0},
 		TransitionRequestCompaction: {StateR0},
 		TransitionClearContext:      {StateW},

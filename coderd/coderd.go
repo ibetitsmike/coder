@@ -1007,6 +1007,8 @@ func New(options *Options) *API {
 				Auditor:                        &api.Auditor,
 				Limits:                         api.chatLimits,
 				ForkPullRequestActivity:        api.forkChatPullRequestActivity,
+				ForkAuthorizeWorkspaceUpload:   api.forkAuthorizeWorkspaceUpload,
+				ForkCLITools:                   true,
 			})
 			if err != nil {
 				panic(xerrors.Errorf("create chat daemon: %w", err))
@@ -2353,6 +2355,10 @@ type API struct {
 	// forkPush sends chat pushes over APNs. It is nil unless the
 	// fork-apns-push experiment and the APNs key are set.
 	forkPush *forkPushDispatcher
+	// forkLargeChatUploads counts the large chat file uploads in progress.
+	forkLargeChatUploads atomic.Int32
+	// forkChatActivity collects the chats whose activity may have changed.
+	forkChatActivity forkChatActivityFeed
 	// previewHosts is how this server hosts agent-authored previews. It is
 	// nil when previewsUnavailable says why not.
 	previewHosts        *previewhost.Hosts

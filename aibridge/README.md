@@ -108,6 +108,7 @@ If a name is not set, the route path defaults to the provider's type: `anthropic
 | OpenAI    | `/openai/v1/responses`                | Bridged (intercepted) |
 | OpenAI    | `/openai/v1/responses/*`              | Passthrough           |
 | OpenAI    | `/openai/v1/conversations(/*)`        | Passthrough           |
+| OpenAI    | `/openai/v1/embeddings`               | Passthrough           |
 | OpenAI    | `/openai/v1/models(/*)`               | Passthrough           |
 | Copilot   | `/copilot/chat/completions`           | Bridged (intercepted) |
 | Copilot   | `/copilot/responses`                  | Bridged (intercepted) |

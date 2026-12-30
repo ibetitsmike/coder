@@ -1,0 +1,121 @@
+{
+  "anthropic": {
+    "properties": {
+      "limit": {
+        "allOf": [
+          {
+            "maximum": 50
+          },
+          {
+            "type": "integer"
+          }
+        ]
+      },
+      "page": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "query": {
+        "type": "string"
+      },
+      "sort": {
+        "enum": [
+          "asc",
+          "desc"
+        ]
+      }
+    },
+    "required": [
+      "query",
+      "page"
+    ]
+  },
+  "bedrock": {
+    "properties": {
+      "limit": {
+        "allOf": [
+          {
+            "maximum": 50
+          },
+          {
+            "type": "integer"
+          }
+        ]
+      },
+      "page": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "query": {
+        "type": "string"
+      },
+      "sort": {
+        "enum": [
+          "asc",
+          "desc"
+        ]
+      }
+    },
+    "required": [
+      "query",
+      "page"
+    ]
+  },
+  "google": {
+    "properties": {
+      "limit": {
+        "maximum": 50,
+        "type": "integer"
+      },
+      "page": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "query": {
+        "type": "string"
+      },
+      "sort": {
+        "enum": [
+          "asc",
+          "desc"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "query",
+      "page"
+    ]
+  },
+  "openai-compat": {
+    "properties": {
+      "limit": {
+        "allOf": [
+          {
+            "maximum": 50
+          },
+          {
+            "type": "integer"
+          }
+        ]
+      },
+      "page": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "query": {
+        "type": "string"
+      },
+      "sort": {
+        "enum": [
+          "asc",
+          "desc"
+        ]
+      }
+    },
+    "required": [
+      "query",
+      "page"
+    ]
+  }
+}

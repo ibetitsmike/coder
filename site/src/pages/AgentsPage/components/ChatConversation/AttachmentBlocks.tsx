@@ -635,8 +635,11 @@ export const AttachmentBlock: React.FC<{
 	const href = getAttachmentHref(block);
 	const displayName = getAttachmentDisplayName(block);
 	const downloadName = getAttachmentDownloadName(block);
+	// Fork: a file with a stored size can be too large for a preview or an
+	// image that no browser draws, so it gets the download card.
+	const isStoredOnly = block.stored_file_size !== undefined;
 
-	if (isTextPreviewAttachmentMediaType(block.media_type)) {
+	if (!isStoredOnly && isTextPreviewAttachmentMediaType(block.media_type)) {
 		if (block.file_id) {
 			return (
 				<RemoteTextAttachmentButton
@@ -681,7 +684,7 @@ export const AttachmentBlock: React.FC<{
 		);
 	}
 
-	if (isRasterImageMediaType(block.media_type)) {
+	if (!isStoredOnly && isRasterImageMediaType(block.media_type)) {
 		if (!href) {
 			return null;
 		}

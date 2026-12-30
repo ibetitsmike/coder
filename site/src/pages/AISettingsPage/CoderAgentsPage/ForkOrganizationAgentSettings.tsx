@@ -3,6 +3,8 @@
 // hook line.
 
 import type { Organization } from "#/api/typesGenerated";
+import { ForkChatRecall } from "./ForkChatRecall";
+import { ForkRunawaySettings } from "./ForkRunawaySettings";
 import { ForkSubagentLimits } from "./ForkSubagentLimits";
 import { ForkTokenBudget } from "./ForkTokenBudget";
 
@@ -20,6 +22,8 @@ export const ForkOrganizationAgentSettings: React.FC<
 > = ({ organization, canEdit }) => (
 	<>
 		<ForkSubagentLimits organization={organization} canEdit={canEdit} />
+		<ForkRunawaySettings organization={organization} canEdit={canEdit} />
 		<ForkTokenBudget organization={organization} canEdit={canEdit} />
+		<ForkChatRecall organization={organization} canEdit={canEdit} />
 	</>
 );

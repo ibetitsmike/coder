@@ -33,6 +33,8 @@ type forkAuditFields struct {
 	ResourceID   string                     `json:"resource_id,omitempty"`
 	ResourceName string                     `json:"resource_name,omitempty"`
 	Changes      map[string]forkAuditChange `json:"changes,omitempty"`
+	// Details describe an audited request that changes no fork resource.
+	Details map[string]string `json:"details,omitempty"`
 }
 
 // forkAuditChange is one changed field. A secret field records only that
@@ -93,6 +95,14 @@ func (a *forkAudit) diff(old, updated any) {
 // secret records that a secret field changed without its values.
 func (a *forkAudit) secret(key string) {
 	a.change(key, forkAuditChange{Secret: true})
+}
+
+// detail records a fact about the request that is not a field change.
+func (a *forkAudit) detail(key, value string) {
+	if a.fields.Details == nil {
+		a.fields.Details = map[string]string{}
+	}
+	a.fields.Details[key] = value
 }
 
 func (a *forkAudit) change(key string, change forkAuditChange) {

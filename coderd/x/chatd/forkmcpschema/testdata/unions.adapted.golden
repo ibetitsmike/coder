@@ -1,0 +1,232 @@
+{
+  "anthropic": {
+    "properties": {
+      "id": {
+        "anyOf": [
+          {
+            "maxLength": 8,
+            "type": "string"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "tags": {
+        "items": {
+          "type": "string"
+        },
+        "type": [
+          "array",
+          "null"
+        ],
+        "uniqueItems": true
+      },
+      "target": {
+        "oneOf": [
+          {
+            "properties": {
+              "kind": {
+                "const": "file"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "url"
+              },
+              "url": {
+                "format": "uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "url"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "required": [
+      "target"
+    ]
+  },
+  "bedrock": {
+    "properties": {
+      "id": {
+        "anyOf": [
+          {
+            "maxLength": 8,
+            "type": "string"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "tags": {
+        "items": {
+          "type": "string"
+        },
+        "type": [
+          "array",
+          "null"
+        ],
+        "uniqueItems": true
+      },
+      "target": {
+        "oneOf": [
+          {
+            "properties": {
+              "kind": {
+                "const": "file"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "url"
+              },
+              "url": {
+                "format": "uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "url"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "required": [
+      "target"
+    ]
+  },
+  "google": {
+    "properties": {
+      "id": {
+        "nullable": true,
+        "type": "string"
+      },
+      "tags": {
+        "items": {
+          "type": "string"
+        },
+        "nullable": true,
+        "type": "array"
+      },
+      "target": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "file",
+              "url"
+            ],
+            "type": "string"
+          },
+          "path": {},
+          "url": {}
+        },
+        "type": "object"
+      }
+    },
+    "required": [
+      "target"
+    ]
+  },
+  "openai-compat": {
+    "properties": {
+      "id": {
+        "anyOf": [
+          {
+            "maxLength": 8,
+            "type": "string"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "tags": {
+        "items": {
+          "type": "string"
+        },
+        "type": [
+          "array",
+          "null"
+        ],
+        "uniqueItems": true
+      },
+      "target": {
+        "oneOf": [
+          {
+            "properties": {
+              "kind": {
+                "const": "file"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "url"
+              },
+              "url": {
+                "format": "uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "url"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "required": [
+      "target"
+    ]
+  }
+}

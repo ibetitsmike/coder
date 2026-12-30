@@ -17,6 +17,7 @@ type ChatDraftAttachmentRecord = {
 	| {
 			status: "uploaded";
 			fileId: string;
+			storedFileSize?: number;
 	  }
 );
 
@@ -127,7 +128,7 @@ const validateRecord = (
 		};
 	}
 	if (status === "uploaded") {
-		const { fileId } = value;
+		const { fileId, storedFileSize } = value;
 		if (!isString(fileId)) {
 			return null;
 		}
@@ -142,6 +143,9 @@ const validateRecord = (
 			updatedAt: recordUpdatedAt,
 			organizationId: recordOrganizationId,
 			chatId: recordChatId,
+			storedFileSize: isFiniteNumber(storedFileSize)
+				? storedFileSize
+				: undefined,
 		};
 	}
 	return null;

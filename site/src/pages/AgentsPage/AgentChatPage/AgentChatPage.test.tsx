@@ -1,4 +1,10 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { defaultScheduler, notifyManager } from "react-query";
@@ -23,6 +29,7 @@ import {
 	MockChatDiffStatus,
 	MockChatMessage,
 	MockChatQueuedMessage,
+	MockMCPServerConfig,
 	MockOpenPreviewResult,
 	MockPreviewAddressResponse,
 	MockPreviewSignInResponse,
@@ -40,6 +47,10 @@ import {
 	mockApiError,
 } from "#/testHelpers/entities";
 import { MockChatDescendantQuestion } from "#/testHelpers/forkChatQuestions";
+import {
+	MockInlineCommentPayload,
+	MockInlineCommentSource,
+} from "#/testHelpers/forkVersionedParts";
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { MockResizeObserver } from "#/testHelpers/resizeObserver";
 import { server } from "#/testHelpers/server";
@@ -1338,6 +1349,236 @@ describe("AgentChatPage", () => {
 		);
 	});
 
+	it.each([
+		{ name: "a send", edit: undefined, method: "createChatMessage" },
+		{ name: "a history edit", edit: "Edit message", method: "editChatMessage" },
+		{ name: "a queued edit", edit: "Edit", method: "editChatQueuedMessage" },
+	] as const)(
+		"waits for the server list, then leaves a signed-out MCP server out of $name",
+		{ timeout: 20_000 },
+		async ({ edit, method }) => {
+			vi.spyOn(API, "getExperiments").mockResolvedValue([
+				"fork-mcp-availability",
+			]);
+			const mockSignedOut: TypesGen.MCPServerConfig = {
+				...MockMCPServerConfig,
+				auth_type: "oauth2",
+			};
+			const chat = { ...MockChat, mcp_server_ids: [mockSignedOut.id] };
+			mockChatPageApi(chat);
+			vi.spyOn(API.experimental, "getChatMessages").mockResolvedValue({
+				messages: [MockChatMessage],
+				queued_messages: [MockChatQueuedMessage],
+				has_more: false,
+				snapshot_version: 1,
+			});
+			const servers = createDeferred<TypesGen.MCPServerConfig[]>();
+			vi.spyOn(API.experimental, "getMCPServerConfigs").mockReturnValue(
+				servers.promise,
+			);
+			// The request never settles, so its response does not matter here.
+			const request = vi.fn(
+				(..._args: unknown[]) => new Promise<never>(() => {}),
+			);
+			vi.spyOn(API.experimental, method).mockImplementation(request);
+			vi.spyOn(API.experimental, "editChatQueuedMessage").mockImplementation(
+				async (...args) => {
+					if (!args[2].editing) {
+						await request(...args);
+					}
+				},
+			);
+			const user = userEvent.setup();
+
+			// A busy machine needs seconds to render the chat page.
+			const pageRender = { timeout: 5_000 };
+			renderChatPage(chat);
+			await screen.findByRole("region", { name: "Messages" }, pageRender);
+			if (edit) {
+				await user.click(await screen.findByRole("button", { name: edit }));
+			}
+			await user.click(
+				await screen.findByRole("textbox", { name: "Chat message" }),
+			);
+			await user.paste(" now");
+			const submit = screen.getByRole("button", {
+				name: edit ? "Save edit" : "Send",
+			});
+			await user.keyboard("{Enter}");
+			await user.click(submit);
+			expect(request).not.toHaveBeenCalled();
+
+			await act(async () => servers.resolve([mockSignedOut]));
+			await waitFor(() => expect(submit).toBeEnabled());
+			await user.click(submit);
+			await user.click(
+				await screen.findByRole(
+					"button",
+					{ name: "Send without it" },
+					pageRender,
+				),
+			);
+
+			await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+			expect(request.mock.lastCall?.at(-1)).toMatchObject({
+				content: [{ type: "text", text: expect.stringMatching(/now$/) }],
+				fork_skip_mcp_server_ids: [mockSignedOut.id],
+			});
+		},
+	);
+
+	describe("comments on a selected reply", () => {
+		const otherChat: Chat = { ...MockChat, id: "other-chat" };
+		const renderCommentChat = () => {
+			vi.spyOn(API, "getExperiments").mockResolvedValue([
+				"fork-versioned-parts",
+			]);
+			mockChatPageApi(MockChat);
+			vi.spyOn(API.experimental, "getChat").mockImplementation(async (id) =>
+				id === otherChat.id ? otherChat : MockChat,
+			);
+			vi.spyOn(API.experimental, "getChatMessages").mockImplementation(
+				async (id) => ({
+					messages:
+						id === MockChat.id
+							? [{ ...MockInlineCommentSource, chat_id: MockChat.id }]
+							: [],
+					queued_messages: [],
+					has_more: false,
+					snapshot_version: 1,
+				}),
+			);
+			const createChatMessage = vi
+				.spyOn(API.experimental, "createChatMessage")
+				.mockResolvedValue({ queued: false });
+			const { router } = renderChatPage(MockChat);
+			return { router, createChatMessage, user: userEvent.setup() };
+		};
+		const openComment = async (
+			user: ReturnType<typeof userEvent.setup>,
+			{
+				text = "Use staging. The fallback is prod.",
+				quote = "Use staging.",
+				comment = "Why?",
+			} = {},
+		) => {
+			const node = (await screen.findByText(text)).firstChild;
+			if (!node) {
+				throw new Error("no reply text");
+			}
+			const start = text.indexOf(quote);
+			act(() => {
+				document
+					.getSelection()
+					?.setBaseAndExtent(node, start, node, start + quote.length);
+				document.dispatchEvent(new Event("selectionchange"));
+			});
+			// A click keeps the selection that userEvent's pointer would clear.
+			fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
+			await user.type(screen.getByPlaceholderText("Add a comment..."), comment);
+		};
+		const send = async (user: ReturnType<typeof userEvent.setup>) => {
+			// Lexical does not handle userEvent keystrokes in jsdom; a paste goes
+			// through its input path.
+			await user.click(screen.getByRole("textbox", { name: "Chat message" }));
+			await user.paste("hello");
+			await user.click(screen.getByRole("button", { name: "Send" }));
+		};
+
+		it("sends comments on both occurrences of a span in one turn, in the order made", async () => {
+			const { createChatMessage, user } = renderCommentChat();
+			await openComment(user, {
+				text: "If staging is down, Use staging. again later.",
+				comment: "And here?",
+			});
+			await user.keyboard("{Enter}");
+			await openComment(user);
+			await user.keyboard("{Enter}");
+			await send(user);
+
+			await waitFor(() => expect(createChatMessage).toHaveBeenCalledTimes(1));
+			expect(createChatMessage.mock.calls[0]?.[1].content).toEqual([
+				{
+					type: "inline-comment",
+					inline_comment: {
+						...MockInlineCommentPayload,
+						occurrence: 2,
+						comment: "And here?",
+					},
+				},
+				{
+					type: "inline-comment",
+					inline_comment: { ...MockInlineCommentPayload, comment: "Why?" },
+				},
+				{ type: "text", text: "hello" },
+			]);
+		});
+
+		it("sends each selected span verbatim, with its spaces, in the order made", async () => {
+			const { createChatMessage, user } = renderCommentChat();
+			// Trimmed, this quote would be the second "Use staging.".
+			await openComment(user, {
+				text: "If staging is down, Use staging. again later.",
+				quote: " Use staging.",
+				comment: "And here?",
+			});
+			await user.keyboard("{Enter}");
+			await openComment(user, { quote: "Use staging. " });
+			await user.keyboard("{Enter}");
+			await send(user);
+
+			await waitFor(() => expect(createChatMessage).toHaveBeenCalledTimes(1));
+			expect(createChatMessage.mock.calls[0]?.[1].content).toEqual([
+				{
+					type: "inline-comment",
+					inline_comment: {
+						...MockInlineCommentPayload,
+						quote: " Use staging.",
+						comment: "And here?",
+					},
+				},
+				{
+					type: "inline-comment",
+					inline_comment: {
+						...MockInlineCommentPayload,
+						quote: "Use staging. ",
+						comment: "Why?",
+					},
+				},
+				{ type: "text", text: "hello" },
+			]);
+		});
+
+		it("returns focus to the composer after adding a comment", async () => {
+			const { user } = renderCommentChat();
+			await openComment(user);
+			await user.keyboard("{Enter}");
+
+			await waitFor(() =>
+				expect(
+					screen.getByRole("textbox", { name: "Chat message" }),
+				).toHaveFocus(),
+			);
+		});
+
+		it("drops an open comment when the user switches chats", async () => {
+			const { router, createChatMessage, user } = renderCommentChat();
+			await openComment(user);
+			await act(() => router.navigate(`/agents/${otherChat.id}`));
+			await waitForLoadedChat();
+			// Submit the form if it survived the switch.
+			act(() => screen.queryByPlaceholderText("Add a comment...")?.focus());
+			await user.keyboard("{Enter}");
+			await send(user);
+
+			await waitFor(() => expect(createChatMessage).toHaveBeenCalledTimes(1));
+			expect(createChatMessage.mock.calls[0]?.[0]).toBe(otherChat.id);
+			expect(createChatMessage.mock.calls[0]?.[1].content).toEqual([
+				{ type: "text", text: "hello" },
+			]);
+		});
+	});
+
 	describe("open_preview results", () => {
 		const mockPreviewChat: Chat = {
 			...MockChat,
@@ -1669,5 +1910,107 @@ describe("AgentChatPage", () => {
 				}),
 			);
 		});
+	});
+});
+
+describe("a chat that the runaway guard paused", () => {
+	const mockPausedChat: Chat = {
+		...MockChat,
+		status: "error",
+		last_error: {
+			message:
+				"Paused: the agent repeated the same tool call 30 times with the same result. Send a message to say how to go on.",
+			kind: "safety_pause",
+			retryable: false,
+			detail: "Tool: bash",
+		},
+	};
+	const continueButton = () =>
+		screen.findByRole("button", { name: "Continue" });
+	const sentTexts = () =>
+		vi
+			.mocked(API.experimental.createChatMessage)
+			.mock.calls.map(([, req]) => req.content.map((part) => part.text));
+
+	it.each([
+		{
+			name: "sends one message on a double click",
+			current: mockPausedChat,
+			sent: [["Continue."], ["my draft"]],
+		},
+		{
+			name: "sends nothing into a chat that somebody continued",
+			current: { ...MockChat, status: "running" },
+			sent: [["my draft"]],
+		},
+		{
+			name: "sends nothing into a chat that failed in the meantime",
+			current: {
+				...mockPausedChat,
+				last_error: {
+					message: "Overloaded",
+					kind: "overloaded",
+					retryable: false,
+				},
+			},
+			sent: [["my draft"]],
+		},
+	] satisfies { name: string; current: Chat; sent: string[][] }[])(
+		"$name and keeps the draft",
+		async ({ current, sent }) => {
+			vi.spyOn(API.experimental, "createChatMessage").mockResolvedValue({
+				queued: false,
+			});
+			const page = renderQueuedChat({
+				queuedMessages: [],
+				chat: mockPausedChat,
+			});
+			await page.type("my draft");
+			const button = await continueButton();
+			const read = createDeferred<Chat>();
+			vi.spyOn(API.experimental, "getChat").mockReturnValue(read.promise);
+
+			await page.user.dblClick(button);
+			await act(async () => read.resolve(current));
+			await page.user.click(
+				await screen.findByRole("button", { name: /^Send/ }),
+			);
+
+			await waitFor(() => expect(sentTexts()).toEqual(sent));
+		},
+	);
+
+	it("can send again after a send failed", async () => {
+		const createChatMessage = vi
+			.spyOn(API.experimental, "createChatMessage")
+			.mockRejectedValue(mockApiError({ message: "The send failed." }));
+		const page = renderQueuedChat({ queuedMessages: [], chat: mockPausedChat });
+
+		await page.user.click(await continueButton());
+		await waitFor(() => expect(createChatMessage).toHaveBeenCalledTimes(1));
+		await page.user.click(await continueButton());
+
+		await waitFor(() => expect(createChatMessage).toHaveBeenCalledTimes(2));
+	});
+
+	it("sends nothing during an edit of an earlier message, which deletes later ones", async () => {
+		const getChat = vi.spyOn(API.experimental, "getChat");
+		mockChatPageApi(mockPausedChat);
+		vi.spyOn(API.experimental, "getChatMessages").mockResolvedValue({
+			messages: [MockChatMessage],
+			queued_messages: [],
+			has_more: false,
+			snapshot_version: 1,
+		});
+		const user = userEvent.setup();
+		renderChatPage(mockPausedChat);
+		await user.click(
+			await screen.findByRole("button", { name: "Edit message" }),
+		);
+		getChat.mockClear();
+
+		await user.click(await continueButton());
+
+		expect(getChat).not.toHaveBeenCalled();
 	});
 });

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "owner": {"$ref": "#/$defs/user", "description": "The owner of the issue."},
+    "assignees": {"type": "array", "items": {"$ref": "#/$defs/user"}},
+    "priority": {"$ref": "#/$defs/priority", "enum": ["low", "high"]},
+    "path~name": {"$ref": "#/$defs/a~1b"}
+  },
+  "required": ["owner"],
+  "$defs": {
+    "user": {
+      "type": "object",
+      "description": "A user account.",
+      "properties": {"login": {"type": "string", "pattern": "^[a-z0-9-]+$"}},
+      "required": ["login"]
+    },
+    "priority": {"type": "string", "enum": ["low", "medium", "high"]},
+    "a/b": {"type": "string", "format": "uri"}
+  }
+}

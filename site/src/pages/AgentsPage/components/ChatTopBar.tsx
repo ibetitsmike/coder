@@ -56,6 +56,7 @@ import { getParentChatID } from "./ChatConversation/chatHelpers";
 import { ChatSharingPopoverContent } from "./ChatSharingPopover";
 import { LeftSidebarToggle } from "./ChatsSidebar/LeftSidebarToggle";
 import { useEmbedContext } from "./EmbedContext";
+import { ForkActivityBadge } from "./ForkActivityBadge";
 import { ForkAgentTypeBadge } from "./ForkAgentTypeBadge";
 import { ForkSubagentSlotBadge } from "./ForkSubagentSlotBadge";
 import { PrStateIcon } from "./GitPanel/GitPanel";
@@ -326,6 +327,15 @@ export const ChatTopBar: React.FC<ChatTopBarProps> = ({
 							/>
 						)}
 					</div>
+				)}
+				{chat && (
+					<ForkActivityBadge
+						chat={chat}
+						status={liveChatStatus ?? chat.status}
+						descendants={
+							isEmbedded ? [] : (activeChatChildren ?? chat.children)
+						}
+					/>
 				)}
 				{/* Actions menu sits inline with the title so it tracks the title's right edge. */}
 				{chat && showActionsMenu && (

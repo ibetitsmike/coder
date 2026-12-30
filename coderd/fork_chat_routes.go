@@ -54,6 +54,12 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 		)
 		chatTodos.Get("/{chat}/todos", api.getChatTodos)
 		chatTodos.Get("/{chat}/todos/watch", api.watchChatTodos)
+		// The nested call journal has no experiment: its routes are
+		// permanent, and they read nothing until the coder tool CLI
+		// records calls.
+		chatNestedCalls := r.With(httpmw.ExtractChatParam(api.Database))
+		chatNestedCalls.Get("/{chat}/nested-calls", api.listChatNestedCalls)
+		chatNestedCalls.Get("/{chat}/nested-calls/watch", api.watchChatNestedCalls)
 		r.With(
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkNestedSubagents),
 			httpmw.ExtractChatParam(api.Database),
@@ -65,6 +71,19 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 		)
 		chatQuestions.Get("/{chat}/questions", api.getChatDescendantQuestions)
 		chatQuestions.Post("/{chat}/questions/secret-answer", api.postChatSecretAnswer)
+
+		workspaceReuse := r.With(httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkWorkspaceReuse))
+		workspaceReuse.Get("/config/workspace-reuse", api.chatWorkspaceReusePolicy)
+		workspaceReuse.Put("/config/workspace-reuse", api.putChatWorkspaceReusePolicy)
+		workspaceReuse.Get("/config/user-workspace-reuse", api.chatWorkspaceReuseSettings)
+		workspaceReuse.Put("/config/user-workspace-reuse", api.putChatWorkspaceReuseSettings)
+
+		workspaceRequest := r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkWorkspaceReuse),
+			httpmw.ExtractChatParam(api.Database),
+		)
+		workspaceRequest.Get("/{chat}/workspace-request", api.chatWorkspaceRequest)
+		workspaceRequest.Post("/{chat}/workspace-request/answer", api.postChatWorkspaceRequestAnswer)
 
 		chatWakeups := r.With(
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkChatWakeups),
@@ -79,6 +98,22 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 		orgWakeups.Get("/organizations/{organization}/wakeup-caps", api.forkOrganizationWakeupCaps)
 		orgWakeups.Put("/organizations/{organization}/wakeup-caps", api.updateForkOrganizationWakeupCaps)
 
+		r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkChatScratch),
+			httpmw.ExtractWorkspaceParam(api.Database),
+		).Get("/workspaces/{workspace}/active-chats", api.forkWorkspaceActiveChats)
+
+		storedFiles := r.With(httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkChatStoredFiles))
+		storedFiles.Get("/config/stored-files", api.forkChatStoredFilesConfig)
+		storedFiles.Put("/config/stored-files", api.putForkChatStoredFilesConfig)
+
+		dashboardGuide := r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkDashboardGuide),
+			httpmw.ExtractOrganizationParam(api.Database),
+		)
+		dashboardGuide.Post("/organizations/{organization}/dashboard-guide/ask", api.postForkDashboardGuideAsk)
+		dashboardGuide.Post("/organizations/{organization}/dashboard-guide/confirm", api.postForkDashboardGuideConfirm)
+
 		r.NotFound(func(rw http.ResponseWriter, _ *http.Request) {
 			httpapi.RouteNotFound(rw)
 		})
@@ -92,12 +127,40 @@ func (api *API) registerForkChatRoutes(r chi.Router, apiKeyMiddleware func(http.
 		)
 		orgSubagents.Get("/organizations/{organization}/subagent-limits", api.forkOrganizationSubagentLimits)
 		orgSubagents.Put("/organizations/{organization}/subagent-limits", api.updateForkOrganizationSubagentLimits)
+		orgRunaway := r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkRunawayGuard),
+			httpmw.ExtractOrganizationParam(api.Database),
+		)
+		orgRunaway.Get("/organizations/{organization}/runaway-guard", api.forkOrganizationRunawaySettings)
+		orgRunaway.Put("/organizations/{organization}/runaway-guard", api.updateForkOrganizationRunawaySettings)
 		orgTokenBudget := r.With(
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkTokenBudget),
 			httpmw.ExtractOrganizationParam(api.Database),
 		)
 		orgTokenBudget.Get("/organizations/{organization}/token-budget", api.forkOrganizationTokenBudget)
 		orgTokenBudget.Put("/organizations/{organization}/token-budget", api.updateForkOrganizationTokenBudget)
+
+		orgRecall := r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkChatRecall),
+			httpmw.ExtractOrganizationParam(api.Database),
+		)
+		orgRecall.Get("/organizations/{organization}/recall", api.forkChatRecall)
+		orgRecall.Put("/organizations/{organization}/recall", api.putForkChatRecall)
+		orgRecall.Delete("/organizations/{organization}/recall", api.deleteForkChatRecall)
+		orgRecall.Get("/organizations/{organization}/recall/chats", api.forkChatRecallChats)
+		chatRecall := r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkChatRecall),
+			httpmw.ExtractChatParam(api.Database),
+		)
+		chatRecall.Get("/{chat}/recall", api.forkChatRecallExcerpts)
+		chatRecall.Put("/{chat}/recall", api.putForkChatRecallChat)
+
+		orgModelPreferences := r.With(
+			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkModelPreferences),
+			httpmw.ExtractOrganizationParam(api.Database),
+		)
+		orgModelPreferences.Get("/organizations/{organization}/model-preferences", api.forkChatModelPreferences)
+		orgModelPreferences.Put("/organizations/{organization}/model-preferences/{model}", api.putForkChatModelPreference)
 
 		orgAgentDefinitions := r.With(
 			httpmw.RequireExperiment(api.Experiments, codersdk.ExperimentForkAgentDefinitions),

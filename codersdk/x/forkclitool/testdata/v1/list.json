@@ -1,0 +1,55 @@
+{
+  "version": "coder-tool/v1",
+  "tools": [
+    {
+      "id": "builtin:ask_user_question",
+      "name": "ask_user_question",
+      "source": "builtin",
+      "disposition": "standalone_cli",
+      "summary": "Ask the user a question and end the turn."
+    },
+    {
+      "id": "builtin:attach_file",
+      "name": "attach_file",
+      "source": "builtin",
+      "disposition": "native",
+      "summary": "Attach a workspace file to the chat."
+    },
+    {
+      "id": "dynamic:client_tool",
+      "name": "client_tool",
+      "source": "dynamic",
+      "disposition": "standalone_cli",
+      "summary": "A tool the client runs."
+    },
+    {
+      "id": "mcp:66666666-6666-4666-8666-666666666666/docs__search",
+      "name": "docs__search",
+      "source": "mcp",
+      "disposition": "workspace_cli",
+      "summary": "Search the docs.",
+      "deferred": true
+    },
+    {
+      "id": "mcp_inline:99999999-9999-4999-8999-999999999999/inline__echo",
+      "name": "inline__echo",
+      "source": "mcp_inline",
+      "disposition": "workspace_cli",
+      "summary": "Echo the input."
+    },
+    {
+      "id": "builtin:read_file",
+      "name": "read_file",
+      "source": "builtin",
+      "disposition": "workspace_cli",
+      "summary": "Read a file in the workspace."
+    },
+    {
+      "id": "mcp_workspace:workspace/workspace__echo",
+      "name": "workspace__echo",
+      "source": "mcp_workspace",
+      "disposition": "workspace_cli",
+      "summary": "Echo the input."
+    }
+  ]
+}

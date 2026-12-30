@@ -28,6 +28,7 @@ import { Latency } from "#/components/Latency/Latency";
 import { toast } from "#/components/Toaster/toast";
 import type { ProxyContextValue } from "#/contexts/ProxyContext";
 import { getLatencyColor } from "#/utils/latency";
+import { ForkDashboardGuideMenuItem } from "../ForkDashboardGuide/ForkDashboardGuide";
 import {
 	AdminSettingsItems,
 	type AdminSettingsPermissions,
@@ -85,6 +86,10 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
 				<DropdownMenuItem asChild className={itemStyles.default}>
 					<Link to="/agents">Agents</Link>
 				</DropdownMenuItem>
+				<ForkDashboardGuideMenuItem
+					className={itemStyles.default}
+					showIcon={false}
+				/>
 				<DropdownMenuSeparator />
 				<ProxySettingsSub proxyContextValue={proxyContextValue} />
 

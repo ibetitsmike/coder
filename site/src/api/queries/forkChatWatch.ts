@@ -1,8 +1,24 @@
 // This file is fork code: it refreshes the fork panels from the chat watch
 // stream.
 
-import type { QueryClient, QueryKey } from "react-query";
-import type { ChatWatchEvent } from "#/api/typesGenerated";
+import type { InfiniteData, QueryClient, QueryKey } from "react-query";
+import type {
+	Chat,
+	ChatWatchEvent,
+	ChatWatchForkChange,
+} from "#/api/typesGenerated";
+import {
+	chatCollectionsKey,
+	chatEntityKey,
+	compareUpdatedAtInstants,
+} from "./chats";
+import {
+	type ActivityEntries,
+	forkChatActivitiesKey,
+	nextForkChatActivityOrder,
+	recordForkChatActivity,
+	withDescendants,
+} from "./forkChatActivity";
 import {
 	forkChatFamilyCapacityKey,
 	forkChatFamilyRootKey,
@@ -17,6 +33,10 @@ import {
 	chatWorkflowRunsKey,
 	chatWorkflowRunsRootKey,
 } from "./forkWorkflows";
+import {
+	chatWorkspaceRequestKey,
+	chatWorkspaceRequestRootKey,
+} from "./forkWorkspaceRequest";
 
 /**
  * The shortest gap between two refetches of one panel. A running workflow
@@ -56,6 +76,7 @@ const forkInvalidationsForEvent = (
 				case "questions":
 					return [
 						{ queryKey: chatDescendantQuestionsKey(change.root_chat_id) },
+						{ queryKey: chatWorkspaceRequestKey(change.chat_id) },
 					];
 				case "wakeups":
 					return [{ queryKey: chatWakeupsKey(change.chat_id) }];
@@ -83,6 +104,11 @@ const forkInvalidationsForEvent = (
 		// Archiving a chat cancels its wake-ups.
 		invalidations.push({ queryKey: chatWakeupsKey(chat.id) });
 	}
+	if (event.kind === "status_change" && !chat.parent_chat_id) {
+		// A workspace request is pending only once its turn has ended, and
+		// its answer starts a turn. Only a root chat asks.
+		invalidations.push({ queryKey: chatWorkspaceRequestKey(chat.id) });
+	}
 	const root = chat.parent_chat_id
 		? (chat.root_chat_id ?? chat.parent_chat_id)
 		: undefined;
@@ -103,10 +129,52 @@ const forkInvalidationsForEvent = (
 	return invalidations;
 };
 
+const recordActivityEvent = (
+	queryClient: QueryClient,
+	{ activity = [], activity_read_at: readAt = "" }: ChatWatchForkChange,
+) =>
+	recordForkChatActivity(
+		queryClient,
+		activity,
+		{ order: nextForkChatActivityOrder(), readAt },
+		(entry) =>
+			entry.readAt !== undefined &&
+			compareUpdatedAtInstants(entry.readAt, readAt) > 0,
+	);
+
+/**
+ * Forgets the event times, which do not order the events of a new stream, and
+ * the chats that are in no list, search or chat query anymore.
+ */
+const pruneActivity = (queryClient: QueryClient) => {
+	const roots = queryClient
+		.getQueriesData<Chat[] | Partial<InfiniteData<Chat[]>>>({
+			queryKey: chatCollectionsKey,
+		})
+		.flatMap(([, data]) =>
+			Array.isArray(data) ? data : (data?.pages?.flat() ?? []),
+		);
+	const listed = new Set(withDescendants(roots).map((chat) => chat.id));
+	queryClient.setQueryData<ActivityEntries>(
+		forkChatActivitiesKey,
+		(entries) =>
+			entries &&
+			Object.fromEntries(
+				Object.entries(entries)
+					.filter(
+						([id]) =>
+							listed.has(id) || queryClient.getQueryData(chatEntityKey(id)),
+					)
+					.map(([id, entry]) => [id, { ...entry, readAt: undefined }]),
+			),
+	);
+};
+
 const forkPanelRootKeys: readonly QueryKey[] = [
 	chatDescendantQuestionsRootKey,
 	chatWakeupsRootKey,
 	chatWorkflowRunsRootKey,
+	chatWorkspaceRequestRootKey,
 	forkChatFamilyRootKey,
 ];
 
@@ -153,12 +221,16 @@ export const createForkChatWatch = (
 
 	return {
 		onEvent: (event) => {
+			if (event.fork_change) {
+				recordActivityEvent(queryClient, event.fork_change);
+			}
 			for (const invalidation of forkInvalidationsForEvent(event)) {
 				invalidate(invalidation);
 			}
 			return event.kind === "fork_change";
 		},
 		onOpen: () => {
+			pruneActivity(queryClient);
 			for (const queryKey of forkPanelRootKeys) {
 				void queryClient.invalidateQueries({ queryKey });
 			}

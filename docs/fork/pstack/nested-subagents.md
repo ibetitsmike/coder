@@ -25,7 +25,8 @@ The result lists the subtree in `archived_chat_ids`, the child last.
 The archived chats leave `list_agents`, stop counting toward the family's live limit, and refuse `message_agent`, while your own chat and the child's siblings stay open.
 So collect what you need from the child before you archive it.
 While the root chat stays unarchived, the chats that `archive_agent` archived stay archived, because only a root chat's archive state can change.
-To restore them, archive the root chat and then unarchive it, which unarchives the whole family.
+To restore the chats, archive the root chat and then unarchive it, which unarchives the whole family.
+Clean worktrees that the archive removed do not come back.
 A custom type's `tools` and `disallowed_tools` treat `archive_agent` as part of `Task`.
 With the experiment, the chat list and a root chat's `GET /api/v2/chats/{chat}` include every descendant in the root's `children` list, and each entry's `parent_chat_id` names its parent.
 The Agents sidebar shows each worker under its coordinator, and selecting a descendant opens its own `/agents/:id` page.

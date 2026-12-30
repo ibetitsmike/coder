@@ -106,6 +106,7 @@ type SerializedNode = { type?: string; children?: SerializedNode[] };
 const chipNodeTypes: ReadonlySet<string> = new Set([
 	"file-reference",
 	"skill-invocation",
+	"fork-inline-comment",
 ]);
 
 /**

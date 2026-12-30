@@ -70,7 +70,7 @@ func (p *Server) subagentIsolationOf(ctx context.Context, customAgent *workspace
 		}
 	}
 	if (req.repoPath != "" || req.baseBranch != "") && req.isolation != subagentIsolationWorktree {
-		return subagentIsolationRequest{}, false, xerrors.New("repo_path and base_branch need isolation worktree")
+		return subagentIsolationRequest{}, false, forkSpawnFailure(spawnInvalidArgument, "isolation", nil, xerrors.New("repo_path and base_branch need isolation worktree"))
 	}
 	return req, req.isolation != "" && req.isolation != subagentIsolationShared, nil
 }
@@ -120,8 +120,8 @@ func (t forkSpawnAgentTool) Run(ctx context.Context, call fantasy.ToolCall) (fan
 		// An explicit shared wins over the agent definition's isolation.
 		return t.AgentTool.Run(context.WithValue(ctx, subagentIsolationKey{}, req), call)
 	default:
-		return fantasy.NewTextErrorResponse(fmt.Sprintf("isolation must be one of: %s, %s, %s",
-			subagentIsolationShared, subagentIsolationWorktree, subagentIsolationWorkspace)), nil
+		return t.server.forkSpawnErrorResponse(ctx, forkSpawnFailure(spawnInvalidArgument, "isolation", nil, xerrors.Errorf("isolation must be one of: %s, %s, %s",
+			subagentIsolationShared, subagentIsolationWorktree, subagentIsolationWorkspace))), nil
 	}
 	resp, err := t.AgentTool.Run(context.WithValue(ctx, subagentIsolationKey{}, req), call)
 	if err != nil || resp.IsError {
@@ -187,13 +187,13 @@ func (p *Server) createSubagentWorktree(
 	req subagentIsolationRequest,
 ) (workspacesdk.ForkWorktree, func(keep bool), error) {
 	if input.Mode.Valid && input.Mode.ChatMode == database.ChatModeComputerUse {
-		return workspacesdk.ForkWorktree{}, nil, xerrors.New("isolation worktree is not supported for computer use agents")
+		return workspacesdk.ForkWorktree{}, nil, forkSpawnFailure(spawnInvalidArgument, "isolation", nil, xerrors.New("isolation worktree is not supported for computer use agents"))
 	}
 	if !parent.AgentID.Valid {
-		return workspacesdk.ForkWorktree{}, nil, xerrors.New("isolation worktree needs a workspace; this chat has none")
+		return workspacesdk.ForkWorktree{}, nil, forkSpawnFailure(spawnInvalidArgument, "isolation", nil, xerrors.New("isolation worktree needs a workspace; this chat has none"))
 	}
 	if p.agentConnFn == nil {
-		return workspacesdk.ForkWorktree{}, nil, xerrors.New("isolation worktree needs workspace agent connections, which are not configured")
+		return workspacesdk.ForkWorktree{}, nil, forkSpawnFailure(spawnInvalidArgument, "isolation", nil, xerrors.New("isolation worktree needs workspace agent connections, which are not configured"))
 	}
 	repoPath := req.repoPath
 	if repoPath == "" {
@@ -213,17 +213,17 @@ func (p *Server) createSubagentWorktree(
 			repoPath = agent.Directory
 		}
 		if repoPath == "" {
-			return workspacesdk.ForkWorktree{}, nil, xerrors.New("the workspace agent has no directory; set repo_path to the git repository to branch from")
+			return workspacesdk.ForkWorktree{}, nil, forkSpawnFailure(spawnInvalidArgument, "repo_path", nil, xerrors.New("the workspace agent has no directory; set repo_path to the git repository to branch from"))
 		}
 	}
 	conn, release, err := p.agentConnFn(ctx, parent.AgentID.UUID)
 	if err != nil {
-		return workspacesdk.ForkWorktree{}, nil, xerrors.Errorf("connect to workspace agent: %w", err)
+		return workspacesdk.ForkWorktree{}, nil, forkSpawnFailure(spawnWorkspaceUnavailable, "isolation", nil, xerrors.Errorf("connect to workspace agent: %w", err))
 	}
 	worktrees, ok := conn.(workspacesdk.ForkWorktreeConn)
 	if !ok {
 		release()
-		return workspacesdk.ForkWorktree{}, nil, xerrors.New("the workspace agent connection does not support worktree isolation")
+		return workspacesdk.ForkWorktree{}, nil, forkSpawnFailure(spawnInvalidArgument, "isolation", nil, xerrors.New("the workspace agent connection does not support worktree isolation"))
 	}
 	worktree, err := worktrees.ForkCreateWorktree(ctx, workspacesdk.ForkCreateWorktreeRequest{
 		RepoPath: repoPath,
@@ -258,17 +258,22 @@ func (p *Server) createSubagentWorktree(
 func worktreeCreateError(err error) error {
 	var sdkErr *codersdk.Error
 	if !errors.As(err, &sdkErr) {
-		return xerrors.Errorf("create worktree: %w", err)
+		return forkSpawnFailure(spawnWorkspaceUnavailable, "isolation", nil, xerrors.Errorf("create worktree: %w", err))
 	}
 	if sdkErr.StatusCode() == http.StatusNotFound {
-		return xerrors.New("this workspace's agent does not support worktree isolation (it is older than the Coder server); " +
-			"restart the workspace to update its agent, or spawn with isolation shared")
+		return forkSpawnFailure(spawnInvalidArgument, "isolation", nil, xerrors.New("this workspace's agent does not support worktree isolation (it is older than the Coder server); "+
+			"restart the workspace to update its agent, or spawn with isolation shared"))
 	}
 	message := strings.TrimSuffix(sdkErr.Message, ".")
 	if sdkErr.Detail != "" {
-		return xerrors.Errorf("create worktree: %s: %s", message, sdkErr.Detail)
+		message += ": " + sdkErr.Detail
 	}
-	return xerrors.Errorf("create worktree: %s", message)
+	err = xerrors.Errorf("create worktree: %s", message)
+	if sdkErr.StatusCode() == http.StatusBadRequest {
+		return forkSpawnFailure(spawnInvalidArgument, "", nil, err,
+			"the workspace agent refused the worktree: repo_path must be an absolute path in a git repository and base_branch a branch or commit of it")
+	}
+	return forkSpawnFailure(spawnWorkspaceUnavailable, "isolation", nil, err)
 }
 
 // forkWorktreeBranch returns the branch of the worktree of child chatID:

@@ -85,6 +85,14 @@ type turnEnvironment struct {
 
 	Debug *generationDebug
 
+	forkSchemaNotice string
+	forkMissingMCP   forkUnavailableMCPServers
+	forkCLI          *forkCLITurn
+	forkBinding      func(context.Context) (workspaceBinding, error)
+	// forkMCPSources names the source of the inline and internal MCP
+	// servers of the step, for the CLI catalog.
+	forkMCPSources map[uuid.UUID]forkCLISource
+
 	cleanup func()
 }
 
@@ -220,6 +228,7 @@ func (p *Server) buildTurnEnvironment(
 	if err := g.Wait(); err != nil {
 		return turnEnvironment{}, err
 	}
+	mcpConfigs, promptRows, forkSkippedMCP := p.forkSkipMCPServers(mcpConfigs, promptRows)
 
 	apiKeyID, err := p.ensureSyntheticAPIKeyID(ctx, chat.OwnerID)
 	if err != nil {
@@ -313,7 +322,7 @@ func (p *Server) buildTurnEnvironment(
 		if cfgErr != nil {
 			return turnEnvironment{}, xerrors.Errorf("load advisor config: %w", cfgErr)
 		}
-		advisorUses, advisorErr := currentTurnAdvisorUses(ctx, logger, input.Messages)
+		advisorUses, advisorErr := p.forkAdvisorUses(ctx, logger, chat.ID, input.Messages)
 		if advisorErr != nil {
 			return turnEnvironment{}, xerrors.Errorf("count advisor uses: %w", advisorErr)
 		}
@@ -490,7 +499,7 @@ func (p *Server) buildTurnEnvironment(
 
 		agent = p.forkWorktreeAgent(ctx, chat, agent)
 		var resolveErr error
-		instruction, workspaceSkills, resolveErr = p.resolveTurnWorkspaceContext(ctx, chat, agent, touchedFilePaths(promptRows)...)
+		instruction, workspaceSkills, resolveErr = p.forkResolveTurnWorkspaceContext(ctx, chat, agent, promptRows)
 		if resolveErr != nil {
 			return turnEnvironment{}, resolveErr
 		}
@@ -524,10 +533,12 @@ func (p *Server) buildTurnEnvironment(
 		var err error
 		acceptsFilePart := model.AcceptsFilePartMediaType
 		fileResolver := p.chatFileResolver(model)
+		ctx := chatprompt.WithForkStoredFiles(ctx, p.experiments.Enabled(codersdk.ExperimentForkChatStoredFiles))
 		prompt, err = chatprompt.ConvertMessagesWithFiles(ctx, promptRows[:pendingRowsStart], fileResolver, logger, acceptsFilePart, chat.WorkspaceID)
 		if err != nil {
 			return xerrors.Errorf("build chat prompt: %w", err)
 		}
+		prompt = p.forkResultMedia(ctx, logger, chat, promptRows[:pendingRowsStart], prompt, model)
 		prompt = replaceUnsupportedMedia(ctx, logger, prompt, model)
 		if pendingRowsStart < len(promptRows) {
 			pendingPrompt, err = chatprompt.ConvertMessagesWithFiles(ctx, promptRows[pendingRowsStart:], fileResolver, logger, acceptsFilePart, chat.WorkspaceID)
@@ -706,7 +717,7 @@ func (p *Server) buildTurnEnvironment(
 	memoryStore, memoryProjectName, hasMemory := p.resolveProjectMemory(ctx, chat)
 	memoryIndex := ""
 	if hasMemory {
-		memoryIndex = chattool.FormatMemoryGuidance(memoryProjectName)
+		memoryIndex = forkMemoryGuidance(chat, memoryProjectName)
 	}
 
 	storeChatAttachment := p.newStoreChatAttachmentFunc(&workspaceCtx)
@@ -729,6 +740,7 @@ func (p *Server) buildTurnEnvironment(
 		chattool.Execute(chattool.ExecuteOptions{
 			GetWorkspaceConn:    workspaceCtx.getWorkspaceConn,
 			AgentBrowserSession: chat.ID.String(),
+			ForkModelEnv:        p.forkCommandModelEnv(resolved.stageModel()),
 		}),
 		chattool.ProcessOutput(chattool.ProcessToolOptions{GetWorkspaceConn: workspaceCtx.getWorkspaceConn}),
 		chattool.ProcessList(chattool.ProcessToolOptions{GetWorkspaceConn: workspaceCtx.getWorkspaceConn}),
@@ -765,7 +777,7 @@ func (p *Server) buildTurnEnvironment(
 	}
 	// The viewed-image bound needs the policy, so it loads before the fork
 	// hook. The tools the policy filters are built later.
-	if tools, err = p.appendForkTools(ctx, tools, chat, modelConfig.ID, forkToolsWithWorkspaceConn(workspaceCtx.getWorkspaceConn), forkToolsWithModel(model, &prompt, pendingPrompt), forkToolsWithCustomAgentPolicy(customAgentPolicy)); err != nil {
+	if tools, err = p.appendForkTools(ctx, tools, chat, modelConfig.ID, forkToolsWithWorkspace(workspaceCtx.getWorkspaceConn, workspaceCtx.getWorkspaceBinding, &workspaceMu, workspaceCtx.selectWorkspace), forkToolsWithModel(model, &prompt, pendingPrompt), forkToolsWithCustomAgentPolicy(customAgentPolicy)); err != nil {
 		return turnEnvironment{}, err
 	}
 	acpSubagentsAvailable := !isExploreSubagent && customAgentPolicy.keepsACPTools(tools)
@@ -803,6 +815,7 @@ func (p *Server) buildTurnEnvironment(
 	if pendingUserRows == nil {
 		compactionPromptMessages = prompt
 	}
+	prompt, forkMissingMCP := p.forkMCPAvailability(prompt, mcpConnectConfigs, mcpTokens, mcpSummaries)
 	setAdvisorPromptSnapshot(prompt)
 
 	skillOpts := chattool.ReadSkillOptions{
@@ -849,10 +862,10 @@ func (p *Server) buildTurnEnvironment(
 	}
 	tools, _ = appendCurrentSkillTools(tools)
 	if hasMemory {
-		tools = append(tools, chattool.ReadMemory(memoryStore), chattool.SaveMemory(memoryStore, memoryProjectName), chattool.DeleteMemory(memoryStore, memoryProjectName), chattool.ConsolidateMemory(memoryStore, memoryProjectName))
+		tools = append(tools, forkMemoryTools(chat, memoryStore, memoryProjectName)...)
 	}
 	if advisorRuntime != nil {
-		tools = append(tools, chatadvisor.Tool(chatadvisor.ToolOptions{
+		tools = append(tools, forkCLIAdvisorTool(chatadvisor.ToolOptions{
 			Runtime: advisorRuntime,
 			GetConversationSnapshot: func() []fantasy.Message {
 				return stripAdvisorGuidanceBlock(slices.Clone(advisorPromptSnapshot))
@@ -873,6 +886,7 @@ func (p *Server) buildTurnEnvironment(
 	// Append sources in trust order so less trusted tools cannot replace
 	// trusted tools: built-in, internal, admin, workspace, then inline.
 	// Apply the plan-mode filter after all sources join.
+	forkSchemaNotice := forkMissingMCP.withNotice(input.Messages, p.forkAdaptMCPSchemas(ctx, logger, chat, resolved, &mcpTools, &workspaceMCPTools, &inlineMCPTools))
 	tools = mcpclient.AppendTools(ctx, logger, tools, internalMCPTools)
 	// Exclude rejected tools from deferral so a name collision cannot
 	// hide the winning tool through the rejected tool's deferral policy.
@@ -913,7 +927,7 @@ func (p *Server) buildTurnEnvironment(
 			logger.Debug(ctx, "skipping dynamic tools: caller-supplied tools are disabled on this deployment")
 		}
 	} else {
-		tools, dynamicToolNames, err = appendDynamicTools(ctx, logger, tools, chat.DynamicTools, currentPlanMode, chat.Mode, p.reservedDynamicToolNames())
+		tools, dynamicToolNames, err = appendDynamicTools(ctx, logger, tools, chat.DynamicTools, currentPlanMode, chat.Mode, p.forkCLIReserveBash(p.reservedDynamicToolNames()))
 		if err != nil {
 			return turnEnvironment{}, err
 		}
@@ -1067,7 +1081,9 @@ func (p *Server) buildTurnEnvironment(
 	}
 	compactionStepUsage := latestPromptUsage(promptRows)
 	compactionNeeded := shouldCompactPromptUsage(compactionStepUsage, binding.contextLimit, binding.thresholdPercent)
-	binding, bindingSource, otherTrigger, compactionNeeded = p.tokenBudgetTriggers(tools, promptRows, chatTrigger, binding, bindingSource, otherTrigger, compactionNeeded)
+	if binding, bindingSource, otherTrigger, compactionNeeded, err = p.tokenBudgetTriggers(ctx, chat.ID, tools, promptRows, chatTrigger, binding, bindingSource, otherTrigger, compactionNeeded); err != nil {
+		return turnEnvironment{}, err
+	}
 	// The options carry the chat model; generateCompaction swaps in the
 	// override client when one is configured.
 	compactionOptions := chatloop.GenerateCompactionOptions{
@@ -1100,7 +1116,7 @@ func (p *Server) buildTurnEnvironment(
 		refreshedChat = chat
 	}
 
-	return turnEnvironment{
+	return p.forkWithCLITurn(ctx, &workspaceCtx, turnEnvironment{
 		Chat:                 refreshedChat,
 		Messages:             input.Messages,
 		PromptRows:           promptRows,
@@ -1134,9 +1150,13 @@ func (p *Server) buildTurnEnvironment(
 			Options:         compactionOptions,
 			PendingUserRows: pendingUserRows,
 		},
-		Debug:   debug,
-		cleanup: cleanup,
-	}, nil
+		Debug:            debug,
+		forkSchemaNotice: forkSchemaNotice,
+		forkMissingMCP:   append(forkMissingMCP, forkSkippedMCP...),
+		forkBinding:      workspaceCtx.getWorkspaceBinding,
+		forkMCPSources:   forkCLIMCPSources(inlineMCPServers, internalMCPServers),
+		cleanup:          cleanup,
+	})
 }
 
 // mcpConnectOutcome returns an error only when no server connected.
@@ -1887,6 +1907,7 @@ func (c *turnWorkspaceContext) getWorkspaceBinding(ctx context.Context) (workspa
 					c.clearCachedWorkspaceState()
 					continue
 				}
+				binding = binding.forkWithFreshAgent(freshAgent, err)
 			}
 			c.trackWorkspaceUsage(ctx, chatSnapshot)
 			return binding, nil
@@ -2007,10 +2028,10 @@ func (c *turnWorkspaceContext) getWorkspaceBinding(ctx context.Context) (workspa
 			if marshalErr != nil {
 				ancestorJSON = []byte("[]")
 			}
-			agentConn.SetExtraHeaders(http.Header{
+			agentConn.SetExtraHeaders(c.server.forkChatScratchHeaders(http.Header{
 				workspacesdk.CoderChatIDHeader:          {chatSnapshot.ID.String()},
 				workspacesdk.CoderAncestorChatIDsHeader: {string(ancestorJSON)},
-			})
+			}))
 
 			c.mu.Unlock()
 			c.server.logger.Debug(ctx, "set chat headers on agent conn",
@@ -2116,6 +2137,7 @@ func builtinPlanToolAllowed(name string, isRootChat bool) bool {
 		"create_workspace", "start_workspace", "stop_workspace", "propose_plan", "spawn_agent",
 		"spawn_explore_agent", "wait_agent", "list_agents", "list_subagent_models",
 		"ask_user_question", "attach_file",
+		listWorkspacesToolName, requestWorkspaceToolName,
 		chattool.ReadMemoryToolName, chattool.SaveMemoryToolName, chattool.DeleteMemoryToolName, chattool.ConsolidateMemoryToolName:
 		return isRootChat
 	case "process_list", "process_signal", "message_agent", "interrupt_agent",
@@ -2135,7 +2157,7 @@ func toolAllowedForTurn(
 	if !mode.Valid || mode.ChatPlanMode != database.ChatPlanModePlan {
 		return true
 	}
-	if builtinPlanToolAllowed(tool.Info().Name, !parentChatID.Valid) {
+	if builtinPlanToolAllowed(tool.Info().Name, !parentChatID.Valid) || isForkChildReadMemory(tool) {
 		return true
 	}
 	mcpTool, ok := tool.(mcpclient.MCPToolIdentifier)
@@ -2189,7 +2211,7 @@ func exploreToolAllowed(tool fantasy.AgentTool) bool {
 	// allow_in_subagents. Internal servers decide access in ServerForChat.
 	// WorkspaceMCPTool lacks MCPToolIdentifier and remains excluded.
 	_, ok := tool.(mcpclient.MCPToolIdentifier)
-	return ok
+	return ok || isForkChildReadMemory(tool)
 }
 
 func allowedExploreToolNames(allTools []fantasy.AgentTool) []string {
@@ -2652,13 +2674,15 @@ func (p *Server) appendRootChatTools(
 			OwnerID: opts.chat.OwnerID,
 			Logger:  p.logger,
 			Clock:   p.clock,
+
+			ForkTemplatePolicy: p.forkTemplatePolicy(opts.chat),
 		}),
 		chattool.ReadTemplate(p.db, opts.chat.OrganizationID, chattool.ReadTemplateOptions{
 			OwnerID:          opts.chat.OwnerID,
 			RenderParameters: p.renderTemplateParametersFn,
 			Logger:           p.logger,
 		}),
-		chattool.CreateWorkspace(p.db, opts.chat.OrganizationID, opts.chat.ID, chattool.CreateWorkspaceOptions{
+		chattool.WithForkTemplatePolicy(chattool.CreateWorkspace(p.db, opts.chat.OrganizationID, opts.chat.ID, chattool.CreateWorkspaceOptions{
 			OwnerID:                        opts.chat.OwnerID,
 			CreateFn:                       p.createWorkspaceFn,
 			AgentConnFn:                    chattool.AgentConnFunc(p.agentConnFn),
@@ -2666,7 +2690,7 @@ func (p *Server) appendRootChatTools(
 			WorkspaceMu:                    opts.workspaceMu,
 			OnChatUpdated:                  onChatUpdated,
 			Logger:                         p.logger,
-		}),
+		}), p.forkTemplatePolicy(opts.chat)),
 		chattool.StartWorkspace(p.db, opts.chat.ID, chattool.StartWorkspaceOptions{
 			OwnerID:       opts.chat.OwnerID,
 			BuildFn:       p.buildWorkspaceFn,

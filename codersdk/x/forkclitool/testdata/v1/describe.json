@@ -1,0 +1,20 @@
+{
+  "version": "coder-tool/v1",
+  "tool": {
+    "id": "builtin:read_file",
+    "name": "read_file",
+    "source": "builtin",
+    "disposition": "workspace_cli",
+    "summary": "Read a file in the workspace."
+  },
+  "description": "Read a file in the workspace. Use offset and limit for large files.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "path": {"type": "string"},
+      "offset": {"type": "integer"},
+      "limit": {"type": "integer"}
+    },
+    "required": ["path"]
+  }
+}

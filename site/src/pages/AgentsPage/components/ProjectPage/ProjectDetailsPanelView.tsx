@@ -67,6 +67,7 @@ type ProjectDetailsPanelViewProps = {
 		CountRowProps,
 		"label" | "noun" | "disabledCount"
 	>;
+	readonly templates?: Omit<CountRowProps, "label" | "noun" | "disabledCount">;
 	/** `undefined` until the instructions load. */
 	readonly instructions: ChatProjectInstructions | undefined;
 	readonly error: unknown;
@@ -92,6 +93,7 @@ export const ProjectDetailsPanelView: React.FC<
 	onOpenSkills,
 	agentDefinitions,
 	pluginPacks,
+	templates,
 	instructions,
 	error,
 	onRetry,
@@ -178,6 +180,14 @@ export const ProjectDetailsPanelView: React.FC<
 							noun="pack"
 							disabledCount={undefined}
 							{...pluginPacks}
+						/>
+					)}
+					{templates && (
+						<CountRow
+							label="Templates"
+							noun="template"
+							disabledCount={undefined}
+							{...templates}
 						/>
 					)}
 				</dl>

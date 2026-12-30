@@ -125,12 +125,17 @@ func (p *Server) sendSubagentMessage(
 	if err := p.forkValidateSubagentResume(ctx, p.db, targetChat, false); err != nil {
 		return database.Chat{}, err
 	}
+	ctx, err = p.forkWithTurnMCPSkips(ctx, parentChatID)
+	if err != nil {
+		return database.Chat{}, err
+	}
 	sendResult, err := p.SendMessage(ctx, SendMessageOptions{
 		ChatID:       targetChatID,
 		CreatedBy:    targetChat.OwnerID,
 		Content:      []codersdk.ChatMessagePart{codersdk.ChatMessageText(message)},
 		BusyBehavior: SendMessageBusyBehaviorSteer,
 		forkAdmit:    p.forkRecordSubagentMessage(ctx, parentChatID, targetChatID),
+		forkOrigin:   codersdk.ChatPartOriginDelegation,
 	})
 	if err != nil {
 		return database.Chat{}, err
@@ -319,7 +324,7 @@ func (p *Server) createChildSubagentChatWithOptions(
 
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
-		return database.Chat{}, xerrors.New("prompt is required")
+		return database.Chat{}, forkSpawnFailure(spawnInvalidArgument, "prompt", nil, xerrors.New("prompt is required"))
 	}
 
 	title = strings.TrimSpace(title)
@@ -334,7 +339,7 @@ func (p *Server) createChildSubagentChatWithOptions(
 		modelConfigID = *opts.modelConfigIDOverride
 	}
 	if modelConfigID == uuid.Nil {
-		return database.Chat{}, xerrors.New("model config is required")
+		return database.Chat{}, forkSpawnFailure(spawnModelUnavailable, "", nil, xerrors.New("model config is required"))
 	}
 	childPlanMode := parent.PlanMode
 	if opts.planModeOverride != nil {
@@ -418,6 +423,11 @@ func (p *Server) createChildSubagentChatWithOptions(
 	}
 	childUserParts := []codersdk.ChatMessagePart{codersdk.ChatMessageText(prompt)}
 	childUserParts = append(childUserParts, chathooks.UserPromptParts(promptResult)...)
+	skipCtx, err := p.forkWithTurnMCPSkips(ctx, parent.ID)
+	if err != nil {
+		return database.Chat{}, err
+	}
+	childUserParts = forkAddMCPSkips(skipCtx, p.forkStampOrigins(codersdk.ChatPartOriginDelegation, nil, childUserParts))
 	userContent, err := chatprompt.MarshalParts(childUserParts)
 	if err != nil {
 		return database.Chat{}, xerrors.Errorf("marshal initial user content: %w", err)

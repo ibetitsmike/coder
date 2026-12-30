@@ -26,6 +26,7 @@ import {
 	MockForkWorkflowScript,
 	MockForkWorkflowStartedResult,
 } from "#/testHelpers/forkWorkflows";
+import { MockChatWorkspaceRequest } from "#/testHelpers/forkWorkspaceRequest";
 import type { Tool } from "../Tool";
 
 type ForkToolShowcaseItem = Pick<
@@ -35,6 +36,15 @@ type ForkToolShowcaseItem = Pick<
 
 /** Tool.stories.tsx spreads these rows so every fork renderer has a row. */
 export const forkToolShowcaseItems: readonly ForkToolShowcaseItem[] = [
+	{
+		name: "bash",
+		args: { command: "pnpm check", description: "Check the site" },
+		result: {
+			output: "Checked 1799 files.",
+			wall_duration_ms: 2400,
+			exit_code: 0,
+		},
+	},
 	{
 		name: "todo_write",
 		args: { todos: MockChatTodoList.todos },
@@ -70,4 +80,9 @@ export const forkToolShowcaseItems: readonly ForkToolShowcaseItem[] = [
 		result: MockMessageFamilyChatResult,
 	},
 	{ name: "list_family_chats", args: {}, result: MockListFamilyChatsResult },
+	{
+		name: "request_workspace",
+		args: { workspace_id: MockChatWorkspaceRequest.workspace.id },
+		result: { workspace: MockChatWorkspaceRequest.workspace },
+	},
 ];

@@ -96,6 +96,23 @@ func TestLoopCommandCreateChat(t *testing.T) {
 	child, err := create("/loop 5m check CI", uuid.NullUUID{UUID: chat.ID, Valid: true})
 	require.NoError(t, err)
 	require.Empty(t, loopWakeups(t, db, child.ID))
+
+	// With versioned parts on, the first message that a plugin sends is
+	// external, so its /loop schedules nothing either. Fork experiments
+	// only, because the test server drops versioned parts next to
+	// upstream ones.
+	versioned := newTestServer(t, db, ps, uuid.New(), func(cfg *chatd.Config) {
+		cfg.Experiments = codersdk.Experiments{codersdk.ExperimentForkChatWakeups, codersdk.ExperimentForkVersionedParts}
+	})
+	plugin, err := versioned.CreateChat(chatd.ForkWithExternalOrigin(ctx), chatd.CreateOptions{
+		OrganizationID:     org.ID,
+		OwnerID:            user.ID,
+		Title:              "plugin",
+		ModelConfigID:      model.ID,
+		InitialUserContent: []codersdk.ChatMessagePart{codersdk.ChatMessageText("/loop 5m check CI")},
+	})
+	require.NoError(t, err)
+	require.Empty(t, loopWakeups(t, db, plugin.ID))
 }
 
 func loopWakeups(t *testing.T, db database.Store, chatID uuid.UUID) []forkdb.ChatWakeup {

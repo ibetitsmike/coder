@@ -24,6 +24,10 @@ import {
 	FileReferenceNode,
 	useFileReferenceSpacing,
 } from "./FileReferenceNode";
+import {
+	$forkInlineCommentNodeFromPart,
+	ForkInlineCommentNode,
+} from "./ForkInlineCommentNode";
 import { EditableSkillChip } from "./SkillChip";
 
 type SerializedSkillInvocationNode = Spread<
@@ -189,9 +193,10 @@ export function $insertSkillInvocation(
  */
 export const serializeMessageDraft = (
 	content: readonly ChatMessagePart[],
+	{ forkInlineComments = false }: { forkInlineComments?: boolean } = {},
 ): string => {
 	const editor = createEditor({
-		nodes: [SkillInvocationNode, FileReferenceNode],
+		nodes: [SkillInvocationNode, FileReferenceNode, ForkInlineCommentNode],
 		onError: (error) => {
 			throw error;
 		},
@@ -200,7 +205,12 @@ export const serializeMessageDraft = (
 		() => {
 			const paragraph = $createParagraphNode();
 			for (const part of content) {
-				if (part.type === "skill-invocation") {
+				const forkComment = forkInlineComments
+					? $forkInlineCommentNodeFromPart(part)
+					: undefined;
+				if (forkComment) {
+					paragraph.append(forkComment);
+				} else if (part.type === "skill-invocation") {
 					paragraph.append(
 						new SkillInvocationNode(part.skill_source, part.skill_name),
 					);

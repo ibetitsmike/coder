@@ -143,4 +143,46 @@ func TestLoopCommandSendMessage(t *testing.T) {
 		require.Equal(t, 1, f.countPromptMessages(t, chat, "/loop 5m "+prompt))
 		require.Empty(t, wakeups(t, f, chat))
 	})
+
+	// With versioned parts on, a loop delivers its prompt as automation, so
+	// only the user's or an automation's /loop schedules one.
+	t.Run("VersionedParts", func(t *testing.T) {
+		t.Parallel()
+		experiments := codersdk.Experiments{codersdk.ExperimentForkChatWakeups, codersdk.ExperimentForkVersionedParts}
+		for _, tc := range []struct {
+			name      string
+			external  bool
+			origin    codersdk.ChatPartOrigin
+			schedules bool
+		}{
+			{name: "User", schedules: true},
+			{name: "Agent", origin: codersdk.ChatPartOriginAgent},
+			{name: "Delegation", origin: codersdk.ChatPartOriginDelegation},
+			{name: "ExternalContext", external: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				f := newWorkerTestFixture(t)
+				chat := f.createWakeupChat(t)
+				server := newServer(t, f, experiments)
+				ctx := chatdTestContext(t)
+				if tc.external {
+					ctx = ForkWithExternalOrigin(ctx)
+				}
+				_, err := server.SendMessage(ctx, SendMessageOptions{
+					ChatID:     chat.ID,
+					CreatedBy:  chat.OwnerID,
+					Content:    []codersdk.ChatMessagePart{codersdk.ChatMessageText("/loop 5m " + prompt)},
+					forkOrigin: tc.origin,
+				})
+				require.NoError(t, err)
+				if tc.schedules {
+					require.Len(t, wakeups(t, f, chat), 1)
+					return
+				}
+				require.Equal(t, 1, f.countPromptMessages(t, chat, "/loop 5m "+prompt), "the text is kept as sent")
+				require.Empty(t, wakeups(t, f, chat))
+			})
+		}
+	})
 }

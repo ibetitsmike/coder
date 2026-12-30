@@ -1,7 +1,12 @@
 import type * as TypesGen from "#/api/typesGenerated";
 import { isAfter } from "#/utils/time";
+import {
+	getForkMessageOrigin,
+	isForkUserOrigin,
+} from "../ChatElements/tools/forkVersionedParts";
 import { isAsyncAskUserQuestionResult } from "../ChatElements/tools/utils";
 import { isPendingRowID } from "./chatStore";
+import { withNestedTools } from "./forkNestedTools";
 import { getMessageText, parseAsyncAnswerContent } from "./messageParsing";
 import type { MergedTool, ParsedMessageEntry } from "./types";
 
@@ -9,12 +14,15 @@ import type { MergedTool, ParsedMessageEntry } from "./types";
 export type AskUserQuestionState = {
 	/** Compare by identity: a provider can reuse an older call's ID. */
 	latestTool: MergedTool | undefined;
-	/** Set only by delivered messages, never by queued ones. */
+	/**
+	 * Set only by delivered messages, never by queued ones. Also set, without a
+	 * response text, when a context boundary closes the question.
+	 */
 	isLatestAnswered: boolean;
 	/** Values keep the prefix line of answers that name their call. */
 	responseTextByTool: ReadonlyMap<MergedTool, string>;
 	/**
-	 * The latest question while it is async and has no delivered answer. A
+	 * The latest question while it is async and not answered or closed. A
 	 * queued answer leaves it open because the queue can drop the answer
 	 * before delivery.
 	 */
@@ -29,6 +37,15 @@ const isValidAskUserQuestion = (tool: MergedTool): boolean =>
 	tool.status === "completed" &&
 	tool.result !== undefined;
 
+// Fork: a question from the CLI counts once its bash call has a result too,
+// which is when the server ends the turn for it.
+const getQuestionTools = (tools: readonly MergedTool[]): MergedTool[] =>
+	tools.flatMap((tool) =>
+		tool.status === "completed" && tool.result !== undefined
+			? withNestedTools([tool])
+			: [tool],
+	);
+
 // Providers can reuse a call ID, so an answer queued before the newest call
 // with its ID answers an older call.
 const isQueuedBeforeCall = (
@@ -41,7 +58,9 @@ const isQueuedBeforeCall = (
 /**
  * A blocking question is answered by the next user message that does not
  * answer another call; an async one only by a message whose first line
- * names its call.
+ * names its call. As on the server, clearing the context closes both kinds,
+ * and a compaction closes only a blocking one, because it can run while the
+ * agent works on.
  */
 export const deriveAskUserQuestionState = (
 	parsedMessages: readonly ParsedMessageEntry[],
@@ -61,7 +80,7 @@ export const deriveAskUserQuestionState = (
 		if (message.role === "tool") {
 			continue;
 		}
-		for (const tool of parsed.tools) {
+		for (const tool of getQuestionTools(parsed.tools)) {
 			if (!isValidAskUserQuestion(tool)) {
 				continue;
 			}
@@ -72,6 +91,16 @@ export const deriveAskUserQuestionState = (
 				? undefined
 				: tool;
 		}
+		for (const tool of parsed.tools) {
+			if (
+				tool.status === "completed" &&
+				(tool.name === "chat_cleared" ||
+					(tool.name === "chat_summarized" && pendingBlockingTool))
+			) {
+				isLatestAnswered = true;
+				pendingBlockingTool = undefined;
+			}
+		}
 		if (message.role !== "user") {
 			continue;
 		}
@@ -81,7 +110,9 @@ export const deriveAskUserQuestionState = (
 			continue;
 		}
 
-		const asyncAnswer = parseAsyncAnswerContent(message.content);
+		const asyncAnswer = parseAsyncAnswerContent(message.content, {
+			afterInlineComments: true,
+		});
 		if (asyncAnswer) {
 			const answeredTool = latestToolById.get(asyncAnswer.toolCallId);
 			if (answeredTool) {
@@ -93,7 +124,14 @@ export const deriveAskUserQuestionState = (
 			}
 		} else if (pendingBlockingTool !== undefined) {
 			isLatestAnswered = true;
-			const responseText = getMessageText(message.content);
+			// Any visible message ends a blocking question, but only the user's
+			// own text is its answer, not text another chat or an integration
+			// sent.
+			const responseText = isForkUserOrigin(
+				getForkMessageOrigin(message.content),
+			)
+				? getMessageText(message.content)
+				: "";
 			if (responseText.length > 0) {
 				responseTextByTool.set(pendingBlockingTool, responseText);
 			}
@@ -112,7 +150,7 @@ export const deriveAskUserQuestionState = (
 	const openAsyncQuestion =
 		latestTool &&
 		isAsyncAskUserQuestionResult(latestTool.result) &&
-		!responseTextByTool.has(latestTool)
+		!isLatestAnswered
 			? latestTool
 			: undefined;
 
@@ -126,7 +164,9 @@ export const deriveAskUserQuestionState = (
 		if (isPendingRowID(queuedMessage.id)) {
 			continue;
 		}
-		const asyncAnswer = parseAsyncAnswerContent(queuedMessage.content);
+		const asyncAnswer = parseAsyncAnswerContent(queuedMessage.content, {
+			afterInlineComments: true,
+		});
 		const answeredTool =
 			asyncAnswer && latestToolById.get(asyncAnswer.toolCallId);
 		if (

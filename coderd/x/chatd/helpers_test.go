@@ -300,6 +300,7 @@ func testOptions(t *testing.T, f *workerTestFixture, starter chatWorkerTaskStart
 		StateChannelSize:           16,
 		RunnerManagerChannelSize:   16,
 		AcquisitionWakeChannelSize: 1,
+		ForkJournalSweepInterval:   time.Hour,
 	}
 }
 

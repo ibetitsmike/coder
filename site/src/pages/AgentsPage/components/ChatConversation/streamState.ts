@@ -2,6 +2,7 @@ import type * as TypesGen from "#/api/typesGenerated";
 import { ACPToolNames } from "../ChatElements/tools/acpToolNames";
 import { mergeACPTranscriptDelta } from "../ChatElements/tools/acpTranscript";
 import { appendResponseText, appendTextBlock } from "./blockUtils";
+import { splitForkInnerResult } from "./forkInnerResult";
 import {
 	ensureToolBlock,
 	getToolResultStatus,
@@ -312,7 +313,7 @@ export const buildStreamTools = (
 	for (const call of calls) {
 		seen.add(call.id);
 		const result = toolResults?.[call.id];
-		merged.push({
+		const tool: MergedTool = {
 			id: call.id,
 			name: call.name,
 			args: call.args,
@@ -327,7 +328,8 @@ export const buildStreamTools = (
 			startedAt: call.startedAt,
 			providerExecuted: call.providerExecuted,
 			foundPages: call.foundPages,
-		});
+		};
+		merged.push(splitForkInnerResult(tool, result?.name));
 	}
 
 	if (toolResults) {

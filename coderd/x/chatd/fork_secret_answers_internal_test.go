@@ -54,17 +54,27 @@ func (mediaTool) Run(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, e
 	return resp, nil
 }
 
-// attachTool answers with text and an attached file.
+// attachTool answers with text and an attached file. With a server it
+// stores the file in chat.
 type attachTool struct {
 	fantasy.AgentTool
+	name   string
+	server *Server
+	chat   database.Chat
 }
 
-func (attachTool) Info() fantasy.ToolInfo { return fantasy.ToolInfo{Name: "attach_file"} }
+func (t attachTool) Info() fantasy.ToolInfo { return fantasy.ToolInfo{Name: t.name} }
 
-func (attachTool) Run(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
-	return chattool.WithAttachments(fantasy.NewTextResponse("attached"), chattool.AttachmentMetadata{
-		FileID: uuid.New(), MediaType: "text/plain", Name: "token.txt",
-	}), nil
+func (t attachTool) Run(ctx context.Context, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	attachment := chattool.AttachmentMetadata{FileID: uuid.New(), MediaType: "text/plain", Name: "token.txt"}
+	if t.server != nil {
+		var err error
+		attachment, err = t.server.storeChatAttachment(ctx, t.chat, "token.txt", "token.txt", []byte("token"))
+		if err != nil {
+			return fantasy.ToolResponse{}, err
+		}
+	}
+	return chattool.WithAttachments(fantasy.NewTextResponse("attached"), attachment), nil
 }
 
 type echoMCPTool struct {
@@ -108,7 +118,8 @@ func TestSecretAnswerTools(t *testing.T) {
 		stepTool{echoTool: echoTool{name: "computer", input: new(string)}, observed: &observed},
 		mediaTool{},
 		echoTool{name: chattool.ExecuteToolName, input: &executeInput, output: "ok"},
-		attachTool{},
+		attachTool{name: "attach_other"},
+		attachTool{name: attachFileToolName, server: f.server, chat: child},
 	}, child)
 
 	// A tool that passes its input to another model keeps the placeholder,
@@ -152,6 +163,17 @@ func TestSecretAnswerTools(t *testing.T) {
 	require.Empty(t, resp.Metadata, "the next prompt would show the attached file to the model")
 	require.Equal(t, "attached\n"+secretMediaWithheldNote, resp.Content)
 
+	// attach_file stores nothing, because everyone who may read the chat
+	// sees its linked files.
+	resp, err = tools[6].Run(ctx, fantasy.ToolCall{Input: `{"path":"/tmp/token.txt"}`})
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Equal(t, attachWithheldNote, resp.Content)
+	require.Empty(t, resp.Metadata)
+	files, err := f.db.GetChatFileMetadataByChatID(ctx, child.ID)
+	require.NoError(t, err)
+	require.Empty(t, files, "no file is stored or linked")
+
 	_, err = tools[4].Run(ctx, fantasy.ToolCall{Input: `{"command":"use {{secret:call_s}}"}`})
 	require.NoError(t, err)
 	require.Contains(t, executeInput, "CODER_SECRET_ANSWER_1=", "execute gets the value as a shell variable")
@@ -164,6 +186,14 @@ func TestSecretAnswerTools(t *testing.T) {
 		plainTools := []fantasy.AgentTool{echoTool{name: "execute", input: new(string)}}
 		require.IsType(t, echoTool{}, f.server.withSecretAnswers(ctx, plainTools, chat)[0])
 	}
+	// Without secret answers attach_file stores and links the file.
+	attach := f.server.withSecretAnswers(ctx, []fantasy.AgentTool{attachTool{name: attachFileToolName, server: f.server, chat: unanswered}}, unanswered)[0]
+	resp, err = attach.Run(ctx, fantasy.ToolCall{Input: `{"path":"/tmp/token.txt"}`})
+	require.NoError(t, err)
+	require.False(t, resp.IsError, resp.Content)
+	files, err = f.db.GetChatFileMetadataByChatID(ctx, unanswered.ID)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
 }
 
 func TestSubstituteSecretAnswers(t *testing.T) {

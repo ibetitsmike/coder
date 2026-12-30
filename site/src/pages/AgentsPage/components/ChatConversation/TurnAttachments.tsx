@@ -46,7 +46,12 @@ const AttachmentThumbnail: React.FC<AttachmentThumbnailProps> = ({
 	const [hasFailed, setHasFailed] = useState(false);
 	const isExpired = file.file_id !== undefined && hasExpired(file.file_id);
 
-	if (isRasterImageMediaType(file.media_type) && !hasFailed && !isExpired) {
+	if (
+		isRasterImageMediaType(file.media_type) &&
+		file.stored_file_size === undefined &&
+		!hasFailed &&
+		!isExpired
+	) {
 		return (
 			<StackSlot>
 				<ImageThumbnail

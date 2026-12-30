@@ -29,7 +29,7 @@ type localWorkKey struct {
 }
 
 type taskRecord struct {
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 	done   <-chan struct{}
 }
 
@@ -75,7 +75,7 @@ func (r *runner) run() {
 		case state := <-r.rec.stateCh:
 			r.processState(state)
 		case <-r.ctx.Done():
-			r.cancelActiveTask()
+			r.cancelActiveTask(errForkTaskReleased)
 			r.waitForTasks()
 			r.closeDebugTurn()
 			r.turnSpan.End(nil)
@@ -157,7 +157,7 @@ func (r *runner) processState(state runnerStateUpdate) {
 		r.acceptState(state)
 		return
 	}
-	r.cancelActiveTask()
+	r.cancelActiveTask(nil)
 	r.spawnForState(state)
 	r.acceptState(state)
 }
@@ -190,7 +190,7 @@ func (r *runner) spawnForState(state runnerStateUpdate) {
 func (r *runner) spawnTask(kind taskKind, state runnerStateUpdate) {
 	key := localWorkKey{historyVersion: state.HistoryVersion, status: state.Status}
 	id := taskInstanceID(uuid.New())
-	taskCtx, cancel := context.WithCancel(r.ctx)
+	taskCtx, cancel := forkTaskContext(r.ctx)
 	done := make(chan struct{})
 	r.tasks[id] = &taskRecord{cancel: cancel, done: done}
 	r.activeTaskID = id
@@ -229,6 +229,7 @@ func (r *runner) runTask(
 		RunnerID: input.RunnerID,
 	}
 	err := runTaskWithRetry(ctx, r.opts.retryOptions(), kind, taskInfo, func(ctx context.Context) error {
+		ctx = forkTaskAttemptContext(ctx)
 		unlock, ok := r.localLocks.acquire(ctx, key)
 		if !ok {
 			return errors.Join(errTaskExpectedExit, xerrors.Errorf("runTask acquire local lock: %w", ctx.Err()))
@@ -256,14 +257,14 @@ func (r *runner) runTask(
 	}
 }
 
-func (r *runner) cancelActiveTask() {
+func (r *runner) cancelActiveTask(cause error) {
 	if !r.activeTaskSet {
 		return
 	}
 	id := r.activeTaskID
 	r.activeTaskSet = false
 	if record := r.tasks[id]; record != nil {
-		record.cancel()
+		record.cancel(cause)
 	}
 }
 

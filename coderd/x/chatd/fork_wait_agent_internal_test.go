@@ -60,9 +60,9 @@ func TestWaitAgentIncludeToolCalls(t *testing.T) {
 	insert(database.ChatMessageRoleAssistant, both, first)
 	insert(database.ChatMessageRoleTool, both, result("c1", "read_file", `{"content":"one"}`, false))
 	insert(database.ChatMessageRoleAssistant, both,
-		call("c2", "execute", `{"command":"make"}`),
+		call("c2", "bash", `{"command":"make","description":"Build it"}`),
 		call("c3", "write_file", `{"path":"big.go","content":"`+strings.Repeat("x", 3*maxWaitAgentToolCallBytes)+`"}`))
-	insert(database.ChatMessageRoleTool, both, result("c2", "execute", `{"output":"failed"}`, true))
+	insert(database.ChatMessageRoleTool, both, result("c2", "bash", `{"output":"failed"}`, true))
 	insert(database.ChatMessageRoleAssistant, userOnly, call("c4", "secret_tool", `{}`))
 	setChatStatus(ctx, t, db, child.ID, database.ChatStatusWaiting, "")
 	insertAssistantMessage(t, db, child.ID, model.ID, "task complete")
@@ -87,8 +87,8 @@ func TestWaitAgentIncludeToolCalls(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(raw), &got))
 	require.Equal(t, "task complete", got.Report)
 	require.Len(t, got.ToolCalls, 2)
-	require.Equal(t, "execute", got.ToolCalls[0].ToolName)
-	require.JSONEq(t, `{"command":"make"}`, string(got.ToolCalls[0].Args))
+	require.Equal(t, "bash", got.ToolCalls[0].ToolName)
+	require.JSONEq(t, `{"command":"make","description":"Build it"}`, string(got.ToolCalls[0].Args))
 	require.JSONEq(t, `{"output":"failed"}`, string(got.ToolCalls[0].Result))
 	require.True(t, got.ToolCalls[0].IsError)
 	require.Equal(t, "write_file", got.ToolCalls[1].ToolName)

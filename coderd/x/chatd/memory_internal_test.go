@@ -72,7 +72,7 @@ func TestResolveProjectMemory(t *testing.T) {
 	t.Run("Subagent", func(t *testing.T) {
 		t.Parallel()
 		db := dbmock.NewMockStore(gomock.NewController(t))
-		server := &Server{db: db, logger: slogtest.Make(t, nil), experiments: codersdk.ExperimentsKnown}
+		server := &Server{db: db, logger: slogtest.Make(t, nil)}
 		_, _, ok := server.resolveProjectMemory(t.Context(), database.Chat{
 			ID:           uuid.New(),
 			ParentChatID: uuid.NullUUID{UUID: uuid.New(), Valid: true},

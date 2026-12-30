@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { API } from "#/api/api";
 import { MaxChatFileSizeBytes } from "#/api/typesGenerated";
 import { generateUUID } from "#/utils/random";
 import type { UploadState } from "../components/AgentChatInput";
 import {
 	getChatFileURL,
+	isChatAttachmentFile,
 	isRasterImageMediaType,
 	renameChatFileForUpload,
 } from "../utils/chatAttachments";
@@ -21,6 +22,14 @@ import {
 	formatAgentAttachmentUploadError,
 	readAgentAttachmentText,
 } from "../utils/fileAttachmentLimits";
+import {
+	canRetryUpload,
+	chatFileUploadLimit,
+	type ForkStoredFiles,
+	type ForkUploadState,
+	storedUpload,
+	uploadForkChatFile,
+} from "../utils/forkStoredFiles";
 import {
 	imageBudgetForProvider,
 	imageNeedsResize,
@@ -44,6 +53,7 @@ type DraftAttachmentView = {
 	status: DraftUploadStatus;
 	error?: string;
 	draftWarning?: string;
+	fork?: ForkUploadState;
 	previewUrl?: string;
 	previewUrlKind?: "blob" | "chatFile";
 	textContent?: string;
@@ -58,6 +68,7 @@ type UploadRegistrySnapshot = {
 	status: DraftUploadStatus;
 	error?: string;
 	draftWarning?: string;
+	fork?: ForkUploadState;
 	removed: boolean;
 };
 
@@ -73,6 +84,9 @@ type UploadRegistryEntry = {
 	fileId?: string;
 	error?: string;
 	draftWarning?: string;
+	fork?: ForkUploadState;
+	// Set while fork-chat-stored-files is on.
+	abort?: AbortController;
 	removed: boolean;
 	uploadStarted: boolean;
 	subscribers: Set<UploadRegistrySubscriber>;
@@ -147,6 +161,7 @@ const snapshotFromEntry = (
 	status: entry.status,
 	error: entry.error,
 	draftWarning: entry.draftWarning,
+	fork: entry.fork,
 	removed: entry.removed,
 });
 
@@ -190,6 +205,10 @@ const persistUploadPayload = async (
 	generation: number,
 ) => {
 	try {
+		// Fork: no browser keeps more than this in localStorage.
+		if (entry.file.size > MaxChatFileSizeBytes) {
+			throw new Error("The file is too large to save as a draft.");
+		}
 		const payload = await fileToDataURL(entry.file);
 		if (
 			!isCurrentGeneration(entry, generation) ||
@@ -239,6 +258,7 @@ const persistUploadedRecord = (
 		size: entry.file.size,
 		organizationId: entry.organizationId,
 		chatId: entry.chatId,
+		storedFileSize: entry.fork?.storedFileSize,
 	});
 	if (result.ok) {
 		entry.draftWarning = undefined;
@@ -247,29 +267,52 @@ const persistUploadedRecord = (
 	entry.draftWarning = uploadedDraftWarning;
 };
 
-const beginUpload = (entry: UploadRegistryEntry) => {
+const beginUpload = (
+	entry: UploadRegistryEntry,
+	storedFiles: ForkStoredFiles | undefined,
+) => {
 	if (entry.uploadStarted) {
 		return;
 	}
 	entry.uploadStarted = true;
 	const generation = entry.generation;
 	entry.status = "uploading";
+	entry.fork = undefined;
+	const abort = storedFiles ? new AbortController() : undefined;
+	entry.abort = abort;
+	const showProgress = (progress: number) => {
+		if (isCurrentGeneration(entry, generation)) {
+			entry.fork = { progress };
+			notifySubscribers(entry);
+		}
+	};
 	notifySubscribers(entry);
 	void persistUploadPayload(entry, generation);
 	void (async () => {
 		try {
-			const result = await API.experimental.uploadChatFile(
-				entry.file,
-				entry.organizationId,
-			);
+			const result = abort
+				? await uploadForkChatFile(
+						entry.file,
+						entry.organizationId,
+						abort.signal,
+						showProgress,
+					)
+				: await API.experimental.uploadChatFile(
+						entry.file,
+						entry.organizationId,
+					);
 			if (!isCurrentGeneration(entry, generation)) {
 				return;
 			}
 			entry.status = "uploaded";
 			entry.fileId = result.id;
 			entry.error = undefined;
+			entry.fork = storedUpload(result.stored_file_size).fork;
 			persistUploadedRecord(entry, generation);
-			if (isRasterImageMediaType(entry.file.type)) {
+			if (
+				isRasterImageMediaType(entry.file.type) &&
+				result.stored_file_size === undefined
+			) {
 				void fetch(getChatFileURL(result.id)).catch(() => undefined);
 			}
 			notifySubscribers(entry);
@@ -280,6 +323,7 @@ const beginUpload = (entry: UploadRegistryEntry) => {
 			}
 			entry.status = "error";
 			entry.error = formatAgentAttachmentUploadError(error);
+			entry.fork = { canRetry: canRetryUpload(error, storedFiles) };
 			notifySubscribers(entry);
 			pruneTerminalRegistryEntry(entry);
 		}
@@ -293,6 +337,7 @@ const removeRegistryEntry = (clientId: string) => {
 	}
 	entry.generation += 1;
 	entry.removed = true;
+	entry.abort?.abort();
 	activeDraftUploads.delete(clientId);
 	notifySubscribers(entry);
 };
@@ -308,6 +353,7 @@ const viewsFromRestored = (
 			file,
 			fileId,
 			status,
+			...(record.status === "uploaded" && storedUpload(record.storedFileSize)),
 			...computePreview(file, status, fileId),
 		};
 	});
@@ -321,6 +367,7 @@ const viewFromSnapshot = (
 	status: snapshot.status,
 	error: snapshot.error,
 	draftWarning: snapshot.draftWarning,
+	fork: snapshot.fork,
 	...computePreview(snapshot.file, snapshot.status, snapshot.fileId),
 });
 
@@ -359,6 +406,7 @@ const applySnapshot = (
 			status: snapshot.status,
 			error: snapshot.error,
 			draftWarning: snapshot.draftWarning,
+			fork: snapshot.fork,
 			previewUrl: nextPreview.previewUrl,
 			previewUrlKind: nextPreview.previewUrlKind,
 		};
@@ -474,8 +522,12 @@ const queueTextContentReads = (
 export function useChatDraftAttachments(
 	organizationId: string,
 	chatId: string,
-	options?: { provider?: string },
+	options?: { provider?: string; storedFiles?: ForkStoredFiles },
 ) {
+	const storedFiles = options?.storedFiles;
+	const beginRestoredUpload = useEffectEvent((entry: UploadRegistryEntry) =>
+		beginUpload(entry, storedFiles),
+	);
 	const [views, setViews] = useState(() =>
 		hydrateViews(organizationId, chatId),
 	);
@@ -557,7 +609,7 @@ export function useChatDraftAttachments(
 			() => scopeRef.current === scopeKey,
 		);
 		for (const entry of restoredEntriesToStart) {
-			beginUpload(entry);
+			beginRestoredUpload(entry);
 		}
 	}, [organizationId, chatId]);
 
@@ -591,7 +643,8 @@ export function useChatDraftAttachments(
 
 		// Resize failed entirely or couldn't shrink enough; show
 		// the too-large error instead of uploading and 413-ing.
-		if (replacement.size > MaxChatFileSizeBytes) {
+		const limit = chatFileUploadLimit(storedFiles);
+		if (replacement.size > limit) {
 			setViews((prev) =>
 				prev.map((view) => {
 					if (view.clientId !== clientId) {
@@ -610,7 +663,7 @@ export function useChatDraftAttachments(
 						...view,
 						file: replacement,
 						status: "error",
-						error: formatAgentAttachmentTooLargeError(replacement.size),
+						error: formatAgentAttachmentTooLargeError(replacement.size, limit),
 						previewUrl: previewState.previewUrl,
 						previewUrlKind: previewState.previewUrlKind,
 					};
@@ -623,7 +676,12 @@ export function useChatDraftAttachments(
 		// animated GIF on Anthropic that we don't re-encode).
 		// Surface the error at attach time rather than letting
 		// the server backstop reject only at send time.
-		if (isRasterImageMediaType(replacement.type) && replacement.size > budget) {
+		if (
+			isRasterImageMediaType(replacement.type) &&
+			replacement.size > budget &&
+			// Fork: over the inline limit it is stored, not sent to the model.
+			replacement.size <= MaxChatFileSizeBytes
+		) {
 			setViews((prev) =>
 				prev.map((view) => {
 					if (view.clientId !== clientId) {
@@ -685,7 +743,25 @@ export function useChatDraftAttachments(
 			replacement,
 		);
 		subscribeToEntry(entry, subscriptionsRef, subscriberRef.current);
-		beginUpload(entry);
+		beginUpload(entry, storedFiles);
+	};
+
+	/** Uploads a file again after its upload failed. */
+	const startUpload = (file: File) => {
+		const view = views.find((view) => view.file === file);
+		if (!view) {
+			return;
+		}
+		const entry = createRegistryEntry(
+			view.clientId,
+			organizationId,
+			chatId,
+			file,
+		);
+		subscribeToEntry(entry, subscriptionsRef, subscriberRef.current);
+		entry.error = undefined;
+		entry.uploadStarted = false;
+		beginUpload(entry, storedFiles);
 	};
 
 	const handleAttach = (incomingFiles: File[]) => {
@@ -709,15 +785,17 @@ export function useChatDraftAttachments(
 				file,
 				status: "pending",
 			};
-			const needsResize = imageNeedsResize(file, budget);
+			const needsResize =
+				isChatAttachmentFile(file) && imageNeedsResize(file, budget);
+			const limit = chatFileUploadLimit(storedFiles);
 			// Non-image files over the upload cap are rejected.
 			// Oversized images take the resize pipeline regardless;
 			// the post-resize check validates the result.
-			if (file.size > MaxChatFileSizeBytes && !needsResize) {
+			if (file.size > limit && !needsResize) {
 				nextViews.push({
 					...baseView,
 					status: "error",
-					error: formatAgentAttachmentTooLargeError(file.size),
+					error: formatAgentAttachmentTooLargeError(file.size, limit),
 				});
 				continue;
 			}
@@ -741,7 +819,7 @@ export function useChatDraftAttachments(
 		}
 		setViews((prev) => [...prev, ...nextViews]);
 		for (const entry of entriesToStart) {
-			beginUpload(entry);
+			beginUpload(entry, storedFiles);
 		}
 		queueTextContentReads(
 			nextViews,
@@ -811,6 +889,7 @@ export function useChatDraftAttachments(
 			fileId: view.fileId,
 			error: view.error,
 			draftWarning: view.draftWarning,
+			fork: view.fork,
 		});
 		if (view.previewUrl) {
 			previewUrls.set(view.file, view.previewUrl);
@@ -827,6 +906,7 @@ export function useChatDraftAttachments(
 		previewUrls,
 		handleAttach,
 		handleRemoveAttachment,
+		startUpload,
 		resetAttachments,
 	};
 }

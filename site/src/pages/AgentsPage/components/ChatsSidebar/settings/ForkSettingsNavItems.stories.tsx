@@ -24,6 +24,11 @@ export const WorkflowsActive: Story = {
 	parameters: { experiments: ["fork-agent-definitions", "fork-workflows"] },
 };
 
+export const ChatRecallActive: Story = {
+	args: { settingsSection: "recall" },
+	parameters: { experiments: ["fork-chat-recall"] },
+};
+
 export const WorkflowsOnly: Story = {
 	parameters: { experiments: ["fork-workflows"] },
 };

@@ -1,0 +1,14 @@
+{
+  "anthropic": {
+    "error": "#/properties/item/$ref: only local JSON pointer references are supported"
+  },
+  "bedrock": {
+    "error": "#/properties/item/$ref: only local JSON pointer references are supported"
+  },
+  "google": {
+    "error": "#/properties/item/$ref: only local JSON pointer references are supported"
+  },
+  "openai-compat": {
+    "error": "#/properties/item/$ref: only local JSON pointer references are supported"
+  }
+}

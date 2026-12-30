@@ -28,7 +28,8 @@ The line leaves out the uncommitted changes when `uncommitted_changes` is 0.
 
 The child works in its worktree.
 A system message before its prompt names the worktree and the branch, and tells the child to make and commit every change there.
-`execute` without a `workdir` runs in the worktree.
+`bash`, and `execute` without a `workdir`, run in the worktree.
+When the worktree doesn't exist any more, `bash` runs in the child's scratch directory and says so, as [Where a script starts](../cli-tools.md#where-a-script-starts) describes, and `execute` fails with an error that names the worktree.
 A relative `workdir` of `execute`, and a relative path of `read_file`, `write_file`, `edit_files`, `attach_file`, or `view_image`, resolves against the worktree.
 A caller-supplied `view_image` is not bound, so a custom agent's tool policy still sees it as one.
 An absolute path or an absolute `workdir` still reaches the rest of the workspace.
@@ -40,6 +41,7 @@ If the workspace agent is older than the server, `spawn_agent` fails with `this 
 If the spawn fails after `spawn_agent` creates the worktree, Coder Agents removes the worktree and its branch.
 Otherwise Coder Agents keeps both until you archive the root chat, the deployment archives it as inactive, or, with `fork-nested-subagents`, `archive_agent` archives the child or one of its ancestors.
 If the experiment is still on at the archive, Coder Agents then removes each archived child's worktree and branch, in the background after a root archive and before `archive_agent` returns.
+If you unarchive the family before that cleanup runs, Coder Agents leaves the worktree alone.
 It keeps a worktree that has uncommitted or untracked files, is no longer on its branch, or has submodule commits that are on no remote.
 It also keeps a worktree when its branch, or the `HEAD` or branch reflog, reaches a commit that is on no other branch or remote, such as a commit that a reset moved the branch away from.
 It keeps them all when it can't reach the workspace agent or the agent is older than the server.

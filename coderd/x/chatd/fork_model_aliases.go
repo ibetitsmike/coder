@@ -48,10 +48,10 @@ func (p *Server) resolveCustomAgentModelAlias(ctx context.Context, parent databa
 	}
 	switch len(matches) {
 	case 0:
-		return uuid.Nil, xerrors.Errorf(
+		return uuid.Nil, forkSpawnFailure(spawnModelUnavailable, "model_config_id", nil, xerrors.Errorf(
 			"agent %q sets model %q, which is not an available model; pass model_config_id from %s instead",
 			def.Name, def.Model, listSubagentModelsToolName,
-		)
+		))
 	case 1:
 		return matches[0].ID, nil
 	}
@@ -66,8 +66,8 @@ func (p *Server) resolveCustomAgentModelAlias(ctx context.Context, parent databa
 		}
 		labels = append(labels, fmt.Sprintf("%s (%s)", match.Model, match.ID))
 	}
-	return uuid.Nil, xerrors.Errorf(
+	return uuid.Nil, forkSpawnFailure(spawnModelUnavailable, "model_config_id", nil, xerrors.Errorf(
 		"agent %q sets model %q, an alias of several models, none on the parent chat's AI provider: %s; pass model_config_id from %s instead",
 		def.Name, def.Model, strings.Join(labels, ", "), listSubagentModelsToolName,
-	)
+	))
 }

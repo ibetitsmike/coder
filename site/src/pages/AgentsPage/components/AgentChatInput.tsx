@@ -73,6 +73,7 @@ import {
 	isChatAttachmentFile,
 	shouldRouteFileToWorkspace,
 } from "../utils/chatAttachments";
+import { isInlineChatFile } from "../utils/forkStoredFiles";
 import type { ChatSlashCommand } from "../utils/slashCommands";
 import { AgentChatSendButton } from "./AgentChatSendButton";
 import {
@@ -86,6 +87,7 @@ import {
 } from "./AttachmentPreview";
 import { isPendingRowID } from "./ChatConversation/chatStore";
 import type { EditingTarget } from "./ChatConversation/types";
+import { useForkExperiment } from "./ChatElements/tools/forkToolUtils";
 import {
 	ChatMessageInput,
 	type ChatMessageInputRef,
@@ -95,6 +97,10 @@ import { type AttachedWorkspaceInfo, ChatToolBadges } from "./ChatToolBadges";
 import type { AgentContextUsage } from "./ContextUsageIndicator";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ForkComposerSlot } from "./ForkComposerSlot";
+import { ForkMCPAvailabilityNotice } from "./ForkMCPAvailabilityNotice";
+import { ForkMCPSendHoldPrompt, useForkMCPSendHold } from "./ForkMCPSendHold";
+import { ForkSecretWarning, useForkSecretWarning } from "./ForkSecretWarning";
+import { ForkSharedWorkspaceWarning } from "./ForkSharedWorkspaceWarning";
 import { ImageLightbox } from "./ImageLightbox";
 import { MCPServersMenuContent } from "./MCPServersMenuContent";
 import { getActiveMCPServers } from "./mcpMenuServers";
@@ -104,6 +110,7 @@ import {
 	QueuedMessagesList,
 } from "./QueuedMessagesList";
 import { TextPreviewDialog } from "./TextPreviewDialog";
+import { useForkModelPreferences } from "./useForkModelPreferences";
 import { WorkspaceUploadPreview } from "./WorkspaceUploadPreview";
 
 export {
@@ -136,7 +143,11 @@ const workspaceUploadPendingSendMessage =
 	"Wait for the current message to finish sending, then add the file again.";
 
 type AgentChatInputProps = {
-	onSend: (message: string, busyBehavior?: TypesGen.ChatBusyBehavior) => void;
+	onSend: (
+		message: string,
+		busyBehavior?: TypesGen.ChatBusyBehavior,
+		forkSkipMCPServerIds?: readonly string[],
+	) => void;
 	placeholder?: string;
 	isDisabled: boolean;
 	isReadOnly?: boolean;
@@ -228,6 +239,7 @@ type AgentChatInputProps = {
 	attachments?: readonly File[];
 	onAttach?: (files: File[]) => void;
 	onRemoveAttachment?: (attachment: number | File) => void;
+	onRetryAttachment?: (file: File) => void;
 	uploadStates?: Map<File, UploadState>;
 	previewUrls?: Map<File, string>;
 	textContents?: Map<File, string>;
@@ -366,6 +378,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 	attachments = [],
 	onAttach,
 	onRemoveAttachment,
+	onRetryAttachment,
 	uploadStates,
 	previewUrls,
 	textContents,
@@ -403,6 +416,8 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		preferencesQuery.isLoading,
 	);
 	const [chatFullWidth] = useChatFullWidth();
+	const storesFiles = useForkExperiment("fork-chat-stored-files");
+	const forkModelPreferences = useForkModelPreferences(chatOrganizationId);
 	const { organizations } = useDashboard();
 	const chatOrganization = organizations.find(
 		(organization) => organization.id === chatOrganizationId,
@@ -519,6 +534,8 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 			focus: () => internalRef.current?.focus(),
 			getValue: () => internalRef.current?.getValue() ?? "",
 			addFileReference: (ref) => internalRef.current?.addFileReference(ref),
+			addInlineComment: (comment) =>
+				internalRef.current?.addInlineComment(comment),
 			insertSkill: (source, name) =>
 				internalRef.current?.insertSkill(source, name),
 			removeSkills: (sources) => internalRef.current?.removeSkills(sources),
@@ -559,6 +576,11 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 	const activeMcpServers = getActiveMCPServers(
 		enabledMcpServers,
 		selectedMCPServerIds,
+	);
+	const forkMCPSendHold = useForkMCPSendHold(
+		enabledMcpServers,
+		selectedMCPServerIds,
+		chatOrganizationId,
 	);
 
 	const handleRemoveWorkspace = onWorkspaceChange
@@ -653,6 +675,18 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		// toast.
 		const workspaceRequired: File[] = [];
 		for (const file of files) {
+			// Fork: a file that the model cannot read goes to a running
+			// workspace, and else into the chat.
+			if (storesFiles && !isInlineChatFile(file)) {
+				if (onWorkspaceAttach) {
+					forWorkspace.push(file);
+				} else if (workspaceUploads?.onAttach) {
+					workspaceRequired.push(file);
+				} else {
+					attachable.push(file);
+				}
+				continue;
+			}
 			if (onWorkspaceAttach && shouldRouteFileToWorkspace(file)) {
 				forWorkspace.push(file);
 			} else if (isChatAttachmentFile(file)) {
@@ -755,6 +789,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 	const [invisibleCharCount, setInvisibleCharCount] = useState(() =>
 		countInvisibleCharacters(initialValue),
 	);
+	const forkSecretWarning = useForkSecretWarning();
 
 	const handleContentChange = (
 		content: string,
@@ -774,6 +809,8 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		setHasContent(Boolean(content.trim()));
 		setHasChips(hasChipsInEditor);
 		setInvisibleCharCount(countInvisibleCharacters(content));
+		forkSecretWarning.onContentChange(content, serializedEditorState);
+		forkMCPSendHold.onContentChange(serializedEditorState);
 		onContentChange(content, serializedEditorState, hasChipsInEditor);
 	};
 
@@ -816,8 +853,12 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 		!isLoading &&
 		hasModelOptions &&
 		hasSendableContent &&
-		!hasActiveUploads;
-	const submit = (busyBehavior?: TypesGen.ChatBusyBehavior) => {
+		!hasActiveUploads &&
+		!forkMCPSendHold.isWaitingForServers;
+	const submit = (
+		busyBehavior?: TypesGen.ChatBusyBehavior,
+		forkSkipMCPServerIds?: readonly string[],
+	) => {
 		const text = internalRef.current?.getValue()?.trim() ?? "";
 
 		if (
@@ -842,12 +883,29 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 			isReadOnly ||
 			isLoading ||
 			hasActiveUploads ||
-			!hasModelOptions
+			!hasModelOptions ||
+			forkMCPSendHold.isWaitingForServers
+		) {
+			return;
+		}
+		// Set, even if empty, once the user answered both of these.
+		if (
+			!forkSkipMCPServerIds &&
+			(forkSecretWarning.holdsSend(internalRef.current, busyBehavior) ||
+				forkMCPSendHold.holdsSend(
+					internalRef.current,
+					hasUploadedAttachments,
+					busyBehavior,
+				))
 		) {
 			return;
 		}
 
-		onSend(text, busyBehavior);
+		if (forkSkipMCPServerIds?.length) {
+			onSend(text, busyBehavior, forkSkipMCPServerIds);
+		} else {
+			onSend(text, busyBehavior);
+		}
 		resetPromptCycle();
 		if (!isMobileViewport()) {
 			internalRef.current?.focus();
@@ -1106,6 +1164,29 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 						{warning}
 					</div>
 				)}
+				<ForkSharedWorkspaceWarning
+					chatId={chatId}
+					workspaceId={selectedWorkspaceId}
+				/>
+				<ForkSecretWarning
+					warning={forkSecretWarning}
+					onSend={submit}
+					onEdit={() => internalRef.current?.focus()}
+				/>
+				<ForkMCPAvailabilityNotice
+					servers={enabledMcpServers}
+					selectedIds={selectedMCPServerIds}
+					organizationId={chatOrganizationId}
+					isDisabled={isDisabled}
+					onSelectionChange={onMCPSelectionChange}
+					onResolved={() => internalRef.current?.focus()}
+				/>
+				<ForkMCPSendHoldPrompt
+					hold={forkMCPSendHold}
+					isDisabled={!canSend}
+					onSend={submit}
+					onCancel={() => internalRef.current?.focus()}
+				/>
 				{isEditingMessage && (
 					<div className="flex items-center justify-between border-b border-border/70 px-3 py-1.5">
 						<span className="flex items-center gap-1.5 text-xs text-content-warning">
@@ -1135,6 +1216,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 					<AttachmentPreview
 						attachments={attachments}
 						onRemove={onRemoveAttachment}
+						onRetry={onRetryAttachment}
 						uploadStates={uploadStates}
 						previewUrls={previewUrls}
 						onPreview={setPreviewImage}
@@ -1180,6 +1262,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 					projectId={chatProjectId}
 					workspaceSkills={workspaceSkills}
 					slashCommands={slashCommands}
+					forkAvailableCommandsRef={forkMCPSendHold.availableCommandsRef}
 					skillsMenuAnchor={composerElement}
 				/>
 				{/* Warn about invisible Unicode in the message text.
@@ -1404,6 +1487,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
 								enableMobileFullWidthDropdown
 								reasoningEffort={reasoningEffort}
 								onReasoningEffortChange={onReasoningEffortChange}
+								preferences={forkModelPreferences}
 							/>
 						)}
 						<ChatToolBadges

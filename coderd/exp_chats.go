@@ -1,12 +1,9 @@
 package coderd
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -331,6 +328,7 @@ func (api *API) watchChats(rw http.ResponseWriter, r *http.Request) {
 					return
 				}
 				api.fillForkWatchedChatAgentType(cbCtx, &payload)
+				api.watchForkChatActivity(payload)
 				// The encoder is only written from the pubsub delivery
 				// goroutine, which processes messages serially. Do not
 				// add a second write path without synchronization.
@@ -635,6 +633,7 @@ func (api *API) listChats(rw http.ResponseWriter, r *http.Request) {
 	sdkChats := db2sdk.ChatRowsWithChildren(chatRows, childRows, diffStatusesByChatID)
 	api.enrichChatsWithMissingAgentIDs(ctx, sdkChats)
 	api.fillForkChatAgentTypes(ctx, sdkChats)
+	api.fillForkChatActivity(ctx, sdkChats)
 	httpapi.Write(ctx, rw, http.StatusOK, sdkChats)
 }
 
@@ -1265,6 +1264,7 @@ func invalidChatMCPServerIDsResponse(ids []uuid.UUID) codersdk.Response {
 // @Param request body codersdk.CreateChatRequest true "Chat to create. `organization_id` is required."
 // @Success 201 {object} codersdk.Chat
 // @Failure 400 {object} codersdk.Response
+// @Failure 409 {object} codersdk.Response "The workspace is not ready for `acp_launch`"
 // @Failure 413 {object} codersdk.Response "Request body exceeds 256 KiB"
 // @Router /api/v2/chats [post]
 func (api *API) postChats(rw http.ResponseWriter, r *http.Request) {
@@ -1414,6 +1414,10 @@ func (api *API) createChat(
 		}
 	}
 
+	req, acpLaunch, err := api.forkACPLaunch(req)
+	if err != nil {
+		return database.Chat{}, codersdk.Chat{}, err
+	}
 	contentBlocks, titleText, inputError := createChatInputFromRequest(ctx, api.Database, req)
 	if inputError != nil {
 		return database.Chat{}, codersdk.Chat{}, httperror.NewResponseError(http.StatusBadRequest, *inputError)
@@ -1555,7 +1559,8 @@ func (api *API) createChat(
 		return database.Chat{}, codersdk.Chat{}, httperror.NewResponseError(http.StatusBadRequest, invalidReasoningEffortResponse(*reasoningEffort))
 	}
 
-	chat, err := api.chatDaemon.CreateChat(ownerCtx, chatd.CreateOptions{
+	ownerCtx = api.chatDaemon.ForkWithSkippedMCPServers(ownerCtx, req.ForkSkipMCPServerIDs)
+	chat, err := api.forkCreateChat(ownerCtx, chatd.CreateOptions{
 		OrganizationID:     req.OrganizationID,
 		OwnerID:            ownerID,
 		CreatedBy:          callerID,
@@ -1574,6 +1579,7 @@ func (api *API) createChat(
 		Labels:             labels,
 		DynamicTools:       dynamicToolsJSON,
 		RootAgent:          rootAgent,
+		ACPLaunch:          acpLaunch,
 		// IMPORTANT: users can only create root chats at the time of writing.
 		ParentChatID: uuid.NullUUID{},
 	})
@@ -1787,6 +1793,9 @@ func (api *API) createChatError(err error) error {
 	if loopErr := forkChatLoopError(err); loopErr != nil {
 		return loopErr
 	}
+	if launchErr := forkACPLaunchError(err); launchErr != nil {
+		return launchErr
+	}
 	if xerrors.Is(err, chatd.ErrInvalidModelConfigID) || database.IsForeignKeyViolation(
 		err,
 		database.ForeignKeyChatsLastModelConfigID,
@@ -1922,6 +1931,7 @@ func (api *API) getChat(rw http.ResponseWriter, r *http.Request) {
 	enriched := []codersdk.Chat{sdkChat}
 	api.repairChatAgentIDs(ctx, enriched)
 	api.fillForkChatAgentTypes(ctx, enriched)
+	api.fillForkChatActivity(ctx, enriched)
 	sdkChat = enriched[0]
 
 	httpapi.Write(ctx, rw, http.StatusOK, sdkChat)
@@ -2248,6 +2258,8 @@ func (api *API) getChatAttachments(rw http.ResponseWriter, r *http.Request) {
 					Name:      part.Name,
 					Data:      part.Data,
 					FileID:    part.FileID,
+
+					StoredFileSize: part.StoredFileSize,
 				},
 			})
 		}
@@ -3108,6 +3120,9 @@ func chatUpdateError(err error, message string) error {
 }
 
 func chatInvalidStateError(err error) error {
+	if pausedErr := forkSafetyPauseError(err); pausedErr != nil {
+		return pausedErr
+	}
 	if !errors.Is(err, chatstate.ErrInvalidState) {
 		return nil
 	}
@@ -3178,6 +3193,7 @@ func writeCommonChatMutationError(ctx context.Context, rw http.ResponseWriter, e
 func (api *API) postChatMessages(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	apiKey := httpmw.APIKey(r)
+	ctx = chatd.ForkWithSenderKey(ctx, apiKey)
 	chat := httpmw.ChatParam(r)
 
 	if maybeWriteChatError(ctx, rw, api.checkSendChatMessage(ctx, apiKey.UserID, chat)) {
@@ -3353,6 +3369,7 @@ func (api *API) sendChatMessage(
 		}
 	}
 
+	ctx = api.chatDaemon.ForkWithSkippedMCPServers(ctx, req.ForkSkipMCPServerIDs)
 	sendResult, sendErr := api.chatDaemon.SendMessage(
 		ctx,
 		chatd.SendMessageOptions{
@@ -3382,7 +3399,7 @@ func (api *API) sendChatMessage(
 		)
 	}
 
-	response := codersdk.CreateChatMessageResponse{Queued: sendResult.Queued}
+	response := codersdk.CreateChatMessageResponse{Queued: sendResult.Queued, Warnings: sendResult.ForkWarnings}
 	if sendResult.Queued {
 		if sendResult.QueuedMessage != nil {
 			response.QueuedMessage = new(db2sdk.ChatQueuedMessage(*sendResult.QueuedMessage))
@@ -3476,6 +3493,7 @@ func (api *API) sendChatMessageError(err error) error {
 func (api *API) patchChatMessage(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	apiKey := httpmw.APIKey(r)
+	ctx = chatd.ForkWithSenderKey(ctx, apiKey)
 	chat := httpmw.ChatParam(r)
 
 	if !api.requireChatDaemon(ctx, rw) {
@@ -3562,6 +3580,7 @@ func (api *API) patchChatMessage(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx = api.chatDaemon.ForkWithSkippedMCPServers(ctx, req.ForkSkipMCPServerIDs)
 	editResult, editErr := api.chatDaemon.EditMessage(ctx, chatd.EditMessageOptions{
 		ChatID:          chat.ID,
 		CreatedBy:       apiKey.UserID,
@@ -3728,6 +3747,7 @@ func (api *API) deleteChatQueuedMessage(rw http.ResponseWriter, r *http.Request)
 func (api *API) promoteChatQueuedMessage(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	apiKey := httpmw.APIKey(r)
+	ctx = chatd.ForkWithSenderKey(ctx, apiKey)
 	chat := httpmw.ChatParam(r)
 	chatID := chat.ID
 
@@ -3917,6 +3937,7 @@ func (api *API) patchChatQueuedMessage(rw http.ResponseWriter, r *http.Request) 
 		opts.ReasoningEffort = req.ReasoningEffort
 	}
 
+	ctx = api.chatDaemon.ForkWithSkippedMCPServers(ctx, req.ForkSkipMCPServerIDs)
 	err = api.chatDaemon.EditQueuedMessage(ctx, opts)
 	if err != nil {
 		if writeChatSkillInvocationError(ctx, rw, err) {
@@ -4361,6 +4382,7 @@ func (api *API) compactChat(rw http.ResponseWriter, r *http.Request) {
 func (api *API) clearChat(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	apiKey := httpmw.APIKey(r)
+	ctx = chatd.ForkWithSenderKey(ctx, apiKey)
 	chat := httpmw.ChatParam(r)
 	chatID := chat.ID
 	logger := api.Logger.Named("chat_clear").With(slog.F("chat_id", chatID))
@@ -4682,7 +4704,7 @@ func (api *API) chatCreateWorkspace(
 				return xerrors.Errorf("bind chat to workspace: %w", err)
 			}
 			chat = bound
-			return nil
+			return api.chatDaemon.ForkRecordWorkspaceCreation(ctx, tx, bound, workspace.ID)
 		},
 	})
 	if err != nil {
@@ -6029,8 +6051,11 @@ func (s chatOperationalSetting) defaultValue() string {
 	case chatOperationalSettingWorkspaceTTL:
 		return "0s"
 	case chatOperationalSettingDebugLoggingAllowUsers,
-		chatOperationalSettingPersonalModelOverridesEnabled:
+		chatOperationalSettingPersonalModelOverridesEnabled,
+		forkChatOperationalSettingWorkspaceReuseRequireConfirmation:
 		return "false"
+	case forkChatOperationalSettingStoredFileMaxBytes:
+		return strconv.Itoa(codersdk.DefaultForkChatStoredFileMaxBytes)
 	default:
 		panic(fmt.Sprintf("unknown chat operational setting %q", s))
 	}
@@ -6051,6 +6076,10 @@ func (s chatOperationalSetting) auditValue(value string, id uuid.UUID) database.
 		settings.DebugLoggingAllowUsers = value
 	case chatOperationalSettingPersonalModelOverridesEnabled:
 		settings.PersonalModelOverridesEnabled = value
+	case forkChatOperationalSettingStoredFileMaxBytes:
+		settings.ForkStoredFileMaxBytes = value
+	case forkChatOperationalSettingWorkspaceReuseRequireConfirmation:
+		settings.ForkWorkspaceReuseRequireConfirmation = value
 	default:
 		panic(fmt.Sprintf("unknown chat operational setting %q", s))
 	}
@@ -7192,6 +7221,9 @@ func (api *API) postChatFile(rw http.ResponseWriter, r *http.Request) {
 		httpapi.Forbidden(rw)
 		return
 	}
+	if api.forkPostStoredChatFile(rw, r, orgID) { // Fork: see fork_chat_stored_files.go.
+		return
+	}
 
 	contentType := r.Header.Get("Content-Type")
 	if contentType == "" {
@@ -7330,7 +7362,7 @@ func (api *API) postChatFileDownloadURL(rw http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	chatFile, err := api.Database.GetChatFileByID(ctx, fileID)
+	chatFile, err := api.forkChatFileForDownload(ctx, fileID)
 	if err != nil {
 		if httpapi.Is404Error(err) {
 			httpapi.ResourceNotFound(rw)
@@ -7366,12 +7398,16 @@ func (api *API) postChatFileDownloadURL(rw http.ResponseWriter, r *http.Request)
 
 	downloadURL := api.AccessURL.JoinPath("api", "v2", "chats", "files", fileID.String(), "download")
 	downloadURL.RawQuery = url.Values{"token": {token}}.Encode()
-	digest := sha256.Sum256(chatFile.Data)
+	digest, err := chatFile.sha256()
+	if err != nil {
+		httpapi.InternalServerError(rw, err)
+		return
+	}
 	httpapi.Write(ctx, rw, http.StatusOK, codersdk.ChatFileDownloadURLResponse{
 		URL:       downloadURL.String(),
 		ExpiresAt: expiresAt,
-		SHA256:    hex.EncodeToString(digest[:]),
-		SizeBytes: int64(len(chatFile.Data)),
+		SHA256:    digest,
+		SizeBytes: chatFile.size,
 		Name:      chatFile.Name,
 		MimeType:  chatFile.Mimetype,
 	})
@@ -7406,7 +7442,7 @@ func (api *API) downloadChatFile(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	chatFile, err := api.Database.GetChatFileByID(dbauthz.As(ctx, subject), fileID)
+	chatFile, err := api.forkChatFileForDownload(dbauthz.As(ctx, subject), fileID)
 	if err != nil {
 		if httpapi.Is404Error(err) {
 			httpapi.ResourceNotFound(rw)
@@ -7448,7 +7484,7 @@ func (api *API) chatFileByID(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	chatFile, err := api.Database.GetChatFileByID(ctx, fileID)
+	chatFile, err := api.forkChatFileForDownload(ctx, fileID)
 	if err != nil {
 		if httpapi.Is404Error(err) {
 			httpapi.ResourceNotFound(rw)
@@ -7469,11 +7505,11 @@ func (api *API) chatFileByID(rw http.ResponseWriter, r *http.Request) {
 // Cache-Control because signed and session-authenticated downloads have
 // different caching requirements. http.ServeContent answers Range requests,
 // which Safari requires before it plays a video.
-func serveChatFile(rw http.ResponseWriter, r *http.Request, chatFile database.ChatFile) {
+func serveChatFile(rw http.ResponseWriter, r *http.Request, chatFile forkChatFileDownload) {
 	// Set before ServeContent so it never sniffs the type from the body.
 	rw.Header().Set("Content-Type", chatFile.Mimetype)
 	disposition := "attachment"
-	if chatfiles.IsInlineRenderableStoredMediaType(chatFile.Mimetype) {
+	if chatfiles.IsInlineRenderableStoredMediaType(chatFile.Mimetype) && !chatfiles.IsStoredOnly(chatFile.Mimetype, chatFile.size) {
 		disposition = "inline"
 	}
 	if chatFile.Name != "" {
@@ -7481,7 +7517,7 @@ func serveChatFile(rw http.ResponseWriter, r *http.Request, chatFile database.Ch
 	} else {
 		rw.Header().Set("Content-Disposition", disposition)
 	}
-	http.ServeContent(rw, r, "", chatFile.CreatedAt, bytes.NewReader(chatFile.Data))
+	chatFile.serveContent(rw, r)
 }
 
 const (
@@ -7608,7 +7644,7 @@ func (api *API) postChatWorkspaceFile(rw http.ResponseWriter, r *http.Request) {
 	// capability. The exec helper also admits app-connect-only
 	// callers (it serves the read-oriented stream endpoints), so
 	// require SSH explicitly, matching validateChatWorkspaceSelection.
-	if !api.Authorize(r, policy.ActionSSH, workspace) {
+	if !api.forkAuthorizeWorkspaceUpload(ctx, workspace) {
 		httpapi.Write(ctx, rw, http.StatusForbidden, codersdk.Response{
 			Message: chatWorkspaceUploadWorkspaceNotFoundMessage,
 		})
@@ -7981,6 +8017,12 @@ func createChatInputFromParts(
 					Detail:  fmt.Sprintf("%s[%d].file_id is required for file parts.", fieldName, i),
 				}
 			}
+			if stored, refused := forkStoredChatFilePart(ctx, db, part.FileID, fmt.Sprintf("%s[%d]", fieldName, i)); refused != nil {
+				return nil, nil, refused
+			} else if stored != nil {
+				content = append(content, *stored)
+				continue
+			}
 			// Validate that the file exists and get its media type.
 			// The loaded file data is only retained for synthetic
 			// pastes below; LLM dispatch re-resolves file content via
@@ -8123,6 +8165,12 @@ func createChatInputFromParts(
 				}
 			}
 			content = append(content, codersdk.ChatMessageSkillInvocation(part.SkillSource, part.SkillName))
+		case string(codersdk.ChatInputPartTypeInlineComment):
+			comment, commentErr := forkInlineCommentInput(ctx, db, chatID, part, fmt.Sprintf("%s[%d]", fieldName, i))
+			if commentErr != nil {
+				return nil, nil, commentErr
+			}
+			content = append(content, comment)
 		default:
 			return nil, nil, &codersdk.Response{
 				Message: "Invalid input part.",
@@ -9488,6 +9536,7 @@ var (
 // @Description Use it when the chat is in the `requires_action` status after calling a tool you declared in `unsafe_dynamic_tools`.
 // @Description Only the chat owner can submit results.
 // @Description Returns `404` if you can't update the chat, and `403` if you can but don't own it or the deployment turns off caller-supplied tools.
+// @Description Returns `409` if the chat is not waiting for results, if `assistant_message_id` names another assistant message than the one waiting, or if a pending tool call was closed or cannot be answered.
 // @ID submit-chat-tool-results
 // @Security CoderSessionToken
 // @Tags Chats
@@ -9551,6 +9600,9 @@ func (api *API) postChatToolResults(rw http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if forkRejectInvalidToolResultsMessage(ctx, rw, req) {
+		return
+	}
 
 	// The authoritative status check happens inside SubmitToolResults
 	// under the row lock; that path also surfaces the shared
@@ -9562,6 +9614,8 @@ func (api *API) postChatToolResults(rw http.ResponseWriter, r *http.Request) {
 		UserID:        apiKey.UserID,
 		ModelConfigID: chat.LastModelConfigID,
 		Results:       req.Results,
+		// Fork: see [chatstate.ForkCheckToolResultsMessage].
+		AssistantMessageID: req.AssistantMessageID,
 	})
 	if err != nil {
 		if hookErr, ok := errors.AsType[*dispatch.Error](err); ok {
@@ -9575,6 +9629,8 @@ func (api *API) postChatToolResults(rw http.ResponseWriter, r *http.Request) {
 			httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
 				Message: "Cannot submit tool results to an archived chat.",
 			})
+		case forkWriteToolResultsMessageMismatch(ctx, rw, err):
+			// response already written
 		case errors.As(err, &conflictErr):
 			httpapi.Write(ctx, rw, http.StatusConflict, codersdk.Response{
 				Message: "Chat is not waiting for tool results.",
@@ -9587,6 +9643,8 @@ func (api *API) postChatToolResults(rw http.ResponseWriter, r *http.Request) {
 			})
 		case errors.Is(err, chatstate.ErrChatNotFound):
 			httpapi.ResourceNotFound(rw)
+		case forkWriteClientPendingConflict(ctx, rw, err):
+			// response already written
 		case writeChatInvalidState(ctx, rw, err):
 			// response already written
 		case errors.Is(err, chatstate.ErrTransitionNotAllowed):

@@ -6,6 +6,7 @@ package forkdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -21,13 +22,42 @@ type Querier interface {
 	// and AcquireLock blocks while it is held, but shared holders do not block
 	// each other.
 	AcquireSharedLock(ctx context.Context, lockID int64) error
+	// AppendChatNestedCallEvent adds one event and takes the next chat_seq of
+	// the chat. The cursor row stays locked until the transaction ends, so the
+	// events of a chat commit in chat_seq order. It takes a key share lock on
+	// the chat row before it takes the cursor row. A fenced claim holds the chat
+	// row lock when it appends its event, so both take the two locks in the
+	// same order and cannot deadlock.
+	AppendChatNestedCallEvent(ctx context.Context, arg AppendChatNestedCallEventParams) (ChatNestedCallEvent, error)
 	CancelChatWakeupsByChatID(ctx context.Context, arg CancelChatWakeupsByChatIDParams) ([]ChatWakeup, error)
+	// ChatHistoryResultRowsToOmit returns the result rows of nested calls that
+	// printed an earlier transcript. Each stored tool row holds exactly one
+	// result, and a second visibility row exists only for a secret result that
+	// these readers do not use, so whole row IDs are sufficient. A call without
+	// a result must stop at the next assistant row rather than take the result
+	// of a later call that reused its provider call ID.
+	ChatHistoryResultRowsToOmit(ctx context.Context, arg ChatHistoryResultRowsToOmitParams) ([]int64, error)
 	// Reports whether an open process watch of an active or paused wake-up on
 	// process @process_id of chat @chat_id on agent @agent_id still takes output
 	// lines, as FireChatProcessWatches fires them, without the output_at check.
 	// @wakeup_id narrows the watches when set. The agent stops its output watch
 	// when none does.
 	ChatProcessWatchTakesLines(ctx context.Context, arg ChatProcessWatchTakesLinesParams) (bool, error)
+	// ClaimChatClientPendingMarkerPost writes the post claim of a marker once.
+	// The caller passes a new server generated id. It claims only a marker with
+	// no claim, of a live assistant message of the chat, that names the provider
+	// call and original input digest, while a pending row of that message names
+	// the same call and digest. It reads no args, so it needs no dbcrypt key,
+	// and it stores no result or args. It never overwrites or clears a claim: a
+	// second claim, a mismatch, a deleted message or a missing pending row
+	// returns no row, which means no winner. Concurrent claims wait on the
+	// marker's row lock, so exactly one wins, and a claim that rolls back
+	// leaves the marker unclaimed. It locks the pending row FOR SHARE, so a
+	// delete of the row that commits first makes it claim nothing, and a later
+	// delete waits for it. It takes the pending row before the marker, in the
+	// order the chatstate deletes take them. The nil UUID fails the column
+	// check.
+	ClaimChatClientPendingMarkerPost(ctx context.Context, arg ClaimChatClientPendingMarkerPostParams) (ChatClientPendingMarker, error)
 	// Claims the open process watches of active wake-ups that no exit or loss
 	// ended and that nobody asked the agent about since @recheck_before: those
 	// whose spec rechecked_at, or creation without one, is older. The claim
@@ -36,6 +66,10 @@ type Querier interface {
 	// their process from the agent again, which fires the watch of an exit that
 	// no report brought.
 	ClaimChatProcessWatchRechecks(ctx context.Context, arg ClaimChatProcessWatchRechecksParams) ([]ChatWakeupWatch, error)
+	// Claims the most recently used chat whose history, provider or embedding model
+	// changed since its last full pass. The claim moves next_run_at to @lease_until, so
+	// other replicas skip the chat until the pass ends or its lease runs out.
+	ClaimDueChatRecallCursor(ctx context.Context, arg ClaimDueChatRecallCursorParams) (ClaimDueChatRecallCursorRow, error)
 	// Claims the open pull_request watches that the pull request poller of a
 	// replica reads next: those of active wake-ups of unarchived chats whose
 	// spec next_poll_at has come by @now, or that have none, and that no read
@@ -55,6 +89,10 @@ type Querier interface {
 	// of a live owner returns no row, so two resumes of one run cannot both
 	// execute it.
 	ClaimWorkflowRun(ctx context.Context, arg ClaimWorkflowRunParams) (WorkflowRun, error)
+	// ClearChatNestedCallRewrite drops the rewrite of an open call under its
+	// fence, when a takeover runs the call again from its original input. It
+	// returns 0 when the fence moved or the call finished.
+	ClearChatNestedCallRewrite(ctx context.Context, arg ClearChatNestedCallRewriteParams) (int64, error)
 	// Finishes a claimed operation of the newest build as done or failed, else
 	// returns no row. Done marks older superseded operations reconciled.
 	CompleteSandboxOperation(ctx context.Context, arg CompleteSandboxOperationParams) (SandboxOperation, error)
@@ -76,6 +114,19 @@ type Querier interface {
 	// registered again after not_after, so a newer registration survives a
 	// rejection of an older push.
 	DeleteChatAPNsDeviceByToken(ctx context.Context, arg DeleteChatAPNsDeviceByTokenParams) error
+	// DeleteChatClientPendingCall removes a pending row. It also removes the row
+	// of a deleted message, so cleanup works after an edit.
+	DeleteChatClientPendingCall(ctx context.Context, arg DeleteChatClientPendingCallParams) (int64, error)
+	// DeleteChatClientPendingCalls removes every pending row of a chat, those of
+	// deleted messages too. It reads no args, so a row dbcrypt cannot decrypt
+	// does not block it.
+	DeleteChatClientPendingCalls(ctx context.Context, chatID uuid.UUID) (int64, error)
+	// DeleteChatClientPendingMarker removes a marker, claimed or not. It also
+	// removes the marker of a deleted message, so cleanup works after an edit.
+	DeleteChatClientPendingMarker(ctx context.Context, arg DeleteChatClientPendingMarkerParams) (int64, error)
+	// DeleteChatClientPendingMarkers removes every marker of a chat, claimed or
+	// not, those of deleted messages too.
+	DeleteChatClientPendingMarkers(ctx context.Context, chatID uuid.UUID) (int64, error)
 	DeleteChatExcludedPluginPack(ctx context.Context, arg DeleteChatExcludedPluginPackParams) error
 	DeleteChatFamilyMessagesBefore(ctx context.Context, arg DeleteChatFamilyMessagesBeforeParams) error
 	// DeleteChatNote deletes a note and returns the number of deleted notes.
@@ -85,8 +136,18 @@ type Querier interface {
 	DeleteChatNote(ctx context.Context, arg DeleteChatNoteParams) (int64, error)
 	DeleteChatPinnedSkills(ctx context.Context, chatID uuid.UUID) error
 	DeleteChatPluginPack(ctx context.Context, arg DeleteChatPluginPackParams) error
+	DeleteChatRecallChunk(ctx context.Context, arg DeleteChatRecallChunkParams) error
+	DeleteChatRecallChunksByChatID(ctx context.Context, chatID uuid.UUID) error
+	DeleteChatRecallChunksByOrganizationID(ctx context.Context, organizationID uuid.UUID) error
+	// Turns recall off for an organization. A pass that is running loses its
+	// cursor and stores nothing more. Delete the excerpts in a later statement of
+	// the same transaction, so it sees what the pass stored before that.
+	DeleteChatRecallSettings(ctx context.Context, organizationID uuid.UUID) error
 	DeleteChatSecretAnswer(ctx context.Context, arg DeleteChatSecretAnswerParams) error
 	DeleteChatSubagentMessagesBefore(ctx context.Context, arg DeleteChatSubagentMessagesBeforeParams) error
+	// Restores a model to the default display. Deleting a missing row deletes
+	// nothing.
+	DeleteChatUserModelPreference(ctx context.Context, arg DeleteChatUserModelPreferenceParams) error
 	// Deletes a batch of the link codes past their expiry, on the database clock
 	// that ConsumePluginLinkCode checks. A code nobody entered stays until then.
 	DeleteExpiredPluginLinkCodes(ctx context.Context, limitCount int32) (int64, error)
@@ -94,7 +155,9 @@ type Querier interface {
 	// GetChatSecretAnswersByChatID, on the same clock.
 	DeleteOldChatSecretAnswers(ctx context.Context, limitCount int32) (int64, error)
 	// Deletes at most @limit_count rows older than a day, on the database clock.
-	// The hourly limit never reads them.
+	// The hourly limit never reads them. A row of a notify_user call stays until
+	// its chat is deleted, because the call can replay for as long as the chat
+	// exists, and a replay that finds no row sends again.
 	DeleteOldChatUserNotifications(ctx context.Context, limitCount int32) (int64, error)
 	// Deletes the run counts older than 7 days, on the database clock. The caps
 	// read only the last 24 hours.
@@ -119,8 +182,16 @@ type Querier interface {
 	DeletePluginPackResources(ctx context.Context, packID uuid.UUID) error
 	DeletePluginUserLink(ctx context.Context, arg DeletePluginUserLinkParams) error
 	DeleteProjectAgentDefinitionByName(ctx context.Context, arg DeleteProjectAgentDefinitionByNameParams) (AgentDefinition, error)
+	// Deletes the excerpts of a chat that another provider or model embedded or
+	// that hold text of a deleted message. Renew the lease of the pass in the same
+	// transaction, so a pass that lost its chat deletes nothing.
+	DeleteStaleChatRecallChunks(ctx context.Context, arg DeleteStaleChatRecallChunksParams) (int64, error)
 	DeleteUserAgentDefinitionByName(ctx context.Context, arg DeleteUserAgentDefinitionByNameParams) (AgentDefinition, error)
 	DeleteUserSavedWorkflowByName(ctx context.Context, arg DeleteUserSavedWorkflowByNameParams) (SavedWorkflow, error)
+	EndChatSafetyPause(ctx context.Context, arg EndChatSafetyPauseParams) error
+	// Adds a cursor for each top-level chat that lacks one in the organizations
+	// with a recall setting. Subagent chats are not indexed.
+	EnsureChatRecallCursors(ctx context.Context, now time.Time) (int64, error)
 	// EnsurePluginChatBinding is EnsurePluginChatBindings for one chat, for a
 	// chat that was just created or unarchived.
 	EnsurePluginChatBinding(ctx context.Context, arg EnsurePluginChatBindingParams) error
@@ -129,15 +200,24 @@ type Querier interface {
 	// history is delivered. Older chats start at their newest message so linking
 	// does not replay history.
 	EnsurePluginChatBindings(ctx context.Context, pluginID uuid.UUID) error
+	// Ends a failed pass. What it stored stays, and the next pass goes on from
+	// there.
+	FailChatRecallPass(ctx context.Context, arg FailChatRecallPassParams) (int64, error)
 	// stop_workflow fails the open steps of a run that it stops. err_text, not
 	// error: it becomes a mock parameter name.
 	FailOpenWorkflowStepsOfRun(ctx context.Context, arg FailOpenWorkflowStepsOfRunParams) (int64, error)
+	// Ends a full pass.
+	FinishChatRecallPass(ctx context.Context, arg FinishChatRecallPassParams) (int64, error)
 	// Fires the open process watches of active or paused wake-ups on process
 	// @process_id of chat @chat_id on agent @agent_id, for an event that the
 	// agent reported or that chatd read from it. The agent drops an event once
 	// it is acked, so a paused wake-up keeps it for its resume. @wakeup_id
 	// narrows the watches when set. An event that ends the watch, @ended, is an
-	// object with an exit or a lost key, which merges into the payload.
+	// object with an exit or a lost key, which merges into the payload. The
+	// first exit stays: a job sends one when its shell exits and another one when
+	// its processes ended, and an exit is never lost. A watch with shell_exited
+	// in its spec began after the shell exited, so an exit with
+	// descendants_running does not end it.
 	// Otherwise the event carries @matched output lines that matched the
 	// pattern of the watch, @lines, which add to the lines the payload holds
 	// until a delivery, keeping the last 16384 characters. Lines fire only a
@@ -151,13 +231,66 @@ type Querier interface {
 	GetChatAPNsDevice(ctx context.Context, arg GetChatAPNsDeviceParams) (ChatApnsDevice, error)
 	// Lists the devices of a user, for a push.
 	GetChatAPNsDevicesByUserID(ctx context.Context, userID uuid.UUID) ([]ChatApnsDevice, error)
+	// Returns what each chat in @chat_ids waits for. A chat that waits for nothing
+	// has no row. background_commands counts the processes that an active wake-up
+	// of the chat watches and that did not end. waits_for_events is true with any
+	// undelivered watch of an active wake-up, as in chat_wakeup_ready_watches.
+	// asks_question is true while the user did not answer the chat's question.
+	GetChatActivityByChatIDs(ctx context.Context, chatIds []uuid.UUID) ([]GetChatActivityByChatIDsRow, error)
+	// GetChatClientPendingCall returns the pending row of an assistant message
+	// of the chat, and no row once the message is deleted.
+	GetChatClientPendingCall(ctx context.Context, arg GetChatClientPendingCallParams) (ChatClientPendingCall, error)
+	// GetChatClientPendingMarker returns the marker of an assistant message of
+	// the chat, and no row once the message is deleted. It does not need the
+	// pending row, so it still returns the marker after the payload is gone.
+	GetChatClientPendingMarker(ctx context.Context, arg GetChatClientPendingMarkerParams) (ChatClientPendingMarker, error)
+	// Returns the creation limit that the new chat @chat_id would exceed, and no
+	// row when it is within both. A limit of N is hit when N chats were created in
+	// the last hour. created_at belongs to the Nth newest, so one more is possible
+	// an hour after it. If both limits are hit, the row blocks longer. Subagents
+	// and the chats of automations count, archived ones too, but not a subagent
+	// that was archived before its own workspace was ready: its spawn failed. A
+	// chat that exists is not refused. Another run of its call created it.
+	GetChatCreationLimitHit(ctx context.Context, arg GetChatCreationLimitHitParams) (GetChatCreationLimitHitRow, error)
+	// Returns the family of @chat_id, its root first, with the columns of
+	// GetChatActivityByChatIDs for each chat, in one snapshot. It holds only chats
+	// of the root's owner, and a chat of another owner or an archived chat hides
+	// the chats below it. read_at is now(), which Postgres sets before it takes
+	// the snapshot; statement_timestamp() can come after. So outside a
+	// transaction, a read that starts after the commit of a change has a later
+	// read_at than every read that missed it.
+	GetChatFamilyActivity(ctx context.Context, chatID uuid.UUID) ([]GetChatFamilyActivityRow, error)
 	GetChatFamilyMessageRecipient(ctx context.Context, arg GetChatFamilyMessageRecipientParams) (uuid.UUID, error)
+	// Returns what describes a chat file. octet_length reads the stored length,
+	// not the content.
+	GetChatFileInfo(ctx context.Context, id uuid.UUID) (GetChatFileInfoRow, error)
+	// Returns length bytes of a chat file from start_at, which counts from 1.
+	GetChatFilePiece(ctx context.Context, arg GetChatFilePieceParams) ([]byte, error)
+	// GetChatIDsByMCPServerConfigID lists the unarchived chats that selected an
+	// MCP server config. Deleting the config removes its ID from these chats, so
+	// the caller reads them first, in the same transaction, to tell them
+	// afterwards.
+	GetChatIDsByMCPServerConfigID(ctx context.Context, mcpServerConfigID uuid.UUID) ([]uuid.UUID, error)
+	GetChatNestedCall(ctx context.Context, arg GetChatNestedCallParams) (ChatNestedCall, error)
+	GetChatNestedCallCursor(ctx context.Context, chatID uuid.UUID) (int64, error)
+	GetChatNestedCallEffectiveInput(ctx context.Context, arg GetChatNestedCallEffectiveInputParams) (ChatNestedCallEffectiveInput, error)
+	// GetChatNestedCallForUpdate locks the chat row before the call row. A fenced
+	// claim locks the chat row FOR UPDATE and then its calls, so every writer
+	// takes the locks in the order chat, call, cursor and cannot deadlock. A
+	// missing chat or call returns no row.
+	GetChatNestedCallForUpdate(ctx context.Context, arg GetChatNestedCallForUpdateParams) (ChatNestedCall, error)
 	GetChatNote(ctx context.Context, arg GetChatNoteParams) (ChatNote, error)
 	GetChatNoteCall(ctx context.Context, arg GetChatNoteCallParams) (ChatNoteCall, error)
+	GetChatOrganizationRunawaySettings(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationRunawaySetting, error)
 	GetChatOrganizationSubagentLimits(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationSubagentLimit, error)
 	GetChatOrganizationTokenBudget(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationTokenBudget, error)
 	GetChatOrganizationWakeupCaps(ctx context.Context, organizationID uuid.UUID) (ChatOrganizationWakeupCap, error)
 	GetChatPinnedSkillsByChatID(ctx context.Context, chatID uuid.UUID) ([]ChatPinnedSkill, error)
+	GetChatRecallChunksByChatID(ctx context.Context, chatID uuid.UUID) ([]ChatRecallChunk, error)
+	// Leaves out excerpts with text of a deleted message, which the indexer has
+	// not replaced yet.
+	GetChatRecallChunksByIDs(ctx context.Context, arg GetChatRecallChunksByIDsParams) ([]ChatRecallChunk, error)
+	GetChatRecallSettings(ctx context.Context, organizationID uuid.UUID) (ChatRecallSetting, error)
 	// Returns the newest assistant messages of a chat that the user sees, below
 	// @before_id (0 for no bound), newest first. These are the rows upstream's
 	// latestSubagentAssistantMessage scans for a subagent's report, read a page
@@ -178,10 +311,22 @@ type Querier interface {
 	// The depth guard stops the walk if a cycle ever appears in the hierarchy.
 	GetChatSubtreeIDs(ctx context.Context, rootID uuid.UUID) ([]GetChatSubtreeIDsRow, error)
 	GetChatTodosByChatID(ctx context.Context, chatID uuid.UUID) (ChatTodo, error)
+	// Lists the model preferences of a user in one organization. It does not
+	// check that the user may still use each model; the caller filters by the
+	// models that the user can read.
+	GetChatUserModelPreferences(ctx context.Context, arg GetChatUserModelPreferencesParams) ([]ChatUserModelPreference, error)
+	// Returns the record of a notify_user call by its tool-call ID, so a replay
+	// of the call finds what the first run did.
+	GetChatUserNotificationByToolCallID(ctx context.Context, toolCallID uuid.UUID) (ChatUserNotification, error)
 	GetChatWakeupByID(ctx context.Context, id uuid.UUID) (ChatWakeup, error)
 	// Locks the wake-up until the transaction ends, so a delivery that starts in
 	// between skips it.
 	GetChatWakeupByIDForUpdate(ctx context.Context, id uuid.UUID) (ChatWakeup, error)
+	// Lists the prompts of every wake-up of a chat. A message that starts with one
+	// was sent by the server, not typed by the user.
+	GetChatWakeupPromptsByChatID(ctx context.Context, chatID uuid.UUID) ([]string, error)
+	// Is GetChatCreationLimitHit for the workspaces that chats create.
+	GetChatWorkspaceCreationLimitHit(ctx context.Context, arg GetChatWorkspaceCreationLimitHitParams) (GetChatWorkspaceCreationLimitHitRow, error)
 	// Returns the descendants of the given chats up to max_depth levels below
 	// them (at most 64) in one statement, with the row
 	// shape of upstream's GetChildChatsByParentIDs, optionally filtered by
@@ -193,6 +338,7 @@ type Querier interface {
 	// it if a cycle ever appears in the hierarchy.
 	GetDescendantChatsByRootIDs(ctx context.Context, arg GetDescendantChatsByRootIDsParams) ([]GetDescendantChatsByRootIDsRow, error)
 	GetExcludedPluginPacksByChatID(ctx context.Context, chatID uuid.UUID) ([]GetExcludedPluginPacksByChatIDRow, error)
+	GetLastChatRecallChunk(ctx context.Context, chatID uuid.UUID) (ChatRecallChunk, error)
 	// The enabled plugins of the live organizations a user is a member of, with
 	// the organization name, for the list of plugins the user can link to. It
 	// leaves out the config, so no caller decrypts it.
@@ -248,6 +394,9 @@ type Querier interface {
 	// cycle ever appears in the hierarchy.
 	GetSubagentCapacityCounts(ctx context.Context, arg GetSubagentCapacityCountsParams) ([]GetSubagentCapacityCountsRow, error)
 	GetUserAgentDefinitionByName(ctx context.Context, arg GetUserAgentDefinitionByNameParams) (AgentDefinition, error)
+	// Reports whether the user lets chats attach the user's own workspaces without
+	// a question. A user without a row did not choose that.
+	GetUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, userID uuid.UUID) (bool, error)
 	GetUserSavedWorkflowByName(ctx context.Context, arg GetUserSavedWorkflowByNameParams) (SavedWorkflow, error)
 	GetWorkflowRun(ctx context.Context, id uuid.UUID) (WorkflowRun, error)
 	// One row per run and step status of a chat, for the step_counts of the run
@@ -267,20 +416,49 @@ type Querier interface {
 	// process. The heartbeat leaves updated_at alone, which tells the UI that a
 	// run changed.
 	HeartbeatWorkflowRuns(ctx context.Context, arg HeartbeatWorkflowRunsParams) ([]uuid.UUID, error)
+	// InsertChatClientPendingCall records the pending client control action of
+	// an assistant message. It inserts only for an assistant message of the
+	// chat that is not deleted. It never overwrites: it returns no row when the
+	// message holds a pending row already or does not qualify, and the caller
+	// reads the row back to tell a retry from a conflict.
+	InsertChatClientPendingCall(ctx context.Context, arg InsertChatClientPendingCallParams) (ChatClientPendingCall, error)
+	// InsertChatClientPendingMarker records the marker of a pending client
+	// control action. It inserts only when a pending row of a live assistant
+	// message of the chat names the same provider call and original input
+	// digest. It reads no args, so it needs no dbcrypt key. It never overwrites:
+	// it returns no row when the message holds a marker already or no pending
+	// row matches, and the caller reads the marker back to tell a retry from a
+	// conflict.
+	InsertChatClientPendingMarker(ctx context.Context, arg InsertChatClientPendingMarkerParams) (ChatClientPendingMarker, error)
 	// Turns off a pack of the chat's organization for the chat. It returns no
 	// row for a pack that does not exist or is in another organization.
 	InsertChatExcludedPluginPack(ctx context.Context, arg InsertChatExcludedPluginPackParams) (ChatExcludedPluginPack, error)
 	InsertChatFamilyMessage(ctx context.Context, arg InsertChatFamilyMessageParams) error
+	// Inserts a chat file with a caller-chosen ID. A second insert with the same
+	// ID does nothing, so a nested tool call that runs again stores one file.
+	InsertChatFileIfAbsent(ctx context.Context, arg InsertChatFileIfAbsentParams) (int64, error)
+	// InsertChatNestedCall records a nested call before its first dispatch. It
+	// inserts only for an assistant message of the chat that is not deleted, in
+	// a chat of the organization that is not archived. It returns no row when
+	// the request ID is recorded already or the message does not qualify, and
+	// the caller reads the row to tell the two apart. A bare ON CONFLICT covers
+	// both unique constraints, so concurrent retries never fail the insert.
+	InsertChatNestedCall(ctx context.Context, arg InsertChatNestedCallParams) (ChatNestedCall, error)
 	InsertChatPinnedSkills(ctx context.Context, arg InsertChatPinnedSkillsParams) error
 	// Enables a pack of the chat's organization for the chat. It returns no row
 	// for a pack that does not exist or is in another organization.
 	InsertChatPluginPack(ctx context.Context, arg InsertChatPluginPackParams) (ChatPluginPack, error)
+	InsertChatRecallChunk(ctx context.Context, arg InsertChatRecallChunkParams) error
+	InsertChatSafetyPause(ctx context.Context, arg InsertChatSafetyPauseParams) error
 	InsertChatSecretAnswer(ctx context.Context, arg InsertChatSecretAnswerParams) error
 	InsertChatSubagent(ctx context.Context, arg InsertChatSubagentParams) (ChatSubagent, error)
 	InsertChatSubagentMessage(ctx context.Context, arg InsertChatSubagentMessageParams) error
 	// Records a notify_user call that passed the hourly limit of its chat, or a
 	// wake-up pause notification sent about it.
 	InsertChatUserNotification(ctx context.Context, arg InsertChatUserNotificationParams) error
+	// Records a notify_user call that passed the hourly limit of its chat, under
+	// its tool-call ID. It inserts nothing when the call already has a record.
+	InsertChatUserNotificationForToolCall(ctx context.Context, arg InsertChatUserNotificationForToolCallParams) (int64, error)
 	// The organization comes from the chat.
 	InsertChatWakeup(ctx context.Context, arg InsertChatWakeupParams) (ChatWakeup, error)
 	// Returns no row when the run of this occurrence already exists. The chat and
@@ -290,6 +468,9 @@ type Querier interface {
 	// The chat and organization come from the wake-up. Returns no row when the
 	// wake-up is gone.
 	InsertChatWakeupWatch(ctx context.Context, arg InsertChatWakeupWatchParams) (ChatWakeupWatch, error)
+	// Records a workspace that a chat creates, and deletes the owner's records
+	// that are older than a day.
+	InsertChatWorkspaceCreation(ctx context.Context, arg InsertChatWorkspaceCreationParams) error
 	InsertOrganizationAgentDefinition(ctx context.Context, arg InsertOrganizationAgentDefinitionParams) (AgentDefinition, error)
 	InsertOrganizationSavedWorkflow(ctx context.Context, arg InsertOrganizationSavedWorkflowParams) (SavedWorkflow, error)
 	InsertPlugin(ctx context.Context, arg InsertPluginParams) (Plugin, error)
@@ -324,7 +505,42 @@ type Querier interface {
 	// Calls and results of the chat_history and read_chat_transcript tools are
 	// left out, because the history tool skips them.
 	ListChatHistoryRows(ctx context.Context, chatID uuid.UUID) ([]ListChatHistoryRowsRow, error)
+	// ListChatNestedCallEvents returns the events of a chat after a chat_seq,
+	// without the events of calls of deleted messages.
+	ListChatNestedCallEvents(ctx context.Context, arg ListChatNestedCallEventsParams) ([]ChatNestedCallEvent, error)
+	// ListChatNestedCallTouchedPaths returns the touched paths of the nested
+	// calls of the given bash calls of a chat, in the order the calls started
+	// (fork issue #721). assistant_message_ids and provider_call_ids pair by
+	// position. The caller passes the bash calls of the prompt it builds, so the
+	// query does not read chat_messages. A call that recorded its paths and then
+	// never ran is included, since it may have touched them.
+	ListChatNestedCallTouchedPaths(ctx context.Context, arg ListChatNestedCallTouchedPathsParams) ([][]string, error)
+	// ListChatNestedCalls returns the calls of a chat after a page position,
+	// without the calls of deleted messages, in the order of their assistant
+	// messages and then in start order. The first page passes the zero time and
+	// the nil UUID, so its after_message_id is the first message it includes.
+	// before_message_id excludes that message and every later one, and 0 leaves
+	// the end open. Both bounds are index conditions. The message is a scalar
+	// subquery, one primary key lookup per call read: as a join, the planner may
+	// merge from the oldest message of every chat.
+	ListChatNestedCalls(ctx context.Context, arg ListChatNestedCallsParams) ([]ChatNestedCall, error)
+	// ListChatNestedCallsLeaseExpired returns open calls of every chat whose
+	// owner stopped renewing the lease, for the sweep after agent or worker loss.
+	// A call whose lease expired at or before now is listed, except a replay
+	// safe call that a rerun may still claim: its chat runs and is not archived,
+	// its assistant message is not deleted and is the latest assistant message
+	// of the chat. Such a call is listed once its lease expired at or before
+	// rerun_before, which is the earlier cutoff.
+	ListChatNestedCallsLeaseExpired(ctx context.Context, arg ListChatNestedCallsLeaseExpiredParams) ([]ChatNestedCall, error)
 	ListChatNotes(ctx context.Context, chatID uuid.UUID) ([]ListChatNotesRow, error)
+	// Lists the chats of a user in an organization that have excerpts or that the
+	// user took out of the index, the most recently used first. total_count counts
+	// every such chat.
+	ListChatRecallChats(ctx context.Context, arg ListChatRecallChatsParams) ([]ListChatRecallChatsRow, error)
+	// Lists the excerpts of a user's chats in an organization, chat by chat, a
+	// page at a time.
+	ListChatRecallChunks(ctx context.Context, arg ListChatRecallChunksParams) ([]ChatRecallChunk, error)
+	ListChatRecallExcerpts(ctx context.Context, arg ListChatRecallExcerptsParams) ([]ListChatRecallExcerptsRow, error)
 	// Lists the watches of the wake-ups of the chat whose ID is in @wakeup_ids.
 	// The caller passes the wake-ups it listed, so a wake-up that changes status
 	// between the two reads keeps its watches.
@@ -349,9 +565,10 @@ type Querier interface {
 	// Output lines of a process watch also wait for the run time while the
 	// cool-down after the last message of the wake-up runs.
 	// The chats that would queue are the busy and paused chats, and the errored
-	// chats with a non-empty queue (chatstate's R, I, A, P and E1 states). The
-	// wake-ups of archived chats are always due by their run time, so the waker
-	// cancels them. chat_id limits the list to the wake-ups of one chat and to
+	// chats with a non-empty queue (chatstate's R, I, A, P and E1 states). With
+	// hold_safety_pauses, a chat in the safety pause does not get the message
+	// either. The wake-ups of archived chats are always due by their run time, so
+	// the waker cancels them. chat_id limits the list to the wake-ups of one chat and to
 	// those that watch it as a child. The due rows page by (next_run_at, id)
 	// after after_run_at and after_id.
 	ListDueChatWakeups(ctx context.Context, arg ListDueChatWakeupsParams) ([]ListDueChatWakeupsRow, error)
@@ -385,6 +602,8 @@ type Querier interface {
 	// watches of active or paused wake-ups that have not ended. The final poll
 	// of a wake-up waits for it.
 	MarkChatProcessWatchesReported(ctx context.Context, arg MarkChatProcessWatchesReportedParams) (int64, error)
+	// Marks the notify_user call of a tool-call ID as sent.
+	MarkChatUserNotificationSent(ctx context.Context, arg MarkChatUserNotificationSentParams) error
 	// Records a message that the watch sent. Run it in the transaction that
 	// inserts the message, after the wake-up row is locked. @deliveries is the
 	// count the caller read: no row means another delivery of the watch won,
@@ -419,6 +638,22 @@ type Querier interface {
 	// The resume of a terminal run replays every step of the stored snapshot, so
 	// the run detail reads the flag from the rows without the snapshot.
 	MarkWorkflowStepsReusedByRun(ctx context.Context, runID uuid.UUID) error
+	// PurgeChatNestedCallPayloads clears the input and result of calls that
+	// finished before the cutoff, in batches. The result keeps only its status
+	// and error code, so a late replay of a failed call still fails, and the
+	// errors of the calls' events keep only their code. The effective inputs of
+	// the calls go. The rows, digests, events, rewritten_by and touched_paths
+	// stay, so the replay still finds the binding and a reader of a rewritten
+	// call knows its input is gone.
+	PurgeChatNestedCallPayloads(ctx context.Context, arg PurgeChatNestedCallPayloadsParams) (int64, error)
+	// RecordChatNestedCallAdmission writes what an open call runs with, under
+	// its fence, before the tool runs (fork issue #721). It adds touched_paths
+	// to the paths the row has, keeping the first position of each path and the
+	// first 64 paths. merged_paths is the count before that cut, so the caller
+	// can log it. When rewritten is set it sets rewritten_by and writes the
+	// effective input in the same statement. It returns no row when the fence
+	// moved or the call finished.
+	RecordChatNestedCallAdmission(ctx context.Context, arg RecordChatNestedCallAdmissionParams) (RecordChatNestedCallAdmissionRow, error)
 	// Records a read of the poller: merges @spec_patch into the spec of the
 	// open pull_request watch, and with @fired_payload also stores the text of
 	// the read. The first such read fires the watch at @fired_at, which makes it
@@ -433,6 +668,9 @@ type Querier interface {
 	// for the stale window. err_text, not error: it becomes a mock parameter
 	// name.
 	ReleaseWorkflowRuns(ctx context.Context, arg ReleaseWorkflowRunsParams) (int64, error)
+	// Moves the lease of a running pass. It changes no row when the pass lost its
+	// lease or its cursor, or when its organization no longer uses the model.
+	RenewChatRecallLease(ctx context.Context, arg RenewChatRecallLeaseParams) (int64, error)
 	// Renews the leases a replica holds on enabled plugins. It returns only the
 	// id and updated_at, so a renewal reads and decrypts no config: the replica
 	// reads a full row only when updated_at changed.
@@ -443,18 +681,29 @@ type Querier interface {
 	// Marks the pending question of @chat_id answered by the user messages that
 	// the transaction inserts into the chat's history. @compressed is true when
 	// one of them is a context boundary, a clear or a compaction, which retires
-	// any question. @visible is true when one is user-visible, which answers a
-	// question that is not secret; it fails closed like
+	// any question except an async one, because a compaction can run while the
+	// agent works on. @visible is true when one is user-visible, which answers a
+	// question that is neither secret nor async; it fails closed like
 	// ChatDescendantQuestion.Secret. @answers holds the text of the visible
 	// messages' text parts after chatstate.QuestionAnswerPrefix. Only an answer
-	// that names the question's tool call answers a secret question, and
-	// answered_by is secret_answer only for a secret question.
+	// that names the question's tool call answers a secret or an async question,
+	// and answered_by is secret_answer only for a secret question. @unaddressed is
+	// true when a visible message answers no call. A question with "async": false,
+	// which only a root chat asks, needs that or its own answer. @removed_since
+	// is set when the history since that time left the chat, by a clear or an
+	// edit, which retires any question asked since.
 	RetireChatDescendantQuestion(ctx context.Context, arg RetireChatDescendantQuestionParams) (int64, error)
 	// SearchChatHistory returns the newest messages between after_id and
 	// before_id, with before_id 0 for no upper bound, whose content holds
 	// needle. The caller lowercases needle and escapes it as JSON string text,
-	// since the match runs on the stored JSON.
+	// since the match runs on the stored JSON. left_out_ids excludes the
+	// outer results of nested transcript calls before the limit and cursor.
 	SearchChatHistory(ctx context.Context, arg SearchChatHistoryParams) ([]SearchChatHistoryRow, error)
+	// Takes a chat out of the index or puts it back. A pass that is running loses
+	// its lease and stores nothing more. To take a chat out, delete its excerpts in
+	// a later statement of the same transaction, so it sees what the pass stored
+	// before that.
+	SetChatRecallRemoved(ctx context.Context, arg SetChatRecallRemovedParams) error
 	SetPluginUserLinkActiveChat(ctx context.Context, arg SetPluginUserLinkActiveChatParams) error
 	// The engine writes the log lines of a live run through to the journal, capped
 	// to the last maxWorkflowLogs lines. lines replaces the retained lines when
@@ -487,6 +736,11 @@ type Querier interface {
 	// Records the environment that APNs accepted a token in, unless the device
 	// registered again after not_after.
 	UpdateChatAPNsDeviceEnvironment(ctx context.Context, arg UpdateChatAPNsDeviceEnvironmentParams) error
+	// UpdateChatNestedCall writes the next state of a call that the caller read
+	// with GetChatNestedCallForUpdate. It changes the row only while fence still
+	// holds the value the caller read, so a writer that lost the call to a
+	// takeover gets no row. A takeover passes new_fence = fence + 1.
+	UpdateChatNestedCall(ctx context.Context, arg UpdateChatNestedCallParams) (ChatNestedCall, error)
 	UpdateChatSubagentWorkspaceID(ctx context.Context, arg UpdateChatSubagentWorkspaceIDParams) error
 	// Records how a delivery of a wake-up locked by LockActiveChatWakeup ended.
 	UpdateChatWakeupRun(ctx context.Context, arg UpdateChatWakeupRunParams) (ChatWakeup, error)
@@ -551,14 +805,21 @@ type Querier interface {
 	// A new question of the chat replaces the old one and is pending. The root
 	// comes from chats.root_chat_id; a chat without one names itself.
 	UpsertChatDescendantQuestion(ctx context.Context, arg UpsertChatDescendantQuestionParams) (ChatDescendantQuestion, error)
+	// Replaces the row. A NULL column uses the default.
+	UpsertChatOrganizationRunawaySettings(ctx context.Context, arg UpsertChatOrganizationRunawaySettingsParams) (ChatOrganizationRunawaySetting, error)
 	UpsertChatOrganizationSubagentLimits(ctx context.Context, arg UpsertChatOrganizationSubagentLimitsParams) (ChatOrganizationSubagentLimit, error)
 	UpsertChatOrganizationTokenBudget(ctx context.Context, arg UpsertChatOrganizationTokenBudgetParams) (ChatOrganizationTokenBudget, error)
 	UpsertChatOrganizationWakeupCaps(ctx context.Context, arg UpsertChatOrganizationWakeupCapsParams) (ChatOrganizationWakeupCap, error)
+	UpsertChatRecallSettings(ctx context.Context, arg UpsertChatRecallSettingsParams) (ChatRecallSetting, error)
 	UpsertChatTodos(ctx context.Context, arg UpsertChatTodosParams) (ChatTodo, error)
+	// The model must belong to the organization, or the foreign key rejects the
+	// row.
+	UpsertChatUserModelPreference(ctx context.Context, arg UpsertChatUserModelPreferenceParams) (ChatUserModelPreference, error)
 	UpsertPluginPackSources(ctx context.Context, arg UpsertPluginPackSourcesParams) (PluginPackSource, error)
 	// Relinking an external identity to another user clears the active chat so
 	// replies never reach a chat the new user does not own.
 	UpsertPluginUserLink(ctx context.Context, arg UpsertPluginUserLinkParams) (PluginUserLink, error)
+	UpsertUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, arg UpsertUserChatWorkspaceReuseSkipConfirmationParams) error
 	// WriteChatNote replaces a note, or with append set adds content as a new
 	// line at its end. It creates a missing note only while the chat has fewer
 	// than max_notes notes, and returns no row when the chat is at the limit. The

@@ -8,7 +8,15 @@ import { chatProjectsKey } from "#/api/queries/chatProjects";
 import { chatEntityKey } from "#/api/queries/chats";
 import { forkChatFamilyCapacityKey } from "#/api/queries/forkChatFamily";
 import type * as TypesGen from "#/api/typesGenerated";
-import { MockChat, MockChatDiffStatus } from "#/testHelpers/chatEntities";
+import {
+	MockChat,
+	MockChatDiffStatus,
+	MockForkChatActivityActive,
+	MockForkChatActivityCommand,
+	MockForkChatActivityMixed,
+	MockForkChatActivityNone,
+	MockForkChatActivityWaitsForAnswer,
+} from "#/testHelpers/chatEntities";
 import {
 	MockChatProject,
 	MockDefaultOrganization,
@@ -847,5 +855,162 @@ export const ArchivedWithUnarchive: Story = {
 		await userEvent.click(
 			within(canvasElement).getByRole("button", { name: "Open agent actions" }),
 		);
+	},
+};
+
+const mockWaitingChat: TypesGen.Chat = {
+	...MockChat,
+	title: "Release the server and update every client that depends on it",
+	fork_activity: { ...MockForkChatActivityMixed, unanswered_questions: 0 },
+};
+
+const mockActiveChildren: TypesGen.Chat[] = [
+	{
+		...MockChat,
+		id: "asks",
+		title: "Choose the server",
+		fork_activity: MockForkChatActivityWaitsForAnswer,
+	},
+	{
+		...MockChat,
+		id: "works",
+		title: "Check the logs of every server that got the last release",
+		status: "running",
+		fork_activity: MockForkChatActivityActive,
+	},
+	{
+		...MockChat,
+		id: "command",
+		title: "Run the tests",
+		fork_activity: MockForkChatActivityCommand,
+	},
+	{
+		...MockChat,
+		id: "review",
+		title: "Wait for the review",
+		fork_activity: MockForkChatActivityActive,
+	},
+	{
+		...MockChat,
+		id: "paused",
+		title: "Write the notes",
+		status: "paused",
+		fork_activity: MockForkChatActivityActive,
+	},
+	{
+		...MockChat,
+		id: "done",
+		title: "Not in the list, because it is done",
+		fork_activity: MockForkChatActivityNone,
+	},
+];
+
+const mockFamilyChat: TypesGen.Chat = {
+	...mockWaitingChat,
+	fork_activity: {
+		...MockForkChatActivityMixed,
+		active_subagents: 4,
+		unanswered_questions: 1,
+	},
+	children: mockActiveChildren,
+};
+
+export const ForkActivityMixed: Story = { args: { chat: mockWaitingChat } };
+
+export const ForkActivityOpen: Story = {
+	args: { chat: mockFamilyChat },
+	play: async ({ canvas }) => {
+		await userEvent.click(canvas.getByRole("button", { name: /Show agents/ }));
+	},
+};
+
+export const ForkActivityOpenPhone: Story = {
+	args: { chat: mockFamilyChat },
+	decorators: mobileDecorator,
+	parameters: { pixel: { matrix: { viewports: ["phone"] } } },
+	play: async ({ canvas }) => {
+		await userEvent.click(canvas.getByRole("button", { name: /Show agents/ }));
+	},
+};
+
+export const ForkActivityWaitsForAnswer: Story = {
+	args: {
+		chat: {
+			...MockChat,
+			fork_activity: MockForkChatActivityWaitsForAnswer,
+		},
+	},
+};
+
+/** The badge gives up its width before the title does. */
+export const ForkActivityNarrow: Story = {
+	args: { chat: mockWaitingChat },
+	decorators: [(Story) => <div className="w-105">{Story()}</div>],
+};
+
+export const ForkActivityPhone: Story = {
+	args: { chat: mockWaitingChat },
+	decorators: mobileDecorator,
+	parameters: { pixel: { matrix: { viewports: ["phone"] } } },
+};
+
+export const ForkActivityRunning: Story = {
+	args: { chat: mockWaitingChat, liveChatStatus: "running" },
+};
+
+export const ForkActivityNothingLeft: Story = {
+	args: { chat: { ...MockChat, fork_activity: MockForkChatActivityNone } },
+};
+
+/** The chat works itself, and a subagent needs the user. */
+export const ForkSubagentPaused: Story = {
+	args: {
+		chat: {
+			...MockChat,
+			status: "running",
+			children: [
+				{
+					...MockChat,
+					id: "loop",
+					title: "Read the logs",
+					status: "error",
+					last_error: {
+						message:
+							"Paused: the agent repeated the same tool call 30 times with the same result. Send a message to say how to go on.",
+						kind: "safety_pause",
+						retryable: false,
+						detail: "Tool: bash",
+					},
+				},
+			],
+		},
+	},
+};
+
+/** The list has the paused subagent first. */
+export const ForkSubagentPausedAndActive: Story = {
+	args: {
+		chat: {
+			...mockFamilyChat,
+			children: [
+				...mockActiveChildren,
+				{
+					...MockChat,
+					id: "loop",
+					title: "Read the logs",
+					status: "error",
+					last_error: {
+						message:
+							"Paused: the agent repeated the same tool call 30 times with the same result. Send a message to say how to go on.",
+						kind: "safety_pause",
+						retryable: false,
+						detail: "Tool: bash",
+					},
+				},
+			],
+		},
+	},
+	play: async ({ canvas }) => {
+		await userEvent.click(canvas.getByRole("button", { name: /Show agents/ }));
 	},
 };

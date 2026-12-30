@@ -1,0 +1,9 @@
+{
+  "$defs": {
+    "Paging": {"type": "object", "properties": {"page": {"type": "integer", "minimum": 1}, "limit": {"type": "integer"}}, "required": ["page"]}
+  },
+  "type": "object",
+  "properties": {"query": {"type": "string"}, "limit": {"maximum": 50}},
+  "required": ["query"],
+  "allOf": [{"$ref": "#/$defs/Paging"}, {"properties": {"sort": {"enum": ["asc", "desc"]}}}]
+}

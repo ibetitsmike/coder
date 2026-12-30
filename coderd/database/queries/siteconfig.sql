@@ -404,7 +404,9 @@ WHERE site_configs.key = sqlc.arg(config_key)
         'agents_chat_auto_archive_days',
         'agents_workspace_ttl',
         'agents_chat_debug_logging_allow_users',
-        'agents_chat_personal_model_overrides_enabled'
+        'agents_chat_personal_model_overrides_enabled',
+        'agents_chat_stored_file_max_bytes',
+        'agents_workspace_reuse_require_confirmation'
     );
 
 -- GetExperimentRules returns every stored runtime experiment rule, keyed by

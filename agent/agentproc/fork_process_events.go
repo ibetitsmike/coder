@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -23,6 +24,7 @@ import (
 
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/agent/agentchat"
+	"github.com/coder/coder/v2/agent/agenttoolcall"
 	"github.com/coder/coder/v2/agent/proto"
 	"github.com/coder/coder/v2/coderd/httpapi"
 	"github.com/coder/coder/v2/codersdk"
@@ -31,8 +33,8 @@ import (
 
 const (
 	// forkMaxPendingProcessEvents caps the events that wait for coderd's
-	// ack. Past it the oldest output match is dropped. Exits are kept, one
-	// per chat process, but past the cap they carry no output, and past
+	// ack. Past it the oldest output match is dropped. Exits are kept, at
+	// most two per chat process, but past the cap they carry no output, and past
 	// forkMaxPendingProcessExits the oldest exit is dropped.
 	forkMaxPendingProcessEvents = 1000
 	forkMaxPendingProcessExits  = 10 * forkMaxPendingProcessEvents
@@ -71,6 +73,9 @@ type forkProcessEvents struct {
 	notify  chan struct{}
 	// watches holds the output watches of each process, oldest first.
 	watches map[*process][]*forkOutputWatch
+	// toolCalls and bridgedStreams belong to the bridged route.
+	toolCalls      atomic.Pointer[agenttoolcall.Table]
+	bridgedStreams atomic.Int64
 }
 
 // forkOutputWatch reports the output lines of one process of chat chatID
@@ -145,8 +150,10 @@ func (api *API) forkEnqueue(event *proto.ReportChatProcessEventsRequest_Event) {
 }
 
 // forkProcessStarted reports the exit of proc, a process that
-// handleStartProcess started or found for chat chatID. Processes without a
-// chat are not reported.
+// handleStartProcess started or found for chat chatID. A job whose shell
+// exited while processes it started still run reports the exit of its shell
+// at once and the end of its process group later. Processes without a chat
+// are not reported.
 func (api *API) forkProcessStarted(proc *process, chatID uuid.UUID) {
 	if chatID == uuid.Nil {
 		return
@@ -177,27 +184,41 @@ func (api *API) forkProcessStarted(proc *process, chatID uuid.UUID) {
 	f.mu.Unlock()
 
 	go func() {
+		if proc.fork != nil {
+			select {
+			case <-proc.fork.shellExited:
+				api.forkEnqueueExit(proc, chatID, true)
+			case <-proc.done:
+			}
+		}
 		<-proc.done
-		info := proc.info()
-		output, _ := proc.output()
-		code := -1
-		if info.ExitCode != nil {
-			code = *info.ExitCode
-		}
-		at := api.manager.clock.Now()
-		if info.ExitedAt != nil {
-			at = time.Unix(*info.ExitedAt, 0)
-		}
-		api.forkEnqueue(&proto.ReportChatProcessEventsRequest_Event{
-			ChatId:    chatID.String(),
-			ProcessId: proc.id,
-			Kind: &proto.ReportChatProcessEventsRequest_Event_Exit_{Exit: &proto.ReportChatProcessEventsRequest_Event_Exit{
-				ExitCode:   int32(code), //nolint:gosec // Exit codes fit in int32.
-				OutputTail: forkOutputTail(output),
-			}},
-			At: timestamppb.New(at),
-		})
+		api.forkEnqueueExit(proc, chatID, false)
 	}()
+}
+
+// forkEnqueueExit queues the exit of proc of chat chatID. descendants tells
+// that only its shell exited.
+func (api *API) forkEnqueueExit(proc *process, chatID uuid.UUID, descendants bool) {
+	info := proc.info()
+	output, _ := proc.output()
+	code := -1
+	if info.ExitCode != nil {
+		code = *info.ExitCode
+	}
+	at := api.manager.clock.Now()
+	if info.ExitedAt != nil {
+		at = time.Unix(*info.ExitedAt, 0)
+	}
+	api.forkEnqueue(&proto.ReportChatProcessEventsRequest_Event{
+		ChatId:    chatID.String(),
+		ProcessId: proc.id,
+		Kind: &proto.ReportChatProcessEventsRequest_Event_Exit_{Exit: &proto.ReportChatProcessEventsRequest_Event_Exit{
+			ExitCode:           int32(code), //nolint:gosec // Exit codes fit in int32.
+			OutputTail:         forkOutputTail(output),
+			DescendantsRunning: descendants,
+		}},
+		At: timestamppb.New(at),
+	})
 }
 
 // ReportChatProcessEvents sends the process events of chats to coderd until
@@ -328,6 +349,8 @@ func (f *forkProcessEvents) chatProcessRunningLocked() bool {
 // forkRoutes adds the fork routes of the process API to r.
 func (api *API) forkRoutes(r chi.Router) {
 	r.Post("/{id}/watch", api.forkHandleWatchProcess)
+	r.Get("/{id}/fork-log", api.forkHandleJobLog)
+	r.Get("/fork-bridged", api.forkHandleBridged)
 }
 
 // forkHandleWatchProcess registers the output watch of a

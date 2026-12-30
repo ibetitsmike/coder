@@ -2007,7 +2007,7 @@ func chatMessageParts(m database.ChatMessage) ([]codersdk.ChatMessagePart, error
 	// parts are model-only and must never reach clients.
 	filtered := parts[:0]
 	for i := range parts {
-		if parts[i].Type == codersdk.ChatMessagePartTypeHookContext {
+		if parts[i].Type == codersdk.ChatMessagePartTypeHookContext || !forkClientPart(&parts[i]) {
 			continue
 		}
 		parts[i].StripInternal()

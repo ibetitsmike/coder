@@ -298,6 +298,7 @@ const AgentCreatePageContent: React.FC<AgentCreatePageContentProps> = ({
 		planMode,
 		agentType,
 		uploadWorkspaceFiles,
+		forkSkipMCPServerIds,
 	}: CreateChatOptions) => {
 		const content = buildChatInputContent({ message, composerParts }).content;
 		if (fileIDs) {
@@ -316,6 +317,7 @@ const AgentCreatePageContent: React.FC<AgentCreatePageContentProps> = ({
 				mcpServerIds && mcpServerIds.length > 0 ? mcpServerIds : undefined,
 			plan_mode: planMode === "plan" ? "plan" : undefined,
 			client_type: "ui",
+			fork_skip_mcp_server_ids: forkSkipMCPServerIds,
 			...(model ? { model_config_id: model } : {}),
 			...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
 			...(formProjectId ? { project_id: formProjectId } : {}),
@@ -372,6 +374,7 @@ const AgentCreatePageContent: React.FC<AgentCreatePageContentProps> = ({
 					mcp_server_ids:
 						mcpServerIds && mcpServerIds.length > 0 ? mcpServerIds : undefined,
 					plan_mode: planMode === "plan" ? "plan" : undefined,
+					fork_skip_mcp_server_ids: forkSkipMCPServerIds,
 					...(model ? { model_config_id: model } : {}),
 					...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
 				};

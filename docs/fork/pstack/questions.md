@@ -36,6 +36,9 @@ The call's result and the answer message both name this placeholder.
 Other tools, such as `spawn_agent` and `message_agent`, get the placeholder, not the value.
 While the chat holds an answer, its tool results and errors show the placeholder in place of the value, and they leave out images, documents, and attachments.
 That scrub finds the value as it is, shell-quoted, or escaped in JSON, so a command that encodes the value, such as with `base64`, can still show it.
+Everyone who may read a chat sees the name, type, and size of its files and can download them, so its tools store no file while it holds an answer.
+`attach_file` fails with `Not attached: this chat holds secret answers, so attach_file stores nothing. You may give the user the workspace path instead.`
+`wait_agent` on a computer-use child still stops the desktop recording, stores no recording or thumbnail, and its result gets `recording_withheld`.
 `execute` refuses a value that holds `[` followed by `$` or a backtick.
 An answer stays in the chat for 24&nbsp;hours, and a later question doesn't remove it.
 Only the root chat's page can answer a secret question.

@@ -1,7 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { userEvent, within } from "storybook/test";
 import { reactRouterParameters } from "storybook-addon-remix-react-router";
+import { chatModelKey } from "#/api/queries/chats";
+import { MockChatModel } from "#/testHelpers/chatModels";
 import { MockChatTodoList } from "#/testHelpers/forkChatTodos";
+import {
+	MockSpawnCapacityFailure,
+	MockSpawnInvalidArgumentFailure,
+	MockSpawnQuotaFailure,
+} from "#/testHelpers/forkSpawnFailures";
 import { withDashboardProvider } from "#/testHelpers/storybook";
 import { Tool } from "./Tool";
 
@@ -27,6 +34,8 @@ const meta: Meta<typeof Tool> = {
 			"fork-nested-subagents",
 			"fork-agent-definitions",
 			"fork-subagent-isolation",
+			"fork-child-defaults",
+			"fork-spawn-failures",
 		],
 		reactRouter: reactRouterParameters({
 			routing: { path: "/" },
@@ -94,6 +103,72 @@ export const SpawnCustomType: Story = {
 			type: "reviewer",
 		},
 	},
+};
+
+export const SpawnModelAndEffort: Story = {
+	args: {
+		name: "spawn_agent",
+		args: { type: "general", title: "Fix the flaky test", prompt: "Fix it." },
+		result: {
+			chat_id: reviewerChatId,
+			status: "pending",
+			title: "Fix the flaky test",
+			type: "general",
+			model: "Claude Opus",
+			reasoning_effort: "high",
+		},
+	},
+};
+
+export const SpawnModelWithoutEffort: Story = {
+	args: {
+		...SpawnModelAndEffort.args,
+		result: {
+			chat_id: reviewerChatId,
+			status: "pending",
+			title: "Fix the flaky test",
+			type: "general",
+			model: "GPT-4o mini",
+		},
+	},
+};
+
+export const SpawnRequestedModel: Story = {
+	args: {
+		...SpawnModelAndEffort.args,
+		organizationId: MockChatModel.organization_id,
+		args: {
+			type: "general",
+			title: "Fix the flaky test",
+			prompt: "Fix it.",
+			model_config_id: MockChatModel.id,
+		},
+		result: {
+			chat_id: reviewerChatId,
+			status: "pending",
+			title: "Fix the flaky test",
+			type: "general",
+			model: MockChatModel.display_name,
+		},
+	},
+	parameters: {
+		queries: [
+			{
+				key: chatModelKey(MockChatModel.organization_id, MockChatModel.id),
+				data: MockChatModel,
+			},
+		],
+	},
+};
+
+export const SpawnRequestedModelExperimentsOff: Story = {
+	...SpawnRequestedModel,
+	parameters: { ...SpawnRequestedModel.parameters, experiments: [] },
+};
+
+export const SpawnModelExperimentsOff: Story = {
+	...SpawnModelAndEffort,
+	parameters: { experiments: [] },
 };
 
 export const SpawnWorktree: Story = {
@@ -167,6 +242,70 @@ export const SpawnLimitError: Story = {
 			error:
 				"cannot create a child agent: this chat family has 3 live subagents and the maximum is 3",
 		},
+	},
+};
+
+export const SpawnCapacityFailure: Story = {
+	args: {
+		name: "spawn_agent",
+		status: "error",
+		isError: true,
+		args: { type: "general", title: "Rewrite the docs page", prompt: "Go." },
+		result: MockSpawnCapacityFailure,
+	},
+};
+
+/** The chat_id in the arguments names no child, so the card has no link. */
+export const SpawnInvalidArgumentFailure: Story = {
+	args: {
+		...SpawnCapacityFailure.args,
+		args: {
+			type: "general",
+			title: "Fix the flaky test",
+			prompt: "Fix it.",
+			isolation: "worktree",
+			chat_id: reviewerChatId,
+		},
+		result: MockSpawnInvalidArgumentFailure,
+	},
+};
+
+export const SpawnQuotaFailure: Story = {
+	args: {
+		...SpawnCapacityFailure.args,
+		args: {
+			type: "general",
+			title: "Run the e2e suite",
+			prompt: "Run it.",
+			isolation: "workspace",
+		},
+		result: MockSpawnQuotaFailure,
+	},
+};
+
+export const SpawnUnknownCodeFailure: Story = {
+	args: {
+		...SpawnCapacityFailure.args,
+		result: {
+			code: "region_unavailable",
+			error: "the region of the child is offline",
+			next_step: "Call spawn_agent again later.",
+			retryable: true,
+		},
+	},
+};
+
+export const SpawnFailureExperimentOff: Story = {
+	...SpawnInvalidArgumentFailure,
+	parameters: { experiments: ["fork-nested-subagents"] },
+};
+
+/** A running spawn has no child yet, whatever its arguments say. */
+export const SpawnRunningWithChatID: Story = {
+	args: {
+		name: "spawn_agent",
+		status: "running",
+		args: SpawnInvalidArgumentFailure.args?.args,
 	},
 };
 

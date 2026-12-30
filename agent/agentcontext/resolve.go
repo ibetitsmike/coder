@@ -224,6 +224,7 @@ func (r *Resolver) ResolveContext(ctx context.Context, roots []ScanRoot) Snapsho
 	slices.SortFunc(resources, func(a, b Resource) int {
 		return strings.Compare(a.ID, b.ID)
 	})
+	resources = forkFitMCPSchemas(resources) // fork: fork_mcp_schema.go
 
 	var payloadBytes uint64
 	for _, r := range resources {

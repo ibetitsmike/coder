@@ -1,0 +1,11 @@
+{
+  "resolved": {
+    "properties": {
+      "name": {
+        "description": "The name.",
+        "type": "string"
+      }
+    },
+    "type": "object"
+  }
+}

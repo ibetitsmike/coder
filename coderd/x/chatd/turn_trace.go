@@ -40,6 +40,7 @@ type runnerTurnSpan struct {
 	lastAnchorAt time.Time
 	// takenOver is cleared once the first turn opens.
 	takenOver bool
+	runaway   runawayTracker // fork-runaway-guard
 }
 
 // turnState is guarded by runnerTurnSpan.mu.
@@ -58,6 +59,7 @@ type turnState struct {
 	endAt      time.Time
 	closeErr   error
 	holders    map[uuid.UUID]struct{}
+	runaway    runawayTurn // fork-runaway-guard
 }
 
 func newRunnerTurnSpan(stages *chatloop.StageTracer, takenOver bool) *runnerTurnSpan {
@@ -290,11 +292,14 @@ func (t *runnerTurnSpan) emitIfReleasedLocked(turn *turnState) {
 		outcome = chatloop.TurnOutcomeAbandoned
 	}
 	turn.span.EndTurn(outcome, err, turn.endAt)
+	t.forkRecordRunaway(turn, outcome)
 	delete(t.turns, turn.token)
 }
 
 // triggerMessageTime also counts dynamic tool results, which the client
-// submits to resume a chat from requires_action.
+// submits to resume a chat from requires_action. The result of a client
+// control action is stored as a bash result, so the trace starts at the last
+// user message rather than at that action's result.
 func triggerMessageTime(messages []database.ChatMessage, dynamicTools map[string]bool) time.Time {
 	var triggerAt time.Time
 	start := 0

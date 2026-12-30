@@ -340,6 +340,7 @@ func TestForkAgentDefinitionToolPolicy(t *testing.T) {
 		env, err := f.server.buildTurnEnvironment(ctx, generationPrepareInput{Chat: child, Messages: messages})
 		require.NoError(t, err)
 		t.Cleanup(env.Close)
+		requireForkCLIProjection(t, env, nil)
 		return toolNames(env.Tools)
 	}
 

@@ -1,0 +1,34 @@
+{
+  "anthropic": {
+    "properties": {
+      "name": {
+        "description": "The name.",
+        "type": "string"
+      }
+    }
+  },
+  "bedrock": {
+    "properties": {
+      "name": {
+        "description": "The name.",
+        "type": "string"
+      }
+    }
+  },
+  "google": {
+    "properties": {
+      "name": {
+        "description": "The name.",
+        "type": "string"
+      }
+    }
+  },
+  "openai-compat": {
+    "properties": {
+      "name": {
+        "description": "The name.",
+        "type": "string"
+      }
+    }
+  }
+}

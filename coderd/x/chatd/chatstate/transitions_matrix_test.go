@@ -931,6 +931,7 @@ func matrixCases() []transitionCaseSpec {
 		// busy states append to the queue tail.
 		sendMessageQueueCase(chatstate.StateW, chatstate.StateR0, true, 0, queueSeed{}),
 		sendMessageQueueCase(chatstate.StateE0, chatstate.StateR0, true, 0, queueSeed{}),
+		forkHoldMessageCase(),
 		// E1 promotes the queue head and queues the new tail, so
 		// the net queue delta is zero. An edit on the row behind the
 		// head makes that row the blocked head of the resumed turn.

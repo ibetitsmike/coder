@@ -1,5 +1,10 @@
 import { cn } from "cn";
-import { AlertTriangleIcon, ClipboardPasteIcon, XIcon } from "lucide-react";
+import {
+	AlertTriangleIcon,
+	ClipboardPasteIcon,
+	RotateCwIcon,
+	XIcon,
+} from "lucide-react";
 import { Spinner } from "#/components/Spinner/Spinner";
 import { toast } from "#/components/Toaster/toast";
 import {
@@ -8,12 +13,17 @@ import {
 	TooltipTrigger,
 } from "#/components/Tooltip/Tooltip";
 import { useLatestAbortController } from "../hooks/useLatestAbortController";
-import { isAbortError, isRasterImageMediaType } from "../utils/chatAttachments";
+import {
+	isAbortError,
+	isChatAttachmentFile,
+	isRasterImageMediaType,
+} from "../utils/chatAttachments";
 import {
 	fetchTextAttachmentContent,
 	formatTextAttachmentPreview,
 	getTextAttachmentErrorMessage,
 } from "../utils/fetchTextAttachment";
+import type { ForkUploadState } from "../utils/forkStoredFiles";
 
 export type UploadState = {
 	// "processing" covers any pre-upload client work (e.g. resize),
@@ -23,6 +33,7 @@ export type UploadState = {
 	fileId?: string;
 	error?: string;
 	draftWarning?: string;
+	fork?: ForkUploadState;
 };
 
 export const isUploadInProgress = (state: UploadState | undefined): boolean =>
@@ -51,6 +62,7 @@ export const ImageThumbnail: React.FC<{
 export const AttachmentPreview: React.FC<{
 	attachments: readonly File[];
 	onRemove: (attachment: number | File) => void;
+	onRetry?: (file: File) => void;
 	uploadStates?: Map<File, UploadState>;
 	previewUrls?: Map<File, string>;
 	onPreview: (url: string) => void;
@@ -60,6 +72,7 @@ export const AttachmentPreview: React.FC<{
 }> = ({
 	attachments,
 	onRemove,
+	onRetry,
 	uploadStates,
 	previewUrls,
 	onPreview,
@@ -122,6 +135,12 @@ export const AttachmentPreview: React.FC<{
 		),
 	);
 
+	const storedFileNames = attachments
+		.filter(
+			(file) => uploadStates?.get(file)?.fork?.storedFileSize !== undefined,
+		)
+		.map((file) => file.name);
+
 	return (
 		<div className="border-b border-border/50">
 			<div className="flex gap-2 overflow-x-auto px-3 py-2">
@@ -131,8 +150,11 @@ export const AttachmentPreview: React.FC<{
 					const textContent = textContents?.get(file);
 					const textFileId =
 						uploadState?.status === "uploaded" ? uploadState.fileId : undefined;
+					const isStored = uploadState?.fork?.storedFileSize !== undefined;
+					const progress = uploadState?.fork?.progress;
 					const hasTextAttachment =
 						file.type === "text/plain" &&
+						!isStored &&
 						(textContent !== undefined || textFileId !== undefined);
 					return (
 						<div
@@ -142,7 +164,10 @@ export const AttachmentPreview: React.FC<{
 							// Not `group-focus-within`, which slows WebKit focus changes.
 							className="relative [--actions-opacity:0] [--actions-pointer-events:none] hover:[--actions-opacity:1] hover:[--actions-pointer-events:auto] focus-within:[--actions-opacity:1] focus-within:[--actions-pointer-events:auto] [@media(hover:none)]:[--actions-opacity:1] [@media(hover:none)]:[--actions-pointer-events:auto]"
 						>
-							{isRasterImageMediaType(file.type) && previewUrl ? (
+							{isRasterImageMediaType(file.type) &&
+							isChatAttachmentFile(file) &&
+							!isStored &&
+							previewUrl ? (
 								<button
 									type="button"
 									className="bg-transparent p-0 cursor-pointer transition-opacity hover:opacity-80"
@@ -194,7 +219,18 @@ export const AttachmentPreview: React.FC<{
 								uploadState?.status === "processing" ||
 								uploadState?.status === "uploading") && (
 								<div className="absolute inset-0 flex items-center justify-center rounded-md bg-overlay">
-									<Spinner className="size-5 text-white" loading />
+									{progress === undefined || progress >= 100 ? (
+										<Spinner className="size-5 text-white" loading />
+									) : (
+										<span
+											role="progressbar"
+											aria-label={`Uploading ${file.name}`}
+											aria-valuenow={progress}
+											className="text-xs text-white tabular-nums"
+										>
+											{progress}%
+										</span>
+									)}
 								</div>
 							)}
 							{uploadState?.status === "error" && (
@@ -215,6 +251,16 @@ export const AttachmentPreview: React.FC<{
 									</TooltipContent>
 								</Tooltip>
 							)}
+							{uploadState?.fork?.canRetry && onRetry && (
+								<button
+									type="button"
+									onClick={() => onRetry(file)}
+									className="absolute -bottom-2 -left-2 flex size-6 cursor-pointer items-center justify-center rounded-full bg-surface-primary text-content-secondary shadow-xs hover:bg-surface-secondary hover:text-content-primary"
+									aria-label={`Retry upload of ${file.name}`}
+								>
+									<RotateCwIcon aria-hidden="true" className="size-3.5" />
+								</button>
+							)}
 							<button
 								type="button"
 								onClick={() => onRemove(file)}
@@ -227,6 +273,12 @@ export const AttachmentPreview: React.FC<{
 					);
 				})}
 			</div>
+			{storedFileNames.length > 0 && (
+				<p className="m-0 px-3 pb-2 text-xs text-content-secondary">
+					The agent saves {storedFileNames.join(", ")} into the workspace when
+					needed.
+				</p>
+			)}
 			{draftWarnings.length > 0 && (
 				<div className="space-y-1 px-3 pb-2 text-xs text-content-warning">
 					{draftWarnings.map((warning) => (

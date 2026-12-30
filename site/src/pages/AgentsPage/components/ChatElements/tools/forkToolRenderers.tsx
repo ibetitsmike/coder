@@ -3,12 +3,14 @@
 
 import type React from "react";
 import type { Experiment } from "#/api/typesGenerated";
+import { ForkBashToolRenderer } from "./ForkBashTool";
 import { ForkChatTranscriptToolRenderer } from "./ForkChatTranscriptTool";
 import {
 	ForkListFamilyChatsToolRenderer,
 	ForkMessageFamilyChatToolRenderer,
 } from "./ForkFamilyMessageTool";
 import { ForkNotifyUserToolRenderer } from "./ForkNotifyUserTool";
+import { ForkRequestWorkspaceToolRenderer } from "./ForkRequestWorkspaceTool";
 import { ForkScheduleWakeupToolRenderer } from "./ForkScheduleWakeupTool";
 import { ForkSearchChatsToolRenderer } from "./ForkSearchChatsTool";
 import { ForkTodoToolRenderer } from "./ForkTodoTool";
@@ -55,6 +57,7 @@ export const createForkToolRenderers = (
 		fallback,
 	);
 	return {
+		bash: (props) => <ForkBashToolRenderer {...props} fallback={fallback} />,
 		todo_write: todoRenderer,
 		todo_read: todoRenderer,
 		search_chats: gate(
@@ -80,6 +83,11 @@ export const createForkToolRenderers = (
 		notify_user: gate(
 			"fork-chat-wakeups",
 			ForkNotifyUserToolRenderer,
+			fallback,
+		),
+		request_workspace: gate(
+			"fork-workspace-reuse",
+			ForkRequestWorkspaceToolRenderer,
 			fallback,
 		),
 		run_workflow: workflowRenderer,

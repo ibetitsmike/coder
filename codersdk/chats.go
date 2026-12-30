@@ -224,6 +224,10 @@ type Chat struct {
 	// custom agent definition name, or the type a root chat started as.
 	// Only set with the fork-agent-definitions experiment.
 	AgentType string `json:"agent_type,omitempty"`
+	// ForkActivity is the work below this chat that is not done. Absent means
+	// not known, as after a failed read and in every watch event: it must not
+	// clear a value that the client has. Zero counts mean that nothing is left.
+	ForkActivity *ForkChatActivity `json:"fork_activity,omitempty"`
 }
 
 // ChatProject groups related chats in an organization.
@@ -779,6 +783,23 @@ type ChatMessagePart struct {
 	// Identifies the workspace whose filesystem holds the uploaded bytes.
 	// References are only readable while the chat stays bound to that workspace.
 	WorkspaceFileWorkspaceID uuid.UUID `json:"workspace_file_workspace_id" format:"uuid" variants:"workspace-file-reference"`
+	// The following fields make a text part a versioned part of the fork, and
+	// its text the plain text fallback. docs/fork/versioned-message-parts.md
+	// describes them.
+
+	// The structured payload kind.
+	Kind ChatPartKind `json:"kind,omitempty" variants:"text?"`
+	// The payload version of the kind, starting at 1.
+	KindVersion int `json:"kind_version,omitempty" variants:"text?"`
+	// The payload of the kind at the version, as raw JSON.
+	Payload json.RawMessage `json:"payload,omitempty" variants:"text?"`
+	// Who the content came from. Only the server sets it.
+	Origin ChatPartOrigin `json:"origin,omitempty" variants:"text?"`
+	// Who may see the part. Empty means shared.
+	Audience ChatPartAudience `json:"audience,omitempty" variants:"text?"`
+	// The size in bytes of a chat file that the model cannot read. Only the
+	// server sets it. The model gets a description of the file.
+	StoredFileSize *int64 `json:"stored_file_size,omitempty" variants:"file?"`
 }
 
 // StripInternal removes internal-only fields that must not be
@@ -944,11 +965,22 @@ type ChatInputPart struct {
 	// as the chat owner when the message is sent.
 	SkillSource ChatSkillSource `json:"skill_source,omitempty"`
 	SkillName   string          `json:"skill_name,omitempty"`
+	// Fork: set only when Type is ChatInputPartTypeInlineComment.
+	InlineComment *ChatInlineCommentPayload `json:"inline_comment,omitempty"`
 }
 
 // SubmitToolResultsRequest is the body for POST /chats/{id}/tool-results.
 type SubmitToolResultsRequest struct {
 	Results []ToolResult `json:"results"`
+	// Fork: AssistantMessageID optionally names the assistant message whose
+	// tool calls the results answer, as the action_required event sends it.
+	// The server refuses the submission with 409 Conflict when that message
+	// is not the last assistant message of the chat, so a late submission
+	// cannot answer a newer step that reuses a provider tool call ID. It must
+	// be positive. When it is absent, the server matches the results by
+	// tool_call_id alone against the last assistant message, and a stale
+	// submission whose IDs repeat on a newer step is still accepted.
+	AssistantMessageID *int64 `json:"assistant_message_id,omitempty"`
 }
 
 // ToolResult is the client's response to a dynamic tool call.
@@ -1000,6 +1032,13 @@ type CreateChatRequest struct {
 	// agent definition. It requires the fork-agent-definitions
 	// experiment.
 	AgentType string `json:"agent_type,omitempty"`
+	// With fork-mcp-availability, leaves these optional MCP servers out of
+	// the turn that this message starts. The chat keeps its selection.
+	ForkSkipMCPServerIDs []uuid.UUID `json:"fork_skip_mcp_server_ids,omitempty" format:"uuid"`
+	// Starts an ACP agent as the first action of the chat. It replaces
+	// `content`, needs a running workspace in `workspace_id`, and requires
+	// the fork-acp-launch and chat-acp-subagents experiments.
+	ACPLaunch *ForkACPLaunch `json:"acp_launch,omitempty"`
 }
 
 // InlineMCPServerRequest declares a streamable HTTP MCP server by value on
@@ -1107,6 +1146,9 @@ type CreateChatMessageRequest struct {
 	// enable, ptr to "": clear.
 	PlanMode        *ChatPlanMode `json:"plan_mode,omitempty"`
 	ReasoningEffort *string       `json:"reasoning_effort,omitempty"`
+	// With fork-mcp-availability, leaves these optional MCP servers out of
+	// the turn that this message starts. The chat keeps its selection.
+	ForkSkipMCPServerIDs []uuid.UUID `json:"fork_skip_mcp_server_ids,omitempty" format:"uuid"`
 }
 
 // EditChatMessageRequest is the request to edit a user message in a chat.
@@ -1120,6 +1162,9 @@ type EditChatMessageRequest struct {
 	// When set, replaces the chat's MCP server selection before the replacement
 	// turn runs. When nil the current selection is preserved.
 	MCPServerIDs *[]uuid.UUID `json:"mcp_server_ids,omitempty" format:"uuid"`
+	// With fork-mcp-availability, leaves these optional MCP servers out of
+	// the turn that this message starts. The chat keeps its selection.
+	ForkSkipMCPServerIDs []uuid.UUID `json:"fork_skip_mcp_server_ids,omitempty" format:"uuid"`
 }
 
 // CreateChatMessageResponse is the response from adding a message to a chat.
@@ -1153,6 +1198,8 @@ type EditChatMessageResponse struct {
 // UploadChatFileResponse is the response from uploading a chat file.
 type UploadChatFileResponse struct {
 	ID uuid.UUID `json:"id" format:"uuid"`
+	// The size in bytes of a file that the model cannot read.
+	StoredFileSize *int64 `json:"stored_file_size,omitempty"`
 }
 
 // ChatFileDownloadURLResponse contains a short-lived URL for downloading a chat file.
@@ -1256,6 +1303,8 @@ type ChatAttachmentFile struct {
 	Data []byte `json:"data,omitempty" swaggertype:"string" format:"byte"`
 	// Omitted, not null, for an inline file.
 	FileID uuid.NullUUID `json:"file_id,omitzero" format:"uuid"`
+	// The size in bytes of a file that the model cannot read.
+	StoredFileSize *int64 `json:"stored_file_size,omitempty"`
 }
 
 // ChatAttachmentsResponse is the payload of
@@ -2226,6 +2275,9 @@ type EditChatQueuedMessageRequest struct {
 	// message returns 409. Ending the edit of a paused chat's head sends
 	// it.
 	Editing *bool `json:"editing,omitempty"`
+	// With fork-mcp-availability, leaves these optional MCP servers out of
+	// the turn that this message starts. The chat keeps its selection.
+	ForkSkipMCPServerIDs []uuid.UUID `json:"fork_skip_mcp_server_ids,omitempty" format:"uuid"`
 }
 
 // ChatStreamMessagePart is a streamed message part update.
@@ -2277,6 +2329,7 @@ var AllChatErrorKinds = []ChatErrorKind{
 	ChatErrorKindContentFilter,
 	ChatErrorKindHookDispatchFailed,
 	ChatErrorKindHookDenied,
+	ChatErrorKindSafetyPause,
 }
 
 // ChatError represents a terminal chat error in persisted chat state or the
@@ -2319,6 +2372,11 @@ type ChatStreamRetry struct {
 // ChatStreamActionRequired is the payload of an action_required stream event.
 type ChatStreamActionRequired struct {
 	ToolCalls []ChatStreamToolCall `json:"tool_calls"`
+	// Fork: AssistantMessageID is the ID of the assistant message whose
+	// calls ToolCalls lists. Send it back as
+	// SubmitToolResultsRequest.AssistantMessageID. It is omitted when
+	// ToolCalls is empty.
+	AssistantMessageID int64 `json:"assistant_message_id,omitempty"`
 }
 
 // ChatStreamToolCall describes a pending dynamic tool call that the client

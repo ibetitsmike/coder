@@ -8,6 +8,7 @@ import {
 	MockChatQueuedMessageUnderEdit,
 } from "#/testHelpers/chatEntities";
 import { MockFamilyMessage } from "#/testHelpers/forkFamilyMessages";
+import { forkEnvelopeThenNote } from "#/testHelpers/forkVersionedParts";
 import {
 	getFirstLinePreview,
 	getQueuedMessageInfo,
@@ -43,6 +44,56 @@ describe("getQueuedMessageInfo", () => {
 			},
 		]);
 	});
+
+	it("keeps user text that looks like a family envelope", () => {
+		const text =
+			'<agent-message from_chat_id="c" from_title="Sender">\nPreamble.\n\nDo it.\n</agent-message>';
+		const result = getQueuedMessageInfo(
+			buildMessage([{ type: "text", text, origin: "user" }]),
+		);
+		expect(result.previewParts).toEqual([
+			{ type: "text", text, origin: "user" },
+		]);
+	});
+
+	it("keeps an envelope lookalike that no agent sent", () => {
+		const parts: ChatQueuedMessage["content"] = [
+			{
+				type: "text",
+				text: '<agent-message from_chat_id="c" from_title="Sender">\nPreamble.\n\nDo it.\n</agent-message>',
+				origin: "user",
+			},
+			{ type: "text", text: "Event data.", origin: "external" },
+		];
+		const result = getQueuedMessageInfo(buildMessage(parts));
+		expect(result.previewParts).toEqual(parts);
+	});
+
+	it.each([
+		["agent parts", "agent", "agent", "Ship it."],
+		["legacy parts", undefined, undefined, "Ship it."],
+		["a user part after an agent part", "agent", "user", undefined],
+		["an agent part after a user part", "user", "agent", undefined],
+		["an agent part after an automation", "automation", "agent", undefined],
+		["a legacy part after an agent part", "agent", undefined, undefined],
+		["an agent part after a legacy part", undefined, "agent", undefined],
+	] as const)(
+		"previews an envelope followed by %s",
+		(_, first, second, body) => {
+			const content = forkEnvelopeThenNote(first, second).content ?? [];
+			const envelope = content[0];
+			if (envelope?.type !== "text") {
+				throw new Error("the fixture must start with a text part");
+			}
+			const result = getQueuedMessageInfo(buildMessage(content));
+			expect(result.previewParts[0]).toEqual({
+				type: "text",
+				text: body ?? envelope.text,
+				origin: first,
+			});
+			expect(result.previewParts).toHaveLength(2);
+		},
+	);
 
 	it("keeps invoked skills in document order", () => {
 		const result = getQueuedMessageInfo(

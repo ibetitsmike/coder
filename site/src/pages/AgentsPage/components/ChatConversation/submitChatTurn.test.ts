@@ -664,4 +664,43 @@ describe("submitChatTurn", () => {
 		);
 		expect(setCachedChatPlanMode).not.toHaveBeenCalled();
 	});
+
+	it.each([
+		undefined,
+		{ kind: "history", id: 1 } as const,
+		{ kind: "queued", id: MockChatQueuedMessage.id } as const,
+	])(
+		"shows the size of a stored file while it sends (%o)",
+		async (editingTarget) => {
+			const store = seededStore([textMessage(1, "user", "first")]);
+			store.setQueuedMessages([MockChatQueuedMessage]);
+			const run = vi.spyOn(store, "runPendingAction");
+			await submitChatTurn(
+				buildParams({
+					store,
+					editingTarget,
+					attachments: [
+						{
+							fileId: "file-1",
+							mediaType: "application/zip",
+							name: "bundle.zip",
+							storedFileSize: 2048,
+						},
+					],
+				}),
+			);
+			expect(run.mock.calls[0][0]).toMatchObject({
+				content: [
+					{ type: "text", text: "hello" },
+					{
+						type: "file",
+						file_id: "file-1",
+						media_type: "application/zip",
+						name: "bundle.zip",
+						stored_file_size: 2048,
+					},
+				],
+			});
+		},
+	);
 });

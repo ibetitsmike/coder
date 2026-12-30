@@ -4,9 +4,16 @@
 
 import { asRecord, findAskUserQuestionResultRecord, parseArgs } from "./utils";
 
+// The nested call journal can store this in place of the flag, so the question
+// counts as secret.
+const REDACTED_FLAG = "[REDACTED]";
+
 const holdsSecret = (questions: unknown): boolean =>
 	Array.isArray(questions) &&
-	questions.some((question) => asRecord(question)?.secret === true);
+	questions.some((question) => {
+		const secret = asRecord(question)?.secret;
+		return secret === true || secret === REDACTED_FLAG;
+	});
 
 /**
  * Reports whether an ask_user_question call holds a secret question. The

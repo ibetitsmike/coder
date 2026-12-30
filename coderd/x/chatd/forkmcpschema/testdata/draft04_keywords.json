@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "id": "https://example.com/secret-token/tool.json",
+  "type": "object",
+  "properties": {
+    "limit": {"type": "integer", "minimum": 0, "exclusiveMinimum": true, "maximum": 100, "exclusiveMaximum": false},
+    "ratio": {"type": "number", "exclusiveMaximum": true},
+    "mode": {"id": "#mode", "type": "string", "const": "fast"},
+    "tags": {"type": "array", "contains": {"type": "string"}, "propertyNames": {"maxLength": 1}},
+    "flag": {"if": {"type": "string"}, "then": {"maxLength": 1}}
+  }
+}

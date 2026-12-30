@@ -94,6 +94,7 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
 					>
 						<Input
 							id={`${formId}-display-name`}
+							data-fork-dashboard-guide="mcp-server-display-name"
 							className="placeholder:text-content-disabled shadow-none"
 							value={form.values.displayName}
 							onChange={(event) => {

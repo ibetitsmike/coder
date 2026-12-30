@@ -35,8 +35,20 @@ const (
 	wakeupReasonArchived = "archived"
 )
 
-// startForkLoops starts the worker loops of fork experiments.
+// startForkLoops starts the worker loops of fork features.
 func (w *chatWorker) startForkLoops(ctx context.Context) {
+	sweepInterval := w.opts.ForkJournalSweepInterval
+	if sweepInterval <= 0 {
+		sweepInterval = forkCLIJournalSweepInterval
+	}
+	w.wg.Go(func() {
+		runForkCLIJournalSweep(ctx, w.opts.Store, w.opts.Clock, w.opts.Logger, sweepInterval)
+	})
+	if w.server.experiments.Enabled(codersdk.ExperimentForkChatRecall) {
+		w.wg.Go(func() {
+			w.server.runRecallIndexer(ctx, w.opts.Store, w.opts.Clock)
+		})
+	}
 	if !w.server.experiments.Enabled(codersdk.ExperimentForkChatWakeups) {
 		return
 	}
@@ -85,7 +97,8 @@ func (p *Server) deliverWakeup(ctx context.Context, fdb forkdb.Store, wakeup for
 		return p.finishWakeup(ctx, chat, wakeup, now, wakeupFinish{status: forkdb.ChatWakeupStatusCompleted, reason: "expired"})
 	case chat.Status == database.ChatStatusRunning,
 		chat.Status == database.ChatStatusInterrupting,
-		chat.Status == database.ChatStatusRequiresAction:
+		chat.Status == database.ChatStatusRequiresAction,
+		p.safetyPaused(chat):
 		p.logger.Debug(ctx, "chat wake-up waits for a busy chat",
 			slog.F("wakeup_id", wakeup.ID),
 			slog.F("chat_id", chat.ID),
@@ -197,7 +210,11 @@ func wakeupRunKey(wakeup forkdb.ChatWakeup) string {
 // event must not have changed. Its run only counts against the caps: the
 // watch row keeps it from being delivered twice.
 type wakeupDelivery struct {
+	// text is the prompt the wake-up was scheduled with, and event what
+	// the server reports happened, if anything. forkWakeupContent makes
+	// the message of them.
 	text         string
+	event        string
 	runKey       string
 	finish       func(admittedAt time.Time) wakeupFinish
 	watch        *forkdb.ChatWakeupWatch
@@ -225,9 +242,10 @@ func (p *Server) sendWakeupPrompt(ctx context.Context, chat database.Chat, wakeu
 	// The finish of the admitted attempt, which commits with the message.
 	var finish wakeupFinish
 	_, err = p.SendMessage(ownerCtx, SendMessageOptions{
-		ChatID:    chat.ID,
-		CreatedBy: chat.OwnerID,
-		Content:   []codersdk.ChatMessagePart{codersdk.ChatMessageText(delivery.text)},
+		ChatID:     chat.ID,
+		CreatedBy:  chat.OwnerID,
+		Content:    p.forkWakeupContent(forkWakeupOrigin(wakeup), delivery),
+		forkOrigin: forkWakeupOrigin(wakeup),
 		// Queue admits the message on an idle chat; forkAdmit rejects a
 		// send that would queue.
 		BusyBehavior: SendMessageBusyBehaviorQueue,

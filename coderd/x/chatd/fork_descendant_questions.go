@@ -47,17 +47,23 @@ func (p *Server) descendantQuestionsEnabled(chat database.Chat) bool {
 }
 
 // forkStopAfterTools returns stop plus ask_user_question when chat asks
-// descendant questions, so the call ends the turn.
+// descendant questions, or request_workspace when chat has it, so the call
+// ends the turn.
 func (p *Server) forkStopAfterTools(stop map[string]struct{}, chat database.Chat) map[string]struct{} {
 	stop = forkStopAfterWorkflowReport(stop, chat)
-	if !p.descendantQuestionsEnabled(chat) {
+	name := askUserQuestionToolName
+	switch {
+	case p.descendantQuestionsEnabled(chat):
+	case p.workspaceReuseEnabled(chat):
+		name = requestWorkspaceToolName
+	default:
 		return stop
 	}
 	stop = maps.Clone(stop)
 	if stop == nil {
 		stop = map[string]struct{}{}
 	}
-	stop[askUserQuestionToolName] = struct{}{}
+	stop[name] = struct{}{}
 	return stop
 }
 
@@ -67,6 +73,9 @@ type descendantQuestionTool struct {
 	fantasy.AgentTool
 	server *Server
 	chat   database.Chat
+	// bash marks a turn that runs commands through bash, so the secret
+	// answer text names bash where it would name execute.
+	bash bool
 }
 
 func (p *Server) newDescendantQuestionTool(chat database.Chat) descendantQuestionTool {
@@ -84,6 +93,14 @@ func (t descendantQuestionTool) secretAllowed() bool {
 	return !t.chat.Mode.Valid || t.chat.Mode.ChatMode != database.ChatModeComputerUse
 }
 
+// secretInputToolList names the tools that take a secret answer.
+func (t descendantQuestionTool) secretInputToolList() string {
+	if t.bash {
+		return forkCLIBashToolName + ", write_file or edit_files"
+	}
+	return "execute, write_file or edit_files"
+}
+
 func (t descendantQuestionTool) Info() fantasy.ToolInfo {
 	info := t.AgentTool.Info()
 	info.Description = "Ask the user one or more structured questions. The user sees them in the root chat of this chat's family. " +
@@ -95,7 +112,7 @@ func (t descendantQuestionTool) Info() fantasy.ToolInfo {
 		return info
 	}
 	info.Description += " To ask for a value you must not see, such as a token or a password, send one question with secret true and no options. " +
-		"The answer never reaches you: write " + secretPlaceholder("<this call's ID>") + " in execute, write_file or edit_files input where the value belongs. " +
+		"The answer never reaches you: write " + secretPlaceholder("<this call's ID>") + " in " + t.secretInputToolList() + " input where the value belongs. " +
 		"Those tools get the value, and tool output shows the placeholder instead of it."
 	questions, _ := info.Parameters["questions"].(map[string]any)
 	items, _ := questions["items"].(map[string]any)
@@ -182,7 +199,7 @@ func (t descendantQuestionTool) runSecretQuestion(ctx context.Context, call fant
 	return toolJSONResponse(map[string]any{
 		"questions": json.RawMessage(questions),
 		"status": "The question is shown to the user. Your turn ends now; your next user message says when the user answered. " +
-			"Write " + secretPlaceholder(call.ID) + " where the value belongs in execute, write_file or edit_files input.",
+			"Write " + secretPlaceholder(call.ID) + " where the value belongs in " + t.secretInputToolList() + " input.",
 	}), true
 }
 

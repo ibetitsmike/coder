@@ -94,6 +94,7 @@ func (*OpenAI) PassthroughRoutes() []string {
 		// but without non trailing slash route requests to `/v1/conversations` are going to catch all
 		"/conversations",
 		"/conversations/",
+		"/embeddings", // fork: the chat recall index embeds excerpts with it.
 		"/models",
 		"/models/",
 		"/responses/", // Forwards other responses API endpoints, eg: https://platform.openai.com/docs/api-reference/responses/get

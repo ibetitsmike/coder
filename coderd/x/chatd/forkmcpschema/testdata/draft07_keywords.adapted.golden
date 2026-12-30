@@ -1,0 +1,170 @@
+{
+  "anthropic": {
+    "properties": {
+      "billing": {
+        "dependentRequired": {
+          "card": [
+            "address"
+          ]
+        },
+        "dependentSchemas": {
+          "address": {
+            "properties": {
+              "country": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "card": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "limit": {
+        "maximum": 100,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "point": {
+        "items": false,
+        "prefixItems": [
+          {
+            "description": "A coordinate in degrees.",
+            "type": "number"
+          },
+          {
+            "description": "A coordinate in degrees.",
+            "type": "number"
+          }
+        ],
+        "type": "array"
+      }
+    }
+  },
+  "bedrock": {
+    "properties": {
+      "billing": {
+        "dependentRequired": {
+          "card": [
+            "address"
+          ]
+        },
+        "dependentSchemas": {
+          "address": {
+            "properties": {
+              "country": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "card": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "limit": {
+        "maximum": 100,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "point": {
+        "items": false,
+        "prefixItems": [
+          {
+            "description": "A coordinate in degrees.",
+            "type": "number"
+          },
+          {
+            "description": "A coordinate in degrees.",
+            "type": "number"
+          }
+        ],
+        "type": "array"
+      }
+    }
+  },
+  "google": {
+    "properties": {
+      "billing": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "card": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "limit": {
+        "maximum": 100,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "point": {
+        "items": {},
+        "type": "array"
+      }
+    }
+  },
+  "openai-compat": {
+    "properties": {
+      "billing": {
+        "dependentRequired": {
+          "card": [
+            "address"
+          ]
+        },
+        "dependentSchemas": {
+          "address": {
+            "properties": {
+              "country": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "card": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "limit": {
+        "maximum": 100,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "point": {
+        "items": false,
+        "prefixItems": [
+          {
+            "description": "A coordinate in degrees.",
+            "type": "number"
+          },
+          {
+            "description": "A coordinate in degrees.",
+            "type": "number"
+          }
+        ],
+        "type": "array"
+      }
+    }
+  }
+}

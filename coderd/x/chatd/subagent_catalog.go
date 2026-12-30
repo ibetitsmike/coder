@@ -59,7 +59,7 @@ func allSubagentDefinitions() []subagentDefinition {
 		{
 			id:          subagentTypeGeneral,
 			description: "substantial delegated research, analysis, reasoning, review, planning support, and implementation",
-			buildOptions: func(ctx context.Context, p *Server, parent database.Chat, _ database.Chat, _ uuid.UUID, explicitModelConfigID *uuid.UUID, _ string) (childSubagentChatOptions, error) {
+			buildOptions: func(ctx context.Context, p *Server, parent database.Chat, turnParent database.Chat, currentModelConfigID uuid.UUID, explicitModelConfigID *uuid.UUID, _ string) (childSubagentChatOptions, error) {
 				if explicitModelConfigID != nil {
 					return childSubagentChatOptions{modelConfigIDOverride: explicitModelConfigID}, nil
 				}
@@ -72,7 +72,9 @@ func allSubagentDefinitions() []subagentDefinition {
 				if err != nil {
 					return childSubagentChatOptions{}, err
 				}
-				options := childSubagentChatOptions{}
+				// Fork: fork_child_defaults.go, the turn's model and effort
+				// when no override resolves.
+				options := p.forkChildTurnDefaults(turnParent, currentModelConfigID)
 				if modelConfigID != uuid.Nil {
 					options.modelConfigIDOverride = &modelConfigID
 					options.reasoningEffortOverride = reasoningEffort
@@ -101,7 +103,9 @@ func allSubagentDefinitions() []subagentDefinition {
 					if resolvedModelConfigID != uuid.Nil {
 						modelConfigID = resolvedModelConfigID
 					}
-					reasoningEffort = resolvedReasoningEffort
+					// Fork: fork_child_defaults.go, the turn's effort when no
+					// model override resolves.
+					reasoningEffort = p.forkExploreTurnEffort(turnParent, resolvedModelConfigID, resolvedReasoningEffort)
 				}
 				inheritedMCPServerIDs, err := p.resolveExploreToolSnapshot(
 					ctx,
@@ -144,7 +148,7 @@ func allSubagentDefinitions() []subagentDefinition {
 					return childSubagentChatOptions{}, err
 				}
 				if reason != "" {
-					return childSubagentChatOptions{}, xerrors.New(reason)
+					return childSubagentChatOptions{}, forkSpawnFailure(spawnInvalidArgument, "type", nil, xerrors.New(reason))
 				}
 				return childSubagentChatOptions{
 					chatMode: database.NullChatMode{
@@ -238,27 +242,27 @@ func resolveSubagentDefinition(
 		if err != nil {
 			return subagentDefinition{}, err
 		}
-		return subagentDefinition{}, xerrors.Errorf(
+		return subagentDefinition{}, forkSpawnFailure(spawnInvalidArgument, "type", nil, xerrors.Errorf(
 			"type must be one of: %s",
 			strings.Join(ids, ", "),
-		)
+		))
 	}
 	reason, err := def.unavailableReasonText(ctx, p, currentChat)
 	if err != nil {
 		return subagentDefinition{}, err
 	}
 	if reason != "" {
-		return subagentDefinition{}, xerrors.New(reason)
+		return subagentDefinition{}, forkSpawnFailure(spawnInvalidArgument, "type", nil, xerrors.New(reason))
 	}
 	return def, nil
 }
 
 func validateSubagentSpawnParent(currentChat database.Chat) error {
 	if currentChat.ParentChatID.Valid {
-		return xerrors.New("delegated chats cannot create child subagents")
+		return forkSpawnFailure(spawnPolicyDenied, "", nil, xerrors.New("delegated chats cannot create child subagents"))
 	}
 	if isExploreSubagentMode(currentChat.Mode) {
-		return xerrors.New("explore chats cannot create child subagents")
+		return forkSpawnFailure(spawnPolicyDenied, "", nil, xerrors.New("explore chats cannot create child subagents"))
 	}
 	return nil
 }

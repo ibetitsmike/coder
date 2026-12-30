@@ -1,0 +1,59 @@
+{
+  "resolved": {
+    "properties": {
+      "assignees": {
+        "items": {
+          "description": "A user account.",
+          "properties": {
+            "login": {
+              "pattern": "^[a-z0-9-]+$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "login"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "owner": {
+        "description": "The owner of the issue.",
+        "properties": {
+          "login": {
+            "pattern": "^[a-z0-9-]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "login"
+        ],
+        "type": "object"
+      },
+      "path~name": {
+        "format": "uri",
+        "type": "string"
+      },
+      "priority": {
+        "allOf": [
+          {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "type": "string"
+          }
+        ],
+        "enum": [
+          "low",
+          "high"
+        ]
+      }
+    },
+    "required": [
+      "owner"
+    ],
+    "type": "object"
+  }
+}

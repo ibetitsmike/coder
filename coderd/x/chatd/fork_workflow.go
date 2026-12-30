@@ -520,6 +520,7 @@ func (p *Server) startWorkflowRun(
 		if run.parent.ID != chat.ID {
 			return nil, xerrors.New("the run belongs to another chat")
 		}
+		forkCLIAssociate(ctx, forkCLIAssociationWorkflowRun, runID.String())
 		return run, nil
 	}
 	// The journal decides between a resume and a fresh start. A row exists
@@ -535,6 +536,7 @@ func (p *Server) startWorkflowRun(
 		if row.ChatID != chat.ID {
 			return nil, xerrors.New("the run belongs to another chat")
 		}
+		forkCLIAssociate(ctx, forkCLIAssociationWorkflowRun, runID.String())
 		return p.resumeWorkflowRun(ctx, chat, row)
 	}
 	// Only a fresh run reads new args, so the cap sits after the journal
@@ -610,6 +612,9 @@ func (p *Server) startWorkflowRun(
 		p.workflows.remove(runID)
 		return nil, xerrors.Errorf("journal the workflow run: %w", err)
 	}
+	// A lost run_workflow call reruns under the same call ID and finds
+	// this run in the journal, so the row records it as soon as it exists.
+	forkCLIAssociate(ctx, forkCLIAssociationWorkflowRun, runID.String())
 	// The run outlives the tool call. A fresh context drops the tool call
 	// ID: the workspace agent answers a repeated ID with a saved response.
 	// The run does the same chatd work as spawn_agent and wait_agent, which
@@ -791,11 +796,12 @@ func (r *workflowRun) notify(ctx context.Context) {
 	r.mu.Unlock()
 	text := fmt.Sprintf("Workflow run %s ended with status %q. Call %s with run_id %q to read the result.",
 		r.id, status, awaitWorkflowToolName, r.id.String())
-	sent, err := r.p.SendMessage(ctx, SendMessageOptions{
+	sent, err := r.p.SendMessage(r.p.forkKeepingMCPSkips(ctx), SendMessageOptions{
 		ChatID:       r.parent.ID,
 		CreatedBy:    r.parent.OwnerID,
 		Content:      []codersdk.ChatMessagePart{codersdk.ChatMessageText(text)},
 		BusyBehavior: SendMessageBusyBehaviorQueue, // an idle parent starts a new turn
+		forkOrigin:   codersdk.ChatPartOriginExternal,
 	})
 	if err != nil {
 		r.p.logger.Warn(ctx, "send workflow end message",
@@ -1384,7 +1390,7 @@ func (r *workflowRun) waitStep(ctx context.Context, step *workflowStep) error {
 			continue
 		}
 		if statusErr, ok := errors.AsType[*subagentStatusError](err); ok {
-			r.failStep(ctx, step, "the child chat failed: "+statusErr.reason)
+			r.failStep(ctx, step, "the child chat failed: "+r.p.stepFailureReason(statusErr))
 			return nil
 		}
 		if err != nil {

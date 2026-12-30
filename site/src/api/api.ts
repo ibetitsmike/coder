@@ -19,7 +19,11 @@
  *
  * For example, `utils/delay` must be imported using `../utils/delay` instead.
  */
-import globalAxios, { type AxiosInstance, isAxiosError } from "axios";
+import globalAxios, {
+	type AxiosInstance,
+	type AxiosRequestConfig,
+	isAxiosError,
+} from "axios";
 import type dayjs from "dayjs";
 import userAgentParser from "ua-parser-js";
 import { delay } from "../utils/delay";
@@ -3349,11 +3353,13 @@ class ExperimentalApiMethods {
 	uploadChatFile = async (
 		file: File,
 		organizationId: string,
+		config?: Pick<AxiosRequestConfig, "signal" | "onUploadProgress">,
 	): Promise<TypesGen.UploadChatFileResponse> => {
 		const response = await this.axios.post(
 			`/api/v2/chats/files?organization=${encodeURIComponent(organizationId)}`,
 			file,
 			{
+				...config,
 				headers: chatFileUploadHeaders(file),
 			},
 		);

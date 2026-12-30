@@ -20,7 +20,9 @@ import { ExecuteTool as ExecuteToolComponent } from "./ExecuteTool";
 import { type FindToolsMatch, FindToolsTool } from "./FindToolsTool";
 import { withForkContextWindow } from "./ForkContextWindowDivider";
 import { hasSecretQuestion } from "./forkSecretQuestions";
+import { getForkSubagentChatId } from "./forkSpawnFailure";
 import { createForkToolRenderers } from "./forkToolRenderers";
+import { useForkExperiment } from "./forkToolUtils";
 import { ListAgentsTool } from "./ListAgentsTool";
 import { ListSubagentModelsTool } from "./ListSubagentModelsTool";
 import { ListTemplatesTool } from "./ListTemplatesTool";
@@ -33,7 +35,6 @@ import { ReadTemplateTool } from "./ReadTemplateTool";
 import { SubagentTool } from "./SubagentTool";
 import {
 	getProvidedSubagentTitle,
-	getSubagentChatId,
 	getSubagentDescriptor,
 	isSubagentToolName,
 	type SubagentVariant,
@@ -470,10 +471,16 @@ const SubagentRenderer: React.FC<ToolRendererProps> = ({
 }) => {
 	const parsedArgs = parseArgs(args);
 	const rec = asRecord(result);
-	const chatId = getSubagentChatId({
-		args: parsedArgs ?? args,
-		result: rec ?? result,
-	});
+	const chatId = getForkSubagentChatId(
+		{
+			name,
+			status,
+			isError,
+			args: parsedArgs ?? args,
+			result: rec ?? result,
+		},
+		useForkExperiment("fork-spawn-failures"),
+	);
 	const inferredVariant = chatId ? subagentVariants.get(chatId) : undefined;
 	const descriptor = getSubagentDescriptor({
 		name,
@@ -1211,7 +1218,8 @@ export const Tool = memo(
 		const Renderer = isSubagentToolName(name)
 			? SubagentRenderer
 			: (toolRenderers[name] ?? GenericToolRenderer);
-		const isShellTool = name === "execute" || name === "process_output";
+		const isShellTool =
+			name === "execute" || name === "bash" || name === "process_output";
 		if (!shouldRenderTool({ name, status, args, result })) {
 			return null;
 		}

@@ -20,6 +20,7 @@ import { getWorkspaceAgents } from "#/utils/workspace";
 import { useChatDraftAttachments } from "../hooks/useChatDraftAttachments";
 import { chatWidthClass, useChatFullWidth } from "../hooks/useChatFullWidth";
 import { useFileAttachments } from "../hooks/useFileAttachments";
+import { useForkStoredFiles } from "../hooks/useForkStoredFiles";
 import {
 	isWorkspaceUploadInProgress,
 	useWorkspaceFileUploads,
@@ -30,6 +31,8 @@ import {
 	isWorkspaceFileReferencePart,
 } from "../utils/chatAttachments";
 import { resolveChatCompactionThreshold } from "../utils/compactionTriggers";
+import { getSafetyPause } from "../utils/forkSafetyPause";
+import { storedUpload } from "../utils/forkStoredFiles";
 import {
 	getProviderForModelOption,
 	providerInfoByIDFromDescriptors,
@@ -62,6 +65,7 @@ import {
 	useChatSelector,
 	type useChatStore,
 } from "./ChatConversation/chatStore";
+import { withNestedTools } from "./ChatConversation/forkNestedTools";
 import {
 	LiveStreamTailContent,
 	TerminalStatusRow,
@@ -70,16 +74,14 @@ import {
 	deriveLiveStatus,
 	showsStreamOutput,
 } from "./ChatConversation/liveStatusModel";
-import {
-	buildSubagentMaps,
-	getPendingToolCallIDs,
-	parseMessagesWithMergedTools,
-} from "./ChatConversation/messageParsing";
+import { buildSubagentMaps } from "./ChatConversation/messageParsing";
 import {
 	buildStreamTools,
 	excludeDurableCallResults,
 } from "./ChatConversation/streamState";
 import type { EditingTarget } from "./ChatConversation/types";
+import { useForkStableMap } from "./ChatConversation/useForkStableMap";
+import { useForkTranscript } from "./ChatConversation/useForkTranscript";
 import { useOnRenderProfiler } from "./ChatConversation/useOnRenderProfiler";
 import {
 	ACPContext,
@@ -87,10 +89,14 @@ import {
 } from "./ChatElements/tools/ACPContext";
 import { isAsyncAnswerPrompt } from "./ChatElements/tools/asyncAnswer";
 import { parseFamilyMessage } from "./ChatElements/tools/forkFamilyMessage";
+import { useForkExperiment } from "./ChatElements/tools/forkToolUtils";
 import type { SkillMetadata } from "./ChatMessageInput/SkillsTriggerMenu";
 import { ChatMessageScroller } from "./ChatMessageScroller";
 import type { AttachedWorkspaceInfo } from "./ChatToolBadges";
 import { ForkDescendantQuestionDock } from "./ForkDescendantQuestionDock";
+import { ForkNestedCallsAlert } from "./ForkNestedCallsAlert";
+import { ForkSafetyPauseRow } from "./ForkSafetyPauseCard";
+import { ForkWorkspaceRequestDock } from "./ForkWorkspaceRequestDock";
 import { ReadOnlyChatComposer } from "./ReadOnlyChatComposer";
 import { getWorkspaceOptionsWithLinkedWorkspace } from "./workspaceOptions";
 
@@ -146,8 +152,9 @@ type ChatPageTimelineProps = {
 	urlTransform: UrlTransform;
 	mcpServers: readonly TypesGen.MCPServerConfig[];
 	footer?: React.ReactNode;
-	/** Fork: the chat whose descendant questions ForkDescendantQuestionDock shows. */
-	chat?: Pick<TypesGen.Chat, "id" | "parent_chat_id">;
+	/** Fork: the chat of the fork docks and of the safety pause. */
+	chat?: Pick<TypesGen.Chat, "id" | "parent_chat_id"> &
+		Partial<Pick<TypesGen.Chat, "archived" | "labels" | "last_error">>;
 };
 
 export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
@@ -205,31 +212,43 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 		isAwaitingFirstStreamChunk,
 		chatStatus,
 	});
+	const safetyPause =
+		chat && getSafetyPause(liveStatus, chatStatus, chat.last_error);
 	const streamTools = buildStreamTools(
 		liveStreamState?.toolCalls,
 		liveStreamState?.toolResults,
 	);
 
 	const messages = useChatMessages(store);
-	const pendingToolCallIDs = getPendingToolCallIDs(messages, chatStatus);
-	const parsedMessages = parseMessagesWithMergedTools(messages, {
-		pendingToolCallIDs,
+	const { parsedMessages, ...forkNestedCalls } = useForkTranscript({
+		chatId: chat?.id,
+		chatStatus,
+		messages,
 		liveToolResults: streamState?.toolResults,
+		mcpServers,
 	});
 
-	const { titles: subagentTitles, variants: subagentVariants } =
-		buildSubagentMaps(parsedMessages);
+	const forkSpawnFailures = useForkExperiment("fork-spawn-failures");
+	const { titles, variants } = buildSubagentMaps(parsedMessages, {
+		forkSpawnFailures,
+	});
+	const subagentTitles = useForkStableMap(titles);
+	const subagentVariants = useForkStableMap(variants);
 	const acpSessions = buildACPSessionDescriptors([
-		...parsedMessages.flatMap(({ parsed }) => parsed.tools),
+		...parsedMessages.flatMap(({ parsed }) => withNestedTools(parsed.tools)),
 		...streamTools,
 	]);
 	const onRenderProfiler = useOnRenderProfiler();
 
-	const askUserQuestionState = deriveAskUserQuestionState(
+	const questionState = deriveAskUserQuestionState(
 		parsedMessages,
 		showsStreamOutput(liveStatus) ? streamTools : [],
 		undeliveredQueuedMessages,
 	);
+	const askUserQuestionState = {
+		...questionState,
+		responseTextByTool: useForkStableMap(questionState.responseTextByTool),
+	};
 	const dockedQuestion = isReadOnly
 		? undefined
 		: askUserQuestionState.openAsyncQuestion;
@@ -280,7 +299,24 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 							queuedAnswerText === undefined ? dockedQuestion : undefined
 						}
 					/>
-					<TerminalStatusRow liveStatus={liveStatus} />
+					{safetyPause !== liveStatus && (
+						<TerminalStatusRow liveStatus={liveStatus} />
+					)}
+					{chat && safetyPause && (
+						<ForkSafetyPauseRow
+							chat={chat}
+							pause={safetyPause}
+							pausedAt={messages.at(-1)?.created_at}
+							queuedMessages={undeliveredQueuedMessages}
+							isReadOnly={isReadOnly}
+							// As for a question, a history edit would delete the message.
+							onSend={
+								typeof editingMessageId === "number"
+									? undefined
+									: onSendAskUserQuestionResponse
+							}
+						/>
+					)}
 				</ChatMessageScroller>
 				{/* The empty state sits outside the scroller content, which holds
 			    transcript rows only. */}
@@ -295,6 +331,26 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 						{footer}
 					</div>
 				</div>
+				{forkNestedCalls.hasFailed && (
+					<ForkNestedCallsAlert
+						error={forkNestedCalls.error}
+						isRetrying={forkNestedCalls.isRetrying}
+						onRetry={forkNestedCalls.onRetry}
+					/>
+				)}
+				{chat && (
+					<ForkWorkspaceRequestDock
+						chat={chat}
+						chatStatus={chatStatus}
+						isReadOnly={isReadOnly}
+						// As for the question below, a history edit would delete the
+						// answer, and an approval would keep its workspace.
+						canAnswer={
+							onSendAskUserQuestionResponse !== undefined &&
+							typeof editingMessageId !== "number"
+						}
+					/>
+				)}
 				{dockedQuestion && (
 					<AskUserQuestionDock
 						question={dockedQuestion}
@@ -326,6 +382,8 @@ export const ChatPageTimeline: React.FC<ChatPageTimelineProps> = ({
 export type PendingAttachment = {
 	fileId: string;
 	mediaType: string;
+	name?: string;
+	storedFileSize?: number;
 };
 
 export type PendingWorkspaceUpload = {
@@ -343,6 +401,8 @@ export type SendChatMessageOptions = {
 	attachments?: readonly PendingAttachment[];
 	workspaceUploads?: readonly PendingWorkspaceUpload[];
 	busyBehavior?: TypesGen.ChatBusyBehavior;
+	/** Fork #604: optional MCP servers to leave out of the turn. */
+	forkSkipMCPServerIds?: readonly string[];
 };
 
 // Converts the edited message's workspace file references uploaded to
@@ -560,8 +620,10 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 			onSuccess: () => toast.success("Context refreshed."),
 			onError: () => toast.error("Failed to refresh context."),
 		});
+	const storedFiles = useForkStoredFiles();
 	const composeAttachments = useChatDraftAttachments(organizationId, chatId, {
 		provider: getProviderForModelOption(modelOptions, selectedModel),
+		storedFiles,
 	});
 	// Scope on the chat's bound workspace ID (known with the chat
 	// record) rather than the async-loaded workspace object, so a
@@ -582,6 +644,7 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 	} | null>(null);
 	const editAttachments = useFileAttachments(organizationId, {
 		provider: getProviderForModelOption(modelOptions, selectedModel),
+		storedFiles,
 	});
 	const {
 		setAttachments: setEditAttachments,
@@ -589,6 +652,7 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 		setUploadStates: setEditUploadStates,
 		resetAttachments: resetEditAttachments,
 	} = editAttachments;
+	const keepsStoredFiles = storedFiles !== undefined;
 	const isEditing = editingTarget !== null;
 	const wasEditingRef = useRef(isEditing);
 	const modeAttachments = isEditing ? editAttachments : composeAttachments;
@@ -599,6 +663,7 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 		previewUrls,
 		handleAttach,
 		handleRemoveAttachment,
+		startUpload,
 	} = modeAttachments;
 
 	// Edit attachments are scoped to the chat being edited, not the compose
@@ -630,14 +695,19 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 			return;
 		}
 		const fileBlocks = editingFileBlocks.filter(
-			(b): b is TypesGen.ChatFilePart => b.type === "file",
+			(b): b is TypesGen.ChatFilePart =>
+				b.type === "file" &&
+				// Fork: the server refuses one while the experiment is off.
+				(keepsStoredFiles || b.stored_file_size === undefined),
 		);
 		const files = fileBlocks.map((block, i) => {
 			const mt = block.media_type;
 			const ext = mt === "text/plain" ? "txt" : (mt.split("/")[1] ?? "png");
+			const name =
+				block.stored_file_size === undefined ? undefined : block.name;
 			// Empty File used as a Map key only, its content is never
 			// read because the existing file_id is reused at send time.
-			return new File([], `attachment-${i}.${ext}`, { type: mt });
+			return new File([], name ?? `attachment-${i}.${ext}`, { type: mt });
 		});
 		setEditAttachments(files);
 		setEditPreviewUrls(
@@ -652,12 +722,14 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 				newUploadStates.set(file, {
 					status: "uploaded",
 					fileId: block.file_id,
+					...storedUpload(block.stored_file_size),
 				});
 			}
 		}
 		setEditUploadStates(newUploadStates);
 	}, [
 		isEditing,
+		keepsStoredFiles,
 		editingFileBlocks,
 		setEditAttachments,
 		setEditPreviewUrls,
@@ -791,7 +863,7 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 		/>
 	) : (
 		<AgentChatInput
-			onSend={(message, busyBehavior) => {
+			onSend={(message, busyBehavior, forkSkipMCPServerIds) => {
 				void (async () => {
 					const hasActiveUploads =
 						attachments.some((file) =>
@@ -816,6 +888,10 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 							pendingAttachments.push({
 								fileId: state.fileId,
 								mediaType: file.type || "application/octet-stream",
+								...(state.fork?.storedFileSize !== undefined && {
+									name: file.name,
+									storedFileSize: state.fork.storedFileSize,
+								}),
 							});
 						}
 					}
@@ -859,6 +935,7 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 							attachments: attachmentsArg,
 							workspaceUploads: workspaceUploadsArg,
 							busyBehavior,
+							forkSkipMCPServerIds,
 						});
 					} catch {
 						// Attachments preserved for retry on failure.
@@ -884,6 +961,7 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 			}
 			onAttach={handleAttach}
 			onRemoveAttachment={handleRemoveAttachment}
+			onRetryAttachment={startUpload}
 			uploadStates={uploadStates}
 			previewUrls={previewUrls}
 			textContents={textContents}

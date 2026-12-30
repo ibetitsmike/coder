@@ -44,6 +44,7 @@ type messageFamilyChatArgs struct {
 // subagent tool results.
 type familyMessageResult struct {
 	ChatID string `json:"chat_id"`
+	Notice string `json:"notice,omitempty"`
 	Queued bool   `json:"queued,omitempty"`
 	Status string `json:"status"`
 	Title  string `json:"title"`
@@ -77,6 +78,7 @@ func (p *Server) familyMessageTools(chat database.Chat) []fantasy.AgentTool {
 			}
 			return toolJSONResponse(familyMessageResult{
 				ChatID: target.ID.String(),
+				Notice: p.safetyPauseNotice(target),
 				Queued: queued,
 				Status: string(target.Status),
 				Title:  target.Title,
@@ -196,11 +198,12 @@ func (p *Server) sendFamilyMessage(ctx context.Context, sender database.Chat, ar
 		return database.Chat{}, false, err
 	}
 	ctx = context.WithValue(ctx, familyMessageSenderKey{}, familyMessageSender{id: sender.ID, title: sender.Title})
-	result, err := p.SendMessage(ctx, SendMessageOptions{
+	result, err := p.SendMessage(p.forkKeepingMCPSkips(ctx), SendMessageOptions{
 		ChatID:       target.ID,
 		CreatedBy:    target.OwnerID,
 		Content:      []codersdk.ChatMessagePart{codersdk.ChatMessageText(familyMessageEnvelope(sender.ID, sender.Title, body))},
 		BusyBehavior: SendMessageBusyBehaviorSteer,
+		forkOrigin:   codersdk.ChatPartOriginAgent,
 		forkAdmit: func(ctx context.Context, store database.Store, _ chatstate.SendMessageResult) error {
 			txdb, err := forkdb.From(store)
 			if err != nil {

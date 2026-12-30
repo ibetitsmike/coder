@@ -1,0 +1,29 @@
+{
+  "resolved": {
+    "properties": {
+      "flag": {},
+      "list": {
+        "items": {
+          "type": "number"
+        },
+        "type": "array"
+      },
+      "mode": {
+        "const": "fast",
+        "type": "string"
+      },
+      "point": {
+        "items": {
+          "type": "string"
+        },
+        "prefixItems": [
+          {
+            "type": "number"
+          }
+        ],
+        "type": "array"
+      }
+    },
+    "type": "object"
+  }
+}

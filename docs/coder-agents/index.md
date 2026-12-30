@@ -361,6 +361,63 @@ Once you select **Implement plan**, the next turn runs in normal mode again.
 With the `fork-workflows` experiment, a root chat can fan work out to sub-agent steps and combine their results with `run_workflow`, `await_workflow`, and `list_workflows`.
 Refer to [Workflows on Coder Agents](../fork/workflows.md) for scripts, limits, saved workflows, and the API.
 
+## Chat scratch directories
+
+With the `fork-chat-scratch` experiment, each chat with a workspace gets its own temporary directory there, `~/.coder/chats/<chat ID>/tmp`, with mode `0700`.
+Commands that the chat runs with the `execute` tool get that directory as `TMPDIR`, unless they set `TMPDIR` themselves, and the model is asked to write its temporary files there.
+To turn it on, start the server with `--experiments=fork-chat-scratch` or add `fork-chat-scratch` to `CODER_EXPERIMENTS`.
+
+The directory separates temporary files only and isn't an access-control boundary.
+Chats on one workspace still share the working directory, the git checkout, the home directory, ports, processes, and any fixed path such as `/tmp/out.txt`.
+For separate files or a separate machine, use the worktree or workspace isolation of the `fork-subagent-isolation` experiment.
+When you pick a workspace that another active chat already uses, the composer shows a warning about what the chats share.
+The warning doesn't name the other chats, and you can close it or select **Don't show again**.
+The full page, [Chat scratch directories](https://github.com/ibetitsmike/coder/blob/main/docs/fork/chat-scratch.md), is in this fork's repository.
+
+## Secret warnings
+
+With the `fork-secret-warnings` experiment, the chat composer checks its text in the browser for credentials such as cloud keys, GitHub tokens, private key blocks and JSON Web Tokens.
+It highlights each match, doesn't save that text as a draft, keeps a large paste that holds one in the editor instead of attaching it, and asks before it sends.
+**Edit** sends nothing, and **Send anyway** sends the reviewed text one time.
+The warning names the kind of credential and never repeats the value.
+To turn it on, start the server with `--experiments=fork-secret-warnings` or add `fork-secret-warnings` to `CODER_EXPERIMENTS`.
+The full page, [Secret warnings](https://github.com/ibetitsmike/coder/blob/main/docs/fork/secret-warnings.md), is in this fork's repository.
+
+## Stored files
+
+With the `fork-chat-stored-files` experiment, you can attach files that the model can't read, such as a ZIP archive or a log over 10 MiB, also when the chat has no running workspace.
+The file stays in the chat, and the agent saves it into the workspace when it needs it.
+To turn it on, start the server with `--experiments=fork-chat-stored-files` or add `fork-chat-stored-files` to `CODER_EXPERIMENTS`.
+The full page, [Stored files](https://github.com/ibetitsmike/coder/blob/main/docs/fork/stored-files.md), is in this fork's repository.
+
+## Dashboard guide
+
+With the `fork-dashboard-guide` experiment, a user who may create a chat can ask a chat model how to do something in the dashboard, without creating a chat or binding a workspace.
+The guide is a prototype API, and the full page, [Dashboard guide](https://github.com/ibetitsmike/coder/blob/main/docs/fork/dashboard-guide.md), is in this fork's repository.
+
+## Command model environment
+
+With the `fork-command-model-env` experiment, each command that a chat runs with bash gets the model ID, the provider type and the reasoning effort of its step in `CODER_CHAT_MODEL`, `CODER_CHAT_MODEL_PROVIDER` and `CODER_CHAT_REASONING_EFFORT`.
+The full page, [Command model environment](https://github.com/ibetitsmike/coder/blob/main/docs/fork/command-model-env.md), is in this fork's repository and has a Git hook that adds a commit trailer.
+
+## Chat activity
+
+With the `fork-chat-activity` experiment, the chat list and the chat API return `fork_activity`, which tells what a chat still waits for after its turn ended:
+
+- `active_subagents`: the child agents at any depth that are not done. An idle child counts while it waits for an event of its own, such as the end of a background command.
+- `background_commands`: the running commands that the chat waits for with `wait_for_events`, which needs the `fork-chat-wakeups` experiment. A command that no one waits for, such as a dev server, doesn't count.
+- `unanswered_questions`: the child agents that wait for your answer.
+- `waits_for_answer`: whether the chat itself waits for your answer to its question or to its request to use a workspace. A question outside plan mode counts until you answer or skip it, clear the context, or edit a message before it. An ordinary message doesn't close it.
+- `working`: whether a child agent or one of these commands runs now.
+- `active`: whether the chat itself counts in `active_subagents` of the chats above it.
+
+The counts cover only the chats that you may read.
+A workflow counts only while one of its steps runs as a child agent, so the time between two steps shows nothing.
+A chat that waits only for a pull request or a scheduled wake-up shows no activity.
+After a workspace stops or its agent restarts, a command can count for up to about five minutes more.
+The chat watch stream sends changed values in `fork_change` events with the `activity` facet.
+Keep the value with the latest `activity_read_at`, and keep the last value of a chat when a response has no `fork_activity`.
+
 ## Saved workflow administration
 
 Organization administrators save, share, and manage workflows for their members in **AI Settings** > **Workflows**.
@@ -382,6 +439,7 @@ Removing the held answer brings the panel back.
 While you edit an earlier message, the panel is read-only, and **Submit** is hidden.
 The panel keeps your draft, so you can submit it after the edit if the question is still open.
 A newer question replaces an earlier unanswered one, and the earlier question shows as closed.
+Clearing the context with `/clear` also closes the question. Compacting it with `/compact` doesn't.
 
 The panel shows one question at a time, and each answer has a number.
 While the form has focus, press a number to pick that answer, except in the custom-answer field.

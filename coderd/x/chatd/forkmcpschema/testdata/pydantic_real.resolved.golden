@@ -1,0 +1,82 @@
+{
+  "resolved": {
+    "properties": {
+      "labels": {
+        "anyOf": [
+          {
+            "items": {
+              "properties": {
+                "color": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Color"
+                },
+                "name": {
+                  "title": "Name",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "title": "Label",
+              "type": "object"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Labels"
+      },
+      "limit": {
+        "default": 30,
+        "exclusiveMinimum": 0,
+        "maximum": 100,
+        "title": "Limit",
+        "type": "integer"
+      },
+      "repo": {
+        "description": "owner/name",
+        "title": "Repo",
+        "type": "string"
+      },
+      "since": {
+        "anyOf": [
+          {
+            "format": "date-time",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Since"
+      },
+      "state": {
+        "default": "open",
+        "enum": [
+          "open",
+          "closed"
+        ],
+        "title": "IssueState",
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo"
+    ],
+    "title": "list_issuesArguments",
+    "type": "object"
+  }
+}

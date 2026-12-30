@@ -82,6 +82,41 @@ func TestListDueChatWakeups(t *testing.T) {
 	require.Equal(t, []uuid.UUID{next.ID}, upcoming)
 }
 
+// The wake-ups of a chat in the safety pause are not due while the server holds
+// such pauses. A workflow step and a chat with another error are never held.
+func TestListDueChatWakeupsSafetyPause(t *testing.T) {
+	t.Parallel()
+	db, _, sqlDB := dbtestutil.NewDBWithSQLDB(t)
+	fdb := mustFrom(t, db)
+	ctx := testutil.Context(t, testutil.WaitShort)
+	now := dbtime.Now()
+	names := map[uuid.UUID]string{}
+	add := func(name, kind, labels string, parent, archived bool) {
+		chat := wakeupTestChat(t, db)
+		_, err := sqlDB.ExecContext(ctx, `UPDATE chats SET status = 'error', last_error = jsonb_build_object('kind', $2::text), labels = $3::jsonb,
+			parent_chat_id = CASE WHEN $4 THEN id END, archived = $5 WHERE id = $1`, chat.ID, kind, labels, parent, archived)
+		require.NoError(t, err)
+		names[insertDelayWakeup(ctx, t, fdb, chat, forkdb.ChatWakeupStatusActive, now.Add(-time.Minute)).ID] = name
+	}
+	const step = `{"coder_workflow_run": "run"}`
+	add("root", "safety_pause", "{}", false, false)
+	add("child", "safety_pause", "{}", true, false)
+	add("root with the label", "safety_pause", step, false, false)
+	add("step", "safety_pause", step, true, false)
+	add("archived", "safety_pause", "{}", false, true)
+	add("other error", "generic", "{}", false, false)
+	list := func(hold bool) (due []string) {
+		rows, err := fdb.ListDueChatWakeups(ctx, forkdb.ListDueChatWakeupsParams{Now: now, LimitCount: 10, HoldSafetyPauses: hold})
+		require.NoError(t, err)
+		for _, row := range rows {
+			due = append(due, names[row.ChatWakeup.ID])
+		}
+		return due
+	}
+	require.ElementsMatch(t, []string{"step", "archived", "other error"}, list(true))
+	require.Len(t, list(false), len(names), "without the experiment nothing changes")
+}
+
 // An events wake-up before its expiry is due as soon as a child it watches
 // is done, before its run time.
 func TestListDueChatWakeupsReadyEvents(t *testing.T) {
@@ -424,6 +459,50 @@ func TestDeleteOldChatUserNotificationsBatch(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count, "the recent record stays")
+}
+
+// TestChatUserNotificationToolCall checks that a notify_user call has one
+// record by its tool-call ID, which a replay finds and marks sent.
+func TestChatUserNotificationToolCall(t *testing.T) {
+	t.Parallel()
+
+	db, _, _ := dbtestutil.NewDBWithSQLDB(t)
+	fdb := mustFrom(t, db)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	chat := wakeupTestChat(t, db)
+	callID := uuid.New()
+	now := dbtime.Now()
+
+	_, err := fdb.GetChatUserNotificationByToolCallID(ctx, callID)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+
+	params := forkdb.InsertChatUserNotificationForToolCallParams{ChatID: chat.ID, CreatedAt: now, ToolCallID: callID}
+	inserted, err := fdb.InsertChatUserNotificationForToolCall(ctx, params)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, inserted)
+	params.CreatedAt = now.Add(time.Minute)
+	inserted, err = fdb.InsertChatUserNotificationForToolCall(ctx, params)
+	require.NoError(t, err)
+	require.Zero(t, inserted, "a second record of one call inserts nothing")
+
+	row, err := fdb.GetChatUserNotificationByToolCallID(ctx, callID)
+	require.NoError(t, err)
+	require.Equal(t, chat.ID, row.ChatID)
+	require.False(t, row.SentAt.Valid)
+
+	require.NoError(t, fdb.MarkChatUserNotificationSent(ctx, forkdb.MarkChatUserNotificationSentParams{SentAt: now, ToolCallID: callID}))
+	row, err = fdb.GetChatUserNotificationByToolCallID(ctx, callID)
+	require.NoError(t, err)
+	require.True(t, row.SentAt.Valid)
+
+	// Records without a tool-call ID, such as wake-up pause notifications,
+	// do not conflict.
+	for range 2 {
+		require.NoError(t, fdb.InsertChatUserNotification(ctx, forkdb.InsertChatUserNotificationParams{ChatID: chat.ID, CreatedAt: now}))
+	}
+	count, err := fdb.CountChatUserNotificationsSince(ctx, forkdb.CountChatUserNotificationsSinceParams{ChatID: chat.ID, Since: now.Add(-time.Hour)})
+	require.NoError(t, err)
+	require.EqualValues(t, 3, count)
 }
 
 // insertCostMessage inserts a message of chat that cost costMicros at

@@ -1,0 +1,1 @@
+{"type": "object", "properties": {"config": {"$ref": "https://user:secret-token@schemas.example.com/config.json"}}}

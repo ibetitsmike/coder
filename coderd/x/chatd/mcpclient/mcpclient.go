@@ -1194,6 +1194,8 @@ type mcpToolWrapper struct {
 	// resultTextOnly excludes media from maxResultBytes.
 	resultTextOnly  bool
 	providerOptions fantasy.ProviderOptions
+
+	forkInputSchema map[string]any
 }
 
 // MCPServerConfigID returns the database ID of the MCP server
@@ -1230,6 +1232,8 @@ func newMCPTool(
 		redactor:       redactor,
 		maxResultBytes: maxResultBytes,
 		resultTextOnly: resultTextOnly,
+
+		forkInputSchema: forkFullInputSchema(redactor, tool.InputSchema),
 	}
 }
 

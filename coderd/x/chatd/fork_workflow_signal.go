@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"charm.land/fantasy"
@@ -258,6 +259,17 @@ func (r *workflowRun) scanJournaledStepHistory(ctx context.Context, step *workfl
 		return nil
 	}
 	value, reminded, err := workflowStepReport(ctx, r.p.db, step.chatID)
+	if errors.Is(err, errForkCLIWorkflowReportUnavailable) {
+		// The child's latest report ran with an input the journal no
+		// longer holds, and an earlier report is not its value. Fail the
+		// step now instead of reading the history again.
+		r.mu.Lock()
+		step.historyPending = false
+		r.mu.Unlock()
+		r.failStep(ctx, step, err.Error())
+		r.interruptStepChild(ctx, step)
+		return nil
+	}
 	if err != nil {
 		r.p.logger.Warn(ctx, "scan the history of a resumed workflow step",
 			slog.F("workflow_id", r.id), slog.F("step_id", step.id), slog.Error(err))

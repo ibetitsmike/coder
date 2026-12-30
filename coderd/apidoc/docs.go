@@ -4485,6 +4485,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/codersdk.Response"
                         }
                     },
+                    "409": {
+                        "description": "The workspace is not ready for ` + "`" + `acp_launch` + "`" + `",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.Response"
+                        }
+                    },
                     "413": {
                         "description": "Request body exceeds 256 KiB",
                         "schema": {
@@ -5501,6 +5507,180 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v2/chats/fork/config/stored-files": {
+            "get": {
+                "description": "Returns the maximum size of a chat file that the model cannot read: a file of another type, or one over 10 MiB.\nThe default is 50 MiB. Any authenticated user can read this setting.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Get stored chat files setting",
+                "operationId": "get-stored-chat-files-setting",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkChatStoredFilesConfig"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            },
+            "put": {
+                "description": "Sets the maximum size of a chat file that the model cannot read, from 1 byte to 100 MiB.\nRequires permission to update deployment configuration.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Update stored chat files setting",
+                "operationId": "update-stored-chat-files-setting",
+                "parameters": [
+                    {
+                        "description": "Stored chat files setting. ` + "`" + `max_bytes` + "`" + ` is in bytes.",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkChatStoredFilesConfig"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            }
+        },
+        "/api/v2/chats/fork/config/user-workspace-reuse": {
+            "get": {
+                "description": "Returns whether your chats can use a workspace of yours without a question.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Get user chat workspace reuse setting",
+                "operationId": "get-user-chat-workspace-reuse-setting",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatWorkspaceReuseSettings"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            },
+            "put": {
+                "description": "Sets whether your chats can use a workspace of yours without a question. It has no effect while the deployment requires a confirmation.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Update user chat workspace reuse setting",
+                "operationId": "update-user-chat-workspace-reuse-setting",
+                "parameters": [
+                    {
+                        "description": "Workspace reuse setting",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatWorkspaceReuseSettings"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            }
+        },
+        "/api/v2/chats/fork/config/workspace-reuse": {
+            "get": {
+                "description": "Returns whether every chat has to ask before it uses an existing workspace. Any authenticated user can read this setting.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Get chat workspace reuse policy",
+                "operationId": "get-chat-workspace-reuse-policy",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatWorkspaceReusePolicy"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            },
+            "put": {
+                "description": "Sets whether every chat has to ask before it uses an existing workspace. Requires permission to update deployment configuration.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Update chat workspace reuse policy",
+                "operationId": "update-chat-workspace-reuse-policy",
+                "parameters": [
+                    {
+                        "description": "Workspace reuse policy",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatWorkspaceReusePolicy"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            }
+        },
         "/api/v2/chats/fork/files/{file}/html": {
             "get": {
                 "description": "Serves a stored .html or .htm chat file as text/html with a\nContent-Security-Policy that sandboxes it and blocks fetches\nand subresource loads. It does not stop WebRTC in browsers\nthat ignore webrtc 'block', such as Chromium, and it does not\nstop the page from navigating itself.",
@@ -6008,6 +6188,102 @@ const docTemplate = `{
                                 "$ref": "#/definitions/codersdk.ForkEnabledPluginPack"
                             }
                         }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/chats/fork/organizations/{organization}/dashboard-guide/ask": {
+            "post": {
+                "description": "Answers a how-to question about the dashboard with the organization's chat model. It creates no chat and binds no workspace.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Ask the dashboard guide a how-to question",
+                "operationId": "ask-the-dashboard-guide-a-how-to-question",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Question",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkDashboardGuideAskRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkDashboardGuideAskResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/chats/fork/organizations/{organization}/dashboard-guide/confirm": {
+            "post": {
+                "description": "Checks the user's current permissions for a guide action the user confirmed, and audits the confirmation. It takes no action: the dashboard then takes it through the action's own endpoint.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Confirm a dashboard guide action",
+                "operationId": "confirm-a-dashboard-guide-action",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Confirmed action",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkDashboardGuideConfirmRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
                     }
                 },
                 "security": [
@@ -6627,6 +6903,108 @@ const docTemplate = `{
                         "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/codersdk.Response"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/chats/fork/organizations/{organization}/model-preferences": {
+            "get": {
+                "description": "Returns the models that the caller marked as favorite or\nhidden in the organization. Models the caller can no longer\nread are left out. Preferences change only what the model\npicker shows. Requires the fork-model-preferences experiment.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Get the caller's model preferences in an organization",
+                "operationId": "get-the-callers-model-preferences-in-an-organization",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization name or ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/codersdk.ChatModelPreference"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/chats/fork/organizations/{organization}/model-preferences/{model}": {
+            "put": {
+                "description": "Marks a model as favorite or hidden for the caller, or clears\nthe mark with default, and returns all of the caller's\npreferences in the organization. A model the caller cannot\nread returns 404. Requires the fork-model-preferences\nexperiment.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Set the caller's preference for a model",
+                "operationId": "set-the-callers-preference-for-a-model",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization name or ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Model ID",
+                        "name": "model",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Request body",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.UpdateChatModelPreferenceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/codersdk.ChatModelPreference"
+                            }
                         }
                     }
                 },
@@ -7349,6 +7727,246 @@ const docTemplate = `{
                 "x-apidocgen": {
                     "skip": true
                 }
+            }
+        },
+        "/api/v2/chats/fork/organizations/{organization}/recall": {
+            "get": {
+                "description": "Returns the AI provider and the embedding model that index the chats of the organization for recall, or null settings while recall is off. Use it to check whether recall is on.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Get organization chat recall setting",
+                "operationId": "get-organization-chat-recall-setting",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkChatRecall"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            },
+            "put": {
+                "description": "Turns recall on for the organization, or changes its provider and embedding model, which indexes its chats again.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Update organization chat recall setting",
+                "operationId": "update-organization-chat-recall-setting",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Request body",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkChatRecallSettings"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkChatRecall"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            },
+            "delete": {
+                "description": "Deletes the recall index of the organization. The chats stay.",
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Turn off organization chat recall",
+                "operationId": "turn-off-organization-chat-recall",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            }
+        },
+        "/api/v2/chats/fork/organizations/{organization}/recall/chats": {
+            "get": {
+                "description": "Includes the chats that the user took out of the index.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "List my chats in the recall index",
+                "operationId": "list-my-chats-in-the-recall-index",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page limit, at most 100",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page offset",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkChatRecallChats"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            }
+        },
+        "/api/v2/chats/fork/organizations/{organization}/runaway-guard": {
+            "get": {
+                "description": "Returns the settings that detect repeated tool calls and limit how many chats and workspaces agents create.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Get organization runaway settings",
+                "operationId": "get-organization-runaway-settings",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkOrganizationRunawaySettingsResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            },
+            "put": {
+                "description": "Replaces the settings. A field that the request leaves out uses the default. A hint must be below the pause of its rule. When only one of them is set, it wins, and the default of the other one moves next to it.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Update organization runaway settings",
+                "operationId": "update-organization-runaway-settings",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Organization ID",
+                        "name": "organization",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Request body",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkOrganizationRunawaySettings"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkOrganizationRunawaySettingsResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
             }
         },
         "/api/v2/chats/fork/organizations/{organization}/subagent-limits": {
@@ -8117,6 +8735,52 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v2/chats/fork/workspaces/{workspace}/active-chats": {
+            "get": {
+                "description": "Tells a user who could attach the workspace to a chat whether\nanother chat is active on it. It counts the chats of every\nuser but returns only a boolean.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Check for other active chats on a workspace",
+                "operationId": "check-for-other-active-chats-on-a-workspace",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Workspace ID",
+                        "name": "workspace",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat ID to leave out",
+                        "name": "exclude_chat",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ForkWorkspaceActiveChats"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
         "/api/v2/chats/fork/{chat}/excluded-plugin-packs": {
             "get": {
                 "produces": [
@@ -8263,6 +8927,115 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/codersdk.ForkChatFamilyCapacity"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/chats/fork/{chat}/nested-calls": {
+            "get": {
+                "description": "Returns a page of the calls that commands of the chat made\nthrough the coder tool CLI, with the cursor to watch after.\nA page token keeps the message bounds of its first page.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "List the nested calls of a chat",
+                "operationId": "list-the-nested-calls-of-a-chat",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat ID",
+                        "name": "chat",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Next page of the page before",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "First assistant message to include. Not with page",
+                        "name": "min_message_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Assistant message to end before. Not with page",
+                        "name": "before_message_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatNestedCallSnapshot"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/chats/fork/{chat}/nested-calls/watch": {
+            "get": {
+                "description": "Streams the nested call events of the chat after a cursor\nover a websocket, in order. The last event of each call that\nis sent at once carries the stored call.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Watch the nested calls of a chat",
+                "operationId": "watch-the-nested-calls-of-a-chat",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat ID",
+                        "name": "chat",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Cursor to stream events after",
+                        "name": "after",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatNestedCallEvent"
                         }
                     }
                 },
@@ -8572,6 +9345,97 @@ const docTemplate = `{
                 "x-apidocgen": {
                     "skip": true
                 }
+            }
+        },
+        "/api/v2/chats/fork/{chat}/recall": {
+            "get": {
+                "description": "Returns the text that the recall index holds of the chat, in the order of the conversation. Use it to see what later chats can find.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "List the recall excerpts of a chat",
+                "operationId": "list-the-recall-excerpts-of-a-chat",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat ID",
+                        "name": "chat",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page limit, at most 100",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page offset",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/codersdk.ForkChatRecallExcerpt"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
+            },
+            "put": {
+                "description": "Taking a chat out deletes its excerpts. The chat stays.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Take a chat out of the recall index or put it back",
+                "operationId": "take-a-chat-out-of-the-recall-index-or-put-it-back",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat ID",
+                        "name": "chat",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Request body",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.UpdateForkChatRecallChatRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ]
             }
         },
         "/api/v2/chats/fork/{chat}/todos": {
@@ -8972,6 +9836,93 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/codersdk.Response"
                         }
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/chats/fork/{chat}/workspace-request": {
+            "get": {
+                "description": "Returns the request of the chat to use an existing workspace\nwhile it waits for an answer, or 204. Only the chat owner can\nread it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Get chat workspace request",
+                "operationId": "get-chat-workspace-request",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat ID",
+                        "name": "chat",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatWorkspaceRequest"
+                        }
+                    },
+                    "204": {
+                        "description": "No Content"
+                    }
+                },
+                "security": [
+                    {
+                        "CoderSessionToken": []
+                    }
+                ],
+                "x-apidocgen": {
+                    "skip": true
+                }
+            }
+        },
+        "/api/v2/chats/fork/{chat}/workspace-request/answer": {
+            "post": {
+                "description": "Approves or declines the pending request of the chat to use\nan existing workspace. Only the chat owner can answer. An\napproval checks the workspace again and makes it the workspace\nof the chat. When a check fails, nothing changes.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Chats"
+                ],
+                "summary": "Answer chat workspace request",
+                "operationId": "answer-chat-workspace-request",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Chat ID",
+                        "name": "chat",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Answer",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.ChatWorkspaceRequestAnswer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
                     }
                 },
                 "security": [
@@ -9975,7 +10926,7 @@ const docTemplate = `{
         },
         "/api/v2/chats/{chat}/tool-results": {
             "post": {
-                "description": "Submits the results of client-executed tool calls that a chat is waiting on, so the chat resumes.\nUse it when the chat is in the ` + "`" + `requires_action` + "`" + ` status after calling a tool you declared in ` + "`" + `unsafe_dynamic_tools` + "`" + `.\nOnly the chat owner can submit results.\nReturns ` + "`" + `404` + "`" + ` if you can't update the chat, and ` + "`" + `403` + "`" + ` if you can but don't own it or the deployment turns off caller-supplied tools.",
+                "description": "Submits the results of client-executed tool calls that a chat is waiting on, so the chat resumes.\nUse it when the chat is in the ` + "`" + `requires_action` + "`" + ` status after calling a tool you declared in ` + "`" + `unsafe_dynamic_tools` + "`" + `.\nOnly the chat owner can submit results.\nReturns ` + "`" + `404` + "`" + ` if you can't update the chat, and ` + "`" + `403` + "`" + ` if you can but don't own it or the deployment turns off caller-supplied tools.\nReturns ` + "`" + `409` + "`" + ` if the chat is not waiting for results, if ` + "`" + `assistant_message_id` + "`" + ` names another assistant message than the one waiting, or if a pending tool call was closed or cannot be answered.",
                 "consumes": [
                     "application/json"
                 ],
@@ -27227,6 +28178,14 @@ const docTemplate = `{
                         "$ref": "#/definitions/codersdk.ChatFileMetadata"
                     }
                 },
+                "fork_activity": {
+                    "description": "ForkActivity is the work below this chat that is not done. Absent means\nnot known, as after a failed read and in every watch event: it must not\nclear a value that the client has. Zero counts mean that nothing is left.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkChatActivity"
+                        }
+                    ]
+                },
                 "has_unread": {
                     "description": "True when assistant messages exist beyond the owner's read cursor, which\nupdates on stream connect and disconnect and via UpdateChatRequest.Read.",
                     "type": "boolean"
@@ -27419,6 +28378,10 @@ const docTemplate = `{
                 },
                 "name": {
                     "type": "string"
+                },
+                "stored_file_size": {
+                    "description": "The size in bytes of a file that the model cannot read.",
+                    "type": "integer"
                 },
                 "type": {
                     "$ref": "#/definitions/codersdk.ChatAttachmentFileType"
@@ -28155,7 +29118,8 @@ const docTemplate = `{
                 "provider_disabled",
                 "content_filter",
                 "hook_dispatch_failed",
-                "hook_denied"
+                "hook_denied",
+                "safety_pause"
             ],
             "x-enum-varnames": [
                 "ChatErrorKindGeneric",
@@ -28170,7 +29134,8 @@ const docTemplate = `{
                 "ChatErrorKindProviderDisabled",
                 "ChatErrorKindContentFilter",
                 "ChatErrorKindHookDispatchFailed",
-                "ChatErrorKindHookDenied"
+                "ChatErrorKindHookDenied",
+                "ChatErrorKindSafetyPause"
             ]
         },
         "codersdk.ChatFileDownloadURLResponse": {
@@ -28283,6 +29248,31 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ChatInlineCommentPayload": {
+            "type": "object",
+            "properties": {
+                "comment": {
+                    "description": "The user's comment on the span.",
+                    "type": "string"
+                },
+                "occurrence": {
+                    "description": "Which occurrence of the quote in the source part it is, counted from 1.",
+                    "type": "integer"
+                },
+                "quote": {
+                    "description": "The span as it was when the comment was written.",
+                    "type": "string"
+                },
+                "source_message_id": {
+                    "description": "The message that holds the quoted span.",
+                    "type": "integer"
+                },
+                "source_part_index": {
+                    "description": "The index of the quoted part in the source message.",
+                    "type": "integer"
+                }
+            }
+        },
         "codersdk.ChatInputPart": {
             "type": "object",
             "properties": {
@@ -28300,6 +29290,14 @@ const docTemplate = `{
                 "file_name": {
                     "description": "The following fields are only set when Type is\nChatInputPartTypeFileReference.",
                     "type": "string"
+                },
+                "inline_comment": {
+                    "description": "Fork: set only when Type is ChatInputPartTypeInlineComment.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatInlineCommentPayload"
+                        }
+                    ]
                 },
                 "skill_name": {
                     "type": "string"
@@ -28348,14 +29346,16 @@ const docTemplate = `{
                 "file",
                 "file-reference",
                 "workspace-file-reference",
-                "skill-invocation"
+                "skill-invocation",
+                "inline-comment"
             ],
             "x-enum-varnames": [
                 "ChatInputPartTypeText",
                 "ChatInputPartTypeFile",
                 "ChatInputPartTypeFileReference",
                 "ChatInputPartTypeWorkspaceFileReference",
-                "ChatInputPartTypeSkillInvocation"
+                "ChatInputPartTypeSkillInvocation",
+                "ChatInputPartTypeInlineComment"
             ]
         },
         "codersdk.ChatMessage": {
@@ -28411,6 +29411,14 @@ const docTemplate = `{
                 },
                 "args_delta": {
                     "type": "string"
+                },
+                "audience": {
+                    "description": "Who may see the part. Empty means shared.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatPartAudience"
+                        }
+                    ]
                 },
                 "completed_at": {
                     "description": "The time a reasoning part finished streaming, so reasoning duration can be\ncomputed as completed_at minus created_at. For interrupted reasoning, this\nis the interruption time. Absent when reasoning timestamp data was not\nrecorded (e.g. messages persisted before this feature was added).",
@@ -28480,6 +29488,18 @@ const docTemplate = `{
                 "is_media": {
                     "type": "boolean"
                 },
+                "kind": {
+                    "description": "The structured payload kind.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatPartKind"
+                        }
+                    ]
+                },
+                "kind_version": {
+                    "description": "The payload version of the kind, starting at 1.",
+                    "type": "integer"
+                },
                 "mcp_server_config_id": {
                     "type": "string",
                     "format": "uuid"
@@ -28494,6 +29514,14 @@ const docTemplate = `{
                     "description": "Marks assistant text that the model labeled as commentary on its work rather\nthan its answer. Only providers that label their output set it.",
                     "type": "boolean"
                 },
+                "origin": {
+                    "description": "Who the content came from. Only the server sets it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatPartOrigin"
+                        }
+                    ]
+                },
                 "parsed_commands": {
                     "description": "Holds parsed programs from an execute tool call's shell command, one entry\nper simple command in source order. Each entry is [program] or [program,\narg] where arg is the first non-flag positional argument. Program names are\nnormalized to their base name (e.g. /usr/bin/go becomes go). Only populated\nwhen ` + "`" + `tool_name` + "`" + ` is \"execute\" and the command parses successfully. Nil\notherwise.",
                     "type": "array",
@@ -28503,6 +29531,10 @@ const docTemplate = `{
                             "type": "string"
                         }
                     }
+                },
+                "payload": {
+                    "description": "The payload of the kind at the version, as raw JSON.",
+                    "type": "object"
                 },
                 "provider_executed": {
                     "description": "Indicates the tool call was executed by the provider (e.g. Anthropic\ncomputer use).",
@@ -28545,6 +29577,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "start_line": {
+                    "type": "integer"
+                },
+                "stored_file_size": {
+                    "description": "The size in bytes of a chat file that the model cannot read. Only the\nserver sets it. The model gets a description of the file.",
                     "type": "integer"
                 },
                 "text": {
@@ -29139,6 +30175,37 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ChatModelPreference": {
+            "type": "object",
+            "properties": {
+                "model_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "preference": {
+                    "description": "Preference is favorite or hidden. The API never returns default,\nbecause a model without a preference has no entry.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatModelPreferenceValue"
+                        }
+                    ],
+                    "example": "favorite"
+                }
+            }
+        },
+        "codersdk.ChatModelPreferenceValue": {
+            "type": "string",
+            "enum": [
+                "default",
+                "favorite",
+                "hidden"
+            ],
+            "x-enum-varnames": [
+                "ChatModelPreferenceDefault",
+                "ChatModelPreferenceFavorite",
+                "ChatModelPreferenceHidden"
+            ]
+        },
         "codersdk.ChatModelProviderDescriptor": {
             "type": "object",
             "properties": {
@@ -29289,6 +30356,138 @@ const docTemplate = `{
                     "type": "string"
                 }
             }
+        },
+        "codersdk.ChatNestedCall": {
+            "type": "object",
+            "properties": {
+                "associations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/forkclitool.Association"
+                    }
+                },
+                "created_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "deliveries": {
+                    "type": "integer"
+                },
+                "finished_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "input": {
+                    "description": "Input is empty after the retention purge cleared it.",
+                    "type": "object"
+                },
+                "key": {
+                    "$ref": "#/definitions/forkclitool.JournalKey"
+                },
+                "result": {
+                    "description": "Result is empty while the call is open. After the retention purge it\nkeeps only the status and the error code.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/forkclitool.CallResult"
+                        }
+                    ]
+                },
+                "rewritten_by": {
+                    "type": "string"
+                },
+                "seq": {
+                    "type": "integer"
+                },
+                "state": {
+                    "$ref": "#/definitions/forkclitool.EventState"
+                },
+                "tool_id": {
+                    "type": "string"
+                },
+                "user_result": {
+                    "description": "UserResult is the part of the tool's result that only the user sees.\nThe model and the CLI never get it.",
+                    "type": "object"
+                }
+            }
+        },
+        "codersdk.ChatNestedCallEvent": {
+            "type": "object",
+            "properties": {
+                "call": {
+                    "description": "Call is the call as it is stored when the event is sent, the same view\nas in a snapshot. Its Seq is that of the event or later. When several\nevents of one call are sent together, only the last one carries it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ChatNestedCall"
+                        }
+                    ]
+                },
+                "cursor": {
+                    "type": "integer"
+                },
+                "event": {
+                    "$ref": "#/definitions/forkclitool.Event"
+                }
+            }
+        },
+        "codersdk.ChatNestedCallSnapshot": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/codersdk.ChatNestedCall"
+                    }
+                },
+                "cursor": {
+                    "description": "Cursor is the position to watch events after. Every page of one\nsnapshot carries the cursor of its first page, and a page shows each\ncall at that cursor or after it, so a watch after Cursor misses no\nchange of a call.",
+                    "type": "integer"
+                },
+                "next_page": {
+                    "description": "NextPage reads the next page. It is empty on the last page.",
+                    "type": "string"
+                }
+            }
+        },
+        "codersdk.ChatPartAudience": {
+            "type": "string",
+            "enum": [
+                "shared",
+                "user",
+                "model"
+            ],
+            "x-enum-varnames": [
+                "ChatPartAudienceShared",
+                "ChatPartAudienceUser",
+                "ChatPartAudienceModel"
+            ]
+        },
+        "codersdk.ChatPartKind": {
+            "type": "string",
+            "enum": [
+                "question-answer",
+                "inline-comment"
+            ],
+            "x-enum-varnames": [
+                "ChatPartKindQuestionAnswer",
+                "ChatPartKindInlineComment"
+            ]
+        },
+        "codersdk.ChatPartOrigin": {
+            "type": "string",
+            "enum": [
+                "user",
+                "automation",
+                "delegation",
+                "agent",
+                "external"
+            ],
+            "x-enum-varnames": [
+                "ChatPartOriginUser",
+                "ChatPartOriginAutomation",
+                "ChatPartOriginDelegation",
+                "ChatPartOriginAgent",
+                "ChatPartOriginExternal"
+            ]
         },
         "codersdk.ChatPersonalModelOverride": {
             "type": "object",
@@ -29901,6 +31100,10 @@ const docTemplate = `{
         "codersdk.ChatStreamActionRequired": {
             "type": "object",
             "properties": {
+                "assistant_message_id": {
+                    "description": "Fork: AssistantMessageID is the ID of the assistant message whose\ncalls ToolCalls lists. Send it back as\nSubmitToolResultsRequest.AssistantMessageID. It is omitted when\nToolCalls is empty.",
+                    "type": "integer"
+                },
                 "tool_calls": {
                     "type": "array",
                     "items": {
@@ -30397,6 +31600,18 @@ const docTemplate = `{
         "codersdk.ChatWatchForkChange": {
             "type": "object",
             "properties": {
+                "activity": {
+                    "description": "Activity is set for the activity facet: the values of the chats that\nchanged and of their ancestors. A chat that it does not name keeps the\nvalue that the client has.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/codersdk.ForkChatActivityUpdate"
+                    }
+                },
+                "activity_read_at": {
+                    "description": "ActivityReadAt is when the values of Activity were read. Events can\narrive out of order, so keep for each chat the value with the latest\ntime and drop an older one.",
+                    "type": "string",
+                    "format": "date-time"
+                },
                 "chat_id": {
                     "description": "ChatID is the chat whose state changed: the chat that asked the\nquestion, owns the wake-up or ran the workflow.",
                     "type": "string",
@@ -30426,14 +31641,84 @@ const docTemplate = `{
                 "questions",
                 "wakeups",
                 "workflows",
-                "workflow_logs"
+                "workflow_logs",
+                "activity"
             ],
             "x-enum-varnames": [
                 "ChatWatchForkFacetQuestions",
                 "ChatWatchForkFacetWakeups",
                 "ChatWatchForkFacetWorkflows",
-                "ChatWatchForkFacetWorkflowLogs"
+                "ChatWatchForkFacetWorkflowLogs",
+                "ChatWatchForkFacetActivity"
             ]
+        },
+        "codersdk.ChatWorkspaceChoice": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "owner": {
+                    "type": "string"
+                },
+                "shared": {
+                    "description": "Shared is true when the workspace is not the chat owner's.",
+                    "type": "boolean"
+                },
+                "status": {
+                    "$ref": "#/definitions/codersdk.WorkspaceStatus"
+                },
+                "template": {
+                    "type": "string"
+                }
+            }
+        },
+        "codersdk.ChatWorkspaceRequest": {
+            "type": "object",
+            "properties": {
+                "tool_call_id": {
+                    "type": "string"
+                },
+                "workspace": {
+                    "$ref": "#/definitions/codersdk.ChatWorkspaceChoice"
+                }
+            }
+        },
+        "codersdk.ChatWorkspaceRequestAnswer": {
+            "type": "object",
+            "required": [
+                "tool_call_id"
+            ],
+            "properties": {
+                "approve": {
+                    "type": "boolean"
+                },
+                "tool_call_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "codersdk.ChatWorkspaceReusePolicy": {
+            "type": "object",
+            "properties": {
+                "require_confirmation": {
+                    "description": "RequireConfirmation makes every chat ask before it uses an existing\nworkspace. The choice of a user then has no effect.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "codersdk.ChatWorkspaceReuseSettings": {
+            "type": "object",
+            "properties": {
+                "skip_confirmation": {
+                    "description": "SkipConfirmation lets a chat use a workspace of the user without a\nquestion, in a turn that the user started with a message.",
+                    "type": "boolean"
+                }
+            }
         },
         "codersdk.ChatWorkspaceTTLResponse": {
             "type": "object",
@@ -30771,6 +32056,14 @@ const docTemplate = `{
                         "$ref": "#/definitions/codersdk.ChatInputPart"
                     }
                 },
+                "fork_skip_mcp_server_ids": {
+                    "description": "With fork-mcp-availability, leaves these optional MCP servers out of\nthe turn that this message starts. The chat keeps its selection.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
                 "inline_mcp_servers": {
                     "description": "Replaces the inline MCP servers. nil: no change, empty: remove all.",
                     "type": "array",
@@ -30918,6 +32211,14 @@ const docTemplate = `{
         "codersdk.CreateChatRequest": {
             "type": "object",
             "properties": {
+                "acp_launch": {
+                    "description": "Starts an ACP agent as the first action of the chat. It replaces\n` + "`" + `content` + "`" + `, needs a running workspace in ` + "`" + `workspace_id` + "`" + `, and requires\nthe fork-acp-launch and chat-acp-subagents experiments.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkACPLaunch"
+                        }
+                    ]
+                },
                 "agent_type": {
                     "description": "AgentType starts the chat as an agent type, like spawn_agent's\ntype: general, explore, or a personal, organization or project\nagent definition. It requires the fork-agent-definitions\nexperiment.",
                     "type": "string"
@@ -30930,6 +32231,14 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/codersdk.ChatInputPart"
+                    }
+                },
+                "fork_skip_mcp_server_ids": {
+                    "description": "With fork-mcp-availability, leaves these optional MCP servers out of\nthe turn that this message starts. The chat keeps its selection.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
                     }
                 },
                 "inline_mcp_servers": {
@@ -32643,6 +33952,14 @@ const docTemplate = `{
                         "$ref": "#/definitions/codersdk.ChatInputPart"
                     }
                 },
+                "fork_skip_mcp_server_ids": {
+                    "description": "With fork-mcp-availability, leaves these optional MCP servers out of\nthe turn that this message starts. The chat keeps its selection.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
                 "mcp_server_ids": {
                     "description": "When set, replaces the chat's MCP server selection before the replacement\nturn runs. When nil the current selection is preserved.",
                     "type": "array",
@@ -32702,6 +34019,14 @@ const docTemplate = `{
                 "editing": {
                     "description": "Editing begins (true) or ends (false) an edit of the message. A\nchat has at most one message under edit; beginning another ends the\nfirst. While the chat is paused, beginning an edit on another\nmessage returns 409. Ending the edit of a paused chat's head sends\nit.",
                     "type": "boolean"
+                },
+                "fork_skip_mcp_server_ids": {
+                    "description": "With fork-mcp-availability, leaves these optional MCP servers out of\nthe turn that this message starts. The chat keeps its selection.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
                 },
                 "model_config_id": {
                     "description": "ModelConfigID and ReasoningEffort require Content; sending either\nwithout it returns 400. Omitted values keep the stored ones.",
@@ -32803,7 +34128,26 @@ const docTemplate = `{
                 "fork-apns-push",
                 "fork-sandbox-provisioner",
                 "fork-compaction-recovery",
-                "fork-task-tool"
+                "fork-task-tool",
+                "fork-tool-ordering",
+                "fork-mcp-schema-compat",
+                "fork-chat-scratch",
+                "fork-secret-warnings",
+                "fork-versioned-parts",
+                "fork-model-preferences",
+                "fork-dashboard-guide",
+                "fork-chat-recall",
+                "fork-child-defaults",
+                "fork-spawn-failures",
+                "fork-mcp-availability",
+                "fork-child-memory",
+                "fork-project-templates",
+                "fork-command-model-env",
+                "fork-chat-stored-files",
+                "fork-workspace-reuse",
+                "fork-runaway-guard",
+                "fork-chat-activity",
+                "fork-acp-launch"
             ],
             "x-enum-comments": {
                 "ExperimentAIGatewayReverseProxy": "Uses stateless reverse proxy routing when MCP injection is not configured.",
@@ -32866,6 +34210,25 @@ const docTemplate = `{
                 "",
                 "",
                 "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
                 ""
             ],
             "x-enum-varnames": [
@@ -32907,7 +34270,26 @@ const docTemplate = `{
                 "ExperimentForkAPNsPush",
                 "ExperimentForkSandboxProvisioner",
                 "ExperimentForkCompactionRecovery",
-                "ExperimentForkTaskTool"
+                "ExperimentForkTaskTool",
+                "ExperimentForkToolOrdering",
+                "ExperimentForkMCPSchemaCompat",
+                "ExperimentForkChatScratch",
+                "ExperimentForkSecretWarnings",
+                "ExperimentForkVersionedParts",
+                "ExperimentForkModelPreferences",
+                "ExperimentForkDashboardGuide",
+                "ExperimentForkChatRecall",
+                "ExperimentForkChildDefaults",
+                "ExperimentForkSpawnFailures",
+                "ExperimentForkMCPAvailability",
+                "ExperimentForkChildMemory",
+                "ExperimentForkProjectTemplates",
+                "ExperimentForkCommandModelEnv",
+                "ExperimentForkChatStoredFiles",
+                "ExperimentForkWorkspaceReuse",
+                "ExperimentForkRunawayGuard",
+                "ExperimentForkChatActivity",
+                "ExperimentForkACPLaunch"
             ]
         },
         "codersdk.ExperimentRule": {
@@ -33247,6 +34629,61 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ForkACPLaunch": {
+            "type": "object",
+            "properties": {
+                "agent": {
+                    "description": "Agent is the ID of an ACP agent that is configured in the workspace.",
+                    "type": "string",
+                    "example": "codex"
+                },
+                "config": {
+                    "description": "Config sets options that the agent offers, such as its model.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "prompt": {
+                    "description": "Prompt is the task of the agent, up to 32 KiB. It becomes the first\nuser message of the chat, so ` + "`" + `content` + "`" + ` must be empty.",
+                    "type": "string",
+                    "example": "Review the authentication changes."
+                },
+                "version": {
+                    "description": "Version is the version of this object. It must be 1.",
+                    "type": "integer",
+                    "example": 1
+                },
+                "wait": {
+                    "description": "Wait is ` + "`" + `none` + "`" + ` to end the turn after the launch, or ` + "`" + `result` + "`" + ` to wait\nfor the agent and let the model answer from its result.",
+                    "enum": [
+                        "none",
+                        "result"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkACPLaunchWait"
+                        }
+                    ]
+                },
+                "working_directory": {
+                    "description": "WorkingDirectory is an absolute directory in the workspace. It defaults\nto the directory of the workspace agent.",
+                    "type": "string",
+                    "example": "/home/coder/project"
+                }
+            }
+        },
+        "codersdk.ForkACPLaunchWait": {
+            "type": "string",
+            "enum": [
+                "none",
+                "result"
+            ],
+            "x-enum-varnames": [
+                "ForkACPLaunchWaitNone",
+                "ForkACPLaunchWaitResult"
+            ]
+        },
         "codersdk.ForkAgentDefinition": {
             "type": "object",
             "properties": {
@@ -33346,6 +34783,50 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ForkChatActivity": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "description": "Active is true while this chat counts in ActiveSubagents of the chats\nabove it. An idle chat that waits only for a pull request is active,\nalthough it has no count of its own.",
+                    "type": "boolean"
+                },
+                "active_subagents": {
+                    "description": "ActiveSubagents counts the unarchived descendants, at any depth, that\nare running, interrupting, requires_action or paused, or idle while\nthey wait for an event, such as the exit of a background command.",
+                    "type": "integer",
+                    "example": 2
+                },
+                "background_commands": {
+                    "description": "BackgroundCommands counts the running commands of this chat that it\nwaits for with wait_for_events.",
+                    "type": "integer",
+                    "example": 1
+                },
+                "unanswered_questions": {
+                    "description": "UnansweredQuestions counts the unarchived descendants that wait for\nthe user's answer. An idle one is not an active subagent.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "waits_for_answer": {
+                    "description": "WaitsForAnswer is true while this chat itself waits for the user to\nanswer its question or its request to use a workspace. It changes none\nof the counts of this chat.",
+                    "type": "boolean"
+                },
+                "working": {
+                    "description": "Working is true while a descendant is running or interrupting, or this\nchat or a descendant waits for a running command.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "codersdk.ForkChatActivityUpdate": {
+            "type": "object",
+            "properties": {
+                "activity": {
+                    "$ref": "#/definitions/codersdk.ForkChatActivity"
+                },
+                "chat_id": {
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
         "codersdk.ForkChatConfig": {
             "type": "object",
             "properties": {
@@ -33406,6 +34887,162 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ForkChatRecall": {
+            "type": "object",
+            "properties": {
+                "settings": {
+                    "description": "Settings is null while recall is off, which is the default.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkChatRecallSettings"
+                        }
+                    ]
+                }
+            }
+        },
+        "codersdk.ForkChatRecallChat": {
+            "type": "object",
+            "properties": {
+                "chat_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "excerpt_count": {
+                    "type": "integer"
+                },
+                "removed": {
+                    "description": "Removed is true when the user took the chat out of the index. The chat\nthen has no excerpts and gets no new ones.",
+                    "type": "boolean"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "codersdk.ForkChatRecallChats": {
+            "type": "object",
+            "properties": {
+                "chats": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/codersdk.ForkChatRecallChat"
+                    }
+                },
+                "count": {
+                    "description": "Count is the number of chats on all pages. It is 0 for a page past the\nlast one.",
+                    "type": "integer"
+                },
+                "enabled": {
+                    "description": "Enabled is false while recall is off for the organization.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "codersdk.ForkChatRecallExcerpt": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "ended_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "started_at": {
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "codersdk.ForkChatRecallSettings": {
+            "type": "object",
+            "properties": {
+                "ai_provider_id": {
+                    "description": "AIProviderID is the AI provider that serves the model. It must have the\nOpenAI API. Changing it indexes every chat again.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "embedding_model": {
+                    "description": "EmbeddingModel is the name of the model at the provider. Changing it\nindexes every chat again.",
+                    "type": "string"
+                }
+            }
+        },
+        "codersdk.ForkChatStoredFilesConfig": {
+            "type": "object",
+            "properties": {
+                "max_bytes": {
+                    "description": "MaxBytes is the maximum size of one file. It does not lower the 10 MiB\nlimit of files that the model can read.",
+                    "type": "integer",
+                    "example": 52428800
+                }
+            }
+        },
+        "codersdk.ForkDashboardGuideAskRequest": {
+            "type": "object",
+            "properties": {
+                "question": {
+                    "type": "string"
+                }
+            }
+        },
+        "codersdk.ForkDashboardGuideAskResponse": {
+            "type": "object",
+            "properties": {
+                "answer": {
+                    "type": "string"
+                },
+                "guide_id": {
+                    "description": "GuideID is the catalog guide for the answer, or empty when none fits.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkDashboardGuideID"
+                        }
+                    ]
+                }
+            }
+        },
+        "codersdk.ForkDashboardGuideConfirmRequest": {
+            "type": "object",
+            "properties": {
+                "guide_id": {
+                    "$ref": "#/definitions/codersdk.ForkDashboardGuideID"
+                },
+                "name": {
+                    "description": "Name is the workspace name of create_workspace, or the display name of\nthe server of add_mcp_server.",
+                    "type": "string"
+                },
+                "template_id": {
+                    "description": "TemplateID is the template of a create_workspace action.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "url": {
+                    "description": "URL is the server URL of add_mcp_server.",
+                    "type": "string"
+                }
+            }
+        },
+        "codersdk.ForkDashboardGuideID": {
+            "type": "string",
+            "enum": [
+                "create_workspace",
+                "start_chat",
+                "add_mcp_server"
+            ],
+            "x-enum-varnames": [
+                "ForkDashboardGuideCreateWorkspace",
+                "ForkDashboardGuideStartChat",
+                "ForkDashboardGuideAddMCPServer"
+            ]
+        },
         "codersdk.ForkEnabledPluginPack": {
             "type": "object",
             "properties": {
@@ -33418,6 +35055,134 @@ const docTemplate = `{
                 },
                 "name": {
                     "type": "string"
+                }
+            }
+        },
+        "codersdk.ForkOrganizationRunawaySettings": {
+            "type": "object",
+            "properties": {
+                "max_chats_per_root_chat": {
+                    "description": "MaxChatsPerRootChat is how many chats the agents of one root chat may\ncreate in an hour.",
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "example": 100
+                },
+                "max_chats_per_user": {
+                    "description": "MaxChatsPerUser is how many chats the agents and automations of one user\nmay create in an hour.",
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "example": 200
+                },
+                "max_workspaces_per_root_chat": {
+                    "description": "MaxWorkspacesPerRootChat is how many workspaces the agents of one root\nchat may create in an hour.",
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "example": 10
+                },
+                "max_workspaces_per_user": {
+                    "description": "MaxWorkspacesPerUser is how many workspaces the agents and automations\nof one user may create in an hour.",
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "example": 20
+                },
+                "mode": {
+                    "description": "Mode is what the detection of repeated tool calls does. The creation\nlimits apply in every mode.",
+                    "enum": [
+                        "off",
+                        "observe",
+                        "pause"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkRunawayMode"
+                        }
+                    ],
+                    "example": "observe"
+                },
+                "no_new_command_hint": {
+                    "description": "NoNewCommandHint and NoNewCommandPause count fast calls without a\nnew command.",
+                    "type": "integer",
+                    "maximum": 199,
+                    "minimum": 2,
+                    "example": 50
+                },
+                "no_new_command_pause": {
+                    "type": "integer",
+                    "maximum": 200,
+                    "minimum": 3,
+                    "example": 100
+                },
+                "same_failure_hint": {
+                    "description": "SameFailureHint and SameFailurePause count the same command with\nthe same failure.",
+                    "type": "integer",
+                    "maximum": 199,
+                    "minimum": 2,
+                    "example": 10
+                },
+                "same_failure_pause": {
+                    "type": "integer",
+                    "maximum": 200,
+                    "minimum": 3,
+                    "example": 20
+                },
+                "same_failure_slow_hint": {
+                    "description": "SameFailureSlowHint and SameFailureSlowPause count the same failure\nof a call of 20 seconds or more.",
+                    "type": "integer",
+                    "maximum": 199,
+                    "minimum": 2,
+                    "example": 30
+                },
+                "same_failure_slow_pause": {
+                    "type": "integer",
+                    "maximum": 200,
+                    "minimum": 3,
+                    "example": 60
+                },
+                "same_result_hint": {
+                    "description": "SameResultHint and SameResultPause count the same command with the\nsame result.",
+                    "type": "integer",
+                    "maximum": 199,
+                    "minimum": 2,
+                    "example": 15
+                },
+                "same_result_pause": {
+                    "type": "integer",
+                    "maximum": 200,
+                    "minimum": 3,
+                    "example": 30
+                }
+            }
+        },
+        "codersdk.ForkOrganizationRunawaySettingsResponse": {
+            "type": "object",
+            "properties": {
+                "default": {
+                    "description": "Default holds the settings of an organization that stored none.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkRunawaySettingValues"
+                        }
+                    ]
+                },
+                "effective": {
+                    "description": "Effective holds the settings in force. A set threshold wins over a\ndefault threshold.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkRunawaySettingValues"
+                        }
+                    ]
+                },
+                "organization": {
+                    "description": "Organization holds the stored settings. A nil field is unset.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkOrganizationRunawaySettings"
+                        }
+                    ]
                 }
             }
         },
@@ -33630,6 +35395,85 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.ForkRunawayMode": {
+            "type": "string",
+            "enum": [
+                "off",
+                "observe",
+                "pause"
+            ],
+            "x-enum-varnames": [
+                "ForkRunawayModeOff",
+                "ForkRunawayModeObserve",
+                "ForkRunawayModePause"
+            ]
+        },
+        "codersdk.ForkRunawaySettingValues": {
+            "type": "object",
+            "properties": {
+                "max_chats_per_root_chat": {
+                    "type": "integer",
+                    "example": 100
+                },
+                "max_chats_per_user": {
+                    "type": "integer",
+                    "example": 200
+                },
+                "max_workspaces_per_root_chat": {
+                    "type": "integer",
+                    "example": 10
+                },
+                "max_workspaces_per_user": {
+                    "type": "integer",
+                    "example": 20
+                },
+                "mode": {
+                    "enum": [
+                        "off",
+                        "observe",
+                        "pause"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.ForkRunawayMode"
+                        }
+                    ],
+                    "example": "observe"
+                },
+                "no_new_command_hint": {
+                    "type": "integer",
+                    "example": 50
+                },
+                "no_new_command_pause": {
+                    "type": "integer",
+                    "example": 100
+                },
+                "same_failure_hint": {
+                    "type": "integer",
+                    "example": 10
+                },
+                "same_failure_pause": {
+                    "type": "integer",
+                    "example": 20
+                },
+                "same_failure_slow_hint": {
+                    "type": "integer",
+                    "example": 30
+                },
+                "same_failure_slow_pause": {
+                    "type": "integer",
+                    "example": 60
+                },
+                "same_result_hint": {
+                    "type": "integer",
+                    "example": 15
+                },
+                "same_result_pause": {
+                    "type": "integer",
+                    "example": 30
+                }
+            }
+        },
         "codersdk.ForkSandboxConfig": {
             "type": "object",
             "properties": {
@@ -33839,6 +35683,15 @@ const docTemplate = `{
                 "max_organization_spend_micros_per_day": {
                     "type": "integer",
                     "example": 200000000
+                }
+            }
+        },
+        "codersdk.ForkWorkspaceActiveChats": {
+            "type": "object",
+            "properties": {
+                "other_active_chats": {
+                    "description": "OtherActiveChats is true when an unarchived chat other than the\nexcluded one uses the workspace and has not finished: status running,\ninterrupting, requires_action or paused.",
+                    "type": "boolean"
                 }
             }
         },
@@ -38919,6 +40772,10 @@ const docTemplate = `{
         "codersdk.SubmitToolResultsRequest": {
             "type": "object",
             "properties": {
+                "assistant_message_id": {
+                    "description": "Fork: AssistantMessageID optionally names the assistant message whose\ntool calls the results answer, as the action_required event sends it.\nThe server refuses the submission with 409 Conflict when that message\nis not the last assistant message of the chat, so a late submission\ncannot answer a newer step that reuses a provider tool call ID. It must\nbe positive. When it is absent, the server matches the results by\ntool_call_id alone against the last assistant message, and a stale\nsubmission whose IDs repeat on a newer step is still accepted.",
+                    "type": "integer"
+                },
                 "results": {
                     "type": "array",
                     "items": {
@@ -40447,6 +42304,14 @@ const docTemplate = `{
                 }
             }
         },
+        "codersdk.UpdateChatModelPreferenceRequest": {
+            "type": "object",
+            "properties": {
+                "preference": {
+                    "$ref": "#/definitions/codersdk.ChatModelPreferenceValue"
+                }
+            }
+        },
         "codersdk.UpdateChatModelRequest": {
             "type": "object",
             "properties": {
@@ -40666,6 +42531,14 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "enabled": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "codersdk.UpdateForkChatRecallChatRequest": {
+            "type": "object",
+            "properties": {
+                "removed": {
                     "type": "boolean"
                 }
             }
@@ -41405,6 +43278,10 @@ const docTemplate = `{
                 "id": {
                     "type": "string",
                     "format": "uuid"
+                },
+                "stored_file_size": {
+                    "description": "The size in bytes of a file that the model cannot read.",
+                    "type": "integer"
                 }
             }
         },
@@ -44024,6 +45901,265 @@ const docTemplate = `{
                 "tokenBucketBytesPerSecond": {
                     "description": "TokenBucketBytesPerSecond is how many bytes per second the\nserver says it will accept, including all framing bytes.\n\nZero means unspecified. There might be a limit, but the\nclient need not try to respect it.",
                     "type": "integer"
+                }
+            }
+        },
+        "forkclitool.Association": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                }
+            }
+        },
+        "forkclitool.Attachment": {
+            "type": "object",
+            "properties": {
+                "file_id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/forkclitool.AttachmentKind"
+                },
+                "media_type": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "size_bytes": {
+                    "type": "integer"
+                },
+                "state": {
+                    "$ref": "#/definitions/forkclitool.AttachmentState"
+                }
+            }
+        },
+        "forkclitool.AttachmentKind": {
+            "type": "string",
+            "enum": [
+                "file"
+            ],
+            "x-enum-varnames": [
+                "AttachmentKindFile"
+            ]
+        },
+        "forkclitool.AttachmentState": {
+            "type": "string",
+            "enum": [
+                "attached",
+                "saved",
+                "withheld"
+            ],
+            "x-enum-varnames": [
+                "AttachmentAttached",
+                "AttachmentSaved",
+                "AttachmentWithheld"
+            ]
+        },
+        "forkclitool.CallResult": {
+            "type": "object",
+            "properties": {
+                "attachments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/forkclitool.Attachment"
+                    }
+                },
+                "content": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/forkclitool.Content"
+                    }
+                },
+                "error": {
+                    "$ref": "#/definitions/forkclitool.Error"
+                },
+                "notices": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "request_id": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/forkclitool.CallStatus"
+                },
+                "tool_id": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "forkclitool.CallStatus": {
+            "type": "string",
+            "enum": [
+                "completed",
+                "error",
+                "denied",
+                "canceled",
+                "uncertain"
+            ],
+            "x-enum-varnames": [
+                "CallCompleted",
+                "CallError",
+                "CallDenied",
+                "CallCanceled",
+                "CallUncertain"
+            ]
+        },
+        "forkclitool.Content": {
+            "type": "object",
+            "properties": {
+                "json": {
+                    "type": "object"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "forkclitool.Error": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "$ref": "#/definitions/forkclitool.ErrorCode"
+                },
+                "exit_code": {
+                    "type": "integer"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "retryable": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "forkclitool.ErrorCode": {
+            "type": "string",
+            "enum": [
+                "usage",
+                "unknown_tool",
+                "invalid_input",
+                "too_large",
+                "standalone_required",
+                "tool_failed",
+                "denied",
+                "unavailable",
+                "canceled",
+                "timeout",
+                "uncertain",
+                "grant_expired",
+                "version_mismatch",
+                "busy",
+                "internal",
+                "turn_failed"
+            ],
+            "x-enum-varnames": [
+                "ErrorUsage",
+                "ErrorUnknownTool",
+                "ErrorInvalidInput",
+                "ErrorTooLarge",
+                "ErrorStandalone",
+                "ErrorToolFailed",
+                "ErrorDenied",
+                "ErrorUnavailable",
+                "ErrorCanceled",
+                "ErrorTimeout",
+                "ErrorUncertain",
+                "ErrorGrantExpired",
+                "ErrorVersionMismatch",
+                "ErrorBusy",
+                "ErrorInternal",
+                "ErrorTurnFailed"
+            ]
+        },
+        "forkclitool.Event": {
+            "type": "object",
+            "properties": {
+                "association": {
+                    "$ref": "#/definitions/forkclitool.Association"
+                },
+                "at": {
+                    "type": "string"
+                },
+                "attempt": {
+                    "description": "Attempt counts deliveries of the result to the CLI, from 1.",
+                    "type": "integer"
+                },
+                "error": {
+                    "$ref": "#/definitions/forkclitool.Error"
+                },
+                "key": {
+                    "$ref": "#/definitions/forkclitool.JournalKey"
+                },
+                "rewritten_by": {
+                    "description": "RewrittenBy names the hook that rewrote the input, if any.",
+                    "type": "string"
+                },
+                "seq": {
+                    "type": "integer"
+                },
+                "state": {
+                    "$ref": "#/definitions/forkclitool.EventState"
+                },
+                "tool_id": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "forkclitool.EventState": {
+            "type": "string",
+            "enum": [
+                "started",
+                "associated",
+                "delivery",
+                "completed",
+                "denied",
+                "canceled",
+                "uncertain"
+            ],
+            "x-enum-varnames": [
+                "EventStarted",
+                "EventAssociated",
+                "EventDelivery",
+                "EventCompleted",
+                "EventDenied",
+                "EventCanceled",
+                "EventUncertain"
+            ]
+        },
+        "forkclitool.JournalKey": {
+            "type": "object",
+            "properties": {
+                "assistant_message_id": {
+                    "type": "integer"
+                },
+                "chat_id": {
+                    "type": "string"
+                },
+                "organization_id": {
+                    "type": "string"
+                },
+                "provider_call_id": {
+                    "type": "string"
+                },
+                "request_id": {
+                    "type": "string"
                 }
             }
         },

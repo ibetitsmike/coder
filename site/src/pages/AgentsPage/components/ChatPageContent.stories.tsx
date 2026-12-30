@@ -8,6 +8,7 @@ import {
 	organizationChatModelOverridesKey,
 	userCompactionThresholdsKey,
 } from "#/api/queries/chats";
+import { forkChatStoredFilesConfigKey } from "#/api/queries/forkChatStoredFiles";
 import { preferenceSettingsKey } from "#/api/queries/users";
 import { workspacesKey } from "#/api/queries/workspaces";
 import type * as TypesGen from "#/api/typesGenerated";
@@ -26,6 +27,10 @@ import {
 	MockUserOwner,
 	MockUserPreferenceSettings,
 } from "#/testHelpers/entities";
+import {
+	attachStoredFiles,
+	MockStoredFilesConfig,
+} from "#/testHelpers/forkStoredFiles";
 import { pixelWithPhone } from "#/testHelpers/pixel";
 import {
 	withAuthProvider,
@@ -33,6 +38,7 @@ import {
 } from "#/testHelpers/storybook";
 import { MessageScroller } from "#/vendor/message-scroller";
 import { ChatWorkspaceContext } from "../context/ChatWorkspaceContext";
+import { resetChatDraftAttachmentRegistryForTest } from "../hooks/useChatDraftAttachments";
 import { createChatStore } from "./ChatConversation/chatStore";
 import {
 	buildQuestionResultMessage,
@@ -42,6 +48,7 @@ import {
 	MockQueuedQuestionAnswer,
 	MockTwoAsyncQuestionsMessages,
 	MockWorkingMessages,
+	workingStepMessages,
 } from "./ChatConversation/storyFixtures";
 import { ChatPageInput, ChatPageTimeline } from "./ChatPageContent";
 
@@ -205,6 +212,28 @@ export const UncommittedCompactionKeepsContextUsage: Story = {
 			within(canvasElement).getByRole("button", { name: /context usage/i }),
 		);
 	},
+};
+
+export const StoredFiles: Story = {
+	parameters: {
+		experiments: ["fork-chat-stored-files"],
+		queries: [
+			...meta.parameters.queries,
+			{
+				key: forkChatStoredFilesConfigKey,
+				data: MockStoredFilesConfig,
+			},
+		],
+	},
+	// The running upload outlives the composer.
+	beforeEach: () => resetChatDraftAttachmentRegistryForTest,
+	render: () => (
+		// Room for the tooltip above the chips.
+		<div className="pt-16">
+			<StoryChatPageInput store={createChatStore()} />
+		</div>
+	),
+	play: ({ canvasElement }) => attachStoredFiles(canvasElement),
 };
 
 const buildMessage = (
@@ -747,6 +776,23 @@ export const AsyncQuestionDockedAboveInput: Story = {
 			/>
 		);
 	},
+};
+
+/** Clearing the context closes the question, so only its card remains. */
+export const AsyncQuestionClosedByClear: Story = {
+	render: () => (
+		<AsyncQuestionChatPage
+			store={buildAsyncQuestionStore([
+				...MockAsyncQuestionMessages,
+				...workingStepMessages(6, "clear", 7, 7, {
+					toolName: "chat_cleared",
+					args: { source: "manual" },
+					result: { source: "manual" },
+				}),
+			])}
+			onSendAskUserQuestionResponse={fn()}
+		/>
+	),
 };
 
 // The dock's region takes focus when a newer question replaces the form that

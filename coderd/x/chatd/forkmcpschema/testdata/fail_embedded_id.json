@@ -1,0 +1,10 @@
+{
+  "$id": "https://example.com/root",
+  "type": "object",
+  "properties": {
+    "item": { "$ref": "#/$defs/item" }
+  },
+  "$defs": {
+    "item": { "$id": "https://secret-token@example.com/item", "type": "string" }
+  }
+}

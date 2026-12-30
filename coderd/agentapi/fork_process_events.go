@@ -23,15 +23,20 @@ import (
 // without a write while Options.ForkChatProcessEvents is nil. Poke, when
 // set, tells the chat daemon of this replica about a chat whose process
 // watch fired. The wake-up sweep of every replica finds it otherwise.
+// Scrub, when set, returns the function that replaces the secret answers
+// of a chat in the output an event carries, so no stored row and no
+// wake-up prompt holds a value.
 type ForkChatProcessEvents struct {
-	Poke func(chatID uuid.UUID)
+	Poke  func(chatID uuid.UUID)
+	Scrub func(ctx context.Context, chatID uuid.UUID) (func(string) string, error)
 }
 
 // ReportChatProcessEvents fires the open process watches that the events
 // of req match and pokes the chats of those watches. Events that match no
 // watch change nothing, and with the fork-chat-wakeups experiment off it
 // acks without a write. An error makes the agent send the whole batch
-// again, which fires the same watches with the same events. The response
+// again, which changes nothing for the watches that it already fired, so
+// their chats are poked also when a later event fails. The response
 // names the output events that no open watch takes lines for, so the agent
 // stops their output watches.
 //
@@ -72,6 +77,37 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 		return resp, nil
 	}
 	poked := make(map[uuid.UUID]struct{})
+	defer func() {
+		if poke := a.opts.ForkChatProcessEvents.Poke; poke != nil {
+			for id := range poked {
+				poke(id)
+			}
+		}
+	}()
+	// One read of the answers per chat and report. A failed read does not
+	// fail the report, which the agent would send again forever: the event
+	// is stored with its output withheld.
+	scrubs := make(map[uuid.UUID]func(string) string)
+	scrub := func(chatID uuid.UUID, text string) string {
+		read := a.opts.ForkChatProcessEvents.Scrub
+		if read == nil || text == "" {
+			return text
+		}
+		fn, ok := scrubs[chatID]
+		if !ok {
+			var err error
+			fn, err = read(ctx, chatID)
+			if err != nil {
+				a.opts.Log.Warn(ctx, "withhold chat process output: read the secret answers of the chat",
+					slog.F("chat_id", chatID),
+					slog.Error(err),
+				)
+				fn = func(string) string { return forkdb.ChatProcessOutputWithheld }
+			}
+			scrubs[chatID] = fn
+		}
+		return fn(text)
+	}
 	for i, event := range req.GetEvents() {
 		chatID, err := uuid.Parse(event.GetChatId())
 		if err != nil || event.GetProcessId() == "" {
@@ -95,8 +131,10 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 		case *agentproto.ReportChatProcessEventsRequest_Event_Exit_:
 			arg.Ended, err = forkdb.ChatProcessExitEnded(forkdb.ChatProcessExit{
 				Code: int(kind.Exit.GetExitCode()),
-				Tail: withoutNUL(kind.Exit.GetOutputTail()),
+				Tail: withoutNUL(scrub(chatID, kind.Exit.GetOutputTail())),
 				At:   at,
+
+				DescendantsRunning: kind.Exit.GetDescendantsRunning(),
 			})
 			if err != nil {
 				return nil, err
@@ -114,7 +152,7 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 				arg.WakeupID = uuid.NullUUID{UUID: wakeupID, Valid: true}
 			}
 			arg.Matched = match.GetMatched()
-			arg.Lines = withoutNUL(strings.Join(match.GetLines(), "\n"))
+			arg.Lines = withoutNUL(scrub(chatID, strings.Join(match.GetLines(), "\n")))
 			arg.OutputAt = at
 		default:
 			continue
@@ -139,11 +177,6 @@ func (a *API) ReportChatProcessEvents(ctx context.Context, req *agentproto.Repor
 			if !takes {
 				resp.ClosedOutputEvents = append(resp.ClosedOutputEvents, int32(i)) //nolint:gosec // A batch holds few events.
 			}
-		}
-	}
-	if poke := a.opts.ForkChatProcessEvents.Poke; poke != nil {
-		for id := range poked {
-			poke(id)
 		}
 	}
 	return resp, nil

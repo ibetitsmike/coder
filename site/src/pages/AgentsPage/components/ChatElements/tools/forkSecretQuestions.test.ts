@@ -31,6 +31,11 @@ describe("hasSecretQuestion", () => {
 		).toBe(true);
 	});
 
+	it("treats a redacted flag as secret", () => {
+		const questions = [{ ...ordinaryQuestions[0], secret: "[REDACTED]" }];
+		expect(hasSecretQuestion({ questions }, {})).toBe(true);
+	});
+
 	it("leaves ordinary questions answerable", () => {
 		expect(
 			hasSecretQuestion(

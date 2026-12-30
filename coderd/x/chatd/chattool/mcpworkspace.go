@@ -41,6 +41,8 @@ type WorkspaceMCPTool struct {
 	routingName  string
 	getConn      func(context.Context) (workspacesdk.AgentConn, error)
 	providerOpts fantasy.ProviderOptions
+
+	forkInputSchema map[string]any
 }
 
 // NewWorkspaceMCPTools builds wrappers for a set of workspace MCP tools.

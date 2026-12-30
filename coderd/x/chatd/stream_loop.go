@@ -25,6 +25,8 @@ type streamLoop struct {
 	db     database.Store
 	logger slog.Logger
 	state  streamLocalState
+	// Fork: the subscriber, who alone may see a parked client pending call.
+	forkViewer forkStreamViewer
 }
 
 type streamLocalState struct {
@@ -228,7 +230,7 @@ func (l *streamLoop) loadDBSnapshot(ctx context.Context) (streamDBSnapshot, erro
 					return xerrors.Errorf("get requires_action history: %w", err)
 				}
 			}
-			actionRequired, err := l.actionRequiredFromHistory(chat, history)
+			actionRequired, err := l.forkActionRequired(ctx, tx, chat, history)
 			if err != nil {
 				return err
 			}
@@ -295,7 +297,7 @@ func (*streamLoop) actionRequiredFromHistory(chat database.Chat, messages []data
 	if chatIsWorkflowStep(chat) {
 		delete(dynamicToolNames, workflowReportToolName)
 	}
-	_, pending, _, err := unresolvedToolCallsFromHistory(messages, dynamicToolNames)
+	_, pending, messageID, err := unresolvedToolCallsFromHistory(messages, dynamicToolNames)
 	if err != nil {
 		return nil, xerrors.Errorf("derive pending dynamic tool calls: %w", err)
 	}
@@ -307,7 +309,7 @@ func (*streamLoop) actionRequiredFromHistory(chat database.Chat, messages []data
 			Args:       call.Args,
 		})
 	}
-	return &codersdk.ChatStreamActionRequired{ToolCalls: toolCalls}, nil
+	return forkActionRequiredWithMessage(toolCalls, messageID), nil
 }
 
 func (l *streamLoop) applyDBSnapshot(snapshot streamDBSnapshot) []codersdk.ChatStreamEvent {

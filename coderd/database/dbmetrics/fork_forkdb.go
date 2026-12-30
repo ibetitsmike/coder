@@ -47,6 +47,31 @@ type forkQueryMetricsStore struct {
 
 var _ forkdb.Store = forkQueryMetricsStore{}
 
+func (f forkQueryMetricsStore) GetChatCreationLimitHit(ctx context.Context, arg forkdb.GetChatCreationLimitHitParams) (forkdb.GetChatCreationLimitHitRow, error) {
+	defer f.observe(ctx, "GetChatCreationLimitHit", time.Now())
+	return f.s.GetChatCreationLimitHit(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetChatWorkspaceCreationLimitHit(ctx context.Context, arg forkdb.GetChatWorkspaceCreationLimitHitParams) (forkdb.GetChatWorkspaceCreationLimitHitRow, error) {
+	defer f.observe(ctx, "GetChatWorkspaceCreationLimitHit", time.Now())
+	return f.s.GetChatWorkspaceCreationLimitHit(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) InsertChatWorkspaceCreation(ctx context.Context, arg forkdb.InsertChatWorkspaceCreationParams) error {
+	defer f.observe(ctx, "InsertChatWorkspaceCreation", time.Now())
+	return f.s.InsertChatWorkspaceCreation(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) InsertChatSafetyPause(ctx context.Context, arg forkdb.InsertChatSafetyPauseParams) error {
+	defer f.observe(ctx, "InsertChatSafetyPause", time.Now())
+	return f.s.InsertChatSafetyPause(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) EndChatSafetyPause(ctx context.Context, arg forkdb.EndChatSafetyPauseParams) error {
+	defer f.observe(ctx, "EndChatSafetyPause", time.Now())
+	return f.s.EndChatSafetyPause(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) DeleteChatPinnedSkills(ctx context.Context, chatID uuid.UUID) error {
 	defer f.observe(ctx, "DeleteChatPinnedSkills", time.Now())
 	return f.s.DeleteChatPinnedSkills(ctx, chatID)
@@ -140,6 +165,21 @@ func (f forkQueryMetricsStore) GetWorkflowRunStepCountsByChat(ctx context.Contex
 func (f forkQueryMetricsStore) InsertChatFamilyMessage(ctx context.Context, arg forkdb.InsertChatFamilyMessageParams) error {
 	defer f.observe(ctx, "InsertChatFamilyMessage", time.Now())
 	return f.s.InsertChatFamilyMessage(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetChatFileInfo(ctx context.Context, id uuid.UUID) (forkdb.GetChatFileInfoRow, error) {
+	defer f.observe(ctx, "GetChatFileInfo", time.Now())
+	return f.s.GetChatFileInfo(ctx, id)
+}
+
+func (f forkQueryMetricsStore) GetChatFilePiece(ctx context.Context, arg forkdb.GetChatFilePieceParams) ([]byte, error) {
+	defer f.observe(ctx, "GetChatFilePiece", time.Now())
+	return f.s.GetChatFilePiece(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) InsertChatFileIfAbsent(ctx context.Context, arg forkdb.InsertChatFileIfAbsentParams) (int64, error) {
+	defer f.observe(ctx, "InsertChatFileIfAbsent", time.Now())
+	return f.s.InsertChatFileIfAbsent(ctx, arg)
 }
 
 func (f forkQueryMetricsStore) InsertChatPinnedSkills(ctx context.Context, arg forkdb.InsertChatPinnedSkillsParams) error {
@@ -297,6 +337,21 @@ func (f forkQueryMetricsStore) InsertChatUserNotification(ctx context.Context, a
 	return f.s.InsertChatUserNotification(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetChatUserNotificationByToolCallID(ctx context.Context, toolCallID uuid.UUID) (forkdb.ChatUserNotification, error) {
+	defer f.observe(ctx, "GetChatUserNotificationByToolCallID", time.Now())
+	return f.s.GetChatUserNotificationByToolCallID(ctx, toolCallID)
+}
+
+func (f forkQueryMetricsStore) InsertChatUserNotificationForToolCall(ctx context.Context, arg forkdb.InsertChatUserNotificationForToolCallParams) (int64, error) {
+	defer f.observe(ctx, "InsertChatUserNotificationForToolCall", time.Now())
+	return f.s.InsertChatUserNotificationForToolCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) MarkChatUserNotificationSent(ctx context.Context, arg forkdb.MarkChatUserNotificationSentParams) error {
+	defer f.observe(ctx, "MarkChatUserNotificationSent", time.Now())
+	return f.s.MarkChatUserNotificationSent(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) DeleteOldChatUserNotifications(ctx context.Context, limitCount int32) (int64, error) {
 	defer f.observe(ctx, "DeleteOldChatUserNotifications", time.Now())
 	return f.s.DeleteOldChatUserNotifications(ctx, limitCount)
@@ -382,6 +437,11 @@ func (f forkQueryMetricsStore) GetChatOrganizationTokenBudget(ctx context.Contex
 	return f.s.GetChatOrganizationTokenBudget(ctx, organizationID)
 }
 
+func (f forkQueryMetricsStore) GetChatOrganizationRunawaySettings(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatOrganizationRunawaySetting, error) {
+	defer f.observe(ctx, "GetChatOrganizationRunawaySettings", time.Now())
+	return f.s.GetChatOrganizationRunawaySettings(ctx, organizationID)
+}
+
 func (f forkQueryMetricsStore) GetChatOrganizationSubagentLimits(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatOrganizationSubagentLimit, error) {
 	defer f.observe(ctx, "GetChatOrganizationSubagentLimits", time.Now())
 	return f.s.GetChatOrganizationSubagentLimits(ctx, organizationID)
@@ -407,6 +467,16 @@ func (f forkQueryMetricsStore) DeleteChatSubagentMessagesBefore(ctx context.Cont
 	return f.s.DeleteChatSubagentMessagesBefore(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetChatActivityByChatIDs(ctx context.Context, chatIDs []uuid.UUID) ([]forkdb.GetChatActivityByChatIDsRow, error) {
+	defer f.observe(ctx, "GetChatActivityByChatIDs", time.Now())
+	return f.s.GetChatActivityByChatIDs(ctx, chatIDs)
+}
+
+func (f forkQueryMetricsStore) GetChatFamilyActivity(ctx context.Context, chatID uuid.UUID) ([]forkdb.GetChatFamilyActivityRow, error) {
+	defer f.observe(ctx, "GetChatFamilyActivity", time.Now())
+	return f.s.GetChatFamilyActivity(ctx, chatID)
+}
+
 func (f forkQueryMetricsStore) GetChatSubagentTypesByChatIDs(ctx context.Context, chatIDs []uuid.UUID) ([]forkdb.GetChatSubagentTypesByChatIDsRow, error) {
 	defer f.observe(ctx, "GetChatSubagentTypesByChatIDs", time.Now())
 	return f.s.GetChatSubagentTypesByChatIDs(ctx, chatIDs)
@@ -427,6 +497,11 @@ func (f forkQueryMetricsStore) GetChatReportMessages(ctx context.Context, arg fo
 	return f.s.GetChatReportMessages(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetChatIDsByMCPServerConfigID(ctx context.Context, mcpServerConfigID uuid.UUID) ([]uuid.UUID, error) {
+	defer f.observe(ctx, "GetChatIDsByMCPServerConfigID", time.Now())
+	return f.s.GetChatIDsByMCPServerConfigID(ctx, mcpServerConfigID)
+}
+
 func (f forkQueryMetricsStore) GetChatSubtreeIDs(ctx context.Context, rootID uuid.UUID) ([]forkdb.GetChatSubtreeIDsRow, error) {
 	defer f.observe(ctx, "GetChatSubtreeIDs", time.Now())
 	return f.s.GetChatSubtreeIDs(ctx, rootID)
@@ -445,6 +520,126 @@ func (f forkQueryMetricsStore) GetChatNote(ctx context.Context, arg forkdb.GetCh
 func (f forkQueryMetricsStore) GetChatNoteCall(ctx context.Context, arg forkdb.GetChatNoteCallParams) (forkdb.ChatNoteCall, error) {
 	defer f.observe(ctx, "GetChatNoteCall", time.Now())
 	return f.s.GetChatNoteCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) DeleteChatClientPendingCall(ctx context.Context, arg forkdb.DeleteChatClientPendingCallParams) (int64, error) {
+	defer f.observe(ctx, "DeleteChatClientPendingCall", time.Now())
+	return f.s.DeleteChatClientPendingCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) DeleteChatClientPendingCalls(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	defer f.observe(ctx, "DeleteChatClientPendingCalls", time.Now())
+	return f.s.DeleteChatClientPendingCalls(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) GetChatClientPendingCall(ctx context.Context, arg forkdb.GetChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
+	defer f.observe(ctx, "GetChatClientPendingCall", time.Now())
+	return f.s.GetChatClientPendingCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) InsertChatClientPendingCall(ctx context.Context, arg forkdb.InsertChatClientPendingCallParams) (forkdb.ChatClientPendingCall, error) {
+	defer f.observe(ctx, "InsertChatClientPendingCall", time.Now())
+	return f.s.InsertChatClientPendingCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ClaimChatClientPendingMarkerPost(ctx context.Context, arg forkdb.ClaimChatClientPendingMarkerPostParams) (forkdb.ChatClientPendingMarker, error) {
+	defer f.observe(ctx, "ClaimChatClientPendingMarkerPost", time.Now())
+	return f.s.ClaimChatClientPendingMarkerPost(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) DeleteChatClientPendingMarker(ctx context.Context, arg forkdb.DeleteChatClientPendingMarkerParams) (int64, error) {
+	defer f.observe(ctx, "DeleteChatClientPendingMarker", time.Now())
+	return f.s.DeleteChatClientPendingMarker(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) DeleteChatClientPendingMarkers(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	defer f.observe(ctx, "DeleteChatClientPendingMarkers", time.Now())
+	return f.s.DeleteChatClientPendingMarkers(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) GetChatClientPendingMarker(ctx context.Context, arg forkdb.GetChatClientPendingMarkerParams) (forkdb.ChatClientPendingMarker, error) {
+	defer f.observe(ctx, "GetChatClientPendingMarker", time.Now())
+	return f.s.GetChatClientPendingMarker(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) InsertChatClientPendingMarker(ctx context.Context, arg forkdb.InsertChatClientPendingMarkerParams) (forkdb.ChatClientPendingMarker, error) {
+	defer f.observe(ctx, "InsertChatClientPendingMarker", time.Now())
+	return f.s.InsertChatClientPendingMarker(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) InsertChatNestedCall(ctx context.Context, arg forkdb.InsertChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+	defer f.observe(ctx, "InsertChatNestedCall", time.Now())
+	return f.s.InsertChatNestedCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetChatNestedCall(ctx context.Context, arg forkdb.GetChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+	defer f.observe(ctx, "GetChatNestedCall", time.Now())
+	return f.s.GetChatNestedCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetChatNestedCallForUpdate(ctx context.Context, arg forkdb.GetChatNestedCallForUpdateParams) (forkdb.ChatNestedCall, error) {
+	defer f.observe(ctx, "GetChatNestedCallForUpdate", time.Now())
+	return f.s.GetChatNestedCallForUpdate(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) UpdateChatNestedCall(ctx context.Context, arg forkdb.UpdateChatNestedCallParams) (forkdb.ChatNestedCall, error) {
+	defer f.observe(ctx, "UpdateChatNestedCall", time.Now())
+	return f.s.UpdateChatNestedCall(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) RecordChatNestedCallAdmission(ctx context.Context, arg forkdb.RecordChatNestedCallAdmissionParams) (forkdb.RecordChatNestedCallAdmissionRow, error) {
+	defer f.observe(ctx, "RecordChatNestedCallAdmission", time.Now())
+	return f.s.RecordChatNestedCallAdmission(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ClearChatNestedCallRewrite(ctx context.Context, arg forkdb.ClearChatNestedCallRewriteParams) (int64, error) {
+	defer f.observe(ctx, "ClearChatNestedCallRewrite", time.Now())
+	return f.s.ClearChatNestedCallRewrite(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetChatNestedCallEffectiveInput(ctx context.Context, arg forkdb.GetChatNestedCallEffectiveInputParams) (forkdb.ChatNestedCallEffectiveInput, error) {
+	defer f.observe(ctx, "GetChatNestedCallEffectiveInput", time.Now())
+	return f.s.GetChatNestedCallEffectiveInput(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) AppendChatNestedCallEvent(ctx context.Context, arg forkdb.AppendChatNestedCallEventParams) (forkdb.ChatNestedCallEvent, error) {
+	defer f.observe(ctx, "AppendChatNestedCallEvent", time.Now())
+	return f.s.AppendChatNestedCallEvent(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetChatNestedCallCursor(ctx context.Context, chatID uuid.UUID) (int64, error) {
+	defer f.observe(ctx, "GetChatNestedCallCursor", time.Now())
+	return f.s.GetChatNestedCallCursor(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) ListChatNestedCalls(ctx context.Context, arg forkdb.ListChatNestedCallsParams) ([]forkdb.ChatNestedCall, error) {
+	defer f.observe(ctx, "ListChatNestedCalls", time.Now())
+	return f.s.ListChatNestedCalls(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ListChatNestedCallTouchedPaths(ctx context.Context, arg forkdb.ListChatNestedCallTouchedPathsParams) ([][]string, error) {
+	defer f.observe(ctx, "ListChatNestedCallTouchedPaths", time.Now())
+	return f.s.ListChatNestedCallTouchedPaths(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ListChatNestedCallEvents(ctx context.Context, arg forkdb.ListChatNestedCallEventsParams) ([]forkdb.ChatNestedCallEvent, error) {
+	defer f.observe(ctx, "ListChatNestedCallEvents", time.Now())
+	return f.s.ListChatNestedCallEvents(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ListChatNestedCallsLeaseExpired(ctx context.Context, arg forkdb.ListChatNestedCallsLeaseExpiredParams) ([]forkdb.ChatNestedCall, error) {
+	defer f.observe(ctx, "ListChatNestedCallsLeaseExpired", time.Now())
+	return f.s.ListChatNestedCallsLeaseExpired(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) PurgeChatNestedCallPayloads(ctx context.Context, arg forkdb.PurgeChatNestedCallPayloadsParams) (int64, error) {
+	defer f.observe(ctx, "PurgeChatNestedCallPayloads", time.Now())
+	return f.s.PurgeChatNestedCallPayloads(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ChatHistoryResultRowsToOmit(ctx context.Context, arg forkdb.ChatHistoryResultRowsToOmitParams) ([]int64, error) {
+	defer f.observe(ctx, "ChatHistoryResultRowsToOmit", time.Now())
+	return f.s.ChatHistoryResultRowsToOmit(ctx, arg)
 }
 
 func (f forkQueryMetricsStore) ListChatHistoryRows(ctx context.Context, chatID uuid.UUID) ([]forkdb.ListChatHistoryRowsRow, error) {
@@ -852,6 +1047,11 @@ func (f forkQueryMetricsStore) UpsertChatOrganizationTokenBudget(ctx context.Con
 	return f.s.UpsertChatOrganizationTokenBudget(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) UpsertChatOrganizationRunawaySettings(ctx context.Context, arg forkdb.UpsertChatOrganizationRunawaySettingsParams) (forkdb.ChatOrganizationRunawaySetting, error) {
+	defer f.observe(ctx, "UpsertChatOrganizationRunawaySettings", time.Now())
+	return f.s.UpsertChatOrganizationRunawaySettings(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) UpsertChatOrganizationSubagentLimits(ctx context.Context, arg forkdb.UpsertChatOrganizationSubagentLimitsParams) (forkdb.ChatOrganizationSubagentLimit, error) {
 	defer f.observe(ctx, "UpsertChatOrganizationSubagentLimits", time.Now())
 	return f.s.UpsertChatOrganizationSubagentLimits(ctx, arg)
@@ -967,6 +1167,31 @@ func (f forkQueryMetricsStore) UpdateChatAPNsDeviceEnvironment(ctx context.Conte
 	return f.s.UpdateChatAPNsDeviceEnvironment(ctx, arg)
 }
 
+func (f forkQueryMetricsStore) GetChatUserModelPreferences(ctx context.Context, arg forkdb.GetChatUserModelPreferencesParams) ([]forkdb.ChatUserModelPreference, error) {
+	defer f.observe(ctx, "GetChatUserModelPreferences", time.Now())
+	return f.s.GetChatUserModelPreferences(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) UpsertChatUserModelPreference(ctx context.Context, arg forkdb.UpsertChatUserModelPreferenceParams) (forkdb.ChatUserModelPreference, error) {
+	defer f.observe(ctx, "UpsertChatUserModelPreference", time.Now())
+	return f.s.UpsertChatUserModelPreference(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) DeleteChatUserModelPreference(ctx context.Context, arg forkdb.DeleteChatUserModelPreferenceParams) error {
+	defer f.observe(ctx, "DeleteChatUserModelPreference", time.Now())
+	return f.s.DeleteChatUserModelPreference(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, userID uuid.UUID) (bool, error) {
+	defer f.observe(ctx, "GetUserChatWorkspaceReuseSkipConfirmation", time.Now())
+	return f.s.GetUserChatWorkspaceReuseSkipConfirmation(ctx, userID)
+}
+
+func (f forkQueryMetricsStore) UpsertUserChatWorkspaceReuseSkipConfirmation(ctx context.Context, arg forkdb.UpsertUserChatWorkspaceReuseSkipConfirmationParams) error {
+	defer f.observe(ctx, "UpsertUserChatWorkspaceReuseSkipConfirmation", time.Now())
+	return f.s.UpsertUserChatWorkspaceReuseSkipConfirmation(ctx, arg)
+}
+
 func (f forkQueryMetricsStore) InsertSandboxOperation(ctx context.Context, arg forkdb.InsertSandboxOperationParams) (forkdb.SandboxOperation, error) {
 	defer f.observe(ctx, "InsertSandboxOperation", time.Now())
 	return f.s.InsertSandboxOperation(ctx, arg)
@@ -1005,4 +1230,109 @@ func (f forkQueryMetricsStore) RenewSandboxOperationLease(ctx context.Context, a
 func (f forkQueryMetricsStore) ReleaseSandboxOperationLease(ctx context.Context, arg forkdb.ReleaseSandboxOperationLeaseParams) error {
 	defer f.observe(ctx, "ReleaseSandboxOperationLease", time.Now())
 	return f.s.ReleaseSandboxOperationLease(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ClaimDueChatRecallCursor(ctx context.Context, arg forkdb.ClaimDueChatRecallCursorParams) (forkdb.ClaimDueChatRecallCursorRow, error) {
+	defer f.observe(ctx, "ClaimDueChatRecallCursor", time.Now())
+	return f.s.ClaimDueChatRecallCursor(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) DeleteChatRecallChunk(ctx context.Context, arg forkdb.DeleteChatRecallChunkParams) error {
+	defer f.observe(ctx, "DeleteChatRecallChunk", time.Now())
+	return f.s.DeleteChatRecallChunk(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) DeleteChatRecallChunksByChatID(ctx context.Context, chatID uuid.UUID) error {
+	defer f.observe(ctx, "DeleteChatRecallChunksByChatID", time.Now())
+	return f.s.DeleteChatRecallChunksByChatID(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) DeleteChatRecallChunksByOrganizationID(ctx context.Context, organizationID uuid.UUID) error {
+	defer f.observe(ctx, "DeleteChatRecallChunksByOrganizationID", time.Now())
+	return f.s.DeleteChatRecallChunksByOrganizationID(ctx, organizationID)
+}
+
+func (f forkQueryMetricsStore) DeleteChatRecallSettings(ctx context.Context, organizationID uuid.UUID) error {
+	defer f.observe(ctx, "DeleteChatRecallSettings", time.Now())
+	return f.s.DeleteChatRecallSettings(ctx, organizationID)
+}
+
+func (f forkQueryMetricsStore) DeleteStaleChatRecallChunks(ctx context.Context, arg forkdb.DeleteStaleChatRecallChunksParams) (int64, error) {
+	defer f.observe(ctx, "DeleteStaleChatRecallChunks", time.Now())
+	return f.s.DeleteStaleChatRecallChunks(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) EnsureChatRecallCursors(ctx context.Context, now time.Time) (int64, error) {
+	defer f.observe(ctx, "EnsureChatRecallCursors", time.Now())
+	return f.s.EnsureChatRecallCursors(ctx, now)
+}
+
+func (f forkQueryMetricsStore) FailChatRecallPass(ctx context.Context, arg forkdb.FailChatRecallPassParams) (int64, error) {
+	defer f.observe(ctx, "FailChatRecallPass", time.Now())
+	return f.s.FailChatRecallPass(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) FinishChatRecallPass(ctx context.Context, arg forkdb.FinishChatRecallPassParams) (int64, error) {
+	defer f.observe(ctx, "FinishChatRecallPass", time.Now())
+	return f.s.FinishChatRecallPass(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetChatRecallChunksByChatID(ctx context.Context, chatID uuid.UUID) ([]forkdb.ChatRecallChunk, error) {
+	defer f.observe(ctx, "GetChatRecallChunksByChatID", time.Now())
+	return f.s.GetChatRecallChunksByChatID(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) GetChatRecallChunksByIDs(ctx context.Context, arg forkdb.GetChatRecallChunksByIDsParams) ([]forkdb.ChatRecallChunk, error) {
+	defer f.observe(ctx, "GetChatRecallChunksByIDs", time.Now())
+	return f.s.GetChatRecallChunksByIDs(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) GetChatRecallSettings(ctx context.Context, organizationID uuid.UUID) (forkdb.ChatRecallSetting, error) {
+	defer f.observe(ctx, "GetChatRecallSettings", time.Now())
+	return f.s.GetChatRecallSettings(ctx, organizationID)
+}
+
+func (f forkQueryMetricsStore) GetChatWakeupPromptsByChatID(ctx context.Context, chatID uuid.UUID) ([]string, error) {
+	defer f.observe(ctx, "GetChatWakeupPromptsByChatID", time.Now())
+	return f.s.GetChatWakeupPromptsByChatID(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) GetLastChatRecallChunk(ctx context.Context, chatID uuid.UUID) (forkdb.ChatRecallChunk, error) {
+	defer f.observe(ctx, "GetLastChatRecallChunk", time.Now())
+	return f.s.GetLastChatRecallChunk(ctx, chatID)
+}
+
+func (f forkQueryMetricsStore) InsertChatRecallChunk(ctx context.Context, arg forkdb.InsertChatRecallChunkParams) error {
+	defer f.observe(ctx, "InsertChatRecallChunk", time.Now())
+	return f.s.InsertChatRecallChunk(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ListChatRecallChats(ctx context.Context, arg forkdb.ListChatRecallChatsParams) ([]forkdb.ListChatRecallChatsRow, error) {
+	defer f.observe(ctx, "ListChatRecallChats", time.Now())
+	return f.s.ListChatRecallChats(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ListChatRecallChunks(ctx context.Context, arg forkdb.ListChatRecallChunksParams) ([]forkdb.ChatRecallChunk, error) {
+	defer f.observe(ctx, "ListChatRecallChunks", time.Now())
+	return f.s.ListChatRecallChunks(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) ListChatRecallExcerpts(ctx context.Context, arg forkdb.ListChatRecallExcerptsParams) ([]forkdb.ListChatRecallExcerptsRow, error) {
+	defer f.observe(ctx, "ListChatRecallExcerpts", time.Now())
+	return f.s.ListChatRecallExcerpts(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) RenewChatRecallLease(ctx context.Context, arg forkdb.RenewChatRecallLeaseParams) (int64, error) {
+	defer f.observe(ctx, "RenewChatRecallLease", time.Now())
+	return f.s.RenewChatRecallLease(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) SetChatRecallRemoved(ctx context.Context, arg forkdb.SetChatRecallRemovedParams) error {
+	defer f.observe(ctx, "SetChatRecallRemoved", time.Now())
+	return f.s.SetChatRecallRemoved(ctx, arg)
+}
+
+func (f forkQueryMetricsStore) UpsertChatRecallSettings(ctx context.Context, arg forkdb.UpsertChatRecallSettingsParams) (forkdb.ChatRecallSetting, error) {
+	defer f.observe(ctx, "UpsertChatRecallSettings", time.Now())
+	return f.s.UpsertChatRecallSettings(ctx, arg)
 }

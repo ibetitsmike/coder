@@ -43,6 +43,7 @@ import {
 	ForkFamilyLiveLimitChip,
 	useForkFamilyCapacity,
 } from "./ForkFamilyCapacity";
+import { useForkActivityStatus } from "./forkActivityStatus";
 import { getModelDisplayName } from "./modelDisplayName";
 import {
 	PinnedChatProjectIcon,
@@ -167,9 +168,10 @@ export const ChatTreeNode: React.FC<ChatTreeNodeProps> = ({
 		projectNote,
 		dragHandleProps?.["aria-describedby"],
 	);
+	const forkStatus = useForkActivityStatus(chat) ?? familyCapacity.status;
 	const subtitle =
 		errorReason ||
-		familyCapacity.status?.label ||
+		forkStatus?.label ||
 		streamingSubtitle ||
 		displayedTurnSummary ||
 		modelName;
@@ -178,7 +180,7 @@ export const ChatTreeNode: React.FC<ChatTreeNodeProps> = ({
 		icon: StatusIcon,
 		className: statusClassName,
 		label: statusLabel,
-	} = familyCapacity.status ?? displayConfig;
+	} = forkStatus ?? displayConfig;
 	const { prStatuses } = displayConfig;
 	const workspaceId = chat.workspace_id;
 	const queryClient = useQueryClient();

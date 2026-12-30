@@ -133,12 +133,18 @@ func lastAssistantTurn(ctx context.Context, store database.Store, chatID uuid.UU
 	if err != nil {
 		return nil, nil, xerrors.Errorf("get last assistant message: %w", err)
 	}
+	return assistantTurn(ctx, store, lastAssistant)
+}
+
+// assistantTurn is lastAssistantTurn for an assistant message the caller
+// has read already.
+func assistantTurn(ctx context.Context, store database.Store, lastAssistant database.ChatMessage) ([]codersdk.ChatMessagePart, map[string]bool, error) {
 	parts, err := chatprompt.ParseContent(lastAssistant)
 	if err != nil {
 		return nil, nil, xerrors.Errorf("parse assistant message: %w", err)
 	}
 	afterMsgs, err := store.GetChatMessagesByChatID(ctx, database.GetChatMessagesByChatIDParams{
-		ChatID:  chatID,
+		ChatID:  lastAssistant.ChatID,
 		AfterID: lastAssistant.ID,
 	})
 	if err != nil {

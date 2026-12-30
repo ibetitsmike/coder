@@ -276,6 +276,16 @@ func TestPassthroughRoutesForProviders(t *testing.T) {
 			expectPath: "/v1/conversations",
 		},
 		{
+			name:          "openAI_embeddings",
+			baseURLPath:   "/v1",
+			requestMethod: http.MethodPost,
+			requestPath:   "/openai/v1/embeddings",
+			provider: func(_ *testing.T, baseURL string) provider.Provider {
+				return aibridge.NewOpenAIProvider(config.OpenAI{BaseURL: baseURL})
+			},
+			expectPath: "/v1/embeddings",
+		},
+		{
 			name:        "anthropic_no_base_path",
 			requestPath: "/anthropic/v1/models",
 			provider: func(t *testing.T, baseURL string) provider.Provider {

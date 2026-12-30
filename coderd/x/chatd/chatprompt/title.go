@@ -85,7 +85,7 @@ func SyntheticPasteFileIDs(parts []codersdk.ChatMessagePart) []uuid.UUID {
 		if part.Type != codersdk.ChatMessagePartTypeFile || !part.FileID.Valid {
 			continue
 		}
-		if !IsSyntheticPaste(part.Name, part.MediaType) {
+		if !IsSyntheticPaste(part.Name, part.MediaType) || part.StoredFileSize != nil {
 			continue
 		}
 		ids = append(ids, part.FileID.UUID)

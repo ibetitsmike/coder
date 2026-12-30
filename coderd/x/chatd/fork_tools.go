@@ -7,6 +7,7 @@ package chatd
 import (
 	"context"
 	"slices"
+	"sync"
 
 	"charm.land/fantasy"
 	"github.com/google/uuid"
@@ -22,16 +23,21 @@ import (
 // can supply. The variadic keeps every existing caller valid.
 type forkToolsOption struct {
 	getWorkspaceConn  func(context.Context) (workspacesdk.AgentConn, error)
+	getBinding        func(context.Context) (workspaceBinding, error)
 	model             *chatprovider.Model
 	prompt            *[]fantasy.Message
 	pending           []fantasy.Message
 	customAgentPolicy *customAgentToolPolicy
+	workspaceMu       *sync.Mutex
+	selectWorkspace   func(database.Chat)
 }
 
-// forkToolsWithWorkspaceConn hands the turn's workspace connection getter to
-// the fork tools that read workspace files during a tool call.
-func forkToolsWithWorkspaceConn(get func(context.Context) (workspacesdk.AgentConn, error)) forkToolsOption {
-	return forkToolsOption{getWorkspaceConn: get}
+// forkToolsWithWorkspace hands the turn's workspace connection to the fork
+// tools that use workspace files during a tool call, and with getBinding the
+// workspace that the connection belongs to. A tool that binds the chat to a
+// workspace holds mu, as create_workspace does, and calls selectWorkspace.
+func forkToolsWithWorkspace(getConn func(context.Context) (workspacesdk.AgentConn, error), getBinding func(context.Context) (workspaceBinding, error), mu *sync.Mutex, selectWorkspace func(database.Chat)) forkToolsOption {
+	return forkToolsOption{getWorkspaceConn: getConn, getBinding: getBinding, workspaceMu: mu, selectWorkspace: selectWorkspace}
 }
 
 // forkToolsWithModel hands the turn's model and prompt to the fork features
@@ -60,6 +66,8 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 	for _, o := range opts {
 		if o.getWorkspaceConn != nil {
 			opt.getWorkspaceConn = o.getWorkspaceConn
+			opt.getBinding = o.getBinding
+			opt.workspaceMu, opt.selectWorkspace = o.workspaceMu, o.selectWorkspace
 		}
 		if o.model != nil {
 			opt.model = o.model
@@ -78,11 +86,12 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 	// The bound applies with the experiment off too, so a chat that viewed
 	// images before the experiment was turned off stays bounded. A
 	// caller-supplied tool owns the name while the experiment is off, and
-	// its results are not viewed images. The ownership follows the turn's
-	// custom agent tool policy, which the caller resolved before this hook
-	// ran, so a dynamic view_image the policy drops does not own the name.
-	if opt.prompt != nil && !p.dynamicToolOwnsViewImage(chat, opt.customAgentPolicy) {
-		*opt.prompt = limitViewedImages(*opt.prompt, opt.pending, opt.model)
+	// its results are not viewed images, but attached images stay bounded.
+	// The ownership follows the turn's custom agent tool policy, which the
+	// caller resolved before this hook ran, so a dynamic view_image the
+	// policy drops does not own the name.
+	if opt.prompt != nil {
+		*opt.prompt = limitPromptImages(*opt.prompt, opt.pending, opt.model, p.promptViewTool(chat, opt.customAgentPolicy))
 	}
 	// A workflow step child gets workflow_report before the dynamic tools,
 	// so the server tool wins the name (fork-workflows).
@@ -104,7 +113,9 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 		// an error.
 		tools = p.withForkSpawnModel(tools, chat)
 	}
+	tools = p.withForkChildMemorySpawn(tools)
 	tools = p.withForkReplaySafeSpawn(tools, chat)
+	tools = p.withForkChildModelSpawn(tools)
 	if p.nestedSubagentsEnabled() {
 		tools = p.withForkArchiveAgent(tools, chat)
 	}
@@ -148,8 +159,19 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 		}
 		tools = append(tools, tokenBudgetTools...)
 	}
+	recallTools, err := p.recallTools(ctx, chat)
+	if err != nil {
+		return nil, err
+	}
+	tools = append(tools, recallTools...)
 	if p.experiments.Enabled(codersdk.ExperimentForkViewImage) && opt.model != nil {
 		tools = append(tools, viewImageTool(*opt.model, opt.getWorkspaceConn))
+	}
+	if p.experiments.Enabled(codersdk.ExperimentForkChatStoredFiles) && opt.getBinding != nil {
+		tools = append(tools, p.saveChatFileTool(chat.ID, opt.getBinding))
+	}
+	if p.workspaceReuseEnabled(chat) {
+		tools = append(tools, p.listWorkspacesTool(chat), p.requestWorkspaceTool(chat, opt))
 	}
 	if p.experiments.Enabled(codersdk.ExperimentForkSubagentIsolation) {
 		tools = p.withForkSpawnIsolation(tools, chat)
@@ -167,5 +189,7 @@ func (p *Server) appendForkTools(ctx context.Context, tools []fantasy.AgentTool,
 	// tools after every wrapper above, so its model field resolves through
 	// forkSpawnModelTool and its spawns and resumes replay safely.
 	tools = p.appendTaskTool(tools, chat)
+	// Ordering wraps last, so its key sits on the tool the chat loop sees.
+	tools = p.withForkToolOrdering(tools)
 	return tools, nil
 }

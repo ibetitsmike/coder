@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "point": {"type": "array", "items": [{"type": "number"}, {"type": "number"}], "additionalItems": false},
+    "rest": {"type": "array", "additionalItems": {"type": "string"}},
+    "range": {"type": "integer", "minimum": 0, "exclusiveMinimum": true, "maximum": 10, "exclusiveMaximum": false},
+    "auth": {"type": "object", "properties": {"user": {"type": "string"}, "token": {"type": "string"}}, "dependencies": {"user": ["token"]}}
+  },
+  "required": ["point"]
+}

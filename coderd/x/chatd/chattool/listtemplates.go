@@ -84,6 +84,8 @@ type ListTemplatesOptions struct {
 	OwnerID uuid.UUID
 	Logger  slog.Logger
 	Clock   quartz.Clock
+	// ForkTemplatePolicy is nil when no project template policy applies.
+	ForkTemplatePolicy ForkTemplatePolicyFn
 }
 
 type listTemplatesArgs struct {
@@ -143,6 +145,10 @@ func ListTemplates(db database.Store, organizationID uuid.UUID, options ListTemp
 				},
 			}
 			templates, err := db.GetTemplatesWithFilter(ctx, filterParams)
+			if err != nil {
+				return fantasy.NewTextErrorResponse(err.Error()), nil
+			}
+			policy, templates, err := filterForkTemplates(ctx, options.ForkTemplatePolicy, templates)
 			if err != nil {
 				return fantasy.NewTextErrorResponse(err.Error()), nil
 			}
@@ -213,6 +219,7 @@ func ListTemplates(db database.Store, organizationID uuid.UUID, options ListTemp
 			if recommendedID != uuid.Nil {
 				result["recommended_template_id"] = recommendedID.String()
 			}
+			policy.recommendDefault(result)
 			return toolResponse(result), nil
 		},
 	)

@@ -65,7 +65,7 @@ The error can be `no git provider is configured for <url>` when no external auth
 A pull request that is already closed or merged fails with `pull request <url> is already closed` or `pull request <url> is already merged`.
 `pull_request_events` without `pull_request_url` fails with `pull_request_events requires pull_request_url`, and an unknown event fails with `unknown pull_request_events value "<value>", valid values are review, comment, checks, closed`.
 
-With `process_ids`, `wait_for_events` also watches up to 10 background processes of the chat, named by the `background_process_id` that `execute` returns.
+With `process_ids`, `wait_for_events` also watches up to 10 background processes of the chat, named by the `background_process_id` that `execute` or `bash` returns.
 Without `child_chat_ids`, the call watches only the processes, and the pull request when it names one.
 For each process, the chat gets one message after the process exits, made of the `prompt`, an empty line, and ``Background process <id> (`<command>`) exited with code <code>.``, or `exited without an exit code (killed by a signal).` for a killed process.
 The message ends with up to the last 40 lines of the process's output, at most 4&nbsp;KiB.
@@ -92,7 +92,7 @@ If a process has not reported an exit, the last check waits until the workspace 
 While a chat process runs, the agent says so every 30&nbsp;seconds.
 It dates that statement by when Coder Agents answered its previous report, so a slow report or a skewed clock can't make the check miss an exit.
 That check can also report an exit in the 15&nbsp;seconds after `expires_at`, but a check that runs later, such as after a busy turn, leaves out exits after `expires_at`, by the exit time that the workspace agent reported.
-The call reads each process from the workspace agent before it returns, and fails with `process "<id>" is not a process of this chat: pass the background_process_id that execute returned` when the chat's workspace agent doesn't know it, or with `this chat has no workspace agent: start the process with execute first`.
+The call reads each process from the workspace agent before it returns, and fails with `process "<id>" is not a process of this chat: pass the background_process_id that execute or bash returned` when the chat's workspace agent doesn't know it, or with `this chat has no workspace agent: start the process with execute or bash first`.
 A workspace agent too old to report processes fails the call with `the workspace agent of this chat is too old to report process events: restart the workspace to update its agent, or poll the process with schedule_wakeup`.
 After the wake-up is saved, the call registers each watch with the workspace agent.
 When that fails, the result also holds `warning`, which names the processes: their exits still wake the chat when the agent reports them, but an exit before the call and matching output can be missed.

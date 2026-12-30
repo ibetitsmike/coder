@@ -1,4 +1,5 @@
 import type * as TypesGen from "#/api/typesGenerated";
+import { withNestedTools } from "./forkNestedTools";
 import {
 	getMessageFileAttachments,
 	getVisibleContent,
@@ -108,7 +109,7 @@ const CONTEXT_BOUNDARY_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /** Tools that need the user's attention or record a transcript boundary. */
-const UNCOLLAPSIBLE_TOOLS: ReadonlySet<string> = new Set([
+export const UNCOLLAPSIBLE_TOOLS: ReadonlySet<string> = new Set([
 	"ask_user_question",
 	"propose_plan",
 	"open_preview",
@@ -509,7 +510,8 @@ const getRowPieces = (
 		return row.type === "live" ? splitRowPieces(blocks, tools) : undefined;
 	}
 
-	if (visibleTools.some((tool) => UNCOLLAPSIBLE_TOOLS.has(tool.name))) {
+	const toolsWithNested = withNestedTools(visibleTools);
+	if (toolsWithNested.some((tool) => UNCOLLAPSIBLE_TOOLS.has(tool.name))) {
 		return undefined;
 	}
 
@@ -517,7 +519,7 @@ const getRowPieces = (
 	// waiting on a client, so it stays visible like a question.
 	if (
 		!options.isTurnActive &&
-		visibleTools.some((tool) => tool.status === "running")
+		toolsWithNested.some((tool) => tool.status === "running")
 	) {
 		return undefined;
 	}

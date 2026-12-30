@@ -37,6 +37,8 @@ type AgentDefinition struct {
 	// the call sets none: "shared", "worktree" or "workspace". Empty means
 	// shared.
 	Isolation string
+	// NoMemory is project_memory: false, which also covers the agents below.
+	NoMemory bool
 	// Warnings lists non-fatal problems, sorted.
 	Warnings []string
 }
@@ -74,6 +76,7 @@ var agentDefinitionKnownKeys = map[string]struct{}{
 	"disallowed_tools": {},
 	"disallowedTools":  {},
 	"readonly":         {},
+	"project_memory":   {},
 	"mcp":              {},
 	"mcpServers":       {},
 	"base_type":        {},
@@ -171,6 +174,13 @@ func ParseAgentDefinition(content, fallbackName string) (AgentDefinition, error)
 			return AgentDefinition{}, xerrors.New(`front-matter field "readonly" must be a boolean`)
 		}
 		def.ReadOnly = readOnly
+	}
+	if v, ok := fm["project_memory"]; ok {
+		projectMemory, isBool := v.(bool)
+		if !isBool {
+			return AgentDefinition{}, xerrors.New(`front-matter field "project_memory" must be a boolean`)
+		}
+		def.NoMemory = !projectMemory
 	}
 	mcpWarnings, err := parseAgentMCP(fm, &def)
 	if err != nil {

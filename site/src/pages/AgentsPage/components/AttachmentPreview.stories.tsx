@@ -333,3 +333,47 @@ export const MixedStates: Story = {
 		};
 	})(),
 };
+
+/** With fork-chat-stored-files on. */
+export const StoredFiles: Story = {
+	args: (() => {
+		const uploading = createMockFile("backup.zip", "application/zip");
+		const failed = createMockFile("notes.txt", "text/plain");
+		const stored = createMockFile("server.log", "text/plain");
+		const image = createMockFile("huge.png", "image/png");
+		return {
+			attachments: [uploading, failed, stored, image],
+			uploadStates: new Map<File, UploadState>([
+				[uploading, { status: "uploading", fork: { progress: 42 } }],
+				[
+					failed,
+					{ status: "error", error: "Network Error", fork: { canRetry: true } },
+				],
+				[
+					stored,
+					{
+						status: "uploaded",
+						fileId: "file-1",
+						fork: { storedFileSize: 2048 },
+					},
+				],
+				[
+					image,
+					{
+						status: "uploaded",
+						fileId: "file-2",
+						fork: { storedFileSize: 4096 },
+					},
+				],
+			]),
+			previewUrls: new Map<File, string>([[image, TINY_PNG]]),
+			textContents: new Map<File, string>([[failed, "Notes of today"]]),
+			onRetry: fn(),
+		};
+	})(),
+	// The actions of a chip show on hover or focus.
+	play: ({ canvasElement }) =>
+		within(canvasElement)
+			.getByRole("button", { name: "Retry upload of notes.txt" })
+			.focus(),
+};

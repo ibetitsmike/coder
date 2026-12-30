@@ -41,14 +41,30 @@ func touchedFilePaths(rows []database.ChatMessage) []string {
 			if part.Type != codersdk.ChatMessagePartTypeToolCall {
 				continue
 			}
-			for _, p := range toolCallPaths(part.ToolName, part.Args) {
-				if _, ok := seen[p]; p == "" || ok {
-					continue
-				}
-				seen[p] = struct{}{}
-				out = append(out, p)
-			}
+			out = appendTouchedPaths(out, seen, toolCallPaths(part.ToolName, part.Args))
 		}
+	}
+	return out
+}
+
+// forkCLITouchedFilePaths returns the distinct paths of a script call to the
+// built-in file tool of entry, as touchedFilePaths would read them from a
+// model call with input. A tool of another source gives none, whatever its
+// name.
+func forkCLITouchedFilePaths(entry forkCLICatalogEntry, input string) []string {
+	if entry.Source != forkCLISourceBuiltin {
+		return nil
+	}
+	return appendTouchedPaths(nil, make(map[string]struct{}), toolCallPaths(entry.Name, json.RawMessage(input)))
+}
+
+func appendTouchedPaths(out []string, seen map[string]struct{}, paths []string) []string {
+	for _, p := range paths {
+		if _, ok := seen[p]; p == "" || ok {
+			continue
+		}
+		seen[p] = struct{}{}
+		out = append(out, p)
 	}
 	return out
 }

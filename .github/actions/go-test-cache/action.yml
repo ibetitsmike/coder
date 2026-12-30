@@ -1,0 +1,49 @@
+name: Go test cache
+description: Restore or save a job-specific Go build cache.
+inputs:
+  job:
+    description: Job name used in the cache key.
+    required: true
+  phase:
+    description: Restore before tests or save after tests.
+    required: true
+outputs:
+  cache-hit:
+    description: Whether restore found an exact key match.
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Set Go build cache path
+      shell: bash
+      run: echo "GOCACHE=${RUNNER_TEMP}/go-build" >> "$GITHUB_ENV"
+    - name: Compute Go cache key
+      id: key
+      shell: bash
+      run: |
+        set -euo pipefail
+        go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+        sum_hash=$(sha256sum go.sum | awk '{ print $1 }')
+        prefix="go-${RUNNER_OS}-${RUNNER_ARCH}-${INPUT_JOB}-${go_version}"
+        {
+          echo "key=${prefix}-${sum_hash}"
+          echo "restore-key=${prefix}-"
+        } >> "$GITHUB_OUTPUT"
+      env:
+        INPUT_JOB: ${{ inputs.job }}
+    - name: Restore Go build cache
+      id: restore
+      if: ${{ inputs.phase == 'restore' }}
+      continue-on-error: true
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/go-build
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ steps.key.outputs.restore-key }}
+    - name: Save Go build cache
+      if: ${{ inputs.phase == 'save' && success() }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/go-build
+        key: ${{ steps.key.outputs.key }}

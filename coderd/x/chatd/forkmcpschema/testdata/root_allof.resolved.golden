@@ -1,0 +1,43 @@
+{
+  "resolved": {
+    "allOf": [
+      {
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "page": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "sort": {
+            "enum": [
+              "asc",
+              "desc"
+            ]
+          }
+        }
+      }
+    ],
+    "properties": {
+      "limit": {
+        "maximum": 50
+      },
+      "query": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "type": "object"
+  }
+}

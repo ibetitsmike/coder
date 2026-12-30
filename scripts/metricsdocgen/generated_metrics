@@ -361,6 +361,9 @@ coderd_chatd_chats{state=""} 0
 # HELP coderd_chatd_compaction_total Total compaction outcomes (only recorded when compaction was triggered or failed).
 # TYPE coderd_chatd_compaction_total counter
 coderd_chatd_compaction_total{provider="",model="",result=""} 0
+# HELP coderd_chatd_creation_limited_total Number of creations by agents and automations that a creation limit refused.
+# TYPE coderd_chatd_creation_limited_total counter
+coderd_chatd_creation_limited_total{kind="",scope=""} 0
 # HELP coderd_chatd_find_tools_activations_total Total deferred tool activations returned by find_tools.
 # TYPE coderd_chatd_find_tools_activations_total counter
 coderd_chatd_find_tools_activations_total 0
@@ -400,6 +403,12 @@ coderd_chatd_prompt_size_bytes{provider="",model=""} 0
 # HELP coderd_chatd_response_size_bytes Byte size of streamed model response content (assistant text, reasoning, and tool-call input deltas) per LLM request.
 # TYPE coderd_chatd_response_size_bytes histogram
 coderd_chatd_response_size_bytes{provider="",model=""} 0
+# HELP coderd_chatd_runaway_total Number of times that repeated tool calls reached the count at which a rule acts, or would act in mode observe. origin_known is false when the sender of the last message is not recorded.
+# TYPE coderd_chatd_runaway_total counter
+coderd_chatd_runaway_total{rule="",action="",origin_known=""} 0
+# HELP coderd_chatd_runaway_turn_max_repeats Highest count of repeated tool calls per rule in each turn that called a tool.
+# TYPE coderd_chatd_runaway_turn_max_repeats histogram
+coderd_chatd_runaway_turn_max_repeats{rule="",origin_known=""} 0
 # HELP coderd_chatd_stage_anomalies_total Chat lifecycle stage observations dropped or adjusted, by reason: negative_elapsed and inverted_window (end before start, clock skew), missing_timestamp (unset start or end), future_start (start ahead of this replica's clock, span started now), stale_anchor (trigger not after the previous turn's anchor, turn started now). Registered only with the chat-stage-metrics experiment.
 # TYPE coderd_chatd_stage_anomalies_total counter
 coderd_chatd_stage_anomalies_total{reason=""} 0

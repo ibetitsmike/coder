@@ -4,7 +4,6 @@ package coderd
 // viewer of the fork-html-attachments experiment.
 
 import (
-	"bytes"
 	"mime"
 	"net/http"
 	"path/filepath"
@@ -13,7 +12,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/httpapi"
 	"github.com/coder/coder/v2/coderd/x/chatfiles"
 	"github.com/coder/coder/v2/codersdk"
@@ -57,18 +55,18 @@ func forkHTMLAttachmentHeaders(next http.Handler) http.Handler {
 
 // isForkHTMLAttachment reports whether a stored chat file is an HTML page.
 // The classifier stores HTML as text/plain, which the upstream file route
-// serves as a download, so the name decides.
-func isForkHTMLAttachment(chatFile database.ChatFile) bool {
+// serves as a download, so the name decides. A stored-only file, such as an
+// upload declared as text/html, is a download on every route.
+func isForkHTMLAttachment(chatFile forkChatFileDownload) bool {
+	if chatfiles.IsStoredOnly(chatFile.Mimetype, chatFile.size) {
+		return false
+	}
 	switch strings.ToLower(filepath.Ext(chatFile.Name)) {
 	case ".html", ".htm":
 	default:
 		return false
 	}
-	switch chatfiles.BaseMediaType(chatFile.Mimetype) {
-	case "text/plain", "text/html":
-		return true
-	}
-	return false
+	return chatfiles.BaseMediaType(chatFile.Mimetype) == "text/plain"
 }
 
 // @Summary Get a chat HTML attachment for the sandboxed viewer
@@ -98,7 +96,7 @@ func (api *API) getForkChatHTMLAttachment(rw http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	chatFile, err := api.Database.GetChatFileByID(ctx, fileID)
+	chatFile, err := api.forkChatFileForDownload(ctx, fileID)
 	if err != nil {
 		if httpapi.Is404Error(err) {
 			httpapi.ResourceNotFound(rw)
@@ -121,5 +119,5 @@ func (api *API) getForkChatHTMLAttachment(rw http.ResponseWriter, r *http.Reques
 	header.Set("Content-Type", "text/html; charset=utf-8")
 	header.Set("Cross-Origin-Resource-Policy", "same-origin")
 	header.Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": chatFile.Name}))
-	http.ServeContent(rw, r, "", chatFile.CreatedAt, bytes.NewReader(chatFile.Data))
+	chatFile.serveContent(rw, r)
 }

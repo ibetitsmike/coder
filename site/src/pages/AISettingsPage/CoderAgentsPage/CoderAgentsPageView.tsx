@@ -7,6 +7,7 @@ import {
 	SettingsHeaderTitle,
 } from "#/components/SettingsHeader/SettingsHeader";
 import { AdvisorSettings } from "#/pages/AgentsPage/components/AdvisorSettings";
+import { ForkWorkspaceReusePolicySettings } from "#/pages/AgentsPage/components/ForkWorkspaceReuseSettings";
 import { OrganizationSettingsSection } from "#/pages/AISettingsPage/components/OrganizationSettingsSection";
 import { SettingsSection } from "#/pages/AISettingsPage/components/SettingsSection";
 import {
@@ -14,6 +15,7 @@ import {
 	type SavePersonalModelOverridesAdminSetting,
 } from "./components/AdminPersonalModelOverridesSettings";
 import type { MutationCallbacks } from "./components/SubagentModelOverrideSettings";
+import { ForkStoredFiles } from "./ForkStoredFiles";
 
 export type CoderAgentsPageViewProps = {
 	organization?: TypesGen.Organization;
@@ -129,6 +131,8 @@ export const CoderAgentsPageView: React.FC<CoderAgentsPageViewProps> = ({
 							isSaveAdvisorConfigError={isSaveAdvisorConfigError}
 							saveAdvisorConfigError={saveAdvisorConfigError}
 						/>
+						<ForkStoredFiles />
+						<ForkWorkspaceReusePolicySettings />
 					</div>
 				</SettingsSection>
 			)}

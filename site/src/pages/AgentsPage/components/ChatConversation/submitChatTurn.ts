@@ -39,6 +39,8 @@ export type SubmitChatTurnParams = {
 	composerParts?: readonly ChatComposerContentPart[];
 	clearPlanMode?: boolean;
 	busyBehavior?: TypesGen.ChatBusyBehavior;
+	/** Fork #604: optional MCP servers to leave out of the turn. */
+	forkSkipMCPServerIds?: readonly string[];
 	isSubmissionPending: boolean;
 	hasModelOptions: boolean;
 	isEditReasoningEffortDirtyRef: { current: boolean };
@@ -135,7 +137,8 @@ export const resolveEditModelConfigID = ({
 	return undefined;
 };
 
-const findBuiltInChatCommand = (
+/** Matches a built-in command by content only, not by its availability. */
+export const findBuiltInChatCommand = (
 	content: readonly TypesGen.ChatInputPart[],
 	editingTarget: EditingTarget | undefined,
 ): (typeof CHAT_SLASH_COMMANDS)[number] | undefined => {
@@ -202,6 +205,7 @@ export async function submitChatTurn(
 		composerParts,
 		clearPlanMode = false,
 		busyBehavior,
+		forkSkipMCPServerIds,
 		isSubmissionPending,
 		hasModelOptions,
 		personalSkills,
@@ -304,6 +308,7 @@ export async function submitChatTurn(
 				? effectiveReasoningEffort
 				: undefined,
 			editing: false,
+			fork_skip_mcp_server_ids: forkSkipMCPServerIds,
 		};
 		await store.runPendingAction(
 			{
@@ -314,6 +319,7 @@ export async function submitChatTurn(
 					requestContent: content,
 					originalContent: row?.content,
 					attachmentMediaTypes: buildAttachmentMediaTypes(attachments),
+					attachments,
 				}),
 			},
 			() => saveQueuedMessage(queuedMessageID, request),
@@ -336,6 +342,7 @@ export async function submitChatTurn(
 				isReasoningEffortDirty: isEditReasoningEffortDirtyRef.current,
 			}),
 			mcp_server_ids: [...mcpServerIds],
+			fork_skip_mcp_server_ids: forkSkipMCPServerIds,
 		};
 		await runTurnRequest(
 			{
@@ -345,6 +352,7 @@ export async function submitChatTurn(
 					requestContent: content,
 					originalContent: originalEditedMessage?.content,
 					attachmentMediaTypes: buildAttachmentMediaTypes(attachments),
+					attachments,
 				}),
 			},
 			() => editMessage({ messageId: editedMessageID, req: request }),
@@ -360,6 +368,7 @@ export async function submitChatTurn(
 		mcp_server_ids: [...mcpServerIds],
 		...planModeFieldsForCreateMessage(clearPlanMode),
 		busy_behavior: busyBehavior,
+		fork_skip_mcp_server_ids: forkSkipMCPServerIds,
 	};
 	await runTurnRequest(
 		{
@@ -370,6 +379,7 @@ export async function submitChatTurn(
 			content: buildPendingContent({
 				requestContent: content,
 				attachmentMediaTypes: buildAttachmentMediaTypes(attachments),
+				attachments,
 			}),
 			modelConfigID: selectedModelConfigID,
 		},

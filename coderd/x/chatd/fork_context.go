@@ -49,12 +49,20 @@ func (s *taskStarter) syncForkContext(
 	chat database.Chat,
 	history []database.ChatMessage,
 ) (sessionStartResult, []database.ChatMessage, error) {
+	if synced, err := s.syncACPWait(ctx, machine, input, chat, history); err != nil || synced.Chat.ID != uuid.Nil {
+		return synced, nil, err
+	}
 	synced, err := s.syncMemoryIndex(ctx, machine, input, chat, history)
 	if err != nil || synced.Chat.ID != uuid.Nil {
 		return synced, nil, err
 	}
-	// One load feeds the todo snapshot, the pinned skills and the token
-	// budget checks, and the turn environment that builds this step's prompt.
+	synced, err = s.syncRunawayHint(ctx, machine, input, chat, history)
+	if err != nil || synced.Chat.ID != uuid.Nil {
+		return synced, nil, err
+	}
+	// One load feeds the todo snapshot, the pinned skills, the chat scratch,
+	// the recall and the token budget checks, and the turn environment that
+	// builds this step's prompt.
 	var promptRows []database.ChatMessage
 	if s.server.forkContextSharesPromptRows() {
 		promptRows, err = s.server.db.GetChatMessagesForPromptByChatID(ctx, chat.ID)
@@ -83,6 +91,20 @@ func (s *taskStarter) syncForkContext(
 		synced, err := s.commitForkContextMessage(ctx, machine, input, message)
 		return synced, nil, err
 	}
+	message, ok, err = s.server.chatScratchMessage(ctx, chat, promptRows)
+	if err != nil {
+		s.server.logger.Warn(ctx, "failed to sync chat scratch directory message", slog.F("chat_id", chat.ID), slog.Error(err))
+	} else if ok {
+		synced, err := s.commitForkContextMessage(ctx, machine, input, message)
+		return synced, nil, err
+	}
+	message, ok, err = s.server.recallMessage(ctx, chat, history, promptRows)
+	if err != nil {
+		s.server.logger.Warn(ctx, "failed to recall earlier chats", slog.F("chat_id", chat.ID), slog.Error(err))
+	} else if ok {
+		synced, err := s.commitForkContextMessage(ctx, machine, input, message)
+		return synced, nil, err
+	}
 	message, ok, err = s.server.tokenBudgetMessage(ctx, chat, promptRows)
 	if err != nil {
 		s.server.logger.Warn(ctx, "failed to sync chat context budget request", slog.F("chat_id", chat.ID), slog.Error(err))
@@ -102,6 +124,8 @@ func (s *taskStarter) syncForkContext(
 func (p *Server) forkContextSharesPromptRows() bool {
 	return p.experiments.Enabled(codersdk.ExperimentForkChatTodos) ||
 		p.experiments.Enabled(codersdk.ExperimentForkPinnedSkills) ||
+		p.experiments.Enabled(codersdk.ExperimentForkChatScratch) ||
+		p.experiments.Enabled(codersdk.ExperimentForkChatRecall) ||
 		p.experiments.Enabled(codersdk.ExperimentForkTokenBudget)
 }
 
@@ -197,7 +221,7 @@ func (p *Server) todoSnapshotMessage(ctx context.Context, chat database.Chat, pr
 	if err != nil {
 		return chatstate.Message{}, false, err
 	}
-	message, err := forkContextTextMessage(chat, text)
+	message, err := forkContextPartsMessage(chat, p.forkStampContextOrigins([]codersdk.ChatMessagePart{codersdk.ChatMessageText(text)}))
 	if err != nil {
 		return chatstate.Message{}, false, xerrors.Errorf("marshal todo snapshot: %w", err)
 	}
@@ -224,9 +248,12 @@ func forkContextDeferred(chat database.Chat, promptRows []database.ChatMessage) 
 
 // forkContextTextMessage returns a model-only user message that holds text.
 func forkContextTextMessage(chat database.Chat, text string) (chatstate.Message, error) {
-	content, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{
-		codersdk.ChatMessageText(text),
-	})
+	return forkContextPartsMessage(chat, []codersdk.ChatMessagePart{codersdk.ChatMessageText(text)})
+}
+
+// forkContextPartsMessage returns a model-only user message that holds parts.
+func forkContextPartsMessage(chat database.Chat, parts []codersdk.ChatMessagePart) (chatstate.Message, error) {
+	content, err := chatprompt.MarshalParts(parts)
 	if err != nil {
 		return chatstate.Message{}, err
 	}
@@ -245,7 +272,9 @@ func forkContextTextMessage(chat database.Chat, text string) (chatstate.Message,
 // todo_read result, whose JSON holds it. Rows compaction replaced and rows an
 // edit deleted are absent from messages, so scanning from the end stops at what
 // the model can still see. An error result shows nothing, since the model never
-// got a list from it.
+// got a list from it. A nested todo_write or todo_read does not prove the
+// model saw the list: a script can redirect output to a file or pipe it
+// through jq. The snapshot is the safe carrier and emits once per version.
 func promptTodoVersion(messages []database.ChatMessage) (int64, bool, error) {
 	for i := len(messages) - 1; i >= 0; i-- {
 		msg := messages[i]

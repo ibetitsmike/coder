@@ -115,7 +115,7 @@ func (t forkReplaySafeMessageAgentTool) recorded(ctx context.Context, callID uui
 	if err != nil {
 		return fantasy.NewTextErrorResponse(xerrors.Errorf("get target chat: %w", err).Error()), true
 	}
-	return toolJSONResponse(subagentChatResult(recipient)), true
+	return toolJSONResponse(t.server.forkMessageAgentResult(recipient)), true
 }
 
 // forkRecordSubagentMessage is the forkAdmit hook of sendSubagentMessage. For

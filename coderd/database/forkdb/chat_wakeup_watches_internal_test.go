@@ -95,7 +95,7 @@ func TestListReadyChatWakeupWatchesPlan(t *testing.T) {
 		args []any
 	}{
 		{"ListReadyChatWakeupWatches", listReadyChatWakeupWatches, []any{nil, nil, 100}},
-		{"ListDueChatWakeups", listDueChatWakeups, []any{nil, dbtime.Now(), time.Time{}, uuid.Nil, 64}},
+		{"ListDueChatWakeups", listDueChatWakeups, []any{nil, dbtime.Now(), time.Time{}, uuid.Nil, true, 64}},
 	} {
 		var raw []byte
 		require.NoError(t, sqlDB.QueryRowContext(ctx, "EXPLAIN (FORMAT JSON) "+q.sql, q.args...).Scan(&raw), q.name)
