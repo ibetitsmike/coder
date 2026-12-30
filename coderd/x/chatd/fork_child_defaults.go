@@ -130,5 +130,6 @@ func (p *Server) forkChildModel(ctx context.Context, childID uuid.UUID) (string,
 		return "", nil, err
 	}
 	options = chatprovider.DropReasoningSettingsWhenOff(chatprovider.MoveReasoningModelOverride(options, provider.Type, config.Model))
-	return cmp.Or(config.DisplayName, config.Model), chatprovider.ResolveReasoningEffort(chatRequestedEffort(child), options.ReasoningEffort), nil
+	efforts := chatprovider.ReasoningEffortsForModel(provider.Type, config.Model, options)
+	return cmp.Or(config.DisplayName, config.Model), efforts.Resolve(chatRequestedEffort(child)), nil
 }
