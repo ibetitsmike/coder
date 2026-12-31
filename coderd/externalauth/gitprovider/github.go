@@ -445,9 +445,6 @@ func (g *githubProvider) decodeJSON(
 		if rlErr := checkRateLimitError(resp, g.clock, "X-Ratelimit-Reset", "X-Ratelimit-Remaining"); rlErr != nil {
 			return rlErr
 		}
-		if forkErr := forkGitHubStatusError(resp); forkErr != nil { // fork: a 401 names the bad token instead of the GitHub body
-			return forkErr
-		}
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8192))
 		if readErr != nil {
 			err := xerrors.Errorf(
@@ -515,9 +512,6 @@ func (g *githubProvider) fetchDiff(
 	if resp.StatusCode != http.StatusOK {
 		if rlErr := checkRateLimitError(resp, g.clock, "X-Ratelimit-Reset", "X-Ratelimit-Remaining"); rlErr != nil {
 			return "", rlErr
-		}
-		if forkErr := forkGitHubStatusError(resp); forkErr != nil { // fork: a 401 names the bad token instead of the GitHub body
-			return "", forkErr
 		}
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8192))
 		if readErr != nil {

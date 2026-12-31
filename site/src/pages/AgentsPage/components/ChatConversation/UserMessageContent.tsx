@@ -1,6 +1,10 @@
 import { cn } from "cn";
 import type { UrlTransform } from "streamdown";
 import { getSkillAlias } from "../../utils/skillAliases";
+import {
+	type AttachmentGallery,
+	AttachmentGalleryProvider,
+} from "../attachmentGallery";
 import type { InlineNode } from "../ChatElements/inlineNodes";
 import { Message, MessageContent } from "../ChatElements/Message";
 import { Response } from "../ChatElements/Response";
@@ -118,6 +122,7 @@ export const UserMessageContent: React.FC<{
 	displayState: MessageDisplayState;
 	markdown: string;
 	isEditing: boolean;
+	attachmentGallery: AttachmentGallery;
 	onImageClick: (src: string, trigger: HTMLButtonElement) => void;
 	onTextFileClick: (
 		attachment: PreviewTextAttachment,
@@ -128,6 +133,7 @@ export const UserMessageContent: React.FC<{
 	displayState,
 	markdown,
 	isEditing,
+	attachmentGallery,
 	onImageClick,
 	onTextFileClick,
 	urlTransform,
@@ -171,16 +177,21 @@ export const UserMessageContent: React.FC<{
 							body
 						))}
 					{displayState.hasFileBlocks && (
-						<FileRow>
-							{displayState.userFileBlocks.map((block, index) => (
-								<AttachmentBlock
-									key={`user-file-${block.file_id ?? index}`}
-									block={block}
-									onImageClick={onImageClick}
-									onTextFileClick={onTextFileClick}
-								/>
-							))}
-						</FileRow>
+						<AttachmentGalleryProvider
+							gallery={attachmentGallery}
+							order={displayState.userFileBlocks}
+						>
+							<FileRow>
+								{displayState.userFileBlocks.map((block, index) => (
+									<AttachmentBlock
+										key={`user-file-${block.file_id ?? index}`}
+										block={block}
+										onImageClick={onImageClick}
+										onTextFileClick={onTextFileClick}
+									/>
+								))}
+							</FileRow>
+						</AttachmentGalleryProvider>
 					)}
 					{displayState.hasWorkspaceFileReferences && (
 						<FileRow>

@@ -46,7 +46,7 @@ import {
 	attachmentStepMessages,
 	buildLiveStatus,
 	buildQuestionTimelineArgs,
-	MockCollapsedStepsPreferences,
+	MockCollapsedShellPreferences,
 	workingFixtureTime,
 } from "./storyFixtures";
 
@@ -725,7 +725,7 @@ describe("ConversationTimeline with fork-html-attachments", () => {
 			<DashboardContext.Provider value={dashboardValue(experiments)}>
 				<QueryClientProvider
 					client={createPreferenceSeededQueryClient(
-						MockCollapsedStepsPreferences,
+						MockCollapsedShellPreferences,
 					)}
 				>
 					<MessageScroller.Provider autoScroll defaultScrollPosition="end">

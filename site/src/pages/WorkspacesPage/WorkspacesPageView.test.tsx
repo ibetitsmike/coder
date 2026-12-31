@@ -9,6 +9,7 @@ import type { WorkspacePermissions } from "#/modules/workspaces/permissions";
 import {
 	MockDeletingWorkspace,
 	MockPendingWorkspace,
+	MockRunningOutdatedWorkspace,
 	MockStartingWorkspace,
 	MockStoppedWorkspace,
 	MockTemplate,
@@ -57,6 +58,12 @@ const stoppedWorkspace = { ...MockStoppedWorkspace, name: "stopped" };
 const pendingWorkspace = { ...MockPendingWorkspace, name: "pending" };
 const runningWorkspace = { ...MockWorkspace, name: "running" };
 const deletingWorkspace = { ...MockDeletingWorkspace, name: "deleting" };
+const templateInaccessibleWorkspace = {
+	...MockStoppedWorkspace,
+	id: "ws-template-inaccessible",
+	name: "template-inaccessible",
+	template_loaded: false,
+};
 const mockCancelableWorkspace = {
 	...MockStartingWorkspace,
 	template_allow_user_cancel_workspace_jobs: true,
@@ -107,7 +114,13 @@ describe("WorkspacesPageView", () => {
 	it.each([
 		[
 			"mixed eligibility",
-			[stoppedWorkspace, pendingWorkspace, runningWorkspace, deletingWorkspace],
+			[
+				stoppedWorkspace,
+				pendingWorkspace,
+				runningWorkspace,
+				deletingWorkspace,
+				templateInaccessibleWorkspace,
+			],
 		],
 		["all eligible", [stoppedWorkspace, runningWorkspace]],
 	])(
@@ -289,6 +302,27 @@ describe("WorkspacesPageView", () => {
 		);
 	});
 
+	it("does not open a workspace whose template is inaccessible", async () => {
+		const user = userEvent.setup();
+		const { router } = renderWithAuth(
+			<WorkspacesPageView
+				{...defaultProps}
+				workspaces={[templateInaccessibleWorkspace]}
+				count={1}
+			/>,
+			{
+				path: "/workspaces",
+				route: "/workspaces",
+				extraRoutes: [{ path: "/@:owner/:workspace", element: null }],
+			},
+		);
+
+		await user.click(
+			await screen.findByText(templateInaccessibleWorkspace.name),
+		);
+		expect(router.state.location.pathname).toBe("/workspaces");
+	});
+
 	it("restarts a running workspace from the overflow menu", async () => {
 		const user = userEvent.setup();
 		const restartSpy = vi
@@ -468,6 +502,78 @@ describe("WorkspacesPageView", () => {
 		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
 		await waitFor(() => expect(cancelBuildButton).toHaveFocus());
+	});
+
+	it("moves focus to the workspace name link once Cancel build is confirmed", async () => {
+		const user = userEvent.setup();
+		vi.spyOn(API, "cancelWorkspaceBuild").mockReturnValueOnce(
+			new Promise(() => {}),
+		);
+		renderWithAuth(
+			<WorkspacesPageView
+				{...defaultProps}
+				workspaces={[mockCancelableWorkspace]}
+				count={1}
+			/>,
+		);
+
+		await user.click(
+			await screen.findByRole("button", { name: "Cancel build" }),
+		);
+		const dialog = await screen.findByRole("dialog");
+		await user.click(within(dialog).getByRole("button", { name: "Confirm" }));
+
+		await waitFor(() =>
+			expect(
+				screen.getByRole("link", { name: mockCancelableWorkspace.name }),
+			).toHaveFocus(),
+		);
+	});
+
+	it("returns focus to the update button when its dialog is canceled", async () => {
+		const user = userEvent.setup();
+		renderWithAuth(
+			<WorkspacesPageView
+				{...defaultProps}
+				workspaces={[MockRunningOutdatedWorkspace]}
+				count={1}
+			/>,
+		);
+
+		const updateButton = await screen.findByRole("button", {
+			name: "Update and restart workspace",
+		});
+		await user.click(updateButton);
+		const dialog = await screen.findByRole("dialog");
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+		await waitFor(() => expect(updateButton).toHaveFocus());
+	});
+
+	it("moves focus to the workspace name link once an update is confirmed", async () => {
+		const user = userEvent.setup();
+		vi.spyOn(API, "updateWorkspace").mockReturnValueOnce(new Promise(() => {}));
+		renderWithAuth(
+			<WorkspacesPageView
+				{...defaultProps}
+				workspaces={[MockRunningOutdatedWorkspace]}
+				count={1}
+			/>,
+		);
+
+		await user.click(
+			await screen.findByRole("button", {
+				name: "Update and restart workspace",
+			}),
+		);
+		const dialog = await screen.findByRole("dialog");
+		await user.click(within(dialog).getByRole("button", { name: "Update" }));
+
+		await waitFor(() =>
+			expect(
+				screen.getByRole("link", { name: MockRunningOutdatedWorkspace.name }),
+			).toHaveFocus(),
+		);
 	});
 
 	it("does not offer restart for a stopped workspace", async () => {

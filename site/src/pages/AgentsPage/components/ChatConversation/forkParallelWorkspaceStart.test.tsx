@@ -1,8 +1,8 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as apiModule from "#/api/api";
 import { API } from "#/api/api";
+import * as browserStreamsModule from "#/api/browserStreams";
 import type * as TypesGen from "#/api/typesGenerated";
 import { MockChatMessage } from "#/testHelpers/chatEntities";
 import { createTestQueryClient } from "#/testHelpers/renderHelpers";
@@ -119,17 +119,19 @@ const toolMessage: TypesGen.ChatMessage = {
 
 const renderStreamingChat = () => {
 	const servers: MockWebSocketServer[] = [];
-	const watchChat = vi.spyOn(apiModule, "watchChat").mockImplementation(
-		() =>
-			new OneWayWebSocket({
-				apiRoute: `/api/experimental/chats/${chatID}/stream`,
-				websocketInit: (url, protocol) => {
-					const [socket, server] = createMockWebSocket(url, protocol);
-					servers.push(server);
-					return socket;
-				},
-			}),
-	);
+	const watchChat = vi
+		.spyOn(browserStreamsModule, "watchChat")
+		.mockImplementation(
+			() =>
+				new OneWayWebSocket({
+					apiRoute: `/api/experimental/chats/${chatID}/stream`,
+					websocketInit: (url, protocol) => {
+						const [socket, server] = createMockWebSocket(url, protocol);
+						servers.push(server);
+						return socket;
+					},
+				}),
+		);
 	vi.spyOn(API.experimental, "getChatMessages").mockResolvedValue({
 		messages: [{ ...MockChatMessage, chat_id: chatID }],
 		queued_messages: [],

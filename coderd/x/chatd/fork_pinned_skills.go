@@ -21,7 +21,6 @@ import (
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/codersdk"
-	"github.com/coder/coder/v2/codersdk/workspacesdk"
 )
 
 // MaxPinnedSkillsPerChat bounds the skills one chat can pin, like the skills
@@ -31,7 +30,7 @@ const MaxPinnedSkillsPerChat = MaxSkillInvocationsPerMessage
 // pinnedSkillsBudgetBytes bounds the skill bodies one pinned skills message
 // holds, so the pins of a chat take no more prompt than one skill of the
 // largest size.
-const pinnedSkillsBudgetBytes = workspacesdk.MaxSkillMetaBytes
+const pinnedSkillsBudgetBytes = codersdk.MaxSkillContentBytes
 
 // pinnedSkillsHeader starts the model-only message that holds the pinned
 // skills, and with pinnedSkillsFingerprintLine identifies one in the prompt.
@@ -118,7 +117,7 @@ func (p *Server) renderPinnedSkills(ctx context.Context, chat database.Chat, pin
 	for _, pin := range pins {
 		resolved, err := p.resolveSkillInvocations(ctx, chat, []codersdk.ChatMessagePart{
 			codersdk.ChatMessageSkillInvocation(codersdk.ChatSkillSource(pin.SkillSource), pin.SkillName),
-		})
+		}, RejectUnavailableSkills)
 		var unavailable *SkillInvocationUnavailableError
 		if errors.As(err, &unavailable) {
 			continue

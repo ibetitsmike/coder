@@ -117,7 +117,8 @@ const renderComposer = (composer: Composer, options: Options = {}) => {
 				onPromoteQueuedMessage={vi.fn()}
 				onInterrupt={vi.fn()}
 				isInputDisabled={false}
-				isSendPending={options.sending ?? false}
+				isSubmissionPending={options.sending ?? false}
+				compaction={{ onCompact: vi.fn(), isButtonPending: false }}
 				isInterruptPending={false}
 				hasModelOptions
 				selectedModel={model.id}

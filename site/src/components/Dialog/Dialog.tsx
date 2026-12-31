@@ -5,8 +5,10 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 import { Dialog as DialogPrimitive } from "radix-ui";
+import { useRef } from "react";
 import { Button } from "#/components/Button/Button";
 import { Spinner } from "#/components/Spinner/Spinner";
+import { ignoreToastPointerDown } from "#/components/Toaster/Toaster";
 
 export const Dialog = DialogPrimitive.Root;
 
@@ -17,14 +19,15 @@ const DialogPortal = DialogPrimitive.Portal;
 export const DialogClose = DialogPrimitive.Close;
 
 const DialogOverlay: React.FC<
-	React.ComponentProps<typeof DialogPrimitive.Overlay>
-> = ({ className, ...props }) => {
+	React.ComponentProps<typeof DialogPrimitive.Overlay> & { animate: boolean }
+> = ({ animate, className, ...props }) => {
 	return (
 		<DialogPrimitive.Overlay
 			className={cn(
 				"fixed inset-0 z-50 bg-overlay ease-out-strong",
-				"data-[state=open]:animate-in data-[state=closed]:animate-out",
-				"data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
+				animate &&
+					"data-[state=open]:animate-in data-[state=closed]:animate-out",
+				animate && "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
 				className,
 			)}
 			{...props}
@@ -51,19 +54,51 @@ const dialogVariants = cva(
 );
 
 type DialogContentProps = React.ComponentProps<typeof DialogPrimitive.Content> &
-	VariantProps<typeof dialogVariants>;
+	VariantProps<typeof dialogVariants> & { animateOverlay?: boolean };
 
 export const DialogContent: React.FC<DialogContentProps> = ({
 	className,
 	variant,
+	animateOverlay = true,
+	onPointerDownOutside,
+	onOpenAutoFocus,
+	onCloseAutoFocus,
 	children,
 	...props
 }) => {
+	const openerRef = useRef<HTMLElement | null>(null);
+
 	return (
 		<DialogPortal>
-			<DialogOverlay />
+			<DialogOverlay animate={animateOverlay} />
 			<DialogPrimitive.Content
 				className={cn(dialogVariants({ variant }), className)}
+				onPointerDownOutside={ignoreToastPointerDown(onPointerDownOutside)}
+				onOpenAutoFocus={(event) => {
+					if (document.activeElement instanceof HTMLElement) {
+						openerRef.current = document.activeElement;
+					}
+					onOpenAutoFocus?.(event);
+				}}
+				onCloseAutoFocus={(event) => {
+					onCloseAutoFocus?.(event);
+					const opener = openerRef.current;
+					openerRef.current = null;
+					if (event.defaultPrevented || !opener) {
+						return;
+					}
+					// Radix returns focus only to a DialogTrigger, so a dialog opened
+					// from state drops focus to the body. Radix's handler runs after this
+					// one; step in only if it left focus on the body.
+					queueMicrotask(() => {
+						if (
+							document.activeElement === document.body &&
+							opener.isConnected
+						) {
+							opener.focus();
+						}
+					});
+				}}
 				{...props}
 			>
 				{children}

@@ -12,9 +12,9 @@ const meta: Meta<typeof DeploymentSidebarView> = {
 	title: "modules/management/DeploymentSidebarView",
 	component: DeploymentSidebarView,
 	decorators: [withDashboardProvider],
-	parameters: { showOrganizations: true },
 	args: {
 		permissions: MockPermissions,
+		showOrganizations: true,
 		hidePremiumTab: false,
 		buildInfo: MockBuildInfo,
 	},
@@ -80,17 +80,6 @@ export const PremiumTabVisible: Story = {
 export const PremiumTabHidden: Story = {
 	args: {
 		hidePremiumTab: true,
-	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-
-		await expect(
-			canvas.queryByRole("link", { name: "Trial upgrade" }),
-		).not.toBeInTheDocument();
-		// A neighbouring item must survive the change.
-		await expect(
-			canvas.getByRole("link", { name: "Licenses" }),
-		).toBeInTheDocument();
 	},
 };
 

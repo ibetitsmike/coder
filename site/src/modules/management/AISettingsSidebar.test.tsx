@@ -42,6 +42,30 @@ beforeEach(() => {
 	mockPermissions.current = {};
 });
 
+it("opens Templates for an organization admin and marks it as the current page", async () => {
+	const user = userEvent.setup();
+	mockPermissions.current = { updateAnyTemplate: true };
+	vi.spyOn(API, "checkAuthorization").mockResolvedValue({});
+	vi.spyOn(API.experimental, "getChatModels").mockResolvedValue({
+		models: [],
+		providers: [],
+		unsupported_providers: [],
+	});
+	const router = createMemoryRouter(
+		[{ path: "/ai/settings/*", element: <AISettingsSidebar /> }],
+		{ initialEntries: ["/ai/settings"] },
+	);
+	renderWithRouter(router);
+	await user.click(await screen.findByRole("link", { name: "Templates" }));
+	expect(router.state.location.pathname).toBe("/ai/settings/templates");
+	await waitFor(() =>
+		expect(screen.getByRole("link", { name: "Templates" })).toHaveAttribute(
+			"aria-current",
+			"page",
+		),
+	);
+});
+
 it("links organization group member readers to the Spend page", async () => {
 	const user = userEvent.setup();
 	const getOrganizationsSpy = vi.spyOn(API, "getOrganizations");
@@ -65,6 +89,30 @@ it("links organization group member readers to the Spend page", async () => {
 	expect(router.state.location.pathname).toBe("/ai/settings/spend");
 	expect(router.state.location.search).toBe("?org=second");
 	expect(getOrganizationsSpy).not.toHaveBeenCalled();
+});
+
+it("links AI Governance model readers to Models but not to Coder Agents", async () => {
+	vi.spyOn(API, "checkAuthorization").mockResolvedValue({
+		[`${MockOrganization.id}.viewAIModelConfigs`]: true,
+	});
+	vi.spyOn(API.experimental, "getChatModels").mockResolvedValue({
+		models: [],
+		providers: [],
+		unsupported_providers: [],
+	});
+	renderWithRouter(
+		createMemoryRouter(
+			[{ path: "/ai/settings/*", element: <AISettingsSidebar /> }],
+			{ initialEntries: ["/ai/settings"] },
+		),
+	);
+
+	expect(
+		await screen.findByRole("link", { name: /models/i }),
+	).toBeInTheDocument();
+	expect(
+		screen.queryByRole("link", { name: "Coder Agents" }),
+	).not.toBeInTheDocument();
 });
 
 it.each([

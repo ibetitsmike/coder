@@ -223,7 +223,7 @@ func (t *workflowReportTool) accept(ctx context.Context, input string) (fantasy.
 // bigger integer would be compared rounded (9007199254740993 decodes to
 // 9007199254740992 and passes a maximum of 9007199254740992) while the
 // workflow still receives the original token.
-const maxExactInteger = 1 << 53
+const maxExactInteger uint64 = 1 << 53
 
 // maxNumberDigits bounds the mantissa digits of one report number, and
 // maxNumberExponent its exponent magnitude, so the exact big.Rat parse

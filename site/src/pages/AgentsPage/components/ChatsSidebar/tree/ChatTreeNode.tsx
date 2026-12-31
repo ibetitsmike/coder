@@ -25,7 +25,6 @@ import { Button } from "#/components/Button/Button";
 import { preventRowContextMenuProps } from "#/components/ContextMenu/ContextMenu";
 import { Spinner } from "#/components/Spinner/Spinner";
 import { toast } from "#/components/Toaster/toast";
-import { shortRelativeTime } from "#/utils/time";
 import { clearPersistedRightPanelState } from "../../../utils/rightPanelTabStorage";
 import { clearPersistedSidebarTabId } from "../../../utils/sidebarTabStorage";
 import {
@@ -407,43 +406,31 @@ export const ChatTreeNode: React.FC<ChatTreeNodeProps> = ({
 							isOpenFromLinkFocus={projectNoteLink.isNoteOpenFromFocus}
 						/>
 					)}
-					<div className="relative my-1 flex w-7 shrink-0 flex-col items-end self-stretch">
-						<div className="flex h-6 w-7 shrink-0 items-center justify-end">
+					<div className="relative my-1 flex w-3.5 shrink-0 flex-col items-end self-stretch">
+						<div className="flex h-6 w-3.5 shrink-0 items-center justify-end">
 							{isArchivingThisChat ? (
 								<Spinner
 									className="h-3.5 w-3.5 text-content-secondary"
 									loading
 								/>
 							) : (
-								<span
-									className={cn(
-										"flex items-center justify-end text-xs text-content-secondary/50 tabular-nums",
-										// The timestamp swaps out for the actions trigger on
-										// hover, keyboard focus, or while a menu is open.
-										"[@media(hover:hover)]:group-hover:hidden group-has-focus-visible:hidden group-data-[state=open]:hidden group-has-data-[state=open]:hidden",
-										isActiveChat && "hidden",
-									)}
-								>
-									{chat.has_unread && !isActiveChat ? (
-										<span className="flex w-3.5 shrink-0 justify-center">
-											<span
-												className="size-2 rounded-full bg-content-link"
-												data-testid={`unread-indicator-${chat.id}`}
-												aria-hidden="true"
-											/>
-										</span>
-									) : (
-										<>
-											{/* Pin the ignored mask width so Pixel does not diff bounding rect changes. */}
-											<span
-												data-pixel="ignore"
-												className="inline-block w-7 text-right"
-											>
-												{shortRelativeTime(chat.updated_at)}
-											</span>
-										</>
-									)}
-								</span>
+								chat.has_unread &&
+								!isActiveChat && (
+									<span
+										className={cn(
+											"flex w-3.5 shrink-0 justify-center",
+											// The unread dot swaps out for the actions trigger on
+											// hover, keyboard focus, or while a menu is open.
+											"[@media(hover:hover)]:group-hover:hidden group-has-focus-visible:hidden group-data-[state=open]:hidden group-has-data-[state=open]:hidden",
+										)}
+									>
+										<span
+											className="size-2 rounded-full bg-content-link"
+											data-testid={`unread-indicator-${chat.id}`}
+											aria-hidden="true"
+										/>
+									</span>
+								)
 							)}
 						</div>
 						{isSharedChat && (
@@ -461,13 +448,15 @@ export const ChatTreeNode: React.FC<ChatTreeNodeProps> = ({
 									size="icon"
 									variant="subtle"
 									className={cn(
-										"absolute inset-0 flex h-6 w-7 min-w-0 justify-end rounded-none px-0 opacity-0 text-content-secondary hover:text-content-primary [@media(hover:hover)]:group-hover:opacity-100 group-has-focus-visible:opacity-100 data-[state=open]:opacity-100 group-data-[state=open]:opacity-100",
+										"absolute top-0 -right-1.5 flex h-6 w-6 min-w-0 justify-end rounded-none pr-1.5 pl-0 opacity-0 text-content-secondary hover:text-content-primary [@media(hover:hover)]:group-hover:opacity-100 group-has-focus-visible:opacity-100 data-[state=open]:opacity-100 group-data-[state=open]:opacity-100",
+										// Matches the unread dot's 14px slot so both share a center.
+										"[&>svg]:size-3.5! [&>svg]:p-0",
 										isActiveChat && "opacity-100",
 									)}
 									aria-label={`Open actions for ${chat.title}`}
 									{...preventRowContextMenuProps}
 								>
-									<EllipsisVerticalIcon className="size-3.5" />
+									<EllipsisVerticalIcon />
 								</Button>
 							</ChatActionsMenu>
 						)}

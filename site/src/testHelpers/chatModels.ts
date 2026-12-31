@@ -1,13 +1,16 @@
 import type {
+	AIModel,
 	AIModelPrice,
 	ChatModel,
+	ChatModelOverridesResponse,
 	ChatModelProviderDescriptor,
 	ChatPersonalModelOverride,
 	ChatProviderConfig,
+	OrganizationChatModelsResponse,
 	UserChatPersonalModelOverridesResponse,
 } from "#/api/typesGenerated";
 import type { ModelSelectorOption } from "#/modules/aiModels/ModelSelector";
-import { MOCK_TIMESTAMP } from "./chatEntities";
+import { MOCK_TIMESTAMP, MockChat } from "./chatEntities";
 import { MockDefaultOrganization } from "./entities";
 
 export const MockChatModel: ChatModel = {
@@ -24,6 +27,35 @@ export const MockChatModel: ChatModel = {
 	updated_at: MOCK_TIMESTAMP,
 };
 
+/** An unpriced AI Governance model with MockChatModel as its configuration. */
+export const MockAIModel: AIModel = {
+	id: "ai-model-1",
+	organization_id: MockChatModel.organization_id,
+	provider: {
+		id: MockChatModel.ai_provider_id ?? "",
+		name: "openai",
+		display_name: "",
+		type: "openai",
+		deleted: false,
+		enabled: true,
+	},
+	model: MockChatModel.model,
+	display_name: "",
+	state: "active",
+	org_price_id: null,
+	org_price: {
+		input_price: null,
+		output_price: null,
+		cache_read_price: null,
+		cache_write_price: null,
+	},
+	price_source: "none",
+	site_wide_price: null,
+	coder_agents_configurations: [MockChatModel],
+	created_at: MOCK_TIMESTAMP,
+	updated_at: MOCK_TIMESTAMP,
+};
+
 export const MockCompactionChatModel: ChatModel = {
 	...MockChatModel,
 	id: "compaction-model",
@@ -31,6 +63,22 @@ export const MockCompactionChatModel: ChatModel = {
 	display_name: "Compact Mini",
 	context_limit: 20_000,
 	compression_threshold: 50,
+};
+
+/** Default organization for the shared chat models. */
+export const MockCompactionOrganization = {
+	...MockDefaultOrganization,
+	id: MockChatModel.organization_id,
+	name: "coder",
+	display_name: "Coder",
+	icon: "",
+};
+
+/** Organization override pointing at the shared compaction model. */
+export const MockCompactionOverrides: ChatModelOverridesResponse = {
+	overrides: [
+		{ context: "compaction", model_config_id: MockCompactionChatModel.id },
+	],
 };
 
 export const MockComputerUseChatModel: ChatModel = {
@@ -134,6 +182,54 @@ export const MockChatModelProviderDescriptor: ChatModelProviderDescriptor = {
 	has_effective_api_key: true,
 	allow_user_api_key: false,
 	available: true,
+};
+
+/** The default chat model supports changing reasoning effort during an edit. */
+export const MockChatReasoningModelCatalog: OrganizationChatModelsResponse = {
+	models: [
+		{
+			...MockChatModel,
+			id: MockChat.last_model_config_id,
+			organization_id: MockChat.organization_id,
+			model: "gpt-4o",
+			display_name: "GPT-4o",
+			is_default: true,
+			model_config: {
+				reasoning_effort: { default: "medium", max: "high" },
+			},
+			reasoning_efforts: ["low", "medium", "high"],
+			default_reasoning_effort: "medium",
+			created_at: "2026-02-18T00:00:00.000Z",
+			updated_at: "2026-02-18T00:00:00.000Z",
+		},
+	],
+	providers: [MockChatModelProviderDescriptor],
+	unsupported_providers: [],
+};
+
+/** A stale model must fall back to the enabled model, not the disabled default. */
+export const MockChatRecoveryModelCatalog: OrganizationChatModelsResponse = {
+	...MockChatReasoningModelCatalog,
+	models: [
+		{
+			...MockChatModel,
+			id: "disabled-default-model-config",
+			organization_id: MockChat.organization_id,
+			model: "gpt-4o",
+			display_name: "Disabled local default",
+			enabled: false,
+			is_default: true,
+		},
+		{
+			...MockChatModel,
+			id: "recovery-model-config",
+			organization_id: MockChat.organization_id,
+			model: "gpt-4.1",
+			display_name: "Usable local model",
+			enabled: true,
+			is_default: false,
+		},
+	],
 };
 
 const unsetChatPersonalModelOverride = (

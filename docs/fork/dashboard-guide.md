@@ -27,7 +27,8 @@ The model reads the question as data, and it can't click, create or change anyth
 
 With the experiment on, the user menu in the navbar has a "Dashboard guide" item, or the navbar menu on a narrow window.
 The Agents pages have their own layout, so there the item is in the account menu at the bottom of the sidebar.
-A narrow window hides that menu, so open the guide from another page and it stays open on Agents.
+On a narrow window that menu is hidden, so open the user menu in the header of the main Agents page instead.
+A chat's own page has no user menu there, but the panel stays open when you move to one.
 The panel opens at the top right and covers nothing while it is closed.
 Type a question and select "Ask".
 The panel asks your default organization, or your first organization when none is the default.

@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"golang.org/x/xerrors"
+
+	"github.com/coder/coder/v2/codersdk"
 )
 
 // AgentDefinition is a custom subagent type parsed from a Claude Code or
@@ -103,7 +105,7 @@ func ParseAgentDefinition(content, fallbackName string) (AgentDefinition, error)
 	if strings.TrimSpace(firstLine) != "---" {
 		return AgentDefinition{}, ErrNotAgentDefinition
 	}
-	fm, body, err := splitSkillFrontmatter(content)
+	fm, body, err := codersdk.ForkSplitSkillFrontmatter(content)
 	if err != nil {
 		return AgentDefinition{}, err
 	}
@@ -130,7 +132,7 @@ func ParseAgentDefinition(content, fallbackName string) (AgentDefinition, error)
 	if def.Name == "" {
 		def.Name = fallbackName
 	}
-	if !SkillNamePattern.MatchString(def.Name) {
+	if !codersdk.SkillNamePattern.MatchString(def.Name) {
 		return AgentDefinition{}, xerrors.Errorf("agent name %q is not kebab-case", def.Name)
 	}
 	if def.Description, err = agentStringField(fm, "description"); err != nil {

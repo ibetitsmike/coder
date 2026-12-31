@@ -320,6 +320,9 @@ export const SavedStepAfterReconnect: Story = {
 	play: async () => {
 		const { viewport, socket } = await reconnectAndReplay();
 		socket.publish(savedStep);
-		await within(viewport).findByText("Started dev");
+		// The steps of an ended turn fold, so their summary is the newest row.
+		await within(viewport).findByRole("button", {
+			name: /^(Worked|Completed)/,
+		});
 	},
 };

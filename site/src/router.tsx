@@ -13,6 +13,7 @@ import { GlobalErrorBoundary } from "./components/ErrorBoundary/GlobalErrorBound
 import { Loader } from "./components/Loader/Loader";
 import { RequireAuth } from "./contexts/auth/RequireAuth";
 import { forkAgentSettingsRoutes, forkAISettingsRoutes } from "./forkRoutes";
+import { AnnouncementBanners } from "./modules/dashboard/AnnouncementBanners/AnnouncementBanners";
 import { DashboardLayout } from "./modules/dashboard/DashboardLayout";
 import { openChatListFirst } from "./pages/AgentsPage/utils/notificationWindow";
 import { AISettingsIndexRedirect } from "./pages/AISettingsPage/AISettingsIndexRedirect";
@@ -60,6 +61,12 @@ const AppearancePage = lazy(
 );
 const SchedulePage = lazy(
 	() => import("./pages/UserSettingsPage/SchedulePage/SchedulePage"),
+);
+const UserWorkspaceSchedulePage = lazy(
+	() =>
+		import(
+			"./pages/UserSettingsPage/WorkspaceSchedulePage/UserWorkspaceSchedulePage"
+		),
 );
 const SecurityPage = lazy(
 	() => import("./pages/UserSettingsPage/SecurityPage/SecurityPage"),
@@ -379,6 +386,18 @@ const AgentEmbedPage = lazy(
 const DesktopPopoutPage = lazy(
 	() => import("./pages/AgentsPage/DesktopPopoutPage/DesktopPopoutPage"),
 );
+const AgentAutomationsPage = lazy(
+	() => import("./pages/AgentsPage/AgentAutomationsPage/AgentAutomationsPage"),
+);
+const AgentCreateAutomationPage = lazy(
+	() =>
+		import(
+			"./pages/AgentsPage/AgentCreateAutomationPage/AgentCreateAutomationPage"
+		),
+);
+const AgentEditAutomationPage = lazy(
+	() => import("./pages/AgentsPage/AgentEditAutomationPage"),
+);
 const AgentCreatePage = lazy(
 	() => import("./pages/AgentsPage/AgentCreatePage/AgentCreatePage"),
 );
@@ -495,6 +514,9 @@ const AISettingsAddModelPage = lazy(
 const AISettingsUpdateModelPage = lazy(
 	() =>
 		import("./pages/AISettingsPage/ModelsPage/UpdateModelPage/UpdateModelPage"),
+);
+const AISettingsModelPage = lazy(
+	() => import("./pages/AISettingsPage/ModelsPage/ModelPage/ModelPage"),
 );
 const AISettingsMCPServersPage = lazy(
 	() => import("./pages/AISettingsPage/MCPServersPage/MCPServersPage"),
@@ -722,6 +744,10 @@ export const router = createBrowserRouter(
 						<Route path="account" element={<AccountPage />} />
 						<Route path="appearance" element={<AppearancePage />} />
 						<Route path="schedule" element={<SchedulePage />} />
+						<Route
+							path="workspace-schedule"
+							element={<UserWorkspaceSchedulePage />}
+						/>
 						<Route path="security" element={<SecurityPage />} />
 						<Route path="ssh-keys" element={<SSHKeysPage />} />
 						<Route
@@ -803,6 +829,10 @@ export const router = createBrowserRouter(
 						>
 							<Route index element={<AISettingsModelsPage />} />
 							<Route path="add" element={<AISettingsAddModelPage />} />
+							<Route
+								path="governance/:aiModelId"
+								element={<AISettingsModelPage />}
+							/>
 							<Route path=":modelId" element={<AISettingsUpdateModelPage />} />
 						</Route>
 						<Route
@@ -879,12 +909,26 @@ export const router = createBrowserRouter(
 				<Route
 					path="/agents"
 					element={
-						<Suspense fallback={<AgentsPageLayoutSkeleton />}>
-							<AgentsPageLayout />
-						</Suspense>
+						<div className="flex h-full flex-col">
+							<AnnouncementBanners />
+							<div className="flex min-h-0 flex-1 flex-col">
+								<Suspense fallback={<AgentsPageLayoutSkeleton />}>
+									<AgentsPageLayout />
+								</Suspense>
+							</div>
+						</div>
 					}
 				>
 					<Route index element={<AgentCreatePage />} />
+					<Route path="automations" element={<AgentAutomationsPage />} />
+					<Route
+						path="automations/new"
+						element={<AgentCreateAutomationPage />}
+					/>
+					<Route
+						path="automations/:organizationId/:automationId/edit"
+						element={<AgentEditAutomationPage />}
+					/>
 					<Route path="settings" element={<AgentSettingsLayout />}>
 						<Route index element={<AgentSettingsGeneralPage />} />
 						<Route path="general" element={<AgentSettingsGeneralPage />} />

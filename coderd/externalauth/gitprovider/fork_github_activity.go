@@ -7,9 +7,8 @@ package gitprovider
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -95,19 +94,23 @@ var ErrPullRequestActivityUnsupported = xerrors.New("pull request activity is on
 // Its text carries no GitHub response body.
 var ErrGitHubAuthInvalid = xerrors.New("the GitHub token is invalid or was revoked (401)")
 
-// forkGitHubStatusError maps a GitHub status that fork code handles to its
-// error before the generic one builds a message with the GitHub body. It
-// returns nil for every other status.
-func forkGitHubStatusError(resp *http.Response) error {
-	if resp.StatusCode == http.StatusUnauthorized {
-		// The GitHub body is suppressed, but it is still drained, so the
-		// transport can reuse the connection: a revoked token shared by
-		// concurrent rows would otherwise force one connection per failed
-		// request.
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 8192))
+// decodeActivityJSON maps the generic 401 error to the fork sentinel so
+// GitHub's response body cannot reach chat tool errors.
+func (g *githubProvider) decodeActivityJSON(
+	ctx context.Context,
+	requestURL string,
+	token string,
+	dest any,
+	source promoauth.Oauth2Source,
+) error {
+	err := g.decodeJSON(ctx, requestURL, token, dest, source)
+	if err == nil {
+		return nil
+	}
+	if _, ok := errors.AsType[UnauthorizedError](err); ok {
 		return xerrors.Errorf("github request failed with status 401: %w", ErrGitHubAuthInvalid)
 	}
-	return nil
+	return err
 }
 
 // FetchPullRequestActivity reads the activity of the pull request ref since
@@ -138,7 +141,7 @@ func FetchPullRequestActivity(
 		Login string `json:"login"`
 	}{Login: viewerLogin}
 	if viewer.Login == "" {
-		if err := g.decodeJSON(ctx, g.apiBaseURL+"/user", token, &viewer, promoauth.SourceGitAPIAuthUser); err != nil {
+		if err := g.decodeActivityJSON(ctx, g.apiBaseURL+"/user", token, &viewer, promoauth.SourceGitAPIAuthUser); err != nil {
 			return nil, xerrors.Errorf("fetch github viewer: %w", err)
 		}
 	}
@@ -159,7 +162,7 @@ func FetchPullRequestActivity(
 			SHA string `json:"sha"`
 		} `json:"head"`
 	}
-	if err := g.decodeJSON(ctx, pullEndpoint, token, &pull, promoauth.SourceGitProviderPullRequest); err != nil {
+	if err := g.decodeActivityJSON(ctx, pullEndpoint, token, &pull, promoauth.SourceGitProviderPullRequest); err != nil {
 		return nil, xerrors.Errorf("fetch pull request: %w", err)
 	}
 	state := PRState(strings.ToLower(strings.TrimSpace(pull.State)))
@@ -267,7 +270,7 @@ func FetchPullRequestActivity(
 			UpdatedAt time.Time `json:"updated_at"`
 		} `json:"statuses"`
 	}
-	if err := g.decodeJSON(ctx, commitEndpoint+"/status?per_page=100", token, &combined, promoauth.SourceGitProviderPullRequest); err != nil {
+	if err := g.decodeActivityJSON(ctx, commitEndpoint+"/status?per_page=100", token, &combined, promoauth.SourceGitProviderPullRequest); err != nil {
 		return nil, xerrors.Errorf("fetch commit status: %w", err)
 	}
 
@@ -377,7 +380,7 @@ func fetchAllPages[P, T any](ctx context.Context, g *githubProvider, endpoint, t
 	var all []T
 	for page := 1; page <= maxActivityPages; page++ {
 		var decoded P
-		if err := g.decodeJSON(ctx, fmt.Sprintf("%sper_page=100&page=%d", endpoint, page), token, &decoded, source); err != nil {
+		if err := g.decodeActivityJSON(ctx, fmt.Sprintf("%sper_page=100&page=%d", endpoint, page), token, &decoded, source); err != nil {
 			return nil, err
 		}
 		entries := items(decoded)

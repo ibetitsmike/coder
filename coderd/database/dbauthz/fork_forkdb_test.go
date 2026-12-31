@@ -37,6 +37,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/forkdb/forkdbmock"
 	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/coderd/rbac/policy"
+	"github.com/coder/coder/v2/coderd/rbac/rbactest"
 	"github.com/coder/coder/v2/coderd/rbac/rolestore"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -1940,10 +1941,10 @@ func runForkMethodCase(t *testing.T, methodName string, testCaseF forkMethodCase
 			}
 		}
 
-		var pairs []coderdtest.ActionObjectPair
+		var pairs []rbactest.ActionObjectPair
 		for _, assrt := range testCase.assertions {
 			for _, action := range assrt.Actions {
-				pairs = append(pairs, coderdtest.ActionObjectPair{Action: action, Object: assrt.Object})
+				pairs = append(pairs, rbactest.ActionObjectPair{Action: action, Object: assrt.Object})
 			}
 		}
 		rec.AssertActor(t, actor, pairs...)

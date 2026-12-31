@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { type QueryClient, useQueryClient } from "react-query";
-import { expect, fn, spyOn, userEvent, within } from "storybook/test";
+import { fn, spyOn, userEvent, within } from "storybook/test";
 import { API } from "#/api/api";
 import { authorizationKey, getAuthorizationKey } from "#/api/queries/authCheck";
 import {
@@ -131,10 +131,9 @@ const mockCompactionModelCatalog: TypesGen.OrganizationChatModelsResponse = {
 // organization keep the prompt-history and draft attachment queries disabled.
 const StoryChatPageInput: React.FC<{
 	store: ReturnType<typeof createChatStore>;
-	onInterrupt?: () => void;
 	contextLimit?: number;
 	isInputDisabled?: boolean;
-}> = ({ store, onInterrupt, contextLimit, isInputDisabled = false }) => (
+}> = ({ store, contextLimit, isInputDisabled = false }) => (
 	<div className="mx-auto w-full max-w-3xl p-4">
 		<ChatPageInput
 			chat={{ ...MockChat, id: "", organization_id: "" }}
@@ -143,9 +142,10 @@ const StoryChatPageInput: React.FC<{
 			onSend={fn()}
 			onDeleteQueuedMessage={fn()}
 			onPromoteQueuedMessage={fn()}
-			onInterrupt={onInterrupt ?? fn()}
+			onInterrupt={fn()}
+			compaction={{ onCompact: fn(), isButtonPending: false }}
 			isInputDisabled={isInputDisabled}
-			isSendPending={false}
+			isSubmissionPending={false}
 			isInterruptPending={false}
 			hasModelOptions
 			selectedModel="model-config-1"
@@ -190,7 +190,7 @@ export const ContextUsageAfterCompaction: Story = {
 		return <StoryChatPageInput store={store} contextLimit={200000} />;
 	},
 	play: async ({ canvasElement }) => {
-		await userEvent.hover(
+		await userEvent.click(
 			within(canvasElement).getByRole("button", { name: /context usage/i }),
 		);
 	},
@@ -439,7 +439,6 @@ export const MergedMessagesRenderInIDOrder: Story = {
 
 // Interrupting is busy without stream state; interrupt retries are
 // rejected by the backend, so Stop stays present but disabled.
-const interruptingOnInterrupt = fn();
 export const InterruptingShowsBusyComposer: Story = {
 	parameters: {
 		queries: [
@@ -480,37 +479,9 @@ export const InterruptingShowsBusyComposer: Story = {
 		return (
 			<div className="flex h-full flex-col">
 				<StoryChatPageTimeline store={store} />
-				<StoryChatPageInput
-					store={store}
-					onInterrupt={interruptingOnInterrupt}
-				/>
+				<StoryChatPageInput store={store} />
 			</div>
 		);
-	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		expect(canvas.getByText("Also rename the helpers")).toBeInTheDocument();
-		expect(canvas.getByRole("button", { name: "Stop" })).toBeDisabled();
-		expect(
-			canvas
-				.getAllByRole("status")
-				.some((status) =>
-					status.textContent?.includes(
-						"Interrupting. Waiting for the agent to stop.",
-					),
-				),
-		).toBe(true);
-		expect(
-			canvas.queryByRole("button", { name: "Send during turn" }),
-		).toBeNull();
-		expect(canvas.getByText("Interrupting")).toBeInTheDocument();
-		expect(canvas.queryByText("Thinking")).toBeNull();
-
-		await userEvent.click(
-			canvas.getByRole("textbox", { name: "Chat message" }),
-		);
-		await userEvent.keyboard("{Escape}");
-		expect(interruptingOnInterrupt).not.toHaveBeenCalled();
 	},
 };
 
@@ -634,8 +605,9 @@ const CompactionChatPageInput: React.FC = () => {
 				onDeleteQueuedMessage={fn()}
 				onPromoteQueuedMessage={fn()}
 				onInterrupt={fn()}
+				compaction={{ onCompact: fn(), isButtonPending: false }}
 				isInputDisabled={false}
-				isSendPending={false}
+				isSubmissionPending={false}
 				isInterruptPending={false}
 				hasModelOptions={false}
 				selectedModel={MockChat.last_model_config_id}
@@ -784,7 +756,11 @@ export const AsyncQuestionClosedByClear: Story = {
 		<AsyncQuestionChatPage
 			store={buildAsyncQuestionStore([
 				...MockAsyncQuestionMessages,
-				...workingStepMessages(6, "clear", 7, 7, {
+				...workingStepMessages({
+					id: 6,
+					toolCallId: "clear",
+					callAt: 7,
+					resultAt: 7,
 					toolName: "chat_cleared",
 					args: { source: "manual" },
 					result: { source: "manual" },

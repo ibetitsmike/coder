@@ -6,6 +6,7 @@ import {
 	getAsyncAnswerPrefix,
 	parseAsyncAnswer,
 } from "../ChatElements/tools/asyncAnswer";
+import { getRenderToolName } from "../ChatElements/tools/coderMCPToolNames";
 import { parseFamilyMessage } from "../ChatElements/tools/forkFamilyMessage";
 import { getForkSubagentChatId } from "../ChatElements/tools/forkSpawnFailure";
 import {
@@ -225,16 +226,18 @@ export const mergeTools = (
 			: options.pendingToolCallIDs?.has(call.id)
 				? "running"
 				: "completed";
+		const mcpServerConfigId =
+			call.mcpServerConfigId || result?.mcpServerConfigId;
 		const tool: MergedTool = {
 			id: call.id,
-			name: call.name,
+			name: getRenderToolName(call.name, mcpServerConfigId),
 			args: call.args,
 			result: result?.result,
 			reasoning: liveResult?.reasoning,
 			isError: result?.isError ?? false,
 			isMedia: result?.isMedia,
 			status,
-			mcpServerConfigId: call.mcpServerConfigId || result?.mcpServerConfigId,
+			mcpServerConfigId,
 			modelIntent,
 			parsedCommands: call.parsedCommands,
 			hookRewritten: call.hookRewritten,
@@ -249,7 +252,7 @@ export const mergeTools = (
 		if (!seen.has(result.id)) {
 			merged.push({
 				id: result.id,
-				name: result.name,
+				name: getRenderToolName(result.name, result.mcpServerConfigId),
 				result: result.result,
 				isError: result.isError,
 				isMedia: result.isMedia,

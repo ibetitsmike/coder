@@ -106,11 +106,12 @@ func TestForkChildDefaults(t *testing.T) {
 						Max:     new("high"),
 					},
 				})
-				require.NoError(t, db.UpsertChatOrganizationModelOverride(ctx, database.UpsertChatOrganizationModelOverrideParams{
+				_, err := db.UpsertChatOrganizationModelOverride(ctx, database.UpsertChatOrganizationModelOverrideParams{
 					OrganizationID: model.OrganizationID,
 					Context:        string(codersdk.ChatModelOverrideContextGeneral),
 					ModelConfigID:  override.ID,
-				}))
+				})
+				require.NoError(t, err)
 				return override
 			},
 			want: map[string]string{rootPrompt: "high", childPrompt: "medium"},
@@ -133,11 +134,12 @@ func TestForkChildDefaults(t *testing.T) {
 						Max:     new("high"),
 					},
 				})
-				require.NoError(t, db.UpsertChatOrganizationModelOverride(ctx, database.UpsertChatOrganizationModelOverrideParams{
+				_, err := db.UpsertChatOrganizationModelOverride(ctx, database.UpsertChatOrganizationModelOverrideParams{
 					OrganizationID: model.OrganizationID,
 					Context:        string(codersdk.ChatModelOverrideContextExplore),
 					ModelConfigID:  override.ID,
-				}))
+				})
+				require.NoError(t, err)
 				return override
 			},
 			// The override resolves a model, so its own effort applies and
@@ -173,12 +175,13 @@ func TestForkChildDefaults(t *testing.T) {
 			spawnArgs:   `"type":"general"`,
 			setup: func(t *testing.T, ctx context.Context, db database.Store, user database.User, model database.ChatModelConfig) database.ChatModelConfig {
 				require.NoError(t, db.UpsertChatPersonalModelOverridesEnabled(ctx, true))
-				require.NoError(t, db.UpsertChatUserModelOverride(ctx, database.UpsertChatUserModelOverrideParams{
+				_, err := db.UpsertChatUserModelOverride(ctx, database.UpsertChatUserModelOverrideParams{
 					UserID:         user.ID,
 					OrganizationID: model.OrganizationID,
 					Context:        string(codersdk.ChatPersonalModelOverrideContextGeneral),
 					Mode:           string(codersdk.ChatPersonalModelOverrideModeChatDefault),
-				}))
+				})
+				require.NoError(t, err)
 				return database.ChatModelConfig{}
 			},
 			want: map[string]string{rootPrompt: "high", childPrompt: "high"},

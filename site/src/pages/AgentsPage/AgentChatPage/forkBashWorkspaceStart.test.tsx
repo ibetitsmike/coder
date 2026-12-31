@@ -1,9 +1,10 @@
 import { act, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { Outlet } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as apiModule from "#/api/api";
 import { API } from "#/api/api";
+import * as browserStreamsModule from "#/api/browserStreams";
 import type * as TypesGen from "#/api/typesGenerated";
 import { MockChat } from "#/testHelpers/chatEntities";
 import {
@@ -83,17 +84,19 @@ const outletContext: Partial<AgentsPageOutletContext> = {
 
 const renderChat = () => {
 	const sockets: MockWebSocketServer[] = [];
-	const watchChat = vi.spyOn(apiModule, "watchChat").mockImplementation(
-		() =>
-			new OneWayWebSocket({
-				apiRoute: `/api/experimental/chats/${mockRunningChat.id}/stream`,
-				websocketInit: (url, protocol) => {
-					const [socket, socketServer] = createMockWebSocket(url, protocol);
-					sockets.push(socketServer);
-					return socket;
-				},
-			}),
-	);
+	const watchChat = vi
+		.spyOn(browserStreamsModule, "watchChat")
+		.mockImplementation(
+			() =>
+				new OneWayWebSocket({
+					apiRoute: `/api/experimental/chats/${mockRunningChat.id}/stream`,
+					websocketInit: (url, protocol) => {
+						const [socket, socketServer] = createMockWebSocket(url, protocol);
+						sockets.push(socketServer);
+						return socket;
+					},
+				}),
+		);
 	vi.spyOn(API.experimental, "getChat").mockResolvedValue(mockRunningChat);
 	vi.spyOn(API.experimental, "getChatMessages").mockResolvedValue({
 		messages: [userMessage],
@@ -219,6 +222,10 @@ describe("start_workspace in bash beside another command", () => {
 		await connect(2, [status("running")]);
 		expect(watchChat).toHaveBeenLastCalledWith(mockRunningChat.id, 3);
 		publish(2, [saved(resultMessage), status("waiting")]);
+		// The steps of an ended turn fold.
+		await userEvent.click(
+			await screen.findByRole("button", { name: /^(Worked|Completed)/ }),
+		);
 		await waitFor(() =>
 			expect(cards()).toEqual([
 				refusedCard,

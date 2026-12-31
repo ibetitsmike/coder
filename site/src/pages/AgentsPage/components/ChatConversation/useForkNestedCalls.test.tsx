@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { useEffect } from "react";
@@ -61,7 +61,7 @@ import * as nestedCallsModule from "./ForkNestedCalls";
 import * as nestedToolsModule from "./forkNestedTools";
 import {
 	MockAsyncQuestionResult,
-	MockCollapsedStepsPreferences,
+	MockCollapsedShellPreferences,
 } from "./storyFixtures";
 
 const nestedCallsPath = "/api/v2/chats/fork/:chatId/nested-calls";
@@ -92,7 +92,7 @@ type TimelineOptions = Pick<
 	React.ComponentProps<typeof ChatPageTimeline>,
 	"onImplementPlan" | "onSendAskUserQuestionResponse"
 > & {
-	collapsesSteps?: boolean;
+	keepsStepsFolded?: boolean;
 	onOpenPreview?: () => void;
 };
 
@@ -100,7 +100,7 @@ const renderTimeline = (
 	messages: ChatMessage[],
 	status: ChatStatus,
 	{
-		collapsesSteps = false,
+		keepsStepsFolded = false,
 		onOpenPreview = vi.fn(),
 		...handlers
 	}: TimelineOptions = {},
@@ -115,10 +115,10 @@ const renderTimeline = (
 	store.applyServerChatStatus(status);
 	const queryClient = createTestQueryClient();
 	queryClient.setDefaultOptions({ queries: { retryDelay: 0 } });
-	queryClient.setQueryData(preferenceSettingsKey, {
-		...MockCollapsedStepsPreferences,
-		collapse_assistant_steps: collapsesSteps,
-	});
+	queryClient.setQueryData(
+		preferenceSettingsKey,
+		MockCollapsedShellPreferences,
+	);
 	const router = createMemoryRouter(
 		[
 			{
@@ -170,6 +170,14 @@ const renderTimeline = (
 			</DashboardContext.Provider>
 		</QueryClientProvider>,
 	);
+	if (!keepsStepsFolded) {
+		for (const summary of screen.queryAllByRole("button", {
+			name: /^(Work(ing|ed)|Completed)\b/,
+			expanded: false,
+		})) {
+			fireEvent.click(summary);
+		}
+	}
 	return { store, queryClient, router, unmount };
 };
 
@@ -590,7 +598,7 @@ describe("useForkNestedCalls", () => {
 		});
 		mockWebSocketServer(`${nestedCallsPath}/watch`);
 		const renders = spyOnRenders();
-		renderTimeline(MockBashMessages, "waiting", { collapsesSteps: true });
+		renderTimeline(MockBashMessages, "waiting", { keepsStepsFolded: true });
 		await waitFor(() => expect(renders.groups()).toContain("call-bash"));
 	});
 });
@@ -632,7 +640,7 @@ describe("controls of nested calls", () => {
 		const onSendAskUserQuestionResponse = vi.fn();
 		renderTimeline(MockBashMessages, "waiting", {
 			onSendAskUserQuestionResponse,
-			collapsesSteps: true,
+			keepsStepsFolded: true,
 		});
 		await userEvent.click(
 			await screen.findByRole("radio", { name: /^Frontend/ }),
@@ -729,7 +737,7 @@ describe("controls of nested calls", () => {
 		const onOpenPreview = vi.fn();
 		renderTimeline(MockBashMessages, "waiting", {
 			onOpenPreview,
-			collapsesSteps: true,
+			keepsStepsFolded: true,
 		});
 		await userEvent.click(
 			await screen.findByRole("button", { name: "Open preview" }),

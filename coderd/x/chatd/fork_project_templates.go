@@ -13,6 +13,7 @@ import (
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatproject"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/codersdk"
 )
@@ -64,7 +65,7 @@ func (p *Server) readForkTemplatePolicy(ctx context.Context, db database.Store, 
 	if err != nil {
 		return chattool.ForkTemplatePolicy{}, xerrors.Errorf("get chat project: %w", err)
 	}
-	templates, err := chattool.LoadProjectTemplates(ctx, db, project)
+	templates, err := chatproject.LoadProjectTemplates(ctx, db, project)
 	if err != nil {
 		return chattool.ForkTemplatePolicy{}, err
 	}

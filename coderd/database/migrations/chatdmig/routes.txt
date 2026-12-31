@@ -21,3 +21,11 @@ split mcp_server_oauth2_client_registration
 000654 chat_automation_webhooks chatd
 000655 ai_provider_summaries core
 000656 ai_model_config core
+000657 audit_chat_model_override_resource_types core
+000658 database_migration_attempts core
+000659 database_migration_attempt_scopes core
+000660 workspace_quota_fences core
+000661 workspace_build_deadline_reason core
+000662 ai_governance_models core
+000663 workspace_audit_events core
+000664 mcp_server_producer_events core

@@ -215,7 +215,7 @@ func (m *Manager) builtinScanRoots() []ScanRoot {
 	out := make([]ScanRoot, 0, len(paths))
 	for _, path := range paths {
 		stallForTest("canonicalize", path)
-		if canonical, err := CanonicalizePath(path); err == nil {
+		if canonical, err := resolveCanonicalPath(m.envInfo.HomeDir, path); err == nil {
 			out = append(out, ScanRoot{Path: canonical})
 		}
 	}

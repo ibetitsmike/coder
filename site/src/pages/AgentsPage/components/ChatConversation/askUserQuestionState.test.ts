@@ -72,7 +72,13 @@ const boundaryStep = (
 ): ChatMessage[] => {
 	const id = nextMessageId;
 	nextMessageId += 2;
-	return workingStepMessages(id, `boundary-${id}`, 1, 1, { toolName });
+	return workingStepMessages({
+		id,
+		toolCallId: `boundary-${id}`,
+		callAt: 1,
+		resultAt: 1,
+		toolName,
+	});
 };
 
 const answerMessage = (toolCallId: string) =>

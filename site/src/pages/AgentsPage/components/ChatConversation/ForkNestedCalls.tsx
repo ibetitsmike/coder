@@ -128,7 +128,6 @@ export const ForkNestedCalls: React.FC<ForkNestedCallsProps> = ({
 				<div key={id} className="flex flex-col gap-1">
 					<BlockList
 						{...props}
-						keyPrefix={`${props.keyPrefix}-${id}`}
 						blocks={group.map((tool) => ({ type: "tool", id: tool.id }))}
 						tools={group}
 					/>

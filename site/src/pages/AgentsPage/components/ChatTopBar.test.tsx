@@ -29,24 +29,31 @@ import { ChatTopBar } from "./ChatTopBar";
 
 const chat = { ...MockChat, workspace_id: "workspace-1" };
 const navigateAfterArchive = vi.fn();
+const onOpenRenameDialog = vi.fn();
 
-const renderTopBar = (currentChat = chat, liveChatStatus?: Chat["status"]) =>
-	renderWithAuth(<Outlet context={{ navigateAfterArchive }} />, {
-		route: `/agents/${chat.id}`,
-		path: "/agents",
-		children: [
-			{
-				path: ":agentId",
-				element: (
-					<ChatTopBar
-						chat={currentChat}
-						liveChatStatus={liveChatStatus}
-						panel={{ showSidebarPanel: false, onToggleSidebar: vi.fn() }}
-					/>
-				),
-			},
-		],
-	});
+const renderTopBar = (
+	currentChat: Chat = chat,
+	liveChatStatus?: Chat["status"],
+) =>
+	renderWithAuth(
+		<Outlet context={{ navigateAfterArchive, onOpenRenameDialog }} />,
+		{
+			route: `/agents/${chat.id}`,
+			path: "/agents",
+			children: [
+				{
+					path: ":agentId",
+					element: (
+						<ChatTopBar
+							chat={currentChat}
+							liveChatStatus={liveChatStatus}
+							panel={{ showSidebarPanel: false, onToggleSidebar: vi.fn() }}
+						/>
+					),
+				},
+			],
+		},
+	);
 
 const mockArchiveAndDeleteApi = (workspaceCreatedAt: string) => {
 	vi.spyOn(API, "checkAuthorization").mockResolvedValue({
@@ -77,6 +84,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 	localStorage.clear();
 	navigateAfterArchive.mockClear();
+	onOpenRenameDialog.mockClear();
 });
 
 describe("ChatTopBar pin state", () => {
@@ -518,5 +526,24 @@ describe("ChatTopBar nested subagent slot", () => {
 		);
 
 		await waitFor(() => expect(familyRequests).toEqual(["root-chat"]));
+	});
+});
+
+describe("ChatTopBar rename action", () => {
+	it("calls onOpenRenameDialog with the active chat", async () => {
+		const user = userEvent.setup();
+		vi.spyOn(API, "checkAuthorization").mockResolvedValue({
+			canShareChat: false,
+		});
+
+		renderTopBar(MockChat);
+		await user.click(
+			await screen.findByRole("button", { name: "Open agent actions" }),
+		);
+		await user.click(
+			await screen.findByRole("menuitem", { name: "Rename chat" }),
+		);
+
+		expect(onOpenRenameDialog).toHaveBeenCalledWith(MockChat);
 	});
 });

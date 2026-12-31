@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type React from "react";
 import { QueryClientProvider } from "react-query";
@@ -26,6 +26,7 @@ import {
 	renderComponent,
 } from "#/testHelpers/renderHelpers";
 import { MessageScroller } from "#/vendor/message-scroller";
+import { useAttachmentGallery } from "../attachmentGallery";
 import { ConversationTimeline } from "./ConversationTimeline";
 import {
 	ForkInlineCommentSourcesProvider,
@@ -39,7 +40,7 @@ import {
 import {
 	buildLiveStatus,
 	buildQuestionTimelineArgs,
-	MockCollapsedStepsPreferences,
+	MockCollapsedShellPreferences,
 	MockTextBeforeSecondStepMessage,
 	MockWorkingMessages,
 	pinFixtureClock,
@@ -72,6 +73,7 @@ const renderTimeline = ({
 	const [sourceEntry] = parseMessagesWithMergedTools([MockInlineCommentSource]);
 	const [block] = sourceEntry.parsed.blocks;
 	const parsed = parseMessageContent(MockInlineComments.content);
+	const { result: gallery } = renderHook(useAttachmentGallery);
 	renderComponent(
 		<DashboardContext.Provider value={dashboard}>
 			<ForkInlineCommentSourcesProvider
@@ -86,6 +88,7 @@ const renderTimeline = ({
 					</div>
 				)}
 				<UserMessageContent
+					attachmentGallery={gallery.current}
 					displayState={deriveMessageDisplayState({
 						message: MockInlineComments,
 						parsed,
@@ -229,7 +232,7 @@ describe("ForkInlineCommentList in the timeline", () => {
 			<DashboardContext.Provider value={dashboard}>
 				<QueryClientProvider
 					client={createPreferenceSeededQueryClient(
-						MockCollapsedStepsPreferences,
+						MockCollapsedShellPreferences,
 					)}
 				>
 					<MessageScroller.Provider autoScroll defaultScrollPosition="end">

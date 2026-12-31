@@ -107,6 +107,8 @@ export const RightPanelToggle: React.FC<RightPanelToggleProps> = ({
 };
 
 type RightPanelProps = {
+	contentRef?: React.Ref<HTMLDivElement>;
+	onFocusCapture?: React.FocusEventHandler<HTMLDivElement>;
 	isOpen: boolean;
 	isExpanded: boolean;
 	onToggleExpanded: () => void;
@@ -132,7 +134,7 @@ function useResizableDrag({
 	onVisualExpandedChange,
 	isSidebarCollapsed,
 	onToggleSidebarCollapsed,
-	getPanelMaxWidth,
+	panelRef,
 }: {
 	isExpanded: boolean;
 	width: number;
@@ -142,7 +144,7 @@ function useResizableDrag({
 	onVisualExpandedChange?: (visualExpanded: boolean | null) => void;
 	isSidebarCollapsed?: boolean;
 	onToggleSidebarCollapsed?: () => void;
-	getPanelMaxWidth: () => number;
+	panelRef: React.RefObject<HTMLDivElement | null>;
 }) {
 	const isDragging = useRef(false);
 	const activePointerId = useRef<number | null>(null);
@@ -170,8 +172,8 @@ function useResizableDrag({
 		setDragSnap(null);
 		sidebarCollapsedByDrag.current = false;
 		startX.current = e.clientX;
-		const panel = e.currentTarget.closest("[data-testid='agents-right-panel']");
-		startWidth.current = panel?.getBoundingClientRect().width ?? width;
+		startWidth.current =
+			panelRef.current?.getBoundingClientRect().width ?? width;
 		e.currentTarget.setPointerCapture(e.pointerId);
 	};
 
@@ -181,7 +183,7 @@ function useResizableDrag({
 		}
 		const delta = startX.current - e.clientX;
 		const raw = startWidth.current + delta;
-		const maxWidth = getPanelMaxWidth();
+		const maxWidth = getSideBySideMaxWidth(panelRef.current);
 
 		// Collapse/uncollapse the sidebar live when the pointer
 		// reaches the left edge of the viewport.
@@ -286,6 +288,8 @@ function useResizableDrag({
 }
 
 export const RightPanel = ({
+	contentRef,
+	onFocusCapture,
 	isOpen,
 	isExpanded,
 	onToggleExpanded,
@@ -328,7 +332,7 @@ export const RightPanel = ({
 		onVisualExpandedChange,
 		isSidebarCollapsed,
 		onToggleSidebarCollapsed,
-		getPanelMaxWidth: () => getSideBySideMaxWidth(panelRef.current),
+		panelRef,
 	});
 
 	useEffect(() => {
@@ -393,12 +397,7 @@ export const RightPanel = ({
 	return (
 		<div
 			ref={panelRef}
-			data-testid="agents-right-panel"
-			style={
-				visualOpen && !visualExpanded
-					? { "--panel-width": `${width}px` }
-					: undefined
-			}
+			style={{ "--panel-width": `${width}px` }}
 			className={cn(
 				visualExpanded
 					? "absolute inset-0 z-30 flex flex-col"
@@ -416,11 +415,17 @@ export const RightPanel = ({
 				onPointerCancel={handlePointerAbort}
 				onLostPointerCapture={handlePointerAbort}
 				className={cn(
-					"absolute top-0 left-0 z-20 hidden h-full w-1 touch-none cursor-col-resize select-none transition-colors hover:bg-content-link lg:block",
+					"absolute top-0 left-0 z-20 hidden h-full w-1 touch-none cursor-col-resize select-none after:absolute after:inset-y-0 after:left-0 after:w-0.5 after:transition-colors hover:after:bg-content-link lg:block",
 					visualExpanded && "-left-1",
 				)}
 			/>
-			<div className="flex min-h-0 flex-1 flex-col">{children}</div>
+			<div
+				ref={contentRef}
+				onFocusCapture={onFocusCapture}
+				className="flex min-h-0 flex-1 flex-col"
+			>
+				{children}
+			</div>
 		</div>
 	);
 };
