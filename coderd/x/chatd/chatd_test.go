@@ -4147,6 +4147,12 @@ type startupGateStore struct {
 	readyObserved atomic.Bool
 }
 
+// ForkUnwrap and ForkWrap let forkdb.From reach the wrapped store's fork
+// queries, which chat turns read with the fork experiments on.
+func (s *startupGateStore) ForkUnwrap() database.Store { return s.Store }
+
+func (*startupGateStore) ForkWrap(s forkdb.Store) forkdb.Store { return s }
+
 func (s *startupGateStore) UpdateWorkspaceAgentLifecycleStateByID(ctx context.Context, arg database.UpdateWorkspaceAgentLifecycleStateByIDParams) error {
 	if arg.LifecycleState == database.WorkspaceAgentLifecycleStateReady {
 		select {

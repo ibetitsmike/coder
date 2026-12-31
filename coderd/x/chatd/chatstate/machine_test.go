@@ -18,6 +18,7 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/forkdb"
 	coderdpubsub "github.com/coder/coder/v2/coderd/pubsub"
 	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
@@ -196,6 +197,12 @@ func (s *chatReadCountingStore) InTx(fn func(database.Store) error, opts *databa
 		return fn(&chatReadCountingStore{Store: tx, counts: s.counts, inTx: true})
 	}, opts)
 }
+
+// ForkUnwrap and ForkWrap let forkdb.From reach the wrapped store's fork
+// queries, which chat transitions read with the fork experiments on.
+func (s *chatReadCountingStore) ForkUnwrap() database.Store { return s.Store }
+
+func (*chatReadCountingStore) ForkWrap(s forkdb.Store) forkdb.Store { return s }
 
 func (s *chatReadCountingStore) GetChatByID(ctx context.Context, id uuid.UUID) (database.Chat, error) {
 	if s.inTx {
