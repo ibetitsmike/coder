@@ -4,7 +4,7 @@
 
 import { useEffect } from "react";
 import { useQueryClient } from "react-query";
-import { watchChats } from "#/api/api";
+import { watchChats } from "#/api/browserStreams";
 import { createForkChatWatch } from "#/api/queries/forkChatWatch";
 import { createReconnectingWebSocket } from "#/utils/reconnectingWebSocket";
 

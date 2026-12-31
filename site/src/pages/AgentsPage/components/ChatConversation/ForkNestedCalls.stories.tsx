@@ -24,10 +24,11 @@ import { parseMessagesWithMergedTools } from "./messageParsing";
 import {
 	buildLiveStatus,
 	MockAsyncQuestionResult,
-	MockCollapsedStepsPreferences,
+	MockCollapsedShellPreferences,
 	MockEmptyQuestionState,
 	pinFixtureClock,
 } from "./storyFixtures";
+import { expandBlock } from "./storyPlay";
 import { applyMessagePartToStreamState } from "./streamState";
 import type { StreamState } from "./types";
 
@@ -139,18 +140,20 @@ const mockMixedCalls = [
 	}),
 ];
 
+// A question, a plan or a call still running in an idle chat keeps its row out
+// of the block. Those stories have nothing to open and replace this play.
+const openSteps = expandBlock(/^(Work(ing|ed)|Completed)\b/);
+
 const meta: Meta<typeof ConversationTimeline> = {
 	title: "pages/AgentsPage/ChatConversation/ForkNestedCalls",
 	component: ConversationTimeline,
 	beforeEach: pinFixtureClock,
+	play: openSteps,
 	parameters: {
 		queries: [
 			{
 				key: preferenceSettingsKey,
-				data: {
-					...MockCollapsedStepsPreferences,
-					collapse_assistant_steps: false,
-				},
+				data: MockCollapsedShellPreferences,
 			},
 		],
 	},
@@ -262,17 +265,23 @@ export const MixedMobile: Story = {
 
 // The failed call stays visible.
 export const Collapsed: Story = {
-	play: async ({ canvasElement }) => {
+	play: async (context) => {
+		await openSteps(context);
 		await userEvent.click(
-			within(canvasElement).getByRole("button", { name: "6 tool calls" }),
+			within(context.canvasElement).getByRole("button", {
+				name: "6 tool calls",
+			}),
 		);
 	},
 };
 
 export const CommandExpanded: Story = {
-	play: async ({ canvasElement }) => {
+	play: async (context) => {
+		await openSteps(context);
 		await userEvent.click(
-			within(canvasElement).getByRole("button", { name: "Expand command" }),
+			within(context.canvasElement).getByRole("button", {
+				name: "Expand command",
+			}),
 		);
 	},
 };
@@ -310,6 +319,7 @@ export const WaitingForClient: Story = {
 		chatStatus: "requires_action",
 		parsedMessages: buildEntries([], { pendingStatus: "requires_action" }),
 	},
+	play: () => {},
 };
 
 export const LiveUpdatesPaused: Story = {
@@ -360,9 +370,10 @@ export const ManyCalls: Story = {
 
 export const ManyCallsExpanded: Story = {
 	args: ManyCalls.args,
-	play: async ({ canvasElement }) => {
+	play: async (context) => {
+		await openSteps(context);
 		await userEvent.click(
-			within(canvasElement).getByRole("button", {
+			within(context.canvasElement).getByRole("button", {
 				name: "1,000 tool calls, 40 failed",
 			}),
 		);
@@ -462,6 +473,7 @@ export const CommandInBackground: Story = {
 			},
 		}),
 	},
+	play: () => {},
 };
 
 // A command that is one server tool call returns the result of that tool.
@@ -514,11 +526,7 @@ export const QuestionInFoldedTurn: Story = {
 		),
 		onSendAskUserQuestionResponse: fn(),
 	},
-	parameters: {
-		queries: [
-			{ key: preferenceSettingsKey, data: MockCollapsedStepsPreferences },
-		],
-	},
+	play: () => {},
 };
 
 export const Plan: Story = {
@@ -532,6 +540,7 @@ export const Plan: Story = {
 		]),
 		onImplementPlan: fn(),
 	},
+	play: () => {},
 };
 
 const mockWaitCommand = {

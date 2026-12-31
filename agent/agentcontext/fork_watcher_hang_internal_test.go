@@ -77,6 +77,9 @@ func advanceWhile(ctx context.Context, t *testing.T, clock *quartz.Mock, waiting
 		if !waiting() {
 			return true
 		}
+		if _, ok := clock.Peek(); !ok {
+			return false
+		}
 		_, w := clock.AdvanceNext()
 		w.MustWait(ctx)
 		return false

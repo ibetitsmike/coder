@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/agent/agentproc"
+	"github.com/coder/coder/v2/agent/usershell/usershelltest"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -42,7 +43,7 @@ func TestForkChatScratch(t *testing.T) {
 		t.Parallel()
 
 		home := t.TempDir()
-		handler := newTestAPIWithEnvInfo(t, nil, homeOverrideEnvInfo{home: home})
+		handler := newTestAPIWithEnvInfo(t, nil, usershelltest.HomeEnvInfo(home))
 		goFile := filepath.Join(t.TempDir(), "go")
 
 		// The child shares the workspace of its parent and still gets its own
@@ -114,7 +115,7 @@ func TestForkChatScratch(t *testing.T) {
 		require.NoError(t, os.Chmod(filepath.Join(home, ".coder", "chats"), 0o755))
 		require.NoError(t, os.Chmod(dir, 0o755))
 
-		handler := newTestAPIWithEnvInfo(t, nil, homeOverrideEnvInfo{home: home})
+		handler := newTestAPIWithEnvInfo(t, nil, usershelltest.HomeEnvInfo(home))
 		headers := http.Header{
 			workspacesdk.CoderChatIDHeader:     {chatID.String()},
 			workspacesdk.ForkChatScratchHeader: {"1"},
@@ -166,7 +167,7 @@ func TestForkChatScratch(t *testing.T) {
 				t.Parallel()
 
 				home := t.TempDir()
-				handler := newTestAPIWithEnvInfo(t, nil, homeOverrideEnvInfo{home: home})
+				handler := newTestAPIWithEnvInfo(t, nil, usershelltest.HomeEnvInfo(home))
 				id := startAndGetID(t, handler, workspacesdk.StartProcessRequest{
 					Command: `printf '%s' "$TMPDIR"`,
 					Env:     tc.env,

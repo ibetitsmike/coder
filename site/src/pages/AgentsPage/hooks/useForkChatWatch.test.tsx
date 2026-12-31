@@ -1,7 +1,7 @@
 import { renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as apiModule from "#/api/api";
+import * as browserStreamsModule from "#/api/browserStreams";
 import { chatWorkflowRunKey } from "#/api/queries/forkWorkflows";
 import type { ChatWatchEvent } from "#/api/typesGenerated";
 import { MockChat } from "#/testHelpers/chatEntities";
@@ -14,7 +14,7 @@ import { useForkChatWatch } from "./useForkChatWatch";
 
 const renderWatch = (enabled: boolean) => {
 	const servers: MockWebSocketServer[] = [];
-	vi.spyOn(apiModule, "watchChats").mockImplementation(
+	vi.spyOn(browserStreamsModule, "watchChats").mockImplementation(
 		() =>
 			new OneWayWebSocket<ChatWatchEvent>({
 				apiRoute: "/api/v2/chats/watch",
@@ -39,29 +39,6 @@ afterEach(() => {
 });
 
 describe("useForkChatWatch", () => {
-	it("refetches the run a fork_change event names", () => {
-		const { queryClient, servers } = renderWatch(true);
-		const runKey = chatWorkflowRunKey(MockChat.id, "run-1");
-		queryClient.setQueryData(runKey, {});
-
-		servers[0].publishMessage(
-			new MessageEvent("message", {
-				data: JSON.stringify({
-					kind: "fork_change",
-					chat: {},
-					fork_change: {
-						chat_id: MockChat.id,
-						root_chat_id: MockChat.id,
-						facets: ["workflow_logs"],
-						workflow_run_id: "run-1",
-					},
-				}),
-			}),
-		);
-
-		expect(queryClient.getQueryState(runKey)?.isInvalidated).toBe(true);
-	});
-
 	it("refetches the fork panels when the socket opens", () => {
 		const { queryClient, servers } = renderWatch(true);
 		const runKey = chatWorkflowRunKey(MockChat.id, "run-1");

@@ -65,7 +65,7 @@ func (p *Server) SendMessage(
 		return SendMessageResult{}, xerrors.Errorf("invalid busy behavior %q", opts.BusyBehavior)
 	}
 
-	contentParts, err := p.resolveChatSkillInvocations(ctx, opts.ChatID, opts.Content)
+	contentParts, err := p.resolveChatSkillInvocations(ctx, opts.ChatID, opts.Content, RejectUnavailableSkills)
 	if err != nil {
 		return SendMessageResult{}, err
 	}
@@ -330,7 +330,7 @@ func (p *Server) EditMessage(
 		return EditMessageResult{}, xerrors.New("content is required")
 	}
 
-	contentParts, err := p.resolveChatSkillInvocations(ctx, opts.ChatID, opts.Content)
+	contentParts, err := p.resolveChatSkillInvocations(ctx, opts.ChatID, opts.Content, UnavailableSkillsAsText)
 	if err != nil {
 		return EditMessageResult{}, err
 	}
@@ -649,7 +649,7 @@ func (p *Server) EditQueuedMessage(
 		return xerrors.New("content or editing is required")
 	}
 
-	contentParts, err := p.resolveChatSkillInvocations(ctx, opts.ChatID, opts.Content)
+	contentParts, err := p.resolveChatSkillInvocations(ctx, opts.ChatID, opts.Content, UnavailableSkillsAsText)
 	if err != nil {
 		return err
 	}

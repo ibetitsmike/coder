@@ -1,28 +1,35 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { useSearchParams } from "react-router";
 import type { MockInstance } from "vitest";
 import * as apiModule from "#/api/api";
+import { workspaceBuildsKey } from "#/api/queries/workspaceBuilds";
+import { workspaceByOwnerAndNameKey } from "#/api/queries/workspaces";
 import type { Workspace } from "#/api/typesGenerated";
+import { toast } from "#/components/Toaster/toast";
 import {
 	DashboardContext,
 	type DashboardProvider,
 } from "#/modules/dashboard/DashboardProvider";
 import type { WorkspacePermissions } from "#/modules/workspaces/permissions";
+import { createDeferred } from "#/testHelpers/deferred";
 import {
 	MockAppearanceConfig,
 	MockBuildInfo,
+	MockCancelingWorkspace,
 	MockDeploymentConfig,
 	MockEntitlements,
 	MockFailedWorkspace,
 	MockOrganization,
 	MockOutdatedWorkspace,
 	MockPendingWorkspace,
+	MockPreviewParameter,
 	MockStartingWorkspace,
 	MockStoppedWorkspace,
 	MockTemplate,
 	MockTemplateVersion2,
+	MockUserMember,
 	MockWorkspace,
 	MockWorkspaceBuild,
 	MockWorkspaceBuildDelete,
@@ -35,9 +42,26 @@ import {
 	renderWithAuth,
 } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
+import { mockBrowserStreams } from "#/testHelpers/websockets";
 import WorkspacePage from "./WorkspacePage";
 
 const { API } = apiModule;
+
+// Same workspace IDs as their base fixtures, so the page updates in place
+// instead of reloading.
+const mockCancelingStartedWorkspace: Workspace = {
+	...MockStartingWorkspace,
+	latest_build: MockCancelingWorkspace.latest_build,
+};
+const mockStartingStoppedWorkspace: Workspace = {
+	...MockStoppedWorkspace,
+	latest_build: MockStartingWorkspace.latest_build,
+};
+const mockEphemeralParametersResponse = {
+	id: 1,
+	diagnostics: [],
+	parameters: [{ ...MockPreviewParameter, ephemeral: true }],
+};
 
 type RenderWorkspacePageOptions = Omit<RenderWithAuthOptions, "route" | "path">;
 
@@ -51,7 +75,6 @@ const renderWorkspacePage = async (
 	vi.spyOn(API, "getDeploymentConfig").mockResolvedValueOnce(
 		MockDeploymentConfig,
 	);
-	vi.spyOn(apiModule, "watchWorkspaceAgentLogs");
 
 	const result = renderWithAuth(<WorkspacePage />, {
 		...options,
@@ -87,6 +110,74 @@ const testButton = async (
 };
 
 describe("WorkspacePage", () => {
+	it("applies a watched snapshot over a pending refetch and reports a later outage", async ({
+		onTestFinished,
+	}) => {
+		const streams = mockBrowserStreams();
+		const { queryClient } = await renderWorkspacePage(MockWorkspace);
+		// Hold timers so gcTime 0 cannot collect the unobserved builds query.
+		vi.useFakeTimers();
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		const watch = streams.find(({ url }) => url.pathname.endsWith("/watch-ws"));
+		assert.isDefined(watch);
+		const key = workspaceByOwnerAndNameKey(
+			MockWorkspace.owner_name,
+			MockWorkspace.name,
+		);
+		const builds = workspaceBuildsKey(MockWorkspace.id);
+		const pending = createDeferred<Workspace>();
+		vi.mocked(API.getWorkspaceByOwnerAndName).mockReturnValueOnce(
+			pending.promise,
+		);
+		const refetch = queryClient.refetchQueries({ queryKey: key });
+		const mockUpdatedWorkspace = {
+			...MockWorkspace,
+			latest_build: { ...MockWorkspace.latest_build, id: "new-build" },
+		};
+		await act(async () => {
+			queryClient.setQueryData(builds, [MockWorkspace.latest_build]);
+			watch.publishJson({ type: "data", data: mockUpdatedWorkspace });
+			pending.resolve(MockWorkspace);
+			await refetch;
+		});
+		expect(queryClient.getQueryData(key)).toEqual(mockUpdatedWorkspace);
+		expect(queryClient.getQueryState(builds)?.isInvalidated).toBe(true);
+
+		const error = vi.spyOn(toast, "error");
+		await act(async () => {
+			watch.publishClose(new CloseEvent("close", { code: 1006 }));
+			await vi.advanceTimersByTimeAsync(30_000);
+		});
+		expect(error).toHaveBeenCalledWith(
+			"Live workspace updates are unavailable.",
+			expect.anything(),
+		);
+	});
+
+	it("looks the name up again when the watched workspace was renamed", async () => {
+		const streams = mockBrowserStreams();
+		const { queryClient } = await renderWorkspacePage(MockWorkspace);
+		const watch = streams.find(({ url }) => url.pathname.endsWith("/watch-ws"));
+		assert.isDefined(watch);
+		const key = workspaceByOwnerAndNameKey(
+			MockWorkspace.owner_name,
+			MockWorkspace.name,
+		);
+		const replacement = { ...MockWorkspace, id: "replacement" };
+		vi.mocked(API.getWorkspaceByOwnerAndName).mockResolvedValue(replacement);
+		act(() =>
+			watch.publishJson({
+				type: "data",
+				data: { ...MockWorkspace, name: `${MockWorkspace.name}-old` },
+			}),
+		);
+		await waitFor(() =>
+			expect(queryClient.getQueryData(key)).toEqual(replacement),
+		);
+	});
+
 	it("requests a delete job when the user presses Delete and confirms", async () => {
 		const user = userEvent.setup({ delay: 0 });
 		const deleteWorkspaceMock = vi
@@ -113,6 +204,36 @@ describe("WorkspacePage", () => {
 		});
 		await user.click(confirmButton);
 		expect(deleteWorkspaceMock).toBeCalled();
+	});
+
+	it("requires the owner-prefixed name to delete another user's workspace", async () => {
+		const user = userEvent.setup({ delay: 0 });
+		const deleteWorkspaceMock = vi
+			.spyOn(API, "deleteWorkspace")
+			.mockResolvedValueOnce(MockWorkspaceBuild);
+		const mockOtherUsersWorkspace: Workspace = {
+			...MockWorkspace,
+			owner_id: MockUserMember.id,
+			owner_name: MockUserMember.username,
+		};
+		await renderWorkspacePage(mockOtherUsersWorkspace);
+
+		await user.click(screen.getByRole("button", { name: "Workspace actions" }));
+		await user.click(await screen.findByRole("menuitem", { name: /^Delete/ }));
+
+		const dialog = await screen.findByRole("dialog", {
+			name: "Delete workspace",
+		});
+		const textField = within(dialog).getByLabelText("Workspace name");
+		await user.type(textField, `${mockOtherUsersWorkspace.name}{Enter}`);
+		expect(deleteWorkspaceMock).not.toHaveBeenCalled();
+
+		await user.clear(textField);
+		await user.type(
+			textField,
+			`${MockUserMember.username}/${mockOtherUsersWorkspace.name}{Enter}`,
+		);
+		await waitFor(() => expect(deleteWorkspaceMock).toHaveBeenCalled());
 	});
 
 	it("orphans the workspace on delete if option is selected", async () => {
@@ -213,6 +334,75 @@ describe("WorkspacePage", () => {
 		});
 	});
 
+	it("moves focus to the workspace actions menu once Restart is confirmed", async () => {
+		vi.spyOn(API, "stopWorkspace").mockReturnValueOnce(new Promise(() => {}));
+		await renderWorkspacePage(MockWorkspace);
+
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("button", { name: "Restart…" }));
+		const dialog = await screen.findByRole("dialog");
+		await user.click(within(dialog).getByRole("button", { name: "Restart" }));
+
+		await waitFor(() =>
+			expect(
+				screen.getByRole("button", { name: "Workspace actions" }),
+			).toHaveFocus(),
+		);
+	});
+
+	it("moves focus to the workspace actions menu once Cancel is confirmed", async () => {
+		vi.spyOn(API, "cancelWorkspaceBuild").mockResolvedValue({ message: "ok" });
+		const { queryClient } = await renderWorkspacePage(MockStartingWorkspace);
+
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+		const dialog = await screen.findByRole("dialog");
+		await user.click(within(dialog).getByRole("button", { name: "Confirm" }));
+		act(() => {
+			queryClient.setQueryData(
+				workspaceByOwnerAndNameKey(
+					MockStartingWorkspace.owner_name,
+					MockStartingWorkspace.name,
+				),
+				mockCancelingStartedWorkspace,
+			);
+		});
+
+		await waitFor(() =>
+			expect(
+				screen.getByRole("button", { name: "Workspace actions" }),
+			).toHaveFocus(),
+		);
+	});
+
+	it("moves focus to the workspace actions menu once a start with ephemeral parameters is confirmed", async () => {
+		vi.spyOn(API, "getTemplateVersionDynamicParameters").mockResolvedValueOnce(
+			mockEphemeralParametersResponse,
+		);
+		vi.spyOn(API, "startWorkspace").mockResolvedValue(MockWorkspaceBuild);
+		const { queryClient } = await renderWorkspacePage(MockStoppedWorkspace);
+
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("button", { name: "Start" }));
+		const dialog = await screen.findByRole("dialog");
+		await user.click(within(dialog).getByRole("button", { name: "Continue" }));
+		act(() => {
+			queryClient.setQueryData(
+				workspaceByOwnerAndNameKey(
+					MockStoppedWorkspace.owner_name,
+					MockStoppedWorkspace.name,
+				),
+				mockStartingStoppedWorkspace,
+			);
+		});
+
+		await waitFor(() =>
+			expect(
+				screen.getByRole("button", { name: "Workspace actions" }),
+			).toHaveFocus(),
+		);
+	});
+
 	it("requests cancellation when the user presses Cancel", async () => {
 		server.use(
 			http.get("/api/v2/users/:userId/workspace/:workspaceName", () => {
@@ -242,6 +432,24 @@ describe("WorkspacePage", () => {
 			MockStartingWorkspace.latest_build.id,
 			undefined,
 		);
+	});
+
+	it("returns focus to Cancel when its dialog is dismissed", async () => {
+		server.use(
+			http.get("/api/v2/users/:userId/workspace/:workspaceName", () => {
+				return HttpResponse.json(MockStartingWorkspace);
+			}),
+		);
+
+		const user = userEvent.setup({ delay: 0 });
+		await renderWorkspacePage(MockStartingWorkspace);
+
+		const cancelButton = await screen.findByRole("button", { name: "Cancel" });
+		await user.click(cancelButton);
+		await screen.findByTestId("dialog");
+		await user.keyboard("{Escape}");
+
+		await waitFor(() => expect(cancelButton).toHaveFocus());
 	});
 
 	it("requests cancellation when the user presses Cancel and the workspace is pending", async () => {
@@ -298,6 +506,25 @@ describe("WorkspacePage", () => {
 		await waitFor(() => {
 			expect(updateWorkspaceMock).toBeCalled();
 		});
+	});
+
+	it("moves focus to the workspace actions menu once Update is confirmed", async () => {
+		vi.spyOn(API, "getWorkspaceByOwnerAndName").mockResolvedValueOnce(
+			MockOutdatedWorkspace,
+		);
+		vi.spyOn(API, "updateWorkspace").mockReturnValueOnce(new Promise(() => {}));
+		await renderWorkspacePage(MockWorkspace);
+
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("button", { name: /^Update and/ }));
+		const dialog = await screen.findByRole("dialog");
+		await user.click(within(dialog).getByRole("button", { name: "Update" }));
+
+		await waitFor(() =>
+			expect(
+				screen.getByRole("button", { name: "Workspace actions" }),
+			).toHaveFocus(),
+		);
 	});
 
 	describe("Retrying failed workspaces", () => {
@@ -469,6 +696,36 @@ describe("WorkspacePage", () => {
 				pageRender,
 			);
 			screen.getByRole("button", { name: "Resources", pressed: false });
+		});
+
+		it("lets keyboard users reach and operate the sidebar rail", async () => {
+			const user = userEvent.setup();
+			await renderWorkspacePage(MockWorkspace);
+
+			const resourcesButton = screen.getByRole("button", { name: "Resources" });
+			const historyButton = screen.getByRole("button", { name: "History" });
+			const skipLink = screen.getByRole("link", {
+				name: "Skip to workspace sidebar",
+			});
+			skipLink.focus();
+			await user.keyboard("{Enter}");
+			expect(resourcesButton).toHaveFocus();
+
+			// The rail is a single tab stop, so Tab skips the other button.
+			await user.tab();
+			expect(resourcesButton).not.toHaveFocus();
+			expect(historyButton).not.toHaveFocus();
+
+			skipLink.focus();
+			await user.keyboard("{Enter}");
+			await user.keyboard("{ArrowDown}");
+			expect(historyButton).toHaveFocus();
+			await user.keyboard("{Enter}");
+			await screen.findByRole(
+				"button",
+				{ name: "History", pressed: true },
+				pageRender,
+			);
 		});
 
 		it("marks only the selected resource as current", async () => {

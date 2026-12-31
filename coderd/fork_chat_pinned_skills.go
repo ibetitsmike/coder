@@ -16,9 +16,7 @@ import (
 	"github.com/coder/coder/v2/coderd/httpmw"
 	"github.com/coder/coder/v2/coderd/rbac/policy"
 	"github.com/coder/coder/v2/coderd/x/chatd"
-	"github.com/coder/coder/v2/coderd/x/skills"
 	"github.com/coder/coder/v2/codersdk"
-	"github.com/coder/coder/v2/codersdk/workspacesdk"
 )
 
 // @Summary Get the pinned skills of a chat
@@ -92,7 +90,7 @@ func (api *API) putChatPinnedSkills(rw http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		if !workspacesdk.SkillNamePattern.MatchString(pin.Name) || len(pin.Name) > skills.MaxPersonalSkillNameBytes {
+		if !codersdk.SkillNamePattern.MatchString(pin.Name) || len(pin.Name) > codersdk.MaxSkillNameBytes {
 			httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
 				Message: "Invalid pinned skill.",
 				Detail:  fmt.Sprintf("skills[%d].name must be a kebab-case skill name.", i),

@@ -1,6 +1,6 @@
 import { waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as apiModule from "#/api/api";
+import * as browserStreamsModule from "#/api/browserStreams";
 import { chatWorkflowRunKey } from "#/api/queries/forkWorkflows";
 import type { ChatWatchEvent } from "#/api/typesGenerated";
 import { MockChat } from "#/testHelpers/chatEntities";
@@ -19,7 +19,7 @@ afterEach(() => {
 describe("AgentEmbedPage", () => {
 	it("refetches the fork panels a fork_change event names", async () => {
 		let chatWatchServer: MockWebSocketServer | undefined;
-		vi.spyOn(apiModule, "watchChats").mockImplementation(
+		vi.spyOn(browserStreamsModule, "watchChats").mockImplementation(
 			() =>
 				new OneWayWebSocket<ChatWatchEvent>({
 					apiRoute: "/api/v2/chats/watch",

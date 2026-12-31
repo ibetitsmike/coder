@@ -91,12 +91,12 @@ func TestInvokeHiddenPackSkill(t *testing.T) {
 	require.Empty(t, workspaceSkillsForResolution(skills), "the skill is hidden from the model's skill index")
 
 	invocation := []codersdk.ChatMessagePart{codersdk.ChatMessageSkillInvocation(codersdk.ChatSkillSourceWorkspace, "architect")}
-	resolved, err := server.resolveSkillInvocations(ctx, enabled, invocation)
+	resolved, err := server.resolveSkillInvocations(ctx, enabled, invocation, RejectUnavailableSkills)
 	require.NoError(t, err)
 	require.Equal(t, "Plan the change first.", resolved[0].SkillBody, "a user invocation loads the hidden skill")
 	require.Equal(t, skillDir, resolved[0].SkillDir)
 
-	_, err = server.resolveSkillInvocations(ctx, notEnabled, invocation)
+	_, err = server.resolveSkillInvocations(ctx, notEnabled, invocation, RejectUnavailableSkills)
 	var unavailable *SkillInvocationUnavailableError
 	require.True(t, errors.As(err, &unavailable), "a chat without the pack enabled cannot invoke its skill, got %v", err)
 }

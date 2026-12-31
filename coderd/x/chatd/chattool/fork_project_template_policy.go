@@ -16,6 +16,7 @@ import (
 	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatproject"
 )
 
 // NextStepUseProjectDefault is the next step for a usable project default.
@@ -24,7 +25,7 @@ const NextStepUseProjectDefault = "Call create_workspace without template_id to 
 // ForkTemplatePolicy is what the project of a chat says about templates, as
 // the chat owner sees it. The zero value has no rules.
 type ForkTemplatePolicy struct {
-	ProjectTemplates
+	chatproject.ProjectTemplates
 	// DefaultSet is true also for a default that the chat owner cannot use.
 	DefaultSet bool
 }

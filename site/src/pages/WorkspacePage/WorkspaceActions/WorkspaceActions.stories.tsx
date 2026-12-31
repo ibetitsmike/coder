@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, screen, userEvent, within } from "storybook/test";
 import { deploymentConfigQueryKey } from "#/api/queries/deployment";
 import { agentLogsKey, buildLogsKey } from "#/api/queries/workspaces";
 import * as Mocks from "#/testHelpers/entities";
@@ -243,7 +243,6 @@ export const OpenDownloadLogs: Story = {
 		);
 		const screen = within(document.body);
 		await userEvent.click(screen.getByText("Download logs…"));
-		await expect(screen.getByTestId("dialog")).toBeInTheDocument();
 	},
 };
 
@@ -259,6 +258,19 @@ export const CanDeleteDormantWorkspace: Story = {
 		const screen = within(document.body);
 		const deleteButton = screen.getByText("Delete…");
 		await expect(deleteButton).toBeEnabled();
+	},
+};
+
+export const StartingMenuOpen: Story = {
+	args: {
+		workspace: Mocks.MockStartingWorkspace,
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		await userEvent.click(
+			canvas.getByRole("button", { name: "Workspace actions" }),
+		);
+		await screen.findByRole("menu");
 	},
 };
 

@@ -2,7 +2,6 @@ import type { UseMutateFunction } from "react-query";
 import type * as TypesGen from "#/api/typesGenerated";
 import { ChatFullWidthSettings } from "../../components/ChatFullWidthSettings";
 import { ChatSendShortcutSettings } from "../../components/ChatSendShortcutSettings";
-import { CollapseAssistantStepsSettings } from "../../components/CollapseAssistantStepsSettings";
 import {
 	CodeDiffDisplaySettings,
 	ShellToolDisplaySettings,
@@ -70,7 +69,6 @@ export const AgentSettingsGeneralPageView: React.FC<
 			<ThinkingDisplaySettings />
 			<ShellToolDisplaySettings />
 			<CodeDiffDisplaySettings />
-			<CollapseAssistantStepsSettings />
 			<ForkWorkspaceReuseSettings />
 			<UserChatDebugLoggingSettings
 				userSettings={userDebugLoggingData}

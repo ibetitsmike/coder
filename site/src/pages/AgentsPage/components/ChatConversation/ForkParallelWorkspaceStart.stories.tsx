@@ -17,6 +17,7 @@ import {
 	pinFixtureClock,
 	workingFixtureTime,
 } from "./storyFixtures";
+import { expandBlock } from "./storyPlay";
 
 // A start_workspace call beside a read_file call in one step, as the stream
 // shows it after a reconnect replays the step and once the step is saved.
@@ -156,6 +157,7 @@ export const SavedStep: Story = {
 		streamTools: [],
 		liveStatus: buildLiveStatus({ chatStatus: "waiting" }),
 	},
+	play: expandBlock(/^(Worked|Completed)/),
 };
 
 export const BashStartRefusedBesideRunningCommand: Story = {
@@ -179,4 +181,5 @@ export const BashStartRefusedSavedStep: Story = {
 		streamTools: [],
 		liveStatus: buildLiveStatus({ chatStatus: "waiting" }),
 	},
+	play: expandBlock(/^(Worked|Completed)/),
 };

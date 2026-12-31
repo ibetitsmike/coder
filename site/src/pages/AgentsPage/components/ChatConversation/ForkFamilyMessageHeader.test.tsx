@@ -39,6 +39,7 @@ import {
 	MockUnknownVersionAnswer,
 } from "#/testHelpers/forkVersionedParts";
 import { renderComponent } from "#/testHelpers/renderHelpers";
+import { useAttachmentGallery } from "../attachmentGallery";
 import { getAsyncAnswerPrefix } from "../ChatElements/tools/asyncAnswer";
 import { useForkFamilyMessage } from "./ForkFamilyMessageHeader";
 import {
@@ -77,12 +78,14 @@ const WithFamilyMessages: React.FC<React.PropsWithChildren> = ({
 describe("UserMessageContent family messages", () => {
 	it("opens the sender chat from a family message's header", async () => {
 		const parsed = parseMessageContent(MockFamilyMessage.content);
+		const { result: gallery } = renderHook(useAttachmentGallery);
 		const router = createMemoryRouter(
 			[
 				{
 					path: "/agents/:agentId",
 					element: (
 						<UserMessageContent
+							attachmentGallery={gallery.current}
 							displayState={deriveMessageDisplayState({
 								message: MockFamilyMessage,
 								parsed,

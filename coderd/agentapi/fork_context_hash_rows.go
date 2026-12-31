@@ -74,7 +74,7 @@ func forkFillHashRow(r *agentproto.ContextResource, stored map[string]database.W
 	if proto.Size(body) != 0 {
 		return xerrors.New("carries both a body and a body digest")
 	}
-	kind, _, err := marshalContextResourceBody(r)
+	kind, err := contextResourceBodyKind(r)
 	if err != nil {
 		return err
 	}

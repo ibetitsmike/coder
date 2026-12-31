@@ -1,3 +1,4 @@
+import { composeStories } from "@storybook/react-vite";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "react-query";
@@ -11,7 +12,24 @@ import {
 	AskUserQuestionForm,
 	AskUserQuestionTool,
 } from "./AskUserQuestionTool";
+import * as stories from "./AskUserQuestionTool.stories";
 import { getAsyncAnswerPrefix } from "./asyncAnswer";
+
+const {
+	InteractiveSingleQuestion,
+	InteractiveSingleQuestionOther,
+	SubmittedWizard,
+} = composeStories(stories);
+
+const renderQuestion = (Story: typeof InteractiveSingleQuestion) => {
+	const onSubmitAnswer = vi.fn().mockResolvedValue(undefined);
+	renderComponent(
+		<QueryClientProvider client={createTestQueryClient()}>
+			<Story onSendAskUserQuestionResponse={onSubmitAnswer} />
+		</QueryClientProvider>,
+	);
+	return onSubmitAnswer;
+};
 
 const questions = [
 	{
@@ -635,5 +653,116 @@ describe("AskUserQuestionTool", () => {
 		expect(onSubmitAnswer).toHaveBeenCalledExactlyOnceWith(
 			"Use a single migration.",
 		);
+	});
+
+	it("submits the selected single-question option instead of the default", async () => {
+		const user = userEvent.setup();
+		const onSubmitAnswer = renderQuestion(InteractiveSingleQuestion);
+
+		await user.click(
+			screen.getByRole("radio", { name: /incremental migrations/i }),
+		);
+		await user.click(screen.getByRole("button", { name: "Submit" }));
+
+		expect(onSubmitAnswer).toHaveBeenCalledExactlyOnceWith(
+			"Use incremental migrations.",
+		);
+	});
+
+	it("focuses the Other input, disables Submit until text is entered, and submits the prefixed answer", async () => {
+		const user = userEvent.setup();
+		const onSubmitAnswer = renderQuestion(InteractiveSingleQuestionOther);
+
+		const submitButton = screen.getByRole("button", { name: "Submit" });
+		const otherInput = screen.getByRole("textbox", { name: /something else/i });
+		await user.click(otherInput);
+		expect(otherInput).toHaveFocus();
+		expect(submitButton).toBeDisabled();
+
+		await user.type(otherInput, "Use a canary rollout");
+		expect(submitButton).toBeEnabled();
+
+		await user.click(submitButton);
+		expect(onSubmitAnswer).toHaveBeenCalledExactlyOnceWith(
+			"Other: Use a canary rollout",
+		);
+	});
+
+	it("supports keyboard navigation and Enter submission across radio options", async () => {
+		const user = userEvent.setup();
+		const onSubmitAnswer = renderQuestion(InteractiveSingleQuestion);
+
+		const firstRadio = screen.getByRole("radio", { name: /single migration/i });
+		const secondRadio = screen.getByRole("radio", {
+			name: /incremental migrations/i,
+		});
+		const submitButton = screen.getByRole("button", { name: "Submit" });
+
+		expect(firstRadio).toBeChecked();
+
+		await user.tab();
+		expect(firstRadio).toHaveFocus();
+
+		await user.keyboard("{ArrowDown}");
+		expect(secondRadio).toHaveFocus();
+
+		await user.keyboard(" ");
+		expect(secondRadio).toBeChecked();
+
+		// The Other field sits between the answers and Submit.
+		await user.tab();
+		await user.tab();
+		expect(submitButton).toHaveFocus();
+
+		await user.keyboard("{Enter}");
+		expect(onSubmitAnswer).toHaveBeenCalledExactlyOnceWith(
+			"Use incremental migrations.",
+		);
+	});
+
+	it("supports selecting Other via keyboard and submitting with Enter", async () => {
+		const user = userEvent.setup();
+		const onSubmitAnswer = renderQuestion(InteractiveSingleQuestion);
+
+		const otherRadio = screen.getByRole("radio", { name: /^other/i });
+		const submitButton = screen.getByRole("button", { name: "Submit" });
+
+		await user.tab();
+		await user.keyboard("{ArrowDown}{ArrowDown}");
+		expect(otherRadio).toHaveFocus();
+
+		await user.keyboard(" ");
+		expect(otherRadio).toBeChecked();
+		expect(submitButton).toBeDisabled();
+
+		await user.tab();
+		const otherInput = screen.getByRole("textbox", { name: /something else/i });
+		expect(otherInput).toHaveFocus();
+
+		await user.keyboard("Custom approach");
+		expect(submitButton).toBeEnabled();
+
+		await user.keyboard("{Enter}");
+		expect(onSubmitAnswer).toHaveBeenCalledExactlyOnceWith(
+			"Other: Custom approach",
+		);
+	});
+
+	it("formats and submits multi-question wizard answers", async () => {
+		const user = userEvent.setup();
+		const onSubmitAnswer = renderQuestion(SubmittedWizard);
+
+		await user.click(
+			screen.getByRole("radio", { name: /incremental migrations/i }),
+		);
+		await user.click(screen.getByRole("button", { name: "Next" }));
+		await user.click(screen.getByRole("radio", { name: /small beta/i }));
+		await user.click(screen.getByRole("button", { name: "Submit" }));
+
+		const expectedResponse = [
+			"1. Implementation Approach: Use incremental migrations.",
+			"2. Release Plan: Start with a small beta.",
+		].join("\n");
+		expect(onSubmitAnswer).toHaveBeenCalledExactlyOnceWith(expectedResponse);
 	});
 });

@@ -538,7 +538,8 @@ func forkReportTime(now, last time.Time) time.Time {
 func (b *HeadTailBuffer) forkRaw() (head, tail string, total int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return string(b.head), string(b.tailBytes()), b.totalBytes
+	head, tail, _ = b.buf.Snapshot()
+	return head, tail, int(b.buf.TotalWritten())
 }
 
 // forkNewLines returns the complete lines of output that end after position

@@ -43,7 +43,6 @@ import {
 	MockAsyncQuestionMessages,
 	MockAsyncQuestionResult,
 	MockAsyncQuestionResultMessage,
-	MockCollapsedStepsPreferences,
 	MockQuestionCallMessage,
 	MockQueuedQuestionAnswer,
 	MockWorkingMessages,
@@ -173,8 +172,9 @@ const renderChatPageInput = (
 				onDeleteQueuedMessage={vi.fn()}
 				onPromoteQueuedMessage={vi.fn()}
 				onInterrupt={vi.fn()}
+				compaction={{ onCompact: vi.fn(), isButtonPending: false }}
 				isInputDisabled={false}
-				isSendPending={false}
+				isSubmissionPending={false}
 				isInterruptPending={false}
 				hasModelOptions
 				selectedModel="model-config-1"
@@ -273,7 +273,7 @@ afterEach(() => {
 describe("ChatPageTimeline", () => {
 	it("renders the chat record's status until the stream reports one", async () => {
 		vi.spyOn(API, "getUserPreferenceSettings").mockResolvedValue(
-			MockCollapsedStepsPreferences,
+			MockUserPreferenceSettings,
 		);
 		const store = createChatStore();
 		store.seed({
@@ -593,6 +593,31 @@ describe("ChatPageInput", () => {
 		await user.keyboard("{ArrowUp}");
 
 		expect(inputRef.current?.getValue()).toBe("Build the settings page");
+	});
+
+	it("announces a pending interrupt and ignores repeated Escape and Stop requests", async () => {
+		const user = userEvent.setup();
+		const onInterrupt = vi.fn();
+		const store = createChatStore();
+		store.applyServerChatStatus("running");
+
+		renderChatPageInput(store, { onInterrupt });
+		const textbox = await screen.findByRole("textbox", {
+			name: "Chat message",
+		});
+		await user.click(textbox);
+		await user.keyboard("{Escape}");
+		expect(onInterrupt).toHaveBeenCalledTimes(1);
+
+		act(() => store.applyServerChatStatus("interrupting"));
+		expect(screen.getByRole("status")).toHaveTextContent(
+			"Interrupting. Waiting for the agent to stop.",
+		);
+		await user.click(textbox);
+		expect(textbox).toHaveFocus();
+		await user.keyboard("{Escape}");
+		await user.click(screen.getByRole("button", { name: "Stop" }));
+		expect(onInterrupt).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not interrupt a read-only chat when Escape closes the MCP menu", async () => {

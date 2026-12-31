@@ -58,6 +58,7 @@ func TestExperimentDisplayNames(t *testing.T) {
 		codersdk.ExperimentPlugins:                   "Plugins",
 		codersdk.ExperimentAgentPlugins:              "Agent Plugins",
 		codersdk.ExperimentOpenPreview:               "Open Preview",
+		codersdk.ExperimentMCPServerProducerEvents:   "MCP Server Producer Events",
 	}
 
 	// Fork experiments come last in ExperimentsKnown; TestForkExperiments covers them.
@@ -92,6 +93,12 @@ func TestDeploymentValues_HighlyConfigurable(t *testing.T) {
 			yaml: true,
 		},
 		"DANGEROUS: Allow Site Owners to Access Path Apps": {
+			yaml: true,
+		},
+		"DANGEROUS: Allow Template Admins to Pull Workspace State": {
+			yaml: true,
+		},
+		"DANGEROUS: Allow Cross-origin App Requests": {
 			yaml: true,
 		},
 		// Secrets
@@ -319,6 +326,17 @@ func TestValidateWorkspaceHostnameSuffix(t *testing.T) {
 			}
 			require.NoError(t, err)
 		})
+	}
+}
+
+func TestValidateWorkspaceHostnameCharacters(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []string{"", "coder", "coder.", "my-corp", "my_corp", "coder.example.com"} {
+		require.NoError(t, codersdk.ValidateWorkspaceHostnameCharacters(value), value)
+	}
+	for _, value := range []string{"-corp", "a,b", "!a", "$a", "`a", "a'", "a\"", "a;", "a|", "a&", "a\\", "a%h", "a*", "a b", "a\n", "cöder"} {
+		require.Error(t, codersdk.ValidateWorkspaceHostnameCharacters(value), value)
 	}
 }
 
