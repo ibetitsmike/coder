@@ -264,7 +264,7 @@ To override the detection for a model, expand **Advanced** in the model form and
 
 - **Auto**: Coder uses its own detection.
 - **On**: Select this value for a reasoning model that Coder doesn't detect, such as a model released after your Coder version.
-  A Gemini model receives a thinking configuration and shows its thoughts, and Coder treats it as accepting `low`, `medium`, and `high`.
+  A Gemini model receives a thinking configuration and shows its thoughts, and Coder treats the model as accepting `low`, `medium`, and `high`.
   For a model on an OpenAI or Azure OpenAI provider, or a non-Claude model on AWS Bedrock, Coder omits **Temperature** and **Top P**.
   Chat Completions requests to an Azure OpenAI model use `max_completion_tokens` instead of `max_tokens`.
   **On** changes no other model, and it doesn't change a model that Coder already detects as a reasoning model.

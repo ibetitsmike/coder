@@ -18,7 +18,8 @@ Each command that a chat runs with bash, in the foreground or the background, ge
 | `CODER_CHAT_MODEL_PROVIDER`   | The type of the AI provider, such as `anthropic`, `openai`, `bedrock` or `copilot`.                           |
 | `CODER_CHAT_REASONING_EFFORT` | The reasoning effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. Empty when there is none. |
 
-The effort is the one that applies after the default and the maximum of the model.
+The effort is the one that applies after the default, the maximum, and the levels that the model accepts.
+A request for `none` on a model that accepts no level below `low` shows `low`.
 A request for `max` on a model with a maximum of `high` shows `high`.
 
 A model without a reasoning effort setting still gets all three variables, and `CODER_CHAT_REASONING_EFFORT` is set to the empty string.
