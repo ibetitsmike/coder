@@ -103,7 +103,7 @@ import {
 	resolveModelOptionId,
 	resolveModelSelector,
 } from "../utils/modelOptions";
-import { pickReasoningEffort } from "../utils/reasoningEffort";
+import { resolveReasoningEffort } from "../utils/reasoningEffort";
 import { activeOrganizationSkills } from "../utils/skills";
 import { AgentChatPageErrorView } from "./AgentChatPageErrorView";
 import {
@@ -482,9 +482,9 @@ const AgentChatPage: React.FC = () => {
 		(option) => option.id === effectiveSelectedModel,
 	);
 	const effectiveReasoningEffort = effectiveModelOption
-		? pickReasoningEffort(
+		? resolveReasoningEffort(
 				selectedReasoningEffort || chat?.last_reasoning_effort,
-				effectiveModelOption.reasoningEfforts ?? [],
+				effectiveModelOption.reasoningEfforts,
 				effectiveModelOption.reasoningEffortDefault,
 			)
 		: undefined;
