@@ -6,8 +6,9 @@ package chatd
 // child gets no effort, so it falls back to the model default even when the
 // user picked another effort for the parent. The effort is copied only onto
 // the parent turn's own model, so it never lands on a model it was not chosen
-// for, and the model call still clamps it to the model's maximum. The
-// spawn_agent result names the model and the effort that the child runs on.
+// for, and the model call still moves it to the nearest level that the user
+// can select for the model. The spawn_agent result names the model and the
+// effort that the child runs on.
 
 import (
 	"cmp"
