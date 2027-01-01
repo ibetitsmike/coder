@@ -59,7 +59,7 @@ jobs:
       - name: Schema and runner tests
         run: go test -count=1 -v ./coderd/database/migrations/chatdmig/
 
-  chat-tests:
+  chat-package-tests:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -78,6 +78,7 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/go-test-cache
         with:
+          # Keep the existing key on main.
           job: chat-tests
           phase: restore
       # dbtestutil uses postgres:postgres@127.0.0.1:5432 when it answers.
@@ -97,8 +98,35 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/go-test-cache
         with:
+          # Keep the existing key on main.
           job: chat-tests
           phase: save
+
+  # The ruleset of main requires this job name.
+  chat-tests:
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    if: ${{ always() }}
+    needs:
+      - chat-package-tests
+      - chat-api-tests
+      - chatd-tests
+    env:
+      CHAT_PACKAGE_TESTS_RESULT: ${{ needs.chat-package-tests.result }}
+      CHAT_API_TESTS_RESULT: ${{ needs.chat-api-tests.result }}
+      CHATD_TESTS_RESULT: ${{ needs.chatd-tests.result }}
+    steps:
+      - name: Check chat test results
+        shell: bash
+        run: |
+          set -euo pipefail
+          for result in "$CHAT_PACKAGE_TESTS_RESULT" "$CHAT_API_TESTS_RESULT" "$CHATD_TESTS_RESULT"; do
+            if [[ "$result" != success ]]; then
+              printf 'Chat test dependency did not succeed: %s\n' "$result" >&2
+              exit 1
+            fi
+          done
 
   chat-api-tests:
     runs-on: ubuntu-latest
