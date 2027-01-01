@@ -713,7 +713,7 @@ func forkCLIE2EWrite(ctx context.Context, t *testing.T, fifo string) {
 func forkCLIE2EAlive(t *testing.T, pid string) bool {
 	t.Helper()
 	stat, err := os.ReadFile(filepath.Join("/proc", strings.TrimSpace(pid), "stat"))
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 		return false
 	}
 	require.NoError(t, err)
