@@ -467,10 +467,10 @@ func consolidateNudge(count int64) string {
 		count, MaxMemories, MemoryConsolidateTarget, ConsolidateMemoryToolName)
 }
 
-func memoryWriteResult(result map[string]any, count int64) fantasy.ToolResponse {
+func memoryWriteResult(result map[string]any, count int64, fork ...ForkMemoryAccess) fantasy.ToolResponse {
 	result["count"] = count
 	if count >= MemoryConsolidateThreshold {
-		result["warning"] = consolidateNudge(count)
+		result["warning"] = forkMemoryText(fork, consolidateNudge(count), forkMemoryFull(fmt.Sprintf("memory is %d/%d, approaching the limit", count, MaxMemories), consolidateNudge(count)))
 	}
 	return toolResponse(result)
 }
@@ -499,9 +499,10 @@ func ReadMemory(store MemoryStore) fantasy.AgentTool {
 }
 
 // SaveMemory returns a tool that creates a durable memory.
-func SaveMemory(store MemoryStore, projectName string) fantasy.AgentTool {
+// Fork: fork names the memory tools of the chat (fork_memory_edit.go).
+func SaveMemory(store MemoryStore, projectName string, fork ...ForkMemoryAccess) fantasy.AgentTool {
 	return fantasy.NewAgentTool(SaveMemoryToolName, "Save a new durable memory. "+memoryIntro(projectName)+
-		" Memories cannot be edited; to change one, replace it with "+ConsolidateMemoryToolName+".", func(ctx context.Context, args saveMemoryArgs, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+		forkMemoryText(fork, " Memories cannot be edited; to change one, replace it with "+ConsolidateMemoryToolName+".", forkSaveDescription), func(ctx context.Context, args saveMemoryArgs, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 		if store == nil {
 			return fantasy.NewTextErrorResponse("memory store is not configured"), nil
 		}
@@ -512,15 +513,17 @@ func SaveMemory(store MemoryStore, projectName string) fantasy.AgentTool {
 		count, err := store.Insert(ctx, input)
 		switch {
 		case errors.Is(err, ErrMemoryExists):
-			return fantasy.NewTextErrorResponse(fmt.Sprintf("a memory named %q already exists; read it, then replace it with %s by deleting %q and saving the new version in one call", input.Name, ConsolidateMemoryToolName, input.Name)), nil
+			exists := fmt.Sprintf("a memory named %q already exists; read it, then replace it with %s by deleting %q and saving the new version in one call", input.Name, ConsolidateMemoryToolName, input.Name)
+			return fantasy.NewTextErrorResponse(forkMemoryText(fork, exists, forkMemoryExists(input.Name, exists))), nil
 		case errors.Is(err, ErrMemoryLimit):
 			// The agent resolves a full project itself, in this turn, with
 			// the tools it already has; there is no background cleanup.
-			return fantasy.NewTextErrorResponse(fmt.Sprintf("memory is full (%d/%d); use %s to merge overlapping memories and drop stale ones, and include this memory in its save list", MaxMemories, MaxMemories, ConsolidateMemoryToolName)), nil
+			full := fmt.Sprintf("memory is full (%d/%d); use %s to merge overlapping memories and drop stale ones, and include this memory in its save list", MaxMemories, MaxMemories, ConsolidateMemoryToolName)
+			return fantasy.NewTextErrorResponse(forkMemoryText(fork, full, forkMemoryFull(fmt.Sprintf("memory is full (%d/%d)", MaxMemories, MaxMemories), full))), nil
 		case err != nil:
 			return fantasy.NewTextErrorResponse("failed to save memory"), nil
 		}
-		return memoryWriteResult(map[string]any{"saved": input.Name}, count), nil
+		return memoryWriteResult(map[string]any{"saved": input.Name}, count, fork...), nil
 	})
 }
 

@@ -5,6 +5,7 @@ package chatd
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -17,19 +18,24 @@ import (
 )
 
 // TestForkCLIChildMemory builds the real turn of each child and runs coder
-// tool list, read_memory and the tools that change memories on it.
+// tool list and the memory tools on it, as whole bash calls and from a
+// script.
 func TestForkCLIChildMemory(t *testing.T) {
 	t.Parallel()
 
-	// The read_memory of a root chat stays out of explore mode.
+	// The memory tools of a root chat stay out of explore mode.
 	require.False(t, exploreToolAllowed(chattool.ReadMemory(nil)))
+	require.False(t, exploreToolAllowed(chattool.EditMemory(nil, "")))
 
 	cases := []struct {
 		name, spawn string
-		want        bool
+		plan        bool
+		// reads and writes say which memory tools the child has.
+		reads, writes bool
 	}{
-		{name: "General", spawn: `{"type":"general","prompt":"work"}`, want: true},
-		{name: "Explore", spawn: `{"type":"explore","prompt":"work"}`, want: true},
+		{name: "General", spawn: `{"type":"general","prompt":"work"}`, reads: true, writes: true},
+		{name: "Explore", spawn: `{"type":"explore","prompt":"work"}`, reads: true},
+		{name: "PlanMode", spawn: `{"type":"general","prompt":"work"}`, plan: true, reads: true},
 		{name: "OptOut", spawn: `{"type":"general","prompt":"work","project_memory":false}`},
 	}
 	for _, tc := range cases {
@@ -58,24 +64,65 @@ func TestForkCLIChildMemory(t *testing.T) {
 			parent := turn(root)
 			child, err := f.db.GetChatByID(ctx, uuid.MustParse(forkCLIChildOf(t, parent.call(ctx, t, "call_spawn", "coder tool spawn_agent --json '"+tc.spawn+"'"))))
 			require.NoError(t, err)
+			if tc.plan {
+				child.PlanMode = database.NullChatPlanMode{ChatPlanMode: database.ChatPlanModePlan, Valid: true}
+			}
 
 			o := turn(child)
+			o.d.Classify = forkCLIClassifyTool
 			snap, err := o.d.snapshot()
 			require.NoError(t, err)
 			listed := forkCLITestListed(t, snap, forkCLIShellDetached)
 			read := o.call(ctx, t, "call_read", "coder tool read_memory --name release-owner")
-			if tc.want {
+			if tc.reads {
 				require.Contains(t, listed, chattool.ReadMemoryToolName)
 				require.Equal(t, "Ask Alice.", forkCLIResultJSON(t, read)["body"])
 			} else {
 				require.NotContains(t, listed, chattool.ReadMemoryToolName)
 				require.Equal(t, forkclitool.ErrorUnknownTool, read.Result.Error.Code)
 			}
-			for _, name := range []string{chattool.SaveMemoryToolName, chattool.DeleteMemoryToolName, chattool.ConsolidateMemoryToolName} {
-				require.NotContains(t, listed, name)
-				out := o.call(ctx, t, "call_"+name, "coder tool "+name+` --json '{"name":"release-owner","description":"d","body":"b"}'`)
-				require.NotNil(t, out.Result.Error, name)
-				require.Equal(t, forkclitool.ErrorUnknownTool, out.Result.Error.Code, name)
+			bodies := func() map[string]string {
+				rows, err := f.db.GetChatProjectMemoriesByProjectID(ctx, project.ID)
+				require.NoError(t, err)
+				out := make(map[string]string, len(rows))
+				for _, row := range rows {
+					out[row.ChatProjectMemory.Name] = row.ChatProjectMemory.Body
+				}
+				return out
+			}
+			steps := []struct {
+				name, input string
+				want        map[string]string
+			}{
+				{chattool.SaveMemoryToolName, `{"name":"deploy-day","description":"d","body":"Monday"}`, map[string]string{"release-owner": "Ask Alice.", "deploy-day": "Monday"}},
+				{chattool.EditMemoryToolName, `{"name":"deploy-day","edits":[{"search":"Mon","replace":"Tues"}]}`, map[string]string{"release-owner": "Ask Alice.", "deploy-day": "Tuesday"}},
+				{chattool.ConsolidateMemoryToolName, `{"delete":["deploy-day"],"save":[{"name":"deploy","description":"d","body":"Friday"}]}`, map[string]string{"release-owner": "Ask Alice.", "deploy": "Friday"}},
+				{chattool.DeleteMemoryToolName, `{"name":"deploy"}`, map[string]string{"release-owner": "Ask Alice."}},
+			}
+			for _, step := range steps {
+				before := bodies()
+				// A script never changes memory, whatever the child may do.
+				grant, err := o.d.mintGrant(time.Now().Add(time.Hour))
+				require.NoError(t, err)
+				script := o.d.Dispatch(ctx, grant, forkCLIInvocation{RequestID: uuid.New(), ToolID: "builtin:" + step.name, Input: []byte(step.input)})
+				code := forkclitool.ErrorUnknownTool
+				if tc.writes {
+					code = forkclitool.ErrorStandalone
+				}
+				requireForkCLIError(t, script, forkclitool.CallError, code)
+				require.Equal(t, before, bodies(), step.name)
+
+				out := o.call(ctx, t, "call_"+step.name, "coder tool "+step.name+" --json '"+step.input+"'")
+				if tc.writes {
+					require.Contains(t, listed, step.name)
+					forkCLIResultJSON(t, out)
+					require.Equal(t, step.want, bodies(), step.name)
+					continue
+				}
+				require.NotContains(t, listed, step.name)
+				require.NotNil(t, out.Result.Error, step.name)
+				require.Equal(t, forkclitool.ErrorUnknownTool, out.Result.Error.Code, step.name)
+				require.Equal(t, before, bodies(), step.name)
 			}
 		})
 	}

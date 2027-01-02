@@ -337,7 +337,7 @@ func TestForkCLICatalog(t *testing.T) {
 			"manage_automations", "schedule_wakeup", "notify_user", "message_family_chat",
 			"list_family_chats", "search_chats", "read_chat_transcript", recallToolName, "run_workflow", "list_workflows", listWorkspacesToolName, requestWorkspaceToolName,
 			chattool.ReadMemoryToolName, chattool.SaveMemoryToolName, chattool.DeleteMemoryToolName,
-			chattool.ConsolidateMemoryToolName, "create_workspace", "start_workspace", "stop_workspace",
+			chattool.EditMemoryToolName, chattool.ConsolidateMemoryToolName, "create_workspace", "start_workspace", "stop_workspace",
 			"new_context", "wait_agent", "wait_for_events", "await_workflow", workflowReportToolName,
 		}
 		tools := make([]fantasy.AgentTool, 0, len(names))

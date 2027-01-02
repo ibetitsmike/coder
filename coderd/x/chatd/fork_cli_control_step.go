@@ -83,6 +83,7 @@ func (s *taskStarter) forkExecuteCLIControl(
 	}
 	defer attempt.closeEpisode()
 
+	ctx = forkToolRunContext(ctx, input, prepared, decision, attempt.number)
 	hooks := forkCLIShellHooks{
 		Hooks: s.server.hooks,
 		Chat:  chathooks.ChatFor(prepared.Chat, input.hookTurnID()),

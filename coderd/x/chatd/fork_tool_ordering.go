@@ -30,11 +30,14 @@ const (
 	// notify_user call whose first run stopped before it recorded the send
 	// returns an unknown outcome and sends nothing. A replay of attach_file
 	// reads the workspace file first, so it fails when that file is gone,
-	// and the chat keeps the stored one. The ID is
+	// and the chat keeps the stored one. A replay of edit_memory returns an
+	// unknown outcome when the memory changed after the call, unless that
+	// change is its own (chattool.EditProjectMemory). The ID is
 	// deterministic only when the provider gave the call an ID that is
 	// unique in its step. Without one, schedule_wakeup, wait_for_events,
 	// message_family_chat and notify_user refuse the call, and the other
-	// tools of this class run it at least once.
+	// tools of this class run it at least once, except that edit_memory
+	// still reports a replay of an applied edit as unknown.
 	forkReplayCallID forkToolReplay = "call_id"
 	// forkReplayAtLeastOnce calls repeat their effect on replay.
 	forkReplayAtLeastOnce forkToolReplay = "at_least_once"
@@ -88,6 +91,7 @@ var forkToolDeclarations = map[string]forkToolDeclaration{
 	"read_skill_file":      {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"read_memory":          {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
 	"save_memory":          {replay: forkReplayIdempotent, ordering: forkOrderConcurrent},
+	"edit_memory":          {replay: forkReplayCallID, ordering: forkOrderSerial},
 	"delete_memory":        {replay: forkReplayIdempotent, ordering: forkOrderConcurrent},
 	"consolidate_memory":   {replay: forkReplayIdempotent, ordering: forkOrderConcurrent},
 	"advisor":              {replay: forkReplayReadOnly, ordering: forkOrderConcurrent},
