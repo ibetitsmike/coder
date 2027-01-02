@@ -107,8 +107,11 @@ func EditProjectMemory(ctx context.Context, db database.Store, projectID, organi
 	_, err = writeProjectMemories(ctx, db, projectID, func(tx database.Store) error {
 		old, updated = database.ChatProjectMemory{}, database.ChatProjectMemory{}
 		if run.Fence != nil {
-			// A run that lost its step to a later attempt could apply the
-			// edit after that attempt did.
+			// A run that lost its step could apply the edit after the later
+			// attempt and another agent changed the memory. The check needs
+			// no lock on the chat: this transaction already holds the lock
+			// of the project, so a later attempt that starts after the check
+			// edits after this commit, and finds the ID of the call.
 			if err := run.Fence(ctx, tx); err != nil {
 				return xerrors.Errorf("check tool run: %w", err)
 			}

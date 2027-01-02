@@ -107,7 +107,8 @@ func (p *Server) forkMemoryTools(chat database.Chat, policy *customAgentToolPoli
 // of their calls. The first attempt on a history that ends with the message
 // of the calls is the first run: a later message moves the history version,
 // and every attempt counts up before its tools run. The fence lets a tool
-// check in its own transaction that no later attempt took over.
+// check in its own transaction that no later attempt took over. It does not
+// lock the chat, so an attempt can start after the check.
 func forkToolRunContext(ctx context.Context, input chatWorkerTaskStartInput, prepared turnEnvironment, decision generationDecision, attempt int64) context.Context {
 	run := chattool.ForkToolRun{Fence: func(ctx context.Context, tx database.Store) error {
 		chat, err := tx.GetChatByID(ctx, input.ChatID)

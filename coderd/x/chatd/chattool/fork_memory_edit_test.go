@@ -262,6 +262,30 @@ func TestEditMemoryReplay(t *testing.T) {
 		require.NotEqual(t, chattool.ToolCallID(uuid.New(), chatMessage, "call_1"), chattool.ToolCallID(uuid.New(), chatMessage, "call_1"))
 	})
 
+	// A later attempt starts while the first run is between its fence check
+	// and its commit. The attempt waits for the first run and finds its edit.
+	t.Run("AttemptAfterFence", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+		f := newEditFixture(t, "a\nc")
+		ctx = workspacesdk.WithToolCallID(ctx, uuid.New())
+		later := make(chan error, 1)
+		replace := "a b"
+		edit := chattool.MemoryEdit{Name: "deploy", Edits: []chattool.MemoryTextEdit{{Search: "a", Replace: &replace}}}
+		first := chattool.ForkToolRun{First: true, CalledAt: f.memory.CreatedAt, Fence: func(context.Context, database.Store) error {
+			go func() {
+				_, _, err := chattool.EditProjectMemory(chattool.WithForkToolRun(ctx, chattool.ForkToolRun{CalledAt: f.memory.CreatedAt}),
+					f.db, f.project.ID, f.project.OrganizationID, f.editor, edit)
+				later <- err
+			}()
+			return nil
+		}}
+		_, _, err := chattool.EditProjectMemory(chattool.WithForkToolRun(ctx, first), f.db, f.project.ID, f.project.OrganizationID, f.editor, edit)
+		require.NoError(t, err)
+		require.NoError(t, testutil.RequireReceive(ctx, t, later))
+		require.Equal(t, "a b\nc", f.row(ctx, t).Body)
+	})
+
 	t.Run("LostStep", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.Context(t, testutil.WaitLong)
