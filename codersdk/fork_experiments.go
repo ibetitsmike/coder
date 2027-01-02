@@ -195,8 +195,10 @@ const ExperimentForkSpawnFailures Experiment = "fork-spawn-failures"
 // tools of the healthy servers stay usable.
 const ExperimentForkMCPAvailability Experiment = "fork-mcp-availability"
 
-// ExperimentForkChildMemory lets a child agent read the memory of its root
-// chat's project, unless the spawn or the agent definition opts out.
+// ExperimentForkChildMemory lets a child agent use the memory of its root
+// chat's project, unless the spawn or the agent definition opts out. A child
+// can also change it, except in explore and plan mode. The experiment also
+// gives every chat that can change memory, root chats included, edit_memory.
 const ExperimentForkChildMemory Experiment = "fork-child-memory"
 
 // ExperimentForkProjectTemplates applies the template limit and the default

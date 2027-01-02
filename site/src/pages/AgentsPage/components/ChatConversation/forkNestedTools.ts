@@ -277,6 +277,7 @@ const WHOLE_CALL_TOOLS: ReadonlySet<string> = new Set([
 	"consolidate_memory",
 	"create_workspace",
 	"delete_memory",
+	"edit_memory",
 	"interrupt_agent",
 	"list_agents",
 	"list_family_chats",

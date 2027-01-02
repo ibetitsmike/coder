@@ -82,6 +82,7 @@ var forkCLIWantBuiltinAuthority = map[string]forkCLIAuthority{
 	requestWorkspaceToolName:           forkCLIAuthorityStandalone,
 	chattool.ReadMemoryToolName:        forkCLIAuthorityStandalone,
 	chattool.SaveMemoryToolName:        forkCLIAuthorityStandalone,
+	chattool.EditMemoryToolName:        forkCLIAuthorityStandalone,
 	chattool.DeleteMemoryToolName:      forkCLIAuthorityStandalone,
 	chattool.ConsolidateMemoryToolName: forkCLIAuthorityStandalone,
 

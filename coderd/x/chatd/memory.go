@@ -22,7 +22,7 @@ import (
 // project, subagents, chats whose owner cannot use the project, and transient
 // lookup failures all report ok=false.
 func (p *Server) resolveProjectMemory(ctx context.Context, chat database.Chat) (store chattool.MemoryStore, projectName string, ok bool) {
-	// Fork: a child reads its root chat's project memory (fork-child-memory).
+	// Fork: a child uses its root chat's project memory (fork-child-memory).
 	if chat.ParentChatID.Valid {
 		return p.forkResolveChildMemory(ctx, chat)
 	}

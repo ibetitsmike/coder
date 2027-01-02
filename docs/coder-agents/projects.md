@@ -140,8 +140,8 @@ How memory reaches the agent:
 - Each chat sees an index of memory names and one-line descriptions, and reads a full memory only when it needs it.
 - A change made in one chat reaches other chats at the start of their next turn.
 - Only top-level chats get the memory tools.
-  Sub-agent chats don't read or write memory.
-- Memories can't be edited.
+  Sub-agent chats don't read or write memory, unless the `fork-child-memory` experiment is on.
+- Memories can't be edited, unless the `fork-child-memory` experiment is on.
   To change one, the agent replaces it.
 - When a chat leaves a project, its next turn drops the memories it saw.
 
@@ -154,3 +154,30 @@ How memory reaches the agent:
 
 The dashboard doesn't show memories yet.
 To list, read, create, or delete them directly, use `/api/experimental/organizations/{organization}/chats/projects/{project}/memories`.
+
+### Sub-agents and edits
+
+The `fork-child-memory` experiment changes two things.
+
+Sub-agent chats use the memory of the project of their top-level chat, at any depth.
+They can read, save, edit, delete, and consolidate memories, with the same access to the project as a top-level chat of the same user.
+These sub-agents only read memory:
+
+- `explore` sub-agents
+- Sub-agents in plan mode
+- Sub-agents whose agent definition sets `readonly: true`
+
+An agent definition can also leave out some of the memory tools, or turn memory off with `project_memory: false`.
+
+Every agent that can change memory also gets the `edit_memory` tool.
+It changes the description of a memory, or parts of its body by search and replace:
+
+- Each search text must occur exactly once in the body.
+  If one doesn't, the tool changes nothing and names the edit that failed.
+- Agents that edit different parts of one memory at the same time all keep their change.
+- It can't rename a memory.
+  To rename or rewrite one, the agent uses `consolidate_memory`.
+
+After an edit, `created_by` and `created_at` of the memory name the last editor and the time of the last change.
+The memory also gets a new ID, so a request with the old ID returns status 404.
+The audit log records an edit as one `write` entry with the old and the new text.

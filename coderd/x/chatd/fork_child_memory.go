@@ -1,14 +1,14 @@
 package chatd
 
-// This file is fork code: the fork-child-memory experiment. A child chat can
-// read the memory of its root chat's project, but not change it. A spawn_agent
-// call or an agent definition with project_memory false opts the child and its
-// descendants out.
+// This file is fork code: the fork-child-memory experiment. A child chat uses
+// the memory of its root chat's project. It can also change it, except in
+// explore and plan mode. A spawn_agent call or an agent definition with
+// project_memory false opts the child and its descendants out. Every chat
+// that can change memory also gets edit_memory.
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"reflect"
 
@@ -29,12 +29,6 @@ const (
 	// project memory. A spawn copies the label to the new child.
 	childMemoryLabel = "coder_project_memory"
 	childMemoryOff   = "off"
-
-	childMemoryGuidance = "<memory>\nMemory is durable context shared by every chat in the project %q, including chats started by other users the project is shared with. " +
-		"Memory is read-only for you: you cannot save, change, or delete memories. If you learn something worth saving, say so in your report to the parent agent. " +
-		"The memory index is in the conversation: a <project-memory-index> message lists every saved memory, and <project-memory-index-update> messages at the start of later turns list what changed. " +
-		"When a question might be answered by a memory in the index, call read_memory before answering. " +
-		"Memories may be stale or wrong; verify before relying on one.\n</memory>"
 )
 
 // forkResolveChildMemory is resolveProjectMemory for a child chat: the
@@ -62,20 +56,78 @@ func (p *Server) forkResolveChildMemory(ctx context.Context, chat database.Chat)
 	return chattool.NewProjectMemoryStore(p.db, project.ID, chat.OrganizationID, chat.OwnerID, p.memoryAuditor(chat)), project.Name, true
 }
 
-// forkMemoryGuidance is the memory block of the system prompt.
-func forkMemoryGuidance(chat database.Chat, projectName string) string {
-	if chat.ParentChatID.Valid {
-		return fmt.Sprintf(childMemoryGuidance, projectName)
+// forkMemoryAccess says which memory tools chat has on this turn. The mode
+// filters and the tool policy remove the others from the turn again, so this
+// also keeps the guidance and the tool texts right. A root chat has every
+// tool, in plan mode too. A child in explore or plan mode, or with a readonly
+// policy, may not change anything.
+func forkMemoryAccess(chat database.Chat, policy *customAgentToolPolicy) chattool.ForkMemoryAccess {
+	child := chat.ParentChatID.Valid
+	explore := isExploreSubagentMode(chat.Mode)
+	plan := chat.PlanMode.Valid && chat.PlanMode.ChatPlanMode == database.ChatPlanModePlan
+	limited := explore || (policy != nil && policy.ReadOnly)
+	writes := !limited && (!child || !plan)
+	allows := func(name string) bool { return policy == nil || policy.allowsNonMCPTool(name) }
+	return chattool.ForkMemoryAccess{
+		Child: child,
+		// The explore and readonly filters keep only the read_memory of a
+		// child.
+		Read:        (child || !limited) && allows(chattool.ReadMemoryToolName),
+		Save:        writes && allows(chattool.SaveMemoryToolName),
+		Edit:        writes && allows(chattool.EditMemoryToolName),
+		Delete:      writes && allows(chattool.DeleteMemoryToolName),
+		Consolidate: writes && allows(chattool.ConsolidateMemoryToolName),
 	}
-	return chattool.FormatMemoryGuidance(projectName)
+}
+
+// forkMemoryGuidance is the memory block of the system prompt. upstream is
+// the block without the experiment, which is empty for a chat without memory.
+func (p *Server) forkMemoryGuidance(chat database.Chat, policy *customAgentToolPolicy, projectName, upstream string) string {
+	if upstream == "" || !p.experiments.Enabled(codersdk.ExperimentForkChildMemory) {
+		return upstream
+	}
+	return forkMemoryAccess(chat, policy).Guidance(projectName)
 }
 
 // forkMemoryTools returns the memory tools of a chat with memory.
-func forkMemoryTools(chat database.Chat, store chattool.MemoryStore, projectName string) []fantasy.AgentTool {
-	if chat.ParentChatID.Valid {
-		return []fantasy.AgentTool{forkChildReadMemoryTool{chattool.ReadMemory(store)}}
+func (p *Server) forkMemoryTools(chat database.Chat, policy *customAgentToolPolicy, store chattool.MemoryStore, projectName string) []fantasy.AgentTool {
+	if !p.experiments.Enabled(codersdk.ExperimentForkChildMemory) {
+		return []fantasy.AgentTool{chattool.ReadMemory(store), chattool.SaveMemory(store, projectName), chattool.DeleteMemory(store, projectName), chattool.ConsolidateMemory(store, projectName)}
 	}
-	return []fantasy.AgentTool{chattool.ReadMemory(store), chattool.SaveMemory(store, projectName), chattool.DeleteMemory(store, projectName), chattool.ConsolidateMemory(store, projectName)}
+	tools := forkMemoryAccess(chat, policy).Tools(store, projectName)
+	for i, tool := range tools {
+		if chat.ParentChatID.Valid && tool.Info().Name == chattool.ReadMemoryToolName {
+			tools[i] = forkChildReadMemoryTool{tool}
+		}
+	}
+	return tools
+}
+
+// forkToolRunContext tells the tools of a step whether this is the first run
+// of their calls. The first attempt on a history that ends with the message
+// of the calls is the first run: a later message moves the history version,
+// and every attempt counts up before its tools run. The fence lets a tool
+// check in its own transaction that no later attempt took over. It does not
+// lock the chat, so an attempt can start after the check.
+func forkToolRunContext(ctx context.Context, input chatWorkerTaskStartInput, prepared turnEnvironment, decision generationDecision, attempt int64) context.Context {
+	run := chattool.ForkToolRun{Fence: func(ctx context.Context, tx database.Store) error {
+		chat, err := tx.GetChatByID(ctx, input.ChatID)
+		if err != nil {
+			return xerrors.Errorf("get chat: %w", err)
+		}
+		if err := verifyTaskFence(chat, input, database.ChatStatusRunning, taskFenceOptions{requireHistory: true}); err != nil {
+			return err
+		}
+		_, err = verifyGenerationFence(chat, requireGenerationAttempt(attempt))
+		return err
+	}}
+	for _, msg := range prepared.Messages {
+		if msg.ID == decision.toolCallMessageID {
+			run.First = attempt == 1 && msg.Revision == input.HistoryVersion
+			run.CalledAt = msg.CreatedAt
+		}
+	}
+	return chattool.WithForkToolRun(ctx, run)
 }
 
 // forkChildReadMemoryTool is the read_memory of a child chat. The plan and
@@ -90,7 +142,7 @@ func isForkChildReadMemory(tool fantasy.AgentTool) bool {
 }
 
 type forkChildMemoryArgs struct {
-	ProjectMemory *bool `json:"project_memory,omitempty" description:"Optional. Set to false to give the child and every agent below it no project memory. By default a child can read the memory of this chat's project, so do not copy memories into the prompt."`
+	ProjectMemory *bool `json:"project_memory,omitempty" description:"Optional. Set to false to give the child and every agent below it no project memory. By default a child has the memory of this chat's project, so do not copy memories into the prompt. It can also save and change memories, except in explore and plan mode."`
 }
 
 type forkChildMemoryOptOutKey struct{}

@@ -124,6 +124,7 @@ var forkCLIBuiltinDispositions = map[string]forkCLIDisposition{
 	requestWorkspaceToolName:           forkCLIStandaloneCLI,
 	chattool.ReadMemoryToolName:        forkCLIStandaloneCLI,
 	chattool.SaveMemoryToolName:        forkCLIStandaloneCLI,
+	chattool.EditMemoryToolName:        forkCLIStandaloneCLI,
 	chattool.DeleteMemoryToolName:      forkCLIStandaloneCLI,
 	chattool.ConsolidateMemoryToolName: forkCLIStandaloneCLI,
 	// Provider tools: a function tool of these names is not a builtin.

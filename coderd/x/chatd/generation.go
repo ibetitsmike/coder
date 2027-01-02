@@ -1169,6 +1169,7 @@ func (s *taskStarter) executeLocalTools(
 		return xerrors.Errorf("beginGenerationAttempt: %w", err)
 	}
 	defer attempt.closeEpisode()
+	ctx = forkToolRunContext(ctx, input, prepared, decision, attempt.number) // fork: fork_child_memory.go
 	ctx, endStep := s.forkCLIScriptContext(ctx, machine, input, prepared, decision, attempt, allowed)
 	defer endStep()
 	provider := ""

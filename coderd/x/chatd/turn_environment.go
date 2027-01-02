@@ -717,7 +717,7 @@ func (p *Server) buildTurnEnvironment(
 	memoryStore, memoryProjectName, hasMemory := p.resolveProjectMemory(ctx, chat)
 	memoryIndex := ""
 	if hasMemory {
-		memoryIndex = forkMemoryGuidance(chat, memoryProjectName)
+		memoryIndex = chattool.FormatMemoryGuidance(memoryProjectName)
 	}
 
 	storeChatAttachment := p.newStoreChatAttachmentFunc(&workspaceCtx)
@@ -780,6 +780,7 @@ func (p *Server) buildTurnEnvironment(
 	if tools, err = p.appendForkTools(ctx, tools, chat, modelConfig.ID, forkToolsWithWorkspace(workspaceCtx.getWorkspaceConn, workspaceCtx.getWorkspaceBinding, &workspaceMu, workspaceCtx.selectWorkspace), forkToolsWithModel(model, &prompt, pendingPrompt), forkToolsWithCustomAgentPolicy(customAgentPolicy)); err != nil {
 		return turnEnvironment{}, err
 	}
+	memoryIndex = p.forkMemoryGuidance(chat, customAgentPolicy, memoryProjectName, memoryIndex) // fork: fork-child-memory
 	acpSubagentsAvailable := !isExploreSubagent && customAgentPolicy.keepsACPTools(tools)
 	if customAgentPolicy != nil && !customAgentPolicy.keepsSkillTools() {
 		initialResolvedSkills = nil
@@ -862,7 +863,7 @@ func (p *Server) buildTurnEnvironment(
 	}
 	tools, _ = appendCurrentSkillTools(tools)
 	if hasMemory {
-		tools = append(tools, forkMemoryTools(chat, memoryStore, memoryProjectName)...)
+		tools = append(tools, p.forkMemoryTools(chat, customAgentPolicy, memoryStore, memoryProjectName)...)
 	}
 	if advisorRuntime != nil {
 		tools = append(tools, forkCLIAdvisorTool(chatadvisor.ToolOptions{
@@ -2138,7 +2139,8 @@ func builtinPlanToolAllowed(name string, isRootChat bool) bool {
 		"spawn_explore_agent", "wait_agent", "list_agents", "list_subagent_models",
 		"ask_user_question", "attach_file",
 		listWorkspacesToolName, requestWorkspaceToolName,
-		chattool.ReadMemoryToolName, chattool.SaveMemoryToolName, chattool.DeleteMemoryToolName, chattool.ConsolidateMemoryToolName:
+		chattool.ReadMemoryToolName, chattool.SaveMemoryToolName, chattool.DeleteMemoryToolName, chattool.ConsolidateMemoryToolName,
+		chattool.EditMemoryToolName: // fork: fork-child-memory
 		return isRootChat
 	case "process_list", "process_signal", "message_agent", "interrupt_agent",
 		"spawn_computer_use_agent":
